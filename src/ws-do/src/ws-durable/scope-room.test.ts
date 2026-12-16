@@ -1988,4 +1988,169 @@ describe("scope room coordination", () => {
     })
     expect(capSnap.blocks).toEqual(beforeOversize)
   })
+
+  it("bounds group-commit latency per caller without starving earlier requests behind continuous writes", async () => {
+    const backing = new Map<string, unknown>()
+    const putGates: Array<() => void> = []
+    const storage = {
+      get: vi.fn(async (key: string) => backing.get(key)),
+      put: vi.fn((key: string, val: unknown) => new Promise<void>((resolve) => {
+        putGates.push(() => {
+          backing.set(key, val)
+          resolve()
+        })
+      })),
+      delete: vi.fn(async (key: string) => { backing.delete(key) }),
+      getAlarm: vi.fn(async () => null),
+      setAlarm: vi.fn(async () => undefined),
+      deleteAlarm: vi.fn(async () => undefined),
+    }
+    const { ctx } = createMockCtx()
+    const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+
+    const focus = (userId: string) =>
+      room.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, active: true, markOnline: false }),
+      }))
+
+    let req1Done = false
+    const p1 = focus("user-1").then((r) => { req1Done = true; return r })
+    await vi.waitFor(() => expect(putGates.length).toBe(1))
+
+    // Requests 2..4 arrive while flush #1 is still in flight
+    let wave2Done = 0
+    const p2 = focus("user-2").then((r) => { wave2Done += 1; return r })
+    const p3 = focus("user-3").then((r) => { wave2Done += 1; return r })
+    const p4 = focus("user-4").then((r) => { wave2Done += 1; return r })
+    await new Promise((r) => setTimeout(r, 10))
+
+    // Complete flush #1 -> flush #2 starts and blocks on putGates[1], but req #1 must finish immediately
+    putGates[0]!()
+    await vi.waitFor(() => expect(putGates.length).toBe(2))
+    await vi.waitFor(() => expect(req1Done).toBe(true))
+    expect(wave2Done).toBe(0)
+
+    // Request 5 arrives while flush #2 is blocked; releasing flush #2 must finish wave 2 without waiting for flush #3
+    let req5Done = false
+    const p5 = focus("user-5").then((r) => { req5Done = true; return r })
+    await new Promise((r) => setTimeout(r, 10))
+
+    putGates[1]!()
+    await vi.waitFor(() => expect(putGates.length).toBe(3))
+    await vi.waitFor(() => expect(wave2Done).toBe(3))
+    expect(req5Done).toBe(false)
+
+    putGates[2]!()
+    const responses = await Promise.all([p1, p2, p3, p4, p5])
+    expect(responses.every((r) => r.status === 200)).toBe(true)
+    expect(Object.keys((backing.get("scope-room:active-viewers") as Record<string, number>) ?? {}).sort()).toEqual([
+      "user-1", "user-2", "user-3", "user-4", "user-5",
+    ])
+  })
+
+  it("drains in-flight flushes before clearing alarm cache so a stale getAlarm cannot drop alarm re-arm", async () => {
+    const backing = new Map<string, unknown>()
+    let alarmAt: number | null = null
+    let setAlarmCalls = 0
+    let getAlarmCalls = 0
+    let releaseStaleGetAlarm: (() => void) | null = null
+    let holdNextGetAlarm = false
+    let capturedStaleAlarm: number | null = null
+    const storage = {
+      get: vi.fn(async (key: string) => backing.get(key)),
+      put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
+      delete: vi.fn(async (key: string) => { backing.delete(key) }),
+      getAlarm: vi.fn(() => {
+        getAlarmCalls += 1
+        if (holdNextGetAlarm) {
+          holdNextGetAlarm = false
+          const snapshot = capturedStaleAlarm
+          return new Promise<number | null>((resolve) => {
+            releaseStaleGetAlarm = () => resolve(snapshot)
+          })
+        }
+        return Promise.resolve(alarmAt)
+      }),
+      setAlarm: vi.fn(async (ms: number) => {
+        setAlarmCalls += 1
+        alarmAt = ms
+      }),
+      deleteAlarm: vi.fn(async () => { alarmAt = null }),
+    }
+    const { ctx } = createMockCtx()
+    const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+
+    // Seed initial viewer and arm alarm at T
+    const r1 = await room.fetch(new Request("http://internal/room/focus", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "user-1", active: true, markOnline: false }),
+    }))
+    expect(r1.status).toBe(200)
+    expect(alarmAt).not.toBeNull()
+    const initialAlarm = alarmAt!
+    expect(setAlarmCalls).toBe(1)
+
+    // Simulate a room whose alarmKnown is reset (e.g. cold hydration where getAlarm failed transiently)
+    // and an in-flight flush whose getAlarm() captured the pre-fire alarm timestamp right before alarm() fired.
+    const backing2 = new Map<string, unknown>([
+      ["scope-room:active-viewers", { "user-1": initialAlarm - 30 * 60 * 1000 }],
+    ])
+    alarmAt = initialAlarm
+    setAlarmCalls = 0
+    getAlarmCalls = 0
+    let failFirstGetAlarm = true
+    const storage2 = {
+      get: vi.fn(async (key: string) => backing2.get(key)),
+      put: vi.fn(async (key: string, val: unknown) => { backing2.set(key, val) }),
+      delete: vi.fn(async (key: string) => { backing2.delete(key) }),
+      getAlarm: vi.fn(() => {
+        getAlarmCalls += 1
+        if (failFirstGetAlarm) {
+          failFirstGetAlarm = false
+          return Promise.reject(new Error("transient getAlarm error during hydration"))
+        }
+        if (holdNextGetAlarm) {
+          holdNextGetAlarm = false
+          const snapshot = capturedStaleAlarm
+          return new Promise<number | null>((resolve) => {
+            releaseStaleGetAlarm = () => resolve(snapshot)
+          })
+        }
+        return Promise.resolve(alarmAt)
+      }),
+      setAlarm: vi.fn(async (ms: number) => {
+        setAlarmCalls += 1
+        alarmAt = ms
+      }),
+      deleteAlarm: vi.fn(async () => { alarmAt = null }),
+    }
+    const { ctx: ctx2 } = createMockCtx()
+    const room2 = new WebSocketDurableObject({ ...ctx2, storage: storage2 } as unknown as DurableObjectState, {} as Env)
+
+    capturedStaleAlarm = initialAlarm
+    holdNextGetAlarm = true
+    const inFlightFocus = room2.fetch(new Request("http://internal/room/focus", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "user-2", active: true, markOnline: false }),
+    }))
+    await vi.waitFor(() => expect(releaseStaleGetAlarm).not.toBeNull())
+
+    // Cloudflare fires the alarm and clears storage alarmAt = null while focus's getAlarm() is still in flight
+    alarmAt = null
+    const alarmPromise = room2.alarm()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // In-flight getAlarm() resolves with the stale pre-fire timestamp
+    releaseStaleGetAlarm!()
+    const [focusRes] = await Promise.all([inFlightFocus, alarmPromise])
+    expect(focusRes.status).toBe(200)
+    expect(getAlarmCalls).toBeGreaterThanOrEqual(3)
+    expect(setAlarmCalls).toBeGreaterThanOrEqual(1)
+    expect(alarmAt).not.toBeNull()
+  })
 })

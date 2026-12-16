@@ -51,6 +51,8 @@ export type ScopeRoomState = {
   scheduledAlarmMs: number | null
   dirtyViewers: boolean
   dirtyOnline: boolean
+  dirtyGeneration: number
+  flushedGeneration: number
   flushPromise: Promise<void> | null
 }
 
@@ -66,6 +68,8 @@ export function createScopeRoomState(): ScopeRoomState {
     scheduledAlarmMs: null,
     dirtyViewers: false,
     dirtyOnline: false,
+    dirtyGeneration: 0,
+    flushedGeneration: 0,
     flushPromise: null,
   }
 }
@@ -190,12 +194,31 @@ async function persistScopeRoomMap<T>(
   } catch { }
 }
 
-async function flushScopeRoom(context: WsDurableContext, room: ScopeRoomState): Promise<void> {
-  while (room.dirtyViewers || room.dirtyOnline || room.flushPromise) {
+function markScopeRoomDirty(
+  room: ScopeRoomState,
+  dirty: { viewers?: boolean; online?: boolean },
+): number {
+  if (dirty.viewers) room.dirtyViewers = true
+  if (dirty.online) room.dirtyOnline = true
+  room.dirtyGeneration += 1
+  return room.dirtyGeneration
+}
+
+async function flushScopeRoom(
+  context: WsDurableContext,
+  room: ScopeRoomState,
+  targetGeneration: number,
+): Promise<void> {
+  while (room.flushedGeneration < targetGeneration) {
     if (room.flushPromise) {
       await room.flushPromise
       continue
     }
+    if (!room.dirtyViewers && !room.dirtyOnline) {
+      room.flushedGeneration = Math.max(room.flushedGeneration, room.dirtyGeneration)
+      break
+    }
+    const snapshotGeneration = room.dirtyGeneration
     const writeViewers = room.dirtyViewers
     const writeOnline = room.dirtyOnline
     room.dirtyViewers = false
@@ -210,6 +233,9 @@ async function flushScopeRoom(context: WsDurableContext, room: ScopeRoomState): 
       }
       if (writes.length > 0) await Promise.all(writes)
       await scheduleScopeRoomAlarm(context, room)
+      if (snapshotGeneration > room.flushedGeneration) {
+        room.flushedGeneration = snapshotGeneration
+      }
     })().finally(() => {
       if (room.flushPromise === pending) room.flushPromise = null
     })
@@ -311,9 +337,11 @@ export async function handleScopeRoomAlarm(context: WsDurableContext): Promise<b
   // Scope rooms never accept WebSockets; skip storage reads on active user/machine DO alarms.
   if (context.ctx.getWebSockets().length > 0) return false
   const room = await ensureScopeRoomHydrated(context)
+  while (room.flushPromise) {
+    await room.flushPromise
+  }
   room.alarmKnown = false
   room.scheduledAlarmMs = null
-  if (room.flushPromise) await room.flushPromise
   if (room.activeViewers.size === 0 && room.onlineUsers.size === 0) {
     return false
   }
@@ -322,10 +350,12 @@ export async function handleScopeRoomAlarm(context: WsDurableContext): Promise<b
   const expiredViewers = pruneStale(room, room.activeViewers, now)
   const expiredOnline = pruneStale(room, room.onlineUsers, now)
 
-  if (expiredViewers.length > 0) room.dirtyViewers = true
-  if (expiredOnline.length > 0) room.dirtyOnline = true
-  if (room.dirtyViewers || room.dirtyOnline) {
-    await flushScopeRoom(context, room)
+  if (expiredViewers.length > 0 || expiredOnline.length > 0) {
+    const targetGeneration = markScopeRoomDirty(room, {
+      viewers: expiredViewers.length > 0,
+      online: expiredOnline.length > 0,
+    })
+    await flushScopeRoom(context, room, targetGeneration)
   } else {
     await scheduleScopeRoomAlarm(context, room)
   }
@@ -645,8 +675,7 @@ export async function handleScopeRoomFetch(
     const { room } = hydrated
     const onlinePruned = pruneStale(room, room.onlineUsers, now)
     if (onlinePruned.length > 0) {
-      room.dirtyOnline = true
-      await flushScopeRoom(context, room)
+      await flushScopeRoom(context, room, markScopeRoomDirty(room, { online: true }))
     }
     return Response.json({ ok: true, onlineUserIds: [...room.onlineUsers.keys()] })
   }
@@ -684,9 +713,11 @@ export async function handleScopeRoomFetch(
         onlineChanged = true
       }
     }
-    room.dirtyViewers = true
-    if (onlineChanged) room.dirtyOnline = true
-    await flushScopeRoom(context, room)
+    await flushScopeRoom(
+      context,
+      room,
+      markScopeRoomDirty(room, { viewers: true, online: onlineChanged }),
+    )
     if (becameOnline && room.activeViewers.size > 0) {
       const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
       if (recipients.length > 0) {
@@ -722,9 +753,11 @@ export async function handleScopeRoomFetch(
     } else {
       room.onlineUsers.delete(body.userId)
     }
-    room.dirtyOnline = true
-    if (viewersPruned) room.dirtyViewers = true
-    await flushScopeRoom(context, room)
+    await flushScopeRoom(
+      context,
+      room,
+      markScopeRoomDirty(room, { online: true, viewers: viewersPruned }),
+    )
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
     const event = {
       type: WS_EVENTS.PRESENCE_UPDATE,
@@ -766,9 +799,11 @@ export async function handleScopeRoomFetch(
       if (!room.onlineUsers.has(uid)) becameOnlineIds.push(uid)
       touchRoomEntry(room, room.onlineUsers, uid, now)
     }
-    room.dirtyOnline = true
-    if (viewersPruned) room.dirtyViewers = true
-    await flushScopeRoom(context, room)
+    await flushScopeRoom(
+      context,
+      room,
+      markScopeRoomDirty(room, { online: true, viewers: viewersPruned }),
+    )
     if (becameOnlineIds.length > 0 && room.activeViewers.size > 0) {
       const activeViewerIds = [...room.activeViewers.keys()]
       await settleWithConcurrency(becameOnlineIds, async (uid) => {
@@ -801,8 +836,7 @@ export async function handleScopeRoomFetch(
     const { room } = hydrated
     const viewersPruned = pruneStale(room, room.activeViewers, now).length > 0
     if (viewersPruned) {
-      room.dirtyViewers = true
-      await flushScopeRoom(context, room)
+      await flushScopeRoom(context, room, markScopeRoomDirty(room, { viewers: true }))
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
     const notified = await fanOutToRecipientsWithRelay(context, recipients, normalized.event)
@@ -825,8 +859,7 @@ export async function handleScopeRoomFetch(
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
     if (pruneStale(room, room.activeViewers, now).length > 0) {
-      room.dirtyViewers = true
-      await flushScopeRoom(context, room)
+      await flushScopeRoom(context, room, markScopeRoomDirty(room, { viewers: true }))
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.senderUserId)
     const notified = await fanOutToRecipientsWithRelay(context, recipients, normalized.event)
