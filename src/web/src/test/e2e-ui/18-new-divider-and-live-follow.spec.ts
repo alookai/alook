@@ -775,3 +775,50 @@ test("controlled upward release before native movement prevents HTML tail resize
     await finishAndAttach(page, testInfo)
   }
 })
+
+test("floating New pill stays hidden while the first unread message is still visible across desktop and mobile", async ({ caseActors }) => {
+  test.setTimeout(90_000)
+  const actors = await caseActors(["alice", "bob"])
+  const { seedServer, seedChannel, seedJoinServer, seedMessage } = actors.seed
+  const serverId = await seedServer("alice", `New Pill Visibility ${Date.now()}`)
+  await seedJoinServer("alice", "bob", serverId)
+  const { page } = await actors.asUser("alice")
+  const scroller = page.getByTestId(tid.messageScroller)
+  const divider = page.getByTestId(tid.newDivider)
+  const jumpToNew = page.getByTestId(tid.scrollToNew)
+
+  const seedCase = async (name: string, extraBacklog = 0) => {
+    const channelId = await seedChannel("alice", serverId, name)
+    let readThroughId = ""
+    for (let i = 0; i < 6; i++) readThroughId = await seedMessage("alice", channelId, `read history ${i}`)
+    await setReadCheckpoint(actors, channelId, readThroughId)
+    const firstUnreadId = await seedMessage("bob", channelId, `first unread\n${Array.from({ length: 28 }, (_, i) => `unread line ${i}`).join("\n\n")}`)
+    for (let i = 0; i < extraBacklog; i++) await seedMessage("bob", channelId, `backlog ${i}\n${Array.from({ length: 10 }, (_, l) => `backlog line ${l}`).join("\n\n")}`)
+    return { channelId, firstUnreadId }
+  }
+
+  for (const [label, viewport] of [["desktop", { width: 1280, height: 600 }], ["mobile", { width: 390, height: 700 }]] as const) {
+    const { channelId, firstUnreadId } = await seedCase(`new-pill-${label}`)
+    await page.setViewportSize(viewport)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true")
+    await expect.poll(() => divider.evaluate((el, id) => el.getBoundingClientRect().bottom <= el.closest(`[data-testid="${id}"]`)!.getBoundingClientRect().top, tid.messageScroller)).toBe(true)
+    await expect.poll(() => page.getByTestId(tid.message(firstUnreadId)).evaluate((el, id) => el.getBoundingClientRect().bottom > el.closest(`[data-testid="${id}"]`)!.getBoundingClientRect().top, tid.messageScroller)).toBe(true)
+    await expect(jumpToNew).toHaveCount(0)
+  }
+
+  const backlog = await seedCase("new-pill-backlog", 8)
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${backlog.channelId}`)
+  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true")
+  await expect(jumpToNew).toBeVisible()
+  const backlogFirst = page.getByTestId(tid.message(backlog.firstUnreadId))
+  await scroller.hover()
+  for (let step = 0; step < 30; step++) {
+    const visible = await backlogFirst.evaluate((el, id) => Boolean(el.closest(`[data-testid="${id}"]`) && el.getBoundingClientRect().bottom > el.closest(`[data-testid="${id}"]`)!.getBoundingClientRect().top), tid.messageScroller).catch(() => false)
+    if (visible) break
+    await page.mouse.wheel(0, -320)
+    await page.waitForTimeout(30)
+  }
+  await expect(jumpToNew).toBeHidden()
+})
