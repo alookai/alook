@@ -1,7 +1,11 @@
 import { createLogger, type MobilePushQueueTaskV1 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
-import { buildPushNotificationPayload } from "./notification-payload"
+import {
+  buildPushNotificationCopy,
+  buildPushNotificationPayload,
+  type PushNotificationCopy,
+} from "./notification-payload"
 import { sendApnsNotification } from "./providers/apns"
 import {
   getFcmAccessToken,
@@ -94,11 +98,16 @@ export function createMobilePushBatchContext(
       : dependencies.listDevicesForUsers(db, eligibleUserIds)
   })
   const loadTarget = memoizeAsync((messageId) => dependencies.getTarget(db, messageId))
+  const loadCopy = memoizeAsync(async (messageId): Promise<PushNotificationCopy | null> => {
+    const target = await loadTarget(messageId)
+    return target ? buildPushNotificationCopy(target) : null
+  })
 
   return {
     getEligibility: async (messageId: string, userId: string) => (await loadEligibility(messageId)).get(userId),
     getActiveDevices: async (messageId: string, userId: string) => (await loadDevices(messageId)).get(userId) ?? [],
     getTarget: (messageId: string) => loadTarget(messageId),
+    getNotificationCopy: (messageId: string) => loadCopy(messageId),
   }
 }
 
@@ -147,7 +156,9 @@ export async function processMobilePush(
   const target = await ctx.getTarget(task.messageId)
   if (!target) return { outcome: "skip", reason: "message_missing" }
 
-  const payload = await dependencies.buildPayload(target, task.userId)
+  const payload = dependencies.buildPayload === defaultDependencies.buildPayload
+    ? await buildPushNotificationPayload(target, task.userId, (await ctx.getNotificationCopy(task.messageId)) ?? undefined)
+    : await dependencies.buildPayload(target, task.userId)
   const results = await Promise.all(devices.map(async (device) => {
     const startedAt = Date.now()
     const provider: PushProvider = device.platform === "ios" ? "apns" : "fcm"

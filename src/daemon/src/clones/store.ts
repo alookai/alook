@@ -11,17 +11,22 @@ import {
 import {
   CLONE_HANDLE_RE,
   appendJsonlRecord,
+  collectUnreadFromIndex,
   compactJsonlFile,
   cursorKey,
   extractMentionTargets,
   formatLocalChannelRef,
   loadJsonlIndex,
   loadPersistedClones,
+  lowerBoundSeq,
   normalizeHandle,
   parseLastSpokeAt,
+  pushThreadIndexEntry,
   readEntriesFromFile,
+  recordMessageReferencedHandles,
   sanitizeAgentId,
   savePersistedClones,
+  selectHistorySlice,
   toWireMessage,
   type MsgIndexEntry,
   type PersistedCloneRecord,
@@ -71,6 +76,8 @@ interface AgentLocalState {
   fileSize: number;
   nextSeq: number;
   index: MsgIndexEntry[];
+  indexByThread: Map<number | null, MsgIndexEntry[]>;
+  referencedHandles: Set<string>;
   clones: Map<string, LocalCloneRecord>;
   usedHandles: Set<string>;
   cloneThreads: Map<string, Set<number | null>>;
@@ -193,7 +200,8 @@ export class LocalClonesStore {
   }
 
   private isHandleReferencedInLog(state: AgentLocalState, lower: string): boolean {
-    if (state.index.some((e) => e.senderLower === lower)) return true;
+    if (state.referencedHandles.has(lower)) return true;
+    if (CLONE_HANDLE_RE.test(lower)) return false;
     if (state.index.length === 0 || !fs.existsSync(state.filePath)) return false;
     const raw = fs.readFileSync(state.filePath, "utf8");
     if (!raw.toLowerCase().includes(`@${lower}`)) return false;
@@ -237,6 +245,8 @@ export class LocalClonesStore {
       fileSize: loaded.fileSize,
       nextSeq: loaded.nextSeq,
       index: loaded.index,
+      indexByThread: loaded.indexByThread,
+      referencedHandles: loaded.referencedHandles,
       clones: new Map(),
       usedHandles: loaded.usedHandles,
       cloneThreads: new Map(),
@@ -287,15 +297,8 @@ export class LocalClonesStore {
     for (const key of this.reservedHandleCounts.keys()) {
       if (key.startsWith(reservePrefix)) used.add(key.slice(reservePrefix.length));
     }
-    for (const entry of state.index) {
-      if (entry.senderRole === "clone") used.add(entry.senderLower);
-    }
-    if (state.index.length > 0) {
-      for (const msg of readEntriesFromFile(state.filePath, state.index)) {
-        for (const handle of extractMentionTargets(msg.text).handlesLower) {
-          if (CLONE_HANDLE_RE.test(handle)) used.add(handle);
-        }
-      }
+    for (const handle of state.referencedHandles) {
+      if (CLONE_HANDLE_RE.test(handle)) used.add(handle);
     }
     state.usedHandles = used;
   }
@@ -333,6 +336,8 @@ export class LocalClonesStore {
       { maxMessagesPerAgent: this.maxMessagesPerAgent, maxFileBytes: this.maxFileBytes },
     );
     state.index = compacted.index;
+    state.indexByThread = compacted.indexByThread;
+    state.referencedHandles = compacted.referencedHandles;
     state.fileSize = compacted.fileSize;
     this.rebuildUsedHandles(agentId, state);
   }
@@ -340,6 +345,8 @@ export class LocalClonesStore {
   private appendRawRecord(agentId: string, state: AgentLocalState, record: StoredLocalMessage): Message {
     const appended = appendJsonlRecord(this.stateDir, state.filePath, state.fileSize, record);
     state.index.push(appended.entry);
+    pushThreadIndexEntry(state.indexByThread, appended.entry);
+    recordMessageReferencedHandles(state.referencedHandles, appended.entry.senderLower, record.text);
     state.fileSize = appended.nextFileSize;
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
       this.compact(agentId, state);
@@ -673,33 +680,8 @@ export class LocalClonesStore {
   ): Page<Message> {
     const state = this.getOrLoadAgent(agentId);
     const limit = Math.min(100, Math.max(1, query.limit ?? 50));
-    const scoped = state.index.filter((e) => e.threadSeq === query.threadSeq);
-
-    let selected: MsgIndexEntry[];
-    let hasMore = false;
-
-    if (query.around !== undefined) {
-      const target = query.around;
-      let pivot = scoped.findIndex((e) => e.seq >= target);
-      if (pivot === -1) pivot = scoped.length;
-      const halfBefore = Math.floor(limit / 2);
-      const start = Math.max(0, pivot - halfBefore);
-      const end = Math.min(scoped.length, start + limit);
-      const adjustedStart = Math.max(0, end - limit);
-      selected = scoped.slice(adjustedStart, end);
-      hasMore = adjustedStart > 0 || end < scoped.length;
-    } else if (query.after !== undefined) {
-      const matching = scoped.filter((e) => e.seq > query.after!);
-      hasMore = matching.length > limit;
-      selected = matching.slice(0, limit);
-    } else if (query.before !== undefined) {
-      const matching = scoped.filter((e) => e.seq < query.before!);
-      hasMore = matching.length > limit;
-      selected = matching.slice(-limit);
-    } else {
-      hasMore = scoped.length > limit;
-      selected = scoped.slice(-limit);
-    }
+    const scoped = state.indexByThread.get(query.threadSeq) ?? [];
+    const { selected, hasMore } = selectHistorySlice(scoped, query, limit);
 
     const rows = readEntriesFromFile(state.filePath, selected);
     return {
@@ -718,18 +700,16 @@ export class LocalClonesStore {
     const allowedThreads = isMain ? null : state.cloneThreads.get(mKey);
     if (!isMain && (!allowedThreads || allowedThreads.size === 0)) return [];
     const bornAtSeq = isMain ? 0 : (state.cloneBornAtSeq.get(mKey) ?? 0);
-    const unread: MsgIndexEntry[] = [];
-    for (const entry of state.index) {
-      if (allowedThreads && !allowedThreads.has(entry.threadSeq)) continue;
-      if (!isMain && entry.mainOnly) continue;
-      if (isMain ? entry.senderRole === "main" : entry.senderLower === mKey) continue;
-      const cKey = cursorKey(mKey, entry.threadSeq);
-      const stored = includeDelivered
-        ? (state.cursors.get(cKey) ?? 0)
-        : Math.max(state.cursors.get(cKey) ?? 0, state.deliveredSeqs.get(cKey) ?? 0);
-      if (entry.seq > Math.max(stored, bornAtSeq)) unread.push(entry);
-    }
-    return unread;
+    return collectUnreadFromIndex({
+      indexByThread: state.indexByThread,
+      cursors: state.cursors,
+      deliveredSeqs: state.deliveredSeqs,
+      allowedThreads: allowedThreads ?? null,
+      mKey,
+      isMain,
+      includeDelivered,
+      bornAtSeq,
+    });
   }
 
   private allocateLocalBeacon(
@@ -817,13 +797,15 @@ export class LocalClonesStore {
     }
     const bornAtSeq = isMain ? 0 : (state.cloneBornAtSeq.get(mKey) ?? 0);
     const lastRead = Math.max(state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0, bornAtSeq);
+    const entries = state.indexByThread.get(threadSeq);
     let unreadCount = 0;
     let latestSeq = 0;
-    for (const entry of state.index) {
-      if (entry.threadSeq !== threadSeq) continue;
-      if (!isMain && entry.mainOnly) continue;
-      if (isMain ? entry.senderRole === "main" : entry.senderLower === mKey) continue;
-      if (entry.seq > lastRead) {
+    if (entries && entries.length > 0) {
+      const start = lowerBoundSeq(entries, lastRead + 1);
+      for (let i = start; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        if (!isMain && entry.mainOnly) continue;
+        if (isMain ? entry.senderRole === "main" : entry.senderLower === mKey) continue;
         unreadCount += 1;
         if (entry.seq > latestSeq) latestSeq = entry.seq;
       }

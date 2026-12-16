@@ -64,6 +64,21 @@ describe("extractChannelRefsFromText", () => {
   it("returns empty array fast when text has no slash", () => {
     expect(extractChannelRefsFromText("plain message without refs")).toEqual([])
   })
+
+  it("handles precheck fast-path, work/dm/group refs, tilde fences, and repeated calls without lastIndex drift", () => {
+    expect(extractChannelRefsFromText("paths like /usr/local/bin and a/b/c have no refs")).toEqual([])
+    const input = [
+      "See /.work/ab12cd34#3, /.dm/alice#0042, and /.group/12ab34cd#9.",
+      "~~~",
+      "/.work/deadbeef#1",
+      "~~~",
+      "Ignore https://example.com/.work/cafebabe#2",
+    ].join("\n")
+    const expected = ["/.work/ab12cd34#3", "/.dm/alice#0042", "/.group/12ab34cd#9"]
+    expect(extractChannelRefsFromText(input)).toEqual(expected)
+    expect(extractChannelRefsFromText(input)).toEqual(expected)
+    expect(CHANNEL_REF_RE.lastIndex).toBe(0)
+  })
 })
 
 describe("SERVER_REF_RE", () => {
