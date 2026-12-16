@@ -473,7 +473,8 @@
   border-radius: calc(var(--radius) + 2px);
 }
 
-.tableScroll {
+.tableScroll,
+.prose :global(.ProseMirror .tableWrapper) {
   margin-block: 1.2rem;
   max-width: 100%;
   overflow-x: auto;
@@ -484,17 +485,21 @@
 }
 
 .prose table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .prose :global(.ProseMirror table) {
+  display: block;
+  max-width: 100%;
   margin-block: 1.2rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow: hidden;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--card);
 }
 
@@ -505,6 +510,8 @@
   vertical-align: top;
   border-bottom: 1px solid var(--border);
   border-right: 1px solid var(--border);
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .prose tr > :last-child {
@@ -518,6 +525,15 @@
 .prose th {
   background: color-mix(in oklab, var(--muted) 65%, var(--card));
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.prose td {
+  max-width: 24rem;
+}
+
+.prose td code {
+  white-space: nowrap;
 }
 
 .prose hr {
