@@ -21,8 +21,8 @@
 .inlineTitle::placeholder, .inlineKicker::placeholder, .inlineBody::placeholder { color: var(--slide-muted); opacity: 0.45; }
 .inlineBody { flex: 1; min-height: 160px; max-height: 280px; width: 100%; resize: none; background: transparent; border: 0; outline: none; color: var(--slide-muted); font-family: var(--slide-body-font); font-size: 22px; line-height: 1.55; }
 
-.navPill { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 9999px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--e1, 0 2px 8px rgb(0 0 0 / 8%)); }
-.dotBtn { width: 6px; height: 6px; border-radius: 9999px; background: var(--border); border: 0; padding: 0; cursor: pointer; outline: none; transition: width 150ms ease, background-color 150ms ease; }
+.navPill { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 30; max-width: calc(100% - 24px); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 9999px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--e1, 0 2px 8px rgb(0 0 0 / 8%)); }
+.dotBtn { width: 6px; height: 6px; flex-shrink: 0; border-radius: 9999px; background: var(--border); border: 0; padding: 0; cursor: pointer; outline: none; transition: width 150ms ease, background-color 150ms ease; }
 .dotBtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .dotBtn[data-active="true"] { width: 18px; background: var(--slide-accent, var(--primary)); }
 @media (prefers-reduced-motion: reduce) { .stageCanvas li, .dotBtn { transition: none; } }
