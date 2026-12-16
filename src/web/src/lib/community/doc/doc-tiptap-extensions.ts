@@ -137,6 +137,21 @@ export const DocTable = Node.create({
   renderHTML({ HTMLAttributes }) {
     return ["table", mergeAttributes(HTMLAttributes), ["tbody", 0]]
   },
+
+  addNodeView() {
+    return () => {
+      const wrapper = document.createElement("div")
+      wrapper.className = "tableWrapper"
+      const table = document.createElement("table")
+      const tbody = document.createElement("tbody")
+      table.appendChild(tbody)
+      wrapper.appendChild(table)
+      return {
+        dom: wrapper,
+        contentDOM: tbody,
+      }
+    }
+  },
 })
 
 export const DocTableRow = Node.create({

@@ -292,7 +292,7 @@ body {
 .doc-prose tbody tr:last-child td { border-bottom: 0; }
 .doc-prose th { background: var(--well); font-weight: 600; white-space: nowrap; }
 .doc-prose td { max-width: 24rem; }
-.doc-prose td code { white-space: nowrap; }
+.doc-prose td code { overflow-wrap: anywhere; }
 .doc-prose hr { border: 0; border-top: 1px solid var(--line); margin-block: 2rem; }
 .doc-prose img { max-width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); display: block; }
 .doc-toc { display: none; }

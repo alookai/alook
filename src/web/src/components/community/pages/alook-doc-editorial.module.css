@@ -492,17 +492,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.prose :global(.ProseMirror table) {
-  display: block;
-  max-width: 100%;
-  margin-block: 1.2rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  background: var(--card);
-}
-
 .prose th,
 .prose td {
   padding: 0.5rem 0.8rem;
@@ -533,7 +522,7 @@
 }
 
 .prose td code {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .prose hr {

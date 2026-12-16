@@ -172,7 +172,7 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain("On this page")
     expect(html).toContain(".doc-prose table { width: max-content; min-width: 100%;")
     expect(html).toContain("overflow-wrap: break-word; word-break: normal;")
-    expect(html).toContain(".doc-prose td code { white-space: nowrap; }")
+    expect(html).toContain(".doc-prose td code { overflow-wrap: anywhere; }")
 
     getSpy.mockClear()
     const notModified = await app.request(

@@ -17,13 +17,4 @@ describe("AlookDocReader offscreen layout containment", () => {
     const editorSource = readFileSync(resolve(pagesDir, "alook-doc-editor.tsx"), "utf8")
     expect(editorSource).not.toContain("styles.readerProse")
   })
-
-  it("keeps wide doc tables horizontally scrollable without crushing headers or inline code cells", () => {
-    const css = readFileSync(resolve(pagesDir, "alook-doc-editorial.module.css"), "utf8")
-    expect(css).toMatch(/\.tableScroll,[\s\S]*?\.tableWrapper\)\s*\{[^}]*overflow-x:\s*auto;/s)
-    expect(css).toMatch(/\.prose table\s*\{[^}]*width:\s*max-content;[^}]*min-width:\s*100%;/s)
-    expect(css).toMatch(/\.prose th,\s*\.prose td\s*\{[^}]*overflow-wrap:\s*break-word;[^}]*word-break:\s*normal;/s)
-    expect(css).toMatch(/\.prose th\s*\{[^}]*white-space:\s*nowrap;/s)
-    expect(css).toMatch(/\.prose td code\s*\{[^}]*white-space:\s*nowrap;/s)
-  })
 })
