@@ -7,7 +7,7 @@ import {
   createPreparedInternalBrowserBroadcastRequest,
   prepareInternalBrowserBroadcastPayload,
 } from "../internal-user-broadcast"
-import { settleInBatches } from "../settle-in-batches"
+import { settleInBatches, settleWithConcurrency } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 
 const ROOM_HOP_MAX_RECIPIENTS = 399
@@ -37,11 +37,21 @@ function relayBatchPresenceRoomDoName(hop: number): string {
   return `room:relay:batch-presence:${hop}`
 }
 
+const ROOM_EVENT_FANOUT_CONCURRENCY = 4
+const ALARM_FETCH_FAILED = Symbol("alarm-fetch-failed")
+
 export type ScopeRoomState = {
   hydrated: boolean
   hydratePromise: Promise<void> | null
   activeViewers: Map<string, number>
   onlineUsers: Map<string, number>
+  lastTimestamp: number
+  orderDirty: boolean
+  alarmKnown: boolean
+  scheduledAlarmMs: number | null
+  dirtyViewers: boolean
+  dirtyOnline: boolean
+  flushPromise: Promise<void> | null
 }
 
 export function createScopeRoomState(): ScopeRoomState {
@@ -50,6 +60,13 @@ export function createScopeRoomState(): ScopeRoomState {
     hydratePromise: null,
     activeViewers: new Map(),
     onlineUsers: new Map(),
+    lastTimestamp: Number.NEGATIVE_INFINITY,
+    orderDirty: false,
+    alarmKnown: false,
+    scheduledAlarmMs: null,
+    dirtyViewers: false,
+    dirtyOnline: false,
+    flushPromise: null,
   }
 }
 
@@ -80,6 +97,41 @@ function parseTimestampRecord(raw: unknown): Array<[string, number]> {
   return entries
 }
 
+function touchRoomEntry(room: ScopeRoomState, map: Map<string, number>, id: string, now: number): void {
+  if (now < room.lastTimestamp) {
+    room.orderDirty = true
+  } else {
+    room.lastTimestamp = now
+  }
+  map.delete(id)
+  map.set(id, now)
+}
+
+function hydrateOrderedTimestampMap(
+  room: ScopeRoomState,
+  target: Map<string, number>,
+  raw: unknown,
+): void {
+  const entries = parseTimestampRecord(raw)
+  if (entries.length === 0) return
+  if (target.size === 0) {
+    entries.sort((a, b) => a[1] - b[1])
+    for (const [id, ts] of entries) {
+      target.set(id, ts)
+      if (ts > room.lastTimestamp) room.lastTimestamp = ts
+    }
+    return
+  }
+  for (const [id, ts] of entries) {
+    const existing = target.get(id) ?? 0
+    if (ts > existing) {
+      target.set(id, ts)
+      if (ts > room.lastTimestamp) room.lastTimestamp = ts
+    }
+  }
+  room.orderDirty = true
+}
+
 async function ensureScopeRoomHydrated(context: WsDurableContext): Promise<ScopeRoomState> {
   const room = context.scopeRoom
   if (room.hydrated) return room
@@ -87,17 +139,18 @@ async function ensureScopeRoomHydrated(context: WsDurableContext): Promise<Scope
     room.hydratePromise = (async () => {
       const storage = context.ctx.storage
       if (storage?.get) {
-        const [storedViewers, storedOnline] = await Promise.all([
+        const [storedViewers, storedOnline, existingAlarm] = await Promise.all([
           storage.get<Record<string, number>>(SCOPE_ROOM_ACTIVE_VIEWERS_KEY),
           storage.get<Record<string, number>>(SCOPE_ROOM_ONLINE_USERS_KEY),
+          typeof storage.getAlarm === "function"
+            ? storage.getAlarm().catch(() => ALARM_FETCH_FAILED)
+            : Promise.resolve(ALARM_FETCH_FAILED),
         ])
-        for (const [id, ts] of parseTimestampRecord(storedViewers)) {
-          const existing = room.activeViewers.get(id) ?? 0
-          if (ts > existing) room.activeViewers.set(id, ts)
-        }
-        for (const [id, ts] of parseTimestampRecord(storedOnline)) {
-          const existing = room.onlineUsers.get(id) ?? 0
-          if (ts > existing) room.onlineUsers.set(id, ts)
+        hydrateOrderedTimestampMap(room, room.activeViewers, storedViewers)
+        hydrateOrderedTimestampMap(room, room.onlineUsers, storedOnline)
+        if (existingAlarm !== ALARM_FETCH_FAILED) {
+          room.alarmKnown = true
+          room.scheduledAlarmMs = typeof existingAlarm === "number" ? existingAlarm : null
         }
       }
       room.hydrated = true
@@ -137,9 +190,45 @@ async function persistScopeRoomMap<T>(
   } catch { }
 }
 
-function pruneStale(map: Map<string, number>, now: number): string[] {
+async function flushScopeRoom(context: WsDurableContext, room: ScopeRoomState): Promise<void> {
+  while (room.dirtyViewers || room.dirtyOnline || room.flushPromise) {
+    if (room.flushPromise) {
+      await room.flushPromise
+      continue
+    }
+    const writeViewers = room.dirtyViewers
+    const writeOnline = room.dirtyOnline
+    room.dirtyViewers = false
+    room.dirtyOnline = false
+    const pending = (async () => {
+      const writes: Promise<void>[] = []
+      if (writeViewers) {
+        writes.push(persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers))
+      }
+      if (writeOnline) {
+        writes.push(persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers))
+      }
+      if (writes.length > 0) await Promise.all(writes)
+      await scheduleScopeRoomAlarm(context, room)
+    })().finally(() => {
+      if (room.flushPromise === pending) room.flushPromise = null
+    })
+    room.flushPromise = pending
+    await pending
+  }
+}
+
+function pruneStale(room: ScopeRoomState, map: Map<string, number>, now: number): string[] {
   const cutoff = now - ROOM_ENTRY_TTL_MS
   const expired: string[] = []
+  if (!room.orderDirty) {
+    for (const [id, updatedAt] of map) {
+      if (updatedAt > cutoff) break
+      map.delete(id)
+      expired.push(id)
+    }
+    return expired
+  }
   for (const [id, updatedAt] of map) {
     if (updatedAt <= cutoff) {
       map.delete(id)
@@ -150,6 +239,13 @@ function pruneStale(map: Map<string, number>, now: number): string[] {
 }
 
 function earliestRoomEntryTimestamp(room: ScopeRoomState): number | null {
+  if (!room.orderDirty) {
+    const earliestViewer = room.activeViewers.values().next().value
+    const earliestOnline = room.onlineUsers.values().next().value
+    if (earliestViewer === undefined) return earliestOnline ?? null
+    if (earliestOnline === undefined) return earliestViewer
+    return earliestViewer < earliestOnline ? earliestViewer : earliestOnline
+  }
   let earliest: number | null = null
   for (const ts of room.activeViewers.values()) {
     if (earliest === null || ts < earliest) earliest = ts
@@ -166,51 +262,89 @@ async function scheduleScopeRoomAlarm(context: WsDurableContext, room: ScopeRoom
   try {
     const earliest = earliestRoomEntryTimestamp(room)
     if (earliest === null) {
-      if (typeof storage.deleteAlarm === "function") await storage.deleteAlarm()
+      if (typeof storage.deleteAlarm === "function" && (!room.alarmKnown || room.scheduledAlarmMs !== null)) {
+        await storage.deleteAlarm()
+      }
+      room.alarmKnown = true
+      room.scheduledAlarmMs = null
       return
     }
     const targetMs = Math.max(Date.now() + 1_000, earliest + ROOM_ENTRY_TTL_MS)
-    const current = typeof storage.getAlarm === "function" ? await storage.getAlarm() : null
-    if (current == null || current !== targetMs) {
+    if (!room.alarmKnown && typeof storage.getAlarm === "function") {
+      const current = await storage.getAlarm().catch(() => ALARM_FETCH_FAILED)
+      if (current !== ALARM_FETCH_FAILED) {
+        room.scheduledAlarmMs = typeof current === "number" ? current : null
+        room.alarmKnown = true
+      }
+    }
+    if (!room.alarmKnown || room.scheduledAlarmMs === null || room.scheduledAlarmMs !== targetMs) {
       await storage.setAlarm(targetMs)
+      room.scheduledAlarmMs = targetMs
+      room.alarmKnown = true
     }
   } catch { }
+}
+
+function partitionRelayHop0<T>(
+  items: readonly T[],
+  maxPerHop: number,
+): { direct: readonly T[]; relayChunks: Array<{ hop: number; items: readonly T[] }> } {
+  if (items.length <= maxPerHop) return { direct: items, relayChunks: [] }
+  const maxTotalSubrequests = maxPerHop + 1
+  let relayCount = Math.min(MAX_RELAY_HOPS, Math.ceil((items.length - maxPerHop) / maxPerHop))
+  while (relayCount < MAX_RELAY_HOPS && (maxTotalSubrequests - relayCount) + relayCount * maxPerHop < items.length) {
+    relayCount += 1
+  }
+  const directCount = Math.max(0, maxTotalSubrequests - relayCount)
+  const direct = items.slice(0, directCount)
+  const relayChunks: Array<{ hop: number; items: readonly T[] }> = []
+  let cursor = directCount
+  for (let h = 1; h <= relayCount && cursor < items.length; h += 1) {
+    const end = h === MAX_RELAY_HOPS ? items.length : Math.min(items.length, cursor + maxPerHop)
+    relayChunks.push({ hop: h, items: items.slice(cursor, end) })
+    cursor = end
+  }
+  return { direct, relayChunks }
 }
 
 export async function handleScopeRoomAlarm(context: WsDurableContext): Promise<boolean> {
   // Scope rooms never accept WebSockets; skip storage reads on active user/machine DO alarms.
   if (context.ctx.getWebSockets().length > 0) return false
   const room = await ensureScopeRoomHydrated(context)
+  room.alarmKnown = false
+  room.scheduledAlarmMs = null
+  if (room.flushPromise) await room.flushPromise
   if (room.activeViewers.size === 0 && room.onlineUsers.size === 0) {
     return false
   }
 
   const now = Date.now()
-  const expiredViewers = pruneStale(room.activeViewers, now)
-  const expiredOnline = pruneStale(room.onlineUsers, now)
+  const expiredViewers = pruneStale(room, room.activeViewers, now)
+  const expiredOnline = pruneStale(room, room.onlineUsers, now)
 
-  if (expiredViewers.length > 0) {
-    await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
+  if (expiredViewers.length > 0) room.dirtyViewers = true
+  if (expiredOnline.length > 0) room.dirtyOnline = true
+  if (room.dirtyViewers || room.dirtyOnline) {
+    await flushScopeRoom(context, room)
+  } else {
+    await scheduleScopeRoomAlarm(context, room)
   }
-  if (expiredOnline.length > 0) {
-    await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
-    if (room.activeViewers.size > 0) {
-      for (const expiredUserId of expiredOnline) {
-        // Re-check live state before broadcasting offline: the user may have
-        // reconnected while an earlier fan-out awaited network I/O.
-        if (room.onlineUsers.has(expiredUserId)) continue
-        const recipients = [...room.activeViewers.keys()].filter((id) => id !== expiredUserId)
-        if (recipients.length === 0) continue
-        await fanOutToRecipientsWithRelay(context, recipients, {
-          type: WS_EVENTS.PRESENCE_UPDATE,
-          userId: expiredUserId,
-          online: false,
-        })
-      }
+
+  if (expiredOnline.length > 0 && room.activeViewers.size > 0) {
+    for (const expiredUserId of expiredOnline) {
+      // Re-check live state before broadcasting offline: the user may have
+      // reconnected while an earlier fan-out awaited network I/O.
+      if (room.onlineUsers.has(expiredUserId)) continue
+      const recipients = [...room.activeViewers.keys()].filter((id) => id !== expiredUserId)
+      if (recipients.length === 0) continue
+      await fanOutToRecipientsWithRelay(context, recipients, {
+        type: WS_EVENTS.PRESENCE_UPDATE,
+        userId: expiredUserId,
+        online: false,
+      })
     }
   }
 
-  await scheduleScopeRoomAlarm(context, room)
   return true
 }
 
@@ -221,39 +355,48 @@ export async function fanOutToRecipientsWithRelay(
   hop = 0,
 ): Promise<number> {
   if (recipients.length === 0) return 0
-  const direct = recipients.slice(0, ROOM_HOP_MAX_RECIPIENTS)
-  const remainder = recipients.slice(ROOM_HOP_MAX_RECIPIENTS)
+  const { direct, relayChunks } = hop === 0
+    ? partitionRelayHop0(recipients, ROOM_HOP_MAX_RECIPIENTS)
+    : {
+        direct: recipients.slice(0, ROOM_HOP_MAX_RECIPIENTS),
+        relayChunks: recipients.length > ROOM_HOP_MAX_RECIPIENTS && hop < MAX_RELAY_HOPS
+          ? [{ hop: hop + 1, items: recipients.slice(ROOM_HOP_MAX_RECIPIENTS) }]
+          : [],
+      }
   let preparedPayload: ReturnType<typeof prepareInternalBrowserBroadcastPayload>
   try {
     preparedPayload = prepareInternalBrowserBroadcastPayload(payload)
   } catch {
     return 0
   }
-  const results = await settleInBatches(direct, async (viewerId) => {
+  const directPromise = settleWithConcurrency(direct, async (viewerId) => {
     const doId = context.env.WS_DO.idFromName("user:" + viewerId)
     const stub = context.env.WS_DO.get(doId)
     await stub.fetch(createPreparedInternalBrowserBroadcastRequest(viewerId, preparedPayload))
   }, context.subrequestBatchSize)
-  let notified = results.filter((result) => result.status === "fulfilled").length
 
-  if (remainder.length > 0 && hop < MAX_RELAY_HOPS) {
+  const relayPromises = relayChunks.map(async (chunk) => {
     try {
-      const nextHop = hop + 1
-      const relayId = context.env.WS_DO.idFromName(relayBroadcastRoomDoName(nextHop))
+      const relayId = context.env.WS_DO.idFromName(relayBroadcastRoomDoName(chunk.hop))
       const relayStub = context.env.WS_DO.get(relayId)
       const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipients: remainder, payload, hop: nextHop }),
+        body: JSON.stringify({ recipients: chunk.items, payload, hop: chunk.hop }),
       }))
       if (resp.ok) {
         const data = await resp.json() as { notified?: unknown }
         if (typeof data.notified === "number" && Number.isFinite(data.notified)) {
-          notified += data.notified
+          return data.notified
         }
       }
     } catch { }
-  }
+    return 0
+  })
+
+  const [results, relayCounts] = await Promise.all([directPromise, Promise.all(relayPromises)])
+  let notified = results.filter((result) => result.status === "fulfilled").length
+  for (const count of relayCounts) notified += count
   return notified
 }
 
@@ -263,10 +406,16 @@ export async function checkHumansOnlineWithRelay(
   hop = 0,
 ): Promise<string[]> {
   if (userIds.length === 0) return []
-  const direct = userIds.slice(0, ROOM_HOP_MAX_RECIPIENTS)
-  const remainder = userIds.slice(ROOM_HOP_MAX_RECIPIENTS)
+  const { direct, relayChunks } = hop === 0
+    ? partitionRelayHop0(userIds, ROOM_HOP_MAX_RECIPIENTS)
+    : {
+        direct: userIds.slice(0, ROOM_HOP_MAX_RECIPIENTS),
+        relayChunks: userIds.length > ROOM_HOP_MAX_RECIPIENTS && hop < MAX_RELAY_HOPS
+          ? [{ hop: hop + 1, items: userIds.slice(ROOM_HOP_MAX_RECIPIENTS) }]
+          : [],
+      }
 
-  const checks = await settleInBatches(direct, async (memberId) => {
+  const directPromise = settleWithConcurrency(direct, async (memberId) => {
     const doId = context.env.WS_DO.idFromName("user:" + memberId)
     const stub = context.env.WS_DO.get(doId)
     const resp = await stub.fetch(
@@ -277,30 +426,32 @@ export async function checkHumansOnlineWithRelay(
     return data.online ? memberId : null
   }, context.subrequestBatchSize)
 
-  const onlineIds: string[] = []
-  for (const result of checks) {
-    if (result.status === "fulfilled" && result.value) onlineIds.push(result.value)
-  }
-
-  if (remainder.length > 0 && hop < MAX_RELAY_HOPS) {
+  const relayPromises = relayChunks.map(async (chunk): Promise<string[]> => {
     try {
-      const nextHop = hop + 1
-      const relayId = context.env.WS_DO.idFromName(relayPresenceRoomDoName(nextHop))
+      const relayId = context.env.WS_DO.idFromName(relayPresenceRoomDoName(chunk.hop))
       const relayStub = context.env.WS_DO.get(relayId)
       const resp = await relayStub.fetch(new Request("http://internal/room/relay-presence-check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userIds: remainder, hop: nextHop }),
+        body: JSON.stringify({ userIds: chunk.items, hop: chunk.hop }),
       }))
       if (resp.ok) {
         const data = await resp.json() as { onlineUserIds?: unknown }
         if (Array.isArray(data.onlineUserIds)) {
-          for (const id of data.onlineUserIds) {
-            if (typeof id === "string") onlineIds.push(id)
-          }
+          return data.onlineUserIds.filter((id): id is string => typeof id === "string")
         }
       }
     } catch { }
+    return []
+  })
+
+  const [checks, relayResults] = await Promise.all([directPromise, Promise.all(relayPromises)])
+  const onlineIds: string[] = []
+  for (const result of checks) {
+    if (result.status === "fulfilled" && result.value) onlineIds.push(result.value)
+  }
+  for (const ids of relayResults) {
+    for (const id of ids) onlineIds.push(id)
   }
   return onlineIds
 }
@@ -492,10 +643,10 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const onlinePruned = pruneStale(room.onlineUsers, now)
+    const onlinePruned = pruneStale(room, room.onlineUsers, now)
     if (onlinePruned.length > 0) {
-      await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
-      await scheduleScopeRoomAlarm(context, room)
+      room.dirtyOnline = true
+      await flushScopeRoom(context, room)
     }
     return Response.json({ ok: true, onlineUserIds: [...room.onlineUsers.keys()] })
   }
@@ -517,14 +668,14 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    pruneStale(room.activeViewers, now)
-    let onlineChanged = pruneStale(room.onlineUsers, now).length > 0
+    pruneStale(room, room.activeViewers, now)
+    let onlineChanged = pruneStale(room, room.onlineUsers, now).length > 0
     let becameOnline = false
     if (body.active) {
-      room.activeViewers.set(body.userId, now)
+      touchRoomEntry(room, room.activeViewers, body.userId, now)
       if (body.markOnline === true) {
         becameOnline = !room.onlineUsers.has(body.userId)
-        room.onlineUsers.set(body.userId, now)
+        touchRoomEntry(room, room.onlineUsers, body.userId, now)
         onlineChanged = true
       }
     } else {
@@ -533,11 +684,9 @@ export async function handleScopeRoomFetch(
         onlineChanged = true
       }
     }
-    await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
-    if (onlineChanged) {
-      await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
-    }
-    await scheduleScopeRoomAlarm(context, room)
+    room.dirtyViewers = true
+    if (onlineChanged) room.dirtyOnline = true
+    await flushScopeRoom(context, room)
     if (becameOnline && room.activeViewers.size > 0) {
       const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
       if (recipients.length > 0) {
@@ -566,18 +715,16 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const viewersPruned = pruneStale(room.activeViewers, now).length > 0
-    pruneStale(room.onlineUsers, now)
+    const viewersPruned = pruneStale(room, room.activeViewers, now).length > 0
+    pruneStale(room, room.onlineUsers, now)
     if (body.online) {
-      room.onlineUsers.set(body.userId, now)
+      touchRoomEntry(room, room.onlineUsers, body.userId, now)
     } else {
       room.onlineUsers.delete(body.userId)
     }
-    await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
-    if (viewersPruned) {
-      await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
-    }
-    await scheduleScopeRoomAlarm(context, room)
+    room.dirtyOnline = true
+    if (viewersPruned) room.dirtyViewers = true
+    await flushScopeRoom(context, room)
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
     const event = {
       type: WS_EVENTS.PRESENCE_UPDATE,
@@ -612,29 +759,27 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const viewersPruned = pruneStale(room.activeViewers, now).length > 0
-    pruneStale(room.onlineUsers, now)
+    const viewersPruned = pruneStale(room, room.activeViewers, now).length > 0
+    pruneStale(room, room.onlineUsers, now)
     const becameOnlineIds: string[] = []
     for (const uid of uniqueUserIds) {
       if (!room.onlineUsers.has(uid)) becameOnlineIds.push(uid)
-      room.onlineUsers.set(uid, now)
+      touchRoomEntry(room, room.onlineUsers, uid, now)
     }
-    await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
-    if (viewersPruned) {
-      await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
-    }
-    await scheduleScopeRoomAlarm(context, room)
+    room.dirtyOnline = true
+    if (viewersPruned) room.dirtyViewers = true
+    await flushScopeRoom(context, room)
     if (becameOnlineIds.length > 0 && room.activeViewers.size > 0) {
       const activeViewerIds = [...room.activeViewers.keys()]
-      for (const uid of becameOnlineIds) {
+      await settleWithConcurrency(becameOnlineIds, async (uid) => {
         const recipients = activeViewerIds.filter((id) => id !== uid)
-        if (recipients.length === 0) continue
+        if (recipients.length === 0) return
         await fanOutToRecipientsWithRelay(context, recipients, {
           type: WS_EVENTS.PRESENCE_UPDATE,
           userId: uid,
           online: true,
         })
-      }
+      }, ROOM_EVENT_FANOUT_CONCURRENCY)
     }
     return Response.json({ ok: true })
   }
@@ -654,10 +799,10 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const viewersPruned = pruneStale(room.activeViewers, now).length > 0
+    const viewersPruned = pruneStale(room, room.activeViewers, now).length > 0
     if (viewersPruned) {
-      await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
-      await scheduleScopeRoomAlarm(context, room)
+      room.dirtyViewers = true
+      await flushScopeRoom(context, room)
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
     const notified = await fanOutToRecipientsWithRelay(context, recipients, normalized.event)
@@ -679,9 +824,9 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    if (pruneStale(room.activeViewers, now).length > 0) {
-      await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
-      await scheduleScopeRoomAlarm(context, room)
+    if (pruneStale(room, room.activeViewers, now).length > 0) {
+      room.dirtyViewers = true
+      await flushScopeRoom(context, room)
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.senderUserId)
     const notified = await fanOutToRecipientsWithRelay(context, recipients, normalized.event)

@@ -20,7 +20,7 @@ function isEscapedStart(content: string, at: number): boolean {
 
 function isLocalMentionStart(text: string, at: number): boolean {
   if (at > 0 && text[at - 1] === "/") return false;
-  return isMentionStartBoundary(text.slice(0, at)) && !isEscapedStart(text, at);
+  return isMentionStartBoundary(text.slice(Math.max(0, at - 2), at)) && !isEscapedStart(text, at);
 }
 
 function isLocalMentionEnd(suffix: string, allowHashSuffix: boolean): boolean {
@@ -160,6 +160,8 @@ export interface MsgIndexEntry {
 
 export interface LoadedJsonlLog {
   index: MsgIndexEntry[];
+  indexByThread: Map<number | null, MsgIndexEntry[]>;
+  referencedHandles: Set<string>;
   usedHandles: Set<string>;
   nextSeq: number;
   fileSize: number;
@@ -167,23 +169,160 @@ export interface LoadedJsonlLog {
   deliveredSeqs: Map<string, number>;
 }
 
+export function pushThreadIndexEntry(
+  indexByThread: Map<number | null, MsgIndexEntry[]>,
+  entry: MsgIndexEntry,
+): void {
+  let list = indexByThread.get(entry.threadSeq);
+  if (!list) {
+    list = [];
+    indexByThread.set(entry.threadSeq, list);
+  }
+  list.push(entry);
+}
+
+export function lowerBoundSeq(entries: readonly MsgIndexEntry[], minSeq: number): number {
+  let lo = 0;
+  let hi = entries.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (entries[mid]!.seq < minSeq) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function selectHistorySlice(
+  scoped: readonly MsgIndexEntry[],
+  query: { before?: number; after?: number; around?: number },
+  limit: number,
+): { selected: MsgIndexEntry[]; hasMore: boolean } {
+  if (query.around !== undefined) {
+    const pivot = lowerBoundSeq(scoped, query.around);
+    const halfBefore = Math.floor(limit / 2);
+    const start = Math.max(0, pivot - halfBefore);
+    const end = Math.min(scoped.length, start + limit);
+    const adjustedStart = Math.max(0, end - limit);
+    return {
+      selected: scoped.slice(adjustedStart, end),
+      hasMore: adjustedStart > 0 || end < scoped.length,
+    };
+  }
+  if (query.after !== undefined) {
+    const start = lowerBoundSeq(scoped, query.after + 1);
+    return {
+      selected: scoped.slice(start, start + limit),
+      hasMore: scoped.length - start > limit,
+    };
+  }
+  if (query.before !== undefined) {
+    const end = lowerBoundSeq(scoped, query.before);
+    return {
+      selected: scoped.slice(Math.max(0, end - limit), end),
+      hasMore: end > limit,
+    };
+  }
+  return {
+    selected: scoped.slice(-limit),
+    hasMore: scoped.length > limit,
+  };
+}
+
+export function collectUnreadFromIndex(input: {
+  indexByThread: ReadonlyMap<number | null, readonly MsgIndexEntry[]>;
+  cursors: ReadonlyMap<string, number>;
+  deliveredSeqs: ReadonlyMap<string, number>;
+  allowedThreads: ReadonlySet<number | null> | null;
+  mKey: string;
+  isMain: boolean;
+  includeDelivered: boolean;
+  bornAtSeq: number;
+}): MsgIndexEntry[] {
+  const unread: MsgIndexEntry[] = [];
+  const threadKeys: Iterable<number | null> = input.allowedThreads ?? input.indexByThread.keys();
+  let threadsWithUnread = 0;
+  for (const threadSeq of threadKeys) {
+    const entries = input.indexByThread.get(threadSeq);
+    if (!entries || entries.length === 0) continue;
+    const cKey = cursorKey(input.mKey, threadSeq);
+    const stored = input.includeDelivered
+      ? (input.cursors.get(cKey) ?? 0)
+      : Math.max(input.cursors.get(cKey) ?? 0, input.deliveredSeqs.get(cKey) ?? 0);
+    const start = lowerBoundSeq(entries, Math.max(stored, input.bornAtSeq) + 1);
+    if (start >= entries.length) continue;
+    const beforeLen = unread.length;
+    for (let i = start; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (!input.isMain && entry.mainOnly) continue;
+      if (input.isMain ? entry.senderRole === "main" : entry.senderLower === input.mKey) continue;
+      unread.push(entry);
+    }
+    if (unread.length > beforeLen) threadsWithUnread += 1;
+  }
+  if (threadsWithUnread > 1) unread.sort((a, b) => a.seq - b.seq);
+  return unread;
+}
+
+export function recordMessageReferencedHandles(
+  referencedHandles: Set<string>,
+  senderLower: string,
+  text: string,
+): void {
+  referencedHandles.add(senderLower);
+  if (text.includes("@")) {
+    for (const handle of extractMentionTargets(text).handlesLower) {
+      referencedHandles.add(handle);
+    }
+  }
+}
+
+const MAX_COALESCED_READ_GAP_BYTES = 4096;
+const MAX_COALESCED_READ_CHUNK_BYTES = 2 * 1024 * 1024;
+
 export function readEntriesFromFile(filePath: string, entries: readonly MsgIndexEntry[]): StoredLocalMessage[] {
   if (entries.length === 0 || !fs.existsSync(filePath)) return [];
   const fd = fs.openSync(filePath, "r");
   try {
     const out: StoredLocalMessage[] = [];
-    for (const entry of entries) {
-      const buf = Buffer.allocUnsafe(entry.length);
-      const bytesRead = fs.readSync(fd, buf, 0, entry.length, entry.offset);
-      if (bytesRead <= 0) continue;
-      try {
-        const parsed = JSON.parse(buf.subarray(0, bytesRead).toString("utf8")) as StoredLocalMessage;
-        if (parsed && typeof parsed.seq === "number" && typeof parsed.text === "string") {
-          out.push(parsed);
-        }
-      } catch {
-        // Skip corrupt line rather than breaking history reads.
+    let i = 0;
+    while (i < entries.length) {
+      const first = entries[i]!;
+      const spanStart = first.offset;
+      let spanEnd = first.offset + first.length;
+      let j = i + 1;
+      while (j < entries.length) {
+        const next = entries[j]!;
+        if (next.offset < spanStart) break;
+        const nextEnd = next.offset + next.length;
+        const gap = next.offset - spanEnd;
+        const newSpanLen = Math.max(spanEnd, nextEnd) - spanStart;
+        if (gap > MAX_COALESCED_READ_GAP_BYTES || newSpanLen > MAX_COALESCED_READ_CHUNK_BYTES) break;
+        if (nextEnd > spanEnd) spanEnd = nextEnd;
+        j += 1;
       }
+      const spanLen = spanEnd - spanStart;
+      const buf = Buffer.allocUnsafe(spanLen);
+      let totalRead = 0;
+      while (totalRead < spanLen) {
+        const bytesRead = fs.readSync(fd, buf, totalRead, spanLen - totalRead, spanStart + totalRead);
+        if (bytesRead <= 0) break;
+        totalRead += bytesRead;
+      }
+      for (let k = i; k < j; k += 1) {
+        const entry = entries[k]!;
+        const relStart = entry.offset - spanStart;
+        const relEnd = Math.min(totalRead, relStart + entry.length);
+        if (relEnd <= relStart) continue;
+        try {
+          const parsed = JSON.parse(buf.subarray(relStart, relEnd).toString("utf8")) as StoredLocalMessage;
+          if (parsed && typeof parsed.seq === "number" && typeof parsed.text === "string") {
+            out.push(parsed);
+          }
+        } catch {
+          // Skip corrupt line rather than breaking history reads.
+        }
+      }
+      i = j;
     }
     return out;
   } finally {
@@ -196,6 +335,8 @@ export function loadJsonlIndex(
   mainCursorKey: (threadSeq: number | null) => string,
 ): LoadedJsonlLog {
   const index: MsgIndexEntry[] = [];
+  const indexByThread = new Map<number | null, MsgIndexEntry[]>();
+  const referencedHandles = new Set<string>();
   const usedHandles = new Set<string>();
   const cursors = new Map<string, number>();
   const deliveredSeqs = new Map<string, number>();
@@ -219,7 +360,7 @@ export function loadJsonlIndex(
             const senderRole = inferSenderRole(parsed, senderNorm);
             const senderLower = senderRole === "system" ? "@system" : senderNorm.toLowerCase();
             const threadSeq = parsed.threadSeq ?? null;
-            index.push({
+            const entry: MsgIndexEntry = {
               seq: parsed.seq,
               threadSeq,
               senderLower,
@@ -227,11 +368,15 @@ export function loadJsonlIndex(
               ...(parsed.mainOnly ? { mainOnly: true as const } : {}),
               offset,
               length: lineBytes.length,
-            });
+            };
+            index.push(entry);
+            pushThreadIndexEntry(indexByThread, entry);
+            referencedHandles.add(senderLower);
             if (parsed.seq >= nextSeq) nextSeq = parsed.seq + 1;
             if (senderRole === "clone") usedHandles.add(senderNorm.toLowerCase());
-            if (typeof parsed.text === "string") {
+            if (typeof parsed.text === "string" && parsed.text.includes("@")) {
               for (const handle of extractMentionTargets(parsed.text).handlesLower) {
+                referencedHandles.add(handle);
                 if (CLONE_HANDLE_RE.test(handle)) usedHandles.add(handle);
               }
             }
@@ -274,7 +419,7 @@ export function loadJsonlIndex(
     }
   }
 
-  return { index, usedHandles, nextSeq, fileSize: validFileSize, cursors, deliveredSeqs };
+  return { index, indexByThread, referencedHandles, usedHandles, nextSeq, fileSize: validFileSize, cursors, deliveredSeqs };
 }
 
 export function appendJsonlRecord(
@@ -307,7 +452,12 @@ export function compactJsonlFile(
   filePath: string,
   index: readonly MsgIndexEntry[],
   limits: { maxMessagesPerAgent: number; maxFileBytes: number },
-): { index: MsgIndexEntry[]; fileSize: number } {
+): {
+  index: MsgIndexEntry[];
+  indexByThread: Map<number | null, MsgIndexEntry[]>;
+  referencedHandles: Set<string>;
+  fileSize: number;
+} {
   const keepCount = Math.max(1, Math.floor(limits.maxMessagesPerAgent * 0.8));
   let keptMessages = readEntriesFromFile(filePath, index.slice(-keepCount));
 
@@ -336,24 +486,30 @@ export function compactJsonlFile(
   }
 
   const nextIndex: MsgIndexEntry[] = [];
+  const nextIndexByThread = new Map<number | null, MsgIndexEntry[]>();
+  const nextReferencedHandles = new Set<string>();
   let offset = 0;
   for (let i = 0; i < keptMessages.length; i += 1) {
     const msg = keptMessages[i]!;
     const buf = serialized[i]!;
     const senderNorm = normalizeHandle(msg.sender);
     const senderRole = inferSenderRole(msg, senderNorm);
-    nextIndex.push({
+    const senderLower = senderRole === "system" ? "@system" : senderNorm.toLowerCase();
+    const entry: MsgIndexEntry = {
       seq: msg.seq,
       threadSeq: msg.threadSeq ?? null,
-      senderLower: senderRole === "system" ? "@system" : senderNorm.toLowerCase(),
+      senderLower,
       senderRole,
       ...(msg.mainOnly ? { mainOnly: true as const } : {}),
       offset,
       length: buf.length - 1, // exclude trailing '\n'
-    });
+    };
+    nextIndex.push(entry);
+    pushThreadIndexEntry(nextIndexByThread, entry);
+    recordMessageReferencedHandles(nextReferencedHandles, senderLower, msg.text);
     offset += buf.length;
   }
-  return { index: nextIndex, fileSize: offset };
+  return { index: nextIndex, indexByThread: nextIndexByThread, referencedHandles: nextReferencedHandles, fileSize: offset };
 }
 
 export interface PersistedCloneRecord {

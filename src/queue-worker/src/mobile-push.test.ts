@@ -567,3 +567,55 @@ it("A2: createPemCredentialFingerprint caches valid PEM SHA-256 digest and skips
   }
   digestSpy.mockRestore()
 })
+
+it("memoizes notification copy once per messageId across multi-recipient fan-out while preserving per-user routes", async () => {
+  const { buildPushNotificationPayload } = await import("./notification-payload")
+  const recipients = ["u-1", "u-2", "u-3", "u-4", "u-5"]
+  const tasks = recipients.map((userId) => ({
+    version: 1 as const,
+    kind: "mobile-push" as const,
+    messageId: "msg-copy-memo-1",
+    userId,
+    installationId: `inst-${userId}`,
+  }))
+  const receivedPayloads: Array<{ notificationId: string; title: string; body: string; viewerUserId: string }> = []
+  const deps = {
+    ...dependencies(),
+    resolveEligibility: vi.fn(async () => new Map(recipients.map((uid) => [uid, eligible]))),
+    listDevicesForUsers: vi.fn(async (_db: unknown, ids: readonly string[]) =>
+      new Map(ids.map((uid) => [uid, [{
+        ...defaultDevices[0]!,
+        id: `dev-${uid}`,
+        installationId: `inst-${uid}`,
+      }]])),
+    ),
+    getTarget: vi.fn(async () => ({
+      ...target,
+      messageId: "msg-copy-memo-1",
+      content: "**Release** ready with ||secret||",
+    })),
+    buildPayload: buildPushNotificationPayload,
+    sendApns: vi.fn(async ({ payload }: { payload: { notificationId: string; title: string; body: string; route: { viewerUserId: string } } }) => {
+      receivedPayloads.push({
+        notificationId: payload.notificationId,
+        title: payload.title,
+        body: payload.body,
+        viewerUserId: payload.route.viewerUserId,
+      })
+      return { outcome: "sent" as const }
+    }),
+  }
+
+  const batchContext = createMobilePushBatchContext({} as never, tasks, deps)
+  const copy1 = await batchContext.getNotificationCopy("msg-copy-memo-1")
+  const copy2 = await batchContext.getNotificationCopy("msg-copy-memo-1")
+  expect(copy1).toBe(copy2)
+
+  await Promise.all(tasks.map((t) => processMobilePush({} as never, env, t, deps, batchContext)))
+
+  expect(deps.getTarget).toHaveBeenCalledTimes(1)
+  expect(receivedPayloads).toHaveLength(5)
+  expect(new Set(receivedPayloads.map((p) => p.notificationId)).size).toBe(5)
+  expect(new Set(receivedPayloads.map((p) => p.viewerUserId)).size).toBe(5)
+  expect(receivedPayloads.every((p) => p.body === "Release ready with [Spoiler]")).toBe(true)
+})

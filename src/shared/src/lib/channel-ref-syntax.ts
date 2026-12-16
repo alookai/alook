@@ -15,17 +15,26 @@ const FENCED_CODE_RE = /(^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]{
 const INLINE_CODE_RE = /(`+)[\s\S]*?\1/g
 const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>()[\]"']+/gi
 
+const CHANNEL_REF_PRECHECK_RE = /#\d{4}|\/\.(?:dm|group|work)\//
+
 export function extractChannelRefsFromText(content: string): string[] {
-  if (!content.includes("/")) return []
-  const stripped = content
-    .replace(FENCED_CODE_RE, "\n")
-    .replace(INLINE_CODE_RE, " ")
-    .replace(URL_RE, " ")
+  if (!content.includes("/") || !CHANNEL_REF_PRECHECK_RE.test(content)) return []
+  let stripped = content
+  if (stripped.includes("`") || stripped.includes("~")) {
+    stripped = stripped.replace(FENCED_CODE_RE, "\n").replace(INLINE_CODE_RE, " ")
+  }
+  if (stripped.includes("://")) {
+    stripped = stripped.replace(URL_RE, " ")
+  }
   const matches: string[] = []
-  const regex = new RegExp(CHANNEL_REF_RE.source, CHANNEL_REF_RE.flags)
-  let match: RegExpExecArray | null
-  while ((match = regex.exec(stripped)) !== null) {
-    matches.push(match[0])
+  CHANNEL_REF_RE.lastIndex = 0
+  try {
+    let match: RegExpExecArray | null
+    while ((match = CHANNEL_REF_RE.exec(stripped)) !== null) {
+      matches.push(match[0])
+    }
+  } finally {
+    CHANNEL_REF_RE.lastIndex = 0
   }
   return matches
 }

@@ -14,25 +14,27 @@ export interface PushNotificationPayload {
   }
 }
 
+const HEX_BYTES = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
+const textEncoder = new TextEncoder()
+
 function bytesToUuid(bytes: Uint8Array): string {
-  const value = new Uint8Array(bytes.slice(0, 16))
-  value[6] = (value[6]! & 0x0f) | 0x50
-  value[8] = (value[8]! & 0x3f) | 0x80
-  const hex = Array.from(value, (byte) => byte.toString(16).padStart(2, "0"))
-  return [
-    hex.slice(0, 4).join(""),
-    hex.slice(4, 6).join(""),
-    hex.slice(6, 8).join(""),
-    hex.slice(8, 10).join(""),
-    hex.slice(10, 16).join(""),
-  ].join("-")
+  const b6 = (bytes[6]! & 0x0f) | 0x50
+  const b8 = (bytes[8]! & 0x3f) | 0x80
+  return (
+    HEX_BYTES[bytes[0]!]! + HEX_BYTES[bytes[1]!]! + HEX_BYTES[bytes[2]!]! + HEX_BYTES[bytes[3]!]! + "-"
+    + HEX_BYTES[bytes[4]!]! + HEX_BYTES[bytes[5]!]! + "-"
+    + HEX_BYTES[b6]! + HEX_BYTES[bytes[7]!]! + "-"
+    + HEX_BYTES[b8]! + HEX_BYTES[bytes[9]!]! + "-"
+    + HEX_BYTES[bytes[10]!]! + HEX_BYTES[bytes[11]!]! + HEX_BYTES[bytes[12]!]!
+    + HEX_BYTES[bytes[13]!]! + HEX_BYTES[bytes[14]!]! + HEX_BYTES[bytes[15]!]!
+  )
 }
 
 export async function deriveNotificationId(input: {
   messageId: string
   userId: string
 }): Promise<string> {
-  const encoded = new TextEncoder().encode(JSON.stringify([
+  const encoded = textEncoder.encode(JSON.stringify([
     "alook:mobile-push:v1",
     input.userId,
     input.messageId,
@@ -41,15 +43,12 @@ export async function deriveNotificationId(input: {
   return bytesToUuid(new Uint8Array(digest))
 }
 
-export async function buildPushNotificationPayload(
+export type PushNotificationCopy = ReturnType<typeof buildCommunityNotificationCopy>
+
+export function buildPushNotificationCopy(
   target: queries.communityNotificationTarget.PushNotificationTarget,
-  userId: string,
-): Promise<PushNotificationPayload> {
-  const notificationId = await deriveNotificationId({
-    messageId: target.messageId,
-    userId,
-  })
-  const copy = buildCommunityNotificationCopy({
+): PushNotificationCopy {
+  return buildCommunityNotificationCopy({
     conversationKind: target.conversationKind,
     authorName: target.authorName,
     content: target.content,
@@ -62,6 +61,18 @@ export async function buildPushNotificationPayload(
     channelName: target.channelName,
     parentChannelName: target.parentChannelName,
   })
+}
+
+export async function buildPushNotificationPayload(
+  target: queries.communityNotificationTarget.PushNotificationTarget,
+  userId: string,
+  precomputedCopy?: PushNotificationCopy,
+): Promise<PushNotificationPayload> {
+  const notificationId = await deriveNotificationId({
+    messageId: target.messageId,
+    userId,
+  })
+  const copy = precomputedCopy ?? buildPushNotificationCopy(target)
 
   return {
     notificationId,

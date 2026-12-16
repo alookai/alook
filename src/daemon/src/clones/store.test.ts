@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CLONE_HANDLE_RE, inferSenderRole } from "./jsonl-log.js";
+import { CLONE_HANDLE_RE, inferSenderRole, readEntriesFromFile, type MsgIndexEntry } from "./jsonl-log.js";
 import { LocalClonesError, LocalClonesStore, extractMentionTargets } from "./store.js";
 
 const tmpDirs: string[] = [];
@@ -894,5 +894,152 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     }).agents.get("bot-iso")!;
     expect(internals.index.find((e) => e.seq === 1)?.mainOnly).toBe(true);
     store2.closeAll();
+  });
+
+  it("coalesces contiguous reads, splits across large gaps, and skips corrupt lines without losing neighbors", () => {
+    const dir = makeStateDir();
+    const filePath = path.join(dir, "coalesce.jsonl");
+    const lines = [
+      JSON.stringify({ seq: 1, threadSeq: null, sender: "Maia#6751", text: "first", time: "2026-12-16T00:00:00Z" }),
+      "{corrupt-json-line",
+      JSON.stringify({ seq: 3, threadSeq: null, sender: "Maia#6751", text: "third", time: "2026-12-16T00:00:01Z" }),
+      JSON.stringify({ seq: 4, threadSeq: null, sender: "Maia#6751", text: "p".repeat(6000), time: "2026-12-16T00:00:02Z" }),
+      JSON.stringify({ seq: 5, threadSeq: null, sender: "Maia#6751", text: "fifth", time: "2026-12-16T00:00:03Z" }),
+    ];
+    const bufs = lines.map((l) => Buffer.from(`${l}\n`, "utf8"));
+    fs.writeFileSync(filePath, Buffer.concat(bufs));
+
+    const offsets: Array<{ offset: number; length: number }> = [];
+    let off = 0;
+    for (const b of bufs) {
+      offsets.push({ offset: off, length: b.length - 1 });
+      off += b.length;
+    }
+    const makeEntry = (seq: number, idx: number): MsgIndexEntry => ({
+      seq,
+      threadSeq: null,
+      senderLower: "maia#6751",
+      senderRole: "main",
+      offset: offsets[idx]!.offset,
+      length: offsets[idx]!.length,
+    });
+
+    // Contiguous lines 0, 1 (corrupt), 2 coalesce and skip the corrupt line without losing neighbors
+    const contiguous = readEntriesFromFile(filePath, [makeEntry(1, 0), makeEntry(2, 1), makeEntry(3, 2)]);
+    expect(contiguous.map((m) => m.seq)).toEqual([1, 3]);
+
+    // Gap > 4096 bytes between entry 2 (seq 3) and entry 4 (seq 5) reads both spans accurately
+    const split = readEntriesFromFile(filePath, [makeEntry(3, 2), makeEntry(5, 4)]);
+    expect(split.map((m) => m.seq)).toEqual([3, 5]);
+
+    // Out-of-order entries preserve caller ordering and past-EOF entries are safely ignored
+    const outOfOrder = readEntriesFromFile(filePath, [
+      makeEntry(5, 4),
+      makeEntry(1, 0),
+      { ...makeEntry(99, 0), offset: off + 100, length: 50 },
+    ]);
+    expect(outOfOrder.map((m) => m.seq)).toEqual([5, 1]);
+  });
+
+  it("serves exact binary-search history slices (around/after/before) and multi-thread unread alignment", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    const mainHandle = "Maia#6751";
+    const c1 = store.createClone("bot-idx", mainHandle, "Index check");
+
+    const root1 = store.appendMessage("bot-idx", {
+      senderHandle: mainHandle,
+      isMain: true,
+      mainHandle,
+      threadSeq: null,
+      text: "root 1",
+    });
+    const thread1 = Number(root1.message.seq.slice(1));
+    for (let i = 0; i < 6; i += 1) {
+      store.appendMessage("bot-idx", {
+        senderHandle: mainHandle,
+        isMain: true,
+        mainHandle,
+        threadSeq: null,
+        text: `root msg ${i}`,
+      });
+      store.appendMessage("bot-idx", {
+        senderHandle: mainHandle,
+        isMain: true,
+        mainHandle,
+        threadSeq: thread1,
+        text: `thread msg ${i} @${c1.handle}`,
+      });
+    }
+
+    const afterPage = store.readHistory("bot-idx", { threadSeq: null, after: 1, limit: 3 });
+    expect(afterPage.items.map((m) => m.seq)).toEqual(["#2", "#4", "#6"]);
+    expect(afterPage.hasMore).toBe(true);
+
+    const beforePage = store.readHistory("bot-idx", { threadSeq: null, before: 8, limit: 2 });
+    expect(beforePage.items.map((m) => m.seq)).toEqual(["#4", "#6"]);
+    expect(beforePage.hasMore).toBe(true);
+
+    const aroundPage = store.readHistory("bot-idx", { threadSeq: thread1, around: 7, limit: 3 });
+    expect(aroundPage.items.map((m) => m.seq)).toEqual(["#5", "#7", "#9"]);
+    expect(aroundPage.hasMore).toBe(true);
+
+    // Alignment and multi-thread unread ordering match chronological seq order
+    const rootAlign = store.checkAlignment("bot-idx", c1.handle, null, false);
+    expect(rootAlign.blocked).toBe(true);
+    expect(rootAlign.unreadCount).toBe(7);
+
+    const pulled = store.pullInbox("bot-idx", c1.handle, { isMain: false, max: 50 });
+    const seqNums = pulled.messages.map((m) => Number(m.seq.slice(1)));
+    expect(seqNums).toEqual([...seqNums].sort((a, b) => a - b));
+    expect(seqNums).toHaveLength(13);
+    expect(store.checkAlignment("bot-idx", c1.handle, null, false).blocked).toBe(false);
+    expect(store.checkAlignment("bot-idx", c1.handle, thread1, false).blocked).toBe(false);
+    store.closeAll();
+  });
+
+  it("releases reserveHandle accurately across unreferenced, log-referenced, and compacted logs", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir, { maxMessagesPerAgent: 10 });
+    const mainHandle = "Maia#6751";
+    const getUsedHandles = (): Set<string> =>
+      (store as unknown as { agents: Map<string, { usedHandles: Set<string> }> }).agents.get("bot-res")!.usedHandles;
+
+    // Seed agent state
+    store.appendMessage("bot-res", {
+      senderHandle: mainHandle,
+      isMain: true,
+      mainHandle,
+      threadSeq: null,
+      text: "hello @Maia#6751#1111",
+    });
+
+    // Unreferenced handle is removed from usedHandles upon release
+    const releaseUnused = store.reserveHandle("bot-res", "Maia#6751#2222");
+    expect(getUsedHandles().has("maia#6751#2222")).toBe(true);
+    releaseUnused();
+    expect(getUsedHandles().has("maia#6751#2222")).toBe(false);
+
+    // Log-referenced handle remains in usedHandles after reservation release
+    const releaseRef = store.reserveHandle("bot-res", "Maia#6751#1111");
+    releaseRef();
+    expect(getUsedHandles().has("maia#6751#1111")).toBe(true);
+
+    // Once compaction drops the message referencing Maia#6751#1111, releasing a reservation removes it
+    for (let i = 0; i < 12; i += 1) {
+      store.appendMessage("bot-res", {
+        senderHandle: mainHandle,
+        isMain: true,
+        mainHandle,
+        threadSeq: null,
+        text: `filler ${i}`,
+      });
+    }
+    expect(getUsedHandles().has("maia#6751#1111")).toBe(false);
+    const releasePostCompact = store.reserveHandle("bot-res", "Maia#6751#1111");
+    expect(getUsedHandles().has("maia#6751#1111")).toBe(true);
+    releasePostCompact();
+    expect(getUsedHandles().has("maia#6751#1111")).toBe(false);
+    store.closeAll();
   });
 });

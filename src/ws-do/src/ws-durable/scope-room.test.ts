@@ -1723,4 +1723,269 @@ describe("scope room coordination", () => {
     const onlineBody = (await onlineResp.json()) as { onlineUserIds: string[] }
     expect(onlineBody.onlineUserIds.sort()).toEqual(["user-0", "user-1", "user-2"])
   })
+
+  it("re-arms DO alarm after an early alarm fire when targetMs matches the previously scheduled alarm", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 16, 12, 0, 0)
+      vi.setSystemTime(startMs)
+      const backing = new Map<string, unknown>()
+      let alarmAt: number | null = null
+      const setAlarmCalls: number[] = []
+      const storage = {
+        get: vi.fn(async (key: string) => backing.get(key)),
+        put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
+        delete: vi.fn(async (key: string) => { backing.delete(key) }),
+        getAlarm: vi.fn(async () => alarmAt),
+        setAlarm: vi.fn(async (ms: number) => { setAlarmCalls.push(ms); alarmAt = ms }),
+        deleteAlarm: vi.fn(async () => { alarmAt = null }),
+      }
+      const { ctx } = createMockCtx()
+      const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+
+      const focusRes = await room.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1", active: true, markOnline: false }),
+      }))
+      expect(focusRes.status).toBe(200)
+      expect(alarmAt).toBe(startMs + 30 * 60_000)
+      expect(setAlarmCalls).toEqual([startMs + 30 * 60_000])
+
+      // Simulate Cloudflare DO runtime clearing the alarm upon early/spurious wake before alarm() runs.
+      alarmAt = null
+      await room.alarm()
+
+      expect(alarmAt).toBe(startMs + 30 * 60_000)
+      expect(setAlarmCalls).toEqual([startMs + 30 * 60_000, startMs + 30 * 60_000])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not skip deleteAlarm when hydration getAlarm() threw transiently and the room later empties", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 16, 12, 5, 0)
+      vi.setSystemTime(startMs)
+      const backing = new Map<string, unknown>([
+        ["scope-room:active-viewers", { "user-1": startMs }],
+      ])
+      let alarmAt: number | null = startMs + 30 * 60_000
+      let failFirstGetAlarm = true
+      const storage = {
+        get: vi.fn(async (key: string) => backing.get(key)),
+        put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
+        delete: vi.fn(async (key: string) => { backing.delete(key) }),
+        getAlarm: vi.fn(async () => {
+          if (failFirstGetAlarm) {
+            failFirstGetAlarm = false
+            throw new Error("transient getAlarm failure")
+          }
+          return alarmAt
+        }),
+        setAlarm: vi.fn(async (ms: number) => { alarmAt = ms }),
+        deleteAlarm: vi.fn(async () => { alarmAt = null }),
+      }
+      const { ctx } = createMockCtx()
+      const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+
+      // Unfocusing the only viewer hydrates (with transient getAlarm throw) and empties the room.
+      const res = await room.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1", active: false }),
+      }))
+      expect(res.status).toBe(200)
+      expect(storage.deleteAlarm).toHaveBeenCalledTimes(1)
+      expect(alarmAt).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("coalesces concurrent /room/focus writes durably and fans out 1,200 viewers in parallel within <= 400 subrequests per DO", async () => {
+    const backing = new Map<string, unknown>()
+    let putCalls = 0
+    let alarmAt: number | null = null
+    const storage = {
+      get: vi.fn(async (key: string) => backing.get(key)),
+      put: vi.fn(async (key: string, val: unknown) => {
+        putCalls += 1
+        await new Promise((r) => setTimeout(r, 2))
+        backing.set(key, val)
+      }),
+      delete: vi.fn(async (key: string) => { backing.delete(key) }),
+      getAlarm: vi.fn(async () => alarmAt),
+      setAlarm: vi.fn(async (ms: number) => { alarmAt = ms }),
+      deleteAlarm: vi.fn(async () => { alarmAt = null }),
+    }
+    const { ctx } = createMockCtx()
+    const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+
+    const concurrentFocus = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        room.fetch(new Request("http://internal/room/focus", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: `user-${i}`, active: true, markOnline: true }),
+        })),
+      ),
+    )
+    expect(concurrentFocus.every((r) => r.status === 200)).toBe(true)
+    expect(Object.keys((backing.get("scope-room:active-viewers") as Record<string, number>) ?? {})).toHaveLength(20)
+    expect(Object.keys((backing.get("scope-room:online-users") as Record<string, number>) ?? {})).toHaveLength(20)
+    expect(putCalls).toBeLessThanOrEqual(6)
+
+    const delivered = new Set<string>()
+    const subrequestsByCaller = new Map<string, number>()
+    const relayInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+    const makeEnv = (callerId: string): Env => ({
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name),
+        get: vi.fn((targetId: string) => ({
+          fetch: vi.fn(async (req: Request) => {
+            subrequestsByCaller.set(callerId, (subrequestsByCaller.get(callerId) ?? 0) + 1)
+            if (targetId.startsWith("room:")) {
+              let relay = relayInstances.get(targetId)
+              if (!relay) {
+                const { ctx: rCtx } = createMockCtx()
+                relay = new WebSocketDurableObject(rCtx, makeEnv(targetId))
+                relayInstances.set(targetId, relay)
+              }
+              return relay.fetch(req)
+            }
+            delivered.add(targetId)
+            return Response.json({ sent: 1 })
+          }),
+        })),
+      },
+    } as unknown as Env)
+
+    const { ctx: bigCtx } = createMockCtx()
+    const bigBacking = new Map<string, unknown>()
+    const seedViewers: Record<string, number> = {}
+    const now = Date.now()
+    for (let i = 1; i <= 1200; i += 1) seedViewers[`user-${i}`] = now
+    bigBacking.set("scope-room:active-viewers", seedViewers)
+    const bigStorage = {
+      get: vi.fn(async (key: string) => bigBacking.get(key)),
+      put: vi.fn(async (key: string, val: unknown) => { bigBacking.set(key, val) }),
+      delete: vi.fn(async (key: string) => { bigBacking.delete(key) }),
+    }
+    const bigRoom = new WebSocketDurableObject(
+      { ...bigCtx, storage: bigStorage } as unknown as DurableObjectState,
+      makeEnv("room:channel:big"),
+    )
+    const res = await bigRoom.fetch(new Request("http://internal/room/typing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        senderUserId: "user-0",
+        event: { type: WS_EVENTS.TYPING_START, channelId: "big", userId: "user-0" },
+      }),
+    }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, notified: 1200 })
+    expect(delivered.size).toBe(1200)
+    for (const count of subrequestsByCaller.values()) {
+      expect(count).toBeLessThanOrEqual(400)
+    }
+  })
+
+  it("maintains exact UTF-8 byte cap parity for split UTF-16 surrogates, duplicate tool callIds, and oversize tool_upsert", async () => {
+    const { applyWorkStreamBlocksWithinCap } = await import("./work-stream-cap")
+    const { applyWorkStreamPatch, utf8ByteLength } = await import("@alook/shared")
+
+    // (a) Split UTF-16 emoji surrogate across text_delta and reasoning_delta appends cleanly with exact byte accounting
+    const surrogateSnap = {
+      channelId: "ch-surrogate",
+      turnId: "t-surrogate",
+      streamSeq: 0,
+      status: "streaming" as const,
+      blocks: [] as Array<Record<string, unknown>>,
+    }
+    const surrogatePatches = [
+      { op: "text_delta" as const, blockIndex: 0, text: "Hello world \ud83d" },
+      { op: "text_delta" as const, blockIndex: 0, text: "\ude80 after rocket" },
+      { op: "text_delta" as const, blockIndex: 0, text: " more text" },
+      { op: "reasoning_delta" as const, blockIndex: 1, text: "think \ud83d" },
+      { op: "reasoning_delta" as const, blockIndex: 1, text: "\ude80 done" },
+    ]
+    let expectedBlocks: unknown[] = []
+    for (const p of surrogatePatches) {
+      applyWorkStreamBlocksWithinCap(surrogateSnap as never, p)
+      expectedBlocks = applyWorkStreamPatch(expectedBlocks as never, p)
+    }
+    expect(surrogateSnap.blocks).toEqual(expectedBlocks)
+    expect(surrogateSnap.blocks).toEqual([
+      { kind: "text", text: "Hello world 🚀 after rocket more text" },
+      { kind: "reasoning", text: "think 🚀 done" },
+    ])
+
+    // Fill right up to the exact 64 KiB boundary after the split surrogate merge to prove byte accounting is exact
+    const currentBytes = utf8ByteLength(JSON.stringify(surrogateSnap.blocks))
+    const exactFill = 65_536 - currentBytes
+    applyWorkStreamBlocksWithinCap(surrogateSnap as never, { op: "text_delta", blockIndex: 0, text: "a".repeat(exactFill) })
+    expect(utf8ByteLength(JSON.stringify(surrogateSnap.blocks))).toBe(65_536)
+    const atCap = surrogateSnap.blocks.slice()
+    applyWorkStreamBlocksWithinCap(surrogateSnap as never, { op: "text_delta", blockIndex: 0, text: "b" })
+    expect(surrogateSnap.blocks).toEqual(atCap)
+
+    // (b) Duplicate tool callId replacement matches applyWorkStreamPatch 100%
+    const dupInitial = [
+      { kind: "tool_call" as const, callId: "dup", name: "a", status: "running" as const },
+      { kind: "tool_call" as const, callId: "dup", name: "b", status: "running" as const },
+    ]
+    const dupSnap = {
+      channelId: "ch-dup",
+      turnId: "t-dup",
+      streamSeq: 0,
+      status: "streaming" as const,
+      blocks: structuredClone(dupInitial),
+    }
+    let dupExpected = structuredClone(dupInitial) as unknown[]
+    const dupPatches = [
+      { op: "text_delta" as const, blockIndex: 0, text: "replaced" },
+      { op: "tool_upsert" as const, blockIndex: 5, block: { kind: "tool_call" as const, callId: "dup", name: "c", status: "done" as const } },
+    ]
+    for (const p of dupPatches) {
+      applyWorkStreamBlocksWithinCap(dupSnap as never, p)
+      dupExpected = applyWorkStreamPatch(dupExpected as never, p)
+    }
+    expect(dupSnap.blocks).toEqual(dupExpected)
+    expect(dupSnap.blocks).toHaveLength(2)
+
+    // (c) Incremental tool_upsert + oversize tool_upsert > 64 KiB rejected without mutating blocks
+    const capSnap = {
+      channelId: "ch-cap",
+      turnId: "t-cap",
+      streamSeq: 0,
+      status: "streaming" as const,
+      blocks: [] as Array<Record<string, unknown>>,
+    }
+    applyWorkStreamBlocksWithinCap(capSnap as never, { op: "reasoning_delta", blockIndex: 0, text: "thinking caf\u00e9 🚀" })
+    applyWorkStreamBlocksWithinCap(capSnap as never, { op: "text_delta", blockIndex: 1, text: "hello" })
+    applyWorkStreamBlocksWithinCap(capSnap as never, {
+      op: "tool_upsert",
+      blockIndex: 2,
+      block: { kind: "tool_call", callId: "c1", name: "read", status: "running", inputPreview: "a.ts" },
+    })
+    applyWorkStreamBlocksWithinCap(capSnap as never, {
+      op: "tool_upsert",
+      blockIndex: 2,
+      block: { kind: "tool_call", callId: "c1", name: "read", status: "done", inputPreview: "a.ts", outputPreview: "ok" },
+    })
+    expect(capSnap.blocks).toHaveLength(3)
+    expect(utf8ByteLength(JSON.stringify(capSnap.blocks))).toBeLessThanOrEqual(65_536)
+
+    applyWorkStreamBlocksWithinCap(capSnap as never, { op: "text_delta", blockIndex: 1, text: "x".repeat(65_000) })
+    const beforeOversize = capSnap.blocks.slice()
+    applyWorkStreamBlocksWithinCap(capSnap as never, {
+      op: "tool_upsert",
+      blockIndex: 3,
+      block: { kind: "tool_call", callId: "c2", name: "bash", status: "running", inputPreview: "y".repeat(2000) },
+    })
+    expect(capSnap.blocks).toEqual(beforeOversize)
+  })
 })
