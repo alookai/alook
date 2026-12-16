@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+use crate::desktop_chrome::{DesktopChromeMode, DesktopMaximizeButtonState};
+#[cfg(desktop)]
 use serde::Serialize;
 use tauri::plugin::TauriPlugin;
 #[cfg(desktop)]
@@ -65,6 +67,20 @@ pub struct GeometrySnapshot {
     pub caption: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chrome_mode: Option<DesktopChromeMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_inset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right_inset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_fullscreen: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_maximized: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supports_snap_hover: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximize_button_state: Option<DesktopMaximizeButtonState>,
 }
 
 #[cfg(all(desktop, any(test, not(target_os = "macos"))))]
@@ -121,15 +137,45 @@ pub async fn native_geometry_snapshot(window: WebviewWindow) -> Result<GeometryS
                 .and_then(|size| {
                     let (viewport_width, viewport_height) =
                         logical_viewport_size(size.width, size.height, scale)?;
+                    let is_fullscreen = target.is_fullscreen().unwrap_or(false);
+                    let is_maximized = target.is_maximized().unwrap_or(false);
+                    #[cfg(windows)]
+                    let (top, caption, chrome_mode, right_inset, supports_snap_hover, maximize_button_state) = {
+                        let (snap_hover, button_state) = crate::windows_chrome::snapshot_snap_state();
+                        (
+                            crate::windows_chrome_core::WINDOWS_CAPTION_HEIGHT_LOGICAL_PX,
+                            true,
+                            DesktopChromeMode::IntegratedRightControls,
+                            crate::windows_chrome_core::WINDOWS_CONTROLS_RIGHT_INSET_LOGICAL_PX,
+                            snap_hover,
+                            button_state,
+                        )
+                    };
+                    #[cfg(not(windows))]
+                    let (top, caption, chrome_mode, right_inset, supports_snap_hover, maximize_button_state) = (
+                        0.0,
+                        false,
+                        DesktopChromeMode::NativeFrameStrip,
+                        0.0,
+                        false,
+                        DesktopMaximizeButtonState::Idle,
+                    );
                     Ok(GeometrySnapshot {
-                        top: 0.0,
+                        top,
                         right: 0.0,
                         bottom: 0.0,
                         left: 0.0,
                         viewport_width,
                         viewport_height,
-                        caption: false,
+                        caption,
                         zoom: Some(zoom),
+                        chrome_mode: Some(chrome_mode),
+                        left_inset: Some(0.0),
+                        right_inset: Some(right_inset),
+                        is_fullscreen: Some(is_fullscreen),
+                        is_maximized: Some(is_maximized),
+                        supports_snap_hover: Some(supports_snap_hover),
+                        maximize_button_state: Some(maximize_button_state),
                     })
                 });
             let _ = sender.send(result);
@@ -253,12 +299,19 @@ function createEnv({ desktop, responses }) {
 }
 
 (async () => {
-  const valid = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1000, viewportHeight: 700, caption: true, zoom: 1 };
-  const resized = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1400, viewportHeight: 700, caption: true, zoom: 1 };
-  const zoomed = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1400, viewportHeight: 700, caption: true, zoom: 1.25 };
+  const valid = {
+    top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1000, viewportHeight: 700, caption: true, zoom: 1,
+    chromeMode: 'integrated-right-controls', leftInset: 0, rightInset: 138, isFullscreen: false, isMaximized: false,
+    supportsSnapHover: true, maximizeButtonState: 'idle',
+  };
+  const resized = { ...valid, viewportWidth: 1400 };
+  const maximized = { ...resized, isMaximized: true };
+  const hovered = { ...maximized, maximizeButtonState: 'hover' };
+  const zoomed = { ...hovered, zoom: 1.25 };
+  const invalidChrome = { ...zoomed, maximizeButtonState: 'bogus' };
   const desktopEnv = createEnv({
     desktop: true,
-    responses: [valid, resized, zoomed, new Error('minimized 0x0'), zoomed],
+    responses: [valid, resized, maximized, hovered, zoomed, invalidChrome, new Error('minimized 0x0'), zoomed],
   });
   let desktopNotifications = 0;
   desktopEnv.win.__alookNativeGeometry.subscribe(() => { desktopNotifications += 1; });
@@ -266,6 +319,11 @@ function createEnv({ desktop, responses }) {
   assert.equal(desktopEnv.dataset.alookNativeGeometry, 'ready');
   assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '38px');
   assert.equal(desktopEnv.dataset.alookNativeCaption, 'true');
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.chromeMode, 'integrated-right-controls');
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.rightInset, 138);
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.isMaximized, false);
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.supportsSnapHover, true);
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.maximizeButtonState, 'idle');
 
   const writesAfterReady = desktopEnv.getSetPropertyCalls();
   const notificationsAfterReady = desktopNotifications;
@@ -277,8 +335,23 @@ function createEnv({ desktop, responses }) {
 
   desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('alook:geometry-change'));
   await new Promise(r => setImmediate(r));
-  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '30.4px');
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.isMaximized, true);
   assert.equal(desktopNotifications, notificationsAfterReady + 1);
+
+  desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('alook:geometry-change'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.maximizeButtonState, 'hover');
+  assert.equal(desktopNotifications, notificationsAfterReady + 2);
+
+  desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('alook:geometry-change'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '30.4px');
+  assert.equal(desktopNotifications, notificationsAfterReady + 3);
+
+  desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('alook:geometry-change'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(desktopEnv.dataset.alookNativeGeometry, 'error');
+  assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.maximizeButtonState, 'hover');
 
   desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('resize'));
   await new Promise(r => setImmediate(r));
@@ -307,6 +380,7 @@ function createEnv({ desktop, responses }) {
   assert.equal(mobileEnv.dataset.alookNativeGeometry, 'ready');
   assert.equal(mobileEnv.styles.get('--app-safe-area-top'), `${44 / 390 * 100}vw`);
   assert.equal(mobileEnv.win.__alookNativeGeometry.getSnapshot().insets.bottom, 34);
+  assert.equal('chromeMode' in mobileEnv.win.__alookNativeGeometry.getSnapshot().insets, false);
 })();
 "#,
             )

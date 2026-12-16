@@ -2,6 +2,8 @@ mod commands;
 mod current_listener;
 #[cfg(desktop)]
 mod daemon_commands;
+#[cfg(any(desktop, test))]
+mod desktop_chrome;
 #[cfg(desktop)]
 mod desktop_clipboard;
 #[cfg(desktop)]
@@ -40,6 +42,10 @@ mod system_notifications;
 mod webview_recovery;
 #[cfg(any(mobile, test))]
 mod window_lifecycle;
+#[cfg(windows)]
+mod windows_chrome;
+#[cfg(any(windows, test))]
+mod windows_chrome_core;
 #[cfg(windows)]
 mod windows_startup;
 #[cfg(any(windows, test))]
@@ -88,6 +94,7 @@ pub fn run() {
     {
         let builder = builder
             .manage(zoom::ZoomState::default())
+            .manage(desktop_chrome::DesktopChromeState::default())
             .manage(updater::UpdatePromptState::default())
             .manage(local_bridge_work::LocalBridgeWorkState::default())
             .append_invoke_initialization_script(zoom::shortcut_script(std::env::consts::OS))
@@ -98,13 +105,17 @@ pub fn run() {
             .menu(|handle| {
                 let menu = updater::build_app_menu(handle)?;
                 zoom::extend_app_menu(handle, &menu)?;
+                #[cfg(target_os = "macos")]
+                desktop_chrome::extend_app_menu(handle, &menu)?;
                 Ok(menu)
             })
             .on_menu_event(
                 |app, event| match zoom::handle_menu_event(app, event.id().as_ref()) {
                     Ok(true) => {}
                     Ok(false) => {
-                        updater::handle_menu_event(app, event.id().as_ref());
+                        if !desktop_chrome::handle_menu_event(app, event.id().as_ref()) {
+                            updater::handle_menu_event(app, event.id().as_ref());
+                        }
                     }
                     Err(error) => eprintln!("desktop zoom failed: {error}"),
                 },
@@ -220,6 +231,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,
         desktop_clipboard::desktop_clipboard_write_image,
+        desktop_chrome::desktop_tab_close_listen,
+        desktop_chrome::desktop_tab_close_unlisten,
+        desktop_chrome::desktop_window_set_maximize_rect,
         zoom::desktop_zoom_shortcut,
         native_oauth_runtime::native_oauth_snapshot,
         native_oauth_runtime::native_oauth_listen,
@@ -325,6 +339,15 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             file_save_runtime::retire(webview.app_handle());
             system_notifications::retire_listener(webview.app_handle());
             local_bridge_work::retire_work_subscription(webview.app_handle());
+            desktop_chrome::retire_page_state(webview.app_handle());
+        }
+        #[cfg(target_os = "windows")]
+        if webview.label() == "main"
+            && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+        {
+            if let Some(window) = webview.app_handle().get_webview_window("main") {
+                windows_chrome::ensure_webview_subclass(&window);
+            }
         }
         #[cfg(target_os = "windows")]
         if zoom::should_reapply_on_page_load(
@@ -355,6 +378,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             file_save_runtime::retire(window.app_handle());
             system_notifications::retire_listener(window.app_handle());
             local_bridge_work::retire_work_subscription(window.app_handle());
+            desktop_chrome::retire_page_state(window.app_handle());
         }
         if window.label() == "main"
             && matches!(
@@ -365,6 +389,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             )
         {
             if let Some(webview) = window.app_handle().get_webview_window("main") {
+                #[cfg(windows)]
+                windows_chrome::refresh_window_metrics(&webview);
                 native_geometry::changed(&webview);
             }
         }
@@ -463,9 +489,12 @@ pub(crate) fn finish_windows_main_creation(window: &tauri::WebviewWindow) -> tau
     webview_recovery::set_foreground(window.is_focused().unwrap_or(false));
     webview_recovery::watch_bootstrap(window);
     zoom::apply_restored(window)?;
-    if let Ok(theme) = window.theme() {
-        commands::apply_window_theme(window, theme == tauri::Theme::Dark, None);
-    }
+    let dark = window
+        .theme()
+        .map(|theme| theme == tauri::Theme::Dark)
+        .unwrap_or(false);
+    windows_chrome::install_chrome(window, dark);
+    commands::apply_window_theme(window, dark, None);
     webview_recovery::finish_native_creation(window);
     Ok(())
 }

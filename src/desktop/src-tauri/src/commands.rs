@@ -392,6 +392,8 @@ pub(crate) fn apply_window_theme(
         tauri::Theme::Light
     }));
     let _ = window.set_background_color(Some(color));
+    #[cfg(windows)]
+    crate::windows_chrome::apply_theme_border(window, dark);
 }
 
 #[cfg(desktop)]

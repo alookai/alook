@@ -256,6 +256,7 @@ fn create_main(app: &AppHandle, choice: EnvironmentChoice, allow_mapping: bool) 
         fail(app);
         return;
     };
+    crate::windows_chrome::apply_frameless_config(&mut config);
     let mapping = if allow_mapping && mapping_eligible(&config, app) {
         let (_, body) = crate::webview_recovery::mapped_bootstrap_document();
         app.path().app_cache_dir().ok().and_then(|root| {
