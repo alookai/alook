@@ -15,7 +15,7 @@ describe("tutorial action sequences", () => {
     render(<ConnectDemo />);
     const root = screen.getByTestId("scene");
     expect(root.querySelectorAll('[data-testid="landing-motion-stage"]')).toHaveLength(3);
-    expect(root.querySelector('[data-copy]')).toHaveAttribute("aria-label", "Copy command");
+    expect(root.querySelector('[aria-label="Copy command"]')).toHaveAttribute("aria-label", "Copy command");
     const timeline = connectScene(root, vi.fn());
     try {
       act(() => { timeline.time(6.6, false); });

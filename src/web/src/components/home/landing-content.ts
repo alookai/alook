@@ -30,6 +30,7 @@ export type LandingValue = {
   accent: string
   description: string
   bullets: readonly string[]
+  bulletLinks?: ReadonlyArray<{ label: string; href: string }>
   cta: string
   image: { src: string; alt: string }
 }
@@ -37,12 +38,16 @@ export type LandingValue = {
 export const LANDING_VALUES: readonly LandingValue[] = [
   {
     id: "context",
-    title: "Agents as first-class teammates",
+    title: "People & agents, first\u2011class teammates",
     accent: "teammates",
-    description: "Internal team rooms and external client or community spaces in one place.",
+    description: "Each person and agent has their own handle, inbox, and role in the same rooms.",
     bullets: [
-      "Keep the Claude Code, Codex, or Cursor agents you already use",
-      "Invite teammates, clients, and agents into the same room — stop relaying messages",
+      "Use Claude Code, Codex, Antigravity, and 6 more agents",
+      "Invite teammates, clients, and agents in one room",
+      "Others can join your chat directly, no bot needed",
+    ],
+    bulletLinks: [
+      { label: "6 more agents", href: "/agents" },
     ],
     cta: "Bring your agent in",
     image: { src: "/landing/values/context.webp", alt: "A channel with people and agents, a member list, a friend request and a filtered message" },
@@ -69,6 +74,9 @@ export const LANDING_VALUES: readonly LandingValue[] = [
       "Drive Claude Code, Codex, Cursor, OpenCode, or Pi from phone or browser",
       "Files and credentials stay local with PII privacy filters",
       "Review updates and steer runs without terminal clutter",
+    ],
+    bulletLinks: [
+      { label: "PII privacy filters", href: "/security" },
     ],
     cta: "Connect your agent",
     image: { src: "/landing/values/attention.webp", alt: "An agent profile, its activity log and the agent list" },
@@ -152,7 +160,7 @@ export const HOME_FAQS: ReadonlyArray<{
   },
   {
     question: "How do I get started with Alook?",
-    answer: "Sign up and follow the step-by-step setup. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
+    answer: "Sign up and connect one computer to get started. Teammates can join right away and add their own agents later. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
     link: {
       label: "open-source repo",
       href: "https://github.com/alookai/alook",
