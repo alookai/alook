@@ -16,8 +16,10 @@ import {
 import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
-import { listUnreadMentions, listUnreadMentionScopes } from "../../src/db/queries/community/mention";
+import { listUnreadMentions, listUnreadMentionScopes, markChannelMentionsReadBuilder } from "../../src/db/queries/community/mention";
+import { createMessage } from "../../src/db/queries/community/message";
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
+import { markReadToExistingMessageBuilder } from "../../src/db/queries/community/read-state";
 import {
   buildDecisionCardEmbed,
   DecisionCardInputSchema,
@@ -443,10 +445,9 @@ describe("HTTP account attention muted mention suppression", () => {
         channelId: "ch_mentions_mixed",
         serverId: "srv_1",
         parentChannelId: null,
-        ordinaryUnread: true,
+        ordinaryUnread: false,
         passiveUnread: true,
         lastUnreadSeq: 4,
-        unreadCount: 4,
         lastAttentionSeq: 2,
         attentionCount: 1,
       });
@@ -539,24 +540,14 @@ describe("HTTP account attention muted mention suppression", () => {
         parentMessageId: "m_opener",
         createdAt: "2026-01-02T00:00:00.000Z",
       }).run();
-      await db.insert(communityMessage).values([
-        {
-          id: "m_ping",
-          channelId: "th_non_part",
-          authorId: "author",
-          content: "ping @Viewer#0001",
-          seq: 1,
-          createdAt: "2026-01-02T00:01:00.000Z",
-        },
-        {
-          id: "m_followup",
-          channelId: "th_non_part",
-          authorId: "author",
-          content: "follow-up context after mention",
-          seq: 2,
-          createdAt: "2026-01-02T00:02:00.000Z",
-        },
-      ]).run();
+      await db.insert(communityMessage).values({
+        id: "m_ping",
+        channelId: "th_non_part",
+        authorId: "author",
+        content: "ping @Viewer#0001",
+        seq: 1,
+        createdAt: "2026-01-02T00:01:00.000Z",
+      }).run();
       await db.insert(communityMention).values({
         id: "men_non_part",
         messageId: "m_ping",
@@ -574,8 +565,7 @@ describe("HTTP account attention muted mention suppression", () => {
         serverId: "srv_1",
         parentChannelId: "ch_parent",
         ordinaryUnread: false,
-        lastUnreadSeq: 2,
-        unreadCount: 2,
+        lastUnreadSeq: 1,
         lastAttentionSeq: 1,
         attentionCount: 1,
       });
@@ -681,6 +671,138 @@ describe("HTTP account attention muted mention suppression", () => {
       } finally {
         sqlite.prepare = origPrepare;
       }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("keeps mentions-only channels strict (ordinaryUnread: false, exact mention count), supports mentions-only forum openers, and advances watermarks cleanly across mark-read, human replies, and stale read=0 mentions", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
+        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002", isBot: false },
+      ]).run();
+      await db.insert(communityServer).values({
+        id: "srv_1",
+        name: "Workspace",
+        discriminator: "0001",
+        ownerId: "viewer",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "ch_mentions", serverId: "srv_1", name: "alerts", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_forum_mentions", serverId: "srv_1", name: "forum-alerts", type: "forum", createdAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityNotificationSetting).values([
+        { id: "ns_1", userId: "viewer", channelId: "ch_mentions", level: "mentions" },
+        { id: "ns_2", userId: "viewer", channelId: "ch_forum_mentions", level: "mentions" },
+      ]).run();
+
+      // Old read watermark at seq 1, followed by deep non-mention chatter + 2 mentions + trailing non-mention.
+      await db.insert(communityMessage).values([
+        { id: "m1", channelId: "ch_mentions", authorId: "author", content: "old read", seq: 1, createdAt: "2026-01-02T00:00:01.000Z" },
+        { id: "m2", channelId: "ch_mentions", authorId: "author", content: "plain 2", seq: 2, createdAt: "2026-01-02T00:00:02.000Z" },
+        { id: "m3", channelId: "ch_mentions", authorId: "author", content: "ping 1 @Viewer#0001", seq: 3, createdAt: "2026-01-02T00:00:03.000Z" },
+        { id: "m4", channelId: "ch_mentions", authorId: "author", content: "plain 4", seq: 4, createdAt: "2026-01-02T00:00:04.000Z" },
+        { id: "m5", channelId: "ch_mentions", authorId: "author", content: "ping 2 @Viewer#0001", seq: 5, createdAt: "2026-01-02T00:00:05.000Z" },
+        { id: "m6", channelId: "ch_mentions", authorId: "author", content: "trailing plain 6", seq: 6, createdAt: "2026-01-02T00:00:06.000Z" },
+        { id: "mf1", channelId: "ch_forum_mentions", authorId: "author", content: "Forum ping @Viewer#0001", seq: 1, createdAt: "2026-01-02T00:00:07.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values({
+        id: "th_forum_ping",
+        serverId: "srv_1",
+        name: "Forum ping",
+        type: "thread",
+        parentChannelId: "ch_forum_mentions",
+        parentMessageId: "mf1",
+        createdAt: "2026-01-02T00:00:07.000Z",
+      }).run();
+      await db.insert(communityReadState).values({
+        id: "rs_1",
+        userId: "viewer",
+        channelId: "ch_mentions",
+        lastReadMessageId: "m1",
+        lastReadAt: "2026-01-02T00:00:01.000Z",
+        lastReadSeq: 1,
+      }).run();
+      // Include a historical stale read=0 mention at seq 1 (already <= lastReadSeq) — must never resurface!
+      await db.insert(communityMention).values([
+        { id: "men_stale_1", messageId: "m1", channelId: "ch_mentions", messageSeq: 1, userId: "viewer", kind: "mention", read: 0, createdAt: "2026-01-02T00:00:01.000Z" },
+        { id: "men_3", messageId: "m3", channelId: "ch_mentions", messageSeq: 3, userId: "viewer", kind: "mention", read: 0, createdAt: "2026-01-02T00:00:03.000Z" },
+        { id: "men_5", messageId: "m5", channelId: "ch_mentions", messageSeq: 5, userId: "viewer", kind: "mention", read: 0, createdAt: "2026-01-02T00:00:05.000Z" },
+        { id: "men_f1", messageId: "mf1", channelId: "ch_forum_mentions", messageSeq: 1, userId: "viewer", kind: "mention", read: 0, createdAt: "2026-01-02T00:00:07.000Z" },
+      ]).run();
+
+      const snap1 = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(snap1.scopes.find((s) => s.scopeId === "ch_mentions")).toEqual({
+        scopeId: "ch_mentions",
+        channelId: "ch_mentions",
+        serverId: "srv_1",
+        parentChannelId: null,
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 6,
+        lastAttentionSeq: 5,
+        attentionCount: 2,
+      });
+      expect(snap1.items.filter((i) => i.scopeId === "ch_mentions").map((i) => i.messageId)).toEqual(["m5", "m3"]);
+      expect(snap1.items.filter((i) => i.kind === "forum_post").map((i) => i.messageId)).toEqual(["mf1"]);
+
+      // Clicking ✓ advances watermark through seq 6 and marks mentions <= 6 read.
+      await db.batch([
+        markReadToExistingMessageBuilder(db, {
+          userId: "viewer",
+          channelId: "ch_mentions",
+          message: { id: "m6", channelId: "ch_mentions", createdAt: "2026-01-02T00:00:06.000Z", seq: 6 },
+        }),
+        markChannelMentionsReadBuilder(db, "viewer", "ch_mentions", 6),
+      ] as any);
+      const snapAfterMark = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(snapAfterMark.scopes.find((s) => s.scopeId === "ch_mentions")).toBeUndefined();
+
+      // New non-mention + new @mention arrive after mark-read -> only the new @mention surfaces.
+      await db.insert(communityMessage).values([
+        { id: "m7", channelId: "ch_mentions", authorId: "author", content: "plain 7", seq: 7, createdAt: "2026-01-02T00:00:08.000Z" },
+        { id: "m8", channelId: "ch_mentions", authorId: "author", content: "ping 3 @Viewer#0001", seq: 8, createdAt: "2026-01-02T00:00:09.000Z" },
+      ]).run();
+      await db.insert(communityMention).values({
+        id: "men_8",
+        messageId: "m8",
+        channelId: "ch_mentions",
+        messageSeq: 8,
+        userId: "viewer",
+        kind: "mention",
+        read: 0,
+        createdAt: "2026-01-02T00:00:09.000Z",
+      }).run();
+      const snapAfterNewPing = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(snapAfterNewPing.scopes.find((s) => s.scopeId === "ch_mentions")).toMatchObject({
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 8,
+        lastAttentionSeq: 8,
+        attentionCount: 1,
+      });
+      expect(snapAfterNewPing.items.filter((i) => i.scopeId === "ch_mentions").map((i) => i.messageId)).toEqual(["m8"]);
+
+      // Human reply via createMessage advances last_read_seq AND marks prior channel mentions read=1 atomically.
+      sqlite.prepare("INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch_mentions', 8)").run();
+      await createMessage(db, {
+        channelId: "ch_mentions",
+        authorId: "viewer",
+        authorKind: "human",
+        content: "On it!",
+      });
+      const mentionRow = sqlite.prepare("SELECT read FROM community_mention WHERE id = 'men_8'").get() as { read: number };
+      expect(mentionRow.read).toBe(1);
+      const snapAfterReply = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(snapAfterReply.scopes.find((s) => s.scopeId === "ch_mentions")).toBeUndefined();
+      expect(snapAfterReply.items.filter((i) => i.scopeId === "ch_mentions")).toEqual([]);
     } finally {
       sqlite.close();
     }

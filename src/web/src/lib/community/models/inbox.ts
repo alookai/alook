@@ -51,6 +51,7 @@ export type InboxUnreadMessagesInput = {
   channelType?: CommunityChannelResource["type"]
   throughSeq: number
   mentions: Mention[]
+  mentionsOnly?: boolean
   openForumPosts?: ReadonlyMap<string, () => void>
   onOpenForumPost?: (post: {
     channelId: string
@@ -75,7 +76,6 @@ export type InboxUnreadMessagesInput = {
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
-  onOpenChannel?: () => void
   activeTodosByMessageId?: ReadonlyMap<string, InboxTodo>
   onSelectTodo?: (todoId: string) => void
 }
@@ -119,6 +119,7 @@ export type UnreadChild = {
   lastUnreadSeq?: number
   unreadCount?: number
   mentionCount: number
+  mentionsOnly?: boolean
   // Required together when canonical parent-opener metadata is available.
   // The child id remains the navigation target; opener seq belongs to the
   // independent parent-channel progressive read cursor.
@@ -147,6 +148,7 @@ export type UnreadChannel = {
   lastUnreadSeq?: number
   unreadCount?: number
   mentionCount: number
+  mentionsOnly?: boolean
   hasDirectUnread?: boolean
   children: UnreadChild[]
   forumOpeners?: UnreadForumOpener[]
@@ -178,6 +180,7 @@ export type UnreadDm = {
   memberPreviews?: GroupDmMemberPreview[]
   lastMessageAt: string
   lastUnreadSeq?: number
+  mentionsOnly?: boolean
 }
 
 export type InboxFriendRequest = {

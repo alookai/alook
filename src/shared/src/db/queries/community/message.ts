@@ -30,6 +30,7 @@ import {
 export { isMessageAttachmentConflict, type InsertedMessageAuthorProfile };
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import { attachmentReadableSql } from "./attachment";
+import { markChannelMentionsReadBuilder, markMessageMentionReadBuilder } from "./mention";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
@@ -379,18 +380,11 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       });
   };
   const authorWatermarkStatements = data.skipAuthorWatermark ? [] : [buildAuthorWatermark()];
-  const markReplyMentionStatements = data.markReplyMentionRead && data.replyToId ? [
-    db
-      .update(communityMention)
-      .set({ read: 1 })
-      .where(
-        and(
-          eq(communityMention.userId, data.authorId),
-          eq(communityMention.messageId, data.replyToId),
-          eq(communityMention.read, 0),
-        ),
-      ),
-  ] : [];
+  const markReplyMentionStatements = authorIsHuman && !data.skipAuthorWatermark && !data.preserveReadStateWhenOtherUnread
+    ? [markChannelMentionsReadBuilder(db, data.authorId, data.channelId)]
+    : data.markReplyMentionRead && data.replyToId
+      ? [markMessageMentionReadBuilder(db, data.authorId, data.replyToId)]
+      : [];
   const attachmentStatements = attachmentIds.length === 0 ? [] : [
     db.insert(communityMessageAttachment).values(attachmentIds.map((attachmentId, position) => ({ messageId, attachmentId, position }))),
   ];

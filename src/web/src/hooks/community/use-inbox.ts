@@ -141,7 +141,8 @@ export function useInboxAttention() {
             ...(parentDm.memberPreviews ? { memberPreviews: parentDm.memberPreviews } : {}),
             lastMessageAt: channel.lastMessageAt ?? "",
             lastUnreadSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
-            unreadCount: scope.unreadCount,
+            unreadCount: scope.ordinaryUnread ? scope.unreadCount : scope.attentionCount,
+            ...(!scope.ordinaryUnread ? { mentionsOnly: true } : {}),
           })
           continue
         }
@@ -159,7 +160,8 @@ export function useInboxAttention() {
           ...(dm.memberPreviews ? { memberPreviews: dm.memberPreviews } : {}),
           lastMessageAt: channel.lastMessageAt ?? "",
           lastUnreadSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
-          unreadCount: scope.unreadCount,
+          unreadCount: scope.ordinaryUnread ? scope.unreadCount : scope.attentionCount,
+          ...(!scope.ordinaryUnread ? { mentionsOnly: true } : {}),
         })
         continue
       }
@@ -185,8 +187,9 @@ export function useInboxAttention() {
           type: "thread",
           lastMessageAt: channel.lastMessageAt ?? "",
           lastUnreadSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
-          unreadCount: scope.unreadCount,
+          unreadCount: scope.ordinaryUnread ? scope.unreadCount : scope.attentionCount,
           mentionCount: scope.attentionCount,
+          ...(!scope.ordinaryUnread ? { mentionsOnly: true } : {}),
           parentChannelId: parent.id,
           ...(channel.parentMessageId ? { openerMessageId: channel.parentMessageId } : {}),
           ...(channel.openerSeq === undefined ? {} : { openerSeq: channel.openerSeq }),
@@ -203,8 +206,9 @@ export function useInboxAttention() {
         type: channel.type === "forum" ? "forum" : "text",
         lastMessageAt: channel.lastMessageAt ?? "",
         lastUnreadSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
-        unreadCount: scope.unreadCount,
+        unreadCount: scope.ordinaryUnread ? scope.unreadCount : scope.attentionCount,
         mentionCount: scope.attentionCount,
+        ...(!scope.ordinaryUnread ? { mentionsOnly: true } : {}),
         hasDirectUnread: scope.ordinaryUnread || scope.attentionCount > 0,
         children: previous?.children ?? [],
       })
@@ -225,8 +229,9 @@ export function useInboxAttention() {
         type: "forum",
         lastMessageAt: parent.lastMessageAt ?? "",
         lastUnreadSeq: Math.max(previous?.lastUnreadSeq ?? 0, scope.lastUnreadSeq, item.openerSeq),
-        unreadCount: scope.unreadCount,
+        unreadCount: scope.ordinaryUnread ? scope.unreadCount : scope.attentionCount,
         mentionCount: scope.attentionCount,
+        ...(!scope.ordinaryUnread ? { mentionsOnly: true } : {}),
         hasDirectUnread: true,
         children: previous?.children ?? [],
         forumOpeners: [...(previous?.forumOpeners ?? []), {

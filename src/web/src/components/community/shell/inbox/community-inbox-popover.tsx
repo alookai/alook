@@ -381,7 +381,7 @@ function UnreadDeckCard({
                   channelId={channelId}
                   channelType={channelType}
                   throughSeq={throughSeq}
-                  mentions={mentions} onOpenChannel={onOpen}
+                  mentions={mentions}
                   onToggleReaction={onToggleReaction}
                   onReact={onReact}
                   onCopyMessage={onCopyMessage}
@@ -752,6 +752,21 @@ function UnreadsTab({
     activeKey: activeEntry?.key ?? null,
   })
 
+  const renderCardMessages = (
+    input: InboxUnreadMessagesInput,
+    extra?: Partial<InboxUnreadMessagesInput>,
+  ) => renderMessages({
+    ...input,
+    viewerUserId,
+    onSubmitDecisionCard,
+    onPreviewImage,
+    onPreviewAttachment,
+    onOpenPage,
+    activeTodosByMessageId: todosByMessageId,
+    onSelectTodo: handleSelectTodo,
+    ...extra,
+  })
+
   const renderUnreadEntry = (
     entry: UnreadRowEntry,
     meta: { isActive: boolean; isPreviewOnly: boolean },
@@ -988,16 +1003,9 @@ function UnreadsTab({
           mentions={mentionsByChannel.get(dm.channelId) ?? EMPTY_MENTIONS}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderMessages({
-            ...input,
+          renderUnreadMessages={input => renderCardMessages(input, {
             continuation: !isGroupDm,
-            viewerUserId,
-            onSubmitDecisionCard,
-            onPreviewImage,
-            onPreviewAttachment,
-            onOpenPage,
-            activeTodosByMessageId: todosByMessageId,
-            onSelectTodo: handleSelectTodo,
+            ...(dm.mentionsOnly ? { mentionsOnly: true } : {}),
           })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(dm.channelId, true, messageId, emoji) : undefined}
@@ -1042,15 +1050,8 @@ function UnreadsTab({
           mentions={mentionsByChannel.get(channel.channelId) ?? EMPTY_MENTIONS}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderMessages({
-            ...input,
-            viewerUserId,
-            onSubmitDecisionCard,
-            onPreviewImage,
-            onPreviewAttachment,
-            onOpenPage,
-            activeTodosByMessageId: todosByMessageId,
-            onSelectTodo: handleSelectTodo,
+          renderUnreadMessages={input => renderCardMessages(input, {
+            ...(channel.mentionsOnly ? { mentionsOnly: true } : {}),
             ...buildForumUnreadOpeners(server, channel, onOpenThread),
           })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
@@ -1092,16 +1093,7 @@ function UnreadsTab({
           mentions={mentionsByChannel.get(child.channelId) ?? EMPTY_MENTIONS}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderMessages({
-            ...input,
-            viewerUserId,
-            onSubmitDecisionCard,
-            onPreviewImage,
-            onPreviewAttachment,
-            onOpenPage,
-            activeTodosByMessageId: todosByMessageId,
-            onSelectTodo: handleSelectTodo,
-          })}
+          renderUnreadMessages={input => renderCardMessages(input, child.mentionsOnly ? { mentionsOnly: true } : undefined)}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(child.channelId, false, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(child.channelId, false, messageId, emoji) : undefined}

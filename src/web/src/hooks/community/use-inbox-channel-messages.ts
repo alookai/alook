@@ -21,7 +21,12 @@ const previewRetryDelays = [5_000, 15_000]
 const MAX_INBOX_UNREAD_PREVIEW_MESSAGES = 30
 const MAX_INBOX_UNREAD_PREVIEW_OLDER_PAGES = 2
 
-export function useInboxChannelMessages(channelId: string, throughSeq: number) {
+export function useInboxChannelMessages(
+  channelId: string,
+  throughSeq: number,
+  optionsArg?: { enabled?: boolean },
+) {
+  const fetchEnabled = optionsArg?.enabled !== false
   const client = useQueryClient()
   const restoring = useIsRestoring()
   const registry = useOptionalCommunityDbRegistry()
@@ -31,7 +36,7 @@ export function useInboxChannelMessages(channelId: string, throughSeq: number) {
     && !(channel?.serverId && retiringServers.includes(channel.serverId))
   const { readState, hasSnapshot } = useChannelReadStateProjection(channelId)
   const afterSeq = readState?.lastReadSeq ?? 0
-  const enabled = hasSnapshot && accessAllowed && !restoring && afterSeq < throughSeq
+  const enabled = fetchEnabled && hasSnapshot && accessAllowed && !restoring && afterSeq < throughSeq
   const options = messageWindowOptions(client, channelId, { mode: "newest" })
   const query = useInfiniteQuery({
     ...options,
@@ -52,11 +57,11 @@ export function useInboxChannelMessages(channelId: string, throughSeq: number) {
   const references = useMemo(() => query.data?.pages.flatMap(page => page.messages) ?? [], [query.data])
   const ids = useMemo(() => [...new Set(references.map(message => message.id))], [references])
   const canonical = useCanonicalMessagesById(ids)
-  const allUnreadMessages = useMemo(() => ids.flatMap(id => {
+  const allUnreadMessages = useMemo(() => (fetchEnabled ? ids.flatMap(id => {
     const message = canonical?.get(id)
     return accessAllowed && message && typeof message.seq === "number" && message.seq > afterSeq && message.seq <= throughSeq
       ? [message] : []
-  }).sort((left, right) => left.seq! - right.seq!), [accessAllowed, afterSeq, canonical, ids, throughSeq])
+  }).sort((left, right) => left.seq! - right.seq!) : []), [accessAllowed, afterSeq, canonical, fetchEnabled, ids, throughSeq])
   const truncatedByCount = allUnreadMessages.length > MAX_INBOX_UNREAD_PREVIEW_MESSAGES
   const messages = useMemo(
     () => (truncatedByCount ? allUnreadMessages.slice(-MAX_INBOX_UNREAD_PREVIEW_MESSAGES) : allUnreadMessages),
@@ -158,9 +163,15 @@ export function useInboxChannelMessages(channelId: string, throughSeq: number) {
     }, Math.max(0, errorUpdatedAt + delay - Date.now()))
     return () => { active = false; clearTimeout(timer) }
   }, [afterSeq, channelId, client, enabled, error, errorUpdatedAt, errorUpdateCount, isError, isFetching, isSuccess, loadMissing, needsPages, throughSeq, windowIncomplete])
-  const loading = accessAllowed && (!hasSnapshot || restoring
+  const loading = fetchEnabled && accessAllowed && (!hasSnapshot || restoring
     || enabled && (isPending || !isError && needsPages || ids.some(id => !canonical?.has(id))))
-  return { messages, accessAllowed, loading, hasEarlierUnread, empty: !loading && (!enabled || !windowIncomplete) }
+  return {
+    messages,
+    accessAllowed,
+    loading,
+    hasEarlierUnread: fetchEnabled && hasEarlierUnread,
+    empty: !loading && (!fetchEnabled || !enabled || !windowIncomplete),
+  }
 }
 
 type InboxChannelReadInput = { channelId: string; throughSeq: number }

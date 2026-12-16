@@ -6453,7 +6453,6 @@
       "source": "src/web/src/components/community/shell/inbox/inbox-unread-messages.tsx",
       "application": "Web",
       "candidates": [
-        "InboxJumpBanner",
         "InboxUnreadMessages"
       ],
       "kind": "environment",

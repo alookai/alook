@@ -273,10 +273,7 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
         { settings },
       );
       expect(channels.map((row) => row.channelId).sort()).toEqual(["ch_all", "ch_mentions", "forum_1"]);
-      expect(channels.find((row) => row.channelId === "ch_mentions")).toMatchObject({
-        unreadCount: 2,
-        mentionCount: 1,
-      });
+      expect(channels.find((row) => row.channelId === "ch_mentions")?.unreadCount).toBe(1);
 
       const dms = await inboxQueries.listEligibleUnreadDms(db, "viewer", { settings });
       expect(dms.map((row) => row.channelId)).toEqual(["dm_all"]);
@@ -535,12 +532,13 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
       expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_m", "ch_m", 2)).toBe(true);
       expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_m", "ch_m", 3)).toBe(false);
 
-      // 4. listEligibleUnreadChannels: ch_m surfaces with exact counts (3 surviving unread msgs via PR #2158 follow-up, 2 unread-mention msgs)
+      // 4. listEligibleUnreadChannels: ch_m surfaces as mentions-only with exact deduplicated mention counts (2 unread-mention msgs, not plain ch_m_1)
       const chRows = await inboxQueries.listEligibleUnreadChannels(db, "bot_m", ["ch_m"], { settings });
       expect(chRows).toHaveLength(1);
       expect(chRows[0]).toMatchObject({
         channelId: "ch_m",
-        unreadCount: 3,
+        ordinaryUnread: false,
+        unreadCount: 2,
         lastUnreadSeq: 3,
         mentionCount: 2,
         lastAttentionSeq: 3,

@@ -27,7 +27,6 @@ import {
   listUnreadForumOpeners,
   type PendingQuestionRow,
 } from "./inbox"
-import { listUnreadChannelTailsByIds } from "./inbox-unread-helpers"
 import { loadUserNotificationSettingLookup } from "./notification-eligibility"
 import {
   buildUnreadMentionScopesAnchorScopedQuery,
@@ -157,7 +156,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const scopesById = new Map<string, AttentionScope>()
   for (const row of channelRows) {
     const isOrdinaryUnread = row.ordinaryUnread !== false
-    const attention = isOrdinaryUnread ? attentionByScope.get(row.channelId) : undefined
+    const attention = attentionByScope.get(row.channelId)
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
@@ -165,7 +164,7 @@ export async function getAccountAttentionProjectionWithChannels(
       parentChannelId: row.parentChannelId,
       ordinaryUnread: isOrdinaryUnread,
       passiveUnread: true,
-      lastUnreadSeq: row.lastUnreadSeq,
+      lastUnreadSeq: Math.max(row.lastUnreadSeq, attention?.lastAttentionSeq ?? 0),
       ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: attention?.lastAttentionSeq ?? null,
       attentionCount: attention?.attentionCount ?? 0,
@@ -188,7 +187,7 @@ export async function getAccountAttentionProjectionWithChannels(
   }
   for (const row of groupDmRows) {
     const isOrdinaryUnread = row.ordinaryUnread !== false
-    const attention = isOrdinaryUnread ? attentionByScope.get(row.channelId) : undefined
+    const attention = attentionByScope.get(row.channelId)
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
@@ -196,7 +195,7 @@ export async function getAccountAttentionProjectionWithChannels(
       parentChannelId: null,
       ordinaryUnread: isOrdinaryUnread,
       passiveUnread: true,
-      lastUnreadSeq: row.lastUnreadSeq,
+      lastUnreadSeq: Math.max(row.lastUnreadSeq, attention?.lastAttentionSeq ?? 0),
       ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: attention?.lastAttentionSeq ?? null,
       attentionCount: attention?.attentionCount ?? 0,
@@ -204,7 +203,7 @@ export async function getAccountAttentionProjectionWithChannels(
   }
   for (const row of groupDmThreadRows) {
     const isOrdinaryUnread = row.ordinaryUnread !== false
-    const attention = isOrdinaryUnread ? attentionByScope.get(row.channelId) : undefined
+    const attention = attentionByScope.get(row.channelId)
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
@@ -212,14 +211,14 @@ export async function getAccountAttentionProjectionWithChannels(
       parentChannelId: row.parentChannelId,
       ordinaryUnread: isOrdinaryUnread,
       passiveUnread: true,
-      lastUnreadSeq: row.lastUnreadSeq,
+      lastUnreadSeq: Math.max(row.lastUnreadSeq, attention?.lastAttentionSeq ?? 0),
       ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: attention?.lastAttentionSeq ?? null,
       attentionCount: attention?.attentionCount ?? 0,
     })
   }
-  const mentionOnlyRows = mentionScopeRows.filter((row) => !scopesById.has(row.channelId))
-  for (const row of mentionOnlyRows) {
+  for (const row of mentionScopeRows) {
+    if (scopesById.has(row.channelId)) continue
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
@@ -252,7 +251,11 @@ export async function getAccountAttentionProjectionWithChannels(
   const preliminaryScopes = [...scopesById.values()]
 
   const forumParentIds = [...new Set(channelRows.flatMap((row) => (
-    row.ordinaryUnread !== false && !row.parentChannelId && row.type === "forum" ? [row.channelId] : []
+    (row.ordinaryUnread !== false || (attentionByScope.get(row.channelId)?.attentionCount ?? 0) > 0)
+      && !row.parentChannelId
+      && row.type === "forum"
+      ? [row.channelId]
+      : []
   )))]
   const unreadChildIds = [...new Set(preliminaryScopes.flatMap((scope) => (
     scope.parentChannelId ? [scope.channelId] : []
@@ -341,7 +344,6 @@ export async function getAccountAttentionProjectionWithChannels(
     extraQuestionDmRows,
     groupDmSummaries,
     preliminaryOwners,
-    mentionOnlyTails,
   ] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, {
       limit: limit + 1,
@@ -364,16 +366,7 @@ export async function getAccountAttentionProjectionWithChannels(
       ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
       : Promise.resolve([]),
     batchPreliminaryOwners(),
-    mentionOnlyRows.length > 0
-      ? listUnreadChannelTailsByIds(db, userId, mentionOnlyRows.map((row) => row.channelId))
-      : Promise.resolve([]),
   ])
-  for (const tail of mentionOnlyTails) {
-    const scope = scopesById.get(tail.channelId)
-    if (!scope) continue
-    scope.lastUnreadSeq = Math.max(scope.lastUnreadSeq, tail.lastUnreadSeq)
-    if (tail.unreadCount > 0) scope.unreadCount = tail.unreadCount
-  }
   const { prefetchedChannelOwners, prefetchedServerOwners } = preliminaryOwners
   const forumOpenersTruncated = allForumOpeners.length > limit
   const displayedForumOpeners = allForumOpeners.slice(0, limit)

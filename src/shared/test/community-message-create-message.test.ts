@@ -13,6 +13,7 @@ type BuilderTag =
   | { kind: "insert-seq" }
   | { kind: "insert-msg"; values: Record<string, unknown> }
   | { kind: "update-channel" }
+  | { kind: "update-mention" }
   | { kind: "insert-readstate"; values: Record<string, unknown> }
   | { kind: "insert-revision" };
 
@@ -40,6 +41,7 @@ function makeMockDb(currentSeq: number): { db: Database; state: MockDb } {
     select: () => {
       const value: any = {};
       value.from = () => value;
+      value.crossJoin = () => value;
       value.where = () => Promise.resolve([{ nextSeq: currentSeq }]);
       return value;
     },
@@ -52,7 +54,11 @@ function makeMockDb(currentSeq: number): { db: Database; state: MockDb } {
       }
       return builder({ kind: "insert-msg", values: {} });
     },
-    update: () => builder({ kind: "update-channel" }),
+    update: (table: any) => {
+      const name = getTableName(table);
+      if (name.includes("mention")) return builder({ kind: "update-mention" });
+      return builder({ kind: "update-channel" });
+    },
     batch: async (statements: any[]) => {
       const tags = statements.map((statement) => statement.__tag as BuilderTag);
       state.batchCalls.push(tags);
@@ -120,6 +126,7 @@ describe("createMessage — atomic batch composition", () => {
       "update-channel",
       "insert-revision",
       "insert-readstate",
+      "update-mention",
     ]);
     expect(msg).toMatchObject({ id: "human_msg", seq: 9, readStateRevision: 3 });
   });
