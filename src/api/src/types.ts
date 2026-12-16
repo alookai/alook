@@ -21,6 +21,7 @@ export interface ApiEnv {
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
+  ENABLE_SERVER_TIMING?: string
   AUTH_OTP_RATE_LIMIT_MAX?: string
   AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
   DEV_WS_DO_URL?: string
