@@ -2,10 +2,15 @@
 
 import { useEffect, type RefObject } from "react"
 
-const DESKTOP_SCROLL_QUERY = "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)"
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
 const ANCHORS = '[data-landing-scroll-anchor], [data-testid="landing-hero"]'
+const EDGE_EPSILON = 4
+const INTENT_THRESHOLD = 12
+const UPWARD_START_MARGIN = 80
+const SETTLE_DELAY_MS = 140
+const TOUCH_SETTLE_DELAY_MS = 60
+const GESTURE_RESET_MS = 220
 
-/** The cue and wheel snap share the content anchor and space below the navigation. */
 export function landingScrollTop(target: HTMLElement) {
   const anchor = target.matches(ANCHORS) ? target : target.querySelector<HTMLElement>(ANCHORS) ?? target
   const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
@@ -19,148 +24,135 @@ export function useLandingScrollSnap(root: RefObject<HTMLElement | null>) {
   }, [root])
 }
 
+/**
+ * Snaps exclusively between Hero (y = 0) and Section 2's anchor top while
+ * leaving all scrolling at or below Section 2 completely native and free.
+ * Registers only passive scroll/wheel/touch listeners so compositor scrolling is never blocked.
+ */
 export function attachLandingScrollSnap(root: HTMLElement) {
-  const media = window.matchMedia(DESKTOP_SCROLL_QUERY)
+  const reducedMotion = window.matchMedia(REDUCED_MOTION_QUERY)
   let frame = 0
-  let fallback = 0
-  let direction = 0
-  let activeDirection = 0
-  let accumulated = 0
-  let lastWheel = -Infinity
+  let animatingDirection = 0
+  let settleTimer = 0
+  let resetTimer = 0
+  let cachedSection2Top: number | null = null
   let lastY = window.scrollY
-  let locked = false
-  let intent = false
-  let continuous = false
+  let gestureStartY = lastY
+  let direction = 0
+  let inGesture = false
+  let touching = false
 
-  const cancel = () => {
-    window.cancelAnimationFrame(frame)
-    window.clearTimeout(fallback)
-    frame = 0
-    activeDirection = 0
-    accumulated = 0
-    locked = false
-    intent = false
+  const measureSection2Top = () => {
+    const anchor = root.querySelector<HTMLElement>("[data-landing-scroll-anchor]")
+    if (!anchor || anchor.getClientRects().length === 0) return null
+    const top = landingScrollTop(anchor)
+    return top > EDGE_EPSILON * 2 ? top : null
   }
-  const destination = (sign: number) => {
-    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
-    const points = Array.from(root.querySelectorAll<HTMLElement>(ANCHORS))
-      .filter(element => element.getClientRects().length > 0)
-      .map(element => {
-        const section = element.closest<HTMLElement>("[data-landing-scroll-unit], section") ?? element
-        const top = landingScrollTop(element)
-        const bottom = window.scrollY + section.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(section).paddingBottom) || 0)
-        return { top, end: Math.max(top, Math.min(max, bottom - window.innerHeight + 24)) }
-      })
-    if (sign > 0) {
-      const index = points.findIndex(point => point.top > window.scrollY + 4)
-      if (index > 0 && window.scrollY >= points[index - 1].end - 24) return points[index].top
-    } else {
-      const index = points.findIndex(point => point.top >= window.scrollY - 72)
-      if (index > 0 && window.scrollY > points[index - 1].end + 4) return points[index - 1].top
-    }
-    return null
-  }
-  const animate = (top: number) => {
-    window.clearTimeout(fallback)
+  const cancelAnimation = () => { window.cancelAnimationFrame(frame); frame = 0; animatingDirection = 0 }
+  const clearTimers = () => { window.clearTimeout(settleTimer); window.clearTimeout(resetTimer); settleTimer = 0; resetTimer = 0 }
+  const resetGesture = () => { inGesture = false; direction = 0 }
+  const cancelAll = () => { cancelAnimation(); clearTimers(); cachedSection2Top = null; resetGesture(); lastY = window.scrollY }
+
+  const animate = (target: number) => {
+    clearTimers()
+    cancelAnimation()
     const start = window.scrollY
-    const distance = top - start
-    if (Math.abs(distance) < 4) return
-    activeDirection = Math.sign(distance)
-    locked = true
-    accumulated = 0
-    intent = false
+    const distance = target - start
+    if (Math.abs(distance) < EDGE_EPSILON) return
+    animatingDirection = Math.sign(distance)
     const began = performance.now()
-    const duration = Math.min(440, Math.max(280, Math.abs(distance) * 0.38))
+    const duration = Math.min(420, Math.max(240, Math.abs(distance) * 0.36))
+    const finish = () => { cancelAnimation(); resetGesture(); lastY = window.scrollY }
     const tick = (now: number) => {
+      if ((distance > 0 && window.scrollY >= target) || (distance < 0 && window.scrollY <= target)) { finish(); return }
       const progress = Math.min(1, (now - began) / duration)
       window.scrollTo({ top: start + distance * (1 - (1 - progress) ** 3), behavior: "instant" })
+      lastY = window.scrollY
       if (progress < 1) frame = window.requestAnimationFrame(tick)
-      else { frame = 0; activeDirection = 0; lastY = window.scrollY }
+      else finish()
     }
     frame = window.requestAnimationFrame(tick)
   }
-  const settle = () => {
-    window.clearTimeout(fallback)
-    fallback = window.setTimeout(() => {
-      if (!media.matches || document.hidden || frame || !intent) return
-      const top = destination(direction)
-      if (top !== null) animate(top)
-    }, continuous ? 180 : 48)
+
+  const settleNow = () => {
+    clearTimers()
+    if (reducedMotion.matches || document.hidden || frame || touching || !inGesture) return
+    const y = window.scrollY
+    const startY = gestureStartY
+    const dir = direction
+    resetGesture()
+    cachedSection2Top = measureSection2Top()
+    if (cachedSection2Top === null || y <= EDGE_EPSILON || y >= cachedSection2Top - EDGE_EPSILON) return
+
+    const target =
+      dir > 0
+        ? y >= INTENT_THRESHOLD ? cachedSection2Top : 0
+        : startY > cachedSection2Top + UPWARD_START_MARGIN
+          ? y <= cachedSection2Top * 0.5 ? 0 : cachedSection2Top
+          : y <= cachedSection2Top - INTENT_THRESHOLD ? 0 : cachedSection2Top
+    animate(target)
   }
-  const scroll = () => {
-    const delta = window.scrollY - lastY
-    lastY = window.scrollY
-    if (frame || !intent || !media.matches || Math.abs(delta) < 1) return
+
+  const scheduleSettle = (delay = SETTLE_DELAY_MS) => {
+    window.clearTimeout(settleTimer)
+    settleTimer = window.setTimeout(settleNow, delay)
+  }
+
+  const onScroll = () => {
+    const y = window.scrollY
+    const delta = y - lastY
+    lastY = y
+    if (frame || reducedMotion.matches || document.hidden || Math.abs(delta) < 0.5) return
+    if (!inGesture) { inGesture = true; gestureStartY = y - delta }
     direction = Math.sign(delta)
-    settle()
-  }
-  const wheel = (event: WheelEvent) => {
-    if (!media.matches || document.hidden || event.defaultPrevented || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
-    if (!(event.target instanceof Node) || !root.contains(event.target)) return
-    if (event.deltaMode === 0) cancel()
-    let element = event.target instanceof HTMLElement ? event.target : event.target.parentElement
-    while (element && element !== root) {
-      if (/(auto|scroll)/.test(getComputedStyle(element).overflowY) && element.scrollHeight > element.clientHeight + 1) {
-        const canScroll = event.deltaY > 0
-          ? element.scrollTop + element.clientHeight < element.scrollHeight - 1
-          : element.scrollTop > 0
-        if (canScroll) return
-      }
-      element = element.parentElement
+
+    const inSnapZone = y > EDGE_EPSILON && y < window.innerHeight * 2 && (() => {
+      if (cachedSection2Top === null) cachedSection2Top = measureSection2Top()
+      return cachedSection2Top !== null && y < cachedSection2Top - EDGE_EPSILON
+    })()
+
+    if (inSnapZone) {
+      window.clearTimeout(resetTimer)
+      if (!touching) scheduleSettle(SETTLE_DELAY_MS)
+    } else {
+      clearTimers()
+      resetTimer = window.setTimeout(() => { if (!touching && !frame) resetGesture() }, GESTURE_RESET_MS)
     }
+  }
+
+  const onScrollEnd = () => { if (!frame && !touching && inGesture) settleNow() }
+  const onTouchStart = () => { touching = true; cancelAnimation(); clearTimers() }
+  const onTouchEnd = () => { touching = false; if (inGesture && !frame) scheduleSettle(TOUCH_SETTLE_DELAY_MS) }
+  const onWheel = (event: WheelEvent) => {
     const sign = Math.sign(event.deltaY)
-    continuous = event.deltaMode === 0
-    if (continuous) {
-      intent = true
-      direction = sign
-      settle()
-      return
-    }
-    const now = performance.now()
-    if (frame && sign === activeDirection) { event.preventDefault(); lastWheel = now; return }
-    if (frame) cancel()
-    if (now - lastWheel > 180 || sign !== direction) { locked = false; accumulated = 0 }
-    lastWheel = now
-    direction = sign
-    if (locked) { event.preventDefault(); return }
-    intent = true
-    const top = destination(sign)
-    if (top === null) return
-    event.preventDefault()
-    accumulated += Math.abs(event.deltaY) * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1)
-    if (accumulated >= 20) animate(top)
+    if (frame && sign !== 0 && sign !== animatingDirection) cancelAnimation()
   }
-  const key = (event: KeyboardEvent) => {
-    if (event.key === "Escape") { cancel(); return }
-    if (!media.matches || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
-    if (event.target instanceof Element && event.target.closest('input, textarea, select, button, a, [contenteditable="true"], [role="tab"], [role="slider"]')) return
-    const sign = ["ArrowDown", "PageDown"].includes(event.key) || event.key === " " && !event.shiftKey ? 1
-      : ["ArrowUp", "PageUp"].includes(event.key) || event.key === " " && event.shiftKey ? -1 : 0
-    if (!sign) { cancel(); return }
-    if (frame && sign === activeDirection) { event.preventDefault(); return }
-    cancel()
-    continuous = false
-    intent = true
-    direction = sign
-    const top = destination(sign)
-    if (top !== null) { event.preventDefault(); animate(top) }
+  const onPointerDown = () => { if (frame) cancelAnimation() }
+  const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") cancelAll(); else if (frame) cancelAnimation() }
+  const onVisibility = () => { if (document.hidden) cancelAll() }
+
+  const cleanups: Array<() => void> = []
+  const listen = (target: EventTarget, type: string, listener: EventListener, options?: AddEventListenerOptions) => {
+    target.addEventListener(type, listener, options)
+    cleanups.push(() => target.removeEventListener(type, listener, options))
   }
-  const visibility = () => { if (document.hidden) cancel() }
-  window.addEventListener("scroll", scroll, { passive: true })
-  window.addEventListener("wheel", wheel, { passive: false })
-  window.addEventListener("keydown", key)
-  window.addEventListener("pointerdown", cancel, { passive: true })
-  window.addEventListener("resize", cancel)
-  document.addEventListener("visibilitychange", visibility)
-  media.addEventListener("change", cancel)
+
+  const passive: AddEventListenerOptions = { passive: true }
+  listen(window, "scroll", onScroll, passive)
+  listen(window, "scrollend", onScrollEnd, passive)
+  listen(window, "wheel", onWheel as EventListener, passive)
+  listen(window, "pointerdown", onPointerDown, passive)
+  listen(window, "touchstart", onTouchStart, passive)
+  listen(window, "touchend", onTouchEnd, passive)
+  listen(window, "touchcancel", onTouchEnd, passive)
+  listen(window, "keydown", onKeyDown as EventListener)
+  listen(window, "resize", cancelAll)
+  listen(document, "visibilitychange", onVisibility)
+  reducedMotion.addEventListener("change", cancelAll)
+
   return () => {
-    cancel()
-    window.removeEventListener("scroll", scroll)
-    window.removeEventListener("wheel", wheel)
-    window.removeEventListener("keydown", key)
-    window.removeEventListener("pointerdown", cancel)
-    window.removeEventListener("resize", cancel)
-    document.removeEventListener("visibilitychange", visibility)
-    media.removeEventListener("change", cancel)
+    cancelAll()
+    for (const cleanup of cleanups) cleanup()
+    reducedMotion.removeEventListener("change", cancelAll)
   }
 }

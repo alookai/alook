@@ -166,6 +166,9 @@ describe("standalone interactive second screen", () => {
       const useCaseHrefs = Array.from(useCasesSection!.querySelectorAll("a"), link => link.getAttribute("href"))
       expect(useCaseHrefs).toContain("/usecases")
       expect(useCaseHrefs.filter(href => href?.startsWith("/usecases/"))).toHaveLength(6)
+      const scrollAnchors = Array.from(document.querySelectorAll("[data-landing-scroll-anchor]"))
+      expect(scrollAnchors.map(node => node.id)).toEqual(["workspace-heading"])
+      expect(document.querySelectorAll("[data-landing-scroll-unit]")).toHaveLength(0)
     } finally {
       dom.window.close()
     }

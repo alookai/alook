@@ -54,7 +54,7 @@ export function LandingValueSections({
   return (
     <section id="value" className={styles.section} aria-label="Why Alook" data-testid="landing-value">
       {values.map((value, index) => (
-        <article key={value.id} className={styles.row} data-testid={`landing-value-${value.id}`} data-landing-scroll-anchor data-landing-scroll-unit>
+        <article key={value.id} className={styles.row} data-testid={`landing-value-${value.id}`}>
           <div className={styles.copy}>
             <Title value={value} />
             <p className={styles.description}>{value.description}</p>

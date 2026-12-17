@@ -79,7 +79,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
   }
   return (
     <section ref={sectionRef} id="use-cases" tabIndex={-1} aria-labelledby="use-cases-heading" className={styles.section}>
-      <div className={styles.container} data-landing-scroll-anchor>
+      <div className={styles.container}>
         <div className={styles.intro}>
           <div className={styles.introText}>
             <h2 id="use-cases-heading">Ways people use <HandAccent>Alook</HandAccent></h2>

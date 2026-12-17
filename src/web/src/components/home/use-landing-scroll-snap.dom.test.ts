@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent } from "@/test/react-dom-harness"
 import { attachLandingScrollSnap } from "./use-landing-scroll-snap"
 
 let y: number
 let clock: number
 let root: HTMLElement
-let allowed: boolean
+let reducedMotion: boolean
 let dispose: (() => void) | undefined
-let mediaChange: () => void
+let mediaChange: (() => void) | undefined
 let nextFrame: number
 const frames = new Map<number, FrameRequestCallback>()
 const scrollTo = vi.fn()
@@ -16,22 +15,19 @@ function move(top: number) {
   y = top
   window.dispatchEvent(new Event("scroll"))
 }
-function wheel(deltaY = 100, target: Element = root, deltaMode = 1) {
-  const event = new WheelEvent("wheel", { deltaY, deltaMode, bubbles: true, cancelable: true })
-  fireEvent(target, event)
-  return event
-}
-function point(top: number, bottom: number, hero = false) {
+
+function addAnchor(top: number, bottom: number) {
   const section = document.createElement("section")
-  const node = hero ? section : document.createElement("div")
-  if (hero) node.dataset.testid = "landing-hero"
-  else { node.dataset.landingScrollAnchor = ""; section.append(node) }
-  node.getBoundingClientRect = () => ({ top: top - y, bottom: bottom - y } as DOMRect)
-  section.getBoundingClientRect = () => ({ top: top - y, bottom: bottom - y } as DOMRect)
-  node.getClientRects = () => [{}] as unknown as DOMRectList
+  const heading = document.createElement("h2")
+  heading.id = "workspace-heading"
+  heading.dataset.landingScrollAnchor = ""
+  heading.getBoundingClientRect = () => ({ top: top - y, bottom: bottom - y } as DOMRect)
+  heading.getClientRects = () => [{}] as unknown as DOMRectList
+  section.append(heading)
   root.append(section)
-  return section
+  return heading
 }
+
 function frameAt(time: number) {
   clock = time
   const callbacks = [...frames.values()]
@@ -41,23 +37,28 @@ function frameAt(time: number) {
 
 beforeEach(() => {
   vi.useFakeTimers()
-  y = 0; clock = 0; nextFrame = 1; allowed = true
+  y = 0
+  clock = 0
+  nextFrame = 1
+  reducedMotion = false
+  mediaChange = undefined
   frames.clear()
   scrollTo.mockReset().mockImplementation(({ top }: ScrollToOptions) => move(top!))
   vi.stubGlobal("scrollTo", scrollTo)
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    const id = nextFrame++; frames.set(id, callback); return id
+    const id = nextFrame++
+    frames.set(id, callback)
+    return id
   })
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id))
   vi.spyOn(performance, "now").mockImplementation(() => clock)
   Object.defineProperty(window, "scrollY", { configurable: true, get: () => y })
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 960 })
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 })
   Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 })
-  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 6000 })
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 8000 })
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
     get matches() {
-      const minWidth = query.match(/min-width:\s*(\d+)px/)
-      return allowed && (!minWidth || window.innerWidth >= Number(minWidth[1]))
+      return query.includes("prefers-reduced-motion: reduce") ? reducedMotion : false
     },
     addEventListener: (_event: string, listener: () => void) => { mediaChange = listener },
     removeEventListener: vi.fn(),
@@ -65,133 +66,216 @@ beforeEach(() => {
   root = document.createElement("main")
   document.body.append(root)
 })
+
 afterEach(() => {
-  dispose?.(); dispose = undefined
+  dispose?.()
+  dispose = undefined
   root.remove()
-  vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
-describe("desktop landing section transitions", () => {
-  it("starts in a narrow 960px desktop window and lands core below navigation", () => {
-    point(0, 900, true); point(1000, 1600)
+describe("hero <-> section 2 passive scroll snap", () => {
+  it("registers all scroll/wheel/touch listeners as passive and cleans up every listener on unmount", () => {
+    addAnchor(1000, 1080)
+    const addSpy = vi.spyOn(window, "addEventListener")
+    const removeSpy = vi.spyOn(window, "removeEventListener")
+    const docAddSpy = vi.spyOn(document, "addEventListener")
+    const docRemoveSpy = vi.spyOn(document, "removeEventListener")
+
     dispose = attachLandingScrollSnap(root)
-    expect(wheel().defaultPrevented).toBe(true)
-    expect(frames.size).toBe(1)
-    expect(scrollTo).not.toHaveBeenCalled()
-    frameAt(440)
-    expect(y).toBe(912)
-  })
-  it("requires 20px intent for discrete wheel input", () => {
-    point(0, 900, true); point(1000, 1600)
-    dispose = attachLandingScrollSnap(root)
-    wheel(0.5); expect(frames.size).toBe(0)
-    wheel(1); expect(frames.size).toBe(1)
-  })
-  it("keeps pixel gestures native and waits for momentum to settle", () => {
-    point(0, 900, true); point(1000, 1600); point(1900, 2500)
-    dispose = attachLandingScrollSnap(root)
-    for (let i = 0; i < 20; i++) {
-      clock += 16
-      expect(wheel(5, root, 0).defaultPrevented).toBe(false)
-      move(y + 5)
-      vi.advanceTimersByTime(16)
-      expect(frames.size).toBe(0)
+
+    const passiveEvents = ["scroll", "scrollend", "wheel", "pointerdown", "touchstart", "touchend", "touchcancel"]
+    for (const type of passiveEvents) {
+      const call = addSpy.mock.calls.find(([eventType]) => eventType === type)
+      expect(call, `expected passive listener for ${type}`).toBeDefined()
+      expect(call?.[2]).toEqual({ passive: true })
     }
-    vi.advanceTimersByTime(100)
-    move(y + 2)
-    vi.advanceTimersByTime(100)
-    expect(frames.size).toBe(0)
-    vi.advanceTimersByTime(80)
+    expect(addSpy.mock.calls.some(([, , opts]) => typeof opts === "object" && opts?.passive === false)).toBe(false)
+
+    dispose()
+    dispose = undefined
+
+    expect(removeSpy.mock.calls).toHaveLength(addSpy.mock.calls.length)
+    expect(docRemoveSpy.mock.calls).toHaveLength(docAddSpy.mock.calls.length)
+  })
+
+  it("snaps Hero (0) downward to Section 2 on scrollend and on debounce fallback, while tiny jitter returns to 0", () => {
+    addAnchor(1000, 1080) // section2Top = 1000 - 88 = 912
+    dispose = attachLandingScrollSnap(root)
+
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
     expect(frames.size).toBe(1)
-    frameAt(clock + 440)
+    frameAt(420)
     expect(y).toBe(912)
-    expect(wheel(5, root, 0).defaultPrevented).toBe(false)
-  })
-  it("cancels an active snap on fresh pixel input without swallowing it", () => {
-    point(0, 900, true); point(1000, 1600)
-    dispose = attachLandingScrollSnap(root)
-    wheel(); frameAt(100)
+
+    // Debounce fallback without scrollend
+    y = 0
+    window.dispatchEvent(new Event("resize"))
+    move(200)
+    vi.advanceTimersByTime(140)
     expect(frames.size).toBe(1)
-    expect(wheel(2, root, 0).defaultPrevented).toBe(false)
-    expect(frames.size).toBe(0)
-  })
-  it("lets tall section content scroll before transitioning to the next core", () => {
-    point(0, 900, true); point(1000, 3000); point(3300, 3900)
-    y = 1000
-    dispose = attachLandingScrollSnap(root)
-    expect(wheel().defaultPrevented).toBe(false)
-    expect(frames.size).toBe(0)
-    move(2150); vi.advanceTimersByTime(48)
-    expect(frames.size).toBe(1)
-    frameAt(440)
-    expect(y).toBe(3212)
-  })
-  it("consumes same-gesture momentum without skipping to a second section", () => {
-    point(0, 900, true); point(1000, 1600); point(1900, 2500)
-    dispose = attachLandingScrollSnap(root)
-    wheel(); frameAt(300)
-    expect(wheel().defaultPrevented).toBe(true)
-    frameAt(440)
-    expect(wheel().defaultPrevented).toBe(true)
-    expect(frames.size).toBe(0)
+    frameAt(840)
     expect(y).toBe(912)
-    clock = 700; wheel()
+
+    // Sub-threshold 8px jitter returns cleanly to Hero
+    y = 0
+    window.dispatchEvent(new Event("resize"))
+    move(8)
+    window.dispatchEvent(new Event("scrollend"))
     expect(frames.size).toBe(1)
-    frameAt(1140)
-    expect(y).toBe(1812)
-  })
-  it("lets a reverse gesture interrupt and return to the previous section", () => {
-    point(0, 900, true); point(1000, 1600)
-    dispose = attachLandingScrollSnap(root)
-    wheel(); frameAt(200)
-    expect(y).toBeGreaterThan(0)
-    wheel(-100); frameAt(640)
+    frameAt(1260)
     expect(y).toBe(0)
   })
-  it.each(["mobile", "reduced motion"])("does not intercept or animate when excluded by %s", () => {
-    allowed = false
-    point(0, 900, true); point(1000, 1600)
+
+  it("leaves all scrolling at or below Section 2 completely free with zero snapping or layout thrashing", () => {
+    const heading = addAnchor(1000, 1080) // section2Top = 912
+    const rectSpy = vi.spyOn(heading, "getBoundingClientRect")
+    y = 912
     dispose = attachLandingScrollSnap(root)
-    expect(wheel().defaultPrevented).toBe(false)
-    move(100); vi.advanceTimersByTime(500)
+
+    move(1332)
+    window.dispatchEvent(new Event("scrollend"))
+    vi.advanceTimersByTime(500)
     expect(frames.size).toBe(0)
-    expect(window.matchMedia).toHaveBeenCalledWith(expect.stringContaining("prefers-reduced-motion: no-preference"))
-    expect(window.matchMedia).toHaveBeenCalledWith(expect.stringContaining("pointer: fine"))
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(y).toBe(1332)
+
+    move(2800)
+    move(4500)
+    window.dispatchEvent(new Event("scrollend"))
+    vi.advanceTimersByTime(500)
+    expect(frames.size).toBe(0)
+    expect(y).toBe(4500)
+    // Beyond 2 * innerHeight (1800px), hot-path scroll never re-measures layout
+    const callsBeforeDeepScroll = rectSpy.mock.calls.length
+    move(5200)
+    move(5900)
+    expect(rectSpy.mock.calls.length).toBe(callsBeforeDeepScroll)
   })
-  it("leaves nested scrolling, horizontal gestures and consumed events alone", () => {
-    point(0, 900, true); point(1000, 1600)
-    const inner = document.createElement("div")
-    inner.style.overflowY = "auto"
-    Object.defineProperties(inner, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } })
-    root.append(inner)
+
+  it("snaps upward from Section 2 top back to Hero, while guarding upward scroll from deep below", () => {
+    addAnchor(1000, 1080) // section2Top = 912
+    y = 912
     dispose = attachLandingScrollSnap(root)
-    expect(wheel(100, inner).defaultPrevented).toBe(false)
-    const horizontal = new WheelEvent("wheel", { deltaY: 5, deltaX: 50, bubbles: true, cancelable: true })
-    root.dispatchEvent(horizontal)
-    const consumed = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true })
-    consumed.preventDefault(); root.dispatchEvent(consumed)
+
+    // Upward from Section 2 top -> Hero (0)
+    move(760)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+    frameAt(420)
+    expect(y).toBe(0)
+
+    // Upward from deep below stopping inside Section 2 -> stays put (no yank to Hero)
+    y = 2200
+    window.dispatchEvent(new Event("resize"))
+    move(1200)
+    move(940)
+    window.dispatchEvent(new Event("scrollend"))
     expect(frames.size).toBe(0)
+    expect(y).toBe(940)
+
+    // Upward from deep below with slight overshoot above section2Top -> catches cleanly at section2Top
+    y = 1500
+    window.dispatchEvent(new Event("resize"))
+    move(1100)
+    move(850)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+    frameAt(840)
+    expect(y).toBe(912)
+
+    // Upward from deep below past halfway into Hero -> snaps cleanly to Hero (0)
+    y = 1500
+    window.dispatchEvent(new Event("resize"))
+    move(400)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+    frameAt(1260)
+    expect(y).toBe(0)
   })
-  it("supports scroll keys but preserves focused controls and Escape", () => {
-    point(0, 900, true); point(1000, 1600)
+
+  it("supports mobile touch gestures without pointer-fine gating and defers snap until finger lift", () => {
+    addAnchor(964, 1096) // mobile section2Top = 876
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 })
     dispose = attachLandingScrollSnap(root)
-    const button = document.createElement("button"); root.append(button)
-    button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }))
+
+    // Verify it never queries pointer: fine / hover: hover
+    expect(window.matchMedia).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)")
+    expect(window.matchMedia).not.toHaveBeenCalledWith(expect.stringContaining("pointer: fine"))
+
+    window.dispatchEvent(new Event("touchstart"))
+    move(180)
+    vi.advanceTimersByTime(300)
+    expect(frames.size).toBe(0) // does not fight held finger
+
+    window.dispatchEvent(new Event("touchend"))
+    vi.advanceTimersByTime(60)
+    expect(frames.size).toBe(1)
+    frameAt(420)
+    expect(y).toBe(876)
+  })
+
+  it("disables snapping under prefers-reduced-motion: reduce and yields immediately on reverse input or Escape", () => {
+    addAnchor(1000, 1080) // section2Top = 912
+    reducedMotion = true
+    dispose = attachLandingScrollSnap(root)
+
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
+    vi.advanceTimersByTime(300)
     expect(frames.size).toBe(0)
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", cancelable: true }))
+    expect(y).toBe(120)
+
+    // Re-enable motion and verify cancellation on reverse wheel, pointerdown, Escape, and media change
+    reducedMotion = false
+    y = 0
+    window.dispatchEvent(new Event("resize"))
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+
+    // Same-direction wheel does not cancel; reverse wheel cancels immediately
+    window.dispatchEvent(new WheelEvent("wheel", { deltaY: 20 }))
+    expect(frames.size).toBe(1)
+    window.dispatchEvent(new WheelEvent("wheel", { deltaY: -20 }))
+    expect(frames.size).toBe(0)
+
+    // Escape cancels active animation
+    y = 0
+    window.dispatchEvent(new Event("resize"))
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
     expect(frames.size).toBe(1)
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
     expect(frames.size).toBe(0)
+
+    // Live reduced-motion toggle cancels active animation
+    y = 0
+    window.dispatchEvent(new Event("resize"))
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+    reducedMotion = true
+    mediaChange?.()
+    expect(frames.size).toBe(0)
   })
-  it("cancels frames on media change or unmount and does not capture footer scrolling", () => {
-    point(0, 900, true); point(1000, 1600)
+
+  it("never pulls the user backward if they scroll past the target mid-animation", () => {
+    addAnchor(1000, 1080) // section2Top = 912
     dispose = attachLandingScrollSnap(root)
-    wheel(); allowed = false; mediaChange()
+
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+
+    // User scrolls rapidly past Section 2 before the next animation frame
+    y = 1400
+    frameAt(100)
     expect(frames.size).toBe(0)
-    allowed = true; clock = 500; wheel()
-    dispose(); dispose = undefined
-    expect(frames.size).toBe(0)
-    y = 2000; dispose = attachLandingScrollSnap(root)
-    expect(wheel().defaultPrevented).toBe(false)
+    expect(y).toBe(1400)
   })
 })

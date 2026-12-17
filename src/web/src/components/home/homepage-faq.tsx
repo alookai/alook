@@ -41,7 +41,7 @@ function FaqSectionFrame({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: schemaJson }}
       />
-      <div className={styles.faqLayout} data-landing-scroll-anchor>
+      <div className={styles.faqLayout}>
         <div className={styles.faqIntro}>
           <p className={`${styles.sectionMuted} ${styles.faqKicker}`}>{kicker}</p>
           <h2 id="homepage-faq-heading">{heading}</h2>
