@@ -86,6 +86,8 @@ object AndroidNativeBridge {
     )
 
     private val DEBUG_ORIGINS = PRODUCTION_ORIGINS + "http://localhost:3000"
+    private const val MAX_IPC_PATH_DECODE_PASSES = 4
+    private val CONTROL_CHARS_REGEX = Regex("[\\u0000-\\u001f\\u007f]")
 
     private val HEX_COLOR_REGEX = Regex("^#[0-9a-fA-F]{6}$")
     private val TYPE_FIELD_REGEX = Regex("\"type\"\\s*:\\s*\"([a-zA-Z0-9_-]+)\"")
@@ -105,6 +107,126 @@ object AndroidNativeBridge {
         val normalized = origin.trim().trimEnd('/').lowercase()
         return normalized in allowedOriginRules(isDebug)
     }
+
+    private fun matchesPathSegment(path: String, prefix: String): Boolean =
+        path == prefix || (path.startsWith(prefix) && path.getOrNull(prefix.length) == '/')
+
+    private fun hexNibble(ch: Char): Int? = when (ch) {
+        in '0'..'9' -> ch - '0'
+        in 'a'..'f' -> ch - 'a' + 10
+        in 'A'..'F' -> ch - 'A' + 10
+        else -> null
+    }
+
+    private fun percentDecodeStrict(input: String): String? {
+        val bytes = java.io.ByteArrayOutputStream(input.length)
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch == '%') {
+                if (i + 2 >= input.length) return null
+                val hi = hexNibble(input[i + 1]) ?: return null
+                val lo = hexNibble(input[i + 2]) ?: return null
+                bytes.write((hi shl 4) or lo)
+                i += 3
+            } else {
+                val utf8 = ch.toString().toByteArray(Charsets.UTF_8)
+                bytes.write(utf8)
+                i += 1
+            }
+        }
+        return runCatching {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+        }.getOrNull()
+    }
+
+    private fun collapseSlashesAndLower(path: String): String {
+        val out = StringBuilder(path.length)
+        var prevSlash = false
+        for (ch in path) {
+            val lower = ch.lowercaseChar()
+            if (lower == '/') {
+                if (!prevSlash) {
+                    out.append('/')
+                    prevSlash = true
+                }
+            } else {
+                out.append(lower)
+                prevSlash = false
+            }
+        }
+        return out.toString()
+    }
+
+    fun isDeniedIpcContentPath(rawPath: String?): Boolean {
+        if (rawPath == null) return true
+        var current = if (rawPath.isEmpty()) "/" else rawPath
+        for (pass in 0..MAX_IPC_PATH_DECODE_PASSES) {
+            if (CONTROL_CHARS_REGEX.containsMatchIn(current)) return true
+            val normalized = collapseSlashesAndLower(current)
+            if (
+                normalized.contains("%2f") ||
+                normalized.contains("%5c") ||
+                normalized.contains("%2e") ||
+                normalized.contains("%3f") ||
+                normalized.contains("%23") ||
+                normalized.contains('\\') ||
+                normalized.contains('?') ||
+                normalized.contains('#') ||
+                normalized.contains("/..") ||
+                normalized.contains("/./") ||
+                normalized.endsWith("/.") ||
+                matchesPathSegment(normalized, "/c/preview") ||
+                matchesPathSegment(normalized, "/p") ||
+                matchesPathSegment(normalized, "/api")
+            ) {
+                return true
+            }
+            val decoded = percentDecodeStrict(current) ?: return true
+            if (decoded == current) return false
+            current = decoded
+        }
+        return true
+    }
+
+    fun isAllowedIpcUrl(currentUrl: String?, sourceOrigin: String?, isDebug: Boolean): Boolean {
+        if (currentUrl.isNullOrBlank() || sourceOrigin.isNullOrBlank()) return false
+        val normalizedSource = sourceOrigin.trim().trimEnd('/').lowercase()
+        if (!isAllowedOrigin(normalizedSource, isDebug)) return false
+        // Strip query and fragment before java.net.URI parsing so valid app routes
+        // carrying unescaped query/fragment chars (e.g. spaces or pipes in search)
+        // never throw URISyntaxException and break main-frame IPC.
+        val trimmed = currentUrl.trim()
+        val queryIndex = trimmed.indexOf('?')
+        val hashIndex = trimmed.indexOf('#')
+        val cutIndex = when {
+            queryIndex >= 0 && hashIndex >= 0 -> minOf(queryIndex, hashIndex)
+            queryIndex >= 0 -> queryIndex
+            hashIndex >= 0 -> hashIndex
+            else -> trimmed.length
+        }
+        val baseUrl = trimmed.substring(0, cutIndex)
+        val parsed = runCatching { java.net.URI(baseUrl) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        if (!parsed.rawUserInfo.isNullOrEmpty()) return false
+        val host = parsed.host?.lowercase() ?: return false
+        val defaultPort = if (scheme == "https") 443 else 80
+        val portSuffix = if (parsed.port >= 0 && parsed.port != defaultPort) ":${parsed.port}" else ""
+        val urlOrigin = "$scheme://$host$portSuffix"
+        if (urlOrigin != normalizedSource) return false
+        return !isDeniedIpcContentPath(parsed.rawPath)
+    }
+
+    fun shouldDispatchMainFrameIpc(
+        isMainFrame: Boolean,
+        sourceOrigin: String?,
+        currentUrl: String?,
+        isDebug: Boolean,
+    ): Boolean = isMainFrame && isAllowedIpcUrl(currentUrl, sourceOrigin, isDebug)
 
     fun parseMessage(raw: String?): BridgeMessage? {
         if (raw.isNullOrBlank()) return null

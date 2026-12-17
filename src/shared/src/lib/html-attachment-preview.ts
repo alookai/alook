@@ -6,7 +6,7 @@ import { withR2Retry } from "./r2-retry"
 export { HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
 
 const MAX_SELECTION_QUOTE_CHARS = 1_000
-const ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
+const HTML_PREVIEW_CACHE_CONTROL = "private, no-store"
 
 export class HtmlPreviewValidationError extends Error {}
 
@@ -594,9 +594,10 @@ export async function serveSandboxedHtmlPreview(
         "Content-Type": "text/html; charset=utf-8",
         "Content-Disposition": contentDisposition("inline", row.filename),
         "Content-Security-Policy": HTML_PREVIEW_CSP,
-        "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+        "Cache-Control": HTML_PREVIEW_CACHE_CONTROL,
         "Vary": HTML_PREVIEW_VARY,
         "X-Content-Type-Options": "nosniff",
+        "X-DNS-Prefetch-Control": "off",
         "Referrer-Policy": "no-referrer",
       },
     })

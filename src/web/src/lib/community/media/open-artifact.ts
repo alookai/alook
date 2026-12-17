@@ -17,7 +17,7 @@ export function resolvePageHostPreconnectOrigin(options?: {
     return normalizeAllowedOrigin(configured)
   }
   const hostname = options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "")
-  const normalizedHost = hostname.trim().toLowerCase()
+  const normalizedHost = hostname.trim().toLowerCase().replace(/\.+$/, "")
   if (normalizedHost === "alook.ai" || normalizedHost.endsWith(".alook.ai")) {
     return PRODUCTION_PAGE_HOST_ORIGIN
   }

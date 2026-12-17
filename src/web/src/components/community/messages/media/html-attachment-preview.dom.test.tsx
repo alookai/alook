@@ -62,7 +62,8 @@ describe("HTML attachment frame", () => {
       const view = setup()
       const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
       expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.3")
-      expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms")
+      expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
+      expect(frame.getAttribute("sandbox")).not.toContain("allow-forms")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-popups")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-downloads")

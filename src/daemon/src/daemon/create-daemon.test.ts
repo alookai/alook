@@ -34,6 +34,7 @@ import type {
 } from "@alook/agent-driver";
 import { AgentRouter } from "../manager/agent-router";
 import { WsControlChannel } from "../server/ws-control-channel";
+import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { CredentialBroker } from "../credentials/credential-proxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import {
@@ -6264,6 +6265,81 @@ describe("createDaemon — follow hydration", () => {
       await vi.waitFor(() => expect(followAttempts).toBe(1), { timeout: 2000 });
       await new Promise((r) => setTimeout(r, 80));
       expect(followAttempts).toBe(1);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("strips trailing slashes from serverUrl when verifying work threads on /v1/work/send", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-work-verify-slash-"));
+    const daemonDataDir = join(workingDirectoryBase, "data");
+    const workCwd = join(workingDirectoryBase, "workspace");
+    mkdirSync(workCwd, { recursive: true });
+    startupSweepDirs.push(workingDirectoryBase);
+    const sockets: FakeSocket[] = [];
+    const seenVerifyUrls: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/api/community/daemon/work-threads/")) {
+        seenVerifyUrls.push(url);
+        return Response.json({ authorized: true, cwd: workCwd });
+      }
+      if (url.includes("/daemon/bots")) return Response.json({ bots: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineId: "cm_slash_1",
+      machineKey: "cmk_slash_1",
+      daemonDataDir,
+      serverUrl: "http://server.invalid///",
+      runtimeReport: [{ id: "claude", status: "healthy" }],
+      providerQuotaReader: async () => null,
+      workingDirectoryBase,
+      workThreadOpenSession: async () => daemonFakeSession() as never,
+    });
+
+    try {
+      const bridgePath = resolveLocalBridgePath({ daemonDataDir, env: {} });
+      expect(bridgePath).toBeTruthy();
+      const tokenPath = join(daemonDataDir, "local-bridge.token");
+      const token = readFileSync(tokenPath, "utf8").trim();
+      const body = JSON.stringify({
+        machineId: "cm_slash_1",
+        channelId: "ch_slash_1",
+        turnId: "turn_slash_1",
+        prompt: "hello",
+        runtime: "claude",
+        cwd: workCwd,
+      });
+
+      const { status, responseBody } = await new Promise<{ status: number; responseBody: string }>((resolve, reject) => {
+        const req = http.request(
+          {
+            socketPath: bridgePath!,
+            method: "POST",
+            path: "/v1/work/send",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+              "content-length": String(Buffer.byteLength(body)),
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, responseBody: Buffer.concat(chunks).toString("utf8") }));
+          },
+        );
+        req.on("error", reject);
+        req.end(body);
+      });
+
+      expect(status, responseBody).toBe(200);
+      expect(seenVerifyUrls).toEqual([
+        "http://server.invalid/api/community/daemon/work-threads/ch_slash_1",
+      ]);
     } finally {
       await daemon.stop();
     }

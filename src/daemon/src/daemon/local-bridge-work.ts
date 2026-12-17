@@ -263,6 +263,24 @@ export async function handleLocalBridgeWorkRequest(
       ctx.writeJson(res, 503, { error: "work threads unavailable" });
       return true;
     }
+    let clientClosed = false;
+    const onResClose = () => {
+      if (!res.writableFinished) clientClosed = true;
+    };
+    res.once("close", onResClose);
+    let authz: Awaited<ReturnType<typeof workThreads.authorizeLocalSend>>;
+    try {
+      authz = await workThreads.authorizeLocalSend(body.channelId, body.cwd);
+    } finally {
+      res.off("close", onResClose);
+    }
+    if (clientClosed || req.socket.destroyed || res.destroyed || res.writableEnded) {
+      return true;
+    }
+    if (!authz.ok) {
+      ctx.writeJson(res, authz.status, authz);
+      return true;
+    }
     const result = workThreads.handleLocalSend(body);
     ctx.writeJson(res, result.ok ? 200 : result.status, result);
     return true;

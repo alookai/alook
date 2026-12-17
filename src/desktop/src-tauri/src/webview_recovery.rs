@@ -127,12 +127,16 @@ fn handle_process_terminated(
     development: bool,
     http_transport: bool,
 ) -> CrashRecoveryAction {
-    crash_recovery_state().on_process_terminated(
+    let action = crash_recovery_state().on_process_terminated(
         Instant::now(),
         current_url,
         development,
         http_transport,
-    )
+    );
+    if matches!(action, CrashRecoveryAction::Reload(_)) {
+        crate::native_command_guard::clear_main_window_taint();
+    }
+    action
 }
 
 struct StartupRendezvous {
@@ -445,13 +449,13 @@ fn accepts_target(target: &str) -> bool {
     })
 }
 
-fn is_recovery_url(url: &Url) -> bool {
+pub(crate) fn is_recovery_url(url: &Url) -> bool {
     url.scheme() == SCHEME
         || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some(HOST))
         || (cfg!(windows) && url.host_str() == Some(MAPPED_HOST))
 }
 
-fn is_bootstrap_url(url: &Url) -> bool {
+pub(crate) fn is_bootstrap_url(url: &Url) -> bool {
     is_original_bootstrap_url(url) || (cfg!(windows) && is_mapped_bootstrap_url(url))
 }
 
@@ -983,8 +987,14 @@ pub fn on_page_load<R: tauri::Runtime>(
         } else if is_recovery_url(payload.url()) {
             crate::startup_log::abandon(crate::startup_log::Phase::RecoveryEntered);
         } else {
-            let trusted =
-                crate::native_command_guard::caller_allowed("main", payload.url(), tauri::is_dev());
+            let development = tauri::is_dev();
+            crate::native_command_guard::observe_main_page_load(payload.url(), development);
+            let trusted = crate::native_command_guard::caller_allowed_with_taint(
+                "main",
+                payload.url(),
+                development,
+                crate::native_command_guard::is_main_window_tainted(),
+            );
             crate::startup_log::document(started, payload.url().as_str(), trusted);
             if !started && trusted {
                 crash_recovery_state().record_allowed_url(payload.url());
@@ -1028,6 +1038,7 @@ fn initial_replace_script(
 }
 
 fn replace_window_with_initial_target(window: &tauri::WebviewWindow) {
+    crate::native_command_guard::clear_main_window_taint();
     crate::startup_log::request();
 
     #[cfg(all(debug_assertions, any(target_os = "ios", target_os = "macos")))]
@@ -1049,6 +1060,7 @@ fn replace_window_with_initial_target(window: &tauri::WebviewWindow) {
 }
 
 fn replace_webview_with_initial_target<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
+    crate::native_command_guard::clear_main_window_taint();
     crate::startup_log::request();
 
     #[cfg(all(debug_assertions, any(target_os = "ios", target_os = "macos")))]
@@ -3798,6 +3810,21 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
         assert!(apple.contains("alookIsTrustedMessageOrigin"));
         assert_eq!(apple.matches("alookIsTrustedMessageOrigin(message.frameInfo)").count(), 3);
         assert!(!apple.contains("alook-recovery.localhost"));
+
+        let android_activity = include_str!("../gen/android/app/src/main/java/ai/alook/android/MainActivity.kt");
+        assert!(android_activity.contains("webView.removeJavascriptInterface(\"ipc\")"));
+        assert!(android_activity.contains("AndroidNativeBridge.shouldDispatchMainFrameIpc"));
+        assert!(android_activity.contains("Rust.ipc(rustWebView.id, currentUrl, payload)"));
+
+        let android_gradle = include_str!("../gen/android/app/build.gradle.kts");
+        assert!(android_gradle.contains("wireGeneratedWebViewSecurity(generatedWebView, generatedIpc)"));
+        assert!(android_gradle.contains("verifyGeneratedWebViewSecurity(generatedWebView, generatedIpc)"));
+        assert!(android_gradle.contains("if (name == \"ipc\") return"));
+        assert!(android_gradle.contains("ipcSource.contains(\"Rust.ipc(\")"));
+
+        let desktop_cap = include_str!("../capabilities/desktop.json");
+        assert!(desktop_cap.contains("\"desktop-commands\""));
+        assert!(!desktop_cap.contains("dialog:"));
     }
 
     #[test]

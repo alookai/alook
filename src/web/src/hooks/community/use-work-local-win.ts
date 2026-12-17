@@ -123,7 +123,7 @@ function extractLocalErrorMessage(body: unknown, fallback: string): string {
 }
 
 function shouldFallbackLocalCommandToCloud(status: number): boolean {
-  return status === 0 || status === 404 || status >= 500
+  return status === 0 || status === 401 || status === 404 || status >= 500
 }
 
 function acquireQueryClientLocalWorkSubscription(queryClient: QueryClient): () => void {

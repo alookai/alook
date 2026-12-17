@@ -22,7 +22,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import { readCredentialFile, writeCredentialFile } from "../cli/daemon-state.js";
 import { createDaemon } from "../daemon/create-daemon.js";
-import { resolveLocalBridgePath } from "../credentials/local-paths.js";
+import { resolveLocalBridgePath, resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import { executeLocalWorkSend } from "./local-win-handlers.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
@@ -126,7 +126,7 @@ class MockSocket extends EventEmitter {
 
 function ipcRequest(
   socketPath: string,
-  opts: { method: string; path: string; body?: string },
+  opts: { method: string; path: string; body?: string; token?: string },
 ): Promise<{ status: number; json: unknown }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -134,9 +134,12 @@ function ipcRequest(
         socketPath,
         method: opts.method,
         path: opts.path,
-        headers: opts.body !== undefined
-          ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(opts.body, "utf8")) }
-          : {},
+        headers: {
+          ...(opts.token !== undefined ? { authorization: `Bearer ${opts.token}` } : {}),
+          ...(opts.body !== undefined
+            ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(opts.body, "utf8")) }
+            : {}),
+        },
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -499,16 +502,35 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
 
   it("wires lazy getWorkThreads and ownerUserId through createDaemon local bridge end-to-end", async () => {
     const dir = makeTempDir("alook-daemon-lw-");
-    const socketPath = resolveLocalBridgePath({ daemonDataDir: dir, env: {} });
+    const socketPath = resolveLocalBridgePath({ daemonDataDir: dir, env: {} })!;
+    const tokenPath = resolveLocalBridgeTokenPath({ socketPath, daemonDataDir: dir, env: {} })!;
     const ws = new MockSocket();
     const session = new FakeWorkSession();
+
+    const apiServer = http.createServer((req, res) => {
+      if (
+        req.method === "GET"
+        && req.url === "/api/community/daemon/work-threads/ch_e2e"
+        && req.headers.authorization === "Bearer cmk_test_key"
+      ) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ authorized: true, channelId: "ch_e2e", cwd: dir }));
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "work thread not found" }));
+    });
+    await new Promise<void>((resolve) => apiServer.listen(0, "127.0.0.1", resolve));
+    const apiPort = (apiServer.address() as { port: number }).port;
+    cleanups.push(() => new Promise<void>((resolve) => apiServer.close(() => resolve())));
 
     const daemon = await createDaemon({
       machineId: "cm_e2e_local_1",
       ownerUserId: "u_owner_e2e",
+      daemonDataDir: dir,
       localBridgePath: socketPath,
       machineKey: "cmk_test_key",
-      serverUrl: "http://127.0.0.1:1",
+      serverUrl: `http://127.0.0.1:${apiPort}`,
       serverWsUrl: "ws://127.0.0.1:1",
       webSocketFactory: () => ws,
       runtimeReport: [{ id: "claude", status: "healthy" }],
@@ -520,7 +542,18 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     cleanups.push(() => daemon.stop());
     ws.emitOpen();
 
-    const health = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
+    const bridgeToken = fs.readFileSync(tokenPath, "utf8").trim();
+    expect(bridgeToken.length).toBeGreaterThanOrEqual(32);
+
+    // Unauthenticated local bridge calls are rejected with 401.
+    const unauthHealth = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
+    expect(unauthHealth.status).toBe(401);
+
+    const health = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridgeToken,
+    });
     expect(health.status).toBe(200);
     expect(health.json).toMatchObject({
       ok: true,
@@ -529,9 +562,27 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
       ownerUserId: "u_owner_e2e",
     });
 
+    // Fabricated channelId is rejected with 403 and spawns 0 sessions.
+    const fabricated = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/work/send",
+      token: bridgeToken,
+      body: JSON.stringify({
+        machineId: "cm_e2e_local_1",
+        channelId: "ch_fabricated_999",
+        turnId: "turn_fab_0001",
+        prompt: "should not run",
+        runtime: "claude",
+        cwd: dir,
+      }),
+    });
+    expect(fabricated.status).toBe(403);
+    expect(session.started).toHaveLength(0);
+
     const sendRes = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
+      token: bridgeToken,
       body: JSON.stringify({
         machineId: "cm_e2e_local_1",
         channelId: "ch_e2e",
@@ -547,6 +598,7 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     const ackRes = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/ack-sync",
+      token: bridgeToken,
       body: JSON.stringify({
         machineId: "cm_e2e_local_1",
         channelId: "ch_e2e",
@@ -563,6 +615,7 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     const snap = await ipcRequest(socketPath, {
       method: "GET",
       path: "/v1/work/snapshot?channelId=ch_e2e&machineId=cm_e2e_local_1",
+      token: bridgeToken,
     });
     expect(snap.status).toBe(200);
     expect(snap.json).toMatchObject({

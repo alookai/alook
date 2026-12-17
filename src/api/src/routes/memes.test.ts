@@ -725,4 +725,37 @@ describe("community/memes routes", () => {
     expect(res.headers.get("vary")).toBeNull()
     expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
   })
+
+  it("strips Set-Cookie on private, no-store and error responses without altering Cache-Control or Vary", async () => {
+    const privateMediaApp = new Hono()
+      .use("*", privateMediaResponseCacheMiddleware as never)
+      .get("/no-store-html", () =>
+        new Response("<!doctype html><p>ok</p>", {
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Vary": "Sec-Fetch-Dest, Cookie, Authorization",
+            "Set-Cookie": "sid=leak-no-store",
+          },
+        }),
+      )
+      .get("/forbidden-html", () =>
+        new Response("forbidden", {
+          status: 403,
+          headers: {
+            "Set-Cookie": "sid=leak-error",
+          },
+        }),
+      )
+
+    const okRes = await privateMediaApp.request("https://alook.ai/no-store-html")
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("set-cookie")).toBeNull()
+    expect(okRes.headers.get("cache-control")).toBe("private, no-store")
+    expect(okRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Cookie, Authorization")
+
+    const errRes = await privateMediaApp.request("https://alook.ai/forbidden-html")
+    expect(errRes.status).toBe(403)
+    expect(errRes.headers.get("set-cookie")).toBeNull()
+    expect(errRes.headers.get("cache-control")).toBe("private, no-store")
+  })
 })

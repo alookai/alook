@@ -70,7 +70,7 @@ function makeWakeFrame(overrides: Partial<{
 
 function ipcRequest(
   socketPath: string,
-  opts: { method: string; path: string; body?: string },
+  opts: { method: string; path: string; body?: string; token?: string },
 ): Promise<{ status: number; json: unknown; raw: string }> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -79,6 +79,7 @@ function ipcRequest(
       `${opts.method} ${opts.path} HTTP/1.1`,
       "Host: localhost",
       "Connection: close",
+      ...(opts.token !== undefined ? [`Authorization: Bearer ${opts.token}`] : []),
       ...(bodyBuf !== null
         ? ["Content-Type: application/json", `Content-Length: ${bodyBuf.byteLength}`]
         : []),
@@ -172,21 +173,41 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       const stat = fs.lstatSync(socketPath);
       expect(stat.isSocket()).toBe(true);
       expect(stat.mode & 0o777).toBe(0o600);
+      expect(bridge!.authTokenPath).toBe(path.join(path.dirname(socketPath), "local-bridge.token"));
+      const tokenStat = fs.lstatSync(bridge!.authTokenPath!);
+      expect(tokenStat.mode & 0o777).toBe(0o600);
+      expect(fs.readFileSync(bridge!.authTokenPath!, "utf8").trim()).toBe(bridge!.authToken);
     }
 
-    const health = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
+    // Missing or wrong Bearer token MUST be rejected with 401 on /v1/health so old clients
+    // detect unavailable and fall back to cloud WS cleanly.
+    const unauthHealth = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
+    expect(unauthHealth.status).toBe(401);
+    const wrongTokenHealth = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: "wrong-token",
+    });
+    expect(wrongTokenHealth.status).toBe(401);
+
+    const health = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridge!.authToken,
+    });
     expect(health.status).toBe(200);
     expect(health.json).toEqual({
       ok: true,
       protocolVersion: 1,
       machineId: "cm_machine_a",
       ownerUserId: null,
-      counters: { localWin: 0, wsWin: 0, localErr: 0 },
+      counters: { localWin: 0, wsWin: 0, localErr: 2 },
     });
 
     await bridge!.close();
     if (process.platform !== "win32") {
       expect(fs.existsSync(socketPath)).toBe(false);
+      expect(fs.existsSync(bridge!.authTokenPath!)).toBe(false);
     }
   });
 
@@ -224,6 +245,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const localRes = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_race_1", frames: [localFirst] }),
     });
     expect(localRes.status).toBe(200);
@@ -242,13 +264,18 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const localAfterWs = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_race_1", frames: [localSecond] }),
     });
     expect(localAfterWs.status).toBe(200);
     expect(localAfterWs.json).toEqual({ accepted: 0, suppressed: 1, rejected: 0 });
     expect(dispatched.filter((c) => c.type === "agent:wake" && c.agentId === "bot_2")).toHaveLength(1);
 
-    const health = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
+    const health = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridge!.authToken,
+    });
     expect(health.json).toEqual({
       ok: true,
       protocolVersion: 1,
@@ -289,6 +316,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const wrongMachine = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_other", frames: [makeWakeFrame()] }),
     });
     expect(wrongMachine.status).toBe(409);
@@ -297,6 +325,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const badFrames = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_sec_1",
         frames: [
@@ -314,6 +343,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const tooMany = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_sec_1",
         frames: Array.from({ length: MAX_LOCAL_BRIDGE_WAKE_FRAMES + 1 }, () => makeWakeFrame()),
@@ -325,6 +355,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const oversized = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_sec_1",
         frames: [{ type: "agent:wake", pad: "a".repeat(MAX_LOCAL_BRIDGE_BODY_BYTES + 256) }],
@@ -333,7 +364,11 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(oversized.status).toBe(413);
 
     // Unknown route/method -> 404
-    const notFound = await ipcRequest(socketPath, { method: "GET", path: "/v1/wake" });
+    const notFound = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/wake",
+      token: bridge!.authToken,
+    });
     expect(notFound.status).toBe(404);
 
     expect(channel.getLocalWakeCounters().localErr).toBeGreaterThanOrEqual(6);
@@ -397,7 +432,11 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(bridge).not.toBeNull();
     cleanups.push(() => bridge!.close());
 
-    const health = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
+    const health = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridge!.authToken,
+    });
     expect(health.status).toBe(200);
     expect(health.json).toEqual({
       ok: true,
@@ -411,27 +450,36 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const notReady = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/check-cwd",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_work_1", cwd: dir }),
     });
     expect(notReady.status).toBe(503);
 
     // Wire WorkThreadManager lazily after bridge started
     const cloudFrames: unknown[] = [];
+    let openSessionCount = 0;
     const manager = new WorkThreadManager({
       sendFrame: (frame) => cloudFrames.push(frame),
       streamFlushMs: 0,
-      openSession: async () => ({
-        ok: true,
-        session: {
-          backend: "claude",
-          events: (async function* () { /* stays open */ })(),
-          start: async () => ({ status: "accepted", delivery: "prompt", commandId: "c1", turnId: "turn_big_1234" }),
-          send: async () => ({ status: "accepted", delivery: "prompt", commandId: "c2", turnId: "turn_big_1234" }),
-          interrupt: async () => ({ status: "accepted", requestId: "r", turnId: "t" }),
-          stop: async () => ({ outcome: "stopped", requested: true, cleanup: { ok: true } }),
-          snapshot: () => ({ state: "working" }),
-        } as unknown as WorkSession,
-      }),
+      verifyWorkThread: async (channelId) =>
+        channelId === "ch_large"
+          ? { status: "authorized", cwd: dir }
+          : { status: "unauthorized" },
+      openSession: async () => {
+        openSessionCount += 1;
+        return {
+          ok: true,
+          session: {
+            backend: "claude",
+            events: (async function* () { /* stays open */ })(),
+            start: async () => ({ status: "accepted", delivery: "prompt", commandId: "c1", turnId: "turn_big_1234" }),
+            send: async () => ({ status: "accepted", delivery: "prompt", commandId: "c2", turnId: "turn_big_1234" }),
+            interrupt: async () => ({ status: "accepted", requestId: "r", turnId: "t" }),
+            stop: async () => ({ outcome: "stopped", requested: true, cleanup: { ok: true } }),
+            snapshot: () => ({ state: "working" }),
+          } as unknown as WorkSession,
+        };
+      },
     });
     workThreadsRef = manager;
     cleanups.push(() => manager.closeAll());
@@ -440,6 +488,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const mismatch = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/check-cwd",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_wrong", cwd: dir }),
     });
     expect(mismatch.status).toBe(409);
@@ -447,6 +496,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const snapMismatch = await ipcRequest(socketPath, {
       method: "GET",
       path: "/v1/work/snapshot?channelId=ch_1&machineId=cm_wrong",
+      token: bridge!.authToken,
     });
     expect(snapMismatch.status).toBe(409);
 
@@ -454,17 +504,23 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const badSend = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_work_1", channelId: "ch_1", turnId: "bad!", prompt: "hi", runtime: "codex" }),
     });
     expect(badSend.status).toBe(400);
 
-    const badSnap = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/snapshot?channelId=ch_1" });
+    const badSnap = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/work/snapshot?channelId=ch_1",
+      token: bridge!.authToken,
+    });
     expect(badSnap.status).toBe(400);
 
     // Oversize (> 256 KiB) -> 413
     const oversize = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_work_1",
         channelId: "ch_1",
@@ -479,6 +535,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const tooLongPromptSend = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_work_1",
         channelId: "ch_large",
@@ -489,6 +546,40 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       }),
     });
     expect(tooLongPromptSend.status).toBe(400);
+
+    // Fabricated channelId MUST be rejected with 403 and 0 agent spawns!
+    const fabricatedSend = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/work/send",
+      token: bridge!.authToken,
+      body: JSON.stringify({
+        machineId: "cm_work_1",
+        channelId: "ch_unregistered_123",
+        turnId: "turn_fab_1234",
+        prompt: "run",
+        runtime: "claude",
+        cwd: dir,
+      }),
+    });
+    expect(fabricatedSend.status).toBe(403);
+    expect(openSessionCount).toBe(0);
+
+    // Authorized channelId with tampered cwd MUST also be rejected with 403 and 0 agent spawns!
+    const tamperedCwdSend = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/work/send",
+      token: bridge!.authToken,
+      body: JSON.stringify({
+        machineId: "cm_work_1",
+        channelId: "ch_large",
+        turnId: "turn_tamper_cwd",
+        prompt: "run",
+        runtime: "claude",
+        cwd: os.tmpdir(),
+      }),
+    });
+    expect(tamperedCwdSend.status).toBe(403);
+    expect(openSessionCount).toBe(0);
 
     // > 64 KiB (wake cap) body with <= WORK_TURN_PROMPT_MAX_LENGTH prompt & <= 256 KiB work cap -> 200 OK!
     const largeValidBody = `${JSON.stringify({
@@ -505,6 +596,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const largePromptSend = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
+      token: bridge!.authToken,
       body: largeValidBody,
     });
     expect(largePromptSend.status).toBe(200);
@@ -514,6 +606,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const cwdRes = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/check-cwd",
+      token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_work_1", cwd: dir }),
     });
     expect(cwdRes.status).toBe(200);
@@ -532,6 +625,10 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const manager = new WorkThreadManager({
       sendFrame: () => {},
       streamFlushMs: 0,
+      verifyWorkThread: async (channelId) =>
+        channelId === "ch_sse"
+          ? { status: "authorized", cwd: dir }
+          : { status: "unauthorized" },
       openSession: async () => ({
         ok: true,
         session: {
@@ -565,24 +662,44 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(bridge).not.toBeNull();
     cleanups.push(() => bridge!.close());
 
+    // Unauthenticated SSE request -> 401
+    const unauthSse = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events?machineId=cm_sse_1" });
+    expect(unauthSse.status).toBe(401);
+
     // Missing ?machineId= on GET /v1/work/events is rejected with 400 before opening SSE
-    const missingSse = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events" });
+    const missingSse = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/work/events",
+      token: bridge!.authToken,
+    });
     expect(missingSse.status).toBe(400);
     expect(missingSse.json).toEqual({ error: "machineId query parameter is required" });
 
     // Mismatched ?machineId= on GET /v1/work/events is rejected with 409 before opening SSE
-    const wrongSse = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events?machineId=cm_wrong_machine" });
+    const wrongSse = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/work/events?machineId=cm_wrong_machine",
+      token: bridge!.authToken,
+    });
     expect(wrongSse.status).toBe(409);
     expect(wrongSse.json).toEqual({ error: "machineId mismatch" });
 
     const openSse = (ssePath = "/v1/work/events?machineId=cm_sse_1") =>
       new Promise<{ req: http.ClientRequest; res: http.IncomingMessage; chunks: string[] }>((resolve, reject) => {
         const chunks: string[] = [];
-        const req = http.request({ socketPath, method: "GET", path: ssePath }, (res) => {
-          res.setEncoding("utf8");
-          res.on("data", (chunk: string) => chunks.push(chunk));
-          resolve({ req, res, chunks });
-        });
+        const req = http.request(
+          {
+            socketPath,
+            method: "GET",
+            path: ssePath,
+            headers: { authorization: `Bearer ${bridge!.authToken}` },
+          },
+          (res) => {
+            res.setEncoding("utf8");
+            res.on("data", (chunk: string) => chunks.push(chunk));
+            resolve({ req, res, chunks });
+          },
+        );
         req.on("error", reject);
         req.end();
       });
@@ -594,13 +711,18 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     cleanups.push(() => { sub1.req.destroy(); sub2.req.destroy(); });
 
     // 3rd subscriber exceeds maxSseSubscribers (2) -> 429
-    const capped = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events?machineId=cm_sse_1" });
+    const capped = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/work/events?machineId=cm_sse_1",
+      token: bridge!.authToken,
+    });
     expect(capped.status).toBe(429);
 
     // Wait beyond socketTimeoutMs (80ms) and trigger local turn
     const sendRes = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_sse_1",
         channelId: "ch_sse",
@@ -641,6 +763,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const snapRes = await ipcRequest(socketPath, {
       method: "GET",
       path: "/v1/work/snapshot?channelId=ch_sse&machineId=cm_sse_1",
+      token: bridge!.authToken,
     });
     expect(snapRes.status).toBe(200);
     expect(snapRes.json).toMatchObject({
@@ -694,6 +817,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const res = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/wake",
+      token: bridge!.authToken,
       body: JSON.stringify({
         machineId: "cm_sec_1",
         frames: [
@@ -723,5 +847,75 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       model: { kind: "named", name: "opus" },
       mode: { kind: "default" },
     });
+  });
+
+  it("aborts /v1/work/send without starting a turn if the client disconnects during async authorization", async () => {
+    const dir = makeTempDir();
+    const socketPath = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "disconnect-race"),
+      env: {},
+    })!;
+    let resolveAuth!: (result: { status: "authorized"; cwd: string | null }) => void;
+    let authStartedResolve!: () => void;
+    const authStarted = new Promise<void>((resolve) => {
+      authStartedResolve = resolve;
+    });
+    const openSession = vi.fn();
+
+    const workThreads = new WorkThreadManager({
+      guidesDir: path.join(dir, "guides"),
+      sendFrame: () => {},
+      verifyWorkThread: async () => {
+        authStartedResolve();
+        return await new Promise((resolve) => {
+          resolveAuth = resolve;
+        });
+      },
+      openSession: openSession as never,
+    });
+    cleanups.push(() => workThreads.beginShutdown());
+
+    const bridge = await startLocalBridgeServer({
+      socketPath,
+      localServices: {
+        machineId: "cm_disconnect_1",
+        wakeIngress: async () => "accepted",
+        getWorkThreads: () => workThreads,
+      },
+    });
+    expect(bridge).not.toBeNull();
+    cleanups.push(() => bridge!.close());
+
+    const payload = JSON.stringify({
+      machineId: "cm_disconnect_1",
+      channelId: "ch_disconnect_1",
+      turnId: "turn_disconnect_1",
+      prompt: "do not spawn after timeout",
+      runtime: "claude",
+      cwd: dir,
+    });
+    const req = http.request({
+      socketPath,
+      method: "POST",
+      path: "/v1/work/send",
+      headers: {
+        authorization: `Bearer ${bridge!.authToken}`,
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(payload)),
+      },
+    });
+    req.on("error", () => {
+      // Expected ECONNRESET/abort when we destroy the client request mid-flight.
+    });
+    req.end(payload);
+
+    await authStarted;
+    req.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    resolveAuth({ status: "authorized", cwd: dir });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(openSession).not.toHaveBeenCalled();
   });
 });

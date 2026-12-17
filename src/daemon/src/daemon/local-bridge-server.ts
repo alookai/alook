@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
@@ -8,6 +9,7 @@ import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
+import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import type { Logger } from "../logger.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
 import {
@@ -22,6 +24,9 @@ const STALE_PROBE_TIMEOUT_MS = 150;
 
 export interface LocalBridgeServerOptions {
   socketPath: string;
+  daemonDataDir?: string;
+  authToken?: string;
+  authTokenPath?: string | null;
   localServices: Pick<
     DaemonLocalServices,
     "machineId" | "ownerUserId" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError" | "getWorkThreads"
@@ -35,6 +40,8 @@ export interface LocalBridgeServerOptions {
 
 export interface RunningLocalBridge {
   socketPath: string;
+  authToken: string;
+  authTokenPath: string | null;
   close(): Promise<void>;
 }
 
@@ -246,6 +253,46 @@ function isRemoteCallerDisallowed(req: http.IncomingMessage): boolean {
   return remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1";
 }
 
+function isAuthorizedBearer(req: http.IncomingMessage, expectedToken: string): boolean {
+  const raw = req.headers.authorization;
+  if (typeof raw !== "string" || !raw.startsWith("Bearer ")) return false;
+  const candidate = raw.slice(7);
+  if (!candidate) return false;
+  const candidateBuf = Buffer.from(candidate, "utf8");
+  const expectedBuf = Buffer.from(expectedToken, "utf8");
+  if (candidateBuf.byteLength !== expectedBuf.byteLength) return false;
+  return crypto.timingSafeEqual(candidateBuf, expectedBuf);
+}
+
+function writeBridgeAuthTokenFile(tokenPath: string, token: string): void {
+  const parentDir = path.dirname(tokenPath);
+  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    fs.chmodSync(parentDir, 0o700);
+  }
+  const tmpPath = `${tokenPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, `${token}\n`, { mode: 0o600, flag: "wx" });
+    if (process.platform !== "win32") {
+      fs.chmodSync(tmpPath, 0o600);
+    }
+    fs.renameSync(tmpPath, tokenPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch { /* best-effort cleanup */ }
+    throw err;
+  }
+}
+
+function removeOwnedBridgeAuthTokenFile(tokenPath: string, expectedToken: string): void {
+  try {
+    const current = fs.readFileSync(tokenPath, "utf8").trim();
+    if (current !== expectedToken) return;
+    fs.unlinkSync(tokenPath);
+  } catch {
+    // Best-effort cleanup on shutdown.
+  }
+}
+
 export async function startLocalBridgeServer(
   options: LocalBridgeServerOptions,
 ): Promise<RunningLocalBridge | null> {
@@ -253,6 +300,14 @@ export async function startLocalBridgeServer(
   const socketTimeoutMs = options.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
   const maxBodyBytes = options.maxBodyBytes ?? MAX_LOCAL_BRIDGE_BODY_BYTES;
   const isPipe = isWindowsNamedPipe(socketPath);
+  const authToken = options.authToken?.trim() || crypto.randomBytes(32).toString("hex");
+  const authTokenPath = options.authTokenPath === null
+    ? null
+    : resolveLocalBridgeTokenPath({
+      socketPath,
+      explicitTokenPath: options.authTokenPath ?? undefined,
+      daemonDataDir: options.daemonDataDir,
+    });
 
   try {
     if (!isPipe) {
@@ -283,6 +338,13 @@ export async function startLocalBridgeServer(
       if (isRemoteCallerDisallowed(req)) {
         if (!isWorkRoute) localServices.recordLocalWakeError?.();
         writeJson(res, 403, { error: "local callers only" });
+        req.resume();
+        return;
+      }
+
+      if (!isAuthorizedBearer(req, authToken)) {
+        if (!isWorkRoute) localServices.recordLocalWakeError?.();
+        writeJson(res, 401, { error: "unauthorized" });
         req.resume();
         return;
       }
@@ -435,7 +497,13 @@ export async function startLocalBridgeServer(
     if (!isPipe) {
       fs.chmodSync(socketPath, 0o600);
     }
+    if (authTokenPath) {
+      writeBridgeAuthTokenFile(authTokenPath, authToken);
+    }
   } catch (err) {
+    if (authTokenPath) {
+      removeOwnedBridgeAuthTokenFile(authTokenPath, authToken);
+    }
     if (bound && !isPipe) {
       try {
         fs.unlinkSync(socketPath);
@@ -457,6 +525,8 @@ export async function startLocalBridgeServer(
   let closed = false;
   return {
     socketPath,
+    authToken,
+    authTokenPath,
     close: async () => {
       if (closed) return;
       closed = true;
@@ -465,6 +535,9 @@ export async function startLocalBridgeServer(
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
+      if (authTokenPath) {
+        removeOwnedBridgeAuthTokenFile(authTokenPath, authToken);
+      }
       if (bound && !isPipe) {
         try {
           fs.unlinkSync(socketPath);

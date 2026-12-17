@@ -6,9 +6,11 @@ use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::watch;
 
-use crate::local_bridge::{fetch_health_at, format_http_request, send_ipc_http_bounded};
+use crate::local_bridge::{
+    fetch_health_at, format_http_request, read_bridge_token_for_endpoint, send_ipc_http_bounded,
+};
 
-pub(crate) const WORK_COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const WORK_COMMAND_TIMEOUT: Duration = Duration::from_millis(2_500);
 const WORK_SSE_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 const WORK_SSE_HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 const WORK_SSE_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -201,7 +203,13 @@ pub(crate) async fn execute_work_command_at(
         None => None,
     };
 
-    let request = format_http_request(resolved_method, &validated_path, payload.as_deref());
+    let token = read_bridge_token_for_endpoint(endpoint);
+    let request = format_http_request(
+        resolved_method,
+        &validated_path,
+        payload.as_deref(),
+        token.as_deref(),
+    );
     let Some(response) =
         send_ipc_http_bounded(endpoint, request, timeout, WORK_MAX_RESPONSE_BYTES).await
     else {
@@ -441,6 +449,7 @@ fn percent_encode_query_component(raw: &str) -> String {
 async fn stream_sse_over_io<S, F>(
     mut stream: S,
     events_path: &str,
+    bearer_token: Option<&str>,
     read_idle_timeout: Duration,
     cancel: &mut watch::Receiver<bool>,
     on_event: &mut F,
@@ -449,8 +458,11 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     F: FnMut(LocalBridgeWorkStreamEvent) -> bool,
 {
+    let auth_header = bearer_token
+        .map(|token| format!("Authorization: Bearer {token}\r\n"))
+        .unwrap_or_default();
     let req = format!(
-        "GET {events_path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
+        "GET {events_path} HTTP/1.1\r\nHost: localhost\r\n{auth_header}Accept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
     );
     let write_res = tokio::select! {
         _ = cancel.changed() => return None,
@@ -604,9 +616,11 @@ async fn run_sse_reader_loop_with_idle_timeout<F>(
                     }
                     other => on_event(other),
                 };
+                let bearer_token = read_bridge_token_for_endpoint(&endpoint);
                 stream_sse_over_io(
                     stream,
                     events_path,
+                    bearer_token.as_deref(),
                     read_idle_timeout,
                     &mut cancel,
                     &mut handle_event,

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../services/attachment-media"
 import type { ApiEnv } from "../types"
 
 const mocks = vi.hoisted(() => ({
@@ -117,14 +116,17 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(mocks.getReadableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_1", "u1")
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8")
     expect(res.headers.get("content-disposition")).toContain("inline")
-    expect(res.headers.get("content-security-policy")).toContain("sandbox allow-scripts")
+    expect(res.headers.get("content-security-policy")).toContain("sandbox allow-scripts;")
     expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'self'")
+    expect(res.headers.get("content-security-policy")).not.toContain("allow-forms")
     expect(res.headers.get("content-security-policy")).not.toContain("allow-same-origin")
-    expect(res.headers.get("cache-control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
-    expect(res.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Authorization, X-Alook-Bot-Id")
+    expect(res.headers.get("content-security-policy")).not.toContain("https:")
+    expect(res.headers.get("cache-control")).toBe("private, no-store")
+    expect(res.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Cookie, Authorization, X-Alook-Bot-Id")
     expect(res.headers.get("set-cookie")).toBeNull()
     expect(res.headers.get("referrer-policy")).toBe("no-referrer")
     expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(res.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(res.headers.get("x-alook-community-contract")).toBeNull()
     expect(await res.text()).toContain("alook-html-ready")
 
@@ -141,8 +143,9 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       makeEnv(),
     )
     expect(headRes.status).toBe(200)
-    expect(headRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Authorization, X-Alook-Bot-Id")
-    expect(headRes.headers.get("cache-control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(headRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Cookie, Authorization, X-Alook-Bot-Id")
+    expect(headRes.headers.get("cache-control")).toBe("private, no-store")
+    expect(headRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(await headRes.text()).toBe("")
   })
 

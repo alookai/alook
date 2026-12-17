@@ -312,6 +312,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localBridge: RunningLocalBridge | null = bridgePath
     ? await startLocalBridgeServer({
       socketPath: bridgePath,
+      daemonDataDir: opts.daemonDataDir,
       localServices,
       logger: log.child("local-bridge"),
     })
@@ -383,6 +384,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
   });
 
+  let workVerifyBaseUrlEnd = opts.serverUrl.length;
+  while (workVerifyBaseUrlEnd > 0 && opts.serverUrl.charCodeAt(workVerifyBaseUrlEnd - 1) === 47) {
+    workVerifyBaseUrlEnd -= 1;
+  }
+  const workVerifyBaseUrl = opts.serverUrl.slice(0, workVerifyBaseUrlEnd);
   const workThreads = new WorkThreadManager({
     guidesDir: join(workingDirectoryBase, "guides"),
     cliCredential: {
@@ -390,6 +396,30 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       proxyUrl: proxy.url,
       machineKey: opts.machineKey,
       agentCliPath: resolvedCliPath ?? opts.agentCliPath,
+    },
+    verifyWorkThread: async (channelId) => {
+      try {
+        const res = await fetch(
+          `${workVerifyBaseUrl}/api/community/daemon/work-threads/${encodeURIComponent(channelId)}`,
+          {
+            method: "GET",
+            headers: { authorization: `Bearer ${opts.machineKey}` },
+            signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(1_500)]),
+          },
+        );
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          return { status: "unauthorized" };
+        }
+        if (!res.ok) return { status: "unavailable" };
+        const data = (await res.json()) as { authorized?: unknown; cwd?: unknown };
+        if (data?.authorized !== true) return { status: "unauthorized" };
+        return {
+          status: "authorized",
+          cwd: typeof data.cwd === "string" ? data.cwd : null,
+        };
+      } catch {
+        return { status: "unavailable" };
+      }
     },
     sendFrame: (frame) => {
       channelRef?.reportWorkFrame(frame);

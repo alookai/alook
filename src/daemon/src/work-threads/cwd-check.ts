@@ -106,6 +106,9 @@ export async function readGitInfo(startDir: string): Promise<{ isGitRepo: boolea
 export async function checkWorkCwd(rawCwd: string): Promise<WorkCwdCheckResult> {
   const fail = (exists: boolean, error: string): WorkCwdCheckResult =>
     ({ ok: false, exists, isGitRepo: false, resolvedPath: null, gitBranch: null, error: truncateUtf8(error, WORK_ERROR_MAX_LENGTH) });
+  if (/[\u0000-\u001f\u007f]/.test(rawCwd)) {
+    return fail(false, "Directory path contains invalid control characters");
+  }
   const expanded = expandHomePath(rawCwd);
   if (!expanded) return fail(false, "Directory path is empty");
   const abs = path.resolve(expanded);

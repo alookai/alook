@@ -171,9 +171,14 @@ function contentOriginForArtifact(env, artifactId) {
   return new URL(template.replace("{id}", artifactId.replace("_", "-"))).origin;
 }
 
+function normalizeHostname(hostname) {
+  return typeof hostname === "string" ? hostname.toLowerCase().replace(/\.+$/, "") : "";
+}
+
 function artifactIdFromHostname(hostname) {
-  if (typeof hostname !== "string" || !hostname) return null;
-  const label = hostname.split(".")[0]?.toLowerCase() ?? "";
+  const normalized = normalizeHostname(hostname);
+  if (!normalized) return null;
+  const label = normalized.split(".")[0] ?? "";
   if (!label.startsWith("art-")) return null;
   const id = `art_${label.slice(4)}`;
   return ARTIFACT_ID_RE.test(id) ? id : null;
@@ -188,7 +193,7 @@ function publicShareOriginFromEnv(env) {
 function publicShareHostFromEnv(env) {
   const origin = publicShareOriginFromEnv(env);
   if (!origin) return null;
-  try { return new URL(origin).hostname.toLowerCase(); } catch { return null; }
+  try { return normalizeHostname(new URL(origin).hostname) || null; } catch { return null; }
 }
 
 function publicShellCacheUrls(env, tokenHash) {
@@ -719,6 +724,7 @@ async function handleContentHost(request, url, env, ctx, origins) {
 
   const contentType = object.httpMetadata?.contentType || contentTypeForPath(normalized);
   const isHtml = contentType.includes("text/html");
+  const isSvg = contentType.toLowerCase().includes("image/svg+xml");
   const headers = new Headers({
     "content-type": contentType,
     "x-content-type-options": "nosniff",
@@ -728,6 +734,8 @@ async function handleContentHost(request, url, env, ctx, origins) {
   });
   if (isHtml) {
     headers.set("content-security-policy", `frame-ancestors ${origins.join(" ")}`);
+  } else if (isSvg) {
+    headers.set("content-security-policy", `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${origins.join(" ")}`);
   }
 
   if (cache && cacheKeyUrl && request.method === "GET") {
@@ -756,7 +764,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     const appOrigin = appOriginFromEnv(env);
     const publicShareHost = publicShareHostFromEnv(env);
 
-    if (publicShareHost && url.hostname.toLowerCase() === publicShareHost && url.origin !== appOrigin) {
+    if (publicShareHost && normalizeHostname(url.hostname) === publicShareHost && url.origin !== appOrigin) {
       return await handlePublicShareHost(request, url, env, ctx);
     }
 
