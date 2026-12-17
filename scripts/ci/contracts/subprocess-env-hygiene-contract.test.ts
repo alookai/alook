@@ -2,19 +2,20 @@ import { readdirSync, readFileSync } from "node:fs"
 import { relative, resolve, sep } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { scrubAgentSpawnEnv, scrubbedProbeEnv } from "../../../src/daemon/agent-driver/src/internal/probe"
 import { sanitizeChildEnv } from "../../../src/shared/src/lib/child-env"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const GUARDED_ROOTS = ["src/daemon/src", "src/daemon/agent-driver/src", "src/app/src"] as const
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
-const SANITIZERS = new Set(["sanitizeChildEnv", "scrubbedProbeEnv", "mergeEnvLayers"])
+const SANITIZERS = new Set(["sanitizeChildEnv", "scrubbedProbeEnv"])
 const EXPLICIT_ALLOWLIST: Readonly<Record<string, string>> = {
   "src/daemon/src/cli/shell-environment.ts:readShellEnvironment:spawn:1":
     "shellEnvironmentCommand builds command.env from an explicit BASE_KEYS allowlist.",
   "src/daemon/agent-driver/src/internal/kill-tree.ts:spawnAgentProcess:spawn:1":
-    "Windows Job Object PowerShell supervisor; inner runner replaces target env with caller-prepared opts.env.",
+    "Windows Job Object PowerShell supervisor; scrubs supervisor base via scrubbedProbeEnv and target env via scrubAgentSpawnEnv.",
   "src/daemon/agent-driver/src/internal/kill-tree.ts:spawnAgentProcess:spawn:2":
-    "Sanctioned POSIX agent CLI launcher; callers pass opts.env built via mergeEnvLayers(sanitizeChildEnv(...)) or scrubbedProbeEnv().",
+    "Sanctioned POSIX agent CLI launcher; scrubs opts.env / omitted fallback via scrubAgentSpawnEnv.",
 }
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 const SKIP_DIR_RE = /(?:^|\/)(?:__tests__|test|tests|testing)(?:\/|$)/
@@ -40,7 +41,18 @@ function unwrap(expr: ts.Expression): ts.Expression {
 }
 
 function propName(name: ts.PropertyName): string | undefined {
-  return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name) ? name.text : undefined
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteral(name.expression)) return name.expression.text
+  return undefined
+}
+
+function isChildProcessModuleLoad(expr: ts.Expression): boolean {
+  const u = unwrap(expr)
+  if (ts.isAwaitExpression(u)) return isChildProcessModuleLoad(u.expression)
+  if (!ts.isCallExpression(u) || u.arguments.length !== 1 || !ts.isStringLiteral(u.arguments[0]!)) return false
+  const mod = u.arguments[0]!.text
+  if (mod !== "child_process" && mod !== "node:child_process") return false
+  return u.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(u.expression) && u.expression.text === "require")
 }
 
 function enclosingFn(node: ts.Node): string {
@@ -55,14 +67,34 @@ function enclosingFn(node: ts.Node): string {
   return "<module>"
 }
 
-function findLocalInit(fromNode: ts.Node, name: string): ts.Expression | undefined {
+function findScopedBinding(fromNode: ts.Node, name: string): { expr?: ts.Expression; childMethod?: string } | undefined {
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
+    if (ts.isFunctionLike(cur)) {
+      for (const param of cur.parameters) {
+        if (ts.isIdentifier(param.name) && param.name.text === name) return param.initializer ? { expr: unwrap(param.initializer) } : {}
+        if (ts.isObjectBindingPattern(param.name)) {
+          for (const el of param.name.elements) {
+            if (ts.isIdentifier(el.name) && el.name.text === name) return el.initializer ? { expr: unwrap(el.initializer) } : {}
+          }
+        }
+      }
+    }
     if (!ts.isBlock(cur) && !ts.isSourceFile(cur)) continue
     for (const stmt of cur.statements) {
       if (stmt.pos >= fromNode.pos) break
       if (!ts.isVariableStatement(stmt)) continue
       for (const decl of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name) && decl.name.text === name && decl.initializer) return unwrap(decl.initializer)
+        if (ts.isIdentifier(decl.name) && decl.name.text === name) return decl.initializer ? { expr: unwrap(decl.initializer) } : {}
+        if (ts.isObjectBindingPattern(decl.name)) {
+          for (const el of decl.name.elements) {
+            if (!ts.isIdentifier(el.name) || el.name.text !== name) continue
+            if (decl.initializer && isChildProcessModuleLoad(decl.initializer)) {
+              const imported = el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : el.name.text
+              if (CHILD_METHODS.has(imported)) return { childMethod: imported }
+            }
+            return el.initializer ? { expr: unwrap(el.initializer) } : {}
+          }
+        }
       }
     }
   }
@@ -73,7 +105,7 @@ function isSanitizedEnv(expr: ts.Expression | undefined, fromNode: ts.Node, dept
   if (!expr || depth > 3) return false
   const u = unwrap(expr)
   if (ts.isCallExpression(u) && ts.isIdentifier(u.expression)) return SANITIZERS.has(u.expression.text)
-  return ts.isIdentifier(u) ? isSanitizedEnv(findLocalInit(fromNode, u.text), fromNode, depth + 1) : false
+  return ts.isIdentifier(u) ? isSanitizedEnv(findScopedBinding(fromNode, u.text)?.expr, fromNode, depth + 1) : false
 }
 
 function scanSubprocessEnvHygiene(
@@ -88,51 +120,58 @@ function scanSubprocessEnvHygiene(
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const direct = new Map<string, string>()
     const namespaces = new Set<string>()
-    for (const stmt of sf.statements) {
-      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
-      if (stmt.moduleSpecifier.text !== "child_process" && stmt.moduleSpecifier.text !== "node:child_process") continue
-      const clause = stmt.importClause
-      if (!clause || clause.isTypeOnly) continue
-      if (clause.name) namespaces.add(clause.name.text)
-      if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) namespaces.add(clause.namedBindings.name.text)
-      if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-        for (const el of clause.namedBindings.elements) {
-          const imported = el.propertyName?.text ?? el.name.text
-          if (!el.isTypeOnly && CHILD_METHODS.has(imported)) direct.set(el.name.text, imported)
+    let hasDynamicLoad = false
+
+    const collectImports = (node: ts.Node) => {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
+        && (node.moduleSpecifier.text === "child_process" || node.moduleSpecifier.text === "node:child_process")
+        && node.importClause && !node.importClause.isTypeOnly) {
+        if (node.importClause.name) namespaces.add(node.importClause.name.text)
+        const bindings = node.importClause.namedBindings
+        if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (const el of bindings.elements) {
+            const imported = el.propertyName?.text ?? el.name.text
+            if (!el.isTypeOnly && CHILD_METHODS.has(imported)) direct.set(el.name.text, imported)
+          }
         }
+      } else if (ts.isCallExpression(node) && isChildProcessModuleLoad(node)) {
+        hasDynamicLoad = true
       }
+      ts.forEachChild(node, collectImports)
     }
-    if (direct.size === 0 && namespaces.size === 0) continue
+    collectImports(sf)
+    if (direct.size === 0 && namespaces.size === 0 && !hasDynamicLoad) continue
 
     const resolveMethod = (expr: ts.Expression, callNode: ts.Node, depth = 0): string | undefined => {
       if (depth > 3) return undefined
       const u = unwrap(expr)
       if (ts.isIdentifier(u)) {
-        const hit = direct.get(u.text)
-        if (hit) return hit
-        const init = findLocalInit(callNode, u.text)
-        return init ? resolveMethod(init, callNode, depth + 1) : undefined
+        const scoped = findScopedBinding(callNode, u.text)
+        if (scoped) {
+          if (scoped.childMethod) return scoped.childMethod
+          return scoped.expr ? resolveMethod(scoped.expr, callNode, depth + 1) : undefined
+        }
+        return direct.get(u.text)
       }
-      if (ts.isPropertyAccessExpression(u) && ts.isIdentifier(u.expression) && namespaces.has(u.expression.text)) {
-        return CHILD_METHODS.has(u.name.text) ? u.name.text : undefined
+      if (ts.isPropertyAccessExpression(u)) {
+        const target = unwrap(u.expression)
+        const isNs = (ts.isIdentifier(target) && (namespaces.has(target.text)
+          || Boolean(findScopedBinding(callNode, target.text)?.expr && isChildProcessModuleLoad(findScopedBinding(callNode, target.text)!.expr!))))
+          || isChildProcessModuleLoad(target)
+        if (isNs) return CHILD_METHODS.has(u.name.text) ? u.name.text : undefined
       }
       if (ts.isBinaryExpression(u) && (u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || u.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
         return resolveMethod(u.right, callNode, depth + 1) ?? resolveMethod(u.left, callNode, depth + 1)
       }
-      if (ts.isCallExpression(u) && ts.isIdentifier(u.expression) && u.expression.text === "promisify" && u.arguments[0]) {
+      if (ts.isCallExpression(u) && u.arguments[0] && (
+        (ts.isIdentifier(u.expression) && u.expression.text === "promisify")
+        || (ts.isPropertyAccessExpression(u.expression) && u.expression.name.text === "promisify")
+      )) {
         return resolveMethod(u.arguments[0], callNode, depth + 1)
       }
       return undefined
     }
-
-    const collectDefaults = (node: ts.Node) => {
-      if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.initializer) {
-        const m = resolveMethod(node.initializer, node)
-        if (m) direct.set(node.name.text, m)
-      }
-      ts.forEachChild(node, collectDefaults)
-    }
-    collectDefaults(sf)
 
     const ordinals = new Map<string, number>()
     const visit = (node: ts.Node) => {
@@ -142,11 +181,15 @@ function scanSubprocessEnvHygiene(
           checkedCalls += 1
           const optsArg = method === "exec" || method === "execSync" ? node.arguments[1] : (node.arguments[2] ?? (node.arguments.length === 2 ? node.arguments[1] : undefined))
           const rawOpts = optsArg ? unwrap(optsArg) : undefined
-          const optsObj = rawOpts && ts.isObjectLiteralExpression(rawOpts) ? rawOpts : (rawOpts && ts.isIdentifier(rawOpts) ? (() => { const i = findLocalInit(node, rawOpts.text); return i && ts.isObjectLiteralExpression(i) ? i : undefined })() : undefined)
+          const optsObj = rawOpts && ts.isObjectLiteralExpression(rawOpts) ? rawOpts : (rawOpts && ts.isIdentifier(rawOpts) ? (() => { const i = findScopedBinding(node, rawOpts.text)?.expr; return i && ts.isObjectLiteralExpression(i) ? i : undefined })() : undefined)
           let envExpr: ts.Expression | undefined
           for (const prop of optsObj?.properties ?? []) {
-            if (ts.isPropertyAssignment(prop) && propName(prop.name) === "env") envExpr = prop.initializer
-            else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "env") envExpr = prop.name
+            if (ts.isPropertyAssignment(prop)) {
+              const name = propName(prop.name)
+              if (name === "env") envExpr = prop.initializer
+              else if (name === undefined) envExpr = undefined
+            } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "env") envExpr = prop.name
+            else if (ts.isSpreadAssignment(prop)) envExpr = undefined
           }
           if (!isSanitizedEnv(envExpr, node)) {
             const scope = `${file}:${enclosingFn(node)}:${method}`
@@ -174,24 +217,31 @@ describe("subprocess env hygiene static CI contract", () => {
     expect(report.staleAllowlist).toEqual([])
   })
 
-  it("catches missing env, raw process.env spreads, fallback aliases, promisify, and stale allowlist entries", () => {
+  it("catches bypasses (missing env, spreads, require/import, util.promisify, destructured defaults, mergeEnvLayers, trailing ...opts) without scope bleed", () => {
     const report = scanSubprocessEnvHygiene([{
       file: "src/daemon/src/bad.ts",
       source: [
         'import { spawn, execFile } from "node:child_process";',
-        'import { promisify } from "node:util";',
-        'const execFileAsync = promisify(execFile);',
-        'export function leaky(deps: { spawnProcess?: typeof spawn }) {',
+        'import * as util from "node:util";',
+        'const execFileAsync = util.promisify(execFile);',
+        'export async function leaky(deps: { spawnProcess?: typeof spawn }, extra: Record<string, unknown>, { runner = spawn }: { runner?: typeof spawn } = {}) {',
         '  spawn("chrome", ["--headless"], { stdio: "ignore" });',
         '  spawn("wrangler", ["dev"], { env: { ...process.env, NODE_ENV: "development" } });',
-        '  const fn = deps.spawnProcess ?? spawn;',
-        '  fn("npm", ["exec"], { env: process.env });',
+        '  const { spawnProcess = spawn } = deps; spawnProcess("npm", ["exec"], { env: process.env });',
+        '  runner("r", [], { stdio: "ignore" });',
         '  void execFileAsync("reg", ["query"], { encoding: "utf8" });',
+        '  const { spawn: reqSpawn } = require("node:child_process"); reqSpawn("a", [], { stdio: "ignore" });',
+        '  require("child_process").execFileSync("b", []);',
+        '  const dynCp = await import("node:child_process"); dynCp.spawn("c", []);',
+        '  (await import("child_process")).execSync("d");',
+        '  spawn("e", [], { env: mergeEnvLayers(process.env, []) });',
+        '  spawn("f", [], { env: sanitizeChildEnv(process.env), ...extra });',
         '}',
-        'export function clean() {',
+        'export function clean(opts: Record<string, unknown>, runner: () => void) {',
+        '  runner();',
         '  const env = sanitizeChildEnv(process.env, { NODE_ENV: "development" });',
         '  spawn("ok-1", [], { env });',
-        '  spawn("ok-2", [], { env: sanitizeChildEnv(process.env) });',
+        '  spawn("ok-2", [], { ...opts, env: sanitizeChildEnv(process.env) });',
         '  const re = /foo/; re.exec("foo");',
         '}',
       ].join("\n"),
@@ -199,19 +249,39 @@ describe("subprocess env hygiene static CI contract", () => {
     expect(report.violations).toEqual([
       "src/daemon/src/bad.ts:5 (src/daemon/src/bad.ts:leaky:spawn:1) calls spawn without sanitized env",
       "src/daemon/src/bad.ts:6 (src/daemon/src/bad.ts:leaky:spawn:2) calls spawn without sanitized env",
-      "src/daemon/src/bad.ts:8 (src/daemon/src/bad.ts:leaky:spawn:3) calls spawn without sanitized env",
+      "src/daemon/src/bad.ts:7 (src/daemon/src/bad.ts:leaky:spawn:3) calls spawn without sanitized env",
+      "src/daemon/src/bad.ts:8 (src/daemon/src/bad.ts:leaky:spawn:4) calls spawn without sanitized env",
       "src/daemon/src/bad.ts:9 (src/daemon/src/bad.ts:leaky:execFile:1) calls execFile without sanitized env",
+      "src/daemon/src/bad.ts:10 (src/daemon/src/bad.ts:leaky:spawn:5) calls spawn without sanitized env",
+      "src/daemon/src/bad.ts:11 (src/daemon/src/bad.ts:leaky:execFileSync:1) calls execFileSync without sanitized env",
+      "src/daemon/src/bad.ts:12 (src/daemon/src/bad.ts:leaky:spawn:6) calls spawn without sanitized env",
+      "src/daemon/src/bad.ts:13 (src/daemon/src/bad.ts:leaky:execSync:1) calls execSync without sanitized env",
+      "src/daemon/src/bad.ts:14 (src/daemon/src/bad.ts:leaky:spawn:7) calls spawn without sanitized env",
+      "src/daemon/src/bad.ts:15 (src/daemon/src/bad.ts:leaky:spawn:8) calls spawn without sanitized env",
     ])
     expect(report.staleAllowlist).toEqual(["src/daemon/src/stale.ts:oldFn:spawn:1"])
   })
 
-  it("live-executes sanitizeChildEnv verifying case-insensitive secret scrubbing, preservation, and explicit overrides", () => {
-    expect(sanitizeChildEnv({
-      ALOOK_MACHINE_KEY: "cmk_secret", alook_machine_key: "cmt_lower_secret",
-      ALOOK_ACCESS_CODE: "access_secret", ALOOK_PROXY_TOKEN: "proxy_raw",
-      ALOOK_PROXY_TOKEN_FILE: "/tmp/voucher", alook_proxy_token_extra: "extra_secret",
-      ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/bridge.token", ALOOK_PAGE_SERVICE_KEY: "page_secret",
-      npm_config_package: "@alook/daemon@latest", PATH: "/usr/bin", HOME: "/home/dev", ALOOK_DATA_DIR: "/home/dev/.alook",
-    }, { NODE_ENV: "development" })).toEqual({ PATH: "/usr/bin", HOME: "/home/dev", ALOOK_DATA_DIR: "/home/dev/.alook", NODE_ENV: "development" })
+  it("proves scrubbedProbeEnv is a strict superset of sanitizeChildEnv and scrubAgentSpawnEnv scrubs daemon secrets without breaking scoped vouchers", () => {
+    const fixture: NodeJS.ProcessEnv = {
+      ALOOK_MACHINE_KEY: "cmk", alook_machine_key: "cmt", ALOOK_ACCESS_CODE: "acc",
+      ALOOK_PROXY_TOKEN: "raw", ALOOK_PROXY_TOKEN_FILE: "/tmp/v", alook_proxy_token_extra: "x",
+      ALOOK_LOCAL_BRIDGE_TOKEN: "b", ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/b", ALOOK_PAGE_SERVICE_KEY: "pk",
+      npm_config_package: "@alook/daemon@latest", NODE_OPTIONS: "--r", LD_PRELOAD: "/x.so", DYLD_INSERT_LIBRARIES: "/x.dylib",
+      CI: "true", PATH: "/usr/bin", ALOOK_DATA_DIR: "/home/.alook",
+    }
+    const shared = sanitizeChildEnv(fixture)
+    const probe = scrubbedProbeEnv(undefined, fixture)
+    const probeOverrideCi = scrubbedProbeEnv({ CI: "0" }, fixture)
+    const agent = scrubAgentSpawnEnv(fixture)
+    for (const key of Object.keys(fixture)) {
+      if (!(key in shared)) expect(probe, `probe must strip ${key}`).not.toHaveProperty(key)
+    }
+    expect(probe).toEqual({ PATH: "/usr/bin", CI: "1" })
+    expect(probeOverrideCi).toEqual({ PATH: "/usr/bin", CI: "0" })
+    expect(agent).toMatchObject({ PATH: "/usr/bin", ALOOK_DATA_DIR: "/home/.alook", ALOOK_PROXY_TOKEN_FILE: "/tmp/v" })
+    for (const k of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "ALOOK_PAGE_SERVICE_KEY", "npm_config_package"]) {
+      expect(agent).not.toHaveProperty(k)
+    }
   })
 })

@@ -56,12 +56,12 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
       // `powershell -Command` here instead cost 1-3s of interpreter cold-start
       // PER call — with ~9 runtimes probed sequentially at daemon startup /
       // in `detectRuntimes()` tests, that added up to 30s+ wall time.
-      const out = execFileSync("where", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env, false), timeout: probeTimeoutMs("win32") });
+      const out = execFileSync("where", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env), timeout: probeTimeoutMs("win32") });
       const first = out.split(/\r?\n/).map((line) => line.trim())
         .find((line) => /\.(exe|com|cmd|bat)$/i.test(line));
       return first || null;
     }
-    const out = execFileSync("which", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env, false), timeout: probeTimeoutMs(process.platform) });
+    const out = execFileSync("which", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env), timeout: probeTimeoutMs(process.platform) });
     return out.trim() || null;
   } catch (err) {
     if (process.platform !== "win32" && (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
@@ -151,7 +151,7 @@ export function probeCommandVersion(
       timeout: probeTimeoutMs(platform),
       shell,
       input: "",
-      env: scrubbedProbeEnv(deps.env, false),
+      env: scrubbedProbeEnv(deps.env),
     });
     const line = out.split("\n")[0]?.trim();
     if (!line) return { ok: false, error: "empty_version_output" };
@@ -179,7 +179,7 @@ export function probeCommandOutput(
       shell: needsWindowsShimShell(command, platform),
       stdio: ["pipe", "pipe", "ignore"],
       input: "",
-      env: scrubbedProbeEnv(undefined, false),
+      env: scrubbedProbeEnv(),
     });
     return { ok: true, output };
   } catch (err) {
@@ -368,35 +368,37 @@ export function probeClaude(deps: ProbeDeps = {}): ProbeResult {
   return { status: "healthy", version: r.version };
 }
 
-const SCRUBBED_SECRET_EXACT = new Set([
-  "ALOOK_MACHINE_KEY",
-  "ALOOK_ACCESS_CODE",
-  "ALOOK_PAGE_SERVICE_KEY",
-  "NPM_CONFIG_PACKAGE",
-  "NODE_OPTIONS",
-  "LD_PRELOAD",
-  "DYLD_INSERT_LIBRARIES",
-]);
+const AGENT_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN)|NPM_CONFIG_PACKAGE)$/i;
+const OMITTED_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN.*)|NPM_CONFIG_PACKAGE)$/i;
+const PROBE_BLOCKED_ENV_RE = /^(?:ALOOK_.*|NPM_CONFIG_PACKAGE|NODE_OPTIONS|LD_PRELOAD|DYLD_INSERT_LIBRARIES)$/i;
 
-export function scrubbedProbeEnv(overrides?: NodeJS.ProcessEnv, stripAllAlook = true): NodeJS.ProcessEnv {
+export function scrubAgentSpawnEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const source = env ?? process.env;
+  const blocked = env ? AGENT_SECRET_ENV_RE : OMITTED_SECRET_ENV_RE;
+  const next: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && !blocked.test(key)) next[key] = value;
+  }
+  return next;
+}
+
+export function scrubbedProbeEnv(
+  overrides?: NodeJS.ProcessEnv,
+  source: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  const isBlocked = (upper: string): boolean =>
-    SCRUBBED_SECRET_EXACT.has(upper)
-    || upper.startsWith("ALOOK_PROXY_TOKEN")
-    || upper.startsWith("ALOOK_LOCAL_BRIDGE_TOKEN")
-    || (stripAllAlook && upper.startsWith("ALOOK_"));
-  const mergeFrom = (source: NodeJS.ProcessEnv): void => {
-    for (const [key, value] of Object.entries(source)) {
+  const merge = (input: NodeJS.ProcessEnv) => {
+    for (const [key, value] of Object.entries(input)) {
+      if (PROBE_BLOCKED_ENV_RE.test(key)) continue;
       const upper = key.toUpperCase();
-      if (isBlocked(upper)) continue;
       for (const existing of Object.keys(env)) if (existing.toUpperCase() === upper) delete env[existing];
       if (value !== undefined) env[key] = value;
     }
   };
-  mergeFrom(process.env);
-  if (overrides) mergeFrom(overrides);
+  merge(source);
   for (const existing of Object.keys(env)) if (existing.toUpperCase() === "CI") delete env[existing];
   env.CI = "1";
+  if (overrides) merge(overrides);
   return env;
 }
 

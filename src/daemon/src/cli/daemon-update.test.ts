@@ -30,6 +30,14 @@ import { daemonReplace } from "./daemon-update";
 import { createDaemonSelfUpdateHandler, envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe } from "./daemon-self-update";
 
 const machineId = "cm_update_unit_123456";
+const TEST_SECRET_ENV_KEYS = [
+  "ALOOK_MACHINE_KEY",
+  "alook_machine_key",
+  "ALOOK_ACCESS_CODE",
+  "ALOOK_PROXY_TOKEN_FILE",
+  "ALOOK_LOCAL_BRIDGE_TOKEN_PATH",
+  "npm_config_package",
+] as const;
 
 function fakeChild(): ChildProcess {
   const child = new EventEmitter() as ChildProcess;
@@ -90,9 +98,7 @@ describe("daemon self-update lifecycle", () => {
   }
 
   it("spawns one fixed latest helper, persists the full tuple, and becomes retryable after early exit", () => {
-    for (const key of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"]) {
-      vi.stubEnv(key, `secret_${key}`);
-    }
+    for (const key of TEST_SECRET_ENV_KEYS) vi.stubEnv(key, `secret_${key}`);
     const owner = writePid();
     const children = [fakeChild(), fakeChild()];
     const spawnProcess = vi.fn(() => children.shift()!);
@@ -110,9 +116,7 @@ describe("daemon self-update lifecycle", () => {
     expect(spawnProcess).toHaveBeenCalledTimes(1);
     const [command, args, options] = spawnProcess.mock.calls[0]!;
     const helperEnv = (options as { env?: NodeJS.ProcessEnv }).env;
-    for (const key of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"]) {
-      expect(helperEnv).not.toHaveProperty(key);
-    }
+    for (const key of TEST_SECRET_ENV_KEYS) expect(helperEnv).not.toHaveProperty(key);
     expect(command).toBe(process.execPath);
     expect(args).toEqual([
       npmPath,
@@ -505,9 +509,7 @@ describe("daemon self-update lifecycle", () => {
       ...owner,
     }), { mode: 0o600 });
     vi.stubEnv("npm_execpath", npmPath);
-    for (const key of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"]) {
-      vi.stubEnv(key, `secret_${key}`);
-    }
+    for (const key of TEST_SECRET_ENV_KEYS) vi.stubEnv(key, `secret_${key}`);
     lifecycleMocks.stopExactDaemonPid.mockResolvedValue(undefined);
     lifecycleMocks.daemonResume.mockRejectedValue(new Error("new daemon failed readiness"));
     lifecycleMocks.spawn.mockImplementation(() => {
@@ -543,9 +545,7 @@ describe("daemon self-update lifecycle", () => {
     const rollbackEnv = (options as { env?: NodeJS.ProcessEnv }).env;
     const rollbackPathKey = Object.keys(rollbackEnv ?? {}).find((key) => key.toLowerCase() === "path") ?? "PATH";
     expect(rollbackEnv?.[rollbackPathKey]?.split(path.delimiter)[0]).toBe(path.dirname(process.execPath));
-    for (const key of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"]) {
-      expect(rollbackEnv).not.toHaveProperty(key);
-    }
+    for (const key of TEST_SECRET_ENV_KEYS) expect(rollbackEnv).not.toHaveProperty(key);
     expect(JSON.stringify([command, args, options])).not.toContain(owner.ownerToken);
   });
 });

@@ -6,7 +6,7 @@ import type { ReasoningEffort, RuntimeReasoningCatalog } from "../../contract.js
 import { normalizeRuntimeModelId, RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCommandVersion, resolveCommandOnPath, resolveSpawnSpec, type ProbeDeps } from "../../internal/probe.js";
+import { probeCommandVersion, resolveCommandOnPath, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { asRecord } from "../../internal/utils.js";
 import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
 
@@ -145,7 +145,7 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
 }
 
 async function readAgyCommand(spec: ReturnType<typeof agySpawnSpec>, args: string[], includeStderr: boolean): Promise<string> {
-  const child = spawnAgentProcess(spec.command, [...spec.args, ...args], { cwd: process.cwd(), env: { ...process.env, CI: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, shell: spec.shell, stdin: "ignore" });
+  const child = spawnAgentProcess(spec.command, [...spec.args, ...args], { cwd: process.cwd(), env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }), shell: spec.shell, stdin: "ignore" });
   let output = "";
   const collect = (text: string) => { output += text; };
   return runBoundedDiscoveryProcess({
@@ -174,7 +174,7 @@ async function probeAgyModelsViaAcp(
     try {
       proc = spawnAgentProcess(spec.command, [...spec.args, "acp", "--stdio", "--gemini-dir", probeDir], {
         cwd: probeDir,
-        env: { ...process.env, CI: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+        env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
         shell: spec.shell,
       });
     } catch {

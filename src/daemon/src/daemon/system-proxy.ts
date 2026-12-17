@@ -124,9 +124,9 @@ export async function detectSystemProxy(
     : (["reg", ["query", WINDOWS_INET_KEY], parseWindowsRegProxy] as const);
   const opts = {
     encoding: "utf8" as const, timeout: 2_000, maxBuffer: 64 * 1024,
-    env: sanitizeChildEnv(process.env),
     windowsHide: platform === "win32",
     ...(options.signal ? { signal: options.signal } : {}),
+    env: sanitizeChildEnv(process.env),
   };
   try {
     const { stdout } = await (options.execCommand ? options.execCommand(file, args, opts) : execFileAsync(file, args, opts));

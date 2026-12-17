@@ -9,6 +9,7 @@ import type {
   RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "./adapter.js";
 import { killProcessTree, spawnAgentProcess, SESSION_STOP_GRACE_MS } from "./kill-tree.js";
+import { scrubAgentSpawnEnv } from "./probe.js";
 import { scrubDriverErrorMessage } from "./errors.js";
 import { sdkWorkerMain, type SdkWorkerFactory, type SdkWorkerInit, type SdkWorkerEvent } from "./sdk-worker-api.js";
 
@@ -46,7 +47,7 @@ export class SdkWorkerLane implements RuntimeLane {
     const entry = join(this.directory, "worker.mjs");
     try {
       writeFileSync(entry, source, { mode: 0o600 });
-      this.child = spawnAgentProcess(process.execPath, ["--experimental-import-meta-resolve", entry], { cwd: init.cwd, env: environment, shell: false });
+      this.child = spawnAgentProcess(process.execPath, ["--experimental-import-meta-resolve", entry], { cwd: init.cwd, env: scrubAgentSpawnEnv(environment), shell: false });
     } catch (error) { rmSync(this.directory, { recursive: true, force: true }); throw error; }
     this.child.stdout?.on("data", (chunk) => this.read(chunk));
     this.child.stderr?.on("data", (chunk) => {

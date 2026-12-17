@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { spawnAgentProcess, killProcessTree, isAlive } from "./kill-tree.js";
+import { buildWindowsSupervisorBaseEnv, spawnAgentProcess, killProcessTree, isAlive } from "./kill-tree.js";
 
 /**
  * These tests spawn real child processes rather than mocking
@@ -749,5 +749,48 @@ describe("spawnAgentProcess", () => {
     // Releasing the supervisor's own child handle must happen before job
     // accounting drain; otherwise even this naturally exited tree waits 5s.
     expect(Date.now() - exitStartedAt).toBeLessThan(4_000);
+  });
+
+  it("scrubs daemon secrets on omitted and explicit opts.env and in buildWindowsSupervisorBaseEnv", async () => {
+    const readChildEnv = (env?: NodeJS.ProcessEnv) => new Promise<Record<string, string>>((resolve, reject) => {
+      const proc = ownProcess(spawnAgentProcess(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { cwd: tmpdir(), env, stdin: "ignore" }));
+      let out = "";
+      proc.stdout?.on("data", (d) => { out += String(d); });
+      proc.once("error", reject);
+      proc.once("close", (code) => code === 0 ? resolve(JSON.parse(out) as Record<string, string>) : reject(new Error(`exit ${code}`)));
+    });
+    vi.stubEnv("ALOOK_MACHINE_KEY", "cmk_parent_secret");
+    vi.stubEnv("ALOOK_ACCESS_CODE", "access_parent_secret");
+    vi.stubEnv("ALOOK_PROXY_TOKEN_FILE", "/tmp/parent-voucher");
+    vi.stubEnv("ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "/tmp/parent-bridge");
+    vi.stubEnv("npm_config_package", "@alook/daemon@latest");
+    try {
+      const omitted = await readChildEnv(undefined);
+      for (const k of ["ALOOK_MACHINE_KEY", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"]) {
+        expect(omitted).not.toHaveProperty(k);
+      }
+      const explicit = await readChildEnv({
+        PATH: process.env.PATH,
+        ALOOK_MACHINE_KEY: "cmk_leak",
+        ALOOK_ACCESS_CODE: "access_leak",
+        ALOOK_PROXY_TOKEN: "raw_token_leak",
+        ALOOK_PROXY_TOKEN_FILE: "/tmp/scoped-agent-voucher",
+        ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/bridge-leak",
+        npm_config_package: "@alook/daemon@0.1.0",
+      });
+      for (const k of ["ALOOK_MACHINE_KEY", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"]) {
+        expect(explicit).not.toHaveProperty(k);
+      }
+      expect(explicit.ALOOK_PROXY_TOKEN_FILE).toBe("/tmp/scoped-agent-voucher");
+      const winSupervisor = buildWindowsSupervisorBaseEnv({
+        SystemRoot: "C:\\Windows", PATH: "C:\\Windows\\System32",
+        ALOOK_MACHINE_KEY: "cmk_win", ALOOK_DATA_DIR: "C:\\alook", ALOOK_PROXY_TOKEN_FILE: "C:\\voucher",
+        npm_config_package: "@alook/daemon@latest", NODE_OPTIONS: "--require=evil.js",
+        ALOOK_WINDOWS_JOB_PAYLOAD: "stale",
+      });
+      expect(winSupervisor).toEqual({ SystemRoot: "C:\\Windows", PATH: "C:\\Windows\\System32", CI: "1" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
