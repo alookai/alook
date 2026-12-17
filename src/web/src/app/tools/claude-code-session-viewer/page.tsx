@@ -34,7 +34,7 @@ export default function ClaudeCodeSessionViewerPage() {
         columns: ["Runtime", "Default local path", "Record structure"],
         rows: SESSION_STORAGE_ROWS.map((r) => [r.runtime, r.defaultPath, r.recordShape] as const),
         monoMiddle: true,
-        footnote: <>To open a recent Claude Code run on macOS or Linux, browse <code>~/.claude/projects/</code>, pick your repository folder, and drag the newest <code>.jsonl</code> file into the left card above. Codex CLI stores rollout files under <code>~/.codex/sessions/</code>. Parsing and redaction stay completely inside your browser tab via <code>File.text()</code>—nothing is transmitted over the network.</>,
+        footnote: <>To open a recent Claude Code run on macOS or Linux, browse <code>~/.claude/projects/</code>, pick your repository folder, and drag the newest <code>.jsonl</code> file into the left card above. Codex CLI stores rollout files under <code>~/.codex/sessions/</code>. Parsing and redaction stay completely inside your browser tab via <code>File.text()</code>—nothing is transmitted over the network. Want to audit how much context a long session consumes before compaction? Try the <Link href="/tools/claude-context-window-calculator" className={TOOL_GUIDE_LINK_CLASS}>context window &amp; token calculator</Link>.</>,
       }}
       twoColumn={{
         headingId: "leaks-and-handoffs-heading",

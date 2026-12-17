@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 435,
+    "composition": 439,
     "environment": 24,
     "direct": 200,
     "nonvisual": 31
@@ -1571,6 +1571,21 @@
       "reason": "The authored story mounts AiAgentCostCalculatorPage directly with the 5-dev startup preset loaded; presets, billing toggles, Markdown export, URL hash sharing, and ?embed=1 mode are covered by DOM tests."
     },
     {
+      "source": "src/web/src/app/tools/claude-code-guardrails-builder/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "ClaudeCodeGuardrailsBuilderPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--claude-code-guardrails-builder",
+          "region": "Claude Code guardrails and hooks builder page with live simulator, SSR guide, and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts ClaudeCodeGuardrailsBuilderPage directly; presets, deny > ask > allow simulation, hooks JSON validation, subagent templates, and ?embed=1 mode are covered by DOM tests."
+    },
+    {
       "source": "src/web/src/app/tools/claude-code-session-viewer/page.tsx",
       "application": "Web",
       "candidates": [
@@ -1584,6 +1599,21 @@
         }
       ],
       "reason": "The authored story mounts ClaudeCodeSessionViewerPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and export/redaction interactions are verified in DOM tests."
+    },
+    {
+      "source": "src/web/src/app/tools/claude-context-window-calculator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "ClaudeContextWindowCalculatorPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--claude-context-window-calculator",
+          "region": "Claude Code context window and token calculator page with waterfall, SSR guide, and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts ClaudeContextWindowCalculatorPage directly; model switching, auto-compaction threshold, 5m vs 1h caching, bloat audit, and ?embed=1 mode are covered by DOM tests."
     },
     {
       "source": "src/web/src/app/tools/mcp-config-converter/page.tsx",
@@ -10472,6 +10502,36 @@
       "reason": "Mounted directly by AiAgentCostCalculatorPage; team presets, CLI mix toggles, sliders, auto-tier recommendation, Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
     },
     {
+      "source": "src/web/src/components/tools/claude-context-calculator-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "ClaudeContextCalculatorWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--claude-context-window-calculator",
+          "region": "Interactive Context Waterfall, Prompt Caching, and Bloat Audit workbench inside ClaudeContextWindowCalculatorPage"
+        }
+      ],
+      "reason": "Mounted directly by ClaudeContextWindowCalculatorPage; tokenization, MCP overhead waterfall, prompt caching break-even, .claudeignore generation, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
+      "source": "src/web/src/components/tools/claude-guardrails-builder-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "ClaudeGuardrailsWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--claude-code-guardrails-builder",
+          "region": "Interactive Permissions Simulator, Lifecycle Hooks, and Subagent Roles workbench inside ClaudeCodeGuardrailsBuilderPage"
+        }
+      ],
+      "reason": "Mounted directly by ClaudeCodeGuardrailsBuilderPage; presets, simulator evaluation, hooks validation, subagent Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
       "source": "src/web/src/components/tools/mcp-config-converter-tool.tsx",
       "application": "Web",
       "candidates": [
@@ -10545,6 +10605,7 @@
         "ToolOutputPanel",
         "ToolPageFrame",
         "ToolPresetMenu",
+        "ToolShareButton",
         "ToolTextInputCard",
         "ToolWorkbenchSection"
       ],
@@ -14092,9 +14153,21 @@
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {
+      "id": "web-pages-public-pages--claude-code-guardrails-builder",
+      "title": "Web/Pages/Public pages",
+      "name": "Claude Code Guardrails Builder",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
       "id": "web-pages-public-pages--claude-code-session-viewer",
       "title": "Web/Pages/Public pages",
       "name": "Claude Code Session Viewer",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--claude-context-window-calculator",
+      "title": "Web/Pages/Public pages",
+      "name": "Claude Context Window Calculator",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

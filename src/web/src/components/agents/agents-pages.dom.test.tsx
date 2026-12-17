@@ -81,7 +81,7 @@ describe("Agents marketing pages", () => {
 
   it("links agent detail pages to relevant offline tools and cross-zone alternatives guides", () => {
     const expectedLinks: readonly [string, readonly string[]][] = [
-      ["claude-code", ["/tools/claude-code-session-viewer", "/tools/agents-md-generator", "/blog/remote-control-claude-code-and-codex-from-phone"]],
+      ["claude-code", ["/tools/claude-code-session-viewer", "/tools/agents-md-generator", "/tools/claude-code-guardrails-builder", "/tools/claude-context-window-calculator", "/blog/remote-control-claude-code-and-codex-from-phone"]],
       ["codex", ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/blog/remote-control-claude-code-and-codex-from-phone"]],
       ["cursor", ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/tools/skill-md-generator"]],
       ["opencode", ["/tools/skill-md-generator"]],

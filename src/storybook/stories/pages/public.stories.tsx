@@ -4,7 +4,9 @@ import ChangelogPage from "@/app/changelog/page"
 import ToolsHubPage from "@/app/tools/page"
 import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page"
 import AiAgentCostCalculatorPage from "@/app/tools/ai-agent-cost-calculator/page"
+import ClaudeCodeGuardrailsBuilderPage from "@/app/tools/claude-code-guardrails-builder/page"
 import ClaudeCodeSessionViewerPage from "@/app/tools/claude-code-session-viewer/page"
+import ClaudeContextWindowCalculatorPage from "@/app/tools/claude-context-window-calculator/page"
 import McpConfigConverterPage from "@/app/tools/mcp-config-converter/page"
 import SkillMdGeneratorPage from "@/app/tools/skill-md-generator/page"
 import ContactPage from "@/app/contact/page"
@@ -30,7 +32,9 @@ export const Changelog: Story = { render: () => <ChangelogPage /> }
 export const ToolsHub: Story = { render: () => <ToolsHubPage /> }
 export const AgentsMdGenerator: Story = { render: () => <AgentsMdGeneratorPage /> }
 export const AiAgentCostCalculator: Story = { render: () => <AiAgentCostCalculatorPage /> }
+export const ClaudeCodeGuardrailsBuilder: Story = { render: () => <ClaudeCodeGuardrailsBuilderPage /> }
 export const ClaudeCodeSessionViewer: Story = { render: () => <ClaudeCodeSessionViewerPage /> }
+export const ClaudeContextWindowCalculator: Story = { render: () => <ClaudeContextWindowCalculatorPage /> }
 export const McpConfigConverter: Story = { render: () => <McpConfigConverterPage /> }
 export const SkillMdGenerator: Story = { render: () => <SkillMdGeneratorPage /> }
 export const Privacy: Story = { render: () => <PrivacyLayout><PrivacyPage /></PrivacyLayout> }

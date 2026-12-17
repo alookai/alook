@@ -4248,6 +4248,46 @@
     ],
     "reason": "Mounted directly by AiAgentCostCalculatorPage; team presets, CLI mix toggles, sliders, auto-tier recommendation, Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
   },
+  "src/web/src/app/tools/claude-code-guardrails-builder/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--claude-code-guardrails-builder",
+        "region": "Claude Code guardrails and hooks builder page with live simulator, SSR guide, and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts ClaudeCodeGuardrailsBuilderPage directly; presets, deny > ask > allow simulation, hooks JSON validation, subagent templates, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/claude-guardrails-builder-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--claude-code-guardrails-builder",
+        "region": "Interactive Permissions Simulator, Lifecycle Hooks, and Subagent Roles workbench inside ClaudeCodeGuardrailsBuilderPage"
+      }
+    ],
+    "reason": "Mounted directly by ClaudeCodeGuardrailsBuilderPage; presets, simulator evaluation, hooks validation, subagent Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
+  },
+  "src/web/src/app/tools/claude-context-window-calculator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--claude-context-window-calculator",
+        "region": "Claude Code context window and token calculator page with waterfall, SSR guide, and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts ClaudeContextWindowCalculatorPage directly; model switching, auto-compaction threshold, 5m vs 1h caching, bloat audit, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/claude-context-calculator-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--claude-context-window-calculator",
+        "region": "Interactive Context Waterfall, Prompt Caching, and Bloat Audit workbench inside ClaudeContextWindowCalculatorPage"
+      }
+    ],
+    "reason": "Mounted directly by ClaudeContextWindowCalculatorPage; tokenization, MCP overhead waterfall, prompt caching break-even, .claudeignore generation, and ?embed=1 mode are verified in DOM and unit tests."
+  },
   "src/web/src/app/tools/claude-code-session-viewer/page.tsx": {
     "kind": "composition",
     "examples": [

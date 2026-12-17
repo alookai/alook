@@ -55,6 +55,18 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
       description: "Generate and audit shared repo instruction files locally in your browser.",
     },
     {
+      href: "/tools/claude-code-guardrails-builder",
+      badge: "Free tool",
+      title: "Claude Code guardrails & hooks builder",
+      description: "Build settings.json permissions, PreToolUse hooks, and simulate deny > ask > allow locally.",
+    },
+    {
+      href: "/tools/claude-context-window-calculator",
+      badge: "Free tool",
+      title: "Claude Code context window calculator",
+      description: "Audit CLAUDE.md and MCP token overhead, prompt caching, and auto-compaction headroom offline.",
+    },
+    {
       href: "/blog/remote-control-claude-code-and-codex-from-phone",
       badge: "Guide",
       title: "Remote control Claude Code from phone",
