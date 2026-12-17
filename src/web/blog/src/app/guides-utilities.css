@@ -1,0 +1,16 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@reference "../../../src/app/tailwind-theme.css";
+
+/* Interactive guide and use-case routes (/tutorials/*, /usecases/*) */
+@source "../**/*.{ts,tsx,mdx}";
+@source not "../**/*.test.*";
+@source "../../mdx-components.tsx";
+@source "../../../src/**/*.{ts,tsx,mdx}";
+@source not "../../../src/**/*.test.*";
+@source not "../../../src/**/*.stories.*";
+@source not "../../../src/test";
+@source not "../../../src/app/c";
+@source not "../../../src/app/demo";
+@source not "../../../src/app/brand-visual";
+@source not "../../../src/app/(public-community)";

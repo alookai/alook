@@ -4,7 +4,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import technostalgia from "@/components/brand/technostalgia";
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useMemo } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import {
   useHorizontalOverflowRail,
@@ -100,10 +99,10 @@ export function RecentPosts({ posts, topics, hrefBase = "/blog", heading = "Rece
         <div
           ref={scrollerRef}
           data-testid="blog-topic-scroller"
-          className="thin-scrollbar scrollbar-none overflow-x-auto scroll-fade-x scroll-fade-6 scroll-px-4 px-4 max-sm:px-1 lg:overflow-visible lg:px-0 lg:mask-none"
+          className="thin-scrollbar scrollbar-none overflow-x-auto scroll-fade-x scroll-fade-6 scroll-px-4"
         >
-          <Tabs value={selectedTopicId} onValueChange={(value) => selectTopic(String(value))} className={`${technostalgia.theme} w-max min-w-full py-1 lg:w-full`}>
-            <TabsList aria-label={filterLabel} className="overflow-visible max-sm:**:[[role=tab]]:px-2.5 max-sm:**:[[role=tab]]:text-xs lg:max-w-full lg:flex-wrap lg:rounded-2xl!">
+          <Tabs value={selectedTopicId} onValueChange={(value) => selectTopic(String(value))} className={`${technostalgia.theme} w-max py-1`}>
+            <TabsList aria-label={filterLabel} className="overflow-visible max-sm:**:[[role=tab]]:px-2.5 max-sm:**:[[role=tab]]:text-xs">
               <TabsTrigger value={allTopicsId} ref={selectedTopicId === allTopicsId ? selectedRef : undefined}>All</TabsTrigger>
               {topics.map((topic) => (
                 <TabsTrigger key={topic.id} id={topic.id} value={topic.id} ref={selectedTopicId === topic.id ? selectedRef : undefined}>
@@ -148,12 +147,14 @@ function PostCard({ post, href }: { post: BlogPostCard; href: string }) {
         className="tn-blog-card tn-blog-post group flex flex-col overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
       >
         <span className="tn-blog-post-image relative block overflow-hidden bg-muted">
-          <Image
+          <img
             src={post.imageUrl}
-            alt=""
-            fill
+            srcSet={post.imageSrcSet}
             sizes="(max-width: 639px) calc(100vw - 2rem), (max-width: 1023px) 50vw, 21rem"
-            className="object-cover transition-transform duration-200 group-hover:scale-[1.015] motion-reduce:transform-none"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 size-full object-cover transition-transform duration-200 group-hover:scale-[1.015] motion-reduce:transform-none"
           />
         </span>
         <span className="flex flex-col gap-2 p-4 sm:p-5">

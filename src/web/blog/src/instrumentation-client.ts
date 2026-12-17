@@ -1,4 +1,4 @@
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import { bootstrapGoogleAnalytics, updateGooglePageFields } from "@/lib/analytics-consent"
 
 if (!isTauri()) bootstrapGoogleAnalytics()

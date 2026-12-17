@@ -5,8 +5,8 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import sharp from "sharp";
 
-const DEFAULT_VARIANT_WIDTHS = [480, 960];
-const DEFAULT_WEBP_QUALITY = 85;
+const DEFAULT_VARIANT_WIDTHS = [480, 720, 960];
+const DEFAULT_WEBP_QUALITY = 82;
 const ENCODE_PROFILE_VERSION = "v1";
 
 function hasNonEmptyFile(filePath) {
@@ -20,9 +20,9 @@ function hasNonEmptyFile(filePath) {
 
 export async function prepareBlogImages(
     blogRoot,
-    { widths = DEFAULT_VARIANT_WIDTHS, quality = DEFAULT_WEBP_QUALITY } = {},
+    { widths = DEFAULT_VARIANT_WIDTHS, quality = DEFAULT_WEBP_QUALITY, extraSources = [] } = {},
 ) {
-    const sources = new Set();
+    const sources = new Set(extraSources);
     const contentDir = resolve(blogRoot, "src/content");
     for (const file of (await readdir(contentDir)).filter((file) => file.endsWith(".mdx")).sort()) {
         const content = await readFile(resolve(contentDir, file), "utf8");

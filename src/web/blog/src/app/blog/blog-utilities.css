@@ -1,0 +1,46 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@reference "../../../../src/app/tailwind-theme.css";
+
+/* Blog app root, /blog index, /blog/[slug] articles, MDX components, and AlookDiagram */
+@source "../layout.tsx";
+@source "../error.tsx";
+@source "../not-found.tsx";
+@source "../../../mdx-components.tsx";
+@source "./**/*.{ts,tsx}";
+@source not "./**/*.test.*";
+@source "../../content/**/*.mdx";
+@source "../../components/blog/**/*.{ts,tsx}";
+@source not "../../components/blog/**/*.test.*";
+@source "../../components/guides/alook-diagram.tsx";
+
+/* Shared src/web/src components rendered on /blog and /blog/[slug] */
+@source "../../../../src/components/avatar/generated-avatar.tsx";
+@source "../../../../src/components/brand/alook-loading/alook-loading.tsx";
+@source "../../../../src/components/brand/alook-loading/bot-artwork.tsx";
+@source "../../../../src/components/brand/alook-loading/loading-frame.tsx";
+@source "../../../../src/components/brand/hand-accent.tsx";
+@source "../../../../src/components/brand/retro-objects.tsx";
+@source "../../../../src/components/brand/typewriter-visual.tsx";
+@source "../../../../src/components/home/landing-footer.tsx";
+@source "../../../../src/components/home/marketing-site-links.ts";
+@source "../../../../src/components/layout/error-content.tsx";
+@source "../../../../src/components/layout/github-outbound-link.tsx";
+@source "../../../../src/components/layout/horizontal-overflow-rail.tsx";
+@source "../../../../src/components/layout/not-found-content.tsx";
+@source "../../../../src/components/layout/public-layout.tsx";
+@source "../../../../src/components/runtime/analytics-consent.tsx";
+@source "../../../../src/components/runtime/business-schema-update-overlay.tsx";
+@source "../../../../src/components/runtime/service-worker-registration.tsx";
+@source "../../../../src/components/theme/theme-color-sync.tsx";
+@source "../../../../src/components/theme/theme-provider.tsx";
+@source "../../../../src/components/theme/theme-toggle.tsx";
+@source "../../../../src/components/ui/badge.tsx";
+@source "../../../../src/components/ui/button.tsx";
+@source "../../../../src/components/ui/card.tsx";
+@source "../../../../src/components/ui/icon-button.tsx";
+@source "../../../../src/components/ui/input.tsx";
+@source "../../../../src/components/ui/kbd.tsx";
+@source "../../../../src/components/ui/native-back-layer.tsx";
+@source "../../../../src/components/ui/tabs.tsx";
+@source "../../../../src/components/ui/tooltip.tsx";

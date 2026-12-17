@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import Image from "next/image";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import technostalgia from "@/components/brand/technostalgia";
-import { ArrowLeft, ArrowRight } from "@/components/icons/lucide";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getAllPosts, getPostBySlug } from "@blog/lib/blog/posts";
 import { buildBlogPostingJsonLd } from "@blog/lib/blog/json-ld";
 import { getBlogTopicBySlug, getNextTopicBridge } from "@blog/lib/blog/topics";
@@ -16,6 +15,7 @@ import { BlogMidCallout } from "@blog/components/blog/blog-mid-callout";
 import { BlogEndCta } from "@blog/components/blog/blog-end-cta";
 import { BlogPostByline, buildBlogPostMetadata } from "./article-meta";
 import { getBlogOgImage } from "@blog/lib/blog/metadata";
+import { getBlogImageSrcSet } from "@blog/lib/blog/post-cards";
 
 // The ASSETS-only Worker intentionally has no incremental-cache binding, so a
 // prerender cache miss must be allowed to render the canonical slug at runtime.
@@ -120,7 +120,15 @@ export default async function BlogPostPage({
                   className="tn-blog-card group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 overflow-hidden p-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto] sm:gap-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
                 >
                   <span className="tn-blog-post-image relative hidden overflow-hidden rounded-[10px] border sm:block">
-                    <Image src={getBlogOgImage(nextTopicBridge.post)} alt="" fill sizes="12rem" className="object-cover" />
+                    <img
+                      src={getBlogOgImage(nextTopicBridge.post)}
+                      srcSet={getBlogImageSrcSet(getBlogOgImage(nextTopicBridge.post))}
+                      sizes="12rem"
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="absolute inset-0 size-full object-cover"
+                    />
                   </span>
                   <span className="min-w-0 py-1 pl-1 sm:pl-0">
                     <span className="block text-sm text-muted-foreground">Next Blog</span>

@@ -14,6 +14,26 @@
 }
 
 :root {
+  /* Emitted explicitly because utility-free globals.css causes Tailwind v4 to
+   * tree-shake @theme / default-theme custom properties referenced via var(...)
+   * in CSS modules, inline styles, shadcn/tw-animate utilities, and brand marks. */
+  --spacing: 0.25rem;
+  --font-sans: var(--font-dm-sans);
+  --font-mono: var(--font-dm-mono);
+  --font-heading: var(--font-dm-sans);
+  --font-display: var(--font-instrument-serif);
+  --font-news: var(--font-literata);
+  --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
+  --radius-xs: 0.125rem;
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
   --app-safe-area-top: env(safe-area-inset-top, 0px);
   --app-desktop-chrome-top: 0px;
   --app-shell-top: max(var(--app-safe-area-top), var(--app-desktop-chrome-top));

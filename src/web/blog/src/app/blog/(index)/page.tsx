@@ -4,12 +4,13 @@ import { buttonVariants } from "@/components/ui/button";
 import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import { cn } from "@/lib/utils";
-import Image from "next/image";
 import Link from "next/link";
 import { getAllPosts } from "@blog/lib/blog/posts";
 import { blogTopics } from "@blog/lib/blog/topics";
-import { buildBlogPostCards, formatBlogPostDate } from "@blog/lib/blog/post-cards";
+import { buildBlogPostCards, formatBlogPostDate, getBlogImageSrcSet } from "@blog/lib/blog/post-cards";
 import { RecentPosts } from "./recent-posts";
+
+const BLOG_HEADER_IMAGE = "/blog/multiplayer-ai/alook-demo.png";
 
 const pageTitle = "Blog";
 
@@ -64,6 +65,7 @@ export default async function BlogPage() {
               </ZoneLink>
               <Link
                 href="/usecases"
+                prefetch={false}
                 data-variant="secondary"
                 className={cn(buttonVariants({ variant: "secondary", size: "default" }), "h-10 px-4")}
               >
@@ -72,11 +74,15 @@ export default async function BlogPage() {
             </div>
           </div>
           <figure className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-            <Image
-              src="/blog/multiplayer-ai/alook-demo.png"
+            <img
+              src={BLOG_HEADER_IMAGE}
+              srcSet={getBlogImageSrcSet(BLOG_HEADER_IMAGE)}
+              sizes="(max-width: 1023px) calc(100vw - 2rem), 36rem"
               alt="Alook shared team workspace where Shelly and Tracy collaborate with local AI agents Maya and Devin in #research-notes"
               width={1492}
               height={738}
+              loading="eager"
+              decoding="async"
               className="block h-auto w-full"
             />
             <figcaption className="border-t border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
@@ -92,13 +98,15 @@ export default async function BlogPage() {
               className="tn-blog-card tn-blog-feature group grid rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:grid-cols-2 sm:gap-12"
             >
               <span className="relative block aspect-video overflow-hidden rounded-lg bg-muted">
-                <Image
+                <img
                   src={featured.imageUrl}
-                  alt=""
-                  fill
-                  preload
+                  srcSet={featured.imageSrcSet}
                   sizes="(max-width: 639px) calc(100vw - 2rem), 31rem"
-                  className="object-cover transition-transform duration-200 group-hover:scale-[1.015] motion-reduce:transform-none"
+                  alt=""
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
+                  className="absolute inset-0 size-full object-cover transition-transform duration-200 group-hover:scale-[1.015] motion-reduce:transform-none"
                 />
               </span>
               <span className="flex flex-col justify-center pt-6 sm:py-4">

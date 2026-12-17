@@ -1,3 +1,4 @@
+import "../guides-utilities.css";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { BlogFooter } from "../blog/blog-footer";

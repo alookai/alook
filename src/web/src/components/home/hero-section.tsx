@@ -126,7 +126,7 @@ export function HeroSection({
             className="text-2xl tracking-tight"
             style={{
               fontFamily: "var(--font-brand)",
-              color: "var(--landing-text)",
+              color: "var(--tn-blue, #3d67a8)",
               fontWeight: 700,
             }}
           >

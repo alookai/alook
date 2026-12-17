@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, type ComponentPropsWithoutRef } from "react";
-import { Check, Copy } from "@/components/icons/lucide";
+import { Check, Copy } from "lucide-react";
 import { useTransientState } from "@/hooks/use-transient-state";
 
 type BlogCodeBlockProps = ComponentPropsWithoutRef<"pre"> & {

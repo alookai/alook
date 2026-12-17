@@ -14,6 +14,7 @@ export type BlogCtaName =
 export function BlogCtaLink({
   href,
   ctaName,
+  prefetch,
   className,
   onClick,
   children,
@@ -21,6 +22,7 @@ export function BlogCtaLink({
 }: Omit<React.ComponentPropsWithoutRef<"a">, "href"> & {
   href: string;
   ctaName: BlogCtaName;
+  prefetch?: boolean;
 }) {
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     trackLandingCtaClicked({ cta_name: ctaName }, event);
@@ -28,7 +30,7 @@ export function BlogCtaLink({
   };
 
   return (
-    <ZoneLink {...props} href={href} zone="blog" className={className} onClick={handleClick}>
+    <ZoneLink {...props} href={href} zone="blog" prefetch={prefetch} className={className} onClick={handleClick}>
       {children}
     </ZoneLink>
   );

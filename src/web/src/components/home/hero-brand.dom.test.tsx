@@ -21,6 +21,10 @@ it("reveals the home-logo faces over the combined hero brand and restores them o
   const logo = screen.getByRole("img", { name: "Alook" });
   expect(logo.parentElement).toBe(brand);
   expect(brand.textContent).toBe("Alook");
+  const wordmark = brand.querySelector("span");
+  expect(wordmark).not.toBeNull();
+  expect(wordmark?.style.fontFamily).toBe("var(--font-brand)");
+  expect(wordmark?.style.color).toBe("var(--tn-blue, #3d67a8)");
   fireEvent.pointerEnter(brand);
   expect(logo.getAttribute("data-state")).toBe("reveal");
   fireEvent.pointerLeave(brand);
