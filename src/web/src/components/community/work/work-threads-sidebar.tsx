@@ -503,14 +503,11 @@ function WorkThreadsSidebarViewBody({
             />
             <div
               aria-hidden={!showArchivedOpen}
-              inert={!showArchivedOpen || undefined}
-              style={{ transitionProperty: "grid-template-rows, opacity" }}
               className={cn(
-                "grid duration-180 ease-continuity motion-reduce:transition-none",
-                showArchivedOpen ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0",
+                showArchivedOpen ? "alook-fade-in" : "hidden",
               )}
             >
-              <div className="min-h-0 overflow-hidden">
+              {showArchivedOpen && (
                 <ScrollArea
                   className="max-h-48"
                   viewportClassName="overscroll-contain scroll-fade-y scroll-fade-4"
@@ -533,7 +530,7 @@ function WorkThreadsSidebarViewBody({
                     ))}
                   </div>
                 </ScrollArea>
-              </div>
+              )}
             </div>
           </div>
         )}

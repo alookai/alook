@@ -89,7 +89,7 @@ export function ServerSettingsChannelsView({
   if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." retrying={isFetching} onRetry={onRetry ?? (() => undefined)} />
 
   return (
-    <div data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
+    <div data-slot="community-settings-channels" data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
       {isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
           <p>Couldn’t refresh channels.</p>

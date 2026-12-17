@@ -461,7 +461,7 @@ export function useServerRailVirtualizer({
   }, [virtualizer])
 
   const lastAutoScrolledActiveRef = useRef<string | null>(null)
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     if (!isServerView || !activeServerId) {
       lastAutoScrolledActiveRef.current = null
       return
@@ -480,25 +480,31 @@ export function useServerRailVirtualizer({
 
     const tryAutoScroll = (): boolean => {
       if (lastAutoScrolledActiveRef.current === targetKey) return true
-      if (scrollEl.clientHeight <= 0) return false
+      const observedHeight = virtualizer.scrollRect?.height
+      const clientHeight = observedHeight && observedHeight > 0 ? observedHeight : scrollEl.clientHeight
+      if (clientHeight <= 0) return false
       lastAutoScrolledActiveRef.current = targetKey
+      const currentScrollTop = virtualizer.scrollOffset ?? scrollEl.scrollTop
       const nextScrollTop = computeRailAutoScrollTop({
         itemTop: layout.top,
         itemBottom: layout.bottom,
-        scrollTop: scrollEl.scrollTop,
-        clientHeight: scrollEl.clientHeight,
+        scrollTop: currentScrollTop,
+        clientHeight,
         viewportPaddingY: RAIL_VIEWPORT_PADDING_Y,
       })
-      if (nextScrollTop !== null && nextScrollTop !== scrollEl.scrollTop) {
+      if (nextScrollTop !== null && nextScrollTop !== currentScrollTop) {
         scrollEl.scrollTop = nextScrollTop
       }
       return true
     }
 
-    if (tryAutoScroll()) return
-
     let observer: ResizeObserver | null = null
+    let rafId: number | null = null
     const cleanup = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
       observer?.disconnect()
       observer = null
       window.removeEventListener("resize", onResize)
@@ -506,13 +512,24 @@ export function useServerRailVirtualizer({
     const onResize = () => {
       if (tryAutoScroll()) cleanup()
     }
-    if (typeof ResizeObserver === "function") {
-      observer = new ResizeObserver(onResize)
-      observer.observe(scrollEl)
+    const startObservers = () => {
+      if (typeof ResizeObserver === "function") {
+        observer = new ResizeObserver(onResize)
+        observer.observe(scrollEl)
+      }
+      window.addEventListener("resize", onResize, { passive: true })
     }
-    window.addEventListener("resize", onResize, { passive: true })
+    if (typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        if (!tryAutoScroll()) startObservers()
+      })
+      return cleanup
+    }
+    if (tryAutoScroll()) return
+    startObservers()
     return cleanup
-  }, [accountKey, activeServerId, entries, isServerView, layoutOptions, renderState, scrollRef])
+  }, [accountKey, activeServerId, entries, isServerView, layoutOptions, renderState, scrollRef, virtualizer])
 
   const activeEntityOffset = useMemo(() => {
     if (!isServerView || !activeServerId) return -1

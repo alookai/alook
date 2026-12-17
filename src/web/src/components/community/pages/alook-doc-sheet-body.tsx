@@ -28,7 +28,8 @@ import {
   type AlookDocPayload,
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
-import { useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
+import { useApplicationOwner } from "@/lib/application-owner"
+import { alookDocContentQueryKey, useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -75,6 +76,7 @@ export function AlookDocSheetSurface({
   const [conflict, setConflict] = useState<AlookDocConflictSnapshot | null>(null)
   const getMarkdownRef = useRef<(() => string) | null>(null)
 
+  const owner = useApplicationOwner()
   const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, openNonce)
 
   const doc = savedDoc ?? docQuery.data ?? null
@@ -131,6 +133,7 @@ export function AlookDocSheetSurface({
         sourceMessageId,
       })
       setSavedDoc(updated)
+      owner.queryClient.setQueryData(alookDocContentQueryKey(owner, page.id, sourceMessageId), updated)
       setDraftTitle(updated.title)
       setBodyDirty(false)
       setEditing(false)
@@ -145,7 +148,7 @@ export function AlookDocSheetSurface({
     } finally {
       setSaving(false)
     }
-  }, [doc, draftTitle, editorInitialDoc, page, saving, sourceMessageId])
+  }, [doc, draftTitle, editorInitialDoc, owner, page, saving, sourceMessageId])
 
   const handleReloadConflict = useCallback(() => {
     if (!doc || !conflict) return
@@ -163,12 +166,15 @@ export function AlookDocSheetSurface({
       ? stripLeadingMatchingTitleHeading(reloaded.doc, reloaded.title)
       : fallbackTextToDocJson(reloaded.markdown)
     setSavedDoc(reloaded)
+    if (page) {
+      owner.queryClient.setQueryData(alookDocContentQueryKey(owner, page.id, sourceMessageId), reloaded)
+    }
     setDraftTitle(reloaded.title)
     setEditorInitialDoc(stripped)
     setBodyDirty(false)
     setConflict(null)
     setEditorSessionKey((k) => k + 1)
-  }, [conflict, doc])
+  }, [conflict, doc, owner, page, sourceMessageId])
 
   const warmEditorChunk = useCallback(() => {
     void alookDocEditorLazy.preload().catch(() => {})

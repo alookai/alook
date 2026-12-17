@@ -18,6 +18,31 @@ import { NestedPortalBoundary, useBaseUiPortalContainer } from "@/lib/theme/port
 import { canStartSwipe, isSystemSwipeStart, type SwipeDirection } from "./swipe-gesture-policy"
 import styles from "./swipe-container.module.css"
 
+const NON_INHERITED_DRAWER_CSS_VARS = [
+  "--nested-drawers",
+  "--drawer-height",
+  "--drawer-frontmost-height",
+  "--drawer-swipe-movement-x",
+  "--drawer-swipe-movement-y",
+  "--drawer-snap-point-offset",
+  "--drawer-swipe-strength",
+  "--drawer-swipe-progress",
+] as const
+
+let drawerCssPropsRegistered = false
+
+function ensureNonInheritedDrawerCssProps() {
+  if (drawerCssPropsRegistered || typeof CSS === "undefined" || typeof CSS.registerProperty !== "function") return
+  drawerCssPropsRegistered = true
+  for (const name of NON_INHERITED_DRAWER_CSS_VARS) {
+    try {
+      CSS.registerProperty({ name, syntax: "*", inherits: false })
+    } catch {
+      // Already registered or unsupported.
+    }
+  }
+}
+
 type SwipeKind = "page" | "overlay"
 const SwipeContext = React.createContext({
   enabled: false,
@@ -36,6 +61,7 @@ export function SwipeRoot({
   kind = "overlay", swipeEnabled = true, swipeDirection = "right",
   onOpenChange, onOpenChangeComplete, ...props
 }: SwipeRootProps) {
+  ensureNonInheritedDrawerCssProps()
   const mobile = useIsMobile()
   const conversationActive = useConversationActivity()
   const active = kind === "page" || conversationActive
@@ -226,7 +252,18 @@ function SwipePopupElement({ elementProps, state, render }: {
   state: Drawer.Popup.State
   render: Drawer.Popup.Props["render"]
 }) {
-  return useRender<Drawer.Popup.State & Record<string, unknown>, HTMLDivElement>({ render, state: { ...state }, props: { ...elementProps, inert: !state.open || elementProps.inert }, ref: elementProps.ref })
+  return useRender<Drawer.Popup.State & Record<string, unknown>, HTMLDivElement>({
+    render,
+    state: { ...state },
+    props: {
+      ...elementProps,
+      // Avoid toggling `inert` during the exit animation (`transitionStatus === "ending"`),
+      // which triggers a full-subtree Blink style recalc on all popup descendants while
+      // they are sliding out to unmount/hide.
+      inert: (!state.open && state.transitionStatus !== "ending") || elementProps.inert,
+    },
+    ref: elementProps.ref,
+  })
 }
 
 export function SwipePopup({ className, render, finalFocus, ref, ...props }: Drawer.Popup.Props) {

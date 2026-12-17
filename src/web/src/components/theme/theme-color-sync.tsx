@@ -6,11 +6,28 @@ import { usePathname } from "next/navigation";
 import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry";
 
 const TRANSPARENT_COLORS = new Set(["transparent", "rgba(0, 0, 0, 0)"]);
+let edgeFadePropertyRegistered = false;
+
+function registerNonInheritedEdgeFadeProperty() {
+  if (edgeFadePropertyRegistered) return;
+  edgeFadePropertyRegistered = true;
+  if (typeof CSS === "undefined" || typeof CSS.registerProperty !== "function") return;
+  try {
+    CSS.registerProperty({
+      name: "--app-edge-fade-color",
+      syntax: "*",
+      inherits: false,
+    });
+  } catch {
+    // Already registered in this document.
+  }
+}
 
 export function syncThemeColorToVisibleBackground(
   doc: Document = document,
   readStyle: typeof getComputedStyle = getComputedStyle,
 ) {
+  registerNonInheritedEdgeFadeProperty();
   const pathname = doc.location?.pathname;
   let surface = pathname === "/c" || pathname?.startsWith("/c/")
     ? doc.querySelector<HTMLElement>('[data-community-startup-frame] [data-slot="community-frame-paint"]')

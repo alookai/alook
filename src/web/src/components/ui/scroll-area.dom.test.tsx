@@ -113,6 +113,7 @@ describe("ScrollArea", () => {
     await act(async () => {
       await Promise.resolve()
       contentObserver!.callback([], {} as ResizeObserver)
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
     })
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
     expect(root).not.toHaveAttribute("data-overflow-y-end")
@@ -120,7 +121,7 @@ describe("ScrollArea", () => {
     scrollHeight = 1200
     await act(async () => {
       contentObserver!.callback([], {} as ResizeObserver)
-      await Promise.resolve()
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
     })
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).not.toBeNull()
     expect(root).toHaveAttribute("data-overflow-y-end")
@@ -324,6 +325,12 @@ describe("ScrollArea", () => {
     expect(viewportObserver).toBeDefined()
     await act(async () => {
       viewportObserver!.callback([], {} as ResizeObserver)
+      await Promise.resolve()
+    })
+    // Coalesced to requestAnimationFrame — zero microtask layout reads before the next frame.
+    expect(scrollHeightReads).toBe(0)
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
     })
     expect(scrollHeightReads).toBeGreaterThan(0)
     const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')
@@ -336,6 +343,7 @@ describe("ScrollArea", () => {
     expect(scrollbarObserver).toBeDefined()
     await act(async () => {
       scrollbarObserver!.callback([], {} as ResizeObserver)
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
     })
     expect(thumb!.style.height).toBe("50px")
     expect(thumb!.style.transform).toBe("translate3d(0,0px,0)")
@@ -400,7 +408,7 @@ describe("ScrollArea", () => {
     await act(async () => {
       obsA.callback([], {} as ResizeObserver)
       obsB.callback([], {} as ResizeObserver)
-      await Promise.resolve()
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
     })
 
     const firstWrite = order.findIndex((entry) => entry.startsWith("write:"))
@@ -503,12 +511,24 @@ describe("ScrollArea", () => {
       Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
       Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
 
-      // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight.
+      const flushRafAndPostFrame = async () => {
+        await act(async () => {
+          for (const [id, cb] of Array.from(pendingRafs.entries())) {
+            pendingRafs.delete(id)
+            cb(performance.now())
+          }
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+
+      // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight after rAF post-frame.
       const vpObs = observers.find((entry) => entry.targets.includes(viewport))!
       await act(async () => {
         vpObs.callback([], {} as ResizeObserver)
         await Promise.resolve()
       })
+      expect(scrollHeightReads).toBe(0)
+      await flushRafAndPostFrame()
       const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
       const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
       expect(scrollbar).not.toBeNull()
@@ -540,12 +560,7 @@ describe("ScrollArea", () => {
       expect(pendingRafs.size).toBe(1)
       expect(scrollHeightReads).toBe(0)
 
-      act(() => {
-        for (const [id, cb] of Array.from(pendingRafs.entries())) {
-          pendingRafs.delete(id)
-          cb(performance.now())
-        }
-      })
+      await flushRafAndPostFrame()
       expect(scrollHeightReads).toBe(1)
       expect(clientHeightReads).toBe(0)
       expect(trackHeightReads).toBe(1)
@@ -563,24 +578,21 @@ describe("ScrollArea", () => {
         viewport.scrollTop = 500
         fireEvent.scroll(viewport)
       })
-      act(() => {
-        for (const [id, cb] of Array.from(pendingRafs.entries())) {
-          pendingRafs.delete(id)
-          cb(performance.now())
-        }
-      })
+      await flushRafAndPostFrame()
       expect(scrollHeightReads).toBe(1)
       expect(clientHeightReads).toBe(0)
       expect(trackHeightReads).toBe(0)
       expect(thumb.style.height).toBe("33px")
 
-      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight.
+      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight after rAF post-frame.
       clientHeight = 250
       trackHeight = 250
       await act(async () => {
         vpObs.callback([], {} as ResizeObserver)
         await Promise.resolve()
       })
+      expect(clientHeightReads).toBe(0)
+      await flushRafAndPostFrame()
       expect(clientHeightReads).toBe(1)
       expect(trackHeightReads).toBe(1)
       expect(thumb.style.height).toBe("52px")

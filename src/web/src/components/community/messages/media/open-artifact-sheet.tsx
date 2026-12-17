@@ -302,6 +302,10 @@ export function OpenArtifactSheet({
   const displayedNonce = open ? openSession.nonce : (retainedTarget?.openNonce ?? openSession.nonce)
   const pageKey = activePageKey ?? retainedTarget?.pageKey ?? "none"
 
+  if (!open && !retainedTarget) {
+    return null
+  }
+
   return (
     <Sheet
       open={open}

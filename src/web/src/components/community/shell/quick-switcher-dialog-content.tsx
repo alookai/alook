@@ -31,6 +31,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useWorkThreads } from "@/hooks/community/use-work-threads"
+import { useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
 import {
@@ -239,12 +240,22 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
             {seg.value}
           </span>
         ) : (
-          <span key={idx}>{seg.value}</span>
+          seg.value
         ),
       )}
     </>
   )
 }
+
+// Mount the visible rows synchronously, then hydrate up to the viewport cap
+// (7-8 rows fit in the 24rem list) in small animation-frame chunks so open,
+// fuzzy-filter keystrokes, and Escape close stay safely under 25% style recalc.
+const QUICK_SWITCHER_INITIAL_RENDER_LIMIT = 12
+const QUICK_SWITCHER_FILTERED_INITIAL_LIMIT = 4
+const QUICK_SWITCHER_SETTLED_RENDER_LIMIT = 12
+const QUICK_SWITCHER_FILTERED_SETTLED_LIMIT = 8
+const QUICK_SWITCHER_SETTLED_STEP = 4
+const QUICK_SWITCHER_RENDER_STEP = 12
 
 function QuickSwitcherPaletteBody({
   items,
@@ -270,8 +281,21 @@ function QuickSwitcherPaletteBody({
 
   const clampedIndex = flatResults.length === 0 ? 0 : Math.min(activeIndex, flatResults.length - 1)
   const activeItem = flatResults[clampedIndex]
+  const isFilteredQuery = query.trim().length > 0
+  const { effectiveLimit: effectiveRenderLimit, expandBy: expandRenderLimit } = useProgressiveRenderLimit(
+    query,
+    flatResults.length,
+    isFilteredQuery ? QUICK_SWITCHER_FILTERED_INITIAL_LIMIT : QUICK_SWITCHER_INITIAL_RENDER_LIMIT,
+    isFilteredQuery ? QUICK_SWITCHER_FILTERED_SETTLED_LIMIT : QUICK_SWITCHER_SETTLED_RENDER_LIMIT,
+    QUICK_SWITCHER_SETTLED_STEP,
+    clampedIndex + 3,
+  )
+  const visibleResults = useMemo(
+    () => (effectiveRenderLimit >= flatResults.length ? flatResults : flatResults.slice(0, effectiveRenderLimit)),
+    [effectiveRenderLimit, flatResults],
+  )
 
-  useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, flatResults)
+  useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResults)
 
   const handleSelect = useCallback((item: QuickSwitcherItem) => {
     onSelect(item)
@@ -405,6 +429,13 @@ function QuickSwitcherPaletteBody({
         className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
       >
         <ScrollAreaViewport
+          onScroll={(event) => {
+            if (effectiveRenderLimit >= flatResults.length) return
+            const el = event.currentTarget
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 120) {
+              expandRenderLimit(QUICK_SWITCHER_RENDER_STEP)
+            }
+          }}
           onTouchStart={(event) => {
             touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
           }}
@@ -448,7 +479,7 @@ function QuickSwitcherPaletteBody({
                   aria-hidden="true"
                   className={styles.activeIndicator}
                 />
-                {flatResults.map((item, index) => {
+                {visibleResults.map((item, index) => {
                   const active = index === clampedIndex
                   return (
                     <div

@@ -89,8 +89,10 @@ function detachListeners() {
   window.removeEventListener("alook:geometry-ready", handleBoundaryChange)
   window.removeEventListener("alook:geometry-change", handleBoundaryChange)
   window.removeEventListener("alook:keyboard-change", handleBoundaryChange)
-  cachedElement = null
-  cachedRect = undefined
+  if (cachedElement && !cachedElement.isConnected) {
+    cachedElement = null
+    cachedRect = undefined
+  }
 }
 
 function subscribe(listener: () => void): () => void {

@@ -92,6 +92,8 @@ const pendingScrollAreaTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaBatchScheduled = false
 const pendingScrollAreaRafTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaRafId: number | null = null
+let scrollAreaPostFrameChannel: MessageChannel | null = null
+let scrollAreaPostFrameScheduled = false
 
 function runScrollAreaTaskBatch(tasks: ScrollAreaSyncTask[]) {
   const snapshots = tasks.map((task) => task.read())
@@ -109,10 +111,25 @@ function flushPendingScrollAreaTasks() {
 }
 
 function flushPendingScrollAreaRafTasks() {
-  scrollAreaRafId = null
+  scrollAreaPostFrameScheduled = false
+  if (pendingScrollAreaRafTasks.size === 0) return
   const tasks = Array.from(pendingScrollAreaRafTasks)
   pendingScrollAreaRafTasks.clear()
   runScrollAreaTaskBatch(tasks)
+}
+
+function scheduleScrollAreaPostFrameFlush() {
+  if (scrollAreaPostFrameScheduled) return
+  scrollAreaPostFrameScheduled = true
+  if (typeof MessageChannel !== "undefined") {
+    if (!scrollAreaPostFrameChannel) {
+      scrollAreaPostFrameChannel = new MessageChannel()
+      scrollAreaPostFrameChannel.port1.onmessage = flushPendingScrollAreaRafTasks
+    }
+    scrollAreaPostFrameChannel.port2.postMessage(null)
+    return
+  }
+  setTimeout(flushPendingScrollAreaRafTasks, 0)
 }
 
 function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
@@ -127,8 +144,12 @@ function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
 function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask) {
   if (pendingScrollAreaTasks.has(task)) return
   pendingScrollAreaRafTasks.add(task)
-  if (scrollAreaRafId === null && typeof requestAnimationFrame === "function") {
-    scrollAreaRafId = requestAnimationFrame(flushPendingScrollAreaRafTasks)
+  if (scrollAreaRafId === null && !scrollAreaPostFrameScheduled && typeof requestAnimationFrame === "function") {
+    scrollAreaRafId = requestAnimationFrame(() => {
+      scrollAreaRafId = null
+      if (pendingScrollAreaRafTasks.size === 0) return
+      scheduleScrollAreaPostFrameFlush()
+    })
   }
 }
 
@@ -343,6 +364,10 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     invalidateDimensions()
     if (typeof ResizeObserver === "undefined") {
       syncThumbPositionNow()
+      return
+    }
+    if (typeof requestAnimationFrame === "function") {
+      scheduleScrollAreaRafTask(getSyncTask())
       return
     }
     scheduleScrollAreaTask(getSyncTask())

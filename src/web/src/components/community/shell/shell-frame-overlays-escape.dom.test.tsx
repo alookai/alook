@@ -31,12 +31,15 @@ vi.mock("./shell-overlays-bundle", async () => {
   return {
     ForwardedMessagesSheet,
     UserSettings: () => null,
-    ProfileCard: () => null,
     ImageLightbox: () => null,
     AttachmentPreviewSheet: () => null,
     ImageCropDialog: () => null,
   }
 })
+
+vi.mock("../social/profile-card", () => ({
+  ProfileCard: () => null,
+}))
 
 vi.mock("@/components/community/pages/alook-doc-sheet-lazy", () => ({
   LazyAlookDocSheetSurface: () => <div data-testid="mock-doc-surface">Doc content</div>,

@@ -1,3 +1,7 @@
+.layout {
+  container: thread-split / inline-size;
+}
+
 .pendingLayout {
   container: thread-split / inline-size;
 }

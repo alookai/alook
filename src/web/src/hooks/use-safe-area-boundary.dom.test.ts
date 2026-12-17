@@ -205,5 +205,11 @@ describe("useSafeAreaBoundary singleton", () => {
 
     h1.unmount()
     h2.unmount()
+
+    // Re-mounting a transient popover while bounds stays connected reuses the cached rect with zero forced layout read.
+    const h3 = renderHook(() => useSafeAreaBoundary())
+    expect(getRectSpy.mock.calls.length).toBe(readsAfterFirstMount)
+    expect(h3.result.current).toMatchObject({ width: 1280, height: 800 })
+    h3.unmount()
   })
 })

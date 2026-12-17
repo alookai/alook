@@ -43,6 +43,7 @@ export function BotAuditPreview({
   return (
     <button
       type="button"
+      data-slot="community-bot-audit-preview"
       data-testid={tid.botAuditPreview}
       data-active={active || undefined}
       onClick={onOpen}

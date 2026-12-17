@@ -436,9 +436,31 @@ export function useComposerController(
   }, [active, clearTypingTimer, editor, isComposingAtom, isForumThreadBody, protocol, resetPopups])
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable
-    if (editor && currentEditable !== active) {
-      editor.setEditable(active, false)
+    if (!editor || currentEditable === active) return
+    // On mobile viewports or hidden mobile surfaces, defer ProseMirror's
+    // `setEditable` past paint (rAF -> macrotask) so its `DOMObserver.stopped()`
+    // / `Selection.from()` read never forces a synchronous UpdateLayoutTree
+    // against a freshly mutated mobile shell.
+    const isMobileViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 640
+    if (
+      isMobileViewport
+      || (!active && editor.view?.dom?.closest?.("[hidden], [data-mobile-page-active='false']") != null)
+    ) {
+      let postFrameTimer: ReturnType<typeof setTimeout> | null = null
+      const frameId = window.requestAnimationFrame(() => {
+        postFrameTimer = setTimeout(() => {
+          postFrameTimer = null
+          if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== active) {
+            editor.setEditable(active, false)
+          }
+        }, 0)
+      })
+      return () => {
+        window.cancelAnimationFrame(frameId)
+        if (postFrameTimer !== null) clearTimeout(postFrameTimer)
+      }
     }
+    editor.setEditable(active, false)
   }, [active, editor])
   useLayoutEffect(() => {
     editorRef.current = editor

@@ -57,6 +57,7 @@ const MAX_JUMP_PASSES = 6
 type ConversationScrollInput = {
   items: FlatItem[]
   messageRows?: object
+  scopeKey?: string
   newDividerBefore?: string
   newDividerSeq?: number
   initialScrollReady: boolean
@@ -116,6 +117,7 @@ type NewOp = { epoch: number; id: string; priorTarget: string | null; loaded: bo
 type PresentOp = { epoch: number; userInitiated: boolean; allowAttachedTail: boolean; fetchingSeen: boolean; receipt?: { result?: MessageRequestResult; before?: object } }
 type UiSnapshot = {
   committedEntry: object | null | undefined
+  committedScopeKey: string | undefined
   positionOutcome: PositionOutcome
   readReady: boolean
   resumeValidated: boolean
@@ -763,18 +765,18 @@ function createScrollEngine(
       const root = getRoot()
       if (!root) return false
       const change = takePreviewResize(root, item.index, delta)
-      if (state.mode !== "detached" || !props.visible || Math.abs(delta) < 0.5 || root.clientHeight <= 0) return false
+      if (!props.visible || Math.abs(delta) < 0.5) return false
+      const currentScrollTop = root.scrollTop
+      if (state.mode === "following" && lastGeometry && currentScrollTop < lastGeometry.scrollTop - 1) detach(true, "user")
+      if (state.mode !== "detached" || (props.virtualizerBridge?.getViewportHeight?.() ?? lastGeometry?.clientHeight ?? root.clientHeight) <= 0) return false
       const currentFirstKey = firstMessageKeyOf(props.items)
       if (prevFirstKey !== null && currentFirstKey !== null && prevFirstKey !== currentFirstKey) return false
-      const listTopOffset = props.virtualizerBridge?.getListTopOffset() ?? 0
-      const viewportTopInList = root.scrollTop - listTopOffset
-      const anchorCutoff = viewportTopInList + (scrollBookkeepingNeedsAnchor ? 0 : Math.max(0, state.anchor?.viewportOffset ?? 0))
+      const anchorCutoff = currentScrollTop - (props.virtualizerBridge?.getListTopOffset() ?? 0) + (scrollBookkeepingNeedsAnchor ? 0 : Math.max(0, state.anchor?.viewportOffset ?? 0))
       if (item.end <= anchorCutoff + 0.5) return true
       if (!change || !state.anchor || manualOriginEpoch !== epoch || !readReady || !props.active || props.entryChanged) return false
       if (props.dataState !== "ready" || props.presentPending || props.isFetchingOlder || props.isFetchingNewer) return false
-      if (activeTouch || activePointers.size || scrollBookkeepingNeedsAnchor) return false
-      if (performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS) return false
-      if (!lastGeometry || Math.abs(root.scrollTop - lastGeometry.scrollTop) > 0.5) return false
+      if (activeTouch || activePointers.size || scrollBookkeepingNeedsAnchor || performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS) return false
+      if (!lastGeometry || Math.abs(currentScrollTop - lastGeometry.scrollTop) > 0.5) return false
       const anchor = capturePreviewReadingAnchor(root, props.items, props.viewportInsetEnd, state.anchor, change)
       if (!anchor) return false
       state.anchor = anchor
@@ -1468,7 +1470,7 @@ function createScrollEngine(
 
 export function useConversationScroll(input: ConversationScrollInput) {
   const {
-    items, messageRows, newDividerBefore, newDividerSeq, initialScrollReady, preserveInitialPresentation = false,
+    items, messageRows, scopeKey, newDividerBefore, newDividerSeq, initialScrollReady, preserveInitialPresentation = false,
     positionDataState, targetPositionDataState, messageWindow, active = true, positioningActive = active,
     scrollToMessageId, initialPositionMessageId, positionEntry, positionScope, onScrollTargetPositioned,
     onScrollTargetCancelled, hasMoreNewer = false, isFetchingOlder = false, isFetchingNewer = false,
@@ -1488,7 +1490,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [stores] = useState(() => {
     const uiStore = createStore<UiSnapshot>({
-      committedEntry: positionEntry, positionOutcome: "pending", readReady: false, resumeValidated: true,
+      committedEntry: positionEntry, committedScopeKey: scopeKey, positionOutcome: "pending", readReady: false, resumeValidated: true,
       olderPaginationPending: false, newerPaginationPending: false, stateRevision: 0, requestRevision: 0, mode: "following", pendingReadReady: false, positionedTarget: null,
       olderFillRetired: false,
     })
@@ -1502,7 +1504,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
   })
   const { uiStore, scrollIndicatorStore, engine } = stores
   const ui = useSelector(uiStore, (state) => state)
-  const entryChanged = ui.committedEntry !== positionEntry
+  const entryChanged = ui.committedEntry !== positionEntry || ui.committedScopeKey !== scopeKey
 
   useLayoutEffect(() => {
     engine.setRoot(scrollRef.current)
@@ -1525,10 +1527,10 @@ export function useConversationScroll(input: ConversationScrollInput) {
   ])
 
   useLayoutEffect(() => {
-    if (ui.committedEntry === positionEntry) return
-    uiStore.setState((cur) => (cur.committedEntry === positionEntry ? cur : { ...cur, committedEntry: positionEntry }))
+    if (ui.committedEntry === positionEntry && ui.committedScopeKey === scopeKey) return
+    uiStore.setState((cur) => (cur.committedEntry === positionEntry && cur.committedScopeKey === scopeKey ? cur : { ...cur, committedEntry: positionEntry, committedScopeKey: scopeKey }))
     engine.resetForEntry(firstMessageKey, tailMessageKey)
-  }, [engine, firstMessageKey, positionEntry, tailMessageKey, ui.committedEntry, uiStore])
+  }, [engine, firstMessageKey, positionEntry, scopeKey, tailMessageKey, ui.committedEntry, ui.committedScopeKey, uiStore])
 
   useLayoutEffect(() => { engine.syncVisibility(hasMessages) }, [dataState, engine, entryChanged, hasMessages, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, positionEntry, presentPending, visible])
   useEffect(() => { engine.maybeResumePresentJump() }, [dataState, engine, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, onJumpToPresent, positionEntry, presentPending, presentRequest, visible])
@@ -1579,9 +1581,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
     positionOutcome: ui.positionOutcome,
     jumpToPresentVisible: !!hasMoreNewer && (dataState === "ready" || ui.mode !== "following" || !!scrollToMessageId || !!initialPositionMessageId),
     scrollToBottom,
-    requestPresentPosition,
-    requestNewPosition,
-    jumpTo,
+    requestPresentPosition, requestNewPosition, jumpTo,
     get newDividerVisibility() { return scrollIndicatorStore.get().newDividerVisibility },
     followingTail: !hasMoreNewer && ui.mode === "following",
     get readingTail() { return !hasMoreNewer && scrollIndicatorStore.get().readingTail },

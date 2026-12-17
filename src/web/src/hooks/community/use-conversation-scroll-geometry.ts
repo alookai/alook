@@ -59,6 +59,7 @@ export type VirtualizerScrollBridge = {
   setTransientPinKeys: (keys: readonly string[]) => void
   hasWarmObservedRect?: () => boolean
   syncObservedRect?: (width: number, height: number) => void
+  getViewportHeight?: () => number | null
 }
 
 export type ScrollState =

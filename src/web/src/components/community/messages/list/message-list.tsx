@@ -50,28 +50,7 @@ export function MessageList({
   ...props
 }: MessageListProps) {
   const accountId = props.viewerUserId ?? props.positionScope?.proof.viewerId ?? null
-  const resolvedChannelId = props.channelId ?? props.positionScope?.proof.channelId ?? null
-  const [mountSlot, setMountSlot] = useState(() => ({
-    accountId,
-    channelId: resolvedChannelId,
-    generation: 0,
-  }))
-  let nextMountSlot = mountSlot
-  if (
-    mountSlot.accountId !== accountId
-    || (resolvedChannelId !== null && mountSlot.channelId !== null && resolvedChannelId !== mountSlot.channelId)
-  ) {
-    nextMountSlot = {
-      accountId,
-      channelId: resolvedChannelId,
-      generation: mountSlot.generation + 1,
-    }
-    setMountSlot(nextMountSlot)
-  } else if (mountSlot.channelId === null && resolvedChannelId !== null) {
-    nextMountSlot = { ...mountSlot, channelId: resolvedChannelId }
-    setMountSlot(nextMountSlot)
-  }
-  return <MessageListOwner key={nextMountSlot.generation} {...props} variant={variant} initialScrollReady={initialScrollReady} />
+  return <MessageListOwner key={accountId ?? "anon"} {...props} variant={variant} initialScrollReady={initialScrollReady} />
 }
 
 function useImageGalleryPreview(messages: MessageListProps["messages"], onPreviewImage: MessageListProps["onPreviewImage"]) {
@@ -180,6 +159,7 @@ function VirtualizedMessageRows({
     pinnedMessageIds,
     transientPinKey,
     hasInitialPositionTarget,
+    compactOverscan: resolvedProps.kind === "thread",
     deferWarmScrollAttach: !hasInitialPositionTarget
       && !resolvedProps.preserveInitialPresentation
       && resolvedProps.positionDataState !== "pending",
@@ -295,6 +275,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     containerRef: controller.scrollRef,
     enabled: resolvedProps.active === true && !controller.selectMode && Boolean(props.onQuote),
     hoverCapable,
+    scopeKey: controller.scopeKey,
     resolveMessage: resolveQuotableMessage,
     onQuote: props.onQuote,
   })

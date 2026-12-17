@@ -38,7 +38,7 @@ function PopoverBackdrop({
     <PopoverPrimitive.Backdrop
       data-slot="popover-backdrop"
       className={cn(
-        "fixed z-50 bg-black/20 backdrop-blur-[2px] transition-[opacity,backdrop-filter] duration-150 ease-out data-ending-style:opacity-0 data-ending-style:backdrop-blur-none data-starting-style:opacity-0 data-starting-style:backdrop-blur-none",
+        "fixed z-50 bg-black/20 backdrop-blur-[2px] transition-opacity duration-150 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0",
         className,
       )}
       {...props}
@@ -114,6 +114,7 @@ function PopoverSafeAreaPositioner(props: PopoverPrimitive.Positioner.Props) {
 function PopoverContent({
   className,
   children,
+  anchor,
   side,
   sideOffset = 6,
   align = "start",
@@ -125,6 +126,7 @@ function PopoverContent({
   render,
   ...props
 }: PopoverPrimitive.Popup.Props & {
+  anchor?: PopoverPrimitive.Positioner.Props["anchor"]
   side?: "top" | "bottom" | "left" | "right" | "inline-end" | "inline-start"
   sideOffset?: number
   align?: "start" | "center" | "end"
@@ -145,6 +147,7 @@ function PopoverContent({
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverSafeAreaPositioner
+        anchor={anchor}
         side={side}
         sideOffset={sideOffset}
         align={align}

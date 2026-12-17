@@ -25,6 +25,7 @@ import {
   MessageMarkdownPluginsProvider,
 } from "./message-markdown-blocks"
 import { localFileLinkPlugin } from "./local-file-link"
+import { CachedStaticMarkdownBlock, cachedParseMarkdownIntoBlocks } from "./static-markdown-cache"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -182,6 +183,7 @@ export function MessageBodyView({
     code: MarkdownCodeOrMermaidBlock,
   }), [onOpenProfile])
   const pluginKeys = plugins ? Object.keys(plugins).sort().join(",") : ""
+  const useStaticHastCache = !streaming && selected.size === 0 && !plugins?.math && !plugins?.mermaid
   useMessageBlockScrollFade(
     streaming ? disabledScrollFadeRef : bodyRef,
     streaming ? "" : `${pluginKeys}\0${text}`,
@@ -202,6 +204,8 @@ export function MessageBodyView({
             parseIncompleteMarkdown={streaming}
             isAnimating={Boolean(streaming)}
             animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
+            BlockComponent={useStaticHastCache ? CachedStaticMarkdownBlock : undefined}
+            parseMarkdownIntoBlocksFn={streaming ? undefined : cachedParseMarkdownIntoBlocks}
             plugins={plugins}
             remarkPlugins={remarkPlugins}
             remarkRehypeOptions={REMARK_REHYPE_OPTIONS}

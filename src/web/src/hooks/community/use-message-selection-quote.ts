@@ -39,6 +39,7 @@ export type UseMessageSelectionQuoteOptions = {
   containerRef: RefObject<HTMLElement | null>
   enabled: boolean
   hoverCapable: boolean
+  scopeKey?: string
   resolveMessage: (messageId: string) => QuotableMessageSnapshot | null
   onQuote?: (messageId: string, quotedText: string) => void
 }
@@ -47,6 +48,7 @@ export function useMessageSelectionQuote({
   containerRef,
   enabled,
   hoverCapable,
+  scopeKey,
   resolveMessage,
   onQuote,
 }: UseMessageSelectionQuoteOptions) {
@@ -218,6 +220,15 @@ export function useMessageSelectionQuote({
     clearIframeSelection,
   }), [clearIframeSelection, reportIframeSelection])
 
+  const prevScopeKeyRef = useRef(scopeKey)
+  useEffect(() => {
+    if (prevScopeKeyRef.current === scopeKey) return
+    prevScopeKeyRef.current = scopeKey
+    clearActiveIframeQuote()
+    if (quoteAtom.get() !== null) quoteAtom.set(null)
+    setActiveSelectionMessageId(null)
+  }, [clearActiveIframeQuote, quoteAtom, scopeKey, setActiveSelectionMessageId])
+
   useEffect(() => {
     const container = containerRef.current
     if (!container) {
@@ -228,7 +239,15 @@ export function useMessageSelectionQuote({
 
     const syncActiveSelectionFromDom = () => {
       const selection = typeof window !== "undefined" ? window.getSelection() : null
-      if (!selection || selection.isCollapsed) {
+      if (!selection || !selection.anchorNode) {
+        if (!pointerSelecting) setActiveSelectionMessageId(null)
+        return
+      }
+      if (!container.contains(selection.anchorNode) && (!selection.focusNode || !container.contains(selection.focusNode))) {
+        if (!pointerSelecting) setActiveSelectionMessageId(null)
+        return
+      }
+      if (selection.isCollapsed) {
         if (!pointerSelecting) setActiveSelectionMessageId(null)
         return
       }
@@ -355,7 +374,12 @@ export function useMessageSelectionQuote({
 
     const handleSelectionChange = () => {
       const selection = window.getSelection()
-      if (!selection || selection.isCollapsed) {
+      if (
+        !selection
+        || !selection.anchorNode
+        || (!container.contains(selection.anchorNode) && (!selection.focusNode || !container.contains(selection.focusNode)))
+        || selection.isCollapsed
+      ) {
         if (activeIframeSourceRef.current === null && quoteAtom.get() !== null) {
           quoteAtom.set(null)
         }

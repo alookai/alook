@@ -665,11 +665,11 @@
   transition-timing-function: linear;
 }
 
-.identityProfileCardSurface :global([data-testid="profile-card"]) > :first-child {
+.identityProfileCardSurface :global([data-alook="profile-card"]) > :first-child {
   transform: translateZ(10px);
 }
 
-.identityProfileCardSurface :global([data-testid="profile-card"]) > :nth-child(2) {
+.identityProfileCardSurface :global([data-alook="profile-card"]) > :nth-child(2) {
   transform: translateZ(18px);
 }
 
@@ -2333,30 +2333,30 @@ main.page > .footer {
 }
 
 @media (max-width: 639px) {
-  .page :global(.hero-section[data-testid="landing-hero"] .hero-content) {
+  .page :global(.hero-section .hero-content) {
     padding-top: 16px;
     padding-bottom: 44px;
   }
 
-  .page :global(.hero-section[data-testid="landing-hero"] .hero-brand) {
+  .page :global(.hero-section .hero-brand) {
     margin-bottom: 12px;
   }
 
-  .page :global(.hero-section[data-testid="landing-hero"] .typewriter-wrapper) {
+  .page :global(.hero-section .typewriter-wrapper) {
     height: clamp(320px, calc(100svh - 120px), 680px) !important;
   }
 
-  .page :global(.hero-section[data-testid="landing-hero"] .typewriter-visual) {
+  .page :global(.hero-section .typewriter-visual) {
     top: auto !important;
     bottom: 0 !important;
     height: auto;
   }
 
-  .page :global(.hero-section[data-testid="landing-hero"] .typewriter-scene) {
+  .page :global(.hero-section .typewriter-scene) {
     transform-origin: center bottom;
   }
 
-  .page :global(.hero-section[data-testid="landing-hero"] .hero-ctas) {
+  .page :global(.hero-section .hero-ctas) {
     margin-top: 16px;
   }
 }
@@ -2380,21 +2380,21 @@ main.page > .footer {
 }
 
 /* ── Hero on grid paper (Gus #2709, #2727): the landing grid runs through the hero; ink copy, no sky. ── */
-.page :global(.hero-section[data-testid="landing-hero"]) {
+.page :global(.hero-section) {
   height: 100svh;
   min-height: 100svh;
   background-color: transparent !important;
 }
 
 /* The flurry rises from the artwork's paper slot. */
-.page :global(.hero-section[data-testid="landing-hero"] .hero-artwork) {
+.page :global(.hero-section .hero-artwork) {
   overflow: visible;
 }
 
 /* The hero grid melts into the testimonials ground below (Gus #2511): a long, soft
  * fade into that section's own background, light and dark. Section fades use
  * concave radial arcs with a smootherstep falloff, not straight linear bands (Gus DM #134). */
-.page :global(.hero-section[data-testid="landing-hero"])::after {
+.page :global(.hero-section)::after {
   content: "";
   position: absolute;
   inset: auto 0 0;

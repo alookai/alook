@@ -1,13 +1,13 @@
 @import "./community-preview.css";
 
 @media (min-width: 640px) {
-  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="sidebar"] {
+  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][id="community-shell"] > [data-slot="resizable-panel"][id="sidebar"] {
     flex-basis: var(--community-shell-prepaint-sidebar-width) !important;
     flex-grow: 0 !important;
     flex-shrink: 0 !important;
   }
 
-  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="main"] {
+  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][id="community-shell"] > [data-slot="resizable-panel"][id="main"] {
     flex-basis: 0 !important;
     flex-grow: 1 !important;
   }
@@ -425,7 +425,7 @@
     height: var(--community-native-full-safe-height);
   }
 
-  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="resizable-panel"][data-testid="sidebar"] > div {
+  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="resizable-panel"][id="sidebar"] > div {
     height: calc(100% + var(--community-native-full-safe-height) - var(--app-safe-height));
     max-height: none !important;
   }
@@ -433,6 +433,11 @@
   html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="community-user-bar-overlay"] {
     bottom: calc(var(--app-safe-height) - var(--community-native-full-safe-height));
   }
+}
+
+html[data-community-shell-active],
+html[data-community-shell-active] body {
+  overflow: hidden;
 }
 
 html[data-community-shell-active] body {

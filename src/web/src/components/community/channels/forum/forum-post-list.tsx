@@ -112,10 +112,20 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     if (positionReadyRef.current) return
     const root = scrollRef.current
     const current = postsRef.current
-    if (!initialized.current || !root || !root.isConnected || root.clientWidth <= 0 || root.clientHeight <= 0
-      || native.isScrolling || Math.abs((native.scrollOffset ?? 0) - root.scrollTop) > 1
+    const scrollRect = native.scrollRect
+    const hasObservedRect = Boolean(scrollRect && scrollRect.width > 0 && scrollRect.height > 0)
+    if (!initialized.current || !root || !root.isConnected
+      || native.isScrolling
       || native.options.count !== current.length
       || current.some((post, index) => native.options.getItemKey(index) !== post.id)) return
+    if (hasObservedRect && typeof ResizeObserver !== "undefined") {
+      const fold = native.getVirtualItemForOffset((native.scrollOffset ?? 0) + 1)
+      if (!fold || fold.size <= 0) return
+      positionReadyRef.current = true
+      setPositionReady(true)
+      return
+    }
+    if (root.clientWidth <= 0 || root.clientHeight <= 0 || Math.abs((native.scrollOffset ?? 0) - root.scrollTop) > 1) return
     const viewport = root.getBoundingClientRect()
     if (viewport.width <= 0 || viewport.height <= 0) return
     const fold = native.getVirtualItemForOffset(root.scrollTop + 1)
@@ -152,8 +162,9 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
       if (observed !== undefined) {
         return observed > 0 ? observed : cached && cached > 0 ? cached : instance.options.estimateSize(index)
       }
-      if (!entry && cached !== undefined && cached > 0) {
-        return cached
+      if (!entry) {
+        if (cached !== undefined && cached > 0) return cached
+        if (typeof ResizeObserver !== "undefined") return instance.options.estimateSize(index)
       }
       const size = element.getBoundingClientRect().height
       if (size > 0) return size

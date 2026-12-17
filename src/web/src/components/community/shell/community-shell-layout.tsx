@@ -19,6 +19,7 @@ import {
   type PanelImperativeHandle,
   type PanelSize,
 } from "react-resizable-panels"
+import { useDeferredMobileChromeReveal } from "@/hooks/use-deferred-mount"
 import { AppSurface } from "@/components/ui/app-surface"
 import {
   ResizableHandle,
@@ -708,6 +709,7 @@ export function CommunityShellLayout({
   const isDesktop = breakpoint === "desktop"
   const isMobileList = breakpoint === "mobile" && surface === "list"
   const isMobileDetail = breakpoint === "mobile" && surface === "detail"
+  const hideMobileChrome = useDeferredMobileChromeReveal(isMobileDetail, isMobileList)
   const isInitial = breakpoint === "unknown"
   const isInitialDetail = isInitial && surface === "detail"
   const sidebarMobileActive = breakpoint === "mobile" || (isInitial && surface === "list")
@@ -756,6 +758,7 @@ export function CommunityShellLayout({
           className={cn(
             shellScopeDomProps?.className,
             "flex min-h-0",
+            hideMobileChrome && "max-sm:[content-visibility:hidden]",
             isInitialDetail && "invisible sm:visible sm:contents",
           )}
         >
@@ -845,6 +848,7 @@ export function CommunityShellLayout({
                 aria-hidden={isMobileDetail || undefined}
                 className={cn(
                   "relative z-1 flex min-h-0 min-w-0 flex-1 flex-col",
+                  isMobileDetail && "max-sm:[content-visibility:hidden]",
                   isInitialDetail && "max-sm:hidden",
                 )}
               >
@@ -927,6 +931,7 @@ export function CommunityShellLayout({
               "absolute bottom-0 left-0 z-10",
               isDesktop && "w-(--community-desktop-user-bar-width)",
               isInitial && "w-[calc(100%+3.5rem)] sm:w-(--community-desktop-user-bar-width)",
+              hideMobileChrome && "max-sm:[content-visibility:hidden]",
               isInitialDetail && "max-sm:hidden",
 
             )}

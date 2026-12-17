@@ -158,7 +158,7 @@ describe("ProfileCard surface contracts", () => {
     const profile = renderer.getByTestId("community-profile-card")
     expect(profile).toHaveTextContent("Ren")
     expect(profile).toHaveClass("w-full", "overflow-hidden", "rounded-xl", "border", "border-border", "bg-popover", "p-2")
-    expect(technostalgiaCommunityCss).toContain('[data-slot="popover-content"]:not([data-alook-userbar-popover]) [data-testid="community-profile-card"]')
+    expect(technostalgiaCommunityCss).toContain('[data-slot="popover-content"]:not([data-alook-userbar-popover]) [data-alook="profile-card"]')
     expect(technostalgiaCommunityCss).not.toContain('[data-testid="community-user-bar-extension"][data-presentation="popup"]:not([data-extension="inbox"])')
     expect(renderer.getAllByTestId("community-profile-card")).toHaveLength(1)
     expect(renderer.queryByTestId("community-bot-audit-preview-dock")).toBeNull()

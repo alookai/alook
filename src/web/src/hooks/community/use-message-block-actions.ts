@@ -225,6 +225,94 @@ export function useCopyFeedback(timeoutMs = COPY_FEEDBACK_MS) {
   return { copied, copyText, copyTable }
 }
 
+type BlockOverflowMeasureTask = {
+  read: () => boolean | null
+  write: (next: boolean) => void
+}
+
+const blockOverflowTargets = new WeakMap<Element, Set<BlockOverflowMeasureTask>>()
+const pendingBlockOverflowTasks = new Set<BlockOverflowMeasureTask>()
+let sharedBlockOverflowObserver: ResizeObserver | null = null
+let sharedBlockOverflowObserverCtor: typeof ResizeObserver | null = null
+let blockOverflowRafId: number | null = null
+let blockOverflowChannel: MessageChannel | null = null
+let blockOverflowPostFrameScheduled = false
+
+function flushBlockOverflowTasks() {
+  blockOverflowPostFrameScheduled = false
+  if (pendingBlockOverflowTasks.size === 0) return
+  const tasks = Array.from(pendingBlockOverflowTasks)
+  pendingBlockOverflowTasks.clear()
+  const results = tasks.map((task) => task.read())
+  for (let i = 0; i < tasks.length; i += 1) {
+    const next = results[i]
+    if (next !== null) tasks[i]!.write(next)
+  }
+}
+
+function scheduleBlockOverflowTask(task: BlockOverflowMeasureTask) {
+  pendingBlockOverflowTasks.add(task)
+  if (typeof requestAnimationFrame !== "function") {
+    flushBlockOverflowTasks()
+    return
+  }
+  if (blockOverflowRafId !== null || blockOverflowPostFrameScheduled) return
+  blockOverflowRafId = requestAnimationFrame(() => {
+    blockOverflowRafId = null
+    if (pendingBlockOverflowTasks.size === 0) return
+    blockOverflowPostFrameScheduled = true
+    if (typeof MessageChannel !== "undefined") {
+      if (!blockOverflowChannel) {
+        blockOverflowChannel = new MessageChannel()
+        blockOverflowChannel.port1.onmessage = flushBlockOverflowTasks
+      }
+      blockOverflowChannel.port2.postMessage(null)
+      return
+    }
+    setTimeout(flushBlockOverflowTasks, 0)
+  })
+}
+
+function getSharedBlockOverflowObserver(): ResizeObserver | null {
+  if (typeof ResizeObserver === "undefined") return null
+  if (!sharedBlockOverflowObserver || sharedBlockOverflowObserverCtor !== ResizeObserver) {
+    sharedBlockOverflowObserver?.disconnect()
+    sharedBlockOverflowObserverCtor = ResizeObserver
+    sharedBlockOverflowObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const listeners = blockOverflowTargets.get(entry.target)
+        if (!listeners) continue
+        for (const task of listeners) {
+          scheduleBlockOverflowTask(task)
+        }
+      }
+    })
+  }
+  return sharedBlockOverflowObserver
+}
+
+function observeBlockOverflowElement(el: Element, task: BlockOverflowMeasureTask) {
+  const observer = getSharedBlockOverflowObserver()
+  if (!observer) return
+  let listeners = blockOverflowTargets.get(el)
+  if (!listeners) {
+    listeners = new Set()
+    blockOverflowTargets.set(el, listeners)
+    observer.observe(el)
+  }
+  listeners.add(task)
+}
+
+function unobserveBlockOverflowElement(el: Element, task: BlockOverflowMeasureTask) {
+  const listeners = blockOverflowTargets.get(el)
+  if (!listeners) return
+  listeners.delete(task)
+  if (listeners.size === 0) {
+    blockOverflowTargets.delete(el)
+    sharedBlockOverflowObserver?.unobserve(el)
+  }
+}
+
 export function useBlockVerticalOverflow(
   rootRef: RefObject<HTMLElement | null>,
   expanded: boolean,
@@ -244,10 +332,10 @@ export function useBlockVerticalOverflow(
       return root.querySelector<HTMLElement>(innerSelector)
     }
 
-    const measure = () => {
+    const readOverflow = (): boolean | null => {
       const target = resolveTarget()
-      if (!target) return
-      const next = collapsedMaxHeightPx !== undefined
+      if (!target) return null
+      return collapsedMaxHeightPx !== undefined
         ? (
             expanded
               ? Math.max(target.scrollHeight, target.clientHeight) > collapsedMaxHeightPx + OVERFLOW_EPSILON_PX
@@ -255,43 +343,49 @@ export function useBlockVerticalOverflow(
                 || target.scrollHeight > collapsedMaxHeightPx + OVERFLOW_EPSILON_PX
           )
         : target.scrollHeight - target.clientHeight > OVERFLOW_EPSILON_PX
-      setOverflowing((prev) => (prev === next ? prev : next))
+    }
+
+    const task: BlockOverflowMeasureTask = {
+      read: readOverflow,
+      write: (next) => setOverflowing((prev) => (prev === next ? prev : next)),
+    }
+
+    const measure = () => {
+      const next = readOverflow()
+      if (next !== null) task.write(next)
     }
 
     let observedTarget: HTMLElement | null = resolveTarget()
     let observedChild: Element | null = observedTarget?.firstElementChild ?? null
+    const hasResizeObserver = typeof ResizeObserver !== "undefined"
 
-    const resizeObserver = typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(() => measure())
-      : null
-
-    if (resizeObserver && observedTarget) {
-      resizeObserver.observe(observedTarget)
-      if (observedChild) resizeObserver.observe(observedChild)
+    if (hasResizeObserver && observedTarget) {
+      observeBlockOverflowElement(observedTarget, task)
+      if (observedChild) observeBlockOverflowElement(observedChild, task)
     } else {
       measure()
     }
 
     const syncObserved = () => {
-      if (!resizeObserver) return
+      if (!hasResizeObserver) return
       const nextTarget = resolveTarget()
       const nextChild = nextTarget?.firstElementChild ?? null
       if (observedTarget !== nextTarget) {
-        if (observedTarget) resizeObserver.unobserve(observedTarget)
+        if (observedTarget) unobserveBlockOverflowElement(observedTarget, task)
         observedTarget = nextTarget
-        if (observedTarget) resizeObserver.observe(observedTarget)
+        if (observedTarget) observeBlockOverflowElement(observedTarget, task)
       }
       if (observedChild !== nextChild) {
-        if (observedChild) resizeObserver.unobserve(observedChild)
+        if (observedChild) unobserveBlockOverflowElement(observedChild, task)
         observedChild = nextChild
-        if (observedChild) resizeObserver.observe(observedChild)
+        if (observedChild) observeBlockOverflowElement(observedChild, task)
       }
     }
 
     const mutationObserver = typeof MutationObserver !== "undefined"
       ? new MutationObserver(() => {
           syncObserved()
-          if (!resizeObserver || !observedTarget) {
+          if (!hasResizeObserver || !observedTarget) {
             measure()
           }
         })
@@ -300,7 +394,9 @@ export function useBlockVerticalOverflow(
     mutationObserver?.observe(root, { childList: true, subtree: true })
 
     return () => {
-      resizeObserver?.disconnect()
+      pendingBlockOverflowTasks.delete(task)
+      if (observedTarget) unobserveBlockOverflowElement(observedTarget, task)
+      if (observedChild) unobserveBlockOverflowElement(observedChild, task)
       mutationObserver?.disconnect()
     }
   }, [rootRef, expanded, innerSelector, contentKey, collapsedMaxHeightPx])

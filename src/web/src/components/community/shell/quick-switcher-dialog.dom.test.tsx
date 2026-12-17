@@ -405,13 +405,13 @@ describe("QuickSwitcherPalette", () => {
 
     try {
       vi.resetModules()
-      vi.doMock("./shell-overlays-bundle", async () => {
+      vi.doMock("./quick-switcher-dialog-content", async () => {
         attempt += 1
         loaderSpy(attempt)
         if (attempt === 1) {
           return Promise.reject(new Error("ChunkLoadError: Loading quick switcher failed"))
         }
-        const { QuickSwitcherDialogContent } = await import("./quick-switcher-dialog-content")
+        const { QuickSwitcherDialogContent } = await vi.importActual<typeof import("./quick-switcher-dialog-content")>("./quick-switcher-dialog-content")
         return { QuickSwitcherDialogContent }
       })
 
@@ -436,9 +436,7 @@ describe("QuickSwitcherPalette", () => {
       view.unmount()
     } finally {
       process.off("unhandledRejection", unhandled)
-      vi.doMock("./shell-overlays-bundle", async () => ({
-        QuickSwitcherDialogContent: (await import("./quick-switcher-dialog-content")).QuickSwitcherDialogContent,
-      }))
+      vi.doUnmock("./quick-switcher-dialog-content")
       vi.resetModules()
     }
   })

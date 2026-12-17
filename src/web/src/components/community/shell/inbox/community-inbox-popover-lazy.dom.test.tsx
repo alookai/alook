@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 
 afterEach(() => {
-  vi.doUnmock("../shell-overlays-bundle")
+  vi.doUnmock("./community-inbox-popover")
   vi.resetModules()
 })
 
@@ -15,7 +15,7 @@ describe("community-inbox-popover-lazy", () => {
 
     try {
       vi.resetModules()
-      vi.doMock("../shell-overlays-bundle", () => {
+      vi.doMock("./community-inbox-popover", () => {
         attempt += 1
         loaderSpy(attempt)
         if (attempt === 1) {
