@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PII_DEFAULTS } from "../pii/defaults.js";
-import { PiiRunner } from "../pii/evaluator.js";
+import { compilePiiSource, PiiRunner } from "../pii/evaluator.js";
 import { createSystemEntry, timelineLine } from "../timeline/timeline-format.js";
 import { sweepTimelineHistory } from "../timeline/timeline-io.js";
 import { checkWorkCwd, listWorkDirs } from "./cwd-check.js";
@@ -82,9 +82,9 @@ describe("Wave 2 B5: daemon non-blocking cwd-check, native PII fast-path, and cl
   it("PiiRunner runs pure-native pipelines immediately without serializing on the sandbox queue and still respects close()", async () => {
     const runner = new PiiRunner();
     const builtin = PII_DEFAULTS[0]!;
-    const nativePlugins = [{ id: builtin.id, code: builtin.source }];
+    const nativePlugins = [{ id: builtin.id, code: compilePiiSource(builtin.source) }];
     const res = await runner.evaluateWithResult(nativePlugins, "hello world");
-    expect(res.text).toBe("hello world");
+    expect(res.triggers).toEqual([{ pluginId: builtin.id, triggered: false }]);
 
     await runner.close();
     await expect(runner.evaluateWithResult(nativePlugins, "after close")).rejects.toThrow(/PII_UNAVAILABLE/);

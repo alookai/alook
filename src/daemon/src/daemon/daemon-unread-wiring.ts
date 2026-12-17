@@ -58,7 +58,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.localClones ? { clones: deps.localClones } : {}),
     pii: {
       filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
-      filterBatchWithResult: (botId, texts) => deps.localPiiStore.filterBatchWithResult(botId, texts),
+      filterBatchWithResult: (botId, texts, options) => deps.localPiiStore.filterBatchWithResult(botId, texts, options),
       local: (botId, input) => deps.localPiiStore.local(botId, input),
     },
     im: {
@@ -120,6 +120,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
   getWorkThreads?: () => WorkThreadManager | null;
+  resolveOwnerHandle?: (agentId: string) => string | undefined;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -128,6 +129,7 @@ export function createDaemonCredentialProxyOptions(
 ): CredentialProxyOptions {
   return {
     localServices: deps.localServices,
+    ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,

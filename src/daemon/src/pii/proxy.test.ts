@@ -5,13 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { PiiStore } from "./store.js";
+import { PiiError } from "./evaluator.js";
 import { LOCAL_PII_PATH } from "./proxy.js";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture(withPii = true, reply?: { status?: number; body?: string; abort?: boolean }) {
+async function fixture(
+  withPii = true,
+  reply?: { status?: number; body?: string; abort?: boolean },
+  proxyOpts?: { resolveOwnerHandle?: (agentId: string) => string | undefined; piiErrorAlertCooldownMs?: number },
+) {
   const directory = mkdtempSync(join(tmpdir(), "pii-proxy-"));
   cleanup.push(() => rmSync(directory, { force: true, recursive: true }));
   const seen: { body: Record<string, unknown>; headers: Record<string, unknown>; path: string }[] = [];
@@ -34,7 +39,7 @@ async function fixture(withPii = true, reply?: { status?: number; body?: string;
   const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${address.port}`, voucherDir: join(directory, "vouchers") });
   const a = broker.mint("a", "launch-a", ["send", "read", "attach", "profile"], "synthetic-a");
   const b = broker.mint("b", "launch-b", ["send", "read"], "synthetic-b");
-  const proxy = await startCredentialProxy(broker, withPii ? { pii: store } : {});
+  const proxy = await startCredentialProxy(broker, { ...(withPii ? { pii: store } : {}), ...proxyOpts });
   cleanup.push(() => proxy.close());
   const request = (path: string, body: unknown, voucher = a.voucher) => fetch(`${proxy.url}${path}`, {
     method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${voucher}` }, body: JSON.stringify(body),
@@ -78,8 +83,8 @@ it("binds local list/add to voucher identity and never exposes remove/disable/up
   for (const action of ["remove", "setEnabled", "update"]) {
     expect((await request(LOCAL_PII_PATH, { action, botId: "b", pluginId: "builtin.emails", enabled: false })).status).toBe(422);
   }
-  expect((await request(LOCAL_PII_PATH, { action: "add", botId: "b", name: "wrong", description: "cross bot", source: "export default (x: string) => x" })).status).toBe(422);
-  const response = await request(LOCAL_PII_PATH, { action: "add", name: "append", description: "append x", source: 'export default (text: string) => text + "x";' });
+  expect((await request(LOCAL_PII_PATH, { action: "add", botId: "b", name: "wrong", description: "cross bot", source: "export default () => false;" })).status).toBe(422);
+  const response = await request(LOCAL_PII_PATH, { action: "add", name: "append", description: "match secret", source: 'export default (text: string) => text.includes("SECRET_WORD");' });
   expect(response.status).toBe(200);
   expect(store.list("a").plugins).toHaveLength(6);
   expect(store.list("b").plugins).toHaveLength(5);
@@ -89,19 +94,51 @@ it("binds local list/add to voucher identity and never exposes remove/disable/up
   expect(seen).toEqual([]);
 });
 
-it("blocks failures, empty output, invalid/oversized input and oversized UTF-8 output before any upstream request", async () => {
-  const { store, request, seen } = await fixture();
-  const source = 'export default (text: string) => { if(text === "throw-secret") throw new Error(text); if(text === "expand") return { text: "€".repeat(400), triggered: false }; if(text === "erase") return { text: "", triggered: false }; return { text, triggered: false }; };';
-  await store.local("a", { action: "add", name: "failure", description: "synthetic behavior", source });
-  for (const text of ["throw-secret", "expand", "erase"]) {
-    const response = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text } });
-    expect(response.status).toBe(422);
-    expect(await response.text()).not.toContain(text);
-  }
+it("blocks failures, non-boolean results, and oversized input before any upstream request, and alerts owner DM once per cooldown", async () => {
+  const { store, request, seen } = await fixture(true, undefined, {
+    resolveOwnerHandle: () => "gus#1813",
+    piiErrorAlertCooldownMs: 60_000,
+  });
+  const source = 'export default (text: string) => { if(text === "throw-secret") throw new Error(text); if(text === "non-bool") return "bad" as unknown as boolean; return false; };';
+  await store.local("a", { action: "add", name: "BrokenGuard", description: "synthetic behavior", source });
+
+  // Runtime throw -> 422 PII_PLUGIN_FAILED + actionable hint + 1 owner DM (deduplicated on immediate retry)
+  const fail1 = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "throw-secret" } });
+  expect(fail1.status).toBe(422);
+  const fail1Body = await fail1.text();
+  expect(fail1Body).not.toContain("throw-secret");
+  expect(JSON.parse(fail1Body)).toMatchObject({ code: "PII_PLUGIN_FAILED", hint: expect.stringContaining("BrokenGuard") });
+  const fail2 = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "throw-secret" } });
+  expect(fail2.status).toBe(422);
+  await vi.waitFor(() => expect(seen).toHaveLength(1));
+  expect(seen[0]!.body).toMatchObject({
+    channel: "/.dm/gus#1813",
+    force: true,
+    content: { text: expect.stringContaining("BrokenGuard") },
+  });
+  expect(JSON.stringify(seen[0]!.body)).not.toContain("throw-secret");
+
+  // Runtime non-boolean -> 422 PII_INVALID_RESULT + 1 distinct owner DM for that error code
+  const badRes = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "non-bool" } });
+  expect(badRes.status).toBe(422);
+  expect(await badRes.json()).toMatchObject({ code: "PII_INVALID_RESULT", hint: expect.stringContaining("boolean") });
+  await vi.waitFor(() => expect(seen).toHaveLength(2));
+  expect(seen[1]!.body.content).toMatchObject({ text: expect.stringContaining("did not return a boolean") });
+
+  // Runtime timeout -> 422 PII_PLUGIN_TIMEOUT + 1 distinct owner DM
+  vi.spyOn(store, "filterWithResult").mockRejectedValueOnce(new PiiError("PII_PLUGIN_TIMEOUT", "custom.slow", { pluginName: "SlowGuard" }));
+  const timeoutRes = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "timeout-secret" } });
+  expect(timeoutRes.status).toBe(422);
+  await vi.waitFor(() => expect(seen).toHaveLength(3));
+  expect(seen[2]!.body.content).toMatchObject({ text: expect.stringContaining("SlowGuard") });
+  expect(seen[2]!.body.content).toMatchObject({ text: expect.stringContaining("timed out") });
+  expect(JSON.stringify(seen[2]!.body)).not.toContain("timeout-secret");
+
+  // Normal PII_BLOCKED and oversized PII_INVALID_REQUEST must NOT trigger broken-filter owner DMs
+  expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "alice@example.com" } })).status).toBe(422);
   expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "x".repeat(70_000) } })).status).toBe(422);
-  expect(seen).toEqual([]);
-  expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "erase" }, attachments: ["file"] })).status).toBe(200);
-  expect(seen[0]!.body.content).toEqual({ text: "" });
+  await new Promise((r) => setTimeout(r, 30));
+  expect(seen).toHaveLength(3);
 });
 
 it("rejects unsupported encodings and malformed JSON before contacting upstream", async () => {
@@ -197,18 +234,16 @@ it("permits clean sends without PII metadata and blocks only when enabled filter
   expect(seen).toHaveLength(2);
 });
 
-it("keeps explicit trigger blocks after later restoration and supports existing custom string plugins", async () => {
+it("aggregates multiple triggered boolean custom plugins and rejects legacy string plugins on add", async () => {
   const { request, store, seen } = await fixture();
-  await store.local("a", { action: "add", name: "first", description: "explicit trigger", source: 'export default () => ({text:"changed",triggered:true});' });
-  await store.local("a", { action: "add", name: "restore", description: "restore", source: 'export default () => ({text:"original",triggered:false});' });
+  await store.local("a", { action: "add", name: "first", description: "explicit trigger", source: 'export default (text: string) => text.includes("original");' });
+  await store.local("a", { action: "add", name: "quiet", description: "no trigger", source: "export default () => false;" });
   const send = () => request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "original" } });
   const firstRes = await send();
   expect(firstRes.status).toBe(422);
   expect((await firstRes.json()).triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first"]);
-  await store.local("a", { action: "add", name: "legacy", description: "stored string plugin", source: 'export default (text: string) => text + " legacy";' });
-  const secondRes = await send();
-  expect(secondRes.status).toBe(422);
-  expect((await secondRes.json()).triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first", "legacy"]);
+  await expect(store.local("a", { action: "add", name: "legacy", description: "legacy string", source: 'export default (text: string) => text + " legacy";' }))
+    .rejects.toMatchObject({ code: "PII_INVALID_RESULT" });
   expect(seen).toHaveLength(0);
 });
 
@@ -322,10 +357,7 @@ it("strips caller-forged piiSpans on clean sends and blocks PII hits locally", a
     action: "add",
     name: "Secret Codename",
     description: "Masks codename with stars",
-    source: `export default (text: string) => {
-      const next = text.replaceAll("TOPSECRET", "***");
-      return { text: next, triggered: next !== text };
-    }`,
+    source: 'export default (text: string) => text.includes("TOPSECRET");',
   });
 
   const request = (path: string, body: Record<string, unknown>) =>

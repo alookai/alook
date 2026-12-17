@@ -10,8 +10,7 @@ import { compilePiiSource, PiiRunner } from "./evaluator.js";
 const plugin = PII_DEFAULTS.find(plugin => plugin.id === "builtin.id-cards")!;
 const runner = new PiiRunner();
 const compiled = [{ id: plugin.id, code: compilePiiSource(plugin.source) }];
-const marker = "[REDACTED_ID_CARD]";
-const filter = (text: string) => runner.evaluate(compiled, text);
+const matches = (text: string) => runner.evaluate(compiled, text);
 afterAll(() => runner.close());
 
 const cases = [
@@ -43,13 +42,12 @@ const cases = [
   ["BR", "CPF: 280.012.389-38", "CPF: 280.012.389-39"],
 ] as const;
 
-it.each(cases)("redacts %s and preserves its invalid counterpart", async (_name, positive, negative) => {
-  const prefix = positive.slice(0, positive.lastIndexOf(":") + 1);
-  expect(await filter(positive)).toBe(prefix ? `${prefix} ${marker}` : marker);
-  expect(await filter(negative)).toBe(negative);
+it.each(cases)("blocks %s and allows its invalid counterpart", async (_name, positive, negative) => {
+  expect(await matches(positive)).toBe(true);
+  expect(await matches(negative)).toBe(false);
 });
 
-it("keeps the existing node and replacement IDs within the persisted/isolated contract", () => {
+it("keeps the existing node and IDs within the persisted/isolated contract", () => {
   expect(plugin.name).toBe("ID numbers");
   expect(Buffer.byteLength(plugin.source)).toBeLessThanOrEqual(PII_SOURCE_MAX_BYTES);
   expect(PiiSnapshotSchema.safeParse({ revision: 0, plugins: PII_DEFAULTS.map(({ source: _source, ...item }) => ({ ...item, enabled: true })) }).success).toBe(true);
@@ -60,22 +58,22 @@ it("keeps the existing node and replacement IDs within the persisted/isolated co
 });
 
 it.each([
-  ['{"ssn": "219099999"}', `{"ssn": "${marker}"}`],
-  ["'SiN': '123456782'", `'SiN': '${marker}'`],
-  ["social_security_number=219099999", `social_security_number=${marker}`],
-  ["Numéro d'assurance sociale: 123456782", `Numéro d'assurance sociale: ${marker}`],
-  ["国民の個人番号：621498320257", `国民の個人番号：${marker}`],
-  ["マイナンバー 621498320257", `マイナンバー ${marker}`],
-  ["주민등록번호: 8501021234567", `주민등록번호: ${marker}`],
-  ["numéro de sécurité sociale: 184127645108946", `numéro de sécurité sociale: ${marker}`],
-  ["Steueridentifikationsnummer 36574261809", `Steueridentifikationsnummer ${marker}`],
-  ["आधार संख्या: 234567890124", `आधार संख्या: ${marker}`],
-  ["CNI n°: A1B2C3D4E", `CNI n°: ${marker}`],
-  ["IdNr.: 36 574 261 809", `IdNr.: ${marker}`],
-  ["Steuer-ID: 65929970489", `Steuer-ID: ${marker}`],
-  ["a123456(3), 12345678z.", `${marker}, ${marker}.`],
-])("recognizes labeled, JSON, local-language and case variants: %s", async (input, output) => {
-  expect(await filter(input)).toBe(output);
+  '{"ssn": "219099999"}',
+  "'SiN': '123456782'",
+  "social_security_number=219099999",
+  "Numéro d'assurance sociale: 123456782",
+  "国民の個人番号：621498320257",
+  "マイナンバー 621498320257",
+  "주민등록번호: 8501021234567",
+  "numéro de sécurité sociale: 184127645108946",
+  "Steueridentifikationsnummer 36574261809",
+  "आधार संख्या: 234567890124",
+  "CNI n°: A1B2C3D4E",
+  "IdNr.: 36 574 261 809",
+  "Steuer-ID: 65929970489",
+  "a123456(3), 12345678z.",
+])("recognizes labeled, JSON, local-language and case variants: %s", async (input) => {
+  expect(await matches(input)).toBe(true);
 });
 
 it.each([
@@ -94,62 +92,61 @@ it.each([
   "order-12345678Z", "12345678Z-part", "/files/12345678Z/data", "12345678Z.json",
   "SSN: 12190999990", "SIN: 0123456782", "00000000-0000-0000-0000-123456782000",
   "aabbccdd11010519491231002Xaabbccdd", "SSN: 219-09-9999-01", "SIN: 123 456 782 9", "TFN: 876 543 210 9",
-])("preserves non-IDs, invalid structure and token/label boundaries: %s", async input => {
-  expect(await filter(input)).toBe(input);
+])("allows non-IDs, invalid structure and token/label boundaries: %s", async (input) => {
+  expect(await matches(input)).toBe(false);
 });
 
 it("handles a multi-country message and maximum-size adversarial numeric input inside the real QuickJS budget", async () => {
-  const input = 'SSN: 219099999; SIN: 123456782; NINO: AB123456C; 12345678Z; My Number: 621498320257; CPF: 28001238938.';
-  expect(await filter(input)).toBe(`SSN: ${marker}; SIN: ${marker}; NINO: ${marker}; ${marker}; My Number: ${marker}; CPF: ${marker}.`);
-  for (const input of ["9".repeat(PII_TEXT_MAX_BYTES), "A".repeat(PII_TEXT_MAX_BYTES), "1234 ".repeat(204)]) {
-    expect(await filter(input)).toBe(input);
+  const input = "SSN: 219099999; SIN: 123456782; NINO: AB123456C; 12345678Z; My Number: 621498320257; CPF: 28001238938.";
+  expect(await matches(input)).toBe(true);
+  for (const adv of ["9".repeat(PII_TEXT_MAX_BYTES), "A".repeat(PII_TEXT_MAX_BYTES), "1234 ".repeat(204)]) {
+    expect(await matches(adv)).toBe(false);
   }
 });
 
-
-it("preserves unlabeled ordinary references through the entire default filter chain, while redacting labeled IDs", async () => {
+it("allows unlabeled ordinary references through the entire default filter chain while blocking labeled IDs", async () => {
   const directory = mkdtempSync(join(tmpdir(), "pii-id-chain-"));
   const store = new PiiStore(directory);
   try {
-    expect(await filter("13800138018")).toBe("13800138018");
-    expect(await store.filter("a", "13800138018")).toBe("[REDACTED_PHONE]");
-    expect(await store.filter("a", "CPF: 13800138018")).toBe(`CPF: ${marker}`);
+    expect(await matches("13800138018")).toBe(false);
+    expect((await store.filterWithResult("a", "13800138018")).triggeredFilters.map((f) => f.id)).toEqual(["builtin.phones"]);
+    expect((await store.filterWithResult("a", "CPF: 13800138018")).triggeredFilters.map((f) => f.id)).toContain("builtin.id-cards");
     const input = "orders: 219099999, 123456782, 36574261809, 184127645108946, 234567890124, 621498320257, 8501021234567, 876543210, 28001238938.";
-    expect(await store.filter("a", input)).toBe(input);
-    const mixed = 'SSN: 219099999; SIN: 123456782; NINO: AB123456C; 12345678Z; My Number: 621498320257; CPF: 28001238938; order 219099999.';
-    const output = `SSN: ${marker}; SIN: ${marker}; NINO: ${marker}; ${marker}; My Number: ${marker}; CPF: ${marker}; order 219099999.`;
-    expect(await store.filter("a", mixed)).toBe(output);
+    expect(await store.filter("a", input)).toBe(false);
+    const mixed = "SSN: 219099999; SIN: 123456782; NINO: AB123456C; 12345678Z; My Number: 621498320257; CPF: 28001238938; order 219099999.";
+    expect(await store.filter("a", mixed)).toBe(true);
     expect(await store.manage("a", { action: "preview", text: mixed, expectedRevision: 0 }))
-      .toMatchObject({ status: "complete", output });
+      .toMatchObject({ status: "complete", output: mixed, triggeredFilters: [{ id: plugin.id, name: plugin.name }] });
     await store.manage("a", { action: "setEnabled", pluginId: plugin.id, enabled: false, expectedRevision: 0 });
-    expect(await store.filter("a", mixed)).toBe(mixed);
+    expect(await store.filter("a", mixed)).toBe(false);
     await store.manage("a", { action: "remove", pluginId: plugin.id, expectedRevision: 1 });
-    expect(await store.filter("a", mixed)).toBe(mixed);
-    expect(await store.filter("a", "phone: 13800138000; card: 4111 1111 1111 1111")).toBe("phone: [REDACTED_PHONE]; card: [REDACTED_BANK_CARD]");
+    expect(await store.filter("a", mixed)).toBe(false);
+    expect((await store.filterWithResult("a", "phone: 13800138000; card: 4111 1111 1111 1111")).triggeredFilters.map((f) => f.id))
+      .toEqual(["builtin.phones", "builtin.bank-cards"]);
   } finally { await store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
-it("keeps initialized rule copies, flags, custom nodes and order unchanged on restart", async () => {
+it("keeps user-modified rule copies, flags, custom nodes and order unchanged on restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "pii-id-existing-"));
   const store = new PiiStore(directory);
   let restarted: PiiStore | undefined;
   try {
-    await store.local("a", { action: "add", name: "custom", description: "retained fixture", source: 'export default (text: string) => text.replaceAll("project-private", "[CUSTOM]");' });
+    await store.local("a", { action: "add", name: "custom", description: "retained fixture", source: 'export default (text: string) => text.includes("project-private");' });
     await store.manage("a", { action: "setEnabled", pluginId: "builtin.emails", enabled: false, expectedRevision: 1 });
     const file = join(directory, "a", "pii", "pipelines.json");
     const saved = JSON.parse(readFileSync(file, "utf8"));
     const idNode = saved.plugins.find((item: { id: string }) => item.id === plugin.id);
     idNode.name = "Chinese ID cards";
     idNode.description = "An already initialized local source copy";
-    idNode.source = 'export default (text: string) => text;';
+    idNode.source = "export default () => false;";
     const bytes = JSON.stringify(saved);
     writeFileSync(file, bytes);
     restarted = new PiiStore(directory);
     expect(restarted.list("a").plugins.map(item => [item.id, item.enabled])).toEqual(saved.plugins.map((item: { id: string; enabled: boolean }) => [item.id, item.enabled]));
     expect(restarted.list("a").plugins.find(item => item.id === plugin.id)?.name).toBe("Chinese ID cards");
-    expect(await restarted.filter("a", "SSN: 219099999 project-private person@company.cn")).toBe("SSN: 219099999 [CUSTOM] person@company.cn");
+    expect((await restarted.filterWithResult("a", "SSN: 219099999 project-private person@company.cn")).triggeredFilters.map((f) => f.name)).toEqual(["custom"]);
     expect(readFileSync(file, "utf8")).toBe(bytes);
     expect(restarted.list("fresh").plugins.find(item => item.id === plugin.id)?.name).toBe("ID numbers");
-    expect(await restarted.filter("fresh", "SSN: 219099999")).toBe(`SSN: ${marker}`);
+    expect(await restarted.filter("fresh", "SSN: 219099999")).toBe(true);
   } finally { await restarted?.close(); await store.close(); rmSync(directory, { recursive: true, force: true }); }
 });

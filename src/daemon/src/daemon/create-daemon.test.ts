@@ -3658,17 +3658,19 @@ describe("createDaemon — inactive bot PII management", () => {
       expect(listed.snapshot?.plugins).toHaveLength(5);
       expect(await credentialProxyHarness.pii!.local("inactive", { action: "list" })).toMatchObject({ revision: 0, plugins: expect.any(Array) });
       expect(await credentialProxyHarness.pii!.filterWithResult("inactive", "person@company.cn")).toEqual({
-        text: "[REDACTED_EMAIL]",
+        text: "person@company.cn",
         triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
-        spans: [{ start: 0, end: 16, filterId: "builtin.emails", filterName: "Email addresses" }],
       });
       const configFile = join(workingDirectoryBase, "inactive", "pii", "pipelines.json");
       const configuration = readFileSync(configFile, "utf8");
       expect(await manage("preview", { action: "preview", text: "person@company.cn", expectedRevision: 0 }))
-        .toMatchObject({ status: "complete", output: "[REDACTED_EMAIL]" });
+        .toMatchObject({
+          status: "complete",
+          output: "person@company.cn",
+          triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
+        });
       expect(readFileSync(configFile, "utf8")).toBe(configuration);
       expect(JSON.stringify(logger.calls)).not.toContain("person@company.cn");
-      expect(JSON.stringify(logger.calls)).not.toContain("[REDACTED_EMAIL]");
       bound = false;
       expect(await manage("after-unbind")).toEqual({ status: "error", code: "PII_BOT_NOT_FOUND" });
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/daemon/bots"))).toBe(true);

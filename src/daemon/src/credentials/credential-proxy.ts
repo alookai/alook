@@ -12,6 +12,7 @@ import {
   type VoucherRegistration,
 } from "./credential-broker.js";
 import { isLocalRef } from "../server/contract.js";
+import { notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
   checkLocalRefBodyBarrier,
@@ -118,6 +119,7 @@ export async function startCredentialProxy(
   const onPullSettled = options.onInboxPullSettled;
   const onProxyRequest = options.onProxyRequest;
   const pullSendAlignmentGuard = new PullSendAlignmentGuard(options.pullSendAlignment);
+  const piiAlertCooldowns = new Map<string, number>();
   const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
   const reportInboxPullObservationError = (failure: InboxPullObservationFailure): void => {
     try {
@@ -274,6 +276,23 @@ export async function startCredentialProxy(
         matched,
         piiProxy,
         ackBeacons,
+        onPiiError: (error) => {
+          if (reg.workThread) return;
+          notifyOwnerOnBrokenPiiFilter({
+            botId: reg.agentId,
+            upstreamBaseUrl: broker.upstreamBaseUrl,
+            upstreamToken: reg.runnerKey,
+            extraHeaders: {
+              [broker.headerNames.agentId]: reg.agentId,
+              [broker.headerNames.client]: broker.clientLabel,
+              [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+            },
+            ownerHandle: options.resolveOwnerHandle?.(reg.agentId),
+            error,
+            cooldowns: piiAlertCooldowns,
+            cooldownMs: options.piiErrorAlertCooldownMs,
+          });
+        },
       });
       if (prepared.handled) return;
       let { filteredBody } = prepared;

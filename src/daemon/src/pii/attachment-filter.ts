@@ -14,8 +14,9 @@ export const PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT =
 const PII_SCAN_WINDOW_CHARS = 16 * 1024;
 const PII_SCAN_OVERLAP_CHARS = 2048;
 const PII_SCAN_EDGE_EXPAND_MAX_CHARS = 1024;
-const PII_SCAN_BATCH_SIZE = 16;
+const PII_SCAN_BATCH_SIZE = 8;
 const PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS = 30_000;
+const PII_ATTACHMENT_SCAN_TIMEOUT_MS = 8_000;
 const MAX_PEM_LABEL_CHARS = 64;
 const BINARY_SMALL_BYTE_LIMIT = 4 * 1024;
 const BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES = 64 * 1024;
@@ -604,14 +605,25 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly string[]): Promise<void> {
+function assertScanBudget(deadlineMs: number): void {
+  if (Date.now() > deadlineMs) {
+    throw new PiiError("PII_PLUGIN_TIMEOUT", undefined, {
+      message: "Attachment PII scan timed out.",
+      hint: "Local PII scan exceeded the 8s time budget (likely due to a slow custom filter on a large text upload). Simplify custom regexes or split the file.",
+    });
+  }
+}
+
+async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly string[], deadlineMs: number): Promise<void> {
   if (segments.length === 0) return;
+  assertScanBudget(deadlineMs);
   let triggeredFilters: { id: string; name: string }[];
   if (pii.filterBatchWithResult) {
-    triggeredFilters = (await pii.filterBatchWithResult(botId, segments)).triggeredFilters;
+    triggeredFilters = (await pii.filterBatchWithResult(botId, segments, { stopOnTrigger: true, priority: "low" })).triggeredFilters;
   } else {
     const triggeredById = new Map<string, { id: string; name: string }>();
     for (const segment of segments) {
+      assertScanBudget(deadlineMs);
       for (const filter of (await pii.filterWithResult(botId, segment)).triggeredFilters) {
         if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
       }
@@ -622,17 +634,17 @@ async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly
   if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
 }
 
-async function scanTextForPii(pii: PiiProxy, botId: string, text: string): Promise<void> {
+async function scanTextForPii(pii: PiiProxy, botId: string, text: string, deadlineMs: number): Promise<void> {
   if (text.length === 0) return;
   if (text.length <= PII_SCAN_WINDOW_CHARS) {
-    await scanSegmentBatch(pii, botId, [text]);
+    await scanSegmentBatch(pii, botId, [text], deadlineMs);
     return;
   }
 
   const pemProbes = collectLargePemProbes(text);
   for (let i = 0; i < pemProbes.length; i += PII_SCAN_BATCH_SIZE) {
     if (i > 0) await yieldToEventLoop();
-    await scanSegmentBatch(pii, botId, pemProbes.slice(i, i + PII_SCAN_BATCH_SIZE));
+    await scanSegmentBatch(pii, botId, pemProbes.slice(i, i + PII_SCAN_BATCH_SIZE), deadlineMs);
   }
 
   const step = PII_SCAN_WINDOW_CHARS - PII_SCAN_OVERLAP_CHARS;
@@ -644,7 +656,7 @@ async function scanTextForPii(pii: PiiProxy, botId: string, text: string): Promi
     batch.push(text.slice(start, end));
     if (batch.length >= PII_SCAN_BATCH_SIZE || rawEnd === text.length) {
       if (batchesCompleted > 0) await yieldToEventLoop();
-      await scanSegmentBatch(pii, botId, batch);
+      await scanSegmentBatch(pii, botId, batch, deadlineMs);
       batch.length = 0;
       batchesCompleted += 1;
     }
@@ -656,11 +668,12 @@ async function scanBytesForPii(
   pii: PiiProxy,
   botId: string,
   bytes: Uint8Array,
+  deadlineMs: number,
   filename?: string | null,
   contentType?: string | null,
 ): Promise<void> {
   for (const text of iteratePiiScanTexts(bytes, filename, contentType)) {
-    await scanTextForPii(pii, botId, text);
+    await scanTextForPii(pii, botId, text, deadlineMs);
   }
 }
 
@@ -748,6 +761,7 @@ function readBoundedRequestBody(
 
 export interface AttachmentPiiFilterOptions {
   idleReadTimeoutMs?: number;
+  scanTimeoutMs?: number;
 }
 
 export interface AttachmentPiiFilterResult {
@@ -778,9 +792,10 @@ export async function filterPiiAttachmentUploadRequest(
     PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT,
     options?.idleReadTimeoutMs ?? PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS,
   );
+  const deadlineMs = Date.now() + (options?.scanTimeoutMs ?? PII_ATTACHMENT_SCAN_TIMEOUT_MS);
 
   if (mediaType !== "multipart/form-data") {
-    await scanBytesForPii(pii, botId, rawBody, undefined, contentType);
+    await scanBytesForPii(pii, botId, rawBody, deadlineMs, undefined, contentType);
     return { kind: "buffered", body: rawBody, triggeredFilters: [] };
   }
 
@@ -793,17 +808,19 @@ export async function filterPiiAttachmentUploadRequest(
     collectFilenameScanStrings(part, metadataStrings);
     for (const val of part.extraHeaderValues) metadataStrings.push(val);
   }
-  if (metadataStrings.length > 0) await scanTextForPii(pii, botId, metadataStrings.join("\n"));
+  if (metadataStrings.length > 0) await scanTextForPii(pii, botId, metadataStrings.join("\n"), deadlineMs);
 
   for (const part of parts) {
     const effectiveFilename = isTextAttachmentFilename(part.filename)
       ? part.filename
       : (part.filenameStar ?? part.filename);
     const effectiveContentType = part.contentType ?? (effectiveFilename !== undefined ? undefined : "text/plain");
-    await scanBytesForPii(pii, botId, part.bytes, effectiveFilename, effectiveContentType);
+    await scanBytesForPii(pii, botId, part.bytes, deadlineMs, effectiveFilename, effectiveContentType);
     if (part.transferEncoding === "base64" && part.bytes.byteLength > 0) {
       const decoded = Buffer.from(part.bytes.toString("latin1"), "base64");
-      if (decoded.byteLength > 0) await scanBytesForPii(pii, botId, decoded, effectiveFilename, effectiveContentType);
+      if (decoded.byteLength > 0) {
+        await scanBytesForPii(pii, botId, decoded, deadlineMs, effectiveFilename, effectiveContentType);
+      }
     }
   }
 

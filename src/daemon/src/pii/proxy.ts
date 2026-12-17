@@ -2,14 +2,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   ALOOK_DOC_MAX_BYTES,
   AlookDocUpdateSchema,
-  BOT_IM_EXTERNAL_SEND_MAX_BYTES,
   CommunityAgentSendRequestSchema,
-  DECISION_CARD_MAX_BYTES,
   DecisionCardInputSchema,
   ExternalSendRequestSchema,
   PiiLocalRequestSchema,
-  PII_TEXT_MAX_BYTES,
-  decisionCardUtf8Bytes,
   type DecisionCardInput,
 } from "@alook/shared";
 import type { PiiStore } from "./store.js";
@@ -19,10 +15,11 @@ import { LOCAL_PII_PATH } from "./constants.js";
 export { LOCAL_PII_PATH };
 export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local"> & Partial<Pick<PiiStore, "filterBatchWithResult">>;
 
-async function readJson(
-  request: IncomingMessage,
-  maxBytes = 64 * 1024,
-): Promise<Record<string, unknown>> {
+const RUNTIME_BROKEN_FILTER_CODES = new Set(["PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT"]);
+const DEFAULT_OWNER_ALERT_COOLDOWN_MS = 5 * 60_000;
+const MAX_OWNER_ALERT_COOLDOWN_ENTRIES = 256;
+
+async function readJson(request: IncomingMessage, maxBytes = 64 * 1024): Promise<Record<string, unknown>> {
   if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")
     || (request.headers["content-encoding"] && request.headers["content-encoding"] !== "identity")) {
     request.resume();
@@ -52,9 +49,7 @@ async function readJson(
       clearTimeout(timer);
       try {
         let buf = Buffer.concat(chunks);
-        if (buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-          buf = buf.subarray(3);
-        }
+        if (buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) buf = buf.subarray(3);
         const value: unknown = JSON.parse(buf.toString("utf8"));
         if (!value || typeof value !== "object" || Array.isArray(value)) throw 0;
         finished = true;
@@ -64,9 +59,7 @@ async function readJson(
   });
 }
 
-export function createPiiBlockedError(
-  triggeredFilters: readonly { id: string; name: string }[],
-): PiiError {
+export function createPiiBlockedError(triggeredFilters: readonly { id: string; name: string }[]): PiiError {
   const names = triggeredFilters.map((filter) => filter.name).join(", ");
   return new PiiError("PII_BLOCKED", undefined, {
     message: `Blocked locally by PII filter (${names}).`,
@@ -87,6 +80,56 @@ export function writePiiError(response: ServerResponse, error: unknown): void {
   }));
 }
 
+function sanitizeAlertLabel(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80);
+}
+
+export function notifyOwnerOnBrokenPiiFilter(params: {
+  botId: string;
+  upstreamBaseUrl: string;
+  upstreamToken: string;
+  extraHeaders?: Record<string, string>;
+  ownerHandle?: string;
+  error: unknown;
+  cooldowns: Map<string, number>;
+  cooldownMs?: number;
+}): void {
+  const { botId, upstreamBaseUrl, upstreamToken, extraHeaders, ownerHandle, error, cooldowns, cooldownMs = DEFAULT_OWNER_ALERT_COOLDOWN_MS } = params;
+  if (!(error instanceof PiiError) || !RUNTIME_BROKEN_FILTER_CODES.has(error.code)) return;
+  const peer = ownerHandle?.trim().replace(/^@/, "");
+  if (!peer || !upstreamToken) return;
+  const key = `${botId}\0${error.pluginId ?? "unknown"}\0${error.code}`;
+  const now = Date.now();
+  const prev = cooldowns.get(key);
+  if (prev !== undefined && now - prev < cooldownMs) return;
+  if (cooldowns.size >= MAX_OWNER_ALERT_COOLDOWN_ENTRIES) {
+    const oldest = cooldowns.keys().next().value;
+    if (oldest !== undefined) cooldowns.delete(oldest);
+  }
+  cooldowns.set(key, now);
+
+  const safeName = error.pluginName ? sanitizeAlertLabel(error.pluginName) : "";
+  const safeId = error.pluginId ? sanitizeAlertLabel(error.pluginId) : "";
+  const label = safeName && safeId ? `"${safeName}" (${safeId})` : safeName ? `"${safeName}"` : safeId || "a privacy filter";
+  const reason = error.code === "PII_PLUGIN_TIMEOUT"
+    ? "timed out"
+    : error.code === "PII_INVALID_RESULT"
+      ? "did not return a boolean (true/false)"
+      : "threw an error";
+  const text = `Privacy filter ${label} ${reason}, which blocks this bot from sending messages or uploads. You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.`;
+
+  void fetch(`${upstreamBaseUrl.replace(/\/+$/, "")}/api/community/channels/resolve/messages`, {
+    method: "POST",
+    headers: {
+      ...extraHeaders,
+      authorization: `Bearer ${upstreamToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ channel: `/.dm/${peer}`, content: { text }, force: true }),
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => {});
+}
+
 export async function handleLocalPii(request: IncomingMessage, response: ServerResponse, botId: string, pii?: PiiProxy): Promise<void> {
   try {
     if (!pii) throw new PiiError("PII_UNAVAILABLE");
@@ -99,17 +142,28 @@ export async function handleLocalPii(request: IncomingMessage, response: ServerR
   } catch (error) { writePiiError(response, error); }
 }
 
-async function filterQuestionPii(
-  rawQuestion: unknown,
-  botId: string,
-  pii: PiiProxy,
-): Promise<{ question: DecisionCardInput; triggeredFilters: { id: string; name: string }[] }> {
+async function checkTextsForPii(pii: PiiProxy, botId: string, texts: readonly string[]): Promise<void> {
+  if (texts.length === 0) return;
+  let triggeredFilters: { id: string; name: string }[];
+  if (pii.filterBatchWithResult) {
+    triggeredFilters = (await pii.filterBatchWithResult(botId, texts)).triggeredFilters;
+  } else {
+    const triggeredById = new Map<string, { id: string; name: string }>();
+    for (const value of texts) {
+      for (const filter of (await pii.filterWithResult(botId, value)).triggeredFilters) {
+        if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
+      }
+    }
+    triggeredFilters = [...triggeredById.values()];
+  }
+  if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
+}
+
+async function filterQuestionPii(rawQuestion: unknown, botId: string, pii: PiiProxy): Promise<DecisionCardInput> {
   const parsed = DecisionCardInputSchema.safeParse(rawQuestion);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-
-  const source = parsed.data;
-  const fields: string[] = [source.summary];
-  for (const question of source.questions) {
+  const fields: string[] = [parsed.data.summary];
+  for (const question of parsed.data.questions) {
     if (question.header !== undefined) fields.push(question.header);
     fields.push(question.question);
     for (const option of question.options) {
@@ -117,63 +171,8 @@ async function filterQuestionPii(
       if (option.description !== undefined) fields.push(option.description);
     }
   }
-
-  let filteredFields: string[];
-  let triggeredFilters: { id: string; name: string }[];
-  if (pii.filterBatchWithResult) {
-    const batch = await pii.filterBatchWithResult(botId, fields);
-    filteredFields = batch.texts;
-    triggeredFilters = batch.triggeredFilters;
-  } else {
-    const triggeredById = new Map<string, { id: string; name: string }>();
-    filteredFields = [];
-    for (const value of fields) {
-      const result = await pii.filterWithResult(botId, value);
-      for (const filter of result.triggeredFilters) {
-        if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
-      }
-      filteredFields.push(result.text);
-    }
-    triggeredFilters = [...triggeredById.values()];
-  }
-
-  let cursor = 0;
-  const take = (): string => filteredFields[cursor++]!;
-  const summary = take();
-  const questions = source.questions.map((question) => {
-    const header = question.header !== undefined ? take() : undefined;
-    const prompt = take();
-    const options = question.options.map((option) => {
-      const label = take();
-      const description = option.description !== undefined ? take() : undefined;
-      return {
-        ...(option.id !== undefined ? { id: option.id } : {}),
-        label,
-        ...(description !== undefined ? { description } : {}),
-        ...(option.recommended !== undefined ? { recommended: option.recommended } : {}),
-      };
-    });
-    return {
-      ...(question.id !== undefined ? { id: question.id } : {}),
-      ...(header !== undefined ? { header } : {}),
-      question: prompt,
-      ...(question.multiSelect !== undefined ? { multiSelect: question.multiSelect } : {}),
-      ...(question.allowOther !== undefined ? { allowOther: question.allowOther } : {}),
-      options,
-    };
-  });
-
-  const filtered = {
-    ...(source.mentions !== undefined ? { mentions: source.mentions } : {}),
-    summary,
-    questions,
-  };
-  if (decisionCardUtf8Bytes(filtered) > DECISION_CARD_MAX_BYTES) {
-    throw new PiiError("PII_OUTPUT_TOO_LARGE");
-  }
-  const validated = DecisionCardInputSchema.safeParse(filtered);
-  if (!validated.success) throw new PiiError("PII_INVALID_RESULT");
-  return { question: validated.data, triggeredFilters };
+  await checkTextsForPii(pii, botId, fields);
+  return parsed.data;
 }
 
 export async function filterPiiRequest(
@@ -187,8 +186,6 @@ export async function filterPiiRequest(
   channel?: string;
 }> {
   const body = await readJson(request);
-  // Strip proxy-only `ack` and caller-supplied `ackCursors`/`piiSpans` before schema
-  // validation so `piiSend` and non-PII send handle them identically.
   const rawAck = body.ack;
   delete body.ack;
   delete body.ackCursors;
@@ -200,36 +197,17 @@ export async function filterPiiRequest(
     throw new PiiError("PII_INVALID_REQUEST");
   }
   if (body.question !== undefined) {
-    if (((content as { text?: string }).text ?? "").trim().length > 0) {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
-    const filteredQuestion = await filterQuestionPii(body.question, botId, pii);
-    if (filteredQuestion.triggeredFilters.length > 0) {
-      throw createPiiBlockedError(filteredQuestion.triggeredFilters);
-    }
+    if (((content as { text?: string }).text ?? "").trim().length > 0) throw new PiiError("PII_INVALID_REQUEST");
+    body.question = await filterQuestionPii(body.question, botId, pii);
     body.content = { ...content, text: "" };
-    body.question = filteredQuestion.question;
-    if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
-    return {
-      bodyObj: body,
-      rawAck,
-      triggeredFilters: [],
-      ...(channel ? { channel } : {}),
-    };
+  } else {
+    const text = (content as { text?: string }).text ?? "";
+    const { triggeredFilters } = await pii.filterWithResult(botId, text);
+    if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
+    body.content = { ...content, text };
   }
-  const { text, triggeredFilters } = await pii.filterWithResult(botId, (content as { text?: string }).text ?? "");
-  if (triggeredFilters.length > 0) {
-    throw createPiiBlockedError(triggeredFilters);
-  }
-  if (Buffer.byteLength(text, "utf8") > PII_TEXT_MAX_BYTES) throw new PiiError("PII_OUTPUT_TOO_LARGE");
-  body.content = { ...content, text };
   if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
-  return {
-    bodyObj: body,
-    rawAck,
-    triggeredFilters: [],
-    ...(channel ? { channel } : {}),
-  };
+  return { bodyObj: body, rawAck, triggeredFilters: [], ...(channel ? { channel } : {}) };
 }
 
 export async function filterPiiExternalSendRequest(
@@ -247,39 +225,19 @@ export async function filterPiiExternalSendRequest(
   const parsed = ExternalSendRequestSchema.safeParse(raw);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
   const attachments = parsed.data.attachments ?? [];
-  if (!pii || parsed.data.text.length === 0) {
-    const payload = {
-      externalRef: parsed.data.externalRef,
-      text: parsed.data.text,
-      ...(attachments.length > 0 ? { attachments } : {}),
-    };
-    return {
-      body: Buffer.from(JSON.stringify(payload)),
-      externalRef: parsed.data.externalRef,
-      text: parsed.data.text,
-      attachments,
-      triggeredFilters: [],
-    };
+  if (pii && parsed.data.text.length > 0) {
+    const { triggeredFilters } = await pii.filterWithResult(botId, parsed.data.text);
+    if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
   }
-  const { text, triggeredFilters } = await pii.filterWithResult(botId, parsed.data.text);
-  if (triggeredFilters.length > 0) {
-    throw createPiiBlockedError(triggeredFilters);
-  }
-  if (Buffer.byteLength(text, "utf8") > BOT_IM_EXTERNAL_SEND_MAX_BYTES) {
-    throw new PiiError("PII_OUTPUT_TOO_LARGE");
-  }
-  const next = {
+  const payload = {
     externalRef: parsed.data.externalRef,
-    text,
+    text: parsed.data.text,
     ...(attachments.length > 0 ? { attachments } : {}),
   };
-  if (!ExternalSendRequestSchema.safeParse(next).success) {
-    throw new PiiError("PII_INVALID_RESULT");
-  }
   return {
-    body: Buffer.from(JSON.stringify(next)),
-    externalRef: next.externalRef,
-    text: next.text,
+    body: Buffer.from(JSON.stringify(payload)),
+    externalRef: payload.externalRef,
+    text: payload.text,
     attachments,
     triggeredFilters: [],
   };
@@ -289,66 +247,26 @@ export async function filterPiiDocUpdateRequest(
   request: IncomingMessage,
   botId: string,
   pii: PiiProxy,
-): Promise<{
-  body: Buffer;
-  triggeredFilters: { id: string; name: string }[];
-}> {
+): Promise<{ body: Buffer; triggeredFilters: { id: string; name: string }[] }> {
   const raw = await readJson(request, ALOOK_DOC_MAX_BYTES + 64 * 1024);
   const parsed = AlookDocUpdateSchema.safeParse(raw);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-
   const { markdown, title, themeCss, ifMatch } = parsed.data;
   const fields: string[] = [markdown];
   if (title !== undefined) fields.push(title);
   if (typeof themeCss === "string" && themeCss.length > 0) fields.push(themeCss);
-
-  let filteredFields: string[];
-  let triggeredFilters: { id: string; name: string }[];
-  if (pii.filterBatchWithResult) {
-    const batch = await pii.filterBatchWithResult(botId, fields);
-    filteredFields = batch.texts;
-    triggeredFilters = batch.triggeredFilters;
-  } else {
-    const triggeredById = new Map<string, { id: string; name: string }>();
-    filteredFields = [];
-    for (const value of fields) {
-      const result = await pii.filterWithResult(botId, value);
-      for (const filter of result.triggeredFilters) {
-        if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
-      }
-      filteredFields.push(result.text);
-    }
-    triggeredFilters = [...triggeredById.values()];
-  }
-
-  if (triggeredFilters.length > 0) {
-    throw createPiiBlockedError(triggeredFilters);
-  }
-
-  const nextMarkdown = filteredFields[0]!;
-  const nextTitle = title !== undefined ? filteredFields[1]! : undefined;
-  if (Buffer.byteLength(nextMarkdown, "utf8") > ALOOK_DOC_MAX_BYTES) {
-    throw new PiiError("PII_OUTPUT_TOO_LARGE");
-  }
-  const nextPayload = {
-    markdown: nextMarkdown,
-    ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+  await checkTextsForPii(pii, botId, fields);
+  const payload = {
+    markdown,
+    ...(title !== undefined ? { title } : {}),
     ...(themeCss !== undefined ? { themeCss } : {}),
     ifMatch,
   };
-  if (!AlookDocUpdateSchema.safeParse(nextPayload).success) {
-    throw new PiiError("PII_INVALID_RESULT");
-  }
-  return {
-    body: Buffer.from(JSON.stringify(nextPayload)),
-    triggeredFilters: [],
-  };
+  return { body: Buffer.from(JSON.stringify(payload)), triggeredFilters: [] };
 }
 
 function collectJsonStrings(value: unknown, out: string[], depth = 0): void {
-  if (depth > 32) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
+  if (depth > 32) throw new PiiError("PII_INVALID_REQUEST");
   if (typeof value === "string") {
     if (value.length > 0) out.push(value);
     return;
@@ -358,9 +276,7 @@ function collectJsonStrings(value: unknown, out: string[], depth = 0): void {
     return;
   }
   if (value && typeof value === "object") {
-    for (const entry of Object.values(value as Record<string, unknown>)) {
-      collectJsonStrings(entry, out, depth + 1);
-    }
+    for (const entry of Object.values(value as Record<string, unknown>)) collectJsonStrings(entry, out, depth + 1);
   }
 }
 
@@ -369,36 +285,10 @@ export async function filterPiiJsonStringsRequest(
   botId: string,
   pii: PiiProxy,
   maxBytes = ALOOK_DOC_MAX_BYTES + 64 * 1024,
-): Promise<{
-  body: Buffer;
-  bodyObj: Record<string, unknown>;
-  triggeredFilters: { id: string; name: string }[];
-}> {
+): Promise<{ body: Buffer; bodyObj: Record<string, unknown>; triggeredFilters: { id: string; name: string }[] }> {
   const rawObj = await readJson(request, maxBytes);
   const strings: string[] = [];
   collectJsonStrings(rawObj, strings);
-  if (strings.length > 0) {
-    let triggeredFilters: { id: string; name: string }[];
-    if (pii.filterBatchWithResult) {
-      const batch = await pii.filterBatchWithResult(botId, strings);
-      triggeredFilters = batch.triggeredFilters;
-    } else {
-      const triggeredById = new Map<string, { id: string; name: string }>();
-      for (const value of strings) {
-        const result = await pii.filterWithResult(botId, value);
-        for (const filter of result.triggeredFilters) {
-          if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
-        }
-      }
-      triggeredFilters = [...triggeredById.values()];
-    }
-    if (triggeredFilters.length > 0) {
-      throw createPiiBlockedError(triggeredFilters);
-    }
-  }
-  return {
-    body: Buffer.from(JSON.stringify(rawObj), "utf8"),
-    bodyObj: rawObj,
-    triggeredFilters: [],
-  };
+  await checkTextsForPii(pii, botId, strings);
+  return { body: Buffer.from(JSON.stringify(rawObj), "utf8"), bodyObj: rawObj, triggeredFilters: [] };
 }

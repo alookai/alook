@@ -63,6 +63,8 @@ export interface CredentialProxyOptions {
   beforeForwardRequest?: (agentId: string, method: string, pathname: string) => Promise<void> | void;
   pullSendAlignment?: PullSendAlignmentGuardOptions;
   ackBeacons?: InboxAckBeaconStore;
+  resolveOwnerHandle?: (agentId: string) => string | undefined;
+  piiErrorAlertCooldownMs?: number;
 }
 
 export interface RunningProxy {

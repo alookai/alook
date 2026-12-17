@@ -219,7 +219,7 @@ describe("credential proxy attachment PII filtering", () => {
       action: "add",
       name: "Custom Codename",
       description: "Blocks custom secret token",
-      source: 'export default (text: string) => ({ text: text.replaceAll("TOPSECRET_CODENAME", "[REDACTED]"), triggered: text.includes("TOPSECRET_CODENAME") });',
+      source: 'export default (text: string) => text.includes("TOPSECRET_CODENAME");',
     });
 
     const cases: Array<[string, Buffer, string, string]> = [
@@ -248,7 +248,7 @@ describe("credential proxy attachment PII filtering", () => {
       action: "add",
       name: "CJK Secret",
       description: "Blocks CJK custom token",
-      source: 'export default (text: string) => ({ text: text.replaceAll("机密代号九号", "[REDACTED]"), triggered: text.includes("机密代号九号") });',
+      source: 'export default (text: string) => text.includes("机密代号九号");',
     });
 
     const cases: Array<[string, Buffer, string, string]> = [
@@ -425,7 +425,7 @@ describe("credential proxy attachment PII filtering", () => {
       action: "add",
       name: "Boom",
       description: "Throws on trigger",
-      source: 'export default (text: string) => { if (text.includes("CRASH_SECRET")) throw new Error(text); return { text, triggered: false }; };',
+      source: 'export default (text: string) => { if (text.includes("CRASH_SECRET")) throw new Error(text); return false; };',
     });
 
     const failRes = await upload(Buffer.from("contains CRASH_SECRET", "utf8"), "secret.txt", "text/plain");
@@ -538,7 +538,7 @@ describe("credential proxy attachment PII filtering", () => {
       action: "add",
       name: "Chinese Custom PII",
       description: "Blocks Chinese custom names and secret tags",
-      source: 'export default (text: string) => { const hit = text.includes("内部机密") || text.includes("张三"); return { text: text.replaceAll("内部机密", "[X]").replaceAll("张三", "[X]"), triggered: hit }; };',
+      source: 'export default (text: string) => text.includes("内部机密") || text.includes("张三");',
     });
 
     const cases: Array<[string, Buffer, string, string]> = [
@@ -612,7 +612,39 @@ describe("credential proxy attachment PII filtering", () => {
     ).join("\n");
     expect((await upload(Buffer.from(manyPems, "utf8"), "many-pems.txt", "text/plain")).status).toBe(200);
     expect(batchSpy).toHaveBeenCalled();
-    for (const call of batchSpy.mock.calls) expect(call[1].length).toBeLessThanOrEqual(16);
+    for (const call of batchSpy.mock.calls) expect(call[1].length).toBeLessThanOrEqual(8);
+
+    // Total attachment scan timeout budget fails closed with PII_PLUGIN_TIMEOUT + actionable hint
+    const slowPii = {
+      filterWithResult: async () => ({ text: "", triggeredFilters: [] }),
+      filterBatchWithResult: async () => {
+        await new Promise((r) => setTimeout(r, 25));
+        return { texts: [], triggeredFilters: [] };
+      },
+      local: store.local.bind(store),
+    };
+    const bigText = Buffer.from("ordinary clean line without secrets.\n".repeat(4_500), "utf8");
+    const budgetRaw = Buffer.concat([
+      Buffer.from("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"slow.txt\"\r\nContent-Type: text/plain\r\n\r\n"),
+      bigText,
+      Buffer.from("\r\n--b--\r\n"),
+    ]);
+    const budgetReq = Object.assign(Readable.from([budgetRaw]), {
+      headers: { "content-type": "multipart/form-data; boundary=b", "content-length": String(budgetRaw.byteLength) },
+    }) as unknown as IncomingMessage;
+    await expect(filterPiiAttachmentUploadRequest(budgetReq, "bot-a", slowPii, { scanTimeoutMs: 10 }))
+      .rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT", hint: expect.stringContaining("8s time budget") });
+
+    // Real 3-custom boolean QuickJS filters: 1 MiB text + 10 MiB PNG pass fast, and 5 MiB window-1 trigger early-stops fast
+    for (const [name, tok] of [["C1", "CUSTOM_ALPHA_9"], ["C2", "CUSTOM_BETA_9"], ["C3", "CUSTOM_GAMMA_9"]] as const) {
+      await store.local("bot-a", { action: "add", name, description: name, source: `export default (t: string) => t.includes("${tok}");` });
+    }
+    const clean1m = Buffer.from("Ordinary quarterly engineering status update line.\n".repeat(21_000), "utf8");
+    expect((await upload(clean1m, "clean-1m.txt", "text/plain")).status).toBe(200);
+    const earlyStop5m = Buffer.concat([Buffer.from("lead CUSTOM_GAMMA_9\n", "utf8"), Buffer.from("Ordinary safe line.\n".repeat(260_000), "utf8")]);
+    const tEarly = performance.now();
+    await expectErrorCode(await upload(earlyStop5m, "early-5m.txt", "text/plain"), "PII_BLOCKED", "3-custom early-stop");
+    expect(performance.now() - tEarly).toBeLessThan(1_000);
 
     const stalled = new PassThrough();
     const stalledReq = Object.assign(stalled, {

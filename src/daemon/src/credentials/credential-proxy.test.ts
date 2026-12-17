@@ -2179,7 +2179,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const ackBeacons = new InboxAckBeaconStore({ generateId: () => "p999" });
     ackBeacons.commitAccepted("bot-pii", "p999", [{ channel: "/Alook#5620/general", channelId: "ch_g", seq: 4 }]);
     const piiProxy = {
-      filterWithResult: async (_botId: string, text: string) => ({ text: text.replace("SECRET", "[REDACTED]"), triggeredFilters: [] }),
+      filterWithResult: async (_botId: string, text: string) => ({
+        text,
+        triggeredFilters: text.includes("SECRET") ? [{ id: "custom.secret", name: "Secret" }] : [],
+      }),
     } as never;
 
     const { broker, proxy, reg: sendOnly } = await createTestProxy({
@@ -2195,7 +2198,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const sendOnlyRes = await proxyRequest(proxy.url, sendOnly.voucher, "/api/community/channels/resolve/messages", {
       body: {
         channel: "/Alook#5620/general",
-        content: { text: "hello SECRET" },
+        content: { text: "hello clean" },
         ack: "p999",
         ackCursors: [{ channel: "/Alook#5620/forged", seq: 99 }],
       },
@@ -2203,15 +2206,23 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(sendOnlyRes.status).toBe(200);
     expect(upstreamBodies[0]).toEqual({
       channel: "/Alook#5620/general",
-      content: { text: "hello [REDACTED]" },
+      content: { text: "hello clean" },
     });
+    expect(ackBeacons.pendingCount("bot-pii")).toBe(1);
+
+    // 1b. piiProxy blocks sensitive text with 422 PII_BLOCKED without consuming beacon or forwarding upstream
+    const blockedRes = await proxyRequest(proxy.url, fullReg.voucher, "/api/community/channels/resolve/messages", {
+      body: { channel: "/Alook#5620/general", content: { text: "hello SECRET" }, ack: "p999" },
+    });
+    expect(blockedRes.status).toBe(422);
+    expect(upstreamBodies).toHaveLength(1);
     expect(ackBeacons.pendingCount("bot-pii")).toBe(1);
 
     // 2. piiProxy + send+read strips malformed caller ackCursors BEFORE schema validation AND expands daemon beacon!
     const sendRes = await proxyRequest(proxy.url, fullReg.voucher, "/api/community/channels/resolve/messages", {
       body: {
         channel: "/Alook#5620/general",
-        content: { text: "hello SECRET" },
+        content: { text: "hello clean" },
         ack: "p999",
         ackCursors: "malformed-caller-junk",
       },
@@ -2219,7 +2230,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(sendRes.status).toBe(200);
     expect(upstreamBodies[1]).toMatchObject({
       channel: "/Alook#5620/general",
-      content: { text: "hello [REDACTED]" },
+      content: { text: "hello clean" },
       ackCursors: [{ channel: "/Alook#5620/general", channelId: "ch_g", seq: 4 }],
     });
     expect(upstreamBodies[1]).not.toHaveProperty("ack");

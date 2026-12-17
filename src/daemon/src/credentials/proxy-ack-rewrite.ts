@@ -59,8 +59,14 @@ export async function prepareRequestBodyAndAckState(params: {
   matched: MatchedProxyRoute | null;
   piiProxy: PiiProxy | undefined;
   ackBeacons: InboxAckBeaconStore | undefined;
+  onPiiError?: (error: unknown) => void;
 }): Promise<PreparedRequestBodyResult> {
-  const { req, res, reg, matched, piiProxy, ackBeacons } = params;
+  const { req, res, reg, matched, piiProxy, ackBeacons, onPiiError } = params;
+  const failPii = (error: unknown): { handled: true } => {
+    writePiiError(res, error);
+    onPiiError?.(error);
+    return { handled: true };
+  };
   let filteredBody: Buffer | undefined;
   let filteredContentType: string | undefined;
   let filteredSendChannel: string | undefined;
@@ -112,8 +118,7 @@ export async function prepareRequestBodyAndAckState(params: {
       filteredBody = extFiltered.body;
       piiTriggeredFilters = extFiltered.triggeredFilters;
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.requestTransform === "piiSend") {
@@ -125,8 +130,7 @@ export async function prepareRequestBodyAndAckState(params: {
       if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
       filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.requestTransform === "piiDocWrite") {
@@ -135,8 +139,7 @@ export async function prepareRequestBodyAndAckState(params: {
       filteredBody = filtered.body;
       piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.requestTransform === "piiAttachmentUpload") {
@@ -146,8 +149,7 @@ export async function prepareRequestBodyAndAckState(params: {
       filteredContentType = filtered.contentType;
       piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (
@@ -176,8 +178,7 @@ export async function prepareRequestBodyAndAckState(params: {
         }
       }
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (isCommunitySend || isCommunityInboxPull || isWorkThreadPageArchive) {
