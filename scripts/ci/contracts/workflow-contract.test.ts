@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
@@ -2182,10 +2183,85 @@ describe("Push-on-release manifest sync contract", () => {
       mobileReleaseWorkflow.indexOf("\n  sync-release-manifest:\n"),
     )
     expect(mobileSyncJob).toContain("needs: build-android")
-    expect(mobileSyncJob).toContain("if: github.event_name == 'push'")
+    expect(mobileSyncJob).toContain("if: github.event_name == 'push' || inputs.publish_release == true")
     expect(mobileSyncJob).toContain("contents: read")
     expect(mobileSyncJob).toContain("id-token: write")
     expect(mobileSyncJob).toContain("uses: ./.github/workflows/sync-releases.yml")
+  })
+})
+
+describe.skipIf(process.platform === "win32")("Android workflow commands", () => {
+  const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+  type Step = { name: string, run: string, if?: string, "working-directory"?: string }
+  const yaml = knipRequire("yaml") as { parse(source: string): {
+    on: { workflow_dispatch: { inputs: Record<string, unknown> } }
+    jobs: Record<string, { steps: Step[] }>
+  } }
+
+  it("rejects off-main manual publication before calling gh", () => {
+    const mobile = yaml.parse(mobileReleaseWorkflow)
+    expect(mobile.on.workflow_dispatch.inputs.publish_release).toMatchObject({ type: "boolean", default: false })
+    const steps = mobile.jobs["build-android"].steps
+    const lookup = steps.find(step => step.name === "Resolve GitHub release")!
+    expect(lookup).not.toHaveProperty("continue-on-error")
+    expect(lookup.if).toBe("github.event_name == 'push' || inputs.publish_release == true")
+    for (const name of ["Attach APK to GitHub release", "Append Android download to release body"]) {
+      const write = steps.find(step => step.name === name)!
+      expect(steps.indexOf(lookup)).toBeLessThan(steps.indexOf(write))
+      expect(write.if).toBe(lookup.if)
+    }
+    const cwd = mkdtempSync(resolve(tmpdir(), "android-release-"))
+    try {
+      writeFileSync(resolve(cwd, "gh"), '#!/bin/sh\necho "$@" >> calls\n', { mode: 0o755 })
+      const run = (ref: string) => spawnSync("bash", ["-eo", "pipefail", "-c", lookup.run], {
+        cwd, encoding: "utf8", timeout: 5000,
+        env: { PATH: cwd + ":" + process.env.PATH, GITHUB_EVENT_NAME: "workflow_dispatch",
+          GITHUB_REF: ref, GITHUB_REPOSITORY: "example/repo", TAG: "v1.2.3" },
+      })
+      for (const ref of ["refs/heads/feature", "refs/tags/main"]) {
+        expect(run(ref).status).toBe(1)
+        expect(existsSync(resolve(cwd, "calls"))).toBe(false)
+      }
+      expect(run("refs/heads/main").status).toBe(0)
+      expect(readFileSync(resolve(cwd, "calls"), "utf8").trim()).toBe("release view v1.2.3 --repo example/repo")
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it("requires executed app cases after the unsigned APK build", () => {
+    const steps = yaml.parse(ciWorkflow).jobs["desktop-android"].steps
+    const build = steps.findIndex(step => step.run?.includes("pnpm tauri android build"))
+    expect(build).toBeGreaterThan(-1)
+    const step = steps[build + 1]
+    expect(step).not.toHaveProperty("if")
+    expect(step).not.toHaveProperty("continue-on-error")
+    expect(step["working-directory"]).toBe("src/desktop/src-tauri/gen/android")
+    const cwd = mkdtempSync(resolve(tmpdir(), "android-junit-"))
+    try {
+      writeFileSync(resolve(cwd, "gradlew"), '#!/bin/sh\necho "$@" > task\n', { mode: 0o755 })
+      const run = () => spawnSync("bash", ["-c", step.run], { cwd, encoding: "utf8", timeout: 5000 })
+      expect(run().status).toBe(1)
+      expect(readFileSync(resolve(cwd, "task"), "utf8").trim()).toBe(":app:testArm64DebugUnitTest")
+      const reports = resolve(cwd, "app/build/test-results/testArm64DebugUnitTest")
+      mkdirSync(reports, { recursive: true })
+      const check = (xml: string) => {
+        writeFileSync(resolve(reports, "TEST-app.xml"), xml)
+        return run()
+      }
+      const suite = (cases: string, tests: number, skipped = 0, failures = 0, errors = 0) =>
+        `<testsuite tests="${tests}" skipped="${skipped}" failures="${failures}" errors="${errors}">${cases}</testsuite>`
+      const skipped = "<testcase><skipped/></testcase>"
+      for (const xml of ["<bad", suite("", 0), suite("", 1), suite(skipped, 1, 1),
+        suite("<testcase><failure/></testcase>", 1, 0, 1), suite("<testcase><error/></testcase>", 1, 0, 0, 1)]) {
+        expect(check(xml).status, xml).toBe(1)
+      }
+      const mixed = check(suite("<testcase/>" + skipped, 2, 1))
+      expect(mixed.status, mixed.stderr).toBe(0)
+      expect(mixed.stdout).toContain("executed=1, skipped=1, failures=0, errors=0")
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
   })
 })
 
