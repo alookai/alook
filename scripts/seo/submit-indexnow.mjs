@@ -27,13 +27,16 @@ export const DISALLOWED_PATH_SEGMENTS = Object.freeze([
   "/workspaces",
 ])
 
+const XML_ENTITIES = Object.freeze({
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&apos;": "'",
+})
+
 function unescapeXmlEntities(value) {
-  return value
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
+  return value.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => XML_ENTITIES[entity] ?? entity)
 }
 
 export function extractSitemapLocs(xmlText) {

@@ -51,6 +51,10 @@ describe("submit-indexnow", () => {
     const locs = extractSitemapLocs(xml)
     expect(locs).toHaveLength(6)
 
+    expect(extractSitemapLocs(buildSitemapXml(["https://alook.ai/blog/a&amp;lt;b"]))).toEqual([
+      "https://alook.ai/blog/a&lt;b",
+    ])
+
     const validation = validateSitemapUrls(locs)
     expect(validation.rejected).toEqual([])
     expect(validation.duplicatesRemoved).toBe(1)
