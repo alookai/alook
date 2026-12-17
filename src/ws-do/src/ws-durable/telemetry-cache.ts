@@ -1,4 +1,4 @@
-import type { AgentActivityState, AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, WorkThreadDailyUsageSnapshot } from "@alook/shared"
+import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, OwnedBotRuntimeState, WorkThreadDailyUsageSnapshot } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
@@ -33,6 +33,11 @@ function buildUsageFingerprint(snapshot: Pick<DailyUsageSnapshot, "metrics" | "b
   ])
 }
 
+interface CachedBotRuntimeFingerprint {
+  online: boolean
+  state: OwnedBotRuntimeState
+  clonesFingerprint: string | null
+}
 function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): string {
   if (clones.length === 0) return "[]"
   return JSON.stringify(
@@ -57,8 +62,7 @@ export class MachineTelemetryCache {
   private readonly botBindings = new Map<string, TtlEntry<BotBindingResult>>()
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
-  private readonly cloneFingerprints = new Map<string, TtlEntry<string>>()
-  private readonly activityStates = new Map<string, AgentActivityState | null>()
+  private readonly botRuntimeFingerprints = new Map<string, TtlEntry<CachedBotRuntimeFingerprint>>()
   private readonly readTtlMs: number
   private readonly cloneTtlMs: number
   private readonly maxEntries: number
@@ -201,70 +205,52 @@ export class MachineTelemetryCache {
     this.setBotProfile(agentId, updated, nowMs)
   }
 
-  shouldSkipClones(
+  shouldSkipBotRuntime(
     machineId: string,
     agentId: string,
-    clones: readonly HostAgentCloneSnapshot[],
+    input: { online: boolean; state: OwnedBotRuntimeState; clones?: readonly HostAgentCloneSnapshot[] },
     nowMs = Date.now(),
   ): boolean {
     const key = `${machineId}\u0000${agentId}`
-    const cached = getUnexpiredEntry(this.cloneFingerprints, key, nowMs)
+    const cached = getUnexpiredEntry(this.botRuntimeFingerprints, key, nowMs)
     if (!cached.hit) return false
-    return cached.value === buildCloneFingerprint(clones)
+    const prior = cached.value
+    if (prior.online !== input.online || prior.state !== input.state) return false
+    if (input.clones !== undefined) {
+      if (prior.clonesFingerprint === null) return false
+      return prior.clonesFingerprint === buildCloneFingerprint(input.clones)
+    }
+    return true
   }
 
-  recordClones(
+  recordBotRuntime(
     machineId: string,
     agentId: string,
-    clones: readonly HostAgentCloneSnapshot[],
+    input: { online: boolean; state: OwnedBotRuntimeState; clones?: readonly HostAgentCloneSnapshot[] },
     nowMs = Date.now(),
   ): void {
     const key = `${machineId}\u0000${agentId}`
-    const expiresAt = clones.length > 0 ? nowMs + this.cloneTtlMs : Number.POSITIVE_INFINITY
+    const prior = this.botRuntimeFingerprints.get(key)?.value
+    const clonesFingerprint = !input.online || input.state === "offline"
+      ? "[]"
+      : input.clones !== undefined
+        ? buildCloneFingerprint(input.clones)
+        : (prior?.clonesFingerprint ?? null)
+    const isActive = input.online && (input.state === "working" || (clonesFingerprint !== null && clonesFingerprint !== "[]"))
+    const expiresAt = isActive ? nowMs + this.cloneTtlMs : Number.POSITIVE_INFINITY
     setBoundedMapEntry(
-      this.cloneFingerprints,
+      this.botRuntimeFingerprints,
       key,
-      { value: buildCloneFingerprint(clones), expiresAt },
+      { value: { online: input.online, state: input.state, clonesFingerprint }, expiresAt },
       this.maxEntries,
     )
   }
 
-  clearClonesForMachine(machineId: string): void {
+  clearBotRuntimeForMachine(machineId: string): void {
     const prefix = `${machineId}\u0000`
-    for (const key of this.cloneFingerprints.keys()) {
-      if (key.startsWith(prefix)) this.cloneFingerprints.delete(key)
+    for (const key of this.botRuntimeFingerprints.keys()) {
+      if (key.startsWith(prefix)) this.botRuntimeFingerprints.delete(key)
     }
-  }
-
-  shouldSkipActivityState(
-    machineId: string,
-    agentId: string,
-    state: AgentActivityState | null,
-  ): boolean {
-    const key = `${machineId}\u0000${agentId}`
-    if (!this.activityStates.has(key)) return false
-    return this.activityStates.get(key) === state
-  }
-
-  recordActivityState(
-    machineId: string,
-    agentId: string,
-    state: AgentActivityState | null,
-  ): void {
-    const key = `${machineId}\u0000${agentId}`
-    setBoundedMapEntry(this.activityStates, key, state, this.maxEntries)
-  }
-
-  clearActivityForMachine(machineId: string): string[] {
-    const prefix = `${machineId}\u0000`
-    const cleared: string[] = []
-    for (const key of this.activityStates.keys()) {
-      if (key.startsWith(prefix)) {
-        this.activityStates.delete(key)
-        cleared.push(key.slice(prefix.length))
-      }
-    }
-    return cleared
   }
 
   invalidateAgent(agentId: string): void {
@@ -284,11 +270,8 @@ export class MachineTelemetryCache {
     for (const key of this.usageFingerprints.keys()) {
       if (key.includes(mid)) this.usageFingerprints.delete(key)
     }
-    for (const key of this.cloneFingerprints.keys()) {
-      if (key.endsWith(suffix)) this.cloneFingerprints.delete(key)
-    }
-    for (const key of this.activityStates.keys()) {
-      if (key.endsWith(suffix)) this.activityStates.delete(key)
+    for (const key of this.botRuntimeFingerprints.keys()) {
+      if (key.endsWith(suffix)) this.botRuntimeFingerprints.delete(key)
     }
   }
 
@@ -302,7 +285,6 @@ export class MachineTelemetryCache {
     this.botBindings.clear()
     this.botBindingsWithOwner.clear()
     this.botProfiles.clear()
-    this.cloneFingerprints.clear()
-    this.activityStates.clear()
+    this.botRuntimeFingerprints.clear()
   }
 }

@@ -270,6 +270,7 @@ export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: st
   deleteServerUpdatedAt(queryClient, channelId)
   deletePersistedTurnsForChannel(queryClient, channelId)
   clearWorkLiveTurn(channelId)
+  getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions.removeActiveWorkThread(channelId)
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
     prev ? { ...prev, threads: prev.threads.filter((t) => t.channelId !== channelId) } : prev,
   )
@@ -484,6 +485,27 @@ export function patchWorkThreadCacheSafe(
   })
 }
 
+function syncActiveWorkThreadOverlay(queryClient: QueryClient, thread: WorkThreadSummary): void {
+  const wsActions = getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions
+  if (!wsActions) return
+  if (!thread.archivedAt && thread.status === "running") {
+    const cachedProjects = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.projects
+    const projectName = thread.projectId
+      ? (cachedProjects?.find((p) => p.id === thread.projectId)?.name ?? null)
+      : null
+    wsActions.upsertActiveWorkThread({
+      channelId: thread.channelId,
+      title: thread.title,
+      projectId: thread.projectId,
+      projectName,
+      updatedAt: thread.updatedAt,
+      lastMessageAt: thread.lastMessageAt ?? null,
+    })
+  } else {
+    wsActions.removeActiveWorkThread(thread.channelId)
+  }
+}
+
 export function handleWorkThreadUpdated(
   event: CommunityWorkThreadUpdated,
   { queryClient }: { queryClient: QueryClient },
@@ -511,6 +533,7 @@ export function handleWorkThreadUpdated(
   if (!guarded) return
   recordServerUpdatedAt(queryClient, thread.channelId, thread.updatedAt)
   const merged = mergeWorkThreadSummary(prevThread, guarded)
+  syncActiveWorkThreadOverlay(queryClient, merged)
   const liveTurn = getWorkLiveTurn(thread.channelId)
 
   if (

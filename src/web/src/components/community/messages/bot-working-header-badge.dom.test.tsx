@@ -76,7 +76,7 @@ function createRegistryWithBot({
     registry.runtime.ws.actions.setBotActivity("bot_evan", statusEmoji, statusText)
   }
   if (clones.length > 0) {
-    registry.runtime.ws.actions.setBotClones("bot_evan", clones)
+    registry.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot_evan", machineId: "m_1", online: true, state: working ? "working" : "idle", clones }])
   }
   return { queryClient, registry }
 }
@@ -191,20 +191,13 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     // Live WS update (clones 1 -> 2, statusText Thinking -> Cooking) updates badge & open Popover immediately
     act(() => {
       registry.runtime.ws.actions.setBotActivity("bot_evan", "🛠️", "Cooking")
-      registry.runtime.ws.actions.setBotClones("bot_evan", [
-        {
-          id: "c_0123456789abcdef",
-          purpose: "Audit Following-style Popover",
-          status: "working",
-          createdAt: "2026-12-13T10:00:00.000Z",
-        },
-        {
-          id: "c_2222222222222222",
-          purpose: "Polish Bot log layout",
-          status: "working",
-          createdAt: "2026-12-13T10:02:00.000Z",
-        },
-      ])
+      registry.runtime.ws.actions.applyBotRuntimeUpdate([{
+        botId: "bot_evan", machineId: "m_1", online: true, state: "working",
+        clones: [
+          { id: "c_0123456789abcdef", purpose: "Audit Following-style Popover", status: "working", createdAt: "2026-12-13T10:00:00.000Z" },
+          { id: "c_2222222222222222", purpose: "Polish Bot log layout", status: "working", createdAt: "2026-12-13T10:02:00.000Z" },
+        ],
+      }])
     })
     expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🛠️")
     expect(badge).toHaveTextContent("Cooking")
@@ -215,7 +208,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     // Live WS transition to idle hides badge
     act(() => {
-      registry.runtime.ws.actions.setBotClones("bot_evan", [])
+      registry.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot_evan", machineId: "m_1", online: true, state: "idle", clones: [] }])
       registry.runtime.ws.actions.setBotActivity("bot_evan", null, null)
     })
     expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
@@ -344,11 +337,9 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     }])
     registry.runtime.ws.actions.setPresence("bot_other", "online")
     registry.runtime.ws.actions.setBotActivity("bot_other", "🛠️", "Cooking")
-    registry.runtime.ws.actions.setBotClones("bot_other", [{
-      id: "c_private000000000",
-      purpose: "Should never leak to non-owner",
-      status: "working",
-      createdAt: "2026-12-13T10:00:00.000Z",
+    registry.runtime.ws.actions.applyBotRuntimeUpdate([{
+      botId: "bot_other", machineId: "m_1", online: true, state: "working",
+      clones: [{ id: "c_private000000000", purpose: "Should never leak to non-owner", status: "working", createdAt: "2026-12-13T10:00:00.000Z" }],
     }])
 
     const onPickDm = vi.fn()
@@ -696,11 +687,9 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(renderCount).toBe(1)
 
     act(() => {
-      registry.runtime.ws.actions.setBotClones("bot_evan", [{
-        id: "c_9999999999999999",
-        purpose: "Changed task",
-        status: "working",
-        createdAt: "2026-12-13T10:05:00.000Z",
+      registry.runtime.ws.actions.applyBotRuntimeUpdate([{
+        botId: "bot_evan", machineId: "m_1", online: true, state: "working",
+        clones: [{ id: "c_9999999999999999", purpose: "Changed task", status: "working", createdAt: "2026-12-13T10:05:00.000Z" }],
       }])
       registry.runtime.ws.actions.setConnectionStatus("reconnecting")
     })

@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, type BotCloneSummary, type CommunityContract, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsConnectionPing, isValidCommunityUserTarget, WS_EVENTS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsConnectionPing, isValidCommunityUserTarget, WS_EVENTS } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import {
   createCommunityDeliveryReceipt,
@@ -6,7 +6,6 @@ import {
   type CommunityDeliveryCancellation,
 } from "../community-delivery-receipt"
 import {
-  MAX_OWNED_BOT_CLONES_ENTRIES,
   type CommunityMachineConnectionState,
   type ConnectionState,
   type WsDurableContext,
@@ -40,39 +39,13 @@ import {
 } from "./community-delivery-state"
 import { canDeliverCommunityContent } from "../community-content-access"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
-import { setBoundedMapEntry } from "./bounded-map"
 import {
-  ensureOwnedBotClonesHydrated,
-  isValidAgentActivityState,
-  persistOwnedBotActivity,
-  persistOwnedBotClones,
-  summarizeOwnedBotRuntime,
-  type OwnedBotClonesState,
-} from "./owned-bot-clones"
+  applyOwnedBotRuntimeBroadcastUpdate,
+  handleOwnedBotRuntimeRequest,
+  sendOwnedBotRuntimeSnapshot,
+} from "./owned-bot-runtime"
 
 const USER_SESSION_CHECK_INTERVAL_MS = 60_000
-
-function areBotClonesEqual(
-  prev: readonly BotCloneSummary[] | undefined,
-  next: readonly BotCloneSummary[],
-): boolean {
-  if (!prev || prev.length !== next.length) return false
-  for (let i = 0; i < prev.length; i += 1) {
-    const a = prev[i]!
-    const b = next[i]!
-    if (
-      a.id !== b.id
-      || a.purpose !== b.purpose
-      || a.status !== b.status
-      || a.createdAt !== b.createdAt
-      || (a.workingSince ?? null) !== (b.workingSince ?? null)
-      || (a.model ?? null) !== (b.model ?? null)
-    ) {
-      return false
-    }
-  }
-  return true
-}
 
 type SessionRefreshResult = "ok" | "revoked" | "transient-error"
 
@@ -219,6 +192,10 @@ export async function handleUserFetch(
     return deliverCommunityBundle(context, bundle, targetUserId)
   }
 
+  if (url.pathname === "/owned-bot-runtime" && (request.method === "GET" || request.method === "POST")) {
+    return handleOwnedBotRuntimeRequest(context, request)
+  }
+
   if (url.pathname === "/community-broadcast" && request.method === "POST") {
     const targetUserId = getInternalCommunityUserTarget(request)
     if (!isValidCommunityUserTarget(targetUserId)) {
@@ -240,33 +217,10 @@ export async function handleUserFetch(
       context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
       return jsonResponse({ sent: 0 }, 200)
     }
-    if (event.event.type === WS_EVENTS.BOT_CLONES_UPDATE) {
-      let clonesState: OwnedBotClonesState | null
-      try {
-        clonesState = await ensureOwnedBotClonesHydrated(context)
-      } catch (err) {
-        context.log.warn("owned_bot_clones_hydrate_failed", { targetUserId, err: String(err) })
-        return jsonResponse({ error: "owned bot clones storage unavailable" }, 503)
-      }
-      if (clonesState) {
-        const clonesByBotId = clonesState.byBotId
-        const existing = clonesByBotId.get(event.event.botId)
-        if (event.event.clones.length === 0) {
-          if (!existing) return jsonResponse({ sent: 0 }, 200)
-          clonesByBotId.delete(event.event.botId)
-        } else {
-          if (areBotClonesEqual(existing, event.event.clones)) {
-            return jsonResponse({ sent: 0 }, 200)
-          }
-          setBoundedMapEntry(
-            clonesByBotId,
-            event.event.botId,
-            event.event.clones,
-            MAX_OWNED_BOT_CLONES_ENTRIES,
-          )
-        }
-        await persistOwnedBotClones(context, clonesState)
-      }
+    if (event.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
+      const updated = await applyOwnedBotRuntimeBroadcastUpdate(context, targetUserId, event.event)
+      if (!updated.ok) return jsonResponse({ error: updated.error }, updated.status)
+      if (!updated.changed) return jsonResponse({ sent: 0 }, 200)
     }
     return Response.json({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })
   }
@@ -289,55 +243,6 @@ export async function handleUserFetch(
       }
     }
     return Response.json({ online: hasAuthUser })
-  }
-
-  if (url.pathname === "/owned-bot-activity" && request.method === "POST") {
-    let body: { botId?: unknown; botIds?: unknown; state?: unknown }
-    try {
-      body = (await request.json()) as { botId?: unknown; botIds?: unknown; state?: unknown }
-    } catch {
-      return jsonResponse({ error: "invalid json" }, 400)
-    }
-    const ids = Array.isArray(body.botIds)
-      ? body.botIds.filter((id): id is string => typeof id === "string" && id.length > 0)
-      : typeof body.botId === "string" && body.botId.length > 0 ? [body.botId] : []
-    const nextState = body.state === null ? null : isValidAgentActivityState(body.state) ? body.state : undefined
-    if (ids.length === 0 || nextState === undefined) {
-      return jsonResponse({ error: ids.length === 0 ? "botId required" : "invalid activity state" }, 400)
-    }
-    let runtimeState: OwnedBotClonesState | null
-    try {
-      runtimeState = await ensureOwnedBotClonesHydrated(context)
-    } catch (err) {
-      context.log.warn("owned_bot_activity_hydrate_failed", { err: String(err) })
-      return jsonResponse({ error: "owned bot activity storage unavailable" }, 503)
-    }
-    if (runtimeState) {
-      let changed = false
-      for (const botId of ids) {
-        if (nextState === null) {
-          if (runtimeState.activityByBotId.delete(botId)) changed = true
-        } else if (runtimeState.activityByBotId.get(botId) !== nextState) {
-          setBoundedMapEntry(runtimeState.activityByBotId, botId, nextState, MAX_OWNED_BOT_CLONES_ENTRIES)
-          changed = true
-        }
-      }
-      if (changed) await persistOwnedBotActivity(context, runtimeState)
-    }
-    return Response.json({ ok: true })
-  }
-
-  if (url.pathname === "/owned-bot-runtime" && request.method === "POST") {
-    let runtimeState: OwnedBotClonesState | null
-    try {
-      runtimeState = await ensureOwnedBotClonesHydrated(context)
-    } catch (err) {
-      context.log.warn("owned_bot_runtime_hydrate_failed", { err: String(err) })
-      return jsonResponse({ error: "owned bot runtime storage unavailable" }, 503)
-    }
-    return Response.json({
-      bots: runtimeState ? summarizeOwnedBotRuntime(runtimeState) : {},
-    })
   }
 
   return null
@@ -472,7 +377,7 @@ export async function handleWebSocketMessage(
       retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws))
     }
     retainBackground(context, sendPresenceSnapshot(context, ws, userId))
-    retainBackground(context, sendOwnedBotClonesSnapshot(context, ws))
+    retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId))
     return
   }
 
@@ -490,6 +395,10 @@ export async function handleWebSocketMessage(
   }
   if (state.type === "user" && await handleUserAgentInterrupt(context, state, parsed)) return
   if (state.type === "user") {
+    if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
+      retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId))
+      return
+    }
     const focusSet = handleClientFocusSet(context, ws, state, parsed)
     if (focusSet) {
       await focusSet
@@ -530,35 +439,6 @@ export async function handleWebSocketError(
   context.log.error("websocket error", { err: error instanceof Error ? error : String(error) })
   await deactivateUserSocket(context, ws)
   try { ws.close(1011, "Internal error") } catch { }
-}
-
-async function sendOwnedBotClonesSnapshot(
-  context: WsDurableContext,
-  ws: WebSocket,
-): Promise<void> {
-  const state = context.ownedBotClones
-  if (!state) return
-  if (!state.hydrated) {
-    await ensureOwnedBotClonesHydrated(context)
-  }
-  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
-  const attachment = ws.deserializeAttachment() as ConnectionState
-  if (attachment?.type !== "user" || !attachment.authenticated) return
-  if (state.byBotId.size === 0) return
-  for (const [botId, clones] of state.byBotId) {
-    if (clones.length === 0) continue
-    const encoded = encodeCommunityBrowserEvent({
-      type: WS_EVENTS.BOT_CLONES_UPDATE,
-      botId,
-      clones: [...clones],
-    })
-    if (!encoded.ok) continue
-    try {
-      ws.send(encoded.body)
-    } catch {
-      break
-    }
-  }
 }
 
 function hasAuthenticatedTargetSocket(context: WsDurableContext, targetUserId: string): boolean {

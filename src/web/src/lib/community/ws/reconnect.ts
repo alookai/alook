@@ -177,6 +177,10 @@ function hasActiveWorkThreadsQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.workThreads(), false)
 }
 
+function hasActiveBotsQuery(queryClient: QueryClient) {
+  return hasActiveQuery(queryClient, communityKeys.bots(), true)
+}
+
 function hasActiveServerRailQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.servers(), true)
     || hasActiveQuery(queryClient, communityKeys.folders(), true)
@@ -443,6 +447,20 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
         : recordForegroundRun(queryClient, "work-threads", "work-threads", async () => {
             await queryClient.invalidateQueries({
               queryKey: communityKeys.workThreads(),
+              refetchType: "active",
+            })
+          }),
+    )
+  }
+  if (hasActiveBotsQuery(queryClient)) {
+    const existing = findReusableForegroundRun(queryClient, "bots", "bots")
+    tasks.push(
+      existing && existing.completedAt === null
+        ? existing.promise
+        : recordForegroundRun(queryClient, "bots", "bots", async () => {
+            await queryClient.invalidateQueries({
+              queryKey: communityKeys.bots(),
+              exact: true,
               refetchType: "active",
             })
           }),
@@ -783,6 +801,7 @@ function policyExecutors(
       }
     },
     "identity-surfaces": async () => {
+      const reusableBots = findReusableForegroundRun(queryClient, "bots", "bots")
       const hasIdentitySurface = queryClient.getQueryCache().getAll().some((query) => (
         query.queryKey[0] === "community"
         && ["bots", "invite-info"].includes(String(query.queryKey[1]))
@@ -791,10 +810,14 @@ function policyExecutors(
         ...(viewerUserId
           ? [queryClient.query({ queryKey: communityKeys.profile(viewerUserId), queryFn: userProfileQueryFn(viewerUserId), staleTime: 0, select: undefined })]
           : []),
+        ...(reusableBots && reusableBots.completedAt === null ? [reusableBots.promise] : []),
         ...(hasIdentitySurface
           ? [queryClient.invalidateQueries({
               predicate: (query) => query.queryKey[0] === "community"
-                && ["bots", "invite-info"].includes(String(query.queryKey[1])),
+                && (
+                  query.queryKey[1] === "invite-info"
+                  || (query.queryKey[1] === "bots" && !reusableBots)
+                ),
               refetchType: "active",
             })]
           : []),

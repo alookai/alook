@@ -571,9 +571,9 @@ describe("community bots core routes", () => {
       .filter(Boolean)
     expect(deleteBodies).toContainEqual(
       expect.objectContaining({
-        type: WS_EVENTS.BOT_CLONES_UPDATE,
-        botId: "bot-1",
-        clones: [],
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [],
+        removedBotIds: ["bot-1"],
       }),
     )
   })
@@ -640,9 +640,9 @@ describe("community bots core routes", () => {
       .filter(Boolean)
     expect(parsedBodies).toContainEqual(
       expect.objectContaining({
-        type: WS_EVENTS.BOT_CLONES_UPDATE,
-        botId: "bot-1",
-        clones: [],
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [],
+        removedBotIds: ["bot-1"],
       }),
     )
   })

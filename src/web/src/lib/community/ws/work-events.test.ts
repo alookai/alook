@@ -1571,4 +1571,30 @@ describe("work WS events (Route B)", () => {
       "Renamed while sending",
     )
   })
+
+  it("syncs wsStore.activeWorkThreadsById on WORK_THREAD_UPDATED even when communityKeys.workThreads() cache is undefined", async () => {
+    mocks.useRealRegistry = true
+    try {
+      const { createCommunityDbRegistry, registerCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      const queryClient = new QueryClient()
+      const registry = createCommunityDbRegistry(queryClient, "u_owner")
+      registerCommunityDbRegistry(registry)
+      const send = (channelId: string, thread: WorkThreadSummary | null, deleted?: boolean) =>
+        handleWorkThreadUpdated({ type: "community:work_thread.updated", channelId, thread, ...(deleted ? { deleted: true } : {}) }, { queryClient })
+
+      send("ch_wt_live", makeThread({ channelId: "ch_wt_live", title: "Live running on server route", status: "running", activeTurnId: "wt_live_1", updatedAt: "2026-12-18T01:00:00.000Z" }))
+      expect(queryClient.getQueryData(communityKeys.workThreads())).toBeUndefined()
+      expect(registry.runtime.ws.get().activeWorkThreadsById.get("ch_wt_live")).toMatchObject({ channelId: "ch_wt_live", title: "Live running on server route", projectId: null })
+
+      send("ch_wt_live", makeThread({ channelId: "ch_wt_live", title: "Live running on server route", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:01:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_live")).toBe(false)
+
+      send("ch_wt_del", makeThread({ channelId: "ch_wt_del", title: "Will be deleted", status: "running", activeTurnId: "wt_del_1", updatedAt: "2026-12-18T01:02:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_del")).toBe(true)
+      send("ch_wt_del", null, true)
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_del")).toBe(false)
+    } finally {
+      mocks.useRealRegistry = false
+    }
+  })
 })

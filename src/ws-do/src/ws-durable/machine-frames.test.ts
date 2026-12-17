@@ -1095,10 +1095,15 @@ describe("WebSocketDurableObject", () => {
         const ws = machineWs()
         getWebSockets.mockReturnValue([ws])
         await durable.webSocketMessage(ws as WebSocket, frame)
-        const bodies = await Promise.all(mockStubFetch.mock.calls.map(async ([request]) => await (request as Request).clone().json() as { type: string; machine?: { id: string; status: string; daemonVersion: string }; userId?: string; online?: boolean }))
-        const machineEvents = bodies.filter(body => body.type.startsWith("community:machine."))
+        const bodies = await Promise.all(mockStubFetch.mock.calls.map(async ([request]) => await (request as Request).clone().json() as { type?: string; op?: string; machine?: { id: string; status: string; daemonVersion: string }; userId?: string; online?: boolean }))
+        const machineEvents = bodies.filter(body => body.type?.startsWith("community:machine."))
         expect(machineEvents).toEqual([expect.objectContaining({ type: "community:machine.updated", machine: expect.objectContaining({ id: "cm_1", status: "online", daemonVersion }) })])
         expect(bodies.filter(body => body.type === "community:presence.update")).toEqual([expect.objectContaining({ userId: "bot-1", online: true })])
+        expect(bodies.filter(body => body.op === "replace_machine")).toEqual([expect.objectContaining({
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [expect.objectContaining({ botId: "bot-1", online: true, state: "idle" })],
+        })])
         expect(mockListBotsForMachine).toHaveBeenCalledExactlyOnceWith({}, "cm_1")
         expect(storage.setAlarm).toHaveBeenCalledTimes(1)
         expect(ws.close).not.toHaveBeenCalled()
@@ -1110,8 +1115,13 @@ describe("WebSocketDurableObject", () => {
         const secondWs = machineWs()
         getWebSockets.mockReturnValue([secondWs])
         await durable.webSocketMessage(secondWs as WebSocket, frame)
-        expect(mockStubFetch).not.toHaveBeenCalled()
-        expect(mockListBotsForMachine).not.toHaveBeenCalled()
+        const steadyBodies = await Promise.all(mockStubFetch.mock.calls.map(async ([request]) => await (request as Request).clone().json() as { type?: string; op?: string }))
+        expect(steadyBodies.filter(body => body.type?.startsWith("community:machine."))).toEqual([])
+        expect(steadyBodies.filter(body => body.type === "community:presence.update")).toEqual([])
+        expect(steadyBodies.filter(body => body.op === "replace_machine")).toEqual([expect.objectContaining({
+          op: "replace_machine",
+          machineId: "cm_1",
+        })])
       })
 
       it("keeps the complete owner publication and heartbeat when bound-bot lookup fails", async () => {
@@ -1130,10 +1140,47 @@ describe("WebSocketDurableObject", () => {
         expect(mockStubFetch).toHaveBeenCalledTimes(1)
         const body = await (mockStubFetch.mock.calls[0]![0] as Request).clone().json()
         expect(body).toMatchObject({ type: "community:machine.updated", machine: { id: "cm_1", status: "online", daemonVersion: "0.1.63" } })
-        expect(mockListBotsForMachine).toHaveBeenCalledExactlyOnceWith({}, "cm_1")
+        expect(mockListBotsForMachine).toHaveBeenCalledTimes(2)
         expect(storage.setAlarm).toHaveBeenCalledTimes(1)
         expect(ws.close).not.toHaveBeenCalled()
         expect(mockLogWarn).not.toHaveBeenCalledWith("ws_frame_dropped", expect.anything())
+      })
+
+      it("replaces all bound machine bots in owned-bot-runtime on cold hibernated DO reconnect even when custom statuses leave activityChanges empty", async () => {
+        const { durable, store, getWebSockets } = createDO()
+        seedIdentity(store)
+        const machine = { id: "cm_1", hostname: "host", daemonVersion: "0.1.63", availableRuntimes: [], status: "online", lastSeenAt: "2026-11-02T00:00:00.000Z" }
+        mockUpsertMachineByMachineId.mockResolvedValue({ machine, priorAvailableRuntimes: [], priorDaemonVersion: "0.1.63", priorStatus: "online" })
+        // Custom-status bots are skipped by reconcileBotActivityFromRunningAgents -> activityChanges is []
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-custom-status", name: "CustomBot", discriminator: "0001", description: "" },
+          { id: "bot-running", name: "RunBot", discriminator: "0002", description: "" },
+        ])
+
+        const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
+        await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
+          type: "ready",
+          runtimeReport: [],
+          capabilities: ["control-heartbeat-v1"],
+          runningAgents: ["bot-running"],
+          daemonVersion: "0.1.63",
+        }))
+
+        const runtimeCalls = await Promise.all(
+          mockStubFetch.mock.calls
+            .filter(([req]) => (req as Request).url.endsWith("/owned-bot-runtime"))
+            .map(async ([req]) => (await (req as Request).clone().json()) as Record<string, unknown>),
+        )
+        expect(runtimeCalls).toEqual([{
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [
+            { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false },
+            { botId: "bot-running", online: true, state: "working", preserveExistingClones: true },
+          ],
+        }])
       })
 
       it("emits machine.updated for status or lastError drift and emits nothing for steady metadata", async () => {
@@ -1169,7 +1216,6 @@ describe("WebSocketDurableObject", () => {
         )
         expect(driftBodies.filter((body) => body.type === "community:machine.updated")).toHaveLength(1)
         expect(driftBodies.filter((body) => body.type === "community:machine.status")).toHaveLength(0)
-        expect(mockListBotsForMachine).not.toHaveBeenCalled()
 
         mockStubFetch.mockClear()
         mockUpsertMachineByMachineId.mockResolvedValue({
@@ -1182,7 +1228,8 @@ describe("WebSocketDurableObject", () => {
 
         await durable.webSocketMessage(ws as any, driftFrame)
 
-        expect(mockStubFetch).not.toHaveBeenCalled()
+        const steadyBroadcasts = mockStubFetch.mock.calls.filter(([req]) => (req as Request).url.endsWith("/community-broadcast"))
+        expect(steadyBroadcasts).toHaveLength(0)
       })
 
       it("emits machine.updated when daemonVersion alone changes", async () => {

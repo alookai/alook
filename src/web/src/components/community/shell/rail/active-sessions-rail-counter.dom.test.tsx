@@ -1,8 +1,9 @@
 import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { RUNNING_PRESETS, type BotCloneSummary, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
+import { RUNNING_PRESETS, type BotCloneSummary, type OwnedBotRuntimeEntry, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
+import { ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS } from "@/hooks/community/use-active-sessions"
 import { tid } from "@/lib/community/testids"
 import { communityKeys } from "@/lib/query-keys"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
@@ -246,34 +247,29 @@ describe("active-sessions-model", () => {
     expect(isCountableWorkThread({ status: "running", archivedAt: "2026-12-15T00:00:00.000Z" })).toBe(false)
   })
 
-  it("counts owned working bots, working tasks, and running work threads while excluding non-owned, offline (even with stale clones), inactive, and idle entries", () => {
+  it("counts owned working bots (+1 main bot + working tasks) and running work threads exclusively from botRuntimeById, ignoring STATUS_UPDATE emojis and offline/inactive/non-owned bots", () => {
     const ownedBots = [
       { id: "bot-owned-working", isActive: true },
       { id: "bot-owned-idle-with-task", isActive: true },
       { id: "bot-owned-offline", isActive: true },
       { id: "bot-owned-inactive", isActive: false },
+      { id: "bot-owned-status-only", isActive: true },
     ]
     const profiles = new Map<string, CommunityProfile>([
-      ["bot-owned-working", { id: "bot-owned-working", name: "Alli", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
+      ["bot-owned-working", { id: "bot-owned-working", name: "Alli", presence: "offline" }],
       ["bot-owned-idle-with-task", { id: "bot-owned-idle-with-task", name: "Claudette", presence: "online" }],
-      ["bot-owned-offline", { id: "bot-owned-offline", name: "OfflineBot", presence: "offline", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
+      ["bot-owned-offline", { id: "bot-owned-offline", name: "OfflineBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
       ["bot-owned-inactive", { id: "bot-owned-inactive", name: "PausedBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
+      ["bot-owned-status-only", { id: "bot-owned-status-only", name: "StaleReplicaBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
       ["bot-stranger", { id: "bot-stranger", name: "StrangerBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
     ])
-    const botClones = new Map<string, readonly BotCloneSummary[]>([
-      ["bot-owned-working", [
-        makeTask({ id: "t1", purpose: "Task A", status: "working" }),
-        makeTask({ id: "t2", purpose: "Task Idle", status: "idle" }),
-      ]],
-      ["bot-owned-idle-with-task", [
-        makeTask({ id: "t3", purpose: "Review PR diff", status: "working" }),
-      ]],
-      ["bot-owned-offline", [
-        makeTask({ id: "t-stale-offline", purpose: "Leftover clone on offline bot", status: "working" }),
-      ]],
-      ["bot-stranger", [
-        makeTask({ id: "t-stranger", purpose: "Should never count", status: "working" }),
-      ]],
+    const botRuntimeById = new Map<string, OwnedBotRuntimeEntry>([
+      ["bot-owned-working", { botId: "bot-owned-working", machineId: "m-1", online: true, state: "working", clones: [makeTask({ id: "t1", purpose: "Task A", status: "working" }), makeTask({ id: "t2", purpose: "Task Idle", status: "idle" })] }],
+      ["bot-owned-idle-with-task", { botId: "bot-owned-idle-with-task", machineId: "m-1", online: true, state: "idle", clones: [makeTask({ id: "t3", purpose: "Review PR diff", status: "working" })] }],
+      ["bot-owned-offline", { botId: "bot-owned-offline", machineId: "m-1", online: false, state: "offline", clones: [makeTask({ id: "t-stale-offline", purpose: "Leftover clone on offline bot", status: "working" })] }],
+      ["bot-owned-inactive", { botId: "bot-owned-inactive", machineId: "m-1", online: true, state: "working", clones: [] }],
+      ["bot-owned-status-only", { botId: "bot-owned-status-only", machineId: "m-1", online: true, state: "idle", clones: [] }],
+      ["bot-stranger", { botId: "bot-stranger", machineId: "m-2", online: true, state: "working", clones: [makeTask({ id: "t-stranger", purpose: "Should never count", status: "working" })] }],
     ])
     const workProjects = [makeProject({ id: "p-alook", name: "alook" })]
     const workThreads = [
@@ -287,11 +283,12 @@ describe("active-sessions-model", () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots,
       profilesByUserId: profiles,
-      botClonesById: botClones,
+      botRuntimeById,
       workProjects,
       workThreads,
     })
 
+    // RC-3 main-bot +1 preserved: bot-owned-working (1 main + 1 working task = 2) + bot-owned-idle-with-task (1) + 2 running work threads = 5
     expect(snap.total).toBe(5)
     expect(snap.tier).toBe("charged")
     expect(snap.botGroups.map((g) => g.botId)).toEqual(["bot-owned-working", "bot-owned-idle-with-task"])
@@ -306,8 +303,14 @@ describe("active-sessions-model", () => {
   it("excludes offline bots with leftover working clones so total stays 0", () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [{ id: "bot-offline", isActive: true }],
-      profilesByUserId: new Map([["bot-offline", { id: "bot-offline", name: "OfflineBot", presence: "offline" }]]),
-      botClonesById: new Map([["bot-offline", [makeTask({ id: "t-stale", purpose: "Stale task", status: "working" })]]]),
+      profilesByUserId: new Map([["bot-offline", { id: "bot-offline", name: "OfflineBot", presence: "online" }]]),
+      botRuntimeById: new Map([["bot-offline", {
+        botId: "bot-offline",
+        machineId: "m-1",
+        online: false,
+        state: "offline",
+        clones: [makeTask({ id: "t-stale", purpose: "Stale task", status: "working" })],
+      }]]),
       workProjects: [],
       workThreads: [],
     })
@@ -855,6 +858,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     resetWorkStreamStore()
     vi.restoreAllMocks()
   })
@@ -864,6 +868,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       defaultOptions: { queries: { retry: false, staleTime: 0 } },
     })
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [])
     startOptimisticWorkLiveTurn("wt-local", "turn-local", {
       sessionPhase: "running",
       localPendingSync: true,
@@ -895,70 +900,67 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(cached?.threads[0]?.activeTurnId).toBe("turn-local")
   })
 
-  it("does not eagerly fetch /api/work/threads during /c/channels/* boot, then hydrates after user interaction", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    })
+  it("suppresses partial cold-boot count until bot.runtime_snapshot arrives, reveals exact total with 0 /api/work/threads boot fetches, and preserves count across transient WS disconnect", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [
-        {
-          id: "bot-owned",
-          machineId: "m1",
-          runtime: "claude",
-          modelName: null,
-          reasoningEffort: null,
-          runtimeConfigRevision: 0,
-          isActive: true,
-        },
-      ],
+      bots: [{ id: "bot-owned", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
     })
-    mocks.profiles.set("bot-owned", {
-      id: "bot-owned",
-      name: "Alli",
-      presence: "online",
-      statusEmoji: RUNNING_PRESETS[0].emoji,
-      statusText: RUNNING_PRESETS[0].text,
-    })
-    mocks.profiles.set("bot-other", {
-      id: "bot-other",
-      name: "Stranger",
-      presence: "online",
-      statusEmoji: RUNNING_PRESETS[0].emoji,
-      statusText: RUNNING_PRESETS[0].text,
-    })
+    mocks.profiles.set("bot-owned", { id: "bot-owned", name: "Alli", presence: "online" })
 
-    mocks.apiFetchSpy.mockResolvedValue({
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [makeThread({ channelId: "wt-1", title: "Running thread", projectId: "p1", status: "running" })],
-    })
+    // Partial incremental update before initial snapshot must NOT flash a partial count on cold boot
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] }])
 
-    const { getByTestId } = render(
-      <QueryClientProvider client={client}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
-      </QueryClientProvider>,
+    const { queryByTestId, getByTestId } = render(
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter isWorkThreadsRoute={false} /></QueryClientProvider>,
     )
-
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
+    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
+    // Atomic snapshot arrives: +1 main + 1 clone + 1 running work thread = 3 with 0 /api/work/threads fetches
     await act(async () => {
-      mocks.registry!.runtime.ws.actions.setBotClones("bot-owned", [
-        makeTask({ id: "c-live", purpose: "Live clone update", status: "working" }),
-      ])
-    })
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
-
-    await act(async () => {
-      window.dispatchEvent(new Event("pointermove"))
-    })
-
-    await waitFor(() => {
-      expect(mocks.apiFetchSpy).toHaveBeenCalledWith(
-        "/api/work/threads?includeArchived=1",
-        expect.objectContaining({ signal: expect.anything() }),
+      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot(
+        [{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [makeTask({ id: "c-live", purpose: "Live clone update", status: "working" })] }],
+        [{ channelId: "wt-1", title: "Running thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: "2026-12-18T01:00:00.000Z" }],
       )
-      expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
     })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
+
+    // Live work_thread update updates counter immediately on empty query cache
+    await act(async () => {
+      mocks.registry!.runtime.ws.actions.upsertActiveWorkThread({ channelId: "wt-2", title: "Second running thread", projectId: null, projectName: null, updatedAt: "2026-12-18T01:01:00.000Z", lastMessageAt: "2026-12-18T01:01:00.000Z" })
+    })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
+
+    // Transient WS disconnect preserves last-known count; reconnect snapshot replaces cleanly
+    await act(async () => {
+      mocks.registry!.runtime.ws.actions.markAccessConnected()
+      mocks.registry!.runtime.ws.actions.markAccessDisconnected()
+    })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
+    await act(async () => {
+      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] }], [])
+    })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
+  })
+
+  it("reveals settled fallback count after 1500ms timeout when WS bot.runtime_snapshot is slow or offline", () => {
+    vi.useFakeTimers()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    client.setQueryData(communityKeys.workThreads(), {
+      projects: [makeProject({ id: "p1", name: "alook" })],
+      threads: [makeThread({ channelId: "wt-fallback", title: "Fallback thread", projectId: "p1", status: "running" })],
+    })
+    const { queryByTestId, getByTestId } = render(
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter isWorkThreadsRoute={false} /></QueryClientProvider>,
+    )
+    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
+    act(() => { vi.advanceTimersByTime(ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS - 100) })
+    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
   })
 
   it("stays hidden in preview navigation mode", () => {
@@ -1012,8 +1014,12 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       projects: [makeProject({ id: "p1", name: "alook" })],
       threads: [makeThread({ channelId: "wt-live-1", title: "Jump target thread", projectId: "p1", status: "running" })],
     })
-    mocks.profiles.set("bot-cached", { id: "bot-cached", name: "Alli", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text })
-    mocks.profiles.set("bot-new", { id: "bot-new", name: "Claudette", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text })
+    mocks.profiles.set("bot-cached", { id: "bot-cached", name: "Alli", presence: "online" })
+    mocks.profiles.set("bot-new", { id: "bot-new", name: "Claudette", presence: "online" })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+      { botId: "bot-cached", machineId: "m1", online: true, state: "working", clones: [] },
+      { botId: "bot-new", machineId: "m1", online: true, state: "working", clones: [] },
+    ])
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-created-2" } })
 
     const { getByTestId } = render(

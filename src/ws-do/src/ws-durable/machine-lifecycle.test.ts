@@ -1336,20 +1336,19 @@ describe("WebSocketDurableObject", () => {
         const ws = createMachineSocket()
         await durable.webSocketClose(ws as any, 1000, "daemon quit", true)
 
-        const cloneClears = (await Promise.all(
+        const runtimeClears = (await Promise.all(
           mockStubFetch.mock.calls.map(async ([req]) => {
             const r = req as Request
-            if (!r.url.endsWith("/community-broadcast")) return null
-            const body = JSON.parse(await r.clone().text()) as { type?: string; botId?: string; clones?: unknown[] }
-            if (body.type !== "community:bot.clones_update") return null
-            return { target: r.headers.get(INTERNAL_USER_TARGET_HEADER), botId: body.botId, clones: body.clones }
+            if (!r.url.endsWith("/owned-bot-runtime")) return null
+            const body = JSON.parse(await r.clone().text()) as { op?: string; machineId?: string }
+            if (body.op !== "offline_machine") return null
+            return { target: r.headers.get(INTERNAL_USER_TARGET_HEADER), op: body.op, machineId: body.machineId }
           }),
         )).filter(Boolean)
 
-        expect(cloneClears).toEqual(expect.arrayContaining([
-          { target: "u_1", botId: "bot_1", clones: [] },
-          { target: "u_1", botId: "bot_2", clones: [] },
-        ]))
+        expect(runtimeClears).toEqual([
+          { target: "u_1", op: "offline_machine", machineId: "cm_1" },
+        ])
       })
     })
 })

@@ -143,35 +143,30 @@ describe("AgentActivityMessageSchema", () => {
   })
 })
 
-describe("BOT_CLONES_UPDATE wire event", () => {
-  it("encodes and decodes sanitized clones and rejects raw handle fields", () => {
-    const encoded = encodeCommunityBrowserEvent({
-      type: WS_EVENTS.BOT_CLONES_UPDATE,
-      botId: "bot_1",
-      clones: [{
-        id: "c_0123456789abcdef",
-        purpose: "Audit avatar pulse",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-        workingSince: "2026-12-13T10:01:00.000Z",
-        model: "gpt-5.4",
-      }],
+describe("BOT_RUNTIME_SNAPSHOT and BOT_RUNTIME_UPDATE wire events", () => {
+  it("encodes and decodes sanitized bot runtimes and rejects raw handle fields", () => {
+    const clone = { id: "c_0123456789abcdef", purpose: "Audit avatar pulse", status: "working" as const, createdAt: "2026-12-13T10:00:00.000Z", workingSince: "2026-12-13T10:01:00.000Z", model: "gpt-5.4" }
+    const encodedSnapshot = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
+      bots: [{ botId: "bot_1", machineId: "machine_1", online: true, state: "working", clones: [clone] }],
+      runningWorkThreads: [{ channelId: "wt_1", title: "Active thread", projectId: "proj_1", projectName: "alook", updatedAt: "2026-12-13T10:02:00.000Z", lastMessageAt: "2026-12-13T10:02:00.000Z" }],
     })
-    expect(encoded.ok).toBe(true)
-    if (!encoded.ok) return
-    const decoded = decodeCommunityBrowserEvent(encoded.envelope)
-    expect(decoded).toEqual({ ok: true, event: encoded.event })
+    expect(encodedSnapshot.ok).toBe(true)
+    if (!encodedSnapshot.ok) return
+    expect(decodeCommunityBrowserEvent(encodedSnapshot.envelope)).toEqual({ ok: true, event: encodedSnapshot.event })
+
+    const encodedUpdate = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot_1", machineId: "machine_1", online: true, state: "idle", clones: [] }],
+      removedBotIds: ["bot_2"],
+    })
+    expect(encodedUpdate.ok).toBe(true)
+    if (!encodedUpdate.ok) return
+    expect(decodeCommunityBrowserEvent(encodedUpdate.envelope)).toEqual({ ok: true, event: encodedUpdate.event })
 
     const leaky = encodeCommunityBrowserEvent({
-      type: WS_EVENTS.BOT_CLONES_UPDATE,
-      botId: "bot_1",
-      clones: [{
-        id: "c_0123456789abcdef",
-        handle: "Evan#6524#2147",
-        purpose: "Should reject raw handle",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot_1", machineId: "machine_1", online: true, state: "working", clones: [{ id: "c_0123456789abcdef", handle: "Evan#6524#2147", purpose: "Should reject raw handle", status: "working", createdAt: "2026-12-13T10:00:00.000Z" }] }],
     })
     expect(leaky.ok).toBe(false)
   })

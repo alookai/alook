@@ -195,8 +195,10 @@ const NARROW_FOLLOWING_BOTS = {
 function SeedNarrowClones({ children }: { children: ReactNode }) {
   const registry = useOptionalCommunityDbRegistry()
   useEffect(() => {
-    registry?.runtime.ws.actions.setBotClones("bot_maia", MAIA_TASKS)
-    registry?.runtime.ws.actions.setBotClones("bot_cecilia", CECILIA_TASKS)
+    registry?.runtime.ws.actions.applyBotRuntimeSnapshot([
+      { botId: "bot_maia", machineId: "m_story", online: true, state: "working", clones: MAIA_TASKS },
+      { botId: "bot_cecilia", machineId: "m_story", online: true, state: "working", clones: CECILIA_TASKS },
+    ])
   }, [registry])
   return <>{children}</>
 }

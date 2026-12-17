@@ -1,5 +1,9 @@
 import type { Presence as CommunityPresence } from "@/lib/community/models/people"
-import { isBotActivityActive, type BotCloneSummary } from "@alook/shared"
+import {
+  isBotActivityActive,
+  type ActiveWorkThreadSnapshot,
+  type OwnedBotRuntimeEntry,
+} from "@alook/shared"
 import { createStore } from "@tanstack/store"
 import type { CommunityApiError } from "@/lib/errors"
 
@@ -27,26 +31,32 @@ export type CommunityWsConnectionStatus = "connected" | "reconnecting" | "failed
 
 const NOOP_RECONNECT = () => undefined
 
-function areBotClonesEqual(
-  prev: readonly BotCloneSummary[] | undefined,
-  next: readonly BotCloneSummary[],
-): boolean {
-  if (!prev || prev.length !== next.length) return false
-  for (let i = 0; i < prev.length; i += 1) {
-    const a = prev[i]!
-    const b = next[i]!
-    if (
-      a.id !== b.id
-      || a.purpose !== b.purpose
-      || a.status !== b.status
-      || a.createdAt !== b.createdAt
-      || (a.workingSince ?? null) !== (b.workingSince ?? null)
-      || (a.model ?? null) !== (b.model ?? null)
-    ) {
-      return false
-    }
-  }
-  return true
+function areBotRuntimeEntriesEqual(prev: OwnedBotRuntimeEntry | undefined, next: OwnedBotRuntimeEntry): boolean {
+  if (!prev || prev.botId !== next.botId || prev.machineId !== next.machineId
+    || prev.online !== next.online || prev.state !== next.state
+    || prev.clones.length !== next.clones.length) return false
+  return prev.clones.every((a, i) => {
+    const b = next.clones[i]!
+    return a.id === b.id && a.purpose === b.purpose && a.status === b.status
+      && a.createdAt === b.createdAt && (a.workingSince ?? null) === (b.workingSince ?? null)
+      && (a.model ?? null) === (b.model ?? null)
+  })
+}
+
+function areActiveWorkThreadsEqual(prev: ActiveWorkThreadSnapshot | undefined, next: ActiveWorkThreadSnapshot): boolean {
+  return !!prev && prev.channelId === next.channelId && prev.title === next.title
+    && prev.projectId === next.projectId && prev.projectName === next.projectName
+    && prev.updatedAt === next.updatedAt && prev.lastMessageAt === next.lastMessageAt
+}
+
+function replaceMapIfChanged<T>(
+  current: Map<string, T>,
+  items: readonly T[],
+  keyOf: (item: T) => string,
+  equals: (prev: T | undefined, next: T) => boolean,
+): { map: Map<string, T>; changed: boolean } {
+  const changed = items.length !== current.size || items.some((item) => !equals(current.get(keyOf(item)), item))
+  return changed ? { map: new Map(items.map((item) => [keyOf(item), item])), changed: true } : { map: current, changed: false }
 }
 
 type LiveBotActivity = {
@@ -83,7 +93,9 @@ export type CommunityWsStoreState = {
   presenceByUserId: Map<string, CommunityPresence>
   presenceRevisionsByUserId: Map<string, number>
   botActivityById: Map<string, LiveBotActivity | null>
-  botClonesById: Map<string, readonly BotCloneSummary[]>
+  botRuntimeById: Map<string, OwnedBotRuntimeEntry>
+  botRuntimeHydrated: boolean
+  activeWorkThreadsById: Map<string, ActiveWorkThreadSnapshot>
   seenMessageIds: Set<string>
   seenDeliveryOperations: Map<string, DeliveryOperationState>
 
@@ -99,7 +111,16 @@ export type CommunityWsStoreState = {
   ) => boolean
   forgetPresence: (userId: string) => void
   setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => void
-  setBotClones: (botId: string, clones: readonly BotCloneSummary[]) => void
+  applyBotRuntimeSnapshot: (
+    bots: readonly OwnedBotRuntimeEntry[],
+    runningWorkThreads?: readonly ActiveWorkThreadSnapshot[],
+  ) => void
+  applyBotRuntimeUpdate: (
+    bots: readonly OwnedBotRuntimeEntry[],
+    removedBotIds?: readonly string[],
+  ) => void
+  upsertActiveWorkThread: (thread: ActiveWorkThreadSnapshot) => void
+  removeActiveWorkThread: (channelId: string) => void
   applyBotActivitySnapshot: (
     coveredUserIds: Iterable<string>,
     entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
@@ -125,7 +146,8 @@ export type CommunityWsStoreState = {
 const initialState = (): Pick<
   CommunityWsStoreState,
   "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
-  | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botClonesById"
+  | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botRuntimeById"
+  | "botRuntimeHydrated" | "activeWorkThreadsById"
   | "seenMessageIds" | "seenDeliveryOperations"
   | "accessEpoch" | "accessConnected" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
@@ -143,7 +165,9 @@ const initialState = (): Pick<
   presenceByUserId: new Map(),
   presenceRevisionsByUserId: new Map(),
   botActivityById: new Map(),
-  botClonesById: new Map(),
+  botRuntimeById: new Map(),
+  botRuntimeHydrated: false,
+  activeWorkThreadsById: new Map(),
   seenMessageIds: new Set(),
   seenDeliveryOperations: new Map(),
 })
@@ -258,7 +282,9 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         presenceByUserId: livePresenceByUserId,
         presenceRevisionsByUserId: livePresenceRevisions,
         botActivityById: new Map(),
-        botClonesById: new Map(),
+        botRuntimeById: new Map(),
+        botRuntimeHydrated: false,
+        activeWorkThreadsById: new Map(),
       } }))
       return profileAccountEpoch
     },
@@ -280,12 +306,12 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions.set(userId, livePresenceRevision)
       liveBotActivityRevision += 1
       liveBotActivityRevisions.set(userId, liveBotActivityRevision)
-      if (get().botActivityById.has(userId) || get().botClonesById.has(userId)) {
+      if (get().botActivityById.has(userId) || get().botRuntimeById.has(userId)) {
         const nextActivity = new Map(get().botActivityById)
         nextActivity.delete(userId)
-        const nextClones = new Map(get().botClonesById)
-        nextClones.delete(userId)
-        setState((state) => ({ ...state, botActivityById: nextActivity, botClonesById: nextClones }))
+        const nextRuntime = new Map(get().botRuntimeById)
+        nextRuntime.delete(userId)
+        setState((state) => ({ ...state, botActivityById: nextActivity, botRuntimeById: nextRuntime }))
       }
       commitPresenceNow()
     },
@@ -294,20 +320,46 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       store.actions.applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
     },
 
-    setBotClones: (botId, clones) => {
-      const current = get().botClonesById
-      const existing = current.get(botId)
-      if (clones.length === 0) {
-        if (!existing) return
-        const next = new Map(current)
-        next.delete(botId)
-        setState((state) => ({ ...state, botClonesById: next }))
-        return
+    applyBotRuntimeSnapshot: (bots, runningWorkThreads) => {
+      const state = get()
+      const nextBots = replaceMapIfChanged(state.botRuntimeById, bots, (e) => e.botId, areBotRuntimeEntriesEqual)
+      const nextThreads = runningWorkThreads !== undefined
+        ? replaceMapIfChanged(state.activeWorkThreadsById, runningWorkThreads, (t) => t.channelId, areActiveWorkThreadsEqual)
+        : { map: state.activeWorkThreadsById, changed: false }
+      if (!nextBots.changed && !nextThreads.changed && state.botRuntimeHydrated) return
+      setState((prev) => ({ ...prev, botRuntimeById: nextBots.map, activeWorkThreadsById: nextThreads.map, botRuntimeHydrated: true }))
+    },
+
+    applyBotRuntimeUpdate: (bots, removedBotIds) => {
+      const current = get().botRuntimeById
+      let next: Map<string, OwnedBotRuntimeEntry> | null = null
+      for (const botId of removedBotIds ?? []) {
+        if ((next ?? current).has(botId)) (next ??= new Map(current)).delete(botId)
       }
-      if (areBotClonesEqual(existing, clones)) return
+      for (const entry of bots) {
+        if (!areBotRuntimeEntriesEqual((next ?? current).get(entry.botId), entry)) (next ??= new Map(current)).set(entry.botId, entry)
+      }
+      if (next) setState((state) => ({ ...state, botRuntimeById: next! }))
+    },
+
+    upsertActiveWorkThread: (thread) => {
+      const current = get().activeWorkThreadsById
+      const existing = current.get(thread.channelId)
+      const normalized = thread.projectName === null && thread.projectId !== null && existing?.projectId === thread.projectId && existing.projectName
+        ? { ...thread, projectName: existing.projectName }
+        : thread
+      if (areActiveWorkThreadsEqual(existing, normalized)) return
       const next = new Map(current)
-      next.set(botId, clones)
-      setState((state) => ({ ...state, botClonesById: next }))
+      next.set(normalized.channelId, normalized)
+      setState((state) => ({ ...state, activeWorkThreadsById: next }))
+    },
+
+    removeActiveWorkThread: (channelId) => {
+      const current = get().activeWorkThreadsById
+      if (!current.has(channelId)) return
+      const next = new Map(current)
+      next.delete(channelId)
+      setState((state) => ({ ...state, activeWorkThreadsById: next }))
     },
 
     applyBotActivitySnapshot: (coveredUserIds, entries) => {
@@ -469,12 +521,10 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     !communityScopeAllowsAccess(get(), { channelId, serverId, parentChannelId }),
 
   markAccessDisconnected: () => {
-    const state = get()
-    if (!state.accessConnected && state.botClonesById.size === 0) return
+    if (!get().accessConnected) return
     setState((state) => ({
       ...state,
       accessConnected: false,
-      botClonesById: state.botClonesById.size === 0 ? state.botClonesById : new Map(),
     }))
   },
 

@@ -512,7 +512,15 @@ describe("WebSocketDurableObject", () => {
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         }),
       )
-      expect(ws.send).toHaveBeenCalledTimes(2)
+      expect(ws.send).toHaveBeenCalledWith(
+        JSON.stringify({
+          type: "community:bot.runtime_snapshot",
+          bots: [],
+          runningWorkThreads: [],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+      expect(ws.send).toHaveBeenCalledTimes(3)
     })
   })
 

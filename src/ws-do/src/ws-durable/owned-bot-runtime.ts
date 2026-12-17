@@ -1,0 +1,335 @@
+import {
+  BUSINESS_SCHEMA_VERSION,
+  OwnedBotRuntimeEntrySchema,
+  WS_EVENTS,
+  encodeCommunityBrowserEvent,
+  isValidCommunityUserTarget,
+  type ActiveWorkThreadSnapshot,
+  type BotCloneSummary,
+  type CommunityBotRuntimeUpdate,
+  type OwnedBotRuntimeEntry,
+  type OwnedBotRuntimeState,
+} from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { INTERNAL_USER_TARGET_HEADER, getInternalCommunityUserTarget } from "../internal-user-broadcast"
+import { setBoundedMapEntry } from "./bounded-map"
+import { MAX_OWNED_BOT_RUNTIME_ENTRIES, type ConnectionState, type WsDurableContext } from "./internal"
+import { createPrimaryDb } from "./typing-fanout"
+
+export const OWNED_BOT_RUNTIME_KEY = "owned-bot-runtime"
+const LEGACY_KEYS = ["owned-bot-clones", "owned-bot-activity"] as const
+
+export type OwnedBotRuntimeStoreState = {
+  hydrated: boolean
+  hydratePromise: Promise<void> | null
+  byBotId: Map<string, OwnedBotRuntimeEntry>
+}
+
+export type OwnedBotRuntimeMutation =
+  | { op: "replace_machine"; machineId: string; bots: ReadonlyArray<{ botId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[]; preserveExistingClones?: boolean }> }
+  | { op: "offline_machine"; machineId: string; removeEntries?: boolean }
+  | { op: "upsert_bot"; botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[] }
+  | { op: "remove_bot"; botId: string }
+
+export function createOwnedBotRuntimeState(): OwnedBotRuntimeStoreState {
+  return { hydrated: false, hydratePromise: null, byBotId: new Map() }
+}
+
+function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBotRuntimeEntry): boolean {
+  if (!left || left.botId !== right.botId || left.machineId !== right.machineId
+    || left.online !== right.online || left.state !== right.state
+    || left.clones.length !== right.clones.length) return false
+  for (let i = 0; i < left.clones.length; i += 1) {
+    const a = left.clones[i]!, b = right.clones[i]!
+    if (a.id !== b.id || a.purpose !== b.purpose || a.status !== b.status
+      || a.createdAt !== b.createdAt || (a.workingSince ?? null) !== (b.workingSince ?? null)
+      || (a.model ?? null) !== (b.model ?? null)) return false
+  }
+  return true
+}
+
+function normalizeEntry(input: {
+  botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones: readonly BotCloneSummary[]
+}): OwnedBotRuntimeEntry {
+  const online = input.online && input.state !== "offline"
+  return {
+    botId: input.botId,
+    machineId: input.machineId,
+    online,
+    state: online ? input.state : "offline",
+    clones: online ? [...input.clones] : [],
+  }
+}
+
+async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntimeStoreState | null> {
+  const state = context.ownedBotRuntime
+  if (!state) return null
+  if (state.hydrated) return state
+  if (!state.hydratePromise) {
+    state.hydratePromise = (async () => {
+      const storage = context.ctx.storage
+      if (storage?.get) {
+        const stored = await storage.get<Record<string, unknown>>(OWNED_BOT_RUNTIME_KEY)
+        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+          for (const [botId, rawEntry] of Object.entries(stored)) {
+            if (!botId || state.byBotId.has(botId)) continue
+            const parsed = OwnedBotRuntimeEntrySchema.safeParse(rawEntry)
+            if (parsed.success && parsed.data.botId === botId) {
+              setBoundedMapEntry(state.byBotId, botId, parsed.data, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+            }
+          }
+        }
+        if (storage.delete) {
+          for (const key of LEGACY_KEYS) void storage.delete(key).catch(() => {})
+        }
+      }
+      state.hydrated = true
+    })().finally(() => { state.hydratePromise = null })
+  }
+  await state.hydratePromise
+  return state
+}
+
+async function persist(context: WsDurableContext, state: OwnedBotRuntimeStoreState): Promise<void> {
+  const storage = context.ctx.storage
+  if (!storage?.put) return
+  try {
+    if (state.byBotId.size === 0 && storage.delete) {
+      await storage.delete(OWNED_BOT_RUNTIME_KEY)
+      return
+    }
+    await storage.put(OWNED_BOT_RUNTIME_KEY, Object.fromEntries(state.byBotId))
+  } catch (err) {
+    context.log.warn("owned_bot_runtime_persist_failed", { err: String(err) })
+  }
+}
+
+function summarizeOwnedBotRuntime(
+  state: OwnedBotRuntimeStoreState,
+): Record<string, { activityState: "idle" | "running"; workingClones: number; totalClones: number }> {
+  const out: Record<string, { activityState: "idle" | "running"; workingClones: number; totalClones: number }> = {}
+  for (const [botId, entry] of state.byBotId) {
+    const workingClones = entry.online ? entry.clones.reduce((n, c) => n + (c.status === "working" ? 1 : 0), 0) : 0
+    out[botId] = {
+      activityState: entry.online && entry.state === "working" ? "running" : "idle",
+      workingClones,
+      totalClones: entry.clones.length,
+    }
+  }
+  return out
+}
+
+function broadcastRuntimeUpdate(
+  context: WsDurableContext,
+  targetUserId: string,
+  bots: readonly OwnedBotRuntimeEntry[],
+  removedBotIds: readonly string[],
+): number {
+  if (bots.length === 0 && removedBotIds.length === 0) return 0
+  const encoded = encodeCommunityBrowserEvent({
+    type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+    bots: bots.map((entry) => ({ ...entry, clones: [...entry.clones] })),
+    ...(removedBotIds.length > 0 ? { removedBotIds: [...removedBotIds] } : {}),
+  })
+  if (!encoded.ok) {
+    context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
+    return 0
+  }
+  let sent = 0
+  for (const ws of context.ctx.getWebSockets()) {
+    const attachment = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== targetUserId
+      || attachment.communityContract !== BUSINESS_SCHEMA_VERSION) continue
+    try { ws.send(encoded.body); sent += 1 } catch { }
+  }
+  return sent
+}
+
+async function hydrateForWrite(
+  context: WsDurableContext,
+  targetUserId?: string,
+): Promise<{ ok: true; state: OwnedBotRuntimeStoreState | null } | { ok: false; status: number; error: string }> {
+  try { return { ok: true, state: await ensureHydrated(context) } } catch (err) {
+    context.log.warn("owned_bot_runtime_hydrate_failed", { ...(targetUserId ? { targetUserId } : {}), err: String(err) })
+    return { ok: false, status: 503, error: "owned bot runtime storage unavailable" }
+  }
+}
+
+async function applyMutation(
+  context: WsDurableContext,
+  targetUserId: string,
+  mutation: OwnedBotRuntimeMutation,
+): Promise<{ ok: true; sent: number; changed: boolean } | { ok: false; status: number; error: string }> {
+  const hydrated = await hydrateForWrite(context, targetUserId)
+  if (!hydrated.ok) return hydrated
+  const runtimeState = hydrated.state
+  if (!runtimeState) return { ok: true, sent: 0, changed: false }
+
+  const byBotId = runtimeState.byBotId
+  const changedBots: OwnedBotRuntimeEntry[] = []
+  const removedBotIds: string[] = []
+  const writeIfChanged = (nextEntry: OwnedBotRuntimeEntry) => {
+    if (areEntriesEqual(byBotId.get(nextEntry.botId), nextEntry)) return
+    setBoundedMapEntry(byBotId, nextEntry.botId, nextEntry, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+    changedBots.push(nextEntry)
+  }
+
+  if (mutation.op === "replace_machine") {
+    const incomingIds = new Set(mutation.bots.map((bot) => bot.botId))
+    for (const [botId, existing] of byBotId) {
+      if (existing.machineId === mutation.machineId && !incomingIds.has(botId)) {
+        byBotId.delete(botId)
+        removedBotIds.push(botId)
+      }
+    }
+    for (const bot of mutation.bots) {
+      const existing = byBotId.get(bot.botId)
+      const clones = bot.clones !== undefined
+        ? bot.clones
+        : bot.preserveExistingClones && existing?.machineId === mutation.machineId && bot.online && bot.state === "working"
+          ? existing.clones
+          : []
+      writeIfChanged(normalizeEntry({ botId: bot.botId, machineId: mutation.machineId, online: bot.online, state: bot.state, clones }))
+    }
+  } else if (mutation.op === "offline_machine") {
+    for (const [botId, existing] of [...byBotId.entries()]) {
+      if (existing.machineId !== mutation.machineId) continue
+      if (mutation.removeEntries) { byBotId.delete(botId); removedBotIds.push(botId); continue }
+      writeIfChanged(normalizeEntry({ botId, machineId: existing.machineId, online: false, state: "offline", clones: [] }))
+    }
+  } else if (mutation.op === "upsert_bot") {
+    const existing = byBotId.get(mutation.botId)
+    const clones = mutation.clones ?? (existing?.machineId === mutation.machineId ? existing.clones : [])
+    writeIfChanged(normalizeEntry({ botId: mutation.botId, machineId: mutation.machineId, online: mutation.online, state: mutation.state, clones }))
+  } else if (mutation.op === "remove_bot") {
+    if (byBotId.delete(mutation.botId)) removedBotIds.push(mutation.botId)
+  }
+
+  if (changedBots.length === 0 && removedBotIds.length === 0) return { ok: true, sent: 0, changed: false }
+  await persist(context, runtimeState)
+  return { ok: true, sent: broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds), changed: true }
+}
+
+export async function applyOwnedBotRuntimeBroadcastUpdate(
+  context: WsDurableContext,
+  targetUserId: string,
+  event: CommunityBotRuntimeUpdate,
+): Promise<{ ok: true; changed: boolean } | { ok: false; status: number; error: string }> {
+  const hydrated = await hydrateForWrite(context, targetUserId)
+  if (!hydrated.ok) return hydrated
+  const runtimeState = hydrated.state
+  if (!runtimeState) return { ok: true, changed: false }
+
+  const byBotId = runtimeState.byBotId
+  let changed = false
+  for (const botId of event.removedBotIds ?? []) {
+    if (byBotId.delete(botId)) changed = true
+  }
+  for (const entry of event.bots) {
+    const normalized = normalizeEntry(entry)
+    if (!areEntriesEqual(byBotId.get(normalized.botId), normalized)) {
+      setBoundedMapEntry(byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+      changed = true
+    }
+  }
+  if (changed) await persist(context, runtimeState)
+  return { ok: true, changed }
+}
+
+export async function handleOwnedBotRuntimeRequest(
+  context: WsDurableContext,
+  request: Request,
+): Promise<Response> {
+  const rawBody = request.method === "GET" ? "" : await request.text()
+  if (rawBody.trim() === "") {
+    const hydrated = await hydrateForWrite(context)
+    return hydrated.ok
+      ? Response.json({ bots: hydrated.state ? summarizeOwnedBotRuntime(hydrated.state) : {} })
+      : Response.json({ error: hydrated.error }, { status: hydrated.status })
+  }
+  const targetUserId = getInternalCommunityUserTarget(request)
+  if (!isValidCommunityUserTarget(targetUserId)) {
+    return Response.json({ error: "invalid target user" }, { status: 400 })
+  }
+  let body: unknown
+  try { body = JSON.parse(rawBody) } catch { return Response.json({ error: "invalid json" }, { status: 400 }) }
+  if (!body || typeof body !== "object" || Array.isArray(body) || typeof (body as { op?: unknown }).op !== "string") {
+    return Response.json({ error: "invalid mutation" }, { status: 400 })
+  }
+  const result = await applyMutation(context, targetUserId, body as OwnedBotRuntimeMutation)
+  return result.ok
+    ? Response.json({ sent: result.sent, changed: result.changed }, { status: 200 })
+    : Response.json({ error: result.error }, { status: result.status })
+}
+
+export async function sendOwnedBotRuntimeSnapshot(
+  context: WsDurableContext,
+  ws: WebSocket,
+  userId: string,
+): Promise<void> {
+  const listRunningWorkThreads = queries.communityWorkThread?.listRunningWorkThreadsForOwner
+  const [runtimeState, runningWorkThreads] = await Promise.all([
+    context.ownedBotRuntime
+      ? ensureHydrated(context).catch((err) => {
+          context.log.warn("owned_bot_runtime_snapshot_hydrate_failed", { userId, err: String(err) })
+          return null
+        })
+      : Promise.resolve(null),
+    listRunningWorkThreads
+      ? withD1Retry(() => listRunningWorkThreads(createPrimaryDb(context.env.DB), userId), {
+          route: "ws-do:bot-runtime-snapshot-work-threads",
+        }).catch((err) => {
+          context.log.warn("owned_bot_runtime_snapshot_work_threads_failed", { userId, err: String(err) })
+          return undefined
+        })
+      : Promise.resolve(undefined),
+  ])
+  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
+  const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
+  if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== userId) return
+
+  const bots: OwnedBotRuntimeEntry[] = runtimeState
+    ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
+    : []
+  const workThreadsField = runningWorkThreads !== undefined
+    ? { runningWorkThreads: [...runningWorkThreads] as ActiveWorkThreadSnapshot[] }
+    : {}
+  const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, ...workThreadsField })
+  if (encoded.ok) {
+    try { ws.send(encoded.body) } catch { }
+    return
+  }
+  if (encoded.reason === "oversized" && bots.length > 0) {
+    const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], ...workThreadsField })
+    if (emptySnap.ok) {
+      try { ws.send(emptySnap.body) } catch { return }
+      for (const entry of bots) {
+        const update = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
+        if (!update.ok) continue
+        try { ws.send(update.body) } catch { break }
+      }
+      return
+    }
+  }
+  context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.reason, botCount: bots.length })
+}
+
+export async function notifyUserOwnedBotRuntime(
+  context: WsDurableContext,
+  ownerUserId: string,
+  mutation: OwnedBotRuntimeMutation,
+): Promise<boolean> {
+  if (!isValidCommunityUserTarget(ownerUserId)) return false
+  try {
+    const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(`user:${ownerUserId}`))
+    const response = await userStub.fetch(new Request("http://internal/owned-bot-runtime", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: ownerUserId },
+      body: JSON.stringify(mutation),
+    }))
+    return response.ok
+  } catch (err) {
+    context.log.warn("notify_user_owned_bot_runtime_failed", { ownerUserId, op: mutation.op, err: String(err) })
+    return false
+  }
+}

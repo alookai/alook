@@ -30,7 +30,7 @@ import {
 import {
   COMMUNITY_WS_FAILED_AFTER_MS,
 } from "@/lib/community/ws/connection-status"
-import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } from "@alook/shared"
 import * as schemaLifecycle from "@/lib/business-schema-lifecycle"
 import { currentCommunityEventFixture, machineResourceFixture } from "@/test/community-resource-fixtures"
 import type { CommunityMachineUpdated } from "@alook/shared"
@@ -514,4 +514,23 @@ it("stops draining funnel-events on human messages and repeated bot replies whil
     connected.mockRestore()
     joined.mockRestore()
   }
+})
+
+it("sends community:bot.runtime_resync on <45s foreground resume while authenticated", async () => {
+  await mountHook({ viewerUserId: "u_me" })
+  const send = getStableSend()
+  send.mockClear()
+
+  // Before authentication, foreground resume does not emit runtime_resync
+  await act(async () => { await capturedUseUserWsOptions?.onForeground?.() })
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT }))
+
+  // After authentication, foreground resume sends runtime_resync over the open WS
+  await act(async () => { capturedUseUserWsOptions?.onAuthenticated?.() })
+  send.mockClear()
+  await act(async () => { await capturedUseUserWsOptions?.onForeground?.() })
+  expect(send).toHaveBeenCalledWith({
+    type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+  })
 })

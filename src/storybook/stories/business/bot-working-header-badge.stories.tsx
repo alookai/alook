@@ -336,9 +336,11 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
 function SeedBotClones({ children }: { children: ReactNode }) {
   const registry = useOptionalCommunityDbRegistry()
   useEffect(() => {
-    registry?.runtime.ws.actions.setBotClones("bot_evan", SAMPLE_PARALLEL_TASKS)
-    registry?.runtime.ws.actions.setBotClones("bot_no_emoji", NO_EMOJI_BOT_TASKS)
-    registry?.runtime.ws.actions.setBotClones("bot_idle", IDLE_BOT_TASKS)
+    registry?.runtime.ws.actions.applyBotRuntimeSnapshot([
+      { botId: "bot_evan", machineId: "m_story", online: true, state: "working", clones: SAMPLE_PARALLEL_TASKS },
+      { botId: "bot_no_emoji", machineId: "m_story", online: true, state: "working", clones: NO_EMOJI_BOT_TASKS },
+      { botId: "bot_idle", machineId: "m_story", online: true, state: "idle", clones: IDLE_BOT_TASKS },
+    ])
   }, [registry])
   return <>{children}</>
 }
