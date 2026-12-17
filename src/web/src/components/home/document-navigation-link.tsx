@@ -2,7 +2,6 @@
 
 import { useEffect, useState, type ComponentPropsWithRef } from "react"
 import { LoaderCircle } from "lucide-react";
-import styles from "./document-navigation-link.module.css"
 
 export function DocumentNavigationLink({ children, className, onClick, ...props }: ComponentPropsWithRef<"a">) {
   const [pending, setPending] = useState(false)
@@ -20,15 +19,15 @@ export function DocumentNavigationLink({ children, className, onClick, ...props 
   }, [pending])
 
   return (
-    <a {...props} className={`${className ?? ""} ${styles.link}`} aria-busy={pending || undefined}
+    <a {...props} className={`${className ?? ""} relative aria-busy:cursor-progress`} aria-busy={pending || undefined}
       onClick={event => {
         onClick?.(event)
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         if (!props.href || props.href.startsWith("#") || (props.target && props.target !== "_self") || (props.download !== undefined && props.download !== false)) return
         setPending(true)
       }}>
-      <span className={styles.content} style={{ visibility: pending ? "hidden" : undefined }}>{children}</span>
-      {pending && <span className={styles.pending} role="status"><LoaderCircle aria-hidden="true" className={styles.spinner} />Opening…</span>}
+      <span className="contents" style={{ visibility: pending ? "hidden" : undefined }}>{children}</span>
+      {pending && <span className="absolute inset-0 flex items-center justify-center gap-2 tracking-normal whitespace-nowrap" role="status"><LoaderCircle aria-hidden="true" className="size-[1em] shrink-0 animate-spin motion-reduce:animate-none" />Opening…</span>}
     </a>
   )
 }
