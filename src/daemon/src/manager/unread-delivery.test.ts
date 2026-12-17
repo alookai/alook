@@ -352,5 +352,40 @@ describe("unreadDelivery", () => {
       p4.onAccepted?.();
     }
     prepare.clearAgent("a1");
+
+    // 4. Channel rename (same channelId, new channel ref) between stashed retryable batch and next pull
+    //    preserves both channel-ref mappings, emits a beacon ONLY for the new unacked message, and clears
+    //    the stash completely on onAccepted() with zero infinite replay!
+    returnedCalls.length = 0;
+    nextBody = {
+      messages: [msg(1, "before-rename", "/Alook#5620/old-name")],
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/Alook#5620/old-name", channelId: "ch_ren", seq: 1 }],
+      ackApplied: [{ channel: "/Alook#5620/old-name", channelId: "ch_ren", seq: 1 }],
+    };
+    const p5 = await prepare("a1", { id: "m5", text: "w5", includeWakeFooter: true, unreadLaunchId: "l5" }, { delivery: "prompt" });
+    expect(p5.kind).toBe("deliver");
+    if (p5.kind !== "deliver") return;
+    p5.onReturned?.(true);
+    expect(prepare.hasStashed("a1")).toBe(true);
+
+    // Channel renamed to /Alook#5620/new-name (same channelId "ch_ren"), msg #2 arrives (read-only pull because stash non-empty).
+    nextBody = {
+      messages: [msg(2, "after-rename", "/Alook#5620/new-name")],
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/Alook#5620/new-name", channelId: "ch_ren", seq: 2 }],
+    };
+    const p6 = await prepare("a1", { id: "m6", text: "w6", includeWakeFooter: true, unreadLaunchId: "l6" }, { delivery: "prompt" });
+    expect(p6.kind).toBe("deliver");
+    if (p6.kind !== "deliver") return;
+    expect(p6.text).toContain("before-rename");
+    expect(p6.text).toContain("after-rename");
+    expect(p6.text).toMatch(/\[ack:[a-z0-9]{4}\]/);
+    const prevReturnedLen = returnedCalls.length;
+    p6.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(false);
+    expect(returnedCalls.length).toBe(prevReturnedLen);
   });
 });

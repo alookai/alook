@@ -215,9 +215,15 @@ function mergeAckCursorLists(
 ): Array<{ channel: string; channelId: string; seq: number }> {
   const byKey = new Map<string, { channel: string; channelId: string; seq: number }>();
   for (const item of [...a, ...b]) {
-    const key = item.channelId ? `id:${item.channelId}` : `ref:${normalizeChannelKey(item.channel)}`;
+    const key = normalizeChannelKey(item.channel);
     const prev = byKey.get(key);
-    if (!prev || item.seq > prev.seq) byKey.set(key, item);
+    if (!prev || item.seq > prev.seq || (!prev.channelId && item.channelId)) {
+      byKey.set(key, {
+        channel: prev && prev.seq > item.seq ? prev.channel : item.channel,
+        channelId: item.channelId || prev?.channelId || "",
+        seq: Math.max(item.seq, prev?.seq ?? 0),
+      });
+    }
   }
   return [...byKey.values()];
 }
@@ -397,6 +403,7 @@ export function createPrepareUnreadDelivery(
         }
 
         const activeStash = unacceptedServerAckedByAgent.get(agentId);
+        const stashedKeySet = new Set((activeStash?.messages ?? []).map(messageDedupeKey));
         const mergedMessages: Message[] = [];
         const seenKeys = new Set<string>();
         for (const msg of [...(activeStash?.messages ?? []), ...effectivePull.messages]) {
@@ -442,18 +449,8 @@ export function createPrepareUnreadDelivery(
           };
         }
         if (formatted.kind === "fallback") return fallbackResult(formatted.text);
-        const deliveredServerAcked = alreadyAckedCursors.length > 0
-          ? (() => {
-              const ackedIdx = createMaxSeqIndex();
-              accumulateMaxSeq(ackedIdx, alreadyAckedCursors);
-              const idByChannel = new Map(mergedAckCursors.map((c) => [normalizeChannelKey(c.channel), c.channelId]));
-              return formatted.inlinedMessages.filter((m) => {
-                const seq = parsePositiveSeq(m.seq);
-                if (seq === null) return false;
-                const k = normalizeChannelKey(m.channel);
-                return lookupMaxSeq(ackedIdx, k, idByChannel.get(k)) >= seq;
-              });
-            })()
+        const deliveredServerAcked = stashedKeySet.size > 0
+          ? formatted.inlinedMessages.filter((m) => stashedKeySet.has(messageDedupeKey(m)))
           : [];
         return {
           kind: "deliver",
@@ -462,9 +459,7 @@ export function createPrepareUnreadDelivery(
           inlinedMessages: formatted.inlinedMessages,
           onAccepted: () => {
             if (!isCurrentEpoch()) return;
-            const hasRemainingStash = deliveredServerAcked.length > 0
-              ? clearStashedMessages(agentId, deliveredServerAcked)
-              : (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
+            const hasRemainingStash = clearStashedMessages(agentId, formatted.inlinedMessages);
             const followWatchdog = deps.getFollowWatchdog();
             for (const cursor of freshWatchdogCursors) {
               followWatchdog?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
