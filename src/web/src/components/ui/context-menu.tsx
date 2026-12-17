@@ -3,6 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import * as React from "react"
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
+import { useRender } from "@base-ui/react/use-render"
 
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
@@ -27,11 +28,15 @@ type NativeContextGesture = {
   clientY: number
 }
 
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10
+const claimedContextMenuTouchStarts = new WeakSet<Event>()
+
 type NativeContextGestureController = {
   current(): NativeContextGesture | null
+  isDisabled(): boolean
   arm(event: React.PointerEvent<HTMLElement>): void
   clear(token: number): void
-  beginTouch(): void
+  beginTouch(event: React.TouchEvent<HTMLElement>, cancelBaseLongPress: () => void): void
   finishTouch(event: React.TouchEvent<HTMLElement>): void
   cancelTouch(): void
 }
@@ -75,24 +80,59 @@ function ContextMenu({
   const gestureRef = React.useRef<NativeContextGesture | null>(null)
   const touchActiveRef = React.useRef(false)
   const openedDuringTouchRef = React.useRef(false)
+  const touchMoveCleanupRef = React.useRef<(() => void) | null>(null)
   const [gesture, setGesture] = useAtom(useCreateAtom<NativeContextGesture | null>(null))
 
-  const beginTouch = React.useCallback(() => {
+  const clearTouchMoveWatch = React.useCallback(() => {
+    touchMoveCleanupRef.current?.()
+    touchMoveCleanupRef.current = null
+  }, [])
+
+  const beginTouch = React.useCallback((
+    event: React.TouchEvent<HTMLElement>,
+    cancelBaseLongPress: () => void,
+  ) => {
+    clearTouchMoveWatch()
     touchActiveRef.current = true
     openedDuringTouchRef.current = false
-  }, [])
+    const touch = event.touches[0]
+    const win = event.currentTarget?.ownerDocument?.defaultView
+    if (!touch || !win) return
+    const startX = touch.clientX
+    const startY = touch.clientY
+    const onMove = (moveEvent: TouchEvent) => {
+      if (moveEvent.touches.length !== 1) {
+        clearTouchMoveWatch()
+        cancelBaseLongPress()
+        return
+      }
+      const next = moveEvent.touches[0]
+      if (
+        !next
+        || Math.abs(next.clientX - startX) > LONG_PRESS_MOVE_THRESHOLD_PX
+        || Math.abs(next.clientY - startY) > LONG_PRESS_MOVE_THRESHOLD_PX
+      ) {
+        clearTouchMoveWatch()
+        cancelBaseLongPress()
+      }
+    }
+    win.addEventListener("touchmove", onMove, { capture: true, passive: true })
+    touchMoveCleanupRef.current = () => win.removeEventListener("touchmove", onMove, true)
+  }, [clearTouchMoveWatch])
 
   const finishTouch = React.useCallback((event: React.TouchEvent<HTMLElement>) => {
     if (event.touches.length > 0) return
+    clearTouchMoveWatch()
     if (openedDuringTouchRef.current) event.preventDefault()
     touchActiveRef.current = false
     openedDuringTouchRef.current = false
-  }, [])
+  }, [clearTouchMoveWatch])
 
   const cancelTouch = React.useCallback(() => {
+    clearTouchMoveWatch()
     touchActiveRef.current = false
     openedDuringTouchRef.current = false
-  }, [])
+  }, [clearTouchMoveWatch])
 
   const clear = React.useCallback((token: number) => {
     if (gestureRef.current?.token !== token) return
@@ -138,16 +178,18 @@ function ContextMenu({
 
   React.useEffect(() => () => {
     gestureRef.current = null
-  }, [])
+    clearTouchMoveWatch()
+  }, [clearTouchMoveWatch])
 
   const controller = React.useMemo<NativeContextGestureController>(() => ({
     current: () => gestureRef.current,
+    isDisabled: () => Boolean(disabled || gestureRef.current !== null),
     arm,
     clear,
     beginTouch,
     finishTouch,
     cancelTouch,
-  }), [arm, beginTouch, cancelTouch, clear, finishTouch])
+  }), [arm, beginTouch, cancelTouch, clear, disabled, finishTouch])
 
   return (
     <NativeBackRoot value={back.owner}><NativeContextGestureContext.Provider value={controller}>
@@ -160,6 +202,7 @@ function ContextMenu({
           onOpenChange?.(nextOpen, details)
           if (details.isCanceled) return
           if (nextOpen) {
+            clearTouchMoveWatch()
             if (touchActiveRef.current || details.event?.type.startsWith("touch")) {
               openedDuringTouchRef.current = true
             }
@@ -180,8 +223,52 @@ function ContextMenuPortal({ container, ...props }: ContextMenuPrimitive.Portal.
   )
 }
 
+type ContextMenuTriggerElementProps = React.ComponentPropsWithRef<"div"> & {
+  renderProp?: ContextMenuPrimitive.Trigger.Props["render"]
+  suppressStopRef: React.RefObject<boolean>
+  baseTouchCancelRef: React.RefObject<React.TouchEventHandler<HTMLDivElement> | undefined>
+}
+
+const ContextMenuTriggerElement = React.forwardRef<HTMLDivElement, ContextMenuTriggerElementProps>(
+  function ContextMenuTriggerElement(
+    { renderProp, suppressStopRef, baseTouchCancelRef, onTouchStart, onTouchCancel, ...elementProps },
+    ref,
+  ) {
+    const wrappedTouchStart = onTouchStart
+      ? (event: React.TouchEvent<HTMLDivElement>) => {
+          baseTouchCancelRef.current = onTouchCancel
+          const originalStopPropagation = event.stopPropagation
+          const hasOwnStop = Object.prototype.hasOwnProperty.call(event, "stopPropagation")
+          event.stopPropagation = () => {
+            if (suppressStopRef.current) return
+            originalStopPropagation.call(event)
+          }
+          try {
+            onTouchStart(event)
+          } finally {
+            suppressStopRef.current = false
+            if (hasOwnStop) event.stopPropagation = originalStopPropagation
+            else Reflect.deleteProperty(event, "stopPropagation")
+          }
+        }
+      : undefined
+    return useRender<ContextMenuPrimitive.Trigger.State & Record<string, unknown>, HTMLDivElement>({
+      defaultTagName: "div",
+      render: renderProp,
+      state: { open: "data-popup-open" in elementProps },
+      ref,
+      props: {
+        ...elementProps,
+        onTouchStart: wrappedTouchStart,
+        onTouchCancel,
+      },
+    })
+  },
+)
+
 function ContextMenuTrigger({
   className,
+  render,
   onPointerDownCapture,
   onPointerLeave,
   onContextMenu,
@@ -193,10 +280,28 @@ function ContextMenuTrigger({
 }: ContextMenuPrimitive.Trigger.Props) {
   const policy = useAuthenticatedContextMenuPolicy()
   const gestureController = React.useContext(NativeContextGestureContext)
+  const suppressBaseUITouchStartStopRef = React.useRef(false)
+  const baseTouchCancelRef = React.useRef<React.TouchEventHandler<HTMLDivElement> | undefined>(undefined)
+  const internalTouchCancelRef = React.useRef(false)
+  const cancelBaseLongPress = React.useCallback(() => {
+    internalTouchCancelRef.current = true
+    try {
+      baseTouchCancelRef.current?.({} as React.TouchEvent<HTMLDivElement>)
+    } finally {
+      internalTouchCancelRef.current = false
+    }
+  }, [])
   return (
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
       className={cn("select-none", className)}
+      render={
+        <ContextMenuTriggerElement
+          renderProp={render}
+          suppressStopRef={suppressBaseUITouchStartStopRef}
+          baseTouchCancelRef={baseTouchCancelRef}
+        />
+      }
       onPointerDownCapture={(event) => {
         onPointerDownCapture?.(event)
         gestureController?.arm(event)
@@ -209,16 +314,29 @@ function ContextMenuTrigger({
         }
       }}
       onTouchStart={(event) => {
-        if (event.touches.length === 1) gestureController?.beginTouch()
-        else gestureController?.cancelTouch()
         onTouchStart?.(event)
+        if (event.touches.length !== 1) {
+          gestureController?.cancelTouch()
+          return
+        }
+        if (event.nativeEvent && claimedContextMenuTouchStarts.has(event.nativeEvent)) {
+          event.preventBaseUIHandler?.()
+          return
+        }
+        if (event.baseUIHandlerPrevented || gestureController?.isDisabled()) {
+          gestureController?.cancelTouch()
+          return
+        }
+        if (event.nativeEvent) claimedContextMenuTouchStarts.add(event.nativeEvent)
+        gestureController?.beginTouch(event, cancelBaseLongPress)
+        suppressBaseUITouchStartStopRef.current = true
       }}
       onTouchEnd={(event) => {
         onTouchEnd?.(event)
         gestureController?.finishTouch(event)
       }}
       onTouchCancel={(event) => {
-        onTouchCancel?.(event)
+        if (!internalTouchCancelRef.current) onTouchCancel?.(event)
         gestureController?.cancelTouch()
       }}
       onContextMenu={(event) => {

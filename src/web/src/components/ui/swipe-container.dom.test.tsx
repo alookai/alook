@@ -1,8 +1,9 @@
 import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, mockElementGeometry, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, mockElementGeometry, render, screen, waitFor } from "@/test/react-dom-harness"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeTitle } from "./swipe-container"
 import { canStartSwipe, hasHorizontalScrollableAncestor, isSystemSwipeStart } from "./swipe-gesture-policy"
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./context-menu"
 import { Dialog, DialogContent, DialogTitle } from "./dialog"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { requestNativeBack } from "./native-back-layer"
@@ -571,6 +572,92 @@ describe("shared Drawer interaction", () => {
       restoreScroller()
       restoreBoundary()
       boundary.remove()
+    }
+  })
+
+  it("bubbles touchstart from nested ContextMenuTriggers to SwipeViewport while isolating outer menus and honoring caller stopPropagation", async () => {
+    vi.useFakeTimers()
+    const pageChanged = vi.fn()
+    const outerOpened = vi.fn()
+    const innerOpened = vi.fn()
+    function NestedContextFixture() {
+      const [innerOpen, setInnerOpen] = useState(false)
+      return (
+        <SwipeRoot kind="page" open onOpenChange={pageChanged}>
+          <SwipePortal>
+            <SwipeViewport>
+              <SwipePopup data-testid="nested-ctx-popup">
+                <SwipeTitle>Nested</SwipeTitle>
+                <button type="button" data-testid="close-inner-ctx" onClick={() => setInnerOpen(false)}>Close</button>
+                <ContextMenu onOpenChange={(next) => { if (next) outerOpened() }}>
+                  <ContextMenuTrigger>
+                    <ContextMenu open={innerOpen} onOpenChange={(next) => { setInnerOpen(next); if (next) innerOpened() }}>
+                      <ContextMenuTrigger>
+                        <div data-testid="inner-ctx-target">Inner row</div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem>Inner action</ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem>Outer action</ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+                <ContextMenu>
+                  <ContextMenuTrigger onTouchStart={(event) => event.stopPropagation()}>
+                    <div data-testid="caller-stopped-target">Caller stopped</div>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem>Stopped action</ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+              </SwipePopup>
+            </SwipeViewport>
+          </SwipePortal>
+        </SwipeRoot>
+      )
+    }
+    const view = render(<NestedContextFixture />)
+    const popup = view.getByTestId("nested-ctx-popup")
+    const innerTarget = view.getByTestId("inner-ctx-target")
+    const stoppedTarget = view.getByTestId("caller-stopped-target")
+    const restore = mockElementGeometry(popup, { width: 390, height: 600, offsetWidth: 390, offsetHeight: 600, clientWidth: 390, clientHeight: 600 })
+    let hitTarget: Element = innerTarget
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => hitTarget })
+    try {
+      // 1. Long-press on inner nested trigger opens ONLY inner ContextMenu and cancels page swipe.
+      touch(innerTarget, "touchStart", 30, 100, 100)
+      await act(async () => { await vi.advanceTimersByTimeAsync(550) })
+      expect(innerOpened).toHaveBeenCalledOnce()
+      expect(outerOpened).not.toHaveBeenCalled()
+      touch(innerTarget, "touchMove", 180, 100, 700)
+      expect(popup).not.toHaveAttribute("data-swiping")
+      touch(innerTarget, "touchEnd", 180, 100, 750)
+      expect(pageChanged).not.toHaveBeenCalled()
+
+      fireEvent.click(view.getByTestId("close-inner-ctx"))
+      await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+
+      // 2. Caller-provided onTouchStart stopPropagation is still respected.
+      hitTarget = stoppedTarget
+      touch(stoppedTarget, "touchStart", 30, 100, 1000)
+      touch(stoppedTarget, "touchMove", 160, 100, 1100)
+      expect(popup).not.toHaveAttribute("data-swiping")
+      touch(stoppedTarget, "touchEnd", 160, 100, 1200)
+      expect(pageChanged).not.toHaveBeenCalled()
+
+      // 3. Swipe from inner nested ContextMenuTrigger bubbles to SwipeViewport and closes page.
+      hitTarget = innerTarget
+      touch(innerTarget, "touchStart", 30, 100, 2000)
+      touch(innerTarget, "touchMove", 130, 100, 2100)
+      touch(innerTarget, "touchMove", 360, 100, 2200)
+      touch(innerTarget, "touchEnd", 360, 100, 2300)
+      expect(pageChanged).toHaveBeenCalledOnce()
+      expect(pageChanged.mock.calls[0][0]).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      restore()
     }
   })
 })

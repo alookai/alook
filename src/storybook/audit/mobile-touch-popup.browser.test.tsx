@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { cdp } from "vitest/browser"
 
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
+import { ForumView } from "@/components/community/channels/forum/forum-view"
 import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
 import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
 import {
@@ -29,6 +30,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  SwipePopup,
+  SwipePortal,
+  SwipeRoot,
+  SwipeTitle,
+  SwipeViewport,
+} from "@/components/ui/swipe-container"
+import type { ForumThread } from "@/lib/community/models/message"
 import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
 
@@ -425,5 +434,192 @@ describe("Mobile coarse-pointer touch popups (real Chromium)", () => {
     expect(onLeaveThread).toHaveBeenCalledTimes(1)
     expect(onLeaveThread).toHaveBeenCalledWith(sampleThread)
     expect(onSelectThread).not.toHaveBeenCalled()
+  })
+
+  it("allows right-swipe back from a populated ForumView post card while preserving tap, vertical scroll, and long-press Pin", async () => {
+    const samplePosts: ForumThread[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `post_mobile_${index + 1}`,
+      name: `Forum post ${index + 1}`,
+      messageCount: index + 2,
+      lastMessageAt: "2026-12-10T10:00:00.000Z",
+      parent: { authorName: "Alice", text: `Root ${index + 1}` },
+      authorId: "u_alice",
+      authorAvatar: "A",
+      authorAvatarVersion: 0,
+      openerMessageId: `op_${index + 1}`,
+      tags: ["bug"],
+      preview: `Preview body for post ${index + 1} with enough copy to fill a realistic card`,
+      participants: [{ id: "u_alice", name: "Alice", avatar: "A", avatarVersion: 0 }],
+      participantCount: 1,
+      parentSeq: index + 1,
+      pinnedAt: null,
+    }))
+
+    const onOpenPost = vi.fn()
+    const onTogglePinPost = vi.fn()
+    const onSwipeBack = vi.fn()
+
+    function MobileForumSwipeHarness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <div className="relative h-211 w-97.5 overflow-hidden bg-background">
+          <SwipeRoot
+            kind="page"
+            open={open}
+            onOpenChange={(next) => {
+              onSwipeBack(next)
+              setOpen(next)
+            }}
+          >
+            <SwipePortal inline keepMounted>
+              <SwipeViewport
+                data-testid="forum-page-viewport"
+                className="fixed inset-0 z-20 flex min-h-0 flex-1"
+              >
+                <SwipePopup
+                  data-testid="forum-page-popup"
+                  data-slot="mobile-page"
+                  className="flex h-full w-full min-w-0 flex-col bg-background outline-none"
+                >
+                  <SwipeTitle className="sr-only">Forum</SwipeTitle>
+                  <header className="flex h-12 shrink-0 items-center border-b px-4 text-sm font-semibold">
+                    product-rfc
+                  </header>
+                  <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <ForumView
+                      forumChannelId="ch_forum_mobile"
+                      members={[]}
+                      posts={samplePosts}
+                      tag="All"
+                      tagsKnown
+                      availableTags={["bug"]}
+                      onTagChange={() => {}}
+                      onOpenPost={onOpenPost}
+                      onTogglePinPost={onTogglePinPost}
+                    />
+                  </main>
+                </SwipePopup>
+              </SwipeViewport>
+            </SwipePortal>
+          </SwipeRoot>
+        </div>
+      )
+    }
+
+    async function touchDrag(
+      points: Array<{ x: number; y: number; waitMs?: number }>,
+      id = 10,
+    ) {
+      const first = points[0]!
+      await cdp().send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: first.x, y: first.y, id }],
+      })
+      for (const point of points.slice(1)) {
+        if (point.waitMs) await sleep(point.waitMs)
+        await cdp().send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: point.x, y: point.y, id }],
+        })
+      }
+      await cdp().send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      })
+      await sleep(80)
+    }
+
+    mountTouchApp(<MobileForumSwipeHarness />)
+
+    const firstCard = await waitForSelector(`[data-testid="${tid.forumThreadCard("post_mobile_1")}"]`)
+    const listScroller = await waitForSelector<HTMLElement>(`[data-testid="${tid.forumPostList}"]`)
+    const popup = await waitForSelector<HTMLElement>('[data-testid="forum-page-popup"]')
+    const cardRect = firstCard.getBoundingClientRect()
+    const cardY = Math.round(cardRect.top + cardRect.height / 2)
+
+    // 1. Short tap on a forum post card still opens the post.
+    await touchTapPoint(Math.round(cardRect.left + 120), cardY)
+    expect(onOpenPost).toHaveBeenCalledWith("post_mobile_1")
+    onOpenPost.mockClear()
+
+    // 2. Vertical drag on the post list scrolls vertically without triggering horizontal swipe-back.
+    await touchDrag([
+      { x: 40, y: cardY + 240 },
+      { x: 40, y: cardY + 180, waitMs: 25 },
+      { x: 40, y: cardY + 80, waitMs: 25 },
+      { x: 40, y: cardY + 20, waitMs: 25 },
+    ], 11)
+    expect(listScroller.scrollTop).toBeGreaterThan(0)
+    expect(onSwipeBack).not.toHaveBeenCalled()
+    expect(popup.hasAttribute("data-swiping")).toBe(false)
+    listScroller.scrollTop = 0
+    await sleep(40)
+
+    // 3. Long-press on a post card inside the left swipe strip opens Pin to top without click-through,
+    //    and moving afterward while menu is open does not drag the page behind it.
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: 36, y: cardY, id: 12 }],
+    })
+    await sleep(620)
+    const pinItem = await waitForSelector('[data-slot="context-menu-item"]')
+    expect(pinItem.textContent).toContain("Pin to top")
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 160, y: cardY, id: 12 }],
+    })
+    await sleep(30)
+    expect(popup.hasAttribute("data-swiping")).toBe(false)
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    })
+    await sleep(60)
+    expect(onOpenPost).not.toHaveBeenCalled()
+    await touchTap(pinItem)
+    await waitForSelectorGone('[data-slot="context-menu-content"]')
+    expect(onTogglePinPost).toHaveBeenCalledTimes(1)
+    expect(onOpenPost).not.toHaveBeenCalled()
+    expect(onSwipeBack).not.toHaveBeenCalled()
+
+    // 4. Slow right-swipe (> 550ms) from the left edge of a forum post card drags the page and
+    //    dismisses back WITHOUT firing the Pin context menu or opening the post.
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: 32, y: cardY, id: 13 }],
+    })
+    await sleep(25)
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 42, y: cardY, id: 13 }],
+    })
+    await sleep(25)
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 56, y: cardY, id: 13 }],
+    })
+    await sleep(25)
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 140, y: cardY, id: 13 }],
+    })
+    expect(popup.hasAttribute("data-swiping")).toBe(true)
+    const midMatrix = new DOMMatrixReadOnly(getComputedStyle(popup).transform)
+    expect(midMatrix.m41).toBeGreaterThan(50)
+    await sleep(560)
+    expect(document.querySelector('[data-slot="context-menu-content"]')).toBeNull()
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 350, y: cardY, id: 13 }],
+    })
+    await sleep(25)
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    })
+    await sleep(120)
+    expect(onSwipeBack).toHaveBeenCalledWith(false)
+    expect(onOpenPost).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-slot="context-menu-content"]')).toBeNull()
   })
 })
