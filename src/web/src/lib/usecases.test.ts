@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   MAX_HOMEPAGE_USE_CASES,
@@ -11,7 +13,7 @@ describe("usecases bubble matching", () => {
   it("gives every use case concise card copy and valid topic bubble tags", () => {
     const validBubbleIds = new Set<UseCaseBubbleId>(USE_CASE_BUBBLES.map((bubble) => bubble.id))
     expect(USE_CASE_BUBBLES).toHaveLength(9)
-    expect(useCases).toHaveLength(22)
+    expect(useCases).toHaveLength(27)
 
     for (const useCase of useCases) {
       expect(useCase.cardTitle.trim().length).toBeGreaterThan(0)
@@ -89,5 +91,44 @@ describe("usecases bubble matching", () => {
     expect(result.items.length).toBeLessThanOrEqual(MAX_HOMEPAGE_USE_CASES)
     expect(result.items).toHaveLength(MAX_HOMEPAGE_USE_CASES)
     expect(result.totalMatches).toBe(useCases.length)
+  })
+
+  it("covers all 84 three-bubble combinations with at least one multi-bubble match", () => {
+    const bubbleIds = USE_CASE_BUBBLES.map((bubble) => bubble.id)
+    let tripleCount = 0
+    const weakTriples: Array<readonly [UseCaseBubbleId, UseCaseBubbleId, UseCaseBubbleId]> = []
+
+    for (let i = 0; i < bubbleIds.length; i += 1) {
+      for (let j = i + 1; j < bubbleIds.length; j += 1) {
+        for (let k = j + 1; k < bubbleIds.length; k += 1) {
+          tripleCount += 1
+          const triple = [bubbleIds[i]!, bubbleIds[j]!, bubbleIds[k]!] as const
+          const tripleSet = new Set<UseCaseBubbleId>(triple)
+          const result = selectMatchingUseCases(triple, MAX_HOMEPAGE_USE_CASES)
+          const maxOverlap = Math.max(
+            0,
+            ...result.items.map(
+              (item) => item.bubbles.filter((bubble) => tripleSet.has(bubble)).length,
+            ),
+          )
+          if (maxOverlap < 2) weakTriples.push(triple)
+        }
+      }
+    }
+
+    expect(tripleCount).toBe(84)
+    expect(weakTriples).toEqual([])
+  })
+
+  it("ships an MDX article and hero WebP file for every declared use case", () => {
+    const webRoot = resolve(process.cwd(), "src/web/blog")
+    const blogRoot = existsSync(webRoot) ? webRoot : resolve(process.cwd(), "blog")
+
+    for (const useCase of useCases) {
+      const mdxPath = resolve(blogRoot, "src/usecases", `${useCase.slug}.mdx`)
+      const imagePath = resolve(blogRoot, "public", useCase.image.replace(/^\//, ""))
+      expect(existsSync(mdxPath), `missing MDX for ${useCase.slug}: ${mdxPath}`).toBe(true)
+      expect(existsSync(imagePath), `missing hero image for ${useCase.slug}: ${imagePath}`).toBe(true)
+    }
   })
 })

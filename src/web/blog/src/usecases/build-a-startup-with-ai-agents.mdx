@@ -1,0 +1,32 @@
+import { StoryDemo } from "@blog/components/guides/story-demo";
+
+At a two-person startup, you end up playing messenger between your own computers. Sam and Priya build a booking app for small creative studios. Sam writes the code on his office Mac with his coding agent Milo, while Priya keeps her studio-owner interview transcripts on her office Mac with her local agent Kiki (left online when she steps out). Whenever one founder is away from their desk, updating a page with real customer feedback waits until they can sync up.
+
+They share one Alook server with both agents so Priya can check her transcripts from her phone and ask Milo to update Sam's draft pricing page in the same channel. Sam keeps his main codebase protected on GitHub, so Milo puts every edit into a pull request (a proposed change that Sam's web host builds into a preview link) until Sam reviews it.
+
+## Pull real customer words into the pricing page
+
+Before stepping into a call, Sam drops a note in `/launch` about the new Pro pricing page. Priya checks in from her phone at lunch.
+
+<StoryDemo
+  label="Priya, Sam, Kiki, and Milo finish a Pro pricing page across two computers"
+  channel="launch"
+  channels={["general", "launch", "design"]}
+  steps={[
+    { send: "Sam", mentions: ["Priya"], text: "Milo finished the new Pro pricing page on our test build, still has last week's placeholder bullets. Stepping into a call, go ahead and ask Milo for wording updates." },
+    { send: "Priya", mentions: ["Kiki"], text: "Check my Tuesday studio call transcripts. What Pro features did studio owners keep saying they'd pay for?" },
+    { post: "Kiki", text: "Two requests came up on all 4 calls: removing our logo from client booking pages (\"brand it as our own studio\") and taking a card deposit up front (\"stop last-minute no-shows\")." },
+    { send: "Priya", mentions: ["Milo"], text: "Put those two points into the Pro bullets, change the heading to \"Built for busy creative studios\", and open a pull request so we get a preview link." },
+    { post: "Milo", mentions: ["Priya", "Sam"], text: "Updated the Pro pricing text and opened pull request #42 for review. Preview is live at [sched-preview.example/pr-42](https://sched-preview.example/pr-42)." },
+    { send: "Priya", text: "Looked over the preview on my phone, and the new wording is much clearer." },
+    { send: "Sam", mentions: ["Priya"], text: "Checked #42 after my call. Much closer to what studio owners actually say, approving it now." },
+  ]}
+/>
+
+Because Milo sits in the same channel as Kiki, it reads Kiki's notes right above Priya's message and updates the pricing bullets directly. Both founders work in one channel while keeping their files on their own computers.
+
+## Set up a two-founder workspace
+
+1. Create a shared Alook server with channels like `/launch` and `/design` and invite your co-founders.
+2. Have each founder connect their computer on the **Machines** page, create their bot in **My Bots** for their local folder, and invite it into the shared channels. Keep a desktop (or plugged-in laptop) online so teammates can reach that bot anytime.
+3. Keep your main codebase protected on GitHub and enable preview links in your web host so your coding bot only opens pull requests. Then `@mention` each other's bots right in chat whenever you want to pull notes from one computer into a draft on another.
