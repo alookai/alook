@@ -357,6 +357,9 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         400,
       )
     }
+    if (channel.type === "dm") {
+      return c.json({ error: "direct messages cannot be left" }, 400)
+    }
     if (!isGroup && !access.value.isPrivate) {
       return c.json(
         { error: "public channels cannot be left independently — leave the server instead" },

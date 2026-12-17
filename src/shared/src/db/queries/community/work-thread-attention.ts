@@ -7,7 +7,8 @@ import {
   communityMessageSeq,
   communityReadState,
 } from "../../community-schema";
-import { workThreadMeta } from "../../work-threads-schema";
+import { workProject, workThreadMeta } from "../../work-threads-schema";
+import type { ActiveWorkThreadSnapshot } from "../../../community/ws-events";
 import { WORK_TURN_NONCE_PREFIX, type WorkThreadStatus } from "../../../community/work-threads";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import type { AttentionIncludedWorkThread } from "../../../community/attention";
@@ -251,4 +252,40 @@ export async function getFirstWorkTurnMessageAfterSeq(
     .orderBy(asc(communityMessage.seq))
     .limit(1);
   return rows[0] ?? null;
+}
+
+export async function listRunningWorkThreadsForOwner(
+  db: Database,
+  ownerUserId: string,
+  limit = 64,
+): Promise<ActiveWorkThreadSnapshot[]> {
+  const rows = await db
+    .select({
+      channelId: workThreadMeta.channelId,
+      title: communityChannel.name,
+      projectId: workThreadMeta.projectId,
+      projectName: workProject.name,
+      updatedAt: workThreadMeta.updatedAt,
+      lastMessageAt: communityChannel.lastMessageAt,
+    })
+    .from(workThreadMeta)
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .leftJoin(workProject, eq(workProject.id, workThreadMeta.projectId))
+    .where(
+      and(
+        eq(workThreadMeta.ownerUserId, ownerUserId),
+        eq(workThreadMeta.status, "running"),
+        isNull(workThreadMeta.archivedAt),
+      ),
+    )
+    .orderBy(desc(workThreadMeta.updatedAt))
+    .limit(limit);
+  return rows.map((row) => ({
+    channelId: row.channelId,
+    title: row.title ?? "",
+    projectId: row.projectId ?? null,
+    projectName: row.projectName ?? null,
+    updatedAt: row.updatedAt,
+    lastMessageAt: row.lastMessageAt ?? null,
+  }));
 }

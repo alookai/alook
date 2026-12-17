@@ -99,6 +99,7 @@ export function patchWranglerConfigs(ports: DevPortProfile): void {
     }
   }
   apiContent = setVar(apiContent, "NODE_ENV", "development");
+  apiContent = setVar(apiContent, "ALOOK_SELF_HOSTED", "1");
   writeFileSync(apiToml, apiContent);
 
   for (const service of SELF_HOSTED_SERVICES) {

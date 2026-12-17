@@ -5,7 +5,7 @@ import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
 import { createScopeRoomState, handleScopeRoomAlarm, handleScopeRoomFetch } from "./ws-durable/scope-room"
-import { createOwnedBotClonesState } from "./ws-durable/owned-bot-clones"
+import { createOwnedBotRuntimeState } from "./ws-durable/owned-bot-runtime"
 import { createWorkMachineState } from "./ws-durable/machine-work"
 import {
   acceptUserWebSocket,
@@ -53,7 +53,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private scopeRoom = createScopeRoomState()
 
-  private ownedBotClones = createOwnedBotClonesState()
+  private ownedBotRuntime = createOwnedBotRuntimeState()
   private workState = createWorkMachineState()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
 
@@ -73,7 +73,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       quotaPersistenceCache: this.quotaPersistenceCache,
       telemetryCache: this.telemetryCache,
       scopeRoom: this.scopeRoom,
-      ownedBotClones: this.ownedBotClones,
+      ownedBotRuntime: this.ownedBotRuntime,
       workState: this.workState,
       machineIdentityCache: this.machineIdentityCache,
     }

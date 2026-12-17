@@ -7,6 +7,7 @@ import { removeServiceBinding } from "../src/lib/wrangler-config";
 const roots: string[] = [];
 const ports = { web: 3000, api: 8791, emailWorker: 8788, wsDo: 8789, queueWorker: 8790 };
 afterEach(() => {
+  delete process.env.ALOOK_SELF_HOSTED_DEBUG;
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   vi.doUnmock("../src/lib/constants.js");
   vi.resetModules();
@@ -54,8 +55,9 @@ describe("real self-hosted config file patching", () => {
     ['port only', '[dev]\nport = 9999\n'],
     ['missing dev', 'name = "service"\n'],
     ['duplicate keys', '[dev]\nport = 1\ninspector_port = 2\nport = 9999\ninspector_port = 7\n[vars]\nFOO = "bar"\n'],
-  ])("patches the actual four files with %s", async (_name, content) => {
+  ])("patches the actual four files with %s and writes ALOOK_SELF_HOSTED=1 to api", async (_name, content) => {
     const result = await patch(content);
+    expect(result.api).toContain('ALOOK_SELF_HOSTED = "1"');
     for (const [directory, port, inspector] of [['web', 3000, 19229], ['email-worker', 8788, 19231], ['ws-do', 8789, 19230], ['queue-worker', 8790, 19232]] as const) {
       expect(result[directory].match(/^port\s*=.*$/gm)).toEqual([`port = ${port}`]);
       expect(result[directory].match(/^inspector_port\s*=.*$/gm)).toEqual([`inspector_port = ${inspector}`]);

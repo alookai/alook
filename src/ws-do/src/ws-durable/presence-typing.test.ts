@@ -11,6 +11,7 @@ import {
   mockGetChannelType,
   mockGetCoMemberUserIds,
   mockGetDMPeer,
+  mockGetMember,
   mockIsBlocked,
   mockIsThreadParticipant,
   mockAreFriends,
@@ -36,7 +37,13 @@ import {
   createUserSocket,
 } from "./test-harness"
 import { publishMachinePresence } from "./machine-presence"
-import { broadcastPresence, broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
+import {
+  broadcastPresence,
+  broadcastToAudience,
+  evictRevokedFocusForControlEvents,
+  handleClientFocusSet,
+  sendPresenceSnapshot,
+} from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
 import { createScopeRoomState } from "./scope-room"
 import { BUSINESS_SCHEMA_VERSION, createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
@@ -512,7 +519,15 @@ describe("WebSocketDurableObject", () => {
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         }),
       )
-      expect(ws.send).toHaveBeenCalledTimes(2)
+      const sentFrames = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
+      expect(sentFrames).toContainEqual({
+        type: "community:bot.runtime_snapshot",
+        bots: [],
+        runningWorkThreads: [],
+        snapshotAt: expect.any(String),
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(ws.send).toHaveBeenCalledTimes(3)
     })
   })
 
@@ -1182,7 +1197,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
-    it("clears only the sender and scope while keeping stop fan-out membership-authorized", async () => {
+    it("preserves typingDedup across typing.stop while keeping stop fan-out membership-authorized", async () => {
       const { durable, env } = createDO()
       const typingDedup = (durable as unknown as {
         typingDedup: Map<string, Map<string, number>>
@@ -1203,7 +1218,10 @@ describe("WebSocketDurableObject", () => {
       )
       await flushAsyncWork()
 
-      expect(typingDedup.get("chan-1")).toEqual(new Map([["other-1", 11_000]]))
+      expect(typingDedup.get("chan-1")).toEqual(new Map([
+        ["sender-1", 10_000],
+        ["other-1", 11_000],
+      ]))
       expect(typingDedup.get("chan-2")).toEqual(new Map([["sender-1", 12_000]]))
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "chan-1", "sender-1")
       expect((env.WS_DO as any).idFromName).toHaveBeenCalledWith("room:channel:chan-1")
@@ -1239,7 +1257,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
-    it("serializes a delayed start-stop-immediate-start sequence without time advancement", async () => {
+    it("serializes a delayed start-stop sequence and throttles immediate start within window", async () => {
       const { durable } = createDO()
       mockGetChannelForMember.mockResolvedValue({ id: "chan-1", serverId: "server-1" })
       mockResolveScopeMemberUserIds.mockResolvedValue(["sender-1", "recipient-1"])
@@ -1272,8 +1290,15 @@ describe("WebSocketDurableObject", () => {
         expect(frames.map((frame) => frame.event.type)).toEqual([
           "community:typing.start",
           "community:typing.stop",
-          "community:typing.start",
         ])
+
+        now.mockReturnValue(10_000 + TYPING_INDICATOR_THROTTLE_MS)
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({ type: "community:typing.start", channelId: "chan-1", schemaVersion: BUSINESS_SCHEMA_VERSION }),
+        )
+        await flushAsyncWork()
+        expect(mockStubFetch).toHaveBeenCalledTimes(3)
       } finally {
         now.mockRestore()
       }
@@ -1492,6 +1517,102 @@ describe("WebSocketDurableObject", () => {
         await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "dm-self-unfriend", schemaVersion: BUSINESS_SCHEMA_VERSION }))
         await flushAsyncWork()
         expect(mockStubFetch).not.toHaveBeenCalled()
+      } finally {
+        nowSpy.mockRestore()
+      }
+    })
+
+    it("uses primary D1 for focus.set server membership and serializes eviction against in-flight focus.set", async () => {
+      const { context } = createPresenceDomain()
+      const ws = createMockWebSocket()
+      const state = {
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user" as const,
+        userId: "u-kicked",
+        authenticated: true,
+        sessionId: "sess-1",
+        sessionValidUntil: Date.now() + 60_000,
+      }
+      ws.serializeAttachment(state)
+      ;(context.ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+
+      let resolveMember!: (val: { id: string } | null) => void
+      mockGetMember.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveMember = resolve }),
+      )
+
+      // Start focus.set for srv-kicked; pause while D1 getMember is in flight
+      const focusPromise = handleClientFocusSet(context, ws as any, state, {
+        type: "community:focus.set",
+        serverId: "srv-kicked",
+        channelIds: [],
+      })
+      expect(mockD1WithSession).toHaveBeenCalledWith("first-primary")
+
+      // Kick arrives before focus.set finishes D1 check
+      await evictRevokedFocusForControlEvents(context, "u-kicked", [{
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        type: "community:member.leave",
+        serverId: "srv-kicked",
+        userId: "u-kicked",
+      } as any])
+
+      // Stale member lookup now resolves as truthy; focus.set MUST abort
+      resolveMember({ id: "stale-mem" })
+      await focusPromise
+
+      const finalAttachment = ws.deserializeAttachment() as { focusedServerId?: string | null }
+      expect(finalAttachment.focusedServerId ?? null).toBeNull()
+      // Only removeOnline eviction fetch should occur, never a focused:true join
+      for (const [req] of mockStubFetch.mock.calls as [Request][]) {
+        const body = await req.clone().json() as { focused?: boolean }
+        expect(body.focused).not.toBe(true)
+      }
+    })
+
+    it("preserves typingDedup throttle across typing.stop and caps typingDedup map size at 200", async () => {
+      const { durable } = createDO()
+      mockGetChannelForMember.mockResolvedValue({ id: "ch-throttle", serverId: "srv-1", type: "text" })
+      mockGetChannelType.mockResolvedValue("text")
+      mockCanUserWriteChannel.mockResolvedValue(true)
+
+      let clock = 80_000
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock)
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user",
+        userId: "u-spam",
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: clock + 600_000,
+      })
+      try {
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-throttle", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockStubFetch).toHaveBeenCalledTimes(1)
+
+        // Rapid stop + immediate start within throttle window must NOT fan out a second typing.start
+        clock += 200
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.stop", channelId: "ch-throttle", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        const afterStopCalls = mockStubFetch.mock.calls.length
+
+        clock += 200
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-throttle", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockStubFetch).toHaveBeenCalledTimes(afterStopCalls)
+
+        // Distinct channels within same window must stay capped at <= 200 scopes
+        for (let i = 0; i < 230; i += 1) {
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "community:typing.start",
+            channelId: `ch-cap-${i}`,
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+          }))
+        }
+        await flushAsyncWork()
+        expect((durable as unknown as { typingDedup: Map<string, unknown> }).typingDedup.size).toBeLessThanOrEqual(200)
       } finally {
         nowSpy.mockRestore()
       }

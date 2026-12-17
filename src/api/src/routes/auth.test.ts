@@ -283,6 +283,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       isProd: true,
       appleEnabled: false,
       turnstileSiteKey: null,
+      localPasswordRequired: false,
     })
 
     const devAppleRes = await app.request(
@@ -304,6 +305,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       isProd: false,
       appleEnabled: true,
       turnstileSiteKey: null,
+      localPasswordRequired: false,
     })
     expect(devAppleText).not.toContain("private-key-never-exposed")
 
@@ -317,6 +319,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       isProd: true,
       appleEnabled: false,
       turnstileSiteKey: null,
+      localPasswordRequired: false,
     })
 
     // Turnstile site key is exposed ONLY when BOTH site key and secret key are set, and secret is never exposed.
@@ -336,6 +339,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       isProd: true,
       appleEnabled: false,
       turnstileSiteKey: "1x00000000000000000000AA",
+      localPasswordRequired: false,
     })
     expect(bothTurnstileText).not.toContain("turnstile-secret-never-exposed")
 
@@ -353,6 +357,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
         isProd: true,
         appleEnabled: false,
         turnstileSiteKey: null,
+        localPasswordRequired: false,
       })
     }
 

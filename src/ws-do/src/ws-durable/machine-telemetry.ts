@@ -1,8 +1,9 @@
-import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, WorkThreadDailyUsageListSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type WorkThreadDailyUsageSnapshot } from "@alook/shared"
+import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, WorkThreadDailyUsageListSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type WorkThreadDailyUsageSnapshot } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
+import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import {
@@ -421,42 +422,32 @@ export async function handleActivityFrame(
   })
   if (boundActivityBinding) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
-    if (validClones !== undefined) {
-      const effectiveClones = activeBinding.isActive ? validClones : []
-      if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, frameNowMs)) {
-        try {
-          const clones = effectiveClones.length > 0
-            ? await sanitizeCloneSnapshots(agentId, effectiveClones)
-            : []
-          const delivered = await notifyUserDO(context, identity.userId, {
-            type: WS_EVENTS.BOT_CLONES_UPDATE,
-            botId: agentId,
-            clones,
-          })
-          if (delivered) {
-            context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones, frameNowMs)
-          }
-        } catch (err) {
-          context.log.warn("agent clones owner notify failed", { agentId, err: String(err) })
-        }
-      }
+    const online = activeBinding.isActive
+    const runtimeState: OwnedBotRuntimeState = !online ? "offline" : state === "idle" ? "idle" : "working"
+    const effectiveClones = !online ? [] : validClones
+    const runtimeInput = {
+      online,
+      state: runtimeState,
+      ...(effectiveClones !== undefined ? { clones: effectiveClones } : {}),
     }
-    const effectiveActivityState = activeBinding.isActive ? state : null
-    if (!context.telemetryCache?.shouldSkipActivityState(identity.machineId, agentId, effectiveActivityState)) {
+    if (!context.telemetryCache?.shouldSkipBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)) {
       try {
-        const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + identity.userId))
-        const resp = await userStub.fetch(new Request("http://internal/owned-bot-activity", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ botId: agentId, state: effectiveActivityState }),
-        }))
-        if (resp.ok) {
-          context.telemetryCache?.recordActivityState(identity.machineId, agentId, effectiveActivityState)
-        } else {
-          void resp.body?.cancel()
+        const sanitizedClones = effectiveClones !== undefined
+          ? (effectiveClones.length > 0 ? await sanitizeCloneSnapshots(agentId, effectiveClones) : [])
+          : undefined
+        const delivered = await notifyUserOwnedBotRuntime(context, identity.userId, {
+          op: "upsert_bot",
+          botId: agentId,
+          machineId: identity.machineId,
+          online,
+          state: runtimeState,
+          ...(sanitizedClones !== undefined ? { clones: sanitizedClones } : {}),
+        })
+        if (delivered) {
+          context.telemetryCache?.recordBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)
         }
       } catch (err) {
-        context.log.warn("agent activity owner sync failed", { agentId, err: String(err) })
+        context.log.warn("agent runtime owner notify failed", { agentId, err: String(err) })
       }
     }
   }

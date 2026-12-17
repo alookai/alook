@@ -26,7 +26,8 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
   }
 
   const session = (await authResponse.json()) as typeof auth.$Infer.Session | null
-  if (!session) {
+  const sessionUser = session?.user as { id: string; isBot?: boolean | null; deletedAt?: unknown } | undefined
+  if (!session || !sessionUser || sessionUser.isBot === true || (sessionUser.deletedAt !== null && sessionUser.deletedAt !== undefined)) {
     const response = new Response("Unauthorized", {
       status: 401,
       headers: PRIVATE_NO_STORE_HEADERS,

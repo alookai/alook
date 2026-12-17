@@ -317,9 +317,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
   const activityPayload = async (
     info: { agentId: string; state: HostAgentActivity["state"] },
-    options?: { includeUsage?: boolean; includeDirtyWorkThreadUsage?: boolean },
+    options?: { includeUsage?: boolean; includeDirtyWorkThreadUsage?: boolean; forceClones?: boolean },
   ): Promise<{ payload: HostAgentActivity; workThreadUsageFingerprint?: string }> => {
-    if (info.state !== "idle" && !options?.includeUsage) return { payload: syncActivityPayload(info) };
+    const syncOptions = options?.forceClones ? { forceClones: true } : undefined
+    if (info.state !== "idle" && !options?.includeUsage) return { payload: syncActivityPayload(info, syncOptions) };
     const backendId = resolveBackendId(info.agentId) ?? undefined;
     const quota = isProviderQuotaBackend(backendId)
       ? providerQuotaSnapshot(backendId)
@@ -377,7 +378,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     }
     return {
       payload: {
-        ...syncActivityPayload(info),
+        ...syncActivityPayload(info, syncOptions),
         ...(calendarTimeZone && calendarDay ? {
           usageTimeZone: calendarTimeZone,
           usageDay: calendarDay,
@@ -668,7 +669,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         }
         const entries = [...byAgent.entries()].map(([agentId, state]) => ({ agentId, state }));
         const results = await Promise.allSettled(
-          entries.map((info) => activityPayload(info, { includeUsage: true }).then((built) => built.payload)),
+          entries.map((info) => activityPayload(info, { includeUsage: true, forceClones: true }).then((built) => built.payload)),
         );
         const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
         if (failed) throw failed.reason;

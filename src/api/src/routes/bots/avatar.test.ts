@@ -220,7 +220,7 @@ describe("community bots avatar routes", () => {
     })
 
     const form = new FormData()
-    form.append("file", new File([new Uint8Array([1, 2, 3, 4])], "bot.png", { type: "image/png" }))
+    form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "bot.png", { type: "image/png" }))
     const uploaded = await app.request(
       "https://alook.ai/api/community/bots/bot-1/avatar",
       {

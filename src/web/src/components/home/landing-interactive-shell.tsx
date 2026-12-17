@@ -47,7 +47,7 @@ import { applyMessageReaction } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import type { InboxPinnedDm, Marked, Mention, UnreadWorkThread } from "@/lib/community/models/inbox"
 import {
-  buildDemoUnreadServers, DEMO_ACTIVE_BOT_CLONES, DEMO_ACTIVE_OWNED_BOTS, DEMO_CHANNELS, DEMO_DMS,
+  buildDemoUnreadServers, DEMO_ACTIVE_BOT_RUNTIMES, DEMO_ACTIVE_OWNED_BOTS, DEMO_CHANNELS, DEMO_DMS,
   DEMO_INITIAL_WORK_UNREAD_IDS, DEMO_MENTIONS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_UNREADS,
   DEMO_WORK_MACHINES, DEMO_WORK_MESSAGES, DEMO_WORK_PROJECTS, DEMO_WORK_THREADS, stampDemoWorkThreads,
   toUnreadWorkThread, useDemoClientNowMs,
@@ -172,7 +172,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   )), [displayWorkThreads, workMessages, workUnreadIds])
 
   const activeSessionsSnapshot = useMemo(() => buildActiveSessionsSnapshot({
-    ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botClonesById: DEMO_ACTIVE_BOT_CLONES,
+    ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES,
     workProjects: DEMO_WORK_PROJECTS, workThreads: displayWorkThreads,
   }), [displayWorkThreads])
 

@@ -280,9 +280,12 @@ export async function syncPageHostPublicShare(
 export async function invalidatePageHostAccess(
   env: PageHostEnv,
   artifactId: string,
-): Promise<void> {
+  tokenHash?: string,
+): Promise<boolean> {
   const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
-  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) return
+  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) {
+    return true
+  }
   try {
     const response = await fetchPageHost(
       env.ALOOK_PAGE_HOST,
@@ -290,13 +293,18 @@ export async function invalidatePageHostAccess(
       `/alook/invalidate/${encodeURIComponent(artifactId)}`,
       {
         method: "POST",
-        headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}` },
+        headers: {
+          authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
+          ...(tokenHash ? { "content-type": "application/json" } : {}),
+        },
+        ...(tokenHash ? { body: JSON.stringify({ tokenHash }) } : {}),
         signal: AbortSignal.timeout(5_000),
       },
       env.NODE_ENV,
     )
     await response.body?.cancel()
+    return response.ok
   } catch {
-    // Best-effort; edge cache TTL is short.
+    return false
   }
 }

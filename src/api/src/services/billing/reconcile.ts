@@ -22,7 +22,7 @@ async function fanOutPresenceUpdate(
 ): Promise<void> {
   try {
     const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
-      queries.communityMember.getCoMemberUserIds(db, userId),
+      queries.communityMember.getVisibleBotCoMemberUserIds(db, userId),
       queries.communityFriendship.getFriendUserIds(db, userId),
       queries.communityDm.listDmPeerUserIds(db, userId),
       queries.communityDm.listGroupDmPeerUserIds(db, userId),

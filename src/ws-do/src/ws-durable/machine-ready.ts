@@ -31,8 +31,8 @@ import {
   markIdentityOffline,
   scheduleHeartbeatAlarm,
 } from "./machine-lifecycle"
+import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
-import { clearOwnedBotActivityInUserDo } from "./owned-bot-clones"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 
 function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
@@ -278,18 +278,18 @@ export async function handleReadyFrame(
         ),
       ),
     )
-    const clearedCachedBotIds = context.telemetryCache?.clearActivityForMachine(machine.id) ?? []
-    const runningSet = new Set(ready.runningAgents)
-    const staleBotIds = [...new Set([
-      ...activityChanges.map((change) => change.botUserId),
-      ...(activityChanges.nonRunningBotIds ?? []),
-      ...clearedCachedBotIds.filter((botId) => !runningSet.has(botId)),
-    ])]
-    if (staleBotIds.length > 0) {
-      await clearOwnedBotActivityInUserDo(context, identity.userId, staleBotIds)
-    }
 
     const summary = await summaryWithOverlay(context, machine)
+
+    let boundBots: ReadonlyArray<{ id: string }> | undefined
+    try {
+      boundBots = await queries.communityBot.listBotsForMachine(db, machine.id)
+    } catch (err) {
+      context.log.warn("machine_ready_bound_bots_lookup_failed", {
+        machineId: machine.id,
+        err: String(err),
+      })
+    }
 
     if (!(await isReadyEpochStillLive(context, identity))) {
       await recoverClosedReady(context, identity)
@@ -301,6 +301,24 @@ export async function handleReadyFrame(
       machineId: machine.id,
     })
 
+    context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
+    if (boundBots !== undefined) {
+      const runningAgentSet = new Set(ready.runningAgents)
+      await notifyUserOwnedBotRuntime(context, identity.userId, {
+        op: "replace_machine",
+        machineId: machine.id,
+        bots: boundBots.map((bot) => {
+          const isRunning = runningAgentSet.has(bot.id)
+          return {
+            botId: bot.id,
+            online: true,
+            state: isRunning ? "working" : "idle",
+            preserveExistingClones: isRunning,
+          }
+        }),
+      })
+    }
+
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])
     const nextCanonical = canonicalRuntimes(availableRuntimes)
     // Runtime status/lastError drift is machine metadata drift and must reach
@@ -309,7 +327,7 @@ export async function handleReadyFrame(
       await publishMachinePresence(context, identity.userId, {
         type: WS_EVENTS.MACHINE_UPDATED,
         machine: summary,
-      }, priorStatus !== "online")
+      }, priorStatus !== "online", boundBots)
       if (priorStatus !== "online") {
         const latestState = ws.deserializeAttachment() as import("./internal").ConnectionState
         if (

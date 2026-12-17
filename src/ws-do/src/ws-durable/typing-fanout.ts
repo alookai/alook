@@ -159,7 +159,8 @@ export function handleClientTypingStart(
   if (now - lastTs < context.typingDedupMs) return Promise.resolve()
   scopeMap.set(state.userId, now)
 
-  if (context.typingDedup.size > 200) {
+  const MAX_TYPING_DEDUP_SCOPES = 200
+  if (context.typingDedup.size > MAX_TYPING_DEDUP_SCOPES) {
     for (const [key, map] of context.typingDedup) {
       let allStale = true
       for (const ts of map.values()) {
@@ -169,6 +170,10 @@ export function handleClientTypingStart(
         }
       }
       if (allStale) context.typingDedup.delete(key)
+    }
+    for (const key of context.typingDedup.keys()) {
+      if (context.typingDedup.size <= MAX_TYPING_DEDUP_SCOPES) break
+      if (key !== scopeKey) context.typingDedup.delete(key)
     }
   }
 
@@ -199,10 +204,8 @@ export function handleClientTypingStop(
   const scopeKey = msg.channelId
   if (typeof scopeKey !== "string" || scopeKey.length === 0) return Promise.resolve()
 
-  const scopeMap = context.typingDedup.get(scopeKey)
-  scopeMap?.delete(state.userId)
-  if (scopeMap?.size === 0) context.typingDedup.delete(scopeKey)
-
+  // Preserve typingDedup timestamp across typing.stop so rapid start/stop
+  // cycles cannot bypass the per-channel typing throttle window.
   return serializeTypingFanOut(context, state.userId, scopeKey, "stop", () => (
     fanOutClientTyping(
       context,

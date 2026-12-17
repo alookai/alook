@@ -95,7 +95,7 @@ export type UseUserWsOptions = {
   onDisconnect?: () => void | Promise<void>
   onAuthenticated?: () => void | Promise<void>
   onInitialAuthenticated?: () => void | Promise<void>
-  onForeground?: () => void | Promise<void>
+  onForeground?: (info?: { willReconnect?: boolean }) => void | Promise<void>
   onConnectionStateChange?: (phase: UserWsConnectionPhase) => void | Promise<void>
 }
 
@@ -874,14 +874,14 @@ export function useUserWs(
     if (!recoveryNeeded) return
 
     if (connectionValidationRef.current) return
-    if (trigger !== "focus" || connectionValidationNeededRef.current) runLifecycleCallback("foreground", onForegroundRef.current)
+    const suspendedDurationMs = Math.max(suspendedAtRef.current === null ? 0 : Math.max(0, Date.now() - suspendedAtRef.current), observedSuspendMs ?? 0)
+    const willReconnect = !pendingTokenRef.current && authenticatedGenerationRef.current === connectionGenerationRef.current && wsRef.current?.readyState === WebSocket.OPEN && suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS
+    if (trigger !== "focus" || connectionValidationNeededRef.current) {
+      const cb = onForegroundRef.current
+      runLifecycleCallback("foreground", cb ? () => cb(willReconnect ? { willReconnect: true } : undefined) : undefined)
+    }
     if (isOffline() || isBackground()) return
     if (pendingTokenRef.current) return
-
-    const trackedSuspendMs = suspendedAtRef.current === null
-      ? 0
-      : Math.max(0, Date.now() - suspendedAtRef.current)
-    const suspendedDurationMs = Math.max(trackedSuspendMs, observedSuspendMs ?? 0)
     suspendedAtRef.current = null
 
     const ws = wsRef.current

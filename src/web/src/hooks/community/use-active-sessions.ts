@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
-import type { BotCloneSummary, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
+import type { ActiveWorkThreadSnapshot, OwnedBotRuntimeEntry, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
@@ -12,45 +12,67 @@ import {
   EMPTY_ACTIVE_SESSIONS_SNAPSHOT,
   formatActiveSessionsCount,
   type ActiveSessionsSnapshot,
+  type ActiveSessionsWorkThreadInput,
   type OwnedBotSessionInput,
 } from "@/lib/community/rail/active-sessions-model"
 import { communityKeys } from "@/lib/query-keys"
+import { getWorkLiveTurn } from "@/stores/community/work-stream"
 
 type WorkThreadsCacheData = { projects: WorkProjectSummary[]; threads: WorkThreadSummary[] }
 
 const EMPTY_BOTS: readonly OwnedBotSessionInput[] = Object.freeze([])
 const EMPTY_PROJECTS: readonly WorkProjectSummary[] = Object.freeze([])
-const EMPTY_THREADS: readonly WorkThreadSummary[] = Object.freeze([])
-const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"] as const
-const absentClonesStore = createStore<{ botClonesById: ReadonlyMap<string, readonly BotCloneSummary[]> }>({ botClonesById: new Map() })
+const EMPTY_THREADS: readonly ActiveSessionsWorkThreadInput[] = Object.freeze([])
+export const ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS = 1_500
+
+const absentRuntimeStore = createStore<{
+  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  botRuntimeHydrated: boolean
+  activeWorkThreadsById: ReadonlyMap<string, ActiveWorkThreadSnapshot>
+  profileAccountEpoch: number
+}>({
+  botRuntimeById: new Map(),
+  botRuntimeHydrated: true,
+  activeWorkThreadsById: new Map(),
+  profileAccountEpoch: 0,
+})
 
 export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { enabled: boolean; isWorkThreadsRoute?: boolean }): ActiveSessionsSnapshot {
   const queryClient = useQueryClient()
   const registry = useOptionalCommunityDbRegistry()
+  const wsStore = registry?.runtime.ws ?? absentRuntimeStore
   const botsQuery = useQuery({ ...botsOptions(), enabled })
   const ownedBots = useMemo<readonly OwnedBotSessionInput[]>(() => botsQuery.data?.bots ?? EMPTY_BOTS, [botsQuery.data?.bots])
   const ownedBotIds = useMemo(() => ownedBots.filter((b) => b.isActive !== false).map((b) => b.id), [ownedBots])
   const profilesByUserId = useCanonicalProfilesByUserId(ownedBotIds, enabled && ownedBotIds.length > 0)
 
-  const ownedBotClones = useSelector(
-    enabled && ownedBotIds.length > 0 && registry?.runtime.ws ? registry.runtime.ws : absentClonesStore,
-    (s) => ownedBotIds.map((id) => s.botClonesById.get(id)),
-    { compare: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
+  const botRuntimeById = useSelector(
+    enabled ? wsStore : absentRuntimeStore,
+    (s) => s.botRuntimeById,
   )
-  const botClonesById = useMemo(
-    () => new Map(ownedBotIds.flatMap((id, i) => (ownedBotClones[i]?.length ? [[id, ownedBotClones[i]!] as const] : []))),
-    [ownedBotIds, ownedBotClones],
+  const botRuntimeHydrated = useSelector(
+    enabled ? wsStore : absentRuntimeStore,
+    (s) => s.botRuntimeHydrated,
+  )
+  const activeWorkThreadsById = useSelector(
+    enabled ? wsStore : absentRuntimeStore,
+    (s) => s.activeWorkThreadsById,
+  )
+  const accountEpoch = useSelector(
+    enabled ? wsStore : absentRuntimeStore,
+    (s) => s.profileAccountEpoch,
   )
 
   const hasCachedThreads = queryClient.getQueryData<WorkThreadsCacheData>(communityKeys.workThreads()) !== undefined
-  const [interacted, setInteracted] = useState(false)
-  useEffect(() => {
-    if (!enabled || isWorkThreadsRoute || hasCachedThreads || interacted || typeof window === "undefined") return
-    const activate = () => setInteracted(true)
-    for (const evt of INTERACTION_EVENTS) window.addEventListener(evt, activate, { passive: true, once: true })
-    return () => { for (const evt of INTERACTION_EVENTS) window.removeEventListener(evt, activate) }
-  }, [enabled, hasCachedThreads, interacted, isWorkThreadsRoute])
+  const hasMissingProjectName = useMemo(() => {
+    if (hasCachedThreads) return false
+    for (const thread of activeWorkThreadsById.values()) {
+      if (thread.projectId && !thread.projectName) return true
+    }
+    return false
+  }, [activeWorkThreadsById, hasCachedThreads])
 
+  const workThreadsQueryEnabled = enabled && (isWorkThreadsRoute || hasCachedThreads || hasMissingProjectName)
   const workThreadsQuery = useQuery<WorkThreadsCacheData>({
     queryKey: communityKeys.workThreads(),
     queryFn: async ({ signal }) => {
@@ -61,15 +83,54 @@ export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { ena
       const prevById = new Map((queryClient.getQueryData<WorkThreadsCacheData>(communityKeys.workThreads())?.threads ?? []).map((t) => [t.channelId, t]))
       return { ...incoming, threads: incoming.threads.map((t) => reconcileCloudWorkThreadSummary(prevById.get(t.channelId), t, queryClient)) }
     },
-    enabled: enabled && (isWorkThreadsRoute || hasCachedThreads || interacted),
+    enabled: workThreadsQueryEnabled,
     staleTime: 60_000,
   })
 
+  const botsReady = botsQuery.data !== undefined || botsQuery.isError
+  const allSourcesSettled = enabled && botsReady && botRuntimeHydrated
+
+  const [fallbackEpoch, setFallbackEpoch] = useState<number | null>(null)
+  const isRevealed = enabled && (allSourcesSettled || fallbackEpoch === accountEpoch)
+
+  useEffect(() => {
+    if (!enabled || allSourcesSettled || fallbackEpoch === accountEpoch) return
+    const timer = globalThis.setTimeout(() => {
+      setFallbackEpoch(accountEpoch)
+    }, ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS)
+    return () => globalThis.clearTimeout(timer)
+  }, [accountEpoch, allSourcesSettled, enabled, fallbackEpoch])
+
   const workProjects = workThreadsQuery.data?.projects ?? EMPTY_PROJECTS
-  const workThreads = workThreadsQuery.data?.threads ?? EMPTY_THREADS
+  const workThreads = useMemo<readonly ActiveSessionsWorkThreadInput[]>(() => {
+    if (!botRuntimeHydrated) return workThreadsQuery.data?.threads ?? EMPTY_THREADS
+    const projectNameById = workProjects.length > 0 ? new Map(workProjects.map((p) => [p.id, p.name])) : null
+    const merged: ActiveSessionsWorkThreadInput[] = []
+    for (const thread of activeWorkThreadsById.values()) {
+      merged.push({
+        channelId: thread.channelId,
+        title: thread.title,
+        projectId: thread.projectId,
+        projectName: thread.projectName ?? (thread.projectId ? (projectNameById?.get(thread.projectId) ?? null) : null),
+        status: "running" as const,
+        archivedAt: null,
+        updatedAt: thread.updatedAt,
+        lastMessageAt: thread.lastMessageAt,
+      })
+    }
+    if (workThreadsQuery.data) {
+      for (const cached of workThreadsQuery.data.threads) {
+        if (activeWorkThreadsById.has(cached.channelId) || cached.archivedAt || cached.status !== "running") continue
+        const live = getWorkLiveTurn(cached.channelId)
+        if (live && !live.terminal && live.localPendingSync) merged.push(cached)
+      }
+    }
+    return merged.length > 0 ? merged : EMPTY_THREADS
+  }, [activeWorkThreadsById, botRuntimeHydrated, workProjects, workThreadsQuery.data])
+
   return useMemo(
-    () => (enabled ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botClonesById, workProjects, workThreads }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),
-    [enabled, ownedBots, profilesByUserId, botClonesById, workProjects, workThreads],
+    () => (isRevealed ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById, workProjects, workThreads }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),
+    [isRevealed, ownedBots, profilesByUserId, botRuntimeById, workProjects, workThreads],
   )
 }
 

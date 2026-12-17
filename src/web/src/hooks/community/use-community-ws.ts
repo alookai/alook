@@ -32,6 +32,7 @@ import type {
   UseCommunityWsOptions,
 } from "@/lib/community/ws/handler-context"
 import {
+  COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
   COMMUNITY_CONTRACT_VERSION,
   COMMUNITY_FOCUS_SET_EVENT,
   decodeCommunityBrowserEvent,
@@ -41,6 +42,7 @@ import {
   isCommunityEventType,
   TYPING_INDICATOR_THROTTLE_MS,
   type AgentInterruptRequest,
+  type CommunityBotRuntimeResyncFrame,
   type CommunityFocusSetFrame,
   type CommunityWsEvent,
   type CommunityContract,
@@ -414,10 +416,16 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     return reconcileFocusedCommunityMessages(queryClient, undefined, initialMode)
   }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
   const reconcileInitialMessages = useCallback(() => reconcileActiveMessages("newest"), [reconcileActiveMessages])
-  const reconcileForeground = useCallback(() => {
+  const reconcileForeground = useCallback((info?: { willReconnect?: boolean }) => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active
       || viewerUserIdRef.current !== viewerUserId
       || (viewerUserId !== null && runtime.ws.get().profileViewerId !== viewerUserId)) return
+    if (authenticatedRef.current && !info?.willReconnect) {
+      sendRef.current({
+        type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+        schemaVersion: COMMUNITY_CONTRACT_VERSION,
+      } satisfies CommunityBotRuntimeResyncFrame)
+    }
     return reconcileCommunityForeground(queryClient)
   }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
   const { send, reconnectNow } = useUserWs(handleMessage, {

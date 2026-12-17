@@ -1571,4 +1571,73 @@ describe("work WS events (Route B)", () => {
       "Renamed while sending",
     )
   })
+
+  it("syncs wsStore.activeWorkThreadsById on WORK_THREAD_UPDATED even when communityKeys.workThreads() cache is undefined", async () => {
+    mocks.useRealRegistry = true
+    try {
+      const { createCommunityDbRegistry, registerCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      const queryClient = new QueryClient()
+      const registry = createCommunityDbRegistry(queryClient, "u_owner")
+      registerCommunityDbRegistry(registry)
+      const send = (channelId: string, thread: WorkThreadSummary | null, deleted?: boolean) =>
+        handleWorkThreadUpdated({ type: "community:work_thread.updated", channelId, thread, ...(deleted ? { deleted: true } : {}) }, { queryClient })
+
+      send("ch_wt_live", makeThread({ channelId: "ch_wt_live", title: "Live running on server route", status: "running", activeTurnId: "wt_live_1", updatedAt: "2026-12-18T01:00:00.000Z" }))
+      expect(queryClient.getQueryData(communityKeys.workThreads())).toBeUndefined()
+      expect(registry.runtime.ws.get().activeWorkThreadsById.get("ch_wt_live")).toMatchObject({ channelId: "ch_wt_live", title: "Live running on server route", projectId: null })
+
+      send("ch_wt_live", makeThread({ channelId: "ch_wt_live", title: "Live running on server route", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:01:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_live")).toBe(false)
+
+      send("ch_wt_del", makeThread({ channelId: "ch_wt_del", title: "Will be deleted", status: "running", activeTurnId: "wt_del_1", updatedAt: "2026-12-18T01:02:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_del")).toBe(true)
+      send("ch_wt_del", null, true)
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_del")).toBe(false)
+
+      // Terminal cleanup matrix: archived, failed, waiting_input all remove from activeWorkThreadsById; patchCachedWorkThread syncs overlay
+      for (const [id, patch] of [
+        ["ch_wt_arch", { status: "running" as const, archivedAt: "2026-12-18T01:05:00.000Z" }],
+        ["ch_wt_fail", { status: "failed" as const, activeTurnId: null }],
+        ["ch_wt_wait", { status: "waiting_input" as const, activeTurnId: null }],
+      ] as const) {
+        send(id, makeThread({ channelId: id, title: id, status: "running", activeTurnId: `t_${id}`, updatedAt: "2026-12-18T01:03:00.000Z" }))
+        expect(registry.runtime.ws.get().activeWorkThreadsById.has(id)).toBe(true)
+        send(id, makeThread({ channelId: id, title: id, updatedAt: "2026-12-18T01:06:00.000Z", ...patch }))
+        expect(registry.runtime.ws.get().activeWorkThreadsById.has(id)).toBe(false)
+      }
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_patch", title: "Patched", status: "running", activeTurnId: "t_p", updatedAt: "2026-12-18T01:17:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      // +10min client clock local upsert is cleared cleanly by server snapshot (never treated as serverUpdatedAt)
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [], "2026-12-18T01:08:00.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
+      // +10min client clock local idle patch never writes a local tombstone blocking a server snapshot
+      const { patchCachedWorkThread } = await import("./work-events")
+      patchCachedWorkThread(queryClient, "ch_wt_patch", (t) => ({ ...t, status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:18:00.000Z" }))
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_patch", title: "Server Live", projectId: null, projectName: null, updatedAt: "2026-12-18T01:09:00.000Z", lastMessageAt: "2026-12-18T01:09:00.000Z" }], "2026-12-18T01:09:05.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      // markWorkThreadTurnPersisted syncs overlay with server createdAt (blocks older snapshot) without clearing a different active turn
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_patch", title: "Server Live", status: "running", activeTurnId: "t_2", updatedAt: "2026-12-18T01:09:10.000Z" }), { source: "server" })
+      markWorkThreadTurnPersisted(queryClient, "ch_wt_patch", "t_1", "2026-12-18T01:09:01.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      markWorkThreadTurnPersisted(queryClient, "ch_wt_patch", "t_2", "2026-12-18T01:09:20.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_patch", title: "Server Live", projectId: null, projectName: null, updatedAt: "2026-12-18T01:09:10.000Z", lastMessageAt: "2026-12-18T01:09:10.000Z" }], "2026-12-18T01:09:15.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
+
+      // Guard mergeSafeNonStatusMetadata must NEVER leak local +10m prev.updatedAt into serverUpdatedAt or tombstones
+      startOptimisticWorkLiveTurn("ch_wt_skew_run", "t_skew_run", { localPendingSync: true })
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_skew_run", title: "Local +10m", status: "running", activeTurnId: "t_skew_run", updatedAt: "2026-12-18T01:20:00.000Z" }))
+      send("ch_wt_skew_run", makeThread({ channelId: "ch_wt_skew_run", title: "Retitled", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:10:00.000Z" }))
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [], "2026-12-18T01:10:05.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_skew_run")).toBe(false)
+
+      markWorkThreadTurnPersisted(queryClient, "ch_wt_skew_idle", "t_skew_done")
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_skew_idle", title: "Local idle +10m", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:20:00.000Z" }))
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_skew_idle", title: "Stale running", status: "running", activeTurnId: "t_skew_done", updatedAt: "2026-12-18T01:10:00.000Z" }), { source: "server" })
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_skew_idle", title: "Next Turn", projectId: null, projectName: null, updatedAt: "2026-12-18T01:11:00.000Z", lastMessageAt: "2026-12-18T01:11:00.000Z" }], "2026-12-18T01:11:05.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_skew_idle")).toBe(true)
+    } finally {
+      mocks.useRealRegistry = false
+    }
+  })
 })

@@ -378,7 +378,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     })
 
     const form = new FormData()
-    form.append("file", new File([new Uint8Array([137, 80, 78, 71])], "a.png", { type: "image/png" }))
+    form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "a.png", { type: "image/png" }))
     const uploadRes = await app.request(
       "https://alook.ai/api/community/users/me/avatar",
       { method: "POST", headers: { Cookie: makeCookie(), ...CONTRACT }, body: form },
@@ -415,7 +415,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
       }
     })
     const botForm = new FormData()
-    botForm.append("file", new File([new Uint8Array([137, 80, 78, 71])], "b.png", { type: "image/png" }))
+    botForm.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "b.png", { type: "image/png" }))
     const botUpload = await app.request(
       "https://alook.ai/api/community/users/me/avatar",
       { method: "POST", headers: { Authorization: "Bearer crk_valid" }, body: botForm },

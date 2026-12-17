@@ -50,6 +50,12 @@ export const RATE_LIMITS = {
   "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true },
   "newsletter:subscribe": { windowMs: 3_600_000, max: 10 },
   "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true },
+  /**
+   * IP-scoped webhook ingest limit checked before per-token shard tracking.
+   * Generous ceiling for shared provider egress NAT (GitHub/Stripe/Feishu)
+   * while bounding bogus-token shard exhaustion from a single IP.
+   */
+  "webhook:ingestIp": { windowMs: 60_000, max: 300, failClosed: true },
   "webhook:coalesce": { windowMs: 60_000, max: 1, failClosed: false, ignoreMultiplier: true },
 } as const
 

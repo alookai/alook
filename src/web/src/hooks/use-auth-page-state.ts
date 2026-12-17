@@ -7,6 +7,7 @@ type AuthPageConfig = {
   isProd: boolean
   appleEnabled: boolean
   turnstileSiteKey: string | null
+  localPasswordRequired: boolean
 }
 
 type UseAuthPageStateOptions = {
@@ -15,6 +16,7 @@ type UseAuthPageStateOptions = {
   initialIsProd?: boolean
   initialAppleEnabled?: boolean
   initialTurnstileSiteKey?: string | null
+  initialLocalPasswordRequired?: boolean
 }
 
 type AuthPageState = {
@@ -22,12 +24,14 @@ type AuthPageState = {
   isProd: boolean
   appleEnabled: boolean
   turnstileSiteKey: string | null
+  localPasswordRequired: boolean
 }
 
 const FALLBACK_AUTH_PAGE_CONFIG: AuthPageConfig = {
   isProd: true,
   appleEnabled: false,
   turnstileSiteKey: null,
+  localPasswordRequired: false,
 }
 
 function normalizeSiteKey(value: unknown): string | null {
@@ -49,10 +53,17 @@ function parseAuthPageConfig(value: unknown): AuthPageConfig | null {
   ) {
     return null
   }
+  if (
+    record.localPasswordRequired !== undefined
+    && typeof record.localPasswordRequired !== "boolean"
+  ) {
+    return null
+  }
   return {
     isProd: record.isProd,
     appleEnabled: record.appleEnabled,
     turnstileSiteKey: normalizeSiteKey(record.turnstileSiteKey),
+    localPasswordRequired: record.localPasswordRequired === true,
   }
 }
 
@@ -62,6 +73,7 @@ export function useAuthPageState({
   initialIsProd,
   initialAppleEnabled,
   initialTurnstileSiteKey,
+  initialLocalPasswordRequired,
 }: UseAuthPageStateOptions): AuthPageState {
   const session = useSession()
   const hasInitialConfig = initialIsProd !== undefined && initialAppleEnabled !== undefined
@@ -118,6 +130,7 @@ export function useAuthPageState({
         isProd: initialIsProd,
         appleEnabled: initialAppleEnabled,
         turnstileSiteKey: normalizeSiteKey(initialTurnstileSiteKey),
+        localPasswordRequired: initialLocalPasswordRequired === true,
       }
     : fetchedConfig
 
@@ -128,5 +141,7 @@ export function useAuthPageState({
     isProd: resolvedConfig?.isProd ?? FALLBACK_AUTH_PAGE_CONFIG.isProd,
     appleEnabled: resolvedConfig?.appleEnabled ?? FALLBACK_AUTH_PAGE_CONFIG.appleEnabled,
     turnstileSiteKey: resolvedConfig?.turnstileSiteKey ?? FALLBACK_AUTH_PAGE_CONFIG.turnstileSiteKey,
+    localPasswordRequired:
+      resolvedConfig?.localPasswordRequired ?? FALLBACK_AUTH_PAGE_CONFIG.localPasswordRequired,
   }
 }

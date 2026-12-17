@@ -3,12 +3,12 @@ import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
 import type { ScopeRoomState } from "./scope-room"
-import type { OwnedBotClonesState } from "./owned-bot-clones"
+import type { OwnedBotRuntimeStoreState } from "./owned-bot-runtime"
 import type { WorkMachineState } from "./machine-work"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
 export const COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES = 12 * 1024
-export const MAX_OWNED_BOT_CLONES_ENTRIES = 64
+export const MAX_OWNED_BOT_RUNTIME_ENTRIES = 64
 
 export type CompactCommunityDeliveryProgress = [
   operationId: string,
@@ -99,7 +99,7 @@ export interface WsDurableContext {
   readonly quotaPersistenceCache?: QuotaPersistenceCache
   readonly telemetryCache?: MachineTelemetryCache
   readonly scopeRoom: ScopeRoomState
-  readonly ownedBotClones?: OwnedBotClonesState
+  readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly workState?: WorkMachineState
   readonly machineIdentityCache?: MachineIdentityCache
 }

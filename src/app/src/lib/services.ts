@@ -2,9 +2,10 @@ import { SELF_HOSTED_SERVICES } from "./service-topology.js";
 import type { DevPortProfile } from "@alook/shared";
 import { spawn, execSync, type ChildProcess } from "child_process";
 import { join } from "path";
-import { openSync, mkdirSync, closeSync } from "fs";
+import { openSync, closeSync } from "fs";
 import { resolveMode } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
+import { ensurePrivateDir } from "./secrets.js";
 import { writePids, readPids, isAlive, clearPids } from "./pid.js";
 import { wranglerProcess } from "./wrangler.js";
 
@@ -18,7 +19,7 @@ const isDevMode =
 
 function logDir(): string {
   const dir = join(SELF_HOSTED_DIR, "logs");
-  mkdirSync(dir, { recursive: true });
+  ensurePrivateDir(dir);
   return dir;
 }
 
@@ -110,7 +111,10 @@ export async function startServices(ports: DevPortProfile, opts: StartOptions = 
   const foreground = opts.foreground ?? false;
   console.log(`Starting services${foreground ? " (foreground)" : ""}...`);
 
-  const persistTo = ["--persist-to", join(SELF_HOSTED_DIR, "web", ".wrangler", "state")];
+  ensurePrivateDir(SELF_HOSTED_DIR);
+  const persistStateDir = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
+  ensurePrivateDir(persistStateDir);
+  const persistTo = ["--persist-to", persistStateDir];
   const processes = SELF_HOSTED_SERVICES.map((service) => {
     const extraApiFlags = service.key === "api" ? ["--infer-origin-from-routes=false"] : [];
     if (isDevMode) {

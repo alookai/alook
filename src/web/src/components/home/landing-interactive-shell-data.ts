@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import type { BotCloneSummary, WorkPendingInput, WorkProjectSummary, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
+import type { OwnedBotRuntimeEntry, WorkPendingInput, WorkProjectSummary, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
 import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
 import type { UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
@@ -722,7 +722,10 @@ export const DEMO_WORK_MESSAGES: Record<string, RenderMsg[]> = {
   ],
 }
 export const DEMO_INITIAL_WORK_UNREAD_IDS: readonly string[] = ["demo-wt-coffee"]
-export const DEMO_ACTIVE_BOT_CLONES: ReadonlyMap<string, readonly BotCloneSummary[]> = new Map([["demo-alli", [{ id: "demo-clone-alli-1", purpose: "Check 390px mobile overflow in welcome flow", status: "working", createdAt: "2026-10-21T08:10:00Z", workingSince: "2026-10-21T08:10:00Z", model: "codex-app" }]]])
+export const DEMO_ACTIVE_BOT_RUNTIMES: ReadonlyMap<string, OwnedBotRuntimeEntry> = new Map([
+  ["demo-alli", { botId: "demo-alli", machineId: "demo-machine", online: true, state: "working", clones: [{ id: "demo-clone-alli-1", purpose: "Check 390px mobile overflow in welcome flow", status: "working", createdAt: "2026-10-21T08:10:00Z", workingSince: "2026-10-21T08:10:00Z", model: "codex-app" }] }],
+  ["demo-cecilia", { botId: "demo-cecilia", machineId: "demo-machine", online: true, state: "working", clones: [] }],
+])
 export const DEMO_ACTIVE_OWNED_BOTS = [{ id: "demo-alli", isActive: true }, { id: "demo-cecilia", isActive: true }] as const
-export const DEMO_ACTIVE_SESSIONS_SNAPSHOT = buildActiveSessionsSnapshot({ ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botClonesById: DEMO_ACTIVE_BOT_CLONES, workProjects: DEMO_WORK_PROJECTS, workThreads: DEMO_WORK_THREADS })
+export const DEMO_ACTIVE_SESSIONS_SNAPSHOT = buildActiveSessionsSnapshot({ ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES, workProjects: DEMO_WORK_PROJECTS, workThreads: DEMO_WORK_THREADS })
 export const DEMO_INBOX_WORK_THREADS: readonly UnreadWorkThread[] = [toUnreadWorkThread(DEMO_WORK_THREADS[0]!, DEMO_WORK_MESSAGES["demo-wt-onboarding"]!.length)]

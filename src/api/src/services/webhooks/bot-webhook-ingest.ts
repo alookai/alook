@@ -24,8 +24,11 @@ import {
   verifyVercelWebhookSignature,
 } from "../bot-webhook-crypto"
 import type { ApiExecutionContextLike } from "../broadcast"
+import { normalizeRateLimitClientIp } from "../auth-client-ip"
 import { getPrimaryDb } from "../db"
+import { sha256Hex } from "../native-oauth"
 import { checkRateLimit } from "../rate-limit"
+import { isProductionMode, resolveTrustedClientIp } from "../request-security"
 import {
   decryptFeishuPayload,
   downloadFeishuMedia,
@@ -423,6 +426,15 @@ export async function ingestBotWebhook(
     return errorResponse("webhook not found", 404)
   }
 
+  const rawIp = resolveTrustedClientIp(req, isProductionMode(env))
+  const ipKey = (await sha256Hex(normalizeRateLimitClientIp(rawIp) ?? rawIp)).slice(0, 32)
+  const ipLimit = await checkRateLimit(env, "webhook:ingestIp", ipKey)
+  if (!ipLimit.allowed) {
+    return errorResponse("rate limit exceeded", 429, {
+      "Retry-After": String(ipLimit.retryAfterSec),
+    })
+  }
+
   const tokenHash = await hashBotWebhookToken(token)
   const limit = await checkRateLimit(env, "webhook:ingest", tokenHash.slice(0, 32))
   if (!limit.allowed) {
@@ -487,13 +499,14 @@ export async function ingestBotWebhook(
     }
 
     const encrypted = getStringField(rawParsed.value, "encrypt")
+    let unsignedEncryptedVerification = false
     if (creds.encryptKey) {
-      if (!encrypted) {
-        return errorResponse(`encrypted ${brandLabel} payload required`, 401)
-      }
       const sig = req.headers.get("x-lark-signature")
       let signatureVerified = false
       if (sig) {
+        if (!encrypted) {
+          return errorResponse(`encrypted ${brandLabel} payload required`, 401)
+        }
         const sigOk = await verifyFeishuSignature(
           req.headers.get("x-lark-request-timestamp"),
           req.headers.get("x-lark-request-nonce"),
@@ -504,15 +517,28 @@ export async function ingestBotWebhook(
         if (!sigOk) return errorResponse(`invalid ${brandLabel} signature`, 401)
         signatureVerified = true
       }
-      const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted)
-      if (!decrypted) return errorResponse(`failed to decrypt ${brandLabel} payload`, 401)
-      const decParsed = parseJsonBody(decrypted)
-      if (!decParsed.ok) return errorResponse(`invalid decrypted ${brandLabel} JSON`, 400)
-      parsedPayload = decParsed.value
-      // Feishu/Lark sends encrypted url_verification challenges without X-Lark-Signature;
-      // all other encrypted event callbacks MUST carry a verified X-Lark-Signature.
-      if (getStringField(parsedPayload, "type") !== "url_verification" && !signatureVerified) {
-        return errorResponse(`missing ${brandLabel} signature`, 401)
+
+      if (!signatureVerified) {
+        // Unsigned encrypted payloads are only accepted for initial url_verification
+        // before feishuVerifiedAtMs is recorded, and require verificationToken.
+        // All failures collapse to one uniform 401 to prevent a CBC padding oracle.
+        if (!encrypted || webhook.config.feishuVerifiedAtMs || !creds.verificationToken) {
+          return errorResponse("invalid webhook request", 401)
+        }
+        const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted)
+        if (!decrypted) return errorResponse("invalid webhook request", 401)
+        const decParsed = parseJsonBody(decrypted)
+        if (!decParsed.ok || getStringField(decParsed.value, "type") !== "url_verification") {
+          return errorResponse("invalid webhook request", 401)
+        }
+        parsedPayload = decParsed.value
+        unsignedEncryptedVerification = true
+      } else {
+        const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted!)
+        if (!decrypted) return errorResponse(`failed to decrypt ${brandLabel} payload`, 401)
+        const decParsed = parseJsonBody(decrypted)
+        if (!decParsed.ok) return errorResponse(`invalid decrypted ${brandLabel} JSON`, 400)
+        parsedPayload = decParsed.value
       }
     } else if (encrypted) {
       return errorResponse(`${brandLabel} encrypt key not configured`, 401)
@@ -522,7 +548,12 @@ export async function ingestBotWebhook(
 
     const inbound = parseFeishuInboundEvent(parsedPayload, creds.verificationToken)
     if (inbound.kind === "unauthorized") {
-      return errorResponse(`invalid ${brandLabel} verification token`, 401)
+      return errorResponse(
+        unsignedEncryptedVerification
+          ? "invalid webhook request"
+          : `invalid ${brandLabel} verification token`,
+        401,
+      )
     }
     if (inbound.kind === "url_verification") {
       const nowMs = Date.now()

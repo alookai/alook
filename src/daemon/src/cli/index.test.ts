@@ -153,6 +153,35 @@ describe("daemon command contract", () => {
     }));
   });
 
+  it("accepts and immediately scrubs ALOOK_MACHINE_KEY on start (--foreground, --id) and reconnect", async () => {
+    const prev = process.env.ALOOK_MACHINE_KEY;
+    process.env.ALOOK_MACHINE_KEY = "cmt_from_env";
+    try {
+      await main(["daemon", "start", "--foreground", "--server-url", "http://server", "--ws-url", "ws://server"]);
+      expect(mockDaemonStart).toHaveBeenLastCalledWith(expect.objectContaining({
+        machineKey: "cmt_from_env",
+        foreground: true,
+      }));
+      expect(process.env.ALOOK_MACHINE_KEY).toBeUndefined();
+
+      process.env.ALOOK_MACHINE_KEY = "cmt_should_scrub_on_id";
+      await main(["daemon", "start", "--id", "cm_saved_machine", "--base-dir", "/tmp/alook-daemon"]);
+      expect(mockDaemonStartById).toHaveBeenLastCalledWith(expect.objectContaining({ id: "cm_saved_machine" }));
+      expect(process.env.ALOOK_MACHINE_KEY).toBeUndefined();
+
+      process.env.ALOOK_MACHINE_KEY = "cmt_reconnect_env";
+      await main(["daemon", "reconnect", "--id", "cm_saved_machine", "--base-dir", "/tmp/alook-daemon"]);
+      expect(mockDaemonReconnect).toHaveBeenLastCalledWith(expect.objectContaining({
+        id: "cm_saved_machine",
+        machineKey: "cmt_reconnect_env",
+      }));
+      expect(process.env.ALOOK_MACHINE_KEY).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.ALOOK_MACHINE_KEY;
+      else process.env.ALOOK_MACHINE_KEY = prev;
+    }
+  });
+
   it("restarts a paired machine by id without accepting a machine key", async () => {
     await main(["daemon", "start", "--id", "cm_saved_machine", "--base-dir", "/tmp/alook-daemon"]);
     expect(mockDaemonStartById).toHaveBeenCalledWith({

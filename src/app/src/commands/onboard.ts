@@ -82,8 +82,10 @@ export function onboardCommand(): Command {
       await waitForServer(baseURL);
       console.log("  ✓ Server ready\n");
 
+      let ownerCredentials: { password: string; passwordPath: string } | undefined;
       if (email) {
-        const { sessionCookie } = await registerUser(baseURL, email);
+        const { sessionCookie, password, passwordPath } = await registerUser(baseURL, email);
+        ownerCredentials = { password, passwordPath };
         const { tokenId } = await createPairingToken(baseURL, sessionCookie);
         console.log("Starting daemon...");
         if (!pairAndStartDaemon(tokenId, ports)) {
@@ -100,6 +102,10 @@ export function onboardCommand(): Command {
       console.log(`   Dashboard: ${baseURL}`);
       if (email) {
         console.log(`   Login:     ${email}`);
+        if (ownerCredentials) {
+          console.log(`   Password:  ${ownerCredentials.password}`);
+          console.log(`   Saved in:  ${ownerCredentials.passwordPath}`);
+        }
       }
       console.log(`\n   Stop:   npx @alook/app stop`);
       console.log(`   Start:  npx @alook/app start`);
