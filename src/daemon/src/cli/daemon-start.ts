@@ -19,7 +19,6 @@ import { readDaemonVersion } from "../version.js";
 import { readDeviceFingerprint } from "../util/device-fingerprint.js";
 import {
   consumeEnvVarCaseInsensitive,
-  stripEnvVarCaseInsensitive,
   withoutNpmExecPackage,
 } from "../npm-environment.js";
 import { runPreparedDaemon, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
@@ -699,9 +698,8 @@ export async function daemonReconnect(
 }
 
 function spawnBlockedRunner(): ChildProcess {
-  const childEnv = stripEnvVarCaseInsensitive(withoutNpmExecPackage(process.env), "ALOOK_MACHINE_KEY");
   return spawn(process.execPath, daemonProcessArguments("run"), {
-    env: childEnv,
+    env: withoutNpmExecPackage(process.env),
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });

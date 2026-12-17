@@ -3,6 +3,7 @@ import type { ApiBetterAuthEnv } from "./better-auth"
 
 const mockProbeAvailableDiscriminator = vi.fn()
 const mockGetUserByEmailInternal = vi.fn()
+const mockGetUserInternal = vi.fn()
 
 vi.mock("@alook/shared/db", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
@@ -16,6 +17,8 @@ vi.mock("@alook/shared/db", async () => {
           mockProbeAvailableDiscriminator(...args),
         getUserByEmailInternal: (...args: unknown[]) =>
           mockGetUserByEmailInternal(...args),
+        getUserInternal: (...args: unknown[]) =>
+          mockGetUserInternal(...args),
       },
     },
   }
@@ -233,5 +236,52 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     expect(JSON.stringify(createdLog)).not.toContain("198.51.100.88")
 
     logSpy.mockRestore()
+  })
+
+  it("enables rateLimit in self-hosted mode, enforces avatar URL allowlist (including userinfo/port rejection), and fails closed on session.create DB errors", async () => {
+    const capture = vi.fn((options: unknown) => options)
+    createAuth(makeEnv({ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }), {
+      betterAuth: capture as never,
+      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+    })
+    const opts = capture.mock.calls[0]?.[0] as {
+      rateLimit: { enabled: boolean }
+      databaseHooks: {
+        user: {
+          create: { before: (user: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }> }
+          update: { before: (data: Record<string, unknown>) => Promise<{ data: Record<string, unknown> } | undefined> }
+        }
+        session: { create: { before: (session: { userId: string }) => Promise<unknown> } }
+      }
+    }
+    expect(opts.rateLimit.enabled).toBe(true)
+
+    const createdBadImg = await opts.databaseHooks.user.create.before({
+      id: "u_new",
+      email: "new@example.com",
+      name: "New",
+      image: "https://tracker.example/x.png",
+    })
+    expect(createdBadImg.data.image).toBeNull()
+
+    expect(await opts.databaseHooks.user.update.before({
+      image: "https://lh5.googleusercontent.com/a/avatar123",
+    })).toBeUndefined()
+
+    expect(await opts.databaseHooks.user.update.before({
+      image: "/api/community/users/u_1/avatar?v=2",
+    })).toBeUndefined()
+
+    for (const badImage of [
+      "https://evil.example/beacon.png",
+      "https://user:pass@avatars.githubusercontent.com/u/1",
+      "https://avatars.githubusercontent.com:8443/u/1",
+    ]) {
+      const stripped = await opts.databaseHooks.user.update.before({ name: "Alice", image: badImage })
+      expect(stripped?.data).not.toHaveProperty("image")
+    }
+
+    mockGetUserInternal.mockRejectedValueOnce(new Error("D1 unavailable"))
+    expect(await opts.databaseHooks.session.create.before({ userId: "u_1" })).toBe(false)
   })
 })

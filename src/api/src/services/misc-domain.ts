@@ -99,10 +99,7 @@ export function avatarInitial(name: string): string {
   return (name.trim().charAt(0) || "?").toUpperCase()
 }
 
-const ALLOWED_AVATAR_HOSTS = new Set([
-  "avatars.githubusercontent.com",
-  "lh3.googleusercontent.com",
-])
+const ALLOWED_GOOGLE_AVATAR_HOST = /^lh[3-6]\.googleusercontent\.com$/
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/avif",
   "image/gif",
@@ -120,12 +117,13 @@ export function allowedExternalAvatarUrl(value: string): URL | null {
   } catch {
     return null
   }
+  const host = url.hostname.toLowerCase()
   if (
     url.protocol !== "https:"
     || url.username
     || url.password
     || (url.port && url.port !== "443")
-    || !ALLOWED_AVATAR_HOSTS.has(url.hostname.toLowerCase())
+    || (host !== "avatars.githubusercontent.com" && !ALLOWED_GOOGLE_AVATAR_HOST.test(host))
   ) {
     return null
   }

@@ -132,6 +132,8 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 import { app } from "../../app"
+import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
+import { uploadCommunityImageFile } from "../../services/server-icon-upload"
 
 const SECRET = "users-profile-test-secret"
 
@@ -554,5 +556,33 @@ describe("community/users profile, avatar, peers, search, rail & directory route
         body: expect.stringContaining(WS_EVENTS.SERVER_RAIL_CHANGED),
       }),
     )
+  })
+
+  it("rejects disguised HTML avatar uploads via magic-byte sniffing and sets nosniff + sandbox CSP on media responses", async () => {
+    const putMock = vi.fn(async () => {})
+    const form = new FormData()
+    form.append("file", new File(["<svg onload=alert(1)>"], "evil.png", { type: "image/png" }))
+    const badRes = await uploadCommunityImageFile(
+      new Request("https://alook.ai/api/community/users/me/avatar", { method: "POST", body: form }),
+      { put: putMock } as unknown as R2Bucket,
+      { id: "f1", key: "user-avatar/u1/f1", url: "/api/community/users/u1/avatar", label: "avatar" },
+    )
+    expect(badRes).toMatchObject({ ok: false, status: 400 })
+    expect(putMock).not.toHaveBeenCalled()
+
+    const mediaRes = await getConditionalMediaResponse(
+      {
+        get: vi.fn(async () => ({
+          httpEtag: '"etag-1"',
+          httpMetadata: { contentType: "image/png" },
+          body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        })),
+      } as unknown as R2Bucket,
+      "user-avatar/u1/f1",
+      new Request("https://alook.ai/api/community/users/u1/avatar"),
+      { cacheControl: "private, max-age=60" },
+    )
+    expect(mediaRes?.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(mediaRes?.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
   })
 })

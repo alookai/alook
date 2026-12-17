@@ -112,6 +112,20 @@ function checkWebhookSecretFlags(
   return null
 }
 
+function validateFeishuVerificationConfig(
+  label: string,
+  verificationToken: string | null | undefined,
+  encryptKey: string | null | undefined,
+) {
+  if (!verificationToken && !encryptKey) {
+    return { ok: false as const, status: 400 as const, error: `${label} Encrypt Key or Verification Token is required` }
+  }
+  if (encryptKey && !verificationToken) {
+    return { ok: false as const, status: 400 as const, error: `${label} Verification Token is required when Encrypt Key is configured` }
+  }
+  return null
+}
+
 export async function executeCreateBotWebhook(
   env: ApiWebhookMutationEnv,
   db: Database,
@@ -177,20 +191,8 @@ export async function executeCreateBotWebhook(
     }
     const verificationToken = body.feishuVerificationToken?.trim() || null
     const encryptKey = body.feishuEncryptKey?.trim() || null
-    if (!verificationToken && !encryptKey) {
-      return {
-        ok: false,
-        status: 400,
-        error: `${meta.label} Encrypt Key or Verification Token is required`,
-      }
-    }
-    if (encryptKey && !verificationToken) {
-      return {
-        ok: false,
-        status: 400,
-        error: `${meta.label} Verification Token is required when Encrypt Key is configured`,
-      }
-    }
+    const feishuConfigErr = validateFeishuVerificationConfig(meta.label, verificationToken, encryptKey)
+    if (feishuConfigErr) return feishuConfigErr
     config.region = resolveFeishuRegion(body.provider, body.feishuRegion)
     config.feishuAppId = appId
     outboundCreds = {
@@ -454,20 +456,8 @@ export async function executeUpdateBotWebhook(
             ? body.feishuEncryptKey.trim() || null
             : (prevFeishu?.encryptKey ?? null),
       }
-      if (!nextCreds.verificationToken && !nextCreds.encryptKey) {
-        return {
-          ok: false,
-          status: 400,
-          error: `${meta.label} Encrypt Key or Verification Token is required`,
-        }
-      }
-      if (nextCreds.encryptKey && !nextCreds.verificationToken) {
-        return {
-          ok: false,
-          status: 400,
-          error: `${meta.label} Verification Token is required when Encrypt Key is configured`,
-        }
-      }
+      const feishuConfigErr = validateFeishuVerificationConfig(meta.label, nextCreds.verificationToken, nextCreds.encryptKey)
+      if (feishuConfigErr) return feishuConfigErr
       try {
         nextOutboundCredsEnc = await encryptOutboundImCreds(env, nextCreds)
         hasOutboundCredsEnc = true

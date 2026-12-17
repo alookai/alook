@@ -141,10 +141,13 @@ async function readBodyBytes(request, limit) {
   return bytes;
 }
 
-async function readBodyJson(request, limit = 4096) {
+async function readBodyJson(request, limit = 4096, { allowEmpty = false } = {}) {
+  if (allowEmpty && !request.body) return {};
   const bytes = await readBodyBytes(request, limit);
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (allowEmpty && text.trim().length === 0) return {};
+    return JSON.parse(text);
   } catch {
     throw new StaticZipError("Invalid Page JSON payload", 400);
   }
@@ -846,18 +849,10 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     if (invalidateMatch && request.method === "POST") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
       const artifactId = invalidateMatch[1];
-      let bodyTokenHash = null;
-      const rawBody = await request.text();
-      if (rawBody.trim().length > 0) {
-        try {
-          const parsedBody = JSON.parse(rawBody);
-          if (typeof parsedBody?.tokenHash === "string" && TOKEN_HASH_RE.test(parsedBody.tokenHash)) {
-            bodyTokenHash = parsedBody.tokenHash;
-          }
-        } catch {
-          return json({ error: "Invalid invalidate payload" }, 400);
-        }
-      }
+      const parsedBody = await readBodyJson(request, 4096, { allowEmpty: true });
+      const bodyTokenHash = typeof parsedBody?.tokenHash === "string" && TOKEN_HASH_RE.test(parsedBody.tokenHash)
+        ? parsedBody.tokenHash
+        : null;
       let prev;
       const tokenHashes = new Set();
       try {

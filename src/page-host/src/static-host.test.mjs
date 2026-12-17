@@ -790,6 +790,31 @@ describe("static HTML page host", () => {
     expect(rotateFail.status).toBe(503);
   });
 
+  it("enforces 4 KiB JSON body cap and allowEmpty on /alook/invalidate", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const url = "https://page.alook.ai/alook/invalidate/art_cap123456789";
+    const headers = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+
+    const tooBig = await handleStaticPageHostRequest(
+      new Request(url, { method: "POST", headers, body: JSON.stringify({ pad: "x".repeat(4097) }) }),
+      env,
+    );
+    expect(tooBig.status).toBe(413);
+
+    const malformed = await handleStaticPageHostRequest(
+      new Request(url, { method: "POST", headers, body: "{not-json" }),
+      env,
+    );
+    expect(malformed.status).toBe(400);
+
+    const empty = await handleStaticPageHostRequest(
+      new Request(url, { method: "POST", headers, body: "   " }),
+      env,
+    );
+    expect(empty.status).toBe(200);
+  });
+
   it("routes worker.mjs default.fetch through the static page host", async () => {
     const { default: worker } = await import("./worker.mjs");
     const response = await worker.fetch(new Request("https://page.alook.ai/__health"), makeEnv(createMemoryR2()));

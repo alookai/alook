@@ -709,3 +709,4 @@ export type { WorkProjectRow, WorkThreadMetaRow } from "./db/work-threads-schema
 export type { WorkThreadRecord } from "./db/queries/community/work-thread";
 export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/community/read-state";
 export { mapWithConcurrency, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
+export { detectRasterImageMime } from "./lib/raster-image-mime";

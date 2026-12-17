@@ -1,4 +1,5 @@
-import { createHmac } from "node:crypto"
+import { createCipheriv, createHash, createHmac } from "node:crypto"
+import { DEFAULT_BOT_IM_CONFIG } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 
@@ -43,7 +44,9 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 import { app } from "../app"
+import { encryptOutboundImCreds } from "../services/bot-im-control"
 import { encryptBotWebhookSecret } from "../services/bot-webhook-crypto"
+import { ingestBotWebhook } from "../services/webhooks/bot-webhook-ingest"
 
 const env = {
   DB: {} as D1Database,
@@ -615,5 +618,69 @@ describe("POST /api/webhooks/bot/:token", () => {
       retryAfterSec: 47,
     })
     expect(mockCreateBotWebhookDelivery).toHaveBeenCalledTimes(3)
+  })
+
+  it("enforces webhook:ingestIp before per-token shard tracking and collapses unsigned Feishu failures to uniform 401", async () => {
+    const feishuEnv = { ...env, ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64") } as ApiEnv
+    mockCheckRateLimit.mockImplementationOnce(async (_env, name: string) => {
+      expect(name).toBe("webhook:ingestIp")
+      return { allowed: false, retryAfterSec: 42 }
+    })
+
+    const ipLimitedRes = await ingestBotWebhook(
+      new Request("https://alook.ai/api/webhooks/bot/bwh_randomtoken1234567890", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "198.51.100.77" },
+        body: "{}",
+      }),
+      feishuEnv,
+      "bwh_randomtoken1234567890",
+    )
+    expect(ipLimitedRes.status).toBe(429)
+    expect(ipLimitedRes.headers.get("Retry-After")).toBe("42")
+    expect(mockCheckRateLimit).toHaveBeenCalledTimes(1)
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(feishuEnv, "webhook:ingestIp", expect.any(String))
+    expect(mockGetBotWebhookByTokenHash).not.toHaveBeenCalled()
+
+    const encryptKey = "feishu-encrypt-secret-key"
+    const encryptBytes = (plaintext: Buffer) => {
+      const iv = Buffer.alloc(16, 7)
+      const cipher = createCipheriv("aes-256-cbc", createHash("sha256").update(encryptKey, "utf8").digest(), iv)
+      return Buffer.concat([iv, cipher.update(plaintext), cipher.final()]).toString("base64")
+    }
+    const postFeishu = (encrypt: string) =>
+      ingestBotWebhook(
+        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: JSON.stringify({ encrypt }) }),
+        feishuEnv,
+        validToken,
+      )
+    const outboundCredsEnc = await encryptOutboundImCreds(feishuEnv, {
+      platform: "feishu", appId: "cli_123", appSecret: "app_sec", verificationToken: "vt_123", encryptKey,
+    })
+    const baseWebhook = makeWebhookRow({
+      id: "wh_fs_1", name: "Feishu", provider: "feishu", category: "im", outboundCredsEnc,
+      config: { ...DEFAULT_BOT_IM_CONFIG }, eventFilter: null,
+    })
+    mockGetBotWebhookByTokenHash.mockResolvedValue(baseWebhook)
+
+    for (const encrypt of [
+      Buffer.alloc(32, 0xaa).toString("base64"),
+      encryptBytes(Buffer.from("not-json")),
+      encryptBytes(Buffer.from(JSON.stringify({ type: "event_callback" }))),
+      encryptBytes(Buffer.from(JSON.stringify({ type: "url_verification", token: "wrong", challenge: "c1" }))),
+    ]) {
+      const res = await postFeishu(encrypt)
+      expect(res.status).toBe(401)
+      await expect(res.json()).resolves.toEqual({ error: "invalid webhook request" })
+    }
+
+    mockGetBotWebhookByTokenHash.mockResolvedValueOnce({
+      ...baseWebhook,
+      config: { ...DEFAULT_BOT_IM_CONFIG, feishuVerifiedAtMs: 1_700_000_000_000 },
+    })
+    const postVerifiedRes = await postFeishu(
+      encryptBytes(Buffer.from(JSON.stringify({ type: "url_verification", token: "vt_123", challenge: "c2" }))),
+    )
+    expect(postVerifiedRes.status).toBe(401)
   })
 })
