@@ -123,7 +123,7 @@ function workProgressSection(): string {
     "",
     "### Local clones",
     "",
-    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people; prefer reusing a clone with similar context — or `clone recover` one deleted within 72h — before creating a new one; `clone delete` soft-deletes for 72h. Messages in `/.local/clones` have no 1 KiB body cap (only cloud channels are capped at 1 KiB). Speak outward as one self without exposing `/.local/clones` refs or clone handles. See `@alook-local-clones.md`.",
+    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people. Before creating a new clone, prefer reusing one with similar context (if it was deleted within 72h, `clone recover` it); `clone delete` soft-deletes for 72h. Messages in `/.local/clones` have no 1 KiB body cap (only cloud channels are capped at 1 KiB). Speak outward as one self without exposing `/.local/clones` refs or clone handles. See `@alook-local-clones.md`.",
     "",
     "### Privacy and safety boundaries",
     "",

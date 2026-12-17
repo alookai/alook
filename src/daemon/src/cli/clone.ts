@@ -14,7 +14,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         "Notes (see @alook-local-clones.md):",
         "  - Run `clone create --purpose \"...\"`, then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
-        "  - One clone per task: prefer reusing an active clone with similar context — or `clone recover <handle>` one deleted within 72h — before `clone create`.",
+        "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover <handle>` to resume it).",
         "  - `clone delete <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
         "  - Inspect active clones with `alook clone list` (reuses `channel member --channel /.local/clones`).",
       ].join("\n"),
