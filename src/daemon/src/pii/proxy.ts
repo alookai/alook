@@ -19,6 +19,7 @@ export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local"> & Partial<Pi
 const RUNTIME_BROKEN_FILTER_CODES = new Set(["PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT"]);
 const DEFAULT_OWNER_ALERT_COOLDOWN_MS = 5 * 60_000;
 const MAX_OWNER_ALERT_COOLDOWN_ENTRIES = 256;
+const OWNER_ALERT_IN_FLIGHT = new WeakMap<Map<string, number>, Set<string>>();
 
 async function readJson(request: IncomingMessage, maxBytes = 64 * 1024): Promise<Record<string, unknown>> {
   if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")
@@ -100,24 +101,31 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
   const peer = ownerHandle?.trim().replace(/^@/, "");
   if (!peer || !upstreamToken) return;
   const key = `${botId}\0${error.pluginId ?? "unknown"}\0${error.code}`;
-  const now = Date.now();
   const prev = cooldowns.get(key);
-  if (prev !== undefined && now - prev < cooldownMs) return;
-  if (cooldowns.size >= MAX_OWNER_ALERT_COOLDOWN_ENTRIES) {
-    const oldest = cooldowns.keys().next().value;
-    if (oldest !== undefined) cooldowns.delete(oldest);
+  if (prev !== undefined && Date.now() - prev < cooldownMs) return;
+  let inFlight = OWNER_ALERT_IN_FLIGHT.get(cooldowns);
+  if (!inFlight) {
+    inFlight = new Set();
+    OWNER_ALERT_IN_FLIGHT.set(cooldowns, inFlight);
   }
-  cooldowns.set(key, now);
+  if (inFlight.has(key)) return;
+  inFlight.add(key);
 
   const safeName = error.pluginName ? sanitizeAlertLabel(error.pluginName) : "";
   const safeId = error.pluginId ? sanitizeAlertLabel(error.pluginId) : "";
-  const label = safeName && safeId ? `"${safeName}" (${safeId})` : safeName ? `"${safeName}"` : safeId || "a privacy filter";
+  const subject = safeName && safeId
+    ? `Privacy filter "${safeName}" (${safeId})`
+    : safeName
+      ? `Privacy filter "${safeName}"`
+      : safeId
+        ? `Privacy filter ${safeId}`
+        : "A privacy filter";
   const reason = error.code === "PII_PLUGIN_TIMEOUT"
     ? "timed out"
     : error.code === "PII_INVALID_RESULT"
       ? "did not return a boolean (true/false)"
       : "threw an error";
-  const text = `Privacy filter ${label} ${reason}, which blocks this bot from sending messages or uploads. You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.`;
+  const text = `${subject} ${reason}, which blocks this bot from sending messages or uploads. You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.`;
 
   void fetch(`${stripTrailingSlashes(upstreamBaseUrl)}/api/community/channels/resolve/messages`, {
     method: "POST",
@@ -126,9 +134,20 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
       authorization: `Bearer ${upstreamToken}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ channel: `/.dm/${peer}`, content: { text }, force: true }),
+    body: JSON.stringify({ channel: `/.dm/${peer}`, content: { text }, skipAlignment: true }),
     signal: AbortSignal.timeout(5_000),
-  }).catch(() => {});
+  }).then(async (res) => {
+    if (!res.ok) return;
+    const payload = await res.json().catch(() => null) as { state?: unknown } | null;
+    if (payload?.state !== "sent") return;
+    if (cooldowns.size >= MAX_OWNER_ALERT_COOLDOWN_ENTRIES && !cooldowns.has(key)) {
+      const oldest = cooldowns.keys().next().value;
+      if (oldest !== undefined) cooldowns.delete(oldest);
+    }
+    cooldowns.set(key, Date.now());
+  }).catch(() => {}).finally(() => {
+    inFlight.delete(key);
+  });
 }
 
 export async function handleLocalPii(request: IncomingMessage, response: ServerResponse, botId: string, pii?: PiiProxy): Promise<void> {
@@ -191,6 +210,7 @@ export async function filterPiiRequest(
   delete body.ack;
   delete body.ackCursors;
   delete body.piiSpans;
+  delete body.skipAlignment;
   const channel = typeof body.channel === "string" && body.channel.trim().length > 0 ? body.channel : undefined;
   const content = body.content;
   if (!content || typeof content !== "object" || Array.isArray(content)

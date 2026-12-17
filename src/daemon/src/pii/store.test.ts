@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiiStore } from "./store.js";
 import { compilePiiSource, evaluatePii, PiiRunner } from "./evaluator.js";
-import { PII_DEFAULTS } from "./defaults.js";
+import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
+import { PHONE_NUMBER_PLANS } from "./phone-number-plans.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
@@ -175,6 +177,65 @@ describe("PII pipeline", () => {
     // Persisted file was upgraded to the new boolean built-in source
     const saved = JSON.parse(readFileSync(file, "utf8")) as { plugins: Array<{ id: string; source: string }> };
     expect(saved.plugins[0]!.source).toBe(PII_DEFAULTS[1].source);
+
+    // Pre-Dec-8 #1068 v1 builtin.phones hash is registered in LEGACY_BUILTIN_SOURCE_SHA256, and legacy builtin.phones auto-upgrades AND persists even when preview() is the very first load!
+    expect(LEGACY_BUILTIN_SOURCE_SHA256.get("builtin.phones")?.has("7103e999a195b5703dc9d3e1d747caaf04afad819c9d96952b1ca57c97069265")).toBe(true);
+    const v1PhonesSource = "const plans=" + JSON.stringify(PHONE_NUMBER_PLANS) + ";\n" + String.raw`
+export default (text: string) => {
+  let triggered = false;
+  const patterns = new Map();
+  const valid = (digits, plan) => {
+    if (!patterns.has(plan)) patterns.set(plan, new RegExp("^(?:" + plan[1] + ")$"));
+    return patterns.get(plan).test(digits);
+  };
+  const international = value => {
+    const digits = value.replace(/\(0\)/g, "").replace(/\D/g, "");
+    return digits.length <= 15 && plans.some(plan => digits.startsWith(plan[0]) && valid(digits.slice(plan[0].length), plan));
+  };
+  const national = value => {
+    if (/^[+＋]/.test(value)) return international(value);
+    const digits = value.replace(/\D/g, "");
+    if (digits.startsWith("00")) return international(digits.slice(2));
+    if (digits.length < 6 || digits.length > 15) return false;
+    return plans.some(plan => valid(digits, plan) || (plan[2] && valid(digits.replace(new RegExp("^(?:" + plan[2] + ")"), ""), plan)));
+  };
+  const redact = () => { triggered = true; return "[REDACTED_PHONE]"; };
+  let output = text.replace(/(?<![\p{L}\p{N}_@/.-])[+＋]\d[\d ().-]{3,48}\d(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/gu, value => international(value) ? redact() : value);
+  output = output.replace(/(?<![\p{L}\p{N}_])((?:phone(?:[ _-]?(?:number|no))?|telephone|tel|mobile(?:[ _-]?(?:number|no))?|cell(?:[ _-]?(?:phone|number|no))?|telefon|téléphone|teléfono|telefone|celular|телефон|手机号?|电话|電話|携帯|휴대폰|전화)["']?[ \t]*(?:[:=：][ \t]*["']?[ \t]*|[ \t]+))((?:[+＋]?\d|\(\d{1,5}\))[\d ().-]{3,48}\d)(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/giu, (all, prefix, value) => national(value) ? prefix + redact() : all);
+  output = output.replace(/(?<![A-Za-z0-9_./-])(?:1[ .-]?)?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4}(?![A-Za-z0-9_/-])/g, redact);
+  output = output.replace(/(?<![A-Za-z0-9])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9])/g, (value, offset) => {
+    const before=output.slice(0,offset).match(/[a-fA-F0-9-]+$/)?.[0]||"", after=output.slice(offset+value.length).match(/^[a-fA-F0-9-]+/)?.[0]||"";
+    const whole=before+value+after;
+    return /^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$/.test(whole)||/^[a-fA-F0-9]{32,}$/.test(whole)?value:redact();
+  });
+  return { text: output, triggered };
+};`;
+    expect(createHash("sha256").update(v1PhonesSource).digest("hex"))
+      .toBe("efb042028093995cc303021c2780973aa16b4906add556cd1507a631ea011e06");
+    const previewDir = join(path, "legacy-preview-bot", "pii");
+    mkdirSync(previewDir, { recursive: true });
+    const previewFile = join(previewDir, "pipelines.json");
+    writeFileSync(previewFile, JSON.stringify({
+      version: 1,
+      revision: 4,
+      plugins: [
+        { id: "builtin.phones", name: "Phone numbers", description: "Redacts phone numbers.", enabled: true, source: v1PhonesSource },
+      ],
+    }));
+    const previewStore = storeAt(path);
+    const previewRes = await previewStore.manage("legacy-preview-bot", {
+      action: "preview",
+      text: "Call +1 (202) 555-0123",
+      expectedRevision: 4,
+    });
+    expect(previewRes).toMatchObject({
+      status: "complete",
+      output: "Call +1 (202) 555-0123",
+      triggeredFilters: [{ id: "builtin.phones", name: "Phone numbers" }],
+    });
+    const persistedPreview = JSON.parse(readFileSync(previewFile, "utf8")) as { plugins: Array<{ id: string; description: string; source: string }> };
+    expect(persistedPreview.plugins[0]!.source).toBe(PII_DEFAULTS[3].source);
+    expect(persistedPreview.plugins[0]!.description).toBe("Blocks phone numbers.");
   });
 
   it("fails closed on corrupt and missing established config", async () => {

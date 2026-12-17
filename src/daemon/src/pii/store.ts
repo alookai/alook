@@ -80,7 +80,7 @@ export class PiiStore {
       throw new PiiError("PII_CONFIG_UNAVAILABLE");
     }
     const { pipeline, upgraded } = upgradeLegacyBuiltins(parsed);
-    if (upgraded && persist) {
+    if (upgraded) {
       try { this.save(botId, pipeline); }
       catch { this.pipelines.set(botId, pipeline); }
     } else {

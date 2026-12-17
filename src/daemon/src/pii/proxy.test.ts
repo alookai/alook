@@ -73,6 +73,14 @@ it("blocks PII locally on CLI API transport and direct POST without forwarding u
     agentId: undefined,
     content: { text: "Send € cleanly", extra: "keep" },
   });
+  // Caller-supplied skipAlignment is stripped before forwarding upstream
+  const forged = await request("/api/community/channels/resolve/messages", {
+    channel: "/test#1234/general",
+    content: { text: "clean" },
+    skipAlignment: true,
+  });
+  expect(forged.status).toBe(200);
+  expect(seen[1]!.body).not.toHaveProperty("skipAlignment");
   expect(Number(seen[0]!.headers["content-length"])).toBe(Buffer.byteLength(JSON.stringify(seen[0]!.body)));
   expect(seen[0]!.headers["transfer-encoding"]).toBeUndefined();
   expect(seen[0]!.headers["x-agent-id"]).toBe("a");
@@ -113,9 +121,10 @@ it("blocks failures, non-boolean results, and oversized input before any upstrea
   await vi.waitFor(() => expect(seen).toHaveLength(1));
   expect(seen[0]!.body).toMatchObject({
     channel: "/.dm/gus#1813",
-    force: true,
+    skipAlignment: true,
     content: { text: expect.stringContaining("BrokenGuard") },
   });
+  expect(seen[0]!.body).not.toHaveProperty("force");
   expect(JSON.stringify(seen[0]!.body)).not.toContain("throw-secret");
 
   // Runtime non-boolean -> 422 PII_INVALID_RESULT + 1 distinct owner DM for that error code
@@ -458,21 +467,58 @@ it("P0-5 & P2-3: blocks PII across all outbound proxy routes and scans/preserves
   expect(seen).toHaveLength(1);
 });
 
-it("notifyOwnerOnBrokenPiiFilter strips trailing slashes from upstreamBaseUrl without regex backtracking", async () => {
+it("notifyOwnerOnBrokenPiiFilter strips trailing slashes, formats empty pluginId cleanly, dedupes in-flight, and only sets cooldown after sent 2xx", async () => {
   const { notifyOwnerOnBrokenPiiFilter } = await import("./proxy.js");
   const { PiiError } = await import("./evaluator.js");
-  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+  const cooldowns = new Map<string, number>();
+  let resolveFirst!: (res: Response) => void;
+  const fetchSpy = vi.spyOn(globalThis, "fetch")
+    // 1. 500 error -> must NOT set cooldown
+    .mockResolvedValueOnce(new Response("error", { status: 500 }))
+    // 2. HTTP 200 but { state: "blocked", reason: "unaligned" } -> must NOT set cooldown
+    .mockResolvedValueOnce(new Response(JSON.stringify({ state: "blocked", reason: "unaligned" }), { status: 200 }))
+    // 3. Delayed HTTP 200 { state: "sent" } -> dedupes concurrent call AND sets cooldown only after sent
+    .mockImplementationOnce(() => new Promise<Response>((r) => { resolveFirst = r; }));
+
   try {
-    notifyOwnerOnBrokenPiiFilter({
+    const baseParams = {
       botId: "bot-1",
       upstreamBaseUrl: "https://alook.test///",
       upstreamToken: "tok_1",
       ownerHandle: "@gus#1813",
-      error: new PiiError("PII_INVALID_RESULT", "custom.bad", { pluginName: "Bad Filter" }),
-      cooldowns: new Map(),
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+      error: new PiiError("PII_PLUGIN_TIMEOUT"),
+      cooldowns,
+      cooldownMs: 60_000,
+    };
+
+    // Attempt 1: 500 -> does not set cooldown
+    notifyOwnerOnBrokenPiiFilter(baseParams);
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(cooldowns.size).toBe(0);
     expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://alook.test/api/community/channels/resolve/messages");
+    const firstBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body)) as { skipAlignment?: boolean; content: { text: string } };
+    expect(firstBody.skipAlignment).toBe(true);
+    expect(firstBody.content.text).toMatch(/^A privacy filter timed out,/);
+    expect(firstBody.content.text).not.toContain("Privacy filter a privacy filter");
+
+    // Attempt 2: HTTP 200 blocked/unaligned -> does not set cooldown
+    notifyOwnerOnBrokenPiiFilter(baseParams);
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(cooldowns.size).toBe(0);
+
+    // Attempt 3 + concurrent Attempt 4 -> deduped in-flight, cooldown armed only after sent
+    notifyOwnerOnBrokenPiiFilter(baseParams);
+    notifyOwnerOnBrokenPiiFilter(baseParams);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(cooldowns.size).toBe(0);
+    resolveFirst(new Response(JSON.stringify({ state: "sent" }), { status: 200 }));
+    await vi.waitFor(() => expect(cooldowns.size).toBe(1));
+
+    // Attempt 5: suppressed by cooldown
+    notifyOwnerOnBrokenPiiFilter(baseParams);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   } finally {
     fetchSpy.mockRestore();
   }

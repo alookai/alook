@@ -83,6 +83,7 @@ export const LEGACY_BUILTIN_SOURCE_SHA256: ReadonlyMap<string, ReadonlySet<strin
   ["builtin.phones", new Set([
     "bf44b9feed1c3f5278ab26d2acf7450ae965065cad5f2cc843718c2d46bd8a4e",
     "efb042028093995cc303021c2780973aa16b4906add556cd1507a631ea011e06",
+    "7103e999a195b5703dc9d3e1d747caaf04afad819c9d96952b1ca57c97069265",
   ])],
   ["builtin.bank-cards", new Set([
     "534535580c3110934cbf863d7cdb23a61329a6c090dfabfd5a9290acdc1ac9e4",
