@@ -14,20 +14,14 @@ import { BotActiveSummary } from "./bot-active-summary"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
 import { renderBotListOverlaySlots } from "./bot-list-overlays"
 import { BotListSkeleton } from "./bot-list-skeleton"
+import { BotTokenUsagePanelSlot, preloadBotTokenUsagePanel } from "./bot-token-usage-panel-lazy"
+import { BotTokenUsageSkeleton } from "./bot-token-usage-skeleton"
 import type { BotListController, BotListProps } from "./bot-list-types"
 
 export { BotListSkeleton }
 
 const CreateTile = dynamic(
   () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
-  { loading: () => null },
-)
-const BotTokenUsagePanel = dynamic(
-  () => import("./bot-token-usage-chart").then((m) => m.BotTokenUsagePanel),
-  { loading: () => null },
-)
-const BotTokenUsageSkeleton = dynamic(
-  () => import("./bot-token-usage-chart").then((m) => m.BotTokenUsageSkeleton),
   { loading: () => null },
 )
 
@@ -143,8 +137,14 @@ export function renderBotListView(
               <TabsTrigger
                 value="usage"
                 data-testid={tid.myBotsTab("usage")}
-                onMouseEnter={() => controller.prefetchUsage?.()}
-                onFocus={() => controller.prefetchUsage?.()}
+                onMouseEnter={() => {
+                  preloadBotTokenUsagePanel()
+                  controller.prefetchUsage?.()
+                }}
+                onFocus={() => {
+                  preloadBotTokenUsagePanel()
+                  controller.prefetchUsage?.()
+                }}
                 className="min-h-11 px-4 sm:min-h-9"
               >
                 <BarChart3 aria-hidden="true" className="size-4" />
@@ -227,7 +227,7 @@ export function renderBotListView(
                   </Button>
                 </Card>
               ) : (
-                <BotTokenUsagePanel
+                <BotTokenUsagePanelSlot
                   groups={controller.usageGroups ?? controller.groups}
                   machineName={controller.machineName}
                   windowDays={controller.usageWindowDays ?? 30}

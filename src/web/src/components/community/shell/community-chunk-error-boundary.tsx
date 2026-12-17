@@ -1,13 +1,18 @@
 "use client"
 
-import { Component, type ReactNode } from "react"
+import { Component, type ErrorInfo, type ReactNode } from "react"
 import { AlertCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import {
+  isChunkLoadError,
+  recoverChunkLoadErrorFromServiceWorker,
+  reloadBusinessDocumentForLatestBuild,
+} from "@/lib/business-schema-lifecycle"
 
 type CommunityChunkErrorBoundaryProps = {
   resetKey: string
   onRetry?: () => void
-  onError?: () => void
+  onError?: (error: Error, errorInfo: ErrorInfo) => void
   compact?: boolean
   children: ReactNode
 }
@@ -40,8 +45,11 @@ export class CommunityChunkErrorBoundary extends Component<
     this.state = { hasError: false, prevResetKey: props.resetKey }
   }
 
-  override componentDidCatch() {
-    this.props.onError?.()
+  override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    this.props.onError?.(error, errorInfo)
+    if (isChunkLoadError(error)) {
+      void recoverChunkLoadErrorFromServiceWorker()
+    }
   }
 
   private handleRetry = () => {
@@ -50,7 +58,7 @@ export class CommunityChunkErrorBoundary extends Component<
   }
 
   private handleReload = () => {
-    globalThis.location?.reload?.()
+    void reloadBusinessDocumentForLatestBuild()
   }
 
   override render() {

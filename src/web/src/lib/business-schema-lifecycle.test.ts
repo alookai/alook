@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateMarker } from "./service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "./web-build"
-import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, registerBusinessSchemaOwner, reloadBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
+import { businessSchemaLifecycle, isChunkLoadError, recoverBusinessSchemaUpdate, recoverChunkLoadErrorFromServiceWorker, registerBusinessSchemaOwner, reloadBusinessDocumentForLatestBuild, reloadBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
 
 beforeEach(() => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -1028,4 +1028,148 @@ it("reloadBusinessSchemaUpdate keeps a worker registered when schemaVersion and 
   )
   h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
+})
+
+describe("chunk load stale-build recovery and SW-aware reload", () => {
+  it("classifies chunk/dynamic-import errors and rejects ordinary runtime errors", () => {
+    const namedChunk = new Error("something failed")
+    namedChunk.name = "ChunkLoadError"
+    expect(isChunkLoadError(namedChunk)).toBe(true)
+    expect(isChunkLoadError(new Error("ChunkLoadError: Failed to load chunk /_next/static/chunks/1qm0vhunugxtv.js from module 533567"))).toBe(true)
+    expect(isChunkLoadError(new Error("Loading chunk 42 failed."))).toBe(true)
+    expect(isChunkLoadError(new TypeError("Failed to fetch dynamically imported module: https://alook.test/_next/static/chunks/a.js"))).toBe(true)
+    expect(isChunkLoadError(new TypeError("Importing a module script failed."))).toBe(true)
+    expect(isChunkLoadError(new Error("Module evaluation failed", { cause: new Error("ChunkLoadError: Failed to load chunk x.js") }))).toBe(true)
+    expect(isChunkLoadError(new TypeError("Cannot read properties of undefined (reading 'days')"))).toBe(false)
+    expect(isChunkLoadError(new RangeError("invalid calendar day key"))).toBe(false)
+    expect(isChunkLoadError("ChunkLoadError")).toBe(false)
+    expect(isChunkLoadError(null)).toBe(false)
+  })
+
+  it("activates a waiting same-schema SW on chunk load error via SKIP_WAITING and CURRENT_DOCUMENT_REQUEST", async () => {
+    const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+    const waitingMessages: string[] = []
+    const waitingWorker = {
+      postMessage: (message: { type: string }, ports?: Array<{ postMessage(data: unknown): void }>) => {
+        waitingMessages.push(message.type)
+        if (message.type === WORKER_VERSION_PROBE) {
+          ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
+        } else if (message.type === "SKIP_WAITING") {
+          h.setBuild("next-build")
+          ;(h.registration as { waiting: unknown }).waiting = null
+          h.serviceWorker.dispatchEvent(new Event("controllerchange"))
+        }
+      },
+    }
+    ;(h.registration as { waiting: unknown }).waiting = waitingWorker
+    const retire = vi.fn(async () => {})
+    const unregister = registerBusinessSchemaOwner(retire)
+    try {
+      const recovered = await recoverChunkLoadErrorFromServiceWorker()
+      expect(recovered).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(waitingMessages).toContain("SKIP_WAITING")
+      expect(retire).toHaveBeenCalledExactlyOnceWith(false)
+      expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
+        { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build", explicitRetry: false },
+      ])
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      unregister()
+    }
+  })
+
+  it("prevents auto-recovery loops when the target build was already attempted, while explicit Reload still forces activation", async () => {
+    const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+    const stored = new Map<string, string>([
+      ["alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "next-build")],
+    ])
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => { stored.set(key, value) },
+    })
+    const reload = vi.fn()
+    Object.assign(window.location, { reload })
+    const waitingMessages: string[] = []
+    const waitingWorker = {
+      postMessage: (message: { type: string }, ports?: Array<{ postMessage(data: unknown): void }>) => {
+        waitingMessages.push(message.type)
+        if (message.type === WORKER_VERSION_PROBE) {
+          ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
+        } else if (message.type === "SKIP_WAITING") {
+          h.setBuild("next-build")
+          ;(h.registration as { waiting: unknown }).waiting = null
+          h.serviceWorker.dispatchEvent(new Event("controllerchange"))
+        }
+      },
+    }
+    ;(h.registration as { waiting: unknown }).waiting = waitingWorker
+
+    expect(await recoverChunkLoadErrorFromServiceWorker()).toBe(false)
+    expect(waitingMessages).not.toContain("SKIP_WAITING")
+    expect(businessSchemaLifecycle.get().phase).toBe("current")
+
+    await reloadBusinessDocumentForLatestBuild()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(waitingMessages).toContain("SKIP_WAITING")
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
+      { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build", explicitRetry: true },
+    ])
+    expect(reload).not.toHaveBeenCalled()
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("falls back to location.reload when no newer SW exists or outside business documents", async () => {
+    const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+    const reload = vi.fn()
+    Object.assign(window.location, { reload })
+    vi.stubGlobal("location", window.location)
+
+    await reloadBusinessDocumentForLatestBuild()
+    expect(h.registration.update).toHaveBeenCalledOnce()
+    expect(reload).toHaveBeenCalledOnce()
+
+    reload.mockClear()
+    window.location.href = "https://alook.test/blog"
+    await reloadBusinessDocumentForLatestBuild()
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it("waits for an installing worker discovered by registration.update and upgrades cross-schema builds on chunk error", async () => {
+    const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+    const installing = Object.assign(new EventTarget(), { state: "installing" })
+    const waitingWorker = {
+      postMessage: (message: { type: string }, ports?: Array<{ postMessage(data: unknown): void }>) => {
+        if (message.type === WORKER_VERSION_PROBE) {
+          ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "next-schema-build" })
+        } else if (message.type === "SKIP_WAITING") {
+          h.setVersion(BUSINESS_SCHEMA_VERSION + 1)
+          h.setBuild("next-schema-build")
+          ;(h.registration as { waiting: unknown }).waiting = null
+          h.serviceWorker.dispatchEvent(new Event("controllerchange"))
+        }
+      },
+    }
+    h.registration.update.mockImplementationOnce(async () => {
+      ;(h.registration as { installing: unknown }).installing = installing
+      setTimeout(() => {
+        installing.state = "installed"
+        ;(h.registration as { installing: unknown; waiting: unknown }).installing = null
+        ;(h.registration as { waiting: unknown }).waiting = waitingWorker
+        installing.dispatchEvent(new Event("statechange"))
+      }, 50)
+    })
+
+    const recovery = recoverChunkLoadErrorFromServiceWorker()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await recovery).toBe(true)
+    expect(businessSchemaLifecycle.get()).toMatchObject({
+      phase: "updating",
+      expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+    })
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

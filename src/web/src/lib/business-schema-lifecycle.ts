@@ -13,6 +13,9 @@ const OWNER_RETIRE_TIMEOUT_MS = 30_000
 const NAVIGATION_WATCHDOG_MS = 4_500
 const LOCATION_REPLACE_WATCHDOG_MS = 4_500
 const MANUAL_RELOAD_SW_TIMEOUT_MS = 1_500
+const CHUNK_SW_PROBE_TIMEOUT_MS = 2_500
+const CHUNK_LOAD_ERROR_PATTERN =
+  /\bChunkLoadError\b|Loading (?:CSS )?chunk\b|Failed to load chunk\b|Failed to fetch dynamically imported module\b|Importing a module script failed\b|error loading dynamically imported module\b/i
 
 type UpdateState = {
   phase: "current" | "updating" | "failed"
@@ -448,6 +451,136 @@ export function reloadBusinessSchemaUpdate() {
   const state = businessSchemaLifecycle.get()
   if (!isCurrentBusinessDocument() || state.phase === "current") return
   void forceReloadDocument(state.expectedVersion, state.expectedBuildId)
+}
+
+export function isChunkLoadError(error: unknown, depth = 0): boolean {
+  if (depth > 3 || !error || typeof error !== "object") return false
+  const { name, message, cause } = error as { name?: unknown; message?: unknown; cause?: unknown }
+  if (name === "ChunkLoadError") return true
+  if (typeof message === "string" && CHUNK_LOAD_ERROR_PATTERN.test(message)) return true
+  return cause !== undefined && cause !== error && isChunkLoadError(cause, depth + 1)
+}
+
+function isNewerWorkerIdentity(identity: BusinessDocumentIdentity): boolean {
+  return identity.schemaVersion !== BUSINESS_SCHEMA_VERSION
+    || (Boolean(identity.buildId) && identity.buildId !== WEB_BUILD_ID)
+}
+
+function hasAttemptedBusinessUpdate(marker: string): boolean {
+  if (!isCurrentBusinessDocument()) return false
+  try {
+    if (sessionStorage.getItem(attemptKey) === marker) return true
+  } catch { }
+  try {
+    return new URL(window.location.href).searchParams.get(BUSINESS_UPDATE_MARKER) === marker
+  } catch {
+    return false
+  }
+}
+
+async function waitForInstallingWorker(registration: ServiceWorkerRegistration, timeoutMs: number): Promise<void> {
+  if (registration.waiting) return
+  const installing = registration.installing
+  if (!installing || typeof installing.addEventListener !== "function") return
+  await withDeadline(new Promise<void>(resolve => {
+    const finish = () => {
+      remove()
+      resolve()
+    }
+    const onStateChange = () => {
+      if (registration.waiting || installing.state === "installed" || installing.state === "activated" || installing.state === "redundant") {
+        finish()
+      }
+    }
+    const remove = addEventTargetListener(installing, "statechange", onStateChange)
+    onStateChange()
+  }), timeoutMs).catch(() => undefined)
+}
+
+async function probeRegistrationNewerIdentity(
+  container: ServiceWorkerContainer,
+  registration: ServiceWorkerRegistration,
+): Promise<BusinessDocumentIdentity | null> {
+  const waiting = registration.waiting
+  if (waiting) {
+    const waitingIdentity = await probeBusinessIdentity(waiting, WORKER_VERSION_PROBE, 1_500)
+    if (waitingIdentity && waiting === registration.waiting && isNewerWorkerIdentity(waitingIdentity)) {
+      return waitingIdentity
+    }
+  }
+  const worker = container.controller ?? registration.active
+  if (!worker) return null
+  const identity = await probeBusinessIdentity(worker, WORKER_VERSION_PROBE, 1_500)
+  if (identity && worker === (container.controller ?? registration.active) && isNewerWorkerIdentity(identity)) {
+    return identity
+  }
+  return null
+}
+
+async function probeLatestWorkerIdentity(forceRefresh: boolean): Promise<BusinessDocumentIdentity | null> {
+  if (!isCurrentBusinessDocument() || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null
+  const container = navigator.serviceWorker
+  if (!container || typeof container.getRegistration !== "function") return null
+  const registration = await withDeadline(
+    Promise.resolve(container.getRegistration()),
+    CHUNK_SW_PROBE_TIMEOUT_MS,
+  ).catch(() => undefined)
+  if (!registration || !isCurrentBusinessDocument()) return null
+  if (!forceRefresh) {
+    const existing = await probeRegistrationNewerIdentity(container, registration)
+    if (existing) return existing
+  }
+  await refreshServiceWorkerRegistration(registration, { force: true, timeoutMs: CHUNK_SW_PROBE_TIMEOUT_MS }).catch(() => undefined)
+  if (!isCurrentBusinessDocument()) return null
+  await waitForInstallingWorker(registration, CHUNK_SW_PROBE_TIMEOUT_MS)
+  if (!isCurrentBusinessDocument()) return null
+  return probeRegistrationNewerIdentity(container, registration)
+}
+
+export async function recoverChunkLoadErrorFromServiceWorker(): Promise<boolean> {
+  if (!isCurrentBusinessDocument() || businessSchemaLifecycle.get().phase !== "current") return false
+  const identity = await probeLatestWorkerIdentity(false)
+  if (!identity || !isCurrentBusinessDocument() || businessSchemaLifecycle.get().phase !== "current") return false
+  if (identity.schemaVersion !== BUSINESS_SCHEMA_VERSION) {
+    const expected = Math.max(BUSINESS_SCHEMA_VERSION, identity.schemaVersion)
+    if (
+      hasAttemptedBusinessUpdate(businessUpdateMarker(expected))
+      || (identity.buildId ? hasAttemptedBusinessUpdate(businessUpdateMarker(expected, identity.buildId)) : false)
+    ) {
+      return false
+    }
+    requestBusinessSchemaUpdate(expected)
+    return true
+  }
+  if (identity.buildId && identity.buildId !== WEB_BUILD_ID) {
+    if (hasAttemptedBusinessUpdate(businessUpdateMarker(BUSINESS_SCHEMA_VERSION, identity.buildId))) return false
+    requestDocumentBuildUpdate(identity.buildId)
+    return true
+  }
+  return false
+}
+
+export async function reloadBusinessDocumentForLatestBuild(): Promise<void> {
+  if (isCurrentBusinessDocument()) {
+    const state = businessSchemaLifecycle.get()
+    if (state.phase !== "current") {
+      reloadBusinessSchemaUpdate()
+      return
+    }
+    const identity = await probeLatestWorkerIdentity(true)
+    if (identity && isCurrentBusinessDocument()) {
+      if (identity.schemaVersion !== BUSINESS_SCHEMA_VERSION) {
+        const expected = Math.max(BUSINESS_SCHEMA_VERSION, identity.schemaVersion)
+        void updateDocument(expected, true, identity.buildId, true)
+        return
+      }
+      if (identity.buildId && identity.buildId !== WEB_BUILD_ID) {
+        void updateDocument(BUSINESS_SCHEMA_VERSION, true, identity.buildId, false)
+        return
+      }
+    }
+  }
+  globalThis.location?.reload?.()
 }
 
 async function forceReloadDocument(expectedVersion: number, expectedBuildId?: string) {
