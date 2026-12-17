@@ -50,7 +50,7 @@ const htmlAttachment = {
   name: "report.html",
   contentType: "text/html",
   kind: "file" as const,
-  url: "/api/community/channels/c1/attachments/html-1",
+  url: "/preview/attachment.html",
   size: "1 KB",
 }
 

@@ -14,10 +14,9 @@ import {
 import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 import { getPrimaryDb } from "../services/db"
 import {
-  htmlPreviewIframeRequiredResponse,
-  isBlockedHtmlPreviewFetchMetadata,
-  serveSandboxedHtmlPreview,
-} from "../services/html-attachment-preview"
+  mintHtmlPreviewTarget,
+  validatePreviewableHtmlAttachment,
+} from "../services/html-preview-token"
 import { getConditionalR2Object } from "../services/r2-conditional-media"
 import { withR2Retry } from "../services/r2-retry"
 import type { AppEnv } from "../types"
@@ -51,9 +50,8 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     const isHead = c.req.method === "HEAD"
     const actor = c.get("actor")!
     const signal = c.req.raw.signal
-    const wantsHtmlPreview = actor.kind === "human" && c.req.query("preview") === "html"
-    if (wantsHtmlPreview && isBlockedHtmlPreviewFetchMetadata(c.req.raw.headers)) {
-      return htmlPreviewIframeRequiredResponse()
+    if (c.req.query("preview") === "html") {
+      return c.json({ error: "attachment not found" }, 404)
     }
     try {
       const db = getPrimaryDb(c.env.DB)
@@ -64,10 +62,6 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       const row = authz.row
       if (signal?.aborted) {
         return new Response(null, { status: 499 })
-      }
-
-      if (wantsHtmlPreview) {
-        return await serveSandboxedHtmlPreview(c.req.raw, c.env, row)
       }
 
       const isStoredMedia = isStoredMediaAttachment(row.filename, row.contentType)
@@ -339,3 +333,54 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       return c.json({ error: "internal error", code: "internal" }, 500)
     }
   })
+  .post(
+    "/:id/attachments/:attachmentId/preview-token",
+    requireCommunityActor(),
+    async (c) => {
+      const actor = c.get("actor")!
+      if (actor.kind !== "human" || actor.isBot) {
+        return c.json({ error: "forbidden" }, 403)
+      }
+      const channelId = c.req.param("id")
+      const attachmentId = c.req.param("attachmentId")
+      if (!channelId || !attachmentId) {
+        return c.json({ error: "attachment not found" }, 404)
+      }
+      try {
+        const db = getPrimaryDb(c.env.DB)
+        const authz = await authorizeAttachment(actor, db, attachmentId, {
+          requireHuman: true,
+          channelId,
+        })
+        if (!authz.ok) {
+          return c.json({ error: "attachment not found" }, 404)
+        }
+        const invalid = validatePreviewableHtmlAttachment(authz.row)
+        if (invalid) return invalid
+        const minted = mintHtmlPreviewTarget(c.env, c.req.url, {
+          attachmentId,
+          channelId,
+          userId: actor.userId,
+          appVersion: c.req.query("v"),
+        })
+        if (!minted) {
+          return c.json({ error: "HTML preview unavailable" }, 503)
+        }
+        return Response.json(minted, {
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+          },
+        })
+      } catch (err) {
+        downloadLog.error("attachment_preview_token_failure", {
+          route: "channels/[id]/attachments/[attachmentId]/preview-token",
+          actorKind: actor.kind,
+          userId: actor.userId,
+          cause: err instanceof Error ? err.stack ?? err.message : String(err),
+        })
+        return c.json({ error: "internal error", code: "internal" }, 500)
+      }
+    },
+  )

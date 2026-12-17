@@ -1,9 +1,9 @@
 import { contentDisposition } from "./content-disposition"
 import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview"
-import { HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
+import { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
 import { withR2Retry } from "./r2-retry"
 
-export { HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
+export { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
 
 const MAX_SELECTION_QUOTE_CHARS = 1_000
 const HTML_PREVIEW_CACHE_CONTROL = "private, no-store"
@@ -73,8 +73,7 @@ const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
 
 const BASE_CSS = 'html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}table[data-alook-overflow-x="table"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x="container"]{max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x]{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 24%,transparent) transparent}[data-alook-overflow-x]::-webkit-scrollbar{height:8px;width:8px}[data-alook-overflow-x]::-webkit-scrollbar-track,[data-alook-overflow-x]::-webkit-scrollbar-corner{background:transparent}[data-alook-overflow-x]::-webkit-scrollbar-thumb{border-radius:9999px;border:2px solid transparent;background-clip:content-box;background-color:color-mix(in oklab,currentColor 24%,transparent)}'
 
-const BOOTSTRAP = String.raw`(() => {
-  const framed = window.parent !== window;
+const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
   const fontStyle = document.getElementById("alook-preview-fonts");
   const darkQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -95,7 +94,7 @@ const BOOTSTRAP = String.raw`(() => {
   let selectionPending = false;
   let selectionFrameId = 0;
   function send(type, fields) {
-    if (framed) parent.postMessage({ type, ...fields }, "*");
+    if (framed) parent.postMessage({ type, ...fields }, PARENT_ORIGIN);
   }
   function usedColorScheme() {
     const root = document.documentElement;
@@ -456,7 +455,7 @@ const BOOTSTRAP = String.raw`(() => {
   }
   window.addEventListener("message", (event) => {
     const data = event.data;
-    if (event.source !== parent || !data || typeof data !== "object") return;
+    if (event.source !== parent || (PARENT_ORIGIN !== "*" && event.origin !== PARENT_ORIGIN) || !data || typeof data !== "object") return;
     if (data.type === "alook-html-clear-selection") {
       if (selectionPending) {
         selectionPending = false;
@@ -523,13 +522,44 @@ const BOOTSTRAP = String.raw`(() => {
   document.addEventListener("load", schedule, true);
 })();`
 
-export function prepareHtmlPreview(html: string): string {
+function normalizeParentOrigin(value: string | undefined): string {
+  if (!value) return "*"
+  try {
+    const parsed = new URL(value.trim())
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+      || parsed.username
+      || parsed.password
+      || parsed.pathname !== "/"
+      || parsed.search
+      || parsed.hash
+    ) {
+      return "*"
+    }
+    return parsed.origin
+  } catch {
+    return "*"
+  }
+}
+
+export interface HtmlPreviewServeOptions {
+  allowCrossSite?: boolean
+  frameAncestors?: readonly string[]
+  parentOrigin?: string
+}
+
+export function prepareHtmlPreview(
+  html: string,
+  options?: { parentOrigin?: string },
+): string {
   for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
     if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
       throw new HtmlPreviewValidationError("Use content height instead of viewport height units")
     }
   }
-  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${BOOTSTRAP}</script>`
+  const parentOrigin = normalizeParentOrigin(options?.parentOrigin)
+  const bootstrap = `(() => {\n  const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};\n${BOOTSTRAP_BODY}`
+  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${bootstrap}</script>`
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
   return doctype
     ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
@@ -537,25 +567,38 @@ export function prepareHtmlPreview(html: string): string {
 }
 
 const HTML_PREVIEW_VARY = "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site"
+const HTML_PREVIEW_CROSS_SITE_VARY = "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin"
+
+function htmlPreviewVaryHeader(allowCrossSite?: boolean): string {
+  return allowCrossSite ? HTML_PREVIEW_CROSS_SITE_VARY : HTML_PREVIEW_VARY
+}
 
 export function isBlockedHtmlPreviewFetchMetadata(
   headers: Pick<Headers, "get"> | undefined,
+  options?: { allowCrossSite?: boolean },
 ): boolean {
   if (!headers) return true
-  const dest = headers.get("sec-fetch-dest")?.trim().toLowerCase()
-  const mode = headers.get("sec-fetch-mode")?.trim().toLowerCase()
-  const site = headers.get("sec-fetch-site")?.trim().toLowerCase()
+  const dest = headers.get("sec-fetch-dest")?.trim().toLowerCase() ?? ""
+  const mode = headers.get("sec-fetch-mode")?.trim().toLowerCase() ?? ""
+  const site = headers.get("sec-fetch-site")?.trim().toLowerCase() ?? ""
+  if (options?.allowCrossSite) {
+    if (!dest && !mode && !site) return false
+    const allowedSite = site === "cross-site" || site === "same-site" || site === "same-origin"
+    return dest !== "iframe" || mode !== "navigate" || !allowedSite
+  }
   return dest !== "iframe" || mode !== "navigate" || site !== "same-origin"
 }
 
-export function htmlPreviewIframeRequiredResponse(): Response {
+export function htmlPreviewIframeRequiredResponse(
+  options?: { allowCrossSite?: boolean },
+): Response {
   return Response.json(
     { error: "HTML preview must be loaded inside an iframe" },
     {
       status: 403,
       headers: {
         "Cache-Control": "private, no-store",
-        "Vary": HTML_PREVIEW_VARY,
+        "Vary": htmlPreviewVaryHeader(options?.allowCrossSite),
         "X-Content-Type-Options": "nosniff",
       },
     },
@@ -566,9 +609,10 @@ export async function serveSandboxedHtmlPreview(
   req: Pick<Request, "signal"> & { headers?: Pick<Headers, "get"> },
   env: { COMMUNITY_MEDIA: HtmlPreviewMediaBucket },
   row: HtmlPreviewAttachmentRow,
+  options?: HtmlPreviewServeOptions,
 ): Promise<Response> {
-  if (isBlockedHtmlPreviewFetchMetadata(req.headers)) {
-    return htmlPreviewIframeRequiredResponse()
+  if (isBlockedHtmlPreviewFetchMetadata(req.headers, options)) {
+    return htmlPreviewIframeRequiredResponse(options)
   }
   if (!isHtmlPreviewFile(row.filename, row.contentType)) {
     return Response.json({ error: "HTML preview unavailable" }, { status: 415 })
@@ -588,14 +632,14 @@ export async function serveSandboxedHtmlPreview(
     if (rawHtml === null) {
       return Response.json({ error: "attachment storage unavailable" }, { status: 502 })
     }
-    const html = prepareHtmlPreview(rawHtml)
+    const html = prepareHtmlPreview(rawHtml, { parentOrigin: options?.parentOrigin })
     return new Response(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Content-Disposition": contentDisposition("inline", row.filename),
-        "Content-Security-Policy": HTML_PREVIEW_CSP,
+        "Content-Security-Policy": buildHtmlPreviewCsp(options?.frameAncestors),
         "Cache-Control": HTML_PREVIEW_CACHE_CONTROL,
-        "Vary": HTML_PREVIEW_VARY,
+        "Vary": htmlPreviewVaryHeader(options?.allowCrossSite),
         "X-Content-Type-Options": "nosniff",
         "X-DNS-Prefetch-Control": "off",
         "Referrer-Policy": "no-referrer",

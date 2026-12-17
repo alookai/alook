@@ -417,4 +417,43 @@ describe("GET /p/:token public share route", () => {
     expect(limitedHtml).toContain('<link rel="icon" href="https://alook.ai/favicon.ico">')
     expect(limitedHtml).toContain(PUBLIC_BADGE_HTML)
   })
+
+  it("redirects valid alook.ai/p/:token and slide asset requests to ALOOK_PUBLIC_SHARE_ORIGIN with 302 and zero D1 reads, and returns plain-text 404 for invalid tokens", async () => {
+    const tokenRes = await app.request(
+      `https://alook.ai/p/${validToken}?utm_source=evil&next=//attacker.test`,
+      {},
+      makeEnv(),
+    )
+    expect(tokenRes.status).toBe(302)
+    expect(tokenRes.headers.get("location")).toBe(`https://alook.page/${validToken}`)
+    expect(tokenRes.headers.get("cache-control")).toBe("no-store")
+    expect(tokenRes.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(tokenRes.headers.get("x-robots-tag")).toBe("noindex, nofollow")
+    expect(await tokenRes.text()).toBe("")
+
+    const assetRes = await app.request(
+      `https://alook.ai/p/${validToken}/assets/chart.png?foo=bar`,
+      {},
+      makeEnv(),
+    )
+    expect(assetRes.status).toBe(302)
+    expect(assetRes.headers.get("location")).toBe(`https://alook.page/${validToken}/assets/chart.png`)
+    expect(assetRes.headers.get("cache-control")).toBe("no-store")
+    expect(assetRes.headers.get("referrer-policy")).toBe("no-referrer")
+
+    for (const invalidUrl of [
+      "https://alook.ai/p/short",
+      "https://alook.ai/p/not-a-43-char-token-at-all",
+      `https://alook.ai/p/${validToken}/assets/evil.svg`,
+    ]) {
+      const invalidRes = await app.request(invalidUrl, {}, makeEnv())
+      expect(invalidRes.status).toBe(404)
+      expect(invalidRes.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+      expect(invalidRes.headers.get("cache-control")).toBe("no-store")
+      expect(await invalidRes.text()).not.toContain("<html")
+    }
+
+    expect(mocks.byToken).not.toHaveBeenCalled()
+    expect(mocks.rate).not.toHaveBeenCalled()
+  })
 })

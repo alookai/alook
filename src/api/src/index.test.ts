@@ -86,4 +86,37 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
     expect(health.status).toBe(200)
     expect(mocks.appFetch).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    ["GET", "https://preview.alook.page/"],
+    ["GET", "https://preview.alook.page/api/health"],
+    ["POST", "https://preview.alook.page/api/auth/email-otp/send-verification-otp"],
+    ["GET", "https://preview.alook.page/c/me"],
+    ["GET", "https://preview.alook.page/p/token"],
+    ["GET", "https://preview.alook.page./api/health"],
+    ["POST", "https://preview.alook.page./api/auth/email-otp/send-verification-otp"],
+    ["GET", "https://preview.alook.page./_att/abc.def"],
+    ["GET", "https://staging-preview.alook.page./api/health"],
+    ["GET", "https://preview.alook.page.localhost./api/health"],
+  ])("isolates preview host %s %s from app and blocks trailing-dot or non-preview paths", async (method, targetUrl) => {
+    const res = await worker.fetch!(
+      new Request(targetUrl, { method }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(res.status).toBe(method === "POST" && !new URL(targetUrl).hostname.endsWith(".") ? 405 : 404)
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    expect(mocks.appFetch).not.toHaveBeenCalled()
+  })
+
+  it("serves Disallow-all robots.txt on preview.alook.page without hitting app", async () => {
+    const res = await worker.fetch!(
+      new Request("https://preview.alook.page/robots.txt"),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe("User-agent: *\nDisallow: /\n")
+    expect(mocks.appFetch).not.toHaveBeenCalled()
+  })
 })

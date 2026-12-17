@@ -907,9 +907,16 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     expect(uploadRes.status()).toBe(200)
     const { id: attachmentId } = (await uploadRes.json()) as { id: string }
 
-    const previewPath = `/c/preview/channels/${channelId}/attachments/${attachmentId}`
+    const previewTokenPath = `/api/community/channels/${channelId}/attachments/${attachmentId}/preview-token`
+    const initialTokenResPromise = page.waitForResponse(
+      (res) => res.request().method() === "POST" && new URL(res.url()).pathname === previewTokenPath,
+      { timeout: 20_000 },
+    )
     const initialPreviewResPromise = page.waitForResponse(
-      (res) => new URL(res.url()).pathname === previewPath,
+      (res) => {
+        const parsed = new URL(res.url())
+        return parsed.hostname === "preview.alook.page.localhost" && parsed.pathname.startsWith("/_att/")
+      },
       { timeout: 20_000 },
     )
 
@@ -927,23 +934,30 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     }))
     expect(postRes.status()).toBe(201)
 
+    const initialTokenRes = await initialTokenResPromise
+    expect(initialTokenRes.status()).toBe(200)
+    const mintedTokenBody = (await initialTokenRes.json()) as { previewUrl: string; origin: string }
+    expect(new URL(mintedTokenBody.previewUrl).hostname).toBe("preview.alook.page.localhost")
+    expect(new URL(mintedTokenBody.previewUrl).origin).not.toBe(new URL(page.url()).origin)
+
     const initialPreviewRes = await initialPreviewResPromise
     expect(initialPreviewRes.status()).toBe(200)
     const initialWireHeaders = await initialPreviewRes.request().allHeaders()
     expect(initialWireHeaders["sec-fetch-dest"]).toBe("iframe")
     expect(initialWireHeaders["sec-fetch-mode"]).toBe("navigate")
-    expect(initialWireHeaders["sec-fetch-site"]).toBe("same-origin")
+    expect(["cross-site", "same-site"]).toContain(initialWireHeaders["sec-fetch-site"])
     const initialVary = initialPreviewRes.headers()["vary"] ?? ""
     expect(initialVary).toContain("Sec-Fetch-Dest")
     expect(initialVary).toContain("Sec-Fetch-Mode")
     expect(initialVary).toContain("Sec-Fetch-Site")
+    expect(initialVary).toContain("Origin")
 
     const previewRoot = page.getByTestId(tid.htmlPreview(attachmentId))
     await expect(previewRoot).toBeVisible({ timeout: 20_000 })
     await expect(previewRoot).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
     const iframeEl = page.getByTestId(tid.htmlPreviewFrame(attachmentId))
     const previewSrc = await iframeEl.getAttribute("src")
-    expect(previewSrc).toContain(`${previewPath}?preview=html`)
+    expect(previewSrc).toBe(mintedTokenBody.previewUrl)
     await expect(iframeEl.contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
 
     const blockedPreviewLink = page.locator('[data-message-blocked-link="true"]', { hasText: "Blocked preview link" })
@@ -959,7 +973,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await gotoAfterUserWsAuth(page, secondChannelUrl)
     await expect(page.getByTestId(tid.messageScroller)).toContainText("Switch target anchor", { timeout: 15_000 })
     let failOnce = true
-    await page.route(`**/c/preview/channels/${channelId}/attachments/${attachmentId}*`, async (route) => {
+    await page.route(`**/preview.alook.page.localhost*/_att/*`, async (route) => {
       if (failOnce) {
         failOnce = false
         await route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "storage unavailable" }) })
@@ -973,7 +987,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await retryButton.click()
     await expect(page.getByTestId(tid.htmlPreview(attachmentId))).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
     await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
-    await page.unroute(`**/c/preview/channels/${channelId}/attachments/${attachmentId}*`)
+    await page.unroute(`**/preview.alook.page.localhost*/_att/*`)
 
     // Warm remount path: switch away and back cleanly
     await gotoAfterUserWsAuth(page, secondChannelUrl)
@@ -982,7 +996,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(page.getByTestId(tid.htmlPreview(attachmentId))).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
     await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
 
-    // Immediate post-warm top-level navigation must return 403 JSON and never reuse cached iframe HTML
+    // Immediate post-warm top-level navigation to isolated preview URL must return 403 JSON
     const topLevelRes = await page.goto(previewSrc!, { waitUntil: "domcontentloaded" })
     expect(topLevelRes).not.toBeNull()
     expect(topLevelRes!.status()).toBe(403)
@@ -993,6 +1007,16 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     expect(varyHeader).toContain("Sec-Fetch-Mode")
     expect(varyHeader).toContain("Sec-Fetch-Site")
     await expect(page.locator("#probe")).toHaveCount(0)
+
+    // Direct top-level navigation to legacy /c/preview/* must also return 403 JSON and zero HTML
+    const legacyTopLevelRes = await page.goto(
+      `/c/preview/channels/${channelId}/attachments/${attachmentId}?preview=html`,
+      { waitUntil: "domcontentloaded" },
+    )
+    expect(legacyTopLevelRes).not.toBeNull()
+    expect(legacyTopLevelRes!.status()).toBe(403)
+    expect(legacyTopLevelRes!.headers()["cache-control"]).toBe("private, no-store")
+    expect(legacyTopLevelRes!.headers()["content-type"]).toContain("application/json")
     expect(await page.textContent("body")).toContain("HTML preview must be loaded inside an iframe")
   })
 })

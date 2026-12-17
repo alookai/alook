@@ -184,4 +184,58 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     expect(byId.get("att-soft")?.uploaderOwnerUserId).toBeNull();
     expect(byId.get("att-orphan")?.uploaderOwnerUserId).toBeNull();
   });
+
+  it("enforces channelId scoping and requireHuman on getReadableAttachmentById", async () => {
+    fixture.sqlite.exec(`
+      INSERT INTO user(id, isBot) VALUES ('bot-reader', 1);
+      INSERT INTO community_server_member (id, server_id, user_id) VALUES ('8', 's1', 'bot-reader');
+    `);
+    await upload("html-draft", { filename: "draft.html", contentType: "text/html" });
+    await upload("html-sent", { filename: "report.html", contentType: "text/html" });
+    await send("author", "channel", ["html-sent"]);
+
+    expect(
+      await getReadableAttachmentById(fixture.db, "html-sent", "peer", {
+        requireHuman: true,
+        channelId: "channel",
+      }),
+    ).toMatchObject({ id: "html-sent" });
+
+    // Wrong channelId is denied for both member and original uploader once attached
+    expect(
+      await getReadableAttachmentById(fixture.db, "html-sent", "peer", {
+        requireHuman: true,
+        channelId: "destination",
+      }),
+    ).toBeNull();
+    expect(
+      await getReadableAttachmentById(fixture.db, "html-sent", "author", {
+        requireHuman: true,
+        channelId: "destination",
+      }),
+    ).toBeNull();
+
+    // Unattached draft remains readable by its human uploader
+    expect(
+      await getReadableAttachmentById(fixture.db, "html-draft", "author", {
+        requireHuman: true,
+        channelId: "channel",
+      }),
+    ).toMatchObject({ id: "html-draft" });
+    expect(
+      await getReadableAttachmentById(fixture.db, "html-draft", "peer", {
+        requireHuman: true,
+        channelId: "channel",
+      }),
+    ).toBeNull();
+
+    // Bots can read attachments normally, but requireHuman rejects them
+    expect(await read("html-sent", "bot-reader")).toMatchObject({ id: "html-sent" });
+    expect(
+      await getReadableAttachmentById(fixture.db, "html-sent", "bot-reader", {
+        requireHuman: true,
+        channelId: "channel",
+      }),
+    ).toBeNull();
+  });
 });

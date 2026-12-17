@@ -180,9 +180,13 @@ export async function authorizeAttachment(
   actor: Pick<ApiCommunityActor, "userId"> | ApiCommunityActor,
   db: Database,
   attachmentId: string,
+  options?: { requireHuman?: boolean; channelId?: string },
 ) {
   const row = await withD1Retry(
-    () => queries.communityAttachment.getReadableAttachmentById(db, attachmentId, actor.userId),
+    () =>
+      options
+        ? queries.communityAttachment.getReadableAttachmentById(db, attachmentId, actor.userId, options)
+        : queries.communityAttachment.getReadableAttachmentById(db, attachmentId, actor.userId),
     { route: "community/attachment-media" },
   )
   return row ? { ok: true as const, row } : { ok: false as const }

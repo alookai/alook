@@ -509,11 +509,27 @@ describe("alook-api Phase 3 workerd runtime", () => {
     const docEtag = docRes.headers.get("etag")
     expect(docEtag).toBeTruthy()
     const doc304 = await worker.fetch(
-      new Request(`https://alook.ai/p/${docToken}`, {
+      new Request(`https://alook.page/p/${docToken}`, {
         headers: { "If-None-Match": docEtag! },
       }),
     )
     expect(doc304.status).toBe(304)
+
+    const legacyFirstPartyRedirect = await worker.fetch(
+      new Request(`https://alook.ai/p/${docToken}?utm_source=test`, {
+        redirect: "manual",
+      }),
+    )
+    expect(legacyFirstPartyRedirect.status).toBe(302)
+    expect(legacyFirstPartyRedirect.headers.get("location")).toBe(`https://alook.page/${docToken}`)
+    expect(legacyFirstPartyRedirect.headers.get("cache-control")).toBe("no-store")
+    expect(legacyFirstPartyRedirect.headers.get("referrer-policy")).toBe("no-referrer")
+
+    const legacyFirstPartyInvalid = await worker.fetch(
+      new Request("https://alook.ai/p/short"),
+    )
+    expect(legacyFirstPartyInvalid.status).toBe(404)
+    expect(legacyFirstPartyInvalid.headers.get("content-type")).toBe("text/plain; charset=utf-8")
 
     const missingAttempt = `native_${crypto.randomUUID().replaceAll("-", "")}`
     const nativeStart = await worker.fetch(
@@ -584,7 +600,7 @@ describe("alook-api Phase 3 workerd runtime", () => {
     expect(crossSiteBlocked.headers.get("cache-control")).toBe("private, no-store")
     expect(await crossSiteBlocked.text()).toBe("")
 
-    const previewRes = await worker.fetch(
+    const previewShimRes = await worker.fetch(
       new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}?preview=html&v=1`, {
         headers: {
           Cookie: cookie,
@@ -593,36 +609,77 @@ describe("alook-api Phase 3 workerd runtime", () => {
           "Sec-Fetch-Site": "same-origin",
           "Sec-Fetch-User": "?1",
         },
+        redirect: "manual",
+      }),
+    )
+    expect(previewShimRes.status).toBe(302)
+    expect(previewShimRes.headers.get("cache-control")).toBe("private, no-store")
+    expect(previewShimRes.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(previewShimRes.headers.get("set-cookie")).toBeNull()
+    expect(await previewShimRes.text()).toBe("")
+    const previewLocation = previewShimRes.headers.get("location") ?? ""
+    expect(previewLocation).toMatch(/^https:\/\/preview\.alook\.page\/_att\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\?v=1$/)
+
+    const previewRes = await worker.fetch(
+      new Request(previewLocation, {
+        headers: {
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "cross-site",
+        },
       }),
     )
     expect(previewRes.status).toBe(200)
     expect(previewRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts;")
-    expect(previewRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'")
+    expect(previewRes.headers.get("content-security-policy")).toContain("frame-ancestors https://alook.ai")
     expect(previewRes.headers.get("content-security-policy")).not.toContain("allow-forms")
-    expect(previewRes.headers.get("content-security-policy")).not.toContain("https:")
+    expect(previewRes.headers.get("content-security-policy")).not.toContain("https://alook.page")
     expect(previewRes.headers.get("cache-control")).toBe("private, no-store")
-    expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Cookie, Authorization, X-Alook-Bot-Id")
+    expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(previewRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(previewRes.headers.get("set-cookie")).toBeNull()
     expect(previewRes.headers.get("x-alook-community-contract")).toBeNull()
     expect(await previewRes.text()).toContain("Preview OK")
 
     const previewHeadRes = await worker.fetch(
-      new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}?preview=html&v=1`, {
+      new Request(previewLocation, {
         method: "HEAD",
         headers: {
-          Cookie: cookie,
           "Sec-Fetch-Dest": "iframe",
           "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Site": "cross-site",
         },
       }),
     )
     expect(previewHeadRes.status).toBe(200)
     expect(previewHeadRes.headers.get("cache-control")).toBe("private, no-store")
-    expect(previewHeadRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Cookie, Authorization, X-Alook-Bot-Id")
+    expect(previewHeadRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(previewHeadRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(await previewHeadRes.text()).toBe("")
+
+    const mintedTokenRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/ch-any/attachments/${previewAttachment.id}/preview-token?v=2`, {
+        method: "POST",
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }),
+    )
+    expect(mintedTokenRes.status).toBe(200)
+    const mintedToken = (await mintedTokenRes.json()) as { previewUrl: string; origin: string }
+    expect(mintedToken.origin).toBe("https://preview.alook.page")
+    const mintedIsolatedRes = await worker.fetch(
+      new Request(mintedToken.previewUrl, {
+        headers: {
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "cross-site",
+        },
+      }),
+    )
+    expect(mintedIsolatedRes.status).toBe(200)
+    expect(await mintedIsolatedRes.text()).toContain("Preview OK")
 
     const rawBlocked = await worker.fetch(
       new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}`, {

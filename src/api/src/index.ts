@@ -10,6 +10,11 @@ import {
   shouldInstrumentServerTiming,
 } from "./middleware/server-timing"
 import { maintainAccounts } from "./services/account-maintenance/maintain"
+import {
+  handleHtmlPreviewHost,
+  isHtmlPreviewHostname,
+  stripTrailingDots,
+} from "./services/html-preview-token"
 import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
@@ -24,7 +29,7 @@ const WS_TOKEN_PATH = "/api/ws/token"
 const DAEMON_LATEST_VERSION_PATH = "/api/daemon/latest-version"
 
 function normalizeHostname(hostname: string): string {
-  return hostname.toLowerCase().replace(/\.+$/, "")
+  return stripTrailingDots(hostname)
 }
 
 function isLocalHostname(hostname: string): boolean {
@@ -192,6 +197,9 @@ const worker: ExportedHandler<ApiEnv> = {
     sanitized.headers.delete("X-Alook-Internal")
 
     const url = new URL(sanitized.url)
+    if (isHtmlPreviewHostname(url.hostname)) {
+      return await handleHtmlPreviewHost(sanitized, url, env)
+    }
     if (isPublicShareHost(url.hostname)) {
       return await handlePublicShareHost(sanitized, url, env, ctx)
     }

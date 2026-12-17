@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, getTableColumns, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, getTableColumns, inArray, isNull, notExists, or, sql } from "drizzle-orm";
 import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../community-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
@@ -33,20 +33,51 @@ export async function createAttachment(db: Database, data: typeof communityAttac
   return row;
 }
 
-export function attachmentReadableSql(db: Database, userId: string) {
+export interface ReadableAttachmentOptions {
+  requireHuman?: boolean
+  channelId?: string
+}
+
+export function attachmentReadableSql(
+  db: Database,
+  userId: string,
+  options?: ReadableAttachmentOptions,
+) {
+  const channelId = options?.channelId;
   const readableMessage = db.select({ id: communityMessage.id }).from(communityMessageAttachment)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .where(and(eq(communityMessageAttachment.attachmentId, communityAttachment.id),
-      messageChannelReadableSql(db, userId, { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId })));
+    .where(and(
+      eq(communityMessageAttachment.attachmentId, communityAttachment.id),
+      ...(channelId ? [eq(communityMessage.channelId, channelId)] : []),
+      messageChannelReadableSql(db, userId, { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId }),
+    ));
   const activeActor = db.select({ id: user.id }).from(user)
-    .where(and(eq(user.id, userId), isNull(user.deletedAt)));
-  return and(exists(activeActor), or(eq(communityAttachment.uploaderId, userId), exists(readableMessage)))!;
+    .where(and(
+      eq(user.id, userId),
+      isNull(user.deletedAt),
+      ...(options?.requireHuman ? [eq(user.isBot, false)] : []),
+    ));
+  const uploaderReadable = channelId
+    ? and(
+        eq(communityAttachment.uploaderId, userId),
+        notExists(
+          db.select({ id: communityMessageAttachment.messageId }).from(communityMessageAttachment)
+            .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
+        ),
+      )!
+    : eq(communityAttachment.uploaderId, userId);
+  return and(exists(activeActor), or(uploaderReadable, exists(readableMessage)))!;
 }
 
-export async function getReadableAttachmentById(db: Database, id: string, userId: string) {
+export async function getReadableAttachmentById(
+  db: Database,
+  id: string,
+  userId: string,
+  options?: ReadableAttachmentOptions,
+) {
   const [row] = await db.select().from(communityAttachment)
-    .where(and(eq(communityAttachment.id, id), attachmentReadableSql(db, userId))).limit(1);
+    .where(and(eq(communityAttachment.id, id), attachmentReadableSql(db, userId, options))).limit(1);
   return row ?? null;
 }
 

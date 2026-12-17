@@ -3,12 +3,16 @@
     "channelId": "c1",
     "attachmentId": "att_1",
     "appVersion": "0.1.89",
-    "expectedRelativeUrl": "/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89",
     "allowedProduction": [
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89",
-      "https://alook.ai/c/preview/channels/a453ycd6/attachments/a3PgFQB5alkV0NovgoPn9?preview=html&v=0.1.89"
+      "https://preview.alook.page/_att/eyJhIjoiYXR0XzEiLCJjIjoiYzEiLCJ1IjoidTEiLCJleHAiOjIwMDAwMDAwMDB9.sig?v=0.1.89"
     ],
     "allowedDevelopment": [
+      "http://preview.alook.page.localhost:3000/_att/eyJhIjoiYXR0XzEiLCJjIjoiYzEiLCJ1IjoidTEiLCJleHAiOjIwMDAwMDAwMDB9.sig?v=0.1.89"
+    ],
+    "rejectedFirstPartyPreview": [
+      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89",
+      "https://alook.ai/c/%70review/channels/c1/attachments/att_1?preview=html",
+      "https://alook.ai/c/./preview/channels/c1/attachments/att_1?preview=html",
       "http://localhost:3000/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89"
     ],
     "rejectedLegacyApi": [

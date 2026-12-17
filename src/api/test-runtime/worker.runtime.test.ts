@@ -210,19 +210,7 @@ describe("alook-api workerd runtime", () => {
       contentType: "text/html",
       size: htmlPayload.byteLength,
     })
-    const previewBlocked = await worker.fetch(
-      new Request(
-        `https://alook.ai/api/community/channels/ch-any/attachments/${htmlAttachment.id}?preview=html`,
-        { headers: { Cookie: cookie } },
-      ),
-    )
-    expect(previewBlocked.status).toBe(403)
-    expect(previewBlocked.headers.get("Cache-Control")).toBe("private, no-store")
-    expect(previewBlocked.headers.get("Vary")).toContain("Sec-Fetch-Dest")
-    expect(previewBlocked.headers.get("Vary")).toContain("Sec-Fetch-Mode")
-    expect(previewBlocked.headers.get("Vary")).toContain("Sec-Fetch-Site")
-
-    const previewRes = await worker.fetch(
+    const legacyPreviewRemoved = await worker.fetch(
       new Request(
         `https://alook.ai/api/community/channels/ch-any/attachments/${htmlAttachment.id}?preview=html`,
         {
@@ -235,11 +223,36 @@ describe("alook-api workerd runtime", () => {
         },
       ),
     )
+    expect(legacyPreviewRemoved.status).toBe(404)
+    expect(legacyPreviewRemoved.headers.get("Cache-Control")).toBe("private, no-store")
+
+    const tokenRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/channels/ch-any/attachments/${htmlAttachment.id}/preview-token`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: cookie,
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+    )
+    expect(tokenRes.status).toBe(200)
+    const { previewUrl } = (await tokenRes.json()) as { previewUrl: string }
+    const previewRes = await worker.fetch(
+      new Request(previewUrl, {
+        headers: {
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "cross-site",
+        },
+      }),
+    )
     expect(previewRes.status).toBe(200)
     expect(previewRes.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
-    expect(previewRes.headers.get("Vary")).toContain("Sec-Fetch-Dest")
-    expect(previewRes.headers.get("Vary")).toContain("Sec-Fetch-Mode")
-    expect(previewRes.headers.get("Vary")).toContain("Sec-Fetch-Site")
+    expect(previewRes.headers.get("Content-Security-Policy")).toContain("frame-ancestors https://alook.ai")
+    expect(previewRes.headers.get("Vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(await previewRes.text()).toContain("alook-html-ready")
 
     const humanChannels = await worker.fetch(

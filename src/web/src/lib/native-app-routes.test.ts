@@ -7,7 +7,7 @@ import {
   NATIVE_APP_HOME_PATH,
   resolveErrorHomeHref,
 } from "./native-app-routes"
-import { htmlAttachmentPreviewUrl } from "./community/media/html-preview-policy"
+import { verifyHtmlPreviewUrl } from "./community/media/html-preview-policy"
 import { attachmentUrl } from "./community/storage"
 import { safeNativeAppRedirectPath } from "./safe-redirect"
 
@@ -16,9 +16,9 @@ type NativeWebviewIframeContract = {
     channelId: string
     attachmentId: string
     appVersion: string
-    expectedRelativeUrl: string
     allowedProduction: string[]
     allowedDevelopment: string[]
+    rejectedFirstPartyPreview: string[]
     rejectedLegacyApi: string[]
   }
   onboardingDemo: {
@@ -80,7 +80,6 @@ describe("native app route allowlist", () => {
       "/c/channels/s1/c1",
       "/c/invite/tok",
       "/c/demo",
-      "/c/preview/channels/c1/attachments/a1",
       "/sign-in",
       "/sign-in/callback",
       "/auth",
@@ -109,6 +108,8 @@ describe("native app route allowlist", () => {
       "/claude-group-chat",
       "/templates",
       "/c-fake",
+      "/c/preview",
+      "/c/preview/channels/c1/attachments/a1",
       "/sign-in-fake",
       "/auth-fake",
       "/api/auth-fake",
@@ -164,25 +165,39 @@ describe("native app route allowlist", () => {
     expect(resolveErrorHomeHref(undefined, null, false)).toBe("/")
   })
 
-  it("keeps inline HTML preview iframe URLs inside the shared native WebView contract and off /api/*", () => {
-    const { channelId, attachmentId, appVersion, expectedRelativeUrl, allowedProduction, rejectedLegacyApi } =
-      nativeWebviewIframeContract.inlineHtmlPreview
+  it("keeps inline HTML preview iframe URLs on isolated preview.alook.page origins and rejects first-party /c/preview and /api/*", () => {
+    const {
+      channelId,
+      attachmentId,
+      allowedProduction,
+      allowedDevelopment,
+      rejectedFirstPartyPreview,
+      rejectedLegacyApi,
+    } = nativeWebviewIframeContract.inlineHtmlPreview
 
     const rawAttachmentUrl = attachmentUrl(channelId, attachmentId)
     expect(isNativeAllowedAppPath(new URL(rawAttachmentUrl, "https://alook.ai").pathname)).toBe(false)
 
-    const previewUrl = htmlAttachmentPreviewUrl(rawAttachmentUrl, appVersion)
-    expect(previewUrl).toBe(expectedRelativeUrl)
-
-    const resolvedProd = new URL(previewUrl, "https://alook.ai")
-    expect(allowedProduction).toContain(resolvedProd.href)
-    expect(isNativeAllowedAppPath(resolvedProd.pathname)).toBe(true)
-
     for (const allowed of allowedProduction) {
-      expect(isNativeAllowedAppPath(new URL(allowed).pathname), allowed).toBe(true)
+      expect(verifyHtmlPreviewUrl(allowed, "https://alook.ai")).toEqual({
+        ok: true,
+        url: allowed,
+        origin: "https://preview.alook.page",
+      })
+      expect(isNativeAllowedAppPath(new URL(allowed).pathname), allowed).toBe(false)
     }
 
-    for (const rejected of rejectedLegacyApi) {
+    for (const allowed of allowedDevelopment) {
+      expect(verifyHtmlPreviewUrl(allowed, "http://localhost:3000")).toEqual({
+        ok: true,
+        url: allowed,
+        origin: "http://preview.alook.page.localhost:3000",
+      })
+      expect(verifyHtmlPreviewUrl(allowed, "https://alook.ai")).toEqual({ ok: false })
+    }
+
+    for (const rejected of [...rejectedFirstPartyPreview, ...rejectedLegacyApi]) {
+      expect(verifyHtmlPreviewUrl(rejected, "https://alook.ai")).toEqual({ ok: false })
       expect(isNativeAllowedAppPath(new URL(rejected).pathname), rejected).toBe(false)
     }
   })

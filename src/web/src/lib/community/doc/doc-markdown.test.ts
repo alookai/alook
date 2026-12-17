@@ -146,6 +146,9 @@ describe("Alook Docs Markdown engine", () => {
     expect(isSafeDocUrl("https://alook.ai/api/auth/signout", false)).toBe(false)
     expect(isSafeDocUrl("http://localhost:3000/auth/native/start?attempt=1", false)).toBe(false)
     expect(isSafeDocUrl("/c/preview/channels/c1/attachments/att_1?preview=html", false)).toBe(false)
+    expect(isSafeDocUrl("/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)).toBe(false)
+    expect(isSafeDocUrl("https://alook.ai/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)).toBe(false)
+    expect(isSafeDocUrl("https://alook.page/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)).toBe(true)
     expect(isSafeDocUrl("/c/me", false)).toBe(false)
 
     for (const path of [

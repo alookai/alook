@@ -1,3 +1,5 @@
+import { isPreviewRoutePath, normalizeRedirectPathname } from "@alook/shared/safe-redirect"
+
 export const NATIVE_APP_HOME_PATH = "/c/me"
 
 function matchesPathSegment(pathname: string, prefix: string): boolean {
@@ -9,11 +11,13 @@ export function isCommunityRoutePath(pathname: string): boolean {
 }
 
 export function isNativeAllowedAppPath(pathname: string): boolean {
+  const normalized = normalizeRedirectPathname(pathname)
+  if (!normalized || isPreviewRoutePath(normalized)) return false
   return (
-    matchesPathSegment(pathname, "/c")
-    || matchesPathSegment(pathname, "/sign-in")
-    || matchesPathSegment(pathname, "/auth")
-    || matchesPathSegment(pathname, "/api/auth")
+    matchesPathSegment(normalized, "/c")
+    || matchesPathSegment(normalized, "/sign-in")
+    || matchesPathSegment(normalized, "/auth")
+    || matchesPathSegment(normalized, "/api/auth")
   )
 }
 

@@ -498,6 +498,7 @@ function resolveDarkTheme(resolvedTheme: string | undefined): boolean {
 
 export function useHtmlPreviewBridge({
   mounted,
+  frameUrl = "__ready__",
   frameRef,
   resolvedTheme,
   themeRevisionKey,
@@ -508,6 +509,7 @@ export function useHtmlPreviewBridge({
   onSelectionClear,
 }: {
   mounted: boolean
+  frameUrl?: string | null
   frameRef: RefObject<HTMLIFrameElement | null>
   resolvedTheme: string | undefined
   themeRevisionKey?: string
@@ -517,15 +519,16 @@ export function useHtmlPreviewBridge({
   onSelectionChange?: (report: IframeSelectionReport) => void
   onSelectionClear?: (frame: HTMLIFrameElement) => void
 }) {
-  const [prevMounted, setPrevMounted] = useState(mounted)
+  const active = mounted && Boolean(frameUrl)
+  const [prevActive, setPrevActive] = useState(active)
   const [bridgeState, setBridgeState] = useState<{
     attempt: number
     status: "loading" | "ready" | "error"
     themeApplied: boolean
     frameColorScheme: HtmlPreviewColorScheme | null
   }>({ attempt: 0, status: "loading", themeApplied: false, frameColorScheme: null })
-  if (prevMounted !== mounted) {
-    setPrevMounted(mounted)
+  if (prevActive !== active) {
+    setPrevActive(active)
     setBridgeState((prev) => ({
       ...prev,
       status: "loading",
@@ -587,7 +590,7 @@ export function useHtmlPreviewBridge({
   }, [frameRef])
 
   useEffect(() => {
-    if (!mounted) return
+    if (!active) return
     readyRef.current = false
     themeAppliedRef.current = false
     frameListeningRef.current = false
@@ -713,10 +716,10 @@ export function useHtmlPreviewBridge({
       cancelAnimationFrame(themeFrame)
       unsubscribeMessage()
     }
-  }, [mounted, attempt, frameRef, postTheme])
+  }, [active, attempt, frameUrl, frameRef, postTheme])
 
   useEffect(() => {
-    if (!mounted || !frameListeningRef.current) return
+    if (!active || !frameListeningRef.current) return
     postTheme()
     const themeFrame = requestAnimationFrame(postTheme)
     const onPackChange = () => postTheme()
@@ -725,7 +728,7 @@ export function useHtmlPreviewBridge({
       cancelAnimationFrame(themeFrame)
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }
-  }, [mounted, resolvedTheme, themeRevisionKey, fontSheet, postTheme])
+  }, [active, resolvedTheme, themeRevisionKey, fontSheet, postTheme])
 
   const handleFrameLoad = useCallback(() => {
     if (!themeAppliedRef.current) {
@@ -742,13 +745,13 @@ export function useHtmlPreviewBridge({
     }))
   }, [])
 
-  const effectiveStatus = mounted ? status : "loading"
+  const effectiveStatus = active ? status : "loading"
   const error = effectiveStatus === "error"
   return {
     attempt,
     status: effectiveStatus,
-    themeApplied: mounted && themeApplied,
-    frameColorScheme: mounted ? frameColorScheme : null,
+    themeApplied: active && themeApplied,
+    frameColorScheme: active ? frameColorScheme : null,
     handleFrameLoad,
     error,
     retry,
