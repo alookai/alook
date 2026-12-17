@@ -106,6 +106,7 @@ function getPluginsSignature(plugins: PluggableList): string {
   return parts.join(",")
 }
 
+const MAX_PROCESSOR_PAIRS = 64
 const processorPairCache = new Map<string, ProcessorPair>()
 
 function getProcessorPair(
@@ -114,13 +115,17 @@ function getProcessorPair(
   rehypePlugins: PluggableList,
   handlers: MdastToHastHandlers | undefined,
 ): ProcessorPair {
-  const existing = processorPairCache.get(pipelineKey)
+  const existing = getLru(processorPairCache, pipelineKey)
   if (existing) return existing
 
   const remarkProcessor = createRemarkProcessor(remarkPlugins)
   const rehypeProcessor = createRehypeProcessor(rehypePlugins)
   const created: ProcessorPair = { remarkProcessor, rehypeProcessor, handlers }
   processorPairCache.set(pipelineKey, created)
+  if (processorPairCache.size > MAX_PROCESSOR_PAIRS) {
+    const oldest = processorPairCache.keys().next().value
+    if (oldest !== undefined) processorPairCache.delete(oldest)
+  }
   return created
 }
 
@@ -155,6 +160,9 @@ function mapHastProps(element: HastElement): Record<string, unknown> {
   if (!raw) return props
   for (const [key, value] of Object.entries(raw)) {
     if (value === undefined || value === null || value === false) continue
+    if (key === "dangerouslySetInnerHTML" || (key.length > 2 && key.startsWith("on") && key[2] === key[2]!.toUpperCase())) {
+      continue
+    }
     if (key === "className") {
       props.className = Array.isArray(value) ? value.join(" ") : String(value)
       continue

@@ -430,6 +430,19 @@ export function useServerRailVirtualizer({
   )
 
   const getScrollElement = useDeferredVirtualizerScrollElement(scrollRef)
+  const observedViewportHeightRef = useRef<number | null>(null)
+  const observeRailRect = useCallback<typeof observeCommunityVirtualizerRect>(
+    (instance, cb) => {
+      let liveCallbackReady = false
+      const unsub = observeCommunityVirtualizerRect(instance, (rect) => {
+        if (liveCallbackReady) observedViewportHeightRef.current = rect.height
+        cb(rect)
+      })
+      liveCallbackReady = true
+      return unsub
+    },
+    [],
+  )
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -446,7 +459,7 @@ export function useServerRailVirtualizer({
     initialRect: RAIL_VIRTUALIZER_INITIAL_RECT,
     rangeExtractor,
     measureElement,
-    observeElementRect: observeCommunityVirtualizerRect,
+    observeElementRect: observeRailRect,
   })
 
   useIsomorphicVirtualizerOrderMeasure(virtualizer, orderKey)
@@ -480,8 +493,8 @@ export function useServerRailVirtualizer({
 
     const tryAutoScroll = (): boolean => {
       if (lastAutoScrolledActiveRef.current === targetKey) return true
-      const observedHeight = virtualizer.scrollRect?.height
-      const clientHeight = observedHeight && observedHeight > 0 ? observedHeight : scrollEl.clientHeight
+      const observedHeight = observedViewportHeightRef.current
+      const clientHeight = observedHeight !== null && observedHeight > 0 ? observedHeight : scrollEl.clientHeight
       if (clientHeight <= 0) return false
       lastAutoScrolledActiveRef.current = targetKey
       const currentScrollTop = virtualizer.scrollOffset ?? scrollEl.scrollTop
@@ -498,13 +511,10 @@ export function useServerRailVirtualizer({
       return true
     }
 
+    if (tryAutoScroll()) return
+
     let observer: ResizeObserver | null = null
-    let rafId: number | null = null
     const cleanup = () => {
-      if (rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(rafId)
-        rafId = null
-      }
       observer?.disconnect()
       observer = null
       window.removeEventListener("resize", onResize)
@@ -512,22 +522,11 @@ export function useServerRailVirtualizer({
     const onResize = () => {
       if (tryAutoScroll()) cleanup()
     }
-    const startObservers = () => {
-      if (typeof ResizeObserver === "function") {
-        observer = new ResizeObserver(onResize)
-        observer.observe(scrollEl)
-      }
-      window.addEventListener("resize", onResize, { passive: true })
+    if (typeof ResizeObserver === "function") {
+      observer = new ResizeObserver(onResize)
+      observer.observe(scrollEl)
     }
-    if (typeof requestAnimationFrame === "function") {
-      rafId = requestAnimationFrame(() => {
-        rafId = null
-        if (!tryAutoScroll()) startObservers()
-      })
-      return cleanup
-    }
-    if (tryAutoScroll()) return
-    startObservers()
+    window.addEventListener("resize", onResize, { passive: true })
     return cleanup
   }, [accountKey, activeServerId, entries, isServerView, layoutOptions, renderState, scrollRef, virtualizer])
 

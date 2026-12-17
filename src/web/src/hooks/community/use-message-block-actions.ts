@@ -231,46 +231,17 @@ type BlockOverflowMeasureTask = {
 }
 
 const blockOverflowTargets = new WeakMap<Element, Set<BlockOverflowMeasureTask>>()
-const pendingBlockOverflowTasks = new Set<BlockOverflowMeasureTask>()
+const activeBlockOverflowTasks = new Set<BlockOverflowMeasureTask>()
 let sharedBlockOverflowObserver: ResizeObserver | null = null
 let sharedBlockOverflowObserverCtor: typeof ResizeObserver | null = null
-let blockOverflowRafId: number | null = null
-let blockOverflowChannel: MessageChannel | null = null
-let blockOverflowPostFrameScheduled = false
 
-function flushBlockOverflowTasks() {
-  blockOverflowPostFrameScheduled = false
-  if (pendingBlockOverflowTasks.size === 0) return
-  const tasks = Array.from(pendingBlockOverflowTasks)
-  pendingBlockOverflowTasks.clear()
+function flushBlockOverflowTaskBatch(tasks: readonly BlockOverflowMeasureTask[]) {
+  if (tasks.length === 0) return
   const results = tasks.map((task) => task.read())
   for (let i = 0; i < tasks.length; i += 1) {
     const next = results[i]
     if (next !== null) tasks[i]!.write(next)
   }
-}
-
-function scheduleBlockOverflowTask(task: BlockOverflowMeasureTask) {
-  pendingBlockOverflowTasks.add(task)
-  if (typeof requestAnimationFrame !== "function") {
-    flushBlockOverflowTasks()
-    return
-  }
-  if (blockOverflowRafId !== null || blockOverflowPostFrameScheduled) return
-  blockOverflowRafId = requestAnimationFrame(() => {
-    blockOverflowRafId = null
-    if (pendingBlockOverflowTasks.size === 0) return
-    blockOverflowPostFrameScheduled = true
-    if (typeof MessageChannel !== "undefined") {
-      if (!blockOverflowChannel) {
-        blockOverflowChannel = new MessageChannel()
-        blockOverflowChannel.port1.onmessage = flushBlockOverflowTasks
-      }
-      blockOverflowChannel.port2.postMessage(null)
-      return
-    }
-    setTimeout(flushBlockOverflowTasks, 0)
-  })
 }
 
 function getSharedBlockOverflowObserver(): ResizeObserver | null {
@@ -279,13 +250,19 @@ function getSharedBlockOverflowObserver(): ResizeObserver | null {
     sharedBlockOverflowObserver?.disconnect()
     sharedBlockOverflowObserverCtor = ResizeObserver
     sharedBlockOverflowObserver = new ResizeObserver((entries) => {
+      if (entries.length === 0) {
+        flushBlockOverflowTaskBatch(Array.from(activeBlockOverflowTasks))
+        return
+      }
+      const batch = new Set<BlockOverflowMeasureTask>()
       for (const entry of entries) {
         const listeners = blockOverflowTargets.get(entry.target)
         if (!listeners) continue
         for (const task of listeners) {
-          scheduleBlockOverflowTask(task)
+          batch.add(task)
         }
       }
+      flushBlockOverflowTaskBatch(Array.from(batch))
     })
   }
   return sharedBlockOverflowObserver
@@ -294,6 +271,7 @@ function getSharedBlockOverflowObserver(): ResizeObserver | null {
 function observeBlockOverflowElement(el: Element, task: BlockOverflowMeasureTask) {
   const observer = getSharedBlockOverflowObserver()
   if (!observer) return
+  activeBlockOverflowTasks.add(task)
   let listeners = blockOverflowTargets.get(el)
   if (!listeners) {
     listeners = new Set()
@@ -394,7 +372,7 @@ export function useBlockVerticalOverflow(
     mutationObserver?.observe(root, { childList: true, subtree: true })
 
     return () => {
-      pendingBlockOverflowTasks.delete(task)
+      activeBlockOverflowTasks.delete(task)
       if (observedTarget) unobserveBlockOverflowElement(observedTarget, task)
       if (observedChild) unobserveBlockOverflowElement(observedChild, task)
       mutationObserver?.disconnect()
