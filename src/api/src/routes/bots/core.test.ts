@@ -738,8 +738,8 @@ describe("community bots core routes", () => {
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toMatchObject({
       bots: [
-        { id: "bot-came-online", status: "working", parallelCount: 2 },
-        { id: "bot-went-offline", status: "offline", parallelCount: 0 },
+        { id: "bot-came-online", presence: "online", status: "working", parallelCount: 2 },
+        { id: "bot-went-offline", presence: "offline", status: "offline", parallelCount: 0 },
       ],
     })
   })

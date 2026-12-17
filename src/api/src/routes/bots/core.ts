@@ -89,7 +89,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
             model: bot.modelName,
             reasoningEffort: bot.reasoningEffort,
             isActive: bot.isActive,
-            presence: bot.presence,
+            presence: online ? "online" : "offline",
             status,
             parallelCount,
             ...(bot.modelObservation ? { modelObservation: bot.modelObservation } : {}),

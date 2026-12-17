@@ -120,8 +120,8 @@ export type CommunityWsStoreState = {
     bots: readonly OwnedBotRuntimeEntry[],
     removedBotIds?: readonly string[],
   ) => void
-  upsertActiveWorkThread: (thread: ActiveWorkThreadSnapshot) => void
-  removeActiveWorkThread: (channelId: string, options?: { updatedAt?: string; deleted?: boolean }) => void
+  upsertActiveWorkThread: (thread: ActiveWorkThreadSnapshot, options?: { serverUpdatedAt?: string }) => void
+  removeActiveWorkThread: (channelId: string, options?: { serverUpdatedAt?: string; deleted?: boolean }) => void
   applyBotActivitySnapshot: (
     coveredUserIds: Iterable<string>,
     entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
@@ -190,6 +190,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let livePresenceRevision = 0
   let liveBotActivityRevisions = new Map<string, number>()
   let liveBotActivityRevision = 0
+  let liveWorkThreadServerUpdatedAt = new Map<string, string>()
   let workThreadTombstones = new Map<string, { deleted: boolean; updatedAt: string | null }>()
   let pendingChanged = new Map<string, CommunityPresence>()
   let presenceFlushScheduled = false
@@ -272,6 +273,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      liveWorkThreadServerUpdatedAt = new Map()
       workThreadTombstones = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
@@ -337,16 +339,29 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
             if (tombstone.updatedAt >= incoming.updatedAt || (snapshotAt !== undefined && tombstone.updatedAt >= snapshotAt)) continue
             workThreadTombstones.delete(incoming.channelId)
           }
+          const liveServerAt = liveWorkThreadServerUpdatedAt.get(incoming.channelId)
+          const existing = state.activeWorkThreadsById.get(incoming.channelId)
+          if (existing && liveServerAt && liveServerAt > incoming.updatedAt) {
+            seenIds.add(incoming.channelId)
+            merged.push(existing)
+            continue
+          }
+          liveWorkThreadServerUpdatedAt.set(incoming.channelId, incoming.updatedAt)
           seenIds.add(incoming.channelId)
           merged.push(incoming)
         }
         if (snapshotAt !== undefined) {
           for (const [id, existing] of state.activeWorkThreadsById) {
-            if (!seenIds.has(id) && existing.updatedAt >= snapshotAt) merged.push(existing)
+            const liveServerAt = liveWorkThreadServerUpdatedAt.get(id)
+            if (!seenIds.has(id) && liveServerAt !== undefined && liveServerAt >= snapshotAt) merged.push(existing)
           }
           for (const [id, tombstone] of workThreadTombstones) {
             if (!tombstone.deleted && tombstone.updatedAt !== null && tombstone.updatedAt < snapshotAt) workThreadTombstones.delete(id)
           }
+        }
+        const keptIds = new Set(merged.map((t) => t.channelId))
+        for (const id of liveWorkThreadServerUpdatedAt.keys()) {
+          if (!keptIds.has(id)) liveWorkThreadServerUpdatedAt.delete(id)
         }
         nextThreads = replaceMapIfChanged(state.activeWorkThreadsById, merged, (t) => t.channelId, areActiveWorkThreadsEqual)
       }
@@ -366,8 +381,14 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       if (next) setState((state) => ({ ...state, botRuntimeById: next! }))
     },
 
-    upsertActiveWorkThread: (thread) => {
-      workThreadTombstones.delete(thread.channelId)
+    upsertActiveWorkThread: (thread, options) => {
+      if (options?.serverUpdatedAt) {
+        workThreadTombstones.delete(thread.channelId)
+        const prevServerAt = liveWorkThreadServerUpdatedAt.get(thread.channelId)
+        if (!prevServerAt || options.serverUpdatedAt > prevServerAt) {
+          liveWorkThreadServerUpdatedAt.set(thread.channelId, options.serverUpdatedAt)
+        }
+      }
       const current = get().activeWorkThreadsById
       const existing = current.get(thread.channelId)
       const normalized = thread.projectName === null && thread.projectId !== null && existing?.projectId === thread.projectId && existing.projectName
@@ -380,11 +401,13 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     },
 
     removeActiveWorkThread: (channelId, options) => {
-      const prior = workThreadTombstones.get(channelId)
-      const nextUpdatedAt = options?.updatedAt
-        ? (prior?.updatedAt && prior.updatedAt > options.updatedAt ? prior.updatedAt : options.updatedAt)
-        : (prior?.updatedAt ?? null)
-      if (options?.deleted || nextUpdatedAt !== null) {
+      if (!options?.deleted && options?.serverUpdatedAt && (liveWorkThreadServerUpdatedAt.get(channelId) ?? "") > options.serverUpdatedAt) return
+      liveWorkThreadServerUpdatedAt.delete(channelId)
+      if (options?.deleted || options?.serverUpdatedAt) {
+        const prior = workThreadTombstones.get(channelId)
+        const nextUpdatedAt = options?.serverUpdatedAt
+          ? (prior?.updatedAt && prior.updatedAt > options.serverUpdatedAt ? prior.updatedAt : options.serverUpdatedAt)
+          : (prior?.updatedAt ?? null)
         workThreadTombstones.delete(channelId)
         workThreadTombstones.set(channelId, { deleted: Boolean(prior?.deleted || options?.deleted), updatedAt: nextUpdatedAt })
         if (workThreadTombstones.size > 200) {
@@ -582,6 +605,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      liveWorkThreadServerUpdatedAt = new Map()
       workThreadTombstones = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{

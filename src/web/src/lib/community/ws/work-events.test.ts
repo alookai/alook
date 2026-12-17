@@ -1605,10 +1605,23 @@ describe("work WS events (Route B)", () => {
         send(id, makeThread({ channelId: id, title: id, updatedAt: "2026-12-18T01:06:00.000Z", ...patch }))
         expect(registry.runtime.ws.get().activeWorkThreadsById.has(id)).toBe(false)
       }
-      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_patch", title: "Patched", status: "running", activeTurnId: "t_p", updatedAt: "2026-12-18T01:07:00.000Z" }))
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_patch", title: "Patched", status: "running", activeTurnId: "t_p", updatedAt: "2026-12-18T01:17:00.000Z" }))
       expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      // +10min client clock local upsert is cleared cleanly by server snapshot (never treated as serverUpdatedAt)
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [], "2026-12-18T01:08:00.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
+      // +10min client clock local idle patch never writes a local tombstone blocking a server snapshot
       const { patchCachedWorkThread } = await import("./work-events")
-      patchCachedWorkThread(queryClient, "ch_wt_patch", (t) => ({ ...t, status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:08:00.000Z" }))
+      patchCachedWorkThread(queryClient, "ch_wt_patch", (t) => ({ ...t, status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:18:00.000Z" }))
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_patch", title: "Server Live", projectId: null, projectName: null, updatedAt: "2026-12-18T01:09:00.000Z", lastMessageAt: "2026-12-18T01:09:00.000Z" }], "2026-12-18T01:09:05.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      // markWorkThreadTurnPersisted syncs overlay with server createdAt (blocks older snapshot) without clearing a different active turn
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_patch", title: "Server Live", status: "running", activeTurnId: "t_2", updatedAt: "2026-12-18T01:09:10.000Z" }), { source: "server" })
+      markWorkThreadTurnPersisted(queryClient, "ch_wt_patch", "t_1", "2026-12-18T01:09:01.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      markWorkThreadTurnPersisted(queryClient, "ch_wt_patch", "t_2", "2026-12-18T01:09:20.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_patch", title: "Server Live", projectId: null, projectName: null, updatedAt: "2026-12-18T01:09:10.000Z", lastMessageAt: "2026-12-18T01:09:10.000Z" }], "2026-12-18T01:09:15.000Z")
       expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
     } finally {
       mocks.useRealRegistry = false

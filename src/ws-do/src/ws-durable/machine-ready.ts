@@ -281,6 +281,16 @@ export async function handleReadyFrame(
 
     const summary = await summaryWithOverlay(context, machine)
 
+    let boundBots: ReadonlyArray<{ id: string }> | undefined
+    try {
+      boundBots = await queries.communityBot.listBotsForMachine(db, machine.id)
+    } catch (err) {
+      context.log.warn("machine_ready_bound_bots_lookup_failed", {
+        machineId: machine.id,
+        err: String(err),
+      })
+    }
+
     if (!(await isReadyEpochStillLive(context, identity))) {
       await recoverClosedReady(context, identity)
       return true
@@ -292,20 +302,7 @@ export async function handleReadyFrame(
     })
 
     context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
-    let boundBots: ReadonlyArray<{ id: string }> | undefined
-    try {
-      boundBots = await queries.communityBot.listBotsForMachine(db, machine.id)
-    } catch (err) {
-      context.log.warn("machine_ready_bound_bots_lookup_failed", {
-        machineId: machine.id,
-        err: String(err),
-      })
-    }
     if (boundBots !== undefined) {
-      if (!(await isReadyEpochStillLive(context, identity))) {
-        await recoverClosedReady(context, identity)
-        return true
-      }
       const runningAgentSet = new Set(ready.runningAgents)
       await notifyUserOwnedBotRuntime(context, identity.userId, {
         op: "replace_machine",

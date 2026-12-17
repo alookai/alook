@@ -222,22 +222,27 @@ describe("useCommunityWsStore", () => {
       expect(nativeStore.get().activeWorkThreadsById.size).toBe(0)
       expect(nativeStore.get().botRuntimeHydrated).toBe(true)
 
-      // Bidirectional snapshot vs live WORK_THREAD_UPDATED race:
-      // 1) In-flight finish/delete is NOT resurrected by an older snapshotAt
-      // 2) In-flight start (updatedAt >= snapshotAt) is NOT swallowed by an older snapshotAt
-      // 3) Stale thread (updatedAt < snapshotAt) omitted from snapshot IS cleared
+      // Bidirectional snapshot vs live server WORK_THREAD_UPDATED race + clock-skew discipline:
       const stale = { ...threadA, channelId: "wt_stale", updatedAt: "2026-12-18T00:59:00.000Z" }
       const finished = { ...threadA, channelId: "wt_fin", updatedAt: "2026-12-18T00:59:50.000Z" }
       const deleted = { ...threadA, channelId: "wt_del", updatedAt: "2026-12-18T00:59:55.000Z" }
       const started = { ...threadA, channelId: "wt_new", updatedAt: "2026-12-18T01:00:05.000Z" }
-      nativeStore.actions.upsertActiveWorkThread(stale)
-      nativeStore.actions.upsertActiveWorkThread(finished)
-      nativeStore.actions.upsertActiveWorkThread(deleted)
-      nativeStore.actions.removeActiveWorkThread("wt_fin", { updatedAt: "2026-12-18T01:00:02.000Z" })
+      const localAhead = { ...threadA, channelId: "wt_local_ahead", updatedAt: "2026-12-18T01:10:00.000Z" }
+      const serverAfterLocalClear = { ...threadA, channelId: "wt_local_clear", updatedAt: "2026-12-18T01:00:01.000Z" }
+      nativeStore.actions.upsertActiveWorkThread(stale, { serverUpdatedAt: stale.updatedAt })
+      nativeStore.actions.upsertActiveWorkThread(finished, { serverUpdatedAt: finished.updatedAt })
+      nativeStore.actions.upsertActiveWorkThread(deleted, { serverUpdatedAt: deleted.updatedAt })
+      nativeStore.actions.removeActiveWorkThread("wt_fin", { serverUpdatedAt: "2026-12-18T01:00:02.000Z" })
       nativeStore.actions.removeActiveWorkThread("wt_del", { deleted: true })
-      nativeStore.actions.upsertActiveWorkThread(started)
-      nativeStore.actions.applyBotRuntimeSnapshot([], [finished, deleted], "2026-12-18T01:00:00.000Z")
-      expect([...nativeStore.get().activeWorkThreadsById.keys()]).toEqual(["wt_new"])
+      nativeStore.actions.upsertActiveWorkThread(started, { serverUpdatedAt: started.updatedAt })
+      // Client clock -10min behind local patch must not erase serverUpdatedAt; stale server remove must not clear newer server start
+      nativeStore.actions.upsertActiveWorkThread({ ...started, updatedAt: "2026-12-18T00:50:00.000Z" })
+      nativeStore.actions.removeActiveWorkThread("wt_new", { serverUpdatedAt: "2026-12-18T01:00:01.000Z" })
+      // Client clock +10min ahead local upsert/remove must neither survive authoritative snapshot nor block it with local tombstones
+      nativeStore.actions.upsertActiveWorkThread(localAhead)
+      nativeStore.actions.removeActiveWorkThread("wt_local_clear")
+      nativeStore.actions.applyBotRuntimeSnapshot([], [finished, deleted, serverAfterLocalClear], "2026-12-18T01:00:00.000Z")
+      expect([...nativeStore.get().activeWorkThreadsById.keys()].sort()).toEqual(["wt_local_clear", "wt_new"])
     } finally {
       unsub.unsubscribe()
     }

@@ -1212,6 +1212,7 @@ describe("WebSocketDurableObject", () => {
             .map(async ([req]) => ((await (req as Request).clone().json()) as { op?: string }).op),
         )
         expect(runtimeOps).not.toContain("replace_machine")
+        expect(store.has("community-machine-handle")).toBe(false)
       })
 
       it("emits machine.updated for status or lastError drift and emits nothing for steady metadata", async () => {
