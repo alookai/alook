@@ -54,10 +54,12 @@ export function defineUiPerfCheckConfig(config) {
     hotListSelectorPatterns: [...(config.css?.hotListSelectorPatterns ?? [])],
     hotListLabel: config.css?.hotListLabel ?? 'hot virtualized list rows',
     legacyNonCompositedKeyframes: [...(config.css?.legacyNonCompositedKeyframes ?? [])],
+    legacyNonCompositedTransitions: [...(config.css?.legacyNonCompositedTransitions ?? [])],
   }
   const source = {
     roots: [...(config.source?.roots ?? [])],
     extraRootContainerRefs: [...(config.source?.extraRootContainerRefs ?? [])],
+    legacyNonCompositedTransitionClasses: [...(config.source?.legacyNonCompositedTransitionClasses ?? [])],
   }
   const surfaceInventory = {
     overlayRoots: [...(config.surfaceInventory?.overlayRoots ?? [])],

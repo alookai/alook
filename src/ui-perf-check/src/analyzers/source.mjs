@@ -1,6 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import ts from 'typescript'
+import {
+  buildAllowlistBudget,
+  extractTransitionProperties,
+  NON_COMPOSITED_TRANSITION_PROPERTIES,
+} from './css.mjs'
 
 export function isProductionUiSourceFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|\.open-next|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|dom\.test|stories|d)\.[cm]?[jt]sx?$/i.test(relPath)
@@ -141,11 +146,281 @@ function collectClassStringsFromExpr(expr, out) {
     const callee = expr.expression.getText()
     if (/^(?:cn|clsx|twMerge|cx|cva)$/.test(callee)) {
       for (const arg of expr.arguments) collectClassStringsFromExpr(arg, out)
+    } else if (
+      ts.isPropertyAccessExpression(expr.expression) &&
+      /^(?:join|filter|concat|trim)$/.test(expr.expression.name.text)
+    ) {
+      collectClassStringsFromExpr(expr.expression.expression, out)
+      if (expr.expression.name.text === 'concat') {
+        for (const arg of expr.arguments) collectClassStringsFromExpr(arg, out)
+      }
     }
   }
 }
 
 const TAILWIND_TRANSITION_ALL_RE = /(?:^|\s)(?:[a-z0-9_[\]:/-]+:)?transition-all(?=\s|$)/g
+
+function splitTailwindVariantPrefix(token) {
+  let depth = 0
+  let lastColon = -1
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]
+    if (ch === '[') depth += 1
+    else if (ch === ']') {
+      if (depth === 0) return null
+      depth -= 1
+    } else if (ch === ':' && depth === 0) {
+      lastColon = i
+    }
+  }
+  if (depth !== 0) return null
+  const prefix = lastColon >= 0 ? token.slice(0, lastColon + 1) : ''
+  const utility = lastColon >= 0 ? token.slice(lastColon + 1) : token
+  if (prefix && !isValidVariantPrefix(prefix)) return null
+  return { prefix, utility }
+}
+
+function isValidVariantPrefix(prefix) {
+  let depth = 0
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i]
+    if (ch === '[') {
+      depth += 1
+      continue
+    }
+    if (ch === ']') {
+      depth -= 1
+      continue
+    }
+    if (depth === 0) {
+      const code = ch.charCodeAt(0)
+      const isAlnum =
+        (code >= 97 && code <= 122) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 48 && code <= 57)
+      if (!isAlnum && ch !== '_' && ch !== ':' && ch !== '/' && ch !== '-' && ch !== '*' && ch !== '@') {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function stripImportantModifier(utility) {
+  let core = utility
+  if (core.startsWith('!')) core = core.slice(1)
+  if (core.endsWith('!')) core = core.slice(0, -1)
+  return core
+}
+
+function isReducedMotionPrefix(prefix) {
+  return prefix.length > 0 && prefix.toLowerCase().split(':').includes('motion-reduce')
+}
+
+function unwrapExpression(expr) {
+  let cur = expr
+  while (
+    cur &&
+    (ts.isParenthesizedExpression(cur) ||
+      ts.isAsExpression(cur) ||
+      ts.isSatisfiesExpression(cur) ||
+      ts.isNonNullExpression(cur))
+  ) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+function collectStaticStringValues(expr, out) {
+  const cur = unwrapExpression(expr)
+  if (!cur) return
+  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) {
+    out.push({ node: cur, text: cur.text })
+    return
+  }
+  if (ts.isTemplateExpression(cur)) {
+    let variants = [cur.head.text]
+    for (const span of cur.templateSpans) {
+      const literalText = span.literal.text
+      const subValues = []
+      collectStaticStringValues(span.expression, subValues)
+      if (subValues.length > 0 && variants.length * subValues.length <= 8) {
+        const next = []
+        for (const base of variants) {
+          for (const sub of subValues) {
+            next.push(`${base}${sub.text}${literalText}`)
+          }
+        }
+        variants = next
+      } else {
+        const placeholder = /^m?s(?:\s|,|$)/i.test(literalText) ? '0' : '0ms'
+        variants = variants.map(base => `${base}${placeholder}${literalText}`)
+      }
+    }
+    for (const text of variants) {
+      out.push({ node: cur, text })
+    }
+    return
+  }
+  if (ts.isConditionalExpression(cur)) {
+    collectStaticStringValues(cur.whenTrue, out)
+    collectStaticStringValues(cur.whenFalse, out)
+    return
+  }
+  if (ts.isBinaryExpression(cur)) {
+    const op = cur.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      collectStaticStringValues(cur.right, out)
+    } else if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      collectStaticStringValues(cur.left, out)
+      collectStaticStringValues(cur.right, out)
+    }
+  }
+}
+
+function collectInlineStyleTransitions(expr, out) {
+  if (!expr) return
+  if (ts.isJsxExpression(expr) && expr.expression) {
+    collectInlineStyleTransitions(expr.expression, out)
+    return
+  }
+  const cur = unwrapExpression(expr)
+  if (!cur) return
+  if (ts.isConditionalExpression(cur)) {
+    collectInlineStyleTransitions(cur.whenTrue, out)
+    collectInlineStyleTransitions(cur.whenFalse, out)
+    return
+  }
+  if (ts.isBinaryExpression(cur)) {
+    const op = cur.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      collectInlineStyleTransitions(cur.right, out)
+    } else if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      collectInlineStyleTransitions(cur.left, out)
+      collectInlineStyleTransitions(cur.right, out)
+    }
+    return
+  }
+  if (ts.isObjectLiteralExpression(cur)) {
+    for (const prop of cur.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        collectInlineStyleTransitions(prop.expression, out)
+        continue
+      }
+      if (!ts.isPropertyAssignment(prop)) continue
+      const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null
+      if (key !== 'transition' && key !== 'transitionProperty') continue
+      const values = []
+      collectStaticStringValues(prop.initializer, values)
+      for (const item of values) {
+        out.push({
+          propName: key,
+          cssProperty: key === 'transitionProperty' ? 'transition-property' : 'transition',
+          node: item.node,
+          value: item.text,
+        })
+      }
+    }
+  }
+}
+
+function reportTransitionProperties({
+  filePath,
+  line,
+  classToken,
+  label,
+  props,
+  hazards,
+  seenAll,
+  legacyTransitionClassBudget,
+}) {
+  if (props.includes('all')) {
+    const key = `${line}:${classToken}`
+    if (!seenAll.has(key)) {
+      seenAll.add(key)
+      hazards.push({
+        ruleId: 'ts-transition-all-class',
+        category: 'compositor-pipeline',
+        severity: 'error',
+        file: filePath,
+        line,
+        classToken,
+        reason: `${label} "${classToken}" transitions all CSS properties including layout geometry; specify explicit GPU-composited properties instead.`,
+      })
+    }
+  }
+  const nonComposited = [...new Set(props.filter(p => NON_COMPOSITED_TRANSITION_PROPERTIES.has(p)))].sort()
+  if (nonComposited.length === 0) return
+  const allowKey = `${filePath}::${classToken}`
+  const remaining = legacyTransitionClassBudget.get(allowKey) ?? 0
+  if (remaining > 0) {
+    legacyTransitionClassBudget.set(allowKey, remaining - 1)
+    return
+  }
+  hazards.push({
+    ruleId: 'ts-non-composited-transition-class',
+    category: 'compositor-pipeline',
+    severity: 'error',
+    file: filePath,
+    line,
+    classToken,
+    offendingProperties: nonComposited,
+    allowKey,
+    reason: `${label} "${classToken}" transitions non-composited CSS property (${nonComposited.join(', ')}), forcing main-thread layout/paint every frame; animate transform/opacity instead.`,
+  })
+}
+
+function inspectTransitionTextLiteral(filePath, sf, node, text, hazards, seenAll, legacyTransitionClassBudget) {
+  if (!text.toLowerCase().includes('transition')) return
+  const line = lineOf(sf, node)
+
+  for (const token of text.split(/\s+/)) {
+    if (!token || !token.toLowerCase().includes('transition')) continue
+    const parts = splitTailwindVariantPrefix(token)
+    if (!parts || isReducedMotionPrefix(parts.prefix)) continue
+    const utility = stripImportantModifier(parts.utility)
+    const lowerUtility = utility.toLowerCase()
+
+    if (lowerUtility.startsWith('transition-[') && utility.endsWith(']') && utility.length > 13) {
+      const inner = utility.slice(12, -1)
+      const props = inner
+        .split(',')
+        .map(part => part.replaceAll('_', ' ').trim().toLowerCase())
+        .filter(Boolean)
+      reportTransitionProperties({
+        filePath,
+        line,
+        classToken: token,
+        label: 'Tailwind',
+        props,
+        hazards,
+        seenAll,
+        legacyTransitionClassBudget,
+      })
+      continue
+    }
+
+    if (utility.startsWith('[') && utility.endsWith(']') && utility.length > 2) {
+      const inner = utility.slice(1, -1)
+      const colonIdx = inner.indexOf(':')
+      if (colonIdx <= 0) continue
+      const cssProp = inner.slice(0, colonIdx).toLowerCase()
+      if (cssProp !== 'transition' && cssProp !== 'transition-property') continue
+      const rawValue = inner.slice(colonIdx + 1).replaceAll('_', ' ')
+      const props = extractTransitionProperties(cssProp, rawValue)
+      reportTransitionProperties({
+        filePath,
+        line,
+        classToken: token,
+        label: 'Tailwind arbitrary property',
+        props,
+        hazards,
+        seenAll,
+        legacyTransitionClassBudget,
+      })
+    }
+  }
+}
 
 function containsDirectCall(fnNode, targetFnNames) {
   const found = []
@@ -339,6 +614,10 @@ export function analyzeSourceContent(filePath, content, options = {}) {
         : ts.ScriptKind.TS
   const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind)
   const rootContainerRe = buildRootContainerRegex(options.extraRootContainerRefs ?? [])
+  const legacyTransitionClassBudget =
+    options._legacyTransitionClassBudget instanceof Map
+      ? options._legacyTransitionClassBudget
+      : buildAllowlistBudget(options.legacyNonCompositedTransitionClasses)
 
   const hazards = []
   const seenClassHazards = new Set()
@@ -523,6 +802,41 @@ export function analyzeSourceContent(filePath, content, options = {}) {
       }
     }
 
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      inspectTransitionTextLiteral(
+        filePath,
+        sf,
+        node,
+        node.text,
+        hazards,
+        seenClassHazards,
+        legacyTransitionClassBudget,
+      )
+    }
+
+    if (ts.isJsxAttribute(node) && node.name.getText() === 'style' && node.initializer) {
+      const styleTransitions = []
+      collectInlineStyleTransitions(node.initializer, styleTransitions)
+      for (const entry of styleTransitions) {
+        reportTransitionProperties({
+          filePath,
+          line: lineOf(sf, entry.node),
+          classToken: `style:${entry.propName}=${entry.value}`,
+          label: 'Inline style',
+          props: extractTransitionProperties(entry.cssProperty, entry.value),
+          hazards,
+          seenAll: seenClassHazards,
+          legacyTransitionClassBudget,
+        })
+      }
+    }
+
     if (ts.isJsxAttribute(node) && node.name.getText() === 'className' && node.initializer) {
       const classStrings = []
       collectClassStringsFromExpr(node.initializer, classStrings)
@@ -597,13 +911,31 @@ export function analyzeSourceTree(root, override = null, options = {}) {
   const resizeObservers = []
   const layoutReadSites = []
 
+  const legacyTransitionClassBudget = buildAllowlistBudget(options.legacyNonCompositedTransitionClasses)
+  const perFileOptions = { ...options, _legacyTransitionClassBudget: legacyTransitionClassBudget }
+
   for (const relPath of files) {
     const content = override ? override[relPath] : readFileSync(resolve(root, relPath), 'utf8')
-    const result = analyzeSourceContent(relPath, content, options)
+    const result = analyzeSourceContent(relPath, content, perFileOptions)
     hazards.push(...result.hazards)
     mutationObservers.push(...result.mutationObservers)
     resizeObservers.push(...result.resizeObservers)
     layoutReadSites.push(...result.layoutReadSites)
+  }
+
+  for (const [allowKey, remaining] of legacyTransitionClassBudget.entries()) {
+    if (remaining <= 0) continue
+    const file = allowKey.split('::')[0] || '<config>'
+    hazards.push({
+      ruleId: 'ts-stale-legacy-transition-allowlist',
+      category: 'compositor-pipeline',
+      severity: 'error',
+      file,
+      line: 1,
+      target: allowKey,
+      unusedCount: remaining,
+      reason: `Legacy non-composited transition class allowlist entry "${allowKey}" has ${remaining} unused slot(s); remove it so the ratchet only shrinks.`,
+    })
   }
 
   return {

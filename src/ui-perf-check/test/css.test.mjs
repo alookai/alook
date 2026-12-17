@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   analyzeCssContent,
   analyzeCssTree,
+  extractTransitionProperties,
   isProductionCssFile,
   parseCss,
 } from '../src/index.mjs'
@@ -158,4 +159,146 @@ test('catches non-composited properties in @keyframes while allowing transform/o
     allowlisted.hazards.map(h => h.selector),
     ['@keyframes bad-motion'],
   )
+})
+
+test('catches non-composited CSS transition and transition-property declarations while allowing GPU/cheap properties and reduced-motion resets', () => {
+  const css = `
+.good {
+  transition: transform 200ms ease, opacity 150ms ease, color 120ms ease, background-color 120ms ease, border-color 120ms ease, border-radius 150ms ease;
+}
+.good-none {
+  transition-property: none !important;
+}
+.bad-height {
+  transition: height 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.bad-filter {
+  transition: opacity 150ms ease, filter 200ms ease;
+}
+.bad-grid {
+  transition-property: grid-template-rows, opacity;
+}
+.bad-shadow {
+  transition: box-shadow 150ms ease-out;
+}
+.bad-padding-inset {
+  transition: padding 220ms ease, inset 220ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bad-height { transition: height 0ms; }
+}
+`
+  const res = analyzeCssContent('ui/components/rail.module.css', css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-transition-property', '.bad-height', ['height']],
+      ['css-non-composited-transition-property', '.bad-filter', ['filter']],
+      ['css-non-composited-transition-property', '.bad-grid', ['grid-template-rows']],
+      ['css-non-composited-transition-property', '.bad-shadow', ['box-shadow']],
+      ['css-non-composited-transition-property', '.bad-padding-inset', ['inset', 'padding']],
+    ],
+  )
+})
+
+test('enforces shrinking multiset legacyNonCompositedTransitions allowlist and rejects stale or extra entries in analyzeCssTree', () => {
+  const files = {
+    'ui/a.css': `
+.folder { transition: height 220ms ease; }
+.card { transition: box-shadow 150ms ease; }
+`,
+  }
+  const exact = analyzeCssTree('/repo', files, {
+    legacyNonCompositedTransitions: [
+      'ui/a.css::.folder::height',
+      'ui/a.css::.card::box-shadow',
+    ],
+  })
+  assert.equal(exact.hazards.length, 0)
+
+  const stale = analyzeCssTree('/repo', files, {
+    legacyNonCompositedTransitions: [
+      'ui/a.css::.folder::height',
+      'ui/a.css::.card::box-shadow',
+      'ui/a.css::.removed::filter',
+    ],
+  })
+  assert.deepEqual(
+    stale.hazards.map(h => [h.ruleId, h.target]),
+    [['css-stale-legacy-transition-allowlist', 'ui/a.css::.removed::filter']],
+  )
+
+  const expanded = analyzeCssTree(
+    '/repo',
+    {
+      'ui/a.css': `
+.folder { transition: height 220ms ease; }
+.folder { transition: height 220ms ease; }
+.card { transition: box-shadow 150ms ease, filter 120ms ease; }
+`,
+    },
+    {
+      legacyNonCompositedTransitions: [
+        'ui/a.css::.folder::height',
+        'ui/a.css::.card::box-shadow',
+      ],
+    },
+  )
+  assert.deepEqual(
+    expanded.hazards.map(h => [h.ruleId, h.allowKey ?? h.target]),
+    [
+      ['css-non-composited-transition-property', 'ui/a.css::.folder::height'],
+      ['css-non-composited-transition-property', 'ui/a.css::.card::box-shadow,filter'],
+      ['css-stale-legacy-transition-allowlist', 'ui/a.css::.card::box-shadow'],
+    ],
+  )
+})
+
+test('extractTransitionProperties handles top-level functions, signed delays, ! important, vendor/flex properties, and linear-time stress inputs', () => {
+  assert.deepEqual(extractTransitionProperties('transition', '200ms cubic-bezier(0.32, 0.72, 0, 1) height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms cubic-bezier(0.32, 0.72, 0, 1)'), ['all'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms steps(4, end) width'), ['width'])
+  assert.deepEqual(extractTransitionProperties('transition', 'var(--dur, 200ms) height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms -50ms height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', 'calc(100ms * 2) height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition-property', 'height ! important'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms cubic-bezier(0.2, 0.8, 0.2, 1) height'), ['height'])
+
+  const css = `
+.bezier-height { transition: 200ms cubic-bezier(0.32, 0.72, 0, 1) height; }
+.bezier-implicit-all { transition: 200ms cubic-bezier(0.32, 0.72, 0, 1); }
+.steps-width { transition: 200ms steps(4, end) width; }
+.var-height { transition: var(--dur, 200ms) height; }
+.neg-delay { transition: 200ms -50ms height; }
+.calc-dur { transition: calc(100ms * 2) height; }
+.spaced-important { transition-property: height ! important; }
+.vendor-and-flex { transition: -webkit-backdrop-filter 150ms ease, -webkit-filter 150ms ease, flex 200ms ease, flex-grow 200ms ease, flex-shrink 200ms ease; }
+`
+  const res = analyzeCssContent('ui/components/edge-cases.module.css', css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-transition-property', '.bezier-height', ['height']],
+      ['css-transition-all', '.bezier-implicit-all', ['all']],
+      ['css-non-composited-transition-property', '.steps-width', ['width']],
+      ['css-non-composited-transition-property', '.var-height', ['height']],
+      ['css-non-composited-transition-property', '.neg-delay', ['height']],
+      ['css-non-composited-transition-property', '.calc-dur', ['height']],
+      ['css-non-composited-transition-property', '.spaced-important', ['height']],
+      [
+        'css-non-composited-transition-property',
+        '.vendor-and-flex',
+        ['-webkit-backdrop-filter', '-webkit-filter', 'flex', 'flex-grow', 'flex-shrink'],
+      ],
+    ],
+  )
+
+  const spaces = ' '.repeat(20_000)
+  const start = performance.now()
+  assert.deepEqual(extractTransitionProperties('transition', `height 200ms${spaces}!${spaces}important${spaces}`), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', `opacity 150ms${spaces}`), ['opacity'])
+  assert.deepEqual(extractTransitionProperties('transition-property', `none${spaces}!${spaces}IMPORTANT`), [])
+  assert.deepEqual(extractTransitionProperties('transition', `200ms cubic-bezier(${spaces}0.2, 0.8, 0.2, 1) height`), ['height'])
+  const elapsedMs = performance.now() - start
+  assert.ok(elapsedMs < 200, `expected linear-time parsing (<200ms), got ${elapsedMs.toFixed(1)}ms`)
 })

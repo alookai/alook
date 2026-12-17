@@ -54,7 +54,7 @@ export function Indicator({ open }: { open: boolean }) {
   return (
     <div>
       <span className={cn("w-1 transition-all duration-150", open ? "h-2.5" : "h-0")} />
-      <span className="transition-[width,opacity] duration-150" />
+      <span className="transition-[transform,opacity] duration-150" />
       <span className="transition-transform transition-opacity duration-150" />
     </div>
   )
@@ -158,4 +158,135 @@ test('analyzeSourceTree scans override maps and filters test/story files', () =>
   assert.equal(tree.filesScanned, 2)
   assert.equal(tree.hazards.length, 1)
   assert.equal(tree.hazards[0].ruleId, 'ts-transition-all-class')
+})
+
+test('catches non-composited Tailwind transition-[...], [transition:...], and inline JSX style transitions while allowing GPU/cheap utilities', () => {
+  const tsx = `
+import { cn } from "@/lib/utils"
+export function Transitions({ active }: { active: boolean }) {
+  return (
+    <div>
+      <span className="transition-[transform,opacity] transition-colors transition-opacity duration-150" />
+      <span className="motion-reduce:transition-[height] transition-[color,border-radius,transform]" />
+      <span className="transition-[height] duration-150" />
+      <span className={[active ? "transition-[color,box-shadow,transform]" : "transition-colors"].join(" ")} />
+      <span className={cn("grid transition-[grid-template-rows,opacity]")} />
+      <span className="[transition:transform_200ms_ease,height_150ms]" />
+      <span style={{ transition: "opacity 150ms ease, filter 200ms ease" }} />
+      <span style={{ transitionProperty: "grid-template-rows, opacity" }} />
+      <span style={{ transition: "transform 150ms ease, opacity 150ms ease" }} />
+    </div>
+  )
+}
+const motionConfig = { transition: { duration: 0.4, ease: "easeOut" } }
+`
+  const res = analyzeSourceContent('ui/components/transitions.tsx', tsx)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [
+      ['ts-non-composited-transition-class', 'transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', 'transition-[color,box-shadow,transform]', ['box-shadow']],
+      ['ts-non-composited-transition-class', 'transition-[grid-template-rows,opacity]', ['grid-template-rows']],
+      ['ts-non-composited-transition-class', '[transition:transform_200ms_ease,height_150ms]', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=opacity 150ms ease, filter 200ms ease', ['filter']],
+      ['ts-non-composited-transition-class', 'style:transitionProperty=grid-template-rows, opacity', ['grid-template-rows']],
+    ],
+  )
+})
+
+test('enforces shrinking multiset legacyNonCompositedTransitionClasses allowlist and flags stale entries in analyzeSourceTree', () => {
+  const files = {
+    'ui/a.tsx': 'export const A = () => <div className="transition-[height]" />',
+    'ui/b.tsx': 'export const B = () => <div className="transition-[color,box-shadow]" />',
+  }
+
+  const exact = analyzeSourceTree('/repo', files, {
+    legacyNonCompositedTransitionClasses: [
+      'ui/a.tsx::transition-[height]',
+      'ui/b.tsx::transition-[color,box-shadow]',
+    ],
+  })
+  assert.equal(exact.hazards.length, 0)
+
+  const stale = analyzeSourceTree('/repo', files, {
+    legacyNonCompositedTransitionClasses: [
+      'ui/a.tsx::transition-[height]',
+      'ui/b.tsx::transition-[color,box-shadow]',
+      'ui/c.tsx::transition-[filter]',
+    ],
+  })
+  assert.deepEqual(
+    stale.hazards.map(h => [h.ruleId, h.target]),
+    [['ts-stale-legacy-transition-allowlist', 'ui/c.tsx::transition-[filter]']],
+  )
+
+  const duplicated = analyzeSourceTree(
+    '/repo',
+    {
+      'ui/a.tsx': 'export const A = () => <><div className="transition-[height]" /><div className="transition-[height]" /></>',
+    },
+    {
+      legacyNonCompositedTransitionClasses: ['ui/a.tsx::transition-[height]'],
+    },
+  )
+  assert.deepEqual(
+    duplicated.hazards.map(h => [h.ruleId, h.allowKey]),
+    [['ts-non-composited-transition-class', 'ui/a.tsx::transition-[height]']],
+  )
+})
+
+test('catches Tailwind ! modifiers, * / ** / @container variants, arbitrary bezier transition, and TS cast/template/logical inline styles', () => {
+  const tsx = `
+import type { CSSProperties } from "react"
+export function EdgeTransitions({ on, d }: { on: boolean; d: number }) {
+  return (
+    <div>
+      <span className="motion-reduce:!transition-[height] motion-reduce:transition-[height]!" />
+      <span className="!transition-[height] hover:!transition-[max-height] transition-[height]!" />
+      <span className="![transition:height_200ms] [transition:height_200ms]! [transition:200ms_cubic-bezier(0.2,_0.8,_0.2,_1)_height]" />
+      <span className="*:transition-[height] **:transition-[width] @md:transition-[padding]" />
+      <div style={{ "--x": 1, transition: "height 200ms ease" } as CSSProperties} />
+      <div style={{ transition: "width 150ms ease" } satisfies CSSProperties} />
+      <div style={{ transition: \`height \${d}ms ease\` }} />
+      <div style={{ transition: \`\${on ? "height" : "opacity"} 200ms ease\` }} />
+      <div style={{ transition: on && "filter 180ms ease" }} />
+      <div style={{ transition: \`opacity \${d}ms ease, transform \${d}ms ease\` }} />
+    </div>
+  )
+}
+`
+  const res = analyzeSourceContent('ui/components/edge-transitions.tsx', tsx)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [
+      ['ts-non-composited-transition-class', '!transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', 'hover:!transition-[max-height]', ['max-height']],
+      ['ts-non-composited-transition-class', 'transition-[height]!', ['height']],
+      ['ts-non-composited-transition-class', '![transition:height_200ms]', ['height']],
+      ['ts-non-composited-transition-class', '[transition:height_200ms]!', ['height']],
+      ['ts-non-composited-transition-class', '[transition:200ms_cubic-bezier(0.2,_0.8,_0.2,_1)_height]', ['height']],
+      ['ts-non-composited-transition-class', '*:transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', '**:transition-[width]', ['width']],
+      ['ts-non-composited-transition-class', '@md:transition-[padding]', ['padding']],
+      ['ts-non-composited-transition-class', 'style:transition=height 200ms ease', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=width 150ms ease', ['width']],
+      ['ts-non-composited-transition-class', 'style:transition=height 0ms ease', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=height 200ms ease', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=filter 180ms ease', ['filter']],
+    ],
+  )
+})
+
+test('parses pathological repeated spaces and variant colons in linear time without ReDoS backtracking', () => {
+  const repeatedColons = 'a:'.repeat(10_000)
+  const repeatedSpaces = ' '.repeat(20_000)
+  const tsx = `export const X = () => <div className="${repeatedColons}transition-opacity${repeatedSpaces}hover:transition-[height]" />`
+  const start = performance.now()
+  const res = analyzeSourceContent('ui/components/stress.tsx', tsx)
+  const elapsedMs = performance.now() - start
+  assert.ok(elapsedMs < 500, `expected linear-time parsing (<500ms), got ${elapsedMs.toFixed(1)}ms`)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [['ts-non-composited-transition-class', 'hover:transition-[height]', ['height']]],
+  )
 })

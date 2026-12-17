@@ -83,9 +83,53 @@ export function BadShell() {
   ])
 })
 
+test('Alook CSS and TSX configs reject unallowlisted non-composited transitions', () => {
+  const badCss = `
+.new-rail-folder {
+  transition: height 220ms ease, padding 220ms ease, grid-template-rows 220ms ease;
+}
+.new-profile-card {
+  transition: opacity 150ms ease, filter 200ms ease, box-shadow 150ms ease;
+}
+.clean-gpu {
+  transition: transform 200ms ease, opacity 150ms ease, color 120ms ease;
+}
+`
+  const cssRes = analyzeCssContent('src/web/src/components/community/new-surface.module.css', badCss, alookConfig.css)
+  assert.deepEqual(
+    cssRes.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-transition-property', '.new-rail-folder', ['grid-template-rows', 'height', 'padding']],
+      ['css-non-composited-transition-property', '.new-profile-card', ['box-shadow', 'filter']],
+    ],
+  )
+
+  const badTsx = `
+export function NewCard() {
+  return (
+    <div>
+      <div className="transition-[height] duration-200" />
+      <div className="transition-[color,box-shadow,transform] duration-150" />
+      <div className="transition-[grid-template-rows] duration-200" />
+      <div className="transition-[transform,opacity] transition-colors transition-opacity" />
+    </div>
+  )
+}
+`
+  const tsRes = analyzeSourceContent('src/web/src/components/community/new-card.tsx', badTsx, alookConfig.source)
+  assert.deepEqual(
+    tsRes.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [
+      ['ts-non-composited-transition-class', 'transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', 'transition-[color,box-shadow,transform]', ['box-shadow']],
+      ['ts-non-composited-transition-class', 'transition-[grid-template-rows]', ['grid-template-rows']],
+    ],
+  )
+})
+
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
-  assert.equal(ALL_DECLARED_SURFACES.length, 22)
-  assert.equal(LEGACY_BACKLOG_HARD_CEILING, 55)
+  assert.equal(ALL_DECLARED_SURFACES.length, 24)
+  assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
 
   const override = {

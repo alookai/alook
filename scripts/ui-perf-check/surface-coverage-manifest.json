@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped. legacyBacklog and primitiveWrappers may only shrink.",
-  "maxLegacyBacklogCount": 55,
+  "maxLegacyBacklogCount": 47,
   "maxPrimitiveWrapperCount": 6,
   "runtimeMapped": {
     "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": [
@@ -60,6 +60,9 @@
     ],
     "overlay:src/web/src/components/community/social/bot-working-badge.tsx": [
       "dm_switch"
+    ],
+    "overlay:src/web/src/components/community/social/profile-card.tsx": [
+      "member_profile_card"
     ],
     "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
       "work_threads"
@@ -166,7 +169,6 @@
     "overlay:src/web/src/components/community/settings/create-channel-dialog.tsx": "Pre-existing create channel dialog",
     "overlay:src/web/src/components/community/settings/create-server-dialog.tsx": "Pre-existing create server dialog",
     "overlay:src/web/src/components/community/social/invite-dialog.tsx": "Pre-existing invite dialog",
-    "overlay:src/web/src/components/community/social/profile-card.tsx": "Pre-existing profile card popover/sheet",
     "overlay:src/web/src/components/community/social/status-editor.tsx": "Pre-existing status editor popover",
     "route-module:message-resolution": "Pre-existing message permalink redirect route",
     "route-module:public-invite": "Pre-existing public invite route",

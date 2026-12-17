@@ -19,9 +19,11 @@ import {
 import {
   HOME_MODULE_ROUTE_PATHS,
   runHomeModuleRoutesProbe,
+  runMemberProfileCardProbe,
   runMobileViewportNavigation,
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
+  runServerRailFolderProbe,
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
 import { runWorkThreadsProbe } from './probes/work-threads-probe.mjs'
@@ -34,9 +36,11 @@ export {
   HOME_MODULE_ROUTE_PATHS,
   runDocsSheetProbe,
   runHomeModuleRoutesProbe,
+  runMemberProfileCardProbe,
   runMobileViewportNavigation,
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
+  runServerRailFolderProbe,
   runWorkThreadsProbe,
 }
 
@@ -125,6 +129,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
 
     await runQuickSwitcherProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
     await runOfflineMachineAlertProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
+    await runServerRailFolderProbe({ page, cdp, dataset, coveredSurfaces, scenarioTraces })
 
     const geom = await runServerResizeAndDragProbes({
       page,
@@ -136,6 +141,8 @@ export async function runRuntimeProbe({ root, webUrl }) {
     })
     resizeGeometry = geom.resizeGeometry
     sidebarDragGeometry = geom.sidebarDragGeometry
+
+    await runMemberProfileCardProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
 
     const forumAndDm = await runMemberForumAndDmProbes({
       page,

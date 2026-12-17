@@ -149,7 +149,7 @@ export async function seedDataset(baseUrl, root) {
   await ensureFriend(peer2, peer2Id)
 
   const existingServers = (await owner.req('GET', '/api/community/servers')).servers ?? []
-  const ensureServer = async (name, channelNames) => {
+  const ensureServer = async (name, channelNames, { withPeers = true } = {}) => {
     const sluggedName = slugify(name)
     let srv = existingServers.find(s => s.name === name || s.name === sluggedName)
     if (!srv) {
@@ -163,19 +163,49 @@ export async function seedDataset(baseUrl, root) {
         channels.push(created.channel)
       }
     }
-    const members = (await owner.req('GET', `/api/community/servers/${srv.id}/members`)).members ?? []
-    const missing = [{ id: peer1Id, client: peer1 }, { id: peer2Id, client: peer2 }]
-      .filter(p => !members.some(m => (m.userId ?? m.user?.id ?? m.id) === p.id))
-    if (missing.length) {
-      const inv = await owner.req('POST', `/api/community/servers/${srv.id}/invites`, { maxUses: 10 })
-      const code = inv.invite?.token ?? inv.token ?? inv.invite?.code ?? inv.code
-      for (const p of missing) await p.client.req('POST', `/api/community/invites/${code}/join`, {})
+    if (withPeers) {
+      const members = (await owner.req('GET', `/api/community/servers/${srv.id}/members`)).members ?? []
+      const missing = [{ id: peer1Id, client: peer1 }, { id: peer2Id, client: peer2 }]
+        .filter(p => !members.some(m => (m.userId ?? m.user?.id ?? m.id) === p.id))
+      if (missing.length) {
+        const inv = await owner.req('POST', `/api/community/servers/${srv.id}/invites`, { maxUses: 10 })
+        const code = inv.invite?.token ?? inv.token ?? inv.invite?.code ?? inv.code
+        for (const p of missing) await p.client.req('POST', `/api/community/invites/${code}/join`, {})
+      }
     }
     return { id: srv.id, name: srv.name, discriminator: srv.discriminator, channels }
   }
 
   const serverA = await ensureServer('PerfCheck Alpha', ['perf-small', 'perf-large', 'beta-dense', 'design-review', 'release-ops'])
   const serverB = await ensureServer('PerfCheck Beta', ['perf-large', 'beta-dense'])
+  const folderServerA = await ensureServer('PerfCheck Folder Alpha', [], { withPeers: false })
+  const folderServerB = await ensureServer('PerfCheck Folder Beta', [], { withPeers: false })
+
+  const folderName = 'PerfCheck Folder'
+  const existingFolders = (await owner.req('GET', '/api/community/users/me/server-folders')).folders ?? []
+  let railFolder = existingFolders.find(f => f.name === folderName) ?? null
+  if (!railFolder) {
+    const clientId = 'perf-rail-folder'
+    const created = await owner.req('PATCH', '/api/community/users/me/server-rail', {
+      commands: [
+        {
+          kind: 'create-folder',
+          clientId,
+          name: folderName,
+          serverIds: [folderServerA.id, folderServerB.id],
+        },
+      ],
+    })
+    const createdId = created?.createdFolderIds?.[clientId] ?? null
+    if (!createdId) throw new Error('Failed to create seeded Server Rail folder')
+    railFolder = { id: createdId, name: folderName, serverIds: [folderServerA.id, folderServerB.id] }
+  } else {
+    railFolder = {
+      id: railFolder.id,
+      name: railFolder.name,
+      serverIds: (railFolder.servers ?? []).map(s => s.id),
+    }
+  }
 
   let forumCh = serverA.channels.find(c => c.name === 'perf-forum' && c.type === 'forum')
   if (!forumCh) {
@@ -452,6 +482,7 @@ export async function seedDataset(baseUrl, root) {
       threadId,
     },
     serverB: { id: serverB.id, largeCh: serverBCh.id },
+    railFolder,
     dm1: dm1.id,
     dm2: dm2.id,
     workThreads: await seedWorkThreads(owner, { machineId: offlineMachineId, root }),
