@@ -21,12 +21,15 @@ import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
+  Field,
   FieldError,
   FieldGroup,
+  FieldLabel,
   FieldSeparator,
 } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { SignInEmailField, SignInOtpField, SignInPasswordField } from "./sign-in-fields"
+import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
 import { SignInTermsNotice } from "./sign-in-terms"
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
@@ -718,14 +721,26 @@ function SignInForm({
                         }}
                       />
                       {!isProd && localPasswordRequired ? (
-                        <SignInPasswordField
-                          password={password}
-                          invalid={Boolean(emailError)}
-                          onChange={(event) => {
-                            setPassword(event.target.value)
-                            setEmailError("")
-                          }}
-                        />
+                        <Field>
+                          <FieldLabel htmlFor="password" className="sr-only">
+                            Password
+                          </FieldLabel>
+                          <Input
+                            id="password"
+                            name="password"
+                            type="password"
+                            autoComplete="current-password"
+                            placeholder="Password"
+                            className="h-11 px-4"
+                            aria-invalid={Boolean(emailError) || undefined}
+                            value={password}
+                            onChange={(event) => {
+                              setPassword(event.target.value)
+                              setEmailError("")
+                            }}
+                            required
+                          />
+                        </Field>
                       ) : null}
                       {turnstileEnabled ? (
                         <TurnstileSlot
