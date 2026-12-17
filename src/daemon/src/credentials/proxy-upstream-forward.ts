@@ -29,7 +29,6 @@ import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
 } from "./proxy-inbox-observer.js";
-import type { PausedRequestErrorGuard } from "../pii/attachment-filter.js";
 import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import { isWorkThreadPageArchiveWrite, type MatchedProxyRoute } from "./route-policy.js";
@@ -55,8 +54,6 @@ export interface ForwardProxyRequestParams {
   inboxPullObservationToken: unknown;
   filteredBody: Buffer | undefined;
   filteredContentType?: string | undefined;
-  filteredPrefix?: Buffer | undefined;
-  pausedRequestGuard?: PausedRequestErrorGuard | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
   requestHasAckCursors: boolean;
   requestAckPulled: boolean;
@@ -104,8 +101,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     inboxPullObservationToken,
     filteredBody,
     filteredContentType,
-    filteredPrefix,
-    pausedRequestGuard,
     piiTriggeredFilters,
     requestHasAckCursors,
     requestAckPulled,
@@ -129,7 +124,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
 
   if (
     res.destroyed
-    || pausedRequestGuard?.hasError()
     || (!filteredBody && !req.complete && req.destroyed)
   ) {
     return;
@@ -400,21 +394,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   if (filteredBody) {
-    pausedRequestGuard?.release();
     upstreamReq.end(filteredBody);
-  } else if (filteredPrefix) {
-    const abortUpstream = () => {
-      upstreamReq.destroy();
-    };
-    req.on("error", abortUpstream);
-    req.on("close", () => {
-      if (!req.complete) abortUpstream();
-    });
-    pausedRequestGuard?.release();
-    uploadCapture.feedChunk(filteredPrefix);
-    uploadCapture.attachRequestStream(req);
-    upstreamReq.write(filteredPrefix);
-    req.pipe(upstreamReq);
   } else {
     const abortUpstream = () => {
       upstreamReq.destroy();
@@ -423,7 +403,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     req.on("close", () => {
       if (!req.complete) abortUpstream();
     });
-    pausedRequestGuard?.release();
     uploadCapture.attachRequestStream(req);
     req.pipe(upstreamReq);
   }

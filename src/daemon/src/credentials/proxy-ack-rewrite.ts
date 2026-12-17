@@ -1,8 +1,5 @@
 import type * as http from "http";
-import {
-  filterPiiAttachmentUploadRequest,
-  type PausedRequestErrorGuard,
-} from "../pii/attachment-filter.js";
+import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
@@ -36,8 +33,6 @@ export type PreparedRequestBodyResult =
     handled: false;
     filteredBody: Buffer | undefined;
     filteredContentType: string | undefined;
-    filteredPrefix: Buffer | undefined;
-    pausedRequestGuard: PausedRequestErrorGuard | undefined;
     filteredSendChannel: string | undefined;
     sentAttachmentIds: string[];
     piiTriggeredFilters: { id: string; name: string }[];
@@ -68,8 +63,6 @@ export async function prepareRequestBodyAndAckState(params: {
   const { req, res, reg, matched, piiProxy, ackBeacons } = params;
   let filteredBody: Buffer | undefined;
   let filteredContentType: string | undefined;
-  let filteredPrefix: Buffer | undefined;
-  let pausedRequestGuard: PausedRequestErrorGuard | undefined;
   let filteredSendChannel: string | undefined;
   let sentAttachmentIds: string[] = [];
   let piiTriggeredFilters: { id: string; name: string }[] = [];
@@ -149,14 +142,9 @@ export async function prepareRequestBodyAndAckState(params: {
   } else if (piiProxy && matched?.requestTransform === "piiAttachmentUpload") {
     try {
       const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
-      if (filtered.kind === "buffered") {
-        filteredBody = filtered.body;
-        filteredContentType = filtered.contentType;
-        piiTriggeredFilters = filtered.triggeredFilters;
-      } else if (filtered.prefix) {
-        filteredPrefix = filtered.prefix;
-        pausedRequestGuard = filtered.pausedRequestGuard;
-      }
+      filteredBody = filtered.body;
+      filteredContentType = filtered.contentType;
+      piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
       writePiiError(res, error);
       return { handled: true };
@@ -167,17 +155,13 @@ export async function prepareRequestBodyAndAckState(params: {
     && (matched?.requestTransform === "piiJsonStrings" || matched?.requestTransform === "piiPageUpload")
   ) {
     try {
-      const contentType = req.headers["content-type"]?.toLowerCase() ?? "";
+      const rawContentType = req.headers["content-type"];
+      const contentType = (Array.isArray(rawContentType) ? rawContentType[0] ?? "" : rawContentType ?? "").trim().toLowerCase();
       if (matched.requestTransform === "piiPageUpload" && contentType.startsWith("multipart/form-data")) {
         const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
-        if (filtered.kind === "buffered") {
-          filteredBody = filtered.body;
-          filteredContentType = filtered.contentType;
-          piiTriggeredFilters = filtered.triggeredFilters;
-        } else if (filtered.prefix) {
-          filteredPrefix = filtered.prefix;
-          pausedRequestGuard = filtered.pausedRequestGuard;
-        }
+        filteredBody = filtered.body;
+        filteredContentType = filtered.contentType;
+        piiTriggeredFilters = filtered.triggeredFilters;
       } else {
         const filtered = await filterPiiJsonStringsRequest(req, piiSubjectId, piiProxy);
         filteredBody = filtered.body;
@@ -272,8 +256,6 @@ export async function prepareRequestBodyAndAckState(params: {
     handled: false,
     filteredBody,
     filteredContentType,
-    filteredPrefix,
-    pausedRequestGuard,
     filteredSendChannel,
     sentAttachmentIds,
     piiTriggeredFilters,
