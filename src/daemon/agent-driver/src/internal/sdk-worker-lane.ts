@@ -148,8 +148,15 @@ export class SdkWorkerLane implements RuntimeLane {
           if (frame.error) {
             const code = frame.error.code;
             const message = scrubDriverErrorMessage(frame.error.message);
-            pending.reject(code === "reset_required" || code === "incompatible_configuration" || code === "authentication_required" || code === "runtime_busy"
-              ? new SdkRequestError(code, message) : new Error(message));
+            pending.reject(
+              code === "reset_required"
+              || code === "incompatible_configuration"
+              || code === "authentication_required"
+              || code === "runtime_busy"
+              || code === "transient_start_failure"
+                ? new SdkRequestError(code, message)
+                : new Error(message),
+            );
           } else pending.resolve(frame.result);
         } else if (frame.event && typeof frame.event.kind === "string") {
           if (frame.event.kind === "worker_error") { this.protocolFailure(frame.event.message); return; }

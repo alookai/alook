@@ -11,6 +11,7 @@ import { asRecord } from "../../internal/utils.js";
 import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
 
 const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const AGY_PROBE_EMPTY_CATALOG_RETRY_MS = 500;
 
 export function agySpawnSpec(command?: string, deps: ProbeDeps = {}, platform = process.platform): { command: string; args: string[]; shell: boolean } {
   const explicit = command?.trim();
@@ -297,5 +298,11 @@ export async function probeAgy(command?: string, includeModels = false): Promise
     return { status: "unhealthy", version: version.version, lastError: "agy_acp_incompatible" };
   }
   if (!includeModels) return { status: "healthy", version: version.version };
+  const first = await probeAgyModelsViaAcp(spec, version.version);
+  if (first.status === "healthy" || first.lastError !== "agy_model_catalog_invalid") return first;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, AGY_PROBE_EMPTY_CATALOG_RETRY_MS);
+    timer.unref?.();
+  });
   return probeAgyModelsViaAcp(spec, version.version);
 }

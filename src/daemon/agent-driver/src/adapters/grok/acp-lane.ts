@@ -20,6 +20,7 @@ import {
   AcpIncompatibleError,
   AcpLaneBase,
   AcpRpcError,
+  AcpTransientStartError,
   type AcpBasePromptRequest,
   type AcpLaneBaseOptions,
   type AcpProcessFactory,
@@ -188,6 +189,9 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
   private async configureModel(ctx: AdapterLaunchContext, session: JsonRecord): Promise<void> {
     const configured = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
     const requestedModel = configured.model;
+    if ((requestedModel || configured.reasoningEffort) && (this.catalog?.models.length ?? 0) === 0) {
+      throw new AcpTransientStartError("Grok ACP model catalog is temporarily unavailable");
+    }
     const modelId = requestedModel ?? this.catalog?.defaultModelId;
     if (requestedModel && !this.catalog?.models.some((model) => model.id === requestedModel)) {
       throw new AcpIncompatibleError(`Configured Grok model is unavailable: ${requestedModel}`);

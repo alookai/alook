@@ -11,6 +11,7 @@ import {
   QUEUED_BATCH_SEPARATOR,
   StructuredLaneAdmissionError,
   takeBatch,
+  TransientStartFailureError,
 } from "./logical-session-types.js";
 import type {
   CommandRecord,
@@ -294,7 +295,12 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
           error.message,
           false,
         )
-        : driverError("process", "failed_to_start", String(error), true);
+        : driverError(
+          "process",
+          "failed_to_start",
+          error instanceof TransientStartFailureError ? error.message : String(error),
+          true,
+        );
       if (ctx.launch.resumeSessionId && ctx.resumeOutcome === "pending") {
         ctx.resumeOutcome = error instanceof StructuredLaneAdmissionError && error.code === "reset_required"
           ? "reset_required"

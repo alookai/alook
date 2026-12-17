@@ -17,6 +17,7 @@ import {
   AcpIncompatibleError,
   AcpLaneBase,
   AcpResetRequiredError,
+  AcpTransientStartError,
   AcpRpcError,
   type AcpBasePromptRequest,
   type AcpLaneBaseOptions,
@@ -365,11 +366,15 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     const requested = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
     let model = requested.model;
     let effort = requested.reasoningEffort;
-    if (model && !this.selectValues("model").includes(model)) {
-      const legacy = asRecord(session.models);
-      const available = Array.isArray(legacy?.availableModels) ? legacy.availableModels : [];
+    const modelValues = this.selectValues("model");
+    const legacy = asRecord(session.models);
+    const available = Array.isArray(legacy?.availableModels) ? legacy.availableModels : [];
+    if ((model || effort) && modelValues.length === 0 && available.length === 0) {
+      throw new AcpTransientStartError("Antigravity CLI model catalog is temporarily unavailable");
+    }
+    if (model && !modelValues.includes(model)) {
       if (!available.some((item) => asRecord(item)?.modelId === model)) throw new AcpIncompatibleError("Configured Antigravity CLI model is unavailable");
-      const family = this.selectValues("model").filter((value) => model!.startsWith(value + "-")).sort((a, b) => b.length - a.length)[0];
+      const family = modelValues.filter((value) => model!.startsWith(value + "-")).sort((a, b) => b.length - a.length)[0];
       if (!family) throw new AcpIncompatibleError("Configured Antigravity CLI model has no native family");
       effort ??= model.slice(family.length + 1);
       model = family;

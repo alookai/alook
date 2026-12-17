@@ -164,6 +164,7 @@ export interface LogicalSessionContext<Specs, Id extends BackendId<Specs>> {
   readonly host: AgentDriverHost;
   readonly prepared: PreparedExecutionResource;
   readonly hostReleaseTimeoutMs: number;
+  readonly transientStartRetryDelaysMs?: readonly number[];
   readonly sessionInstanceId: string;
   readonly turnSilence: AgentSessionSnapshot["diagnostics"]["turnSilence"];
   readonly eventQueue: BufferedEventQueue<AgentEvent<Specs, Id>>;
@@ -200,6 +201,7 @@ export interface LogicalSessionContext<Specs, Id extends BackendId<Specs>> {
   processTurnEnded: boolean;
   preparingTurn: boolean;
   retiringLane: RuntimeLane | null;
+  cancelStartRetry?: () => void;
   laneCleanupFailure?: Extract<HostCleanupResult, { status: "failed" | "timed_out" }>;
   stopRequestId?: string;
   anonymousOutstandingToolUses: number;
@@ -315,6 +317,8 @@ export class StructuredLaneAdmissionError extends Error {
     super(message);
   }
 }
+
+export class TransientStartFailureError extends Error {}
 
 export function jsonValue(value: unknown): JsonValue {
   if (value === undefined) return null;

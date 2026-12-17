@@ -1513,4 +1513,65 @@ describe("CursorDriver persistent ACP transport", () => {
     spawned[1]!.finish(17, null);
     expect(exits).toContainEqual({ code: 17, signal: null, reason: "runtime_exit" });
   });
+
+  it("treats empty Cursor model catalog options as transient_start_failure and retries via SDK while keeping populated mismatches fast-failing", async () => {
+    installServer({ modelOptions: [] });
+    const emptyLane = await new CursorDriver().openLane(baseCtx({
+      config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
+    }));
+    eventsFrom(emptyLane);
+    await expect(emptyLane.start({ text: "empty" })).resolves.toMatchObject({
+      ok: false,
+      reason: "transient_start_failure",
+      error: expect.stringContaining("model catalog is temporarily unavailable"),
+    });
+
+    let attempt = 0;
+    const populatedOptions = [{ value: "gpt-5.6-sol", name: "GPT 5.6" }];
+    onClientMessage = (process, message) => {
+      if (message.method === "initialize") {
+        respond(process, message, {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true },
+          authMethods: [{ id: "cursor_login" }],
+        });
+      } else if (message.method === "authenticate") {
+        respond(process, message, {});
+      } else if (message.method === "session/new") {
+        const currentAttempt = attempt++;
+        respond(process, message, {
+          sessionId: `cursor-sess-${currentAttempt}`,
+          configOptions: [{
+            id: "model",
+            type: "select",
+            currentValue: currentAttempt === 0 ? "" : "gpt-5.6-sol",
+            options: currentAttempt === 0 ? [] : populatedOptions,
+          }],
+        });
+      } else if (message.method === "session/set_config_option") {
+        const params = message.params as { value?: string } | undefined;
+        respond(process, message, {
+          configOptions: [{ id: "model", type: "select", currentValue: String(params?.value ?? ""), options: populatedOptions }],
+        });
+      }
+    };
+    const root = mkdtempSync(join(tmpdir(), "cursor-empty-retry-"));
+    try {
+      const opened = await createAgentDriverSdk({ host: createFakeAgentDriverHost() }).open({
+        backend: "cursor",
+        config: { model: { kind: "named", name: "gpt-5.6-sol" } },
+        launch: { workingDirectory: root, instructions: { format: "markdown", content: "" }, launchId: "cursor-retry" },
+      });
+      if (!opened.ok) throw new Error(opened.error.message);
+      try {
+        expect(await opened.session.start({ id: "retry", kind: "user", text: "hi" })).toMatchObject({ status: "accepted" });
+        expect(attempt).toBe(2);
+      } finally {
+        await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+        await opened.session.closed;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

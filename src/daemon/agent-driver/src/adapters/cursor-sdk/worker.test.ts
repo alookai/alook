@@ -185,4 +185,19 @@ describe("Cursor SDK source probes", () => {
     writeFileSync(modulePath, "export const Agent = {};\n");
     await expect(cursorSdkWorker({ moduleUrl: pathToFileURL(modulePath).href, cwd: f.root, config: {}, probe: { includeModels: false } }, () => {})).rejects.toMatchObject({ code: "incompatible_configuration" });
   });
+
+  it("classifies an empty Cursor SDK model catalog under reasoningEffort as transient_start_failure", async () => {
+    const f = setup();
+    const modulePath = join(f.root, "empty-models.mjs");
+    writeFileSync(modulePath, `
+      export class JsonlLocalAgentStore {}
+      export const Cursor = { models: { list: async () => [] } };
+      export const Agent = { create: async () => { throw new Error("should not create"); }, resume: async () => { throw new Error("should not resume"); } };
+    `);
+    await expect(cursorSdkWorker({
+      moduleUrl: pathToFileURL(modulePath).href,
+      cwd: f.root,
+      config: { model: "fixture-model", reasoningEffort: "high" },
+    }, () => {})).rejects.toMatchObject({ code: "transient_start_failure" });
+  });
 });

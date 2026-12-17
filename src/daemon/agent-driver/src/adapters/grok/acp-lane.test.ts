@@ -965,4 +965,64 @@ describe("Grok ACP persistent lane", () => {
       await rm(workingDirectory, { recursive: true, force: true });
     }
   });
+
+  it("classifies empty Grok model catalog as transient_start_failure and recovers on retry through the public SDK", async () => {
+    const emptyInit = {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true },
+      authMethods: [{ id: "cached_token" }],
+    };
+    const emptySession = { sessionId: "grok-empty" };
+    const emptyModel = installServer({ initializeResult: emptyInit, sessionResult: emptySession });
+    const emptyModelLane = new GrokAcpLane(
+      { spawn: async () => ({ process: emptyModel.process }) },
+      context({ config: { runtimeConfig: { model: { kind: "named", name: "grok-4.6" } } } }),
+    );
+    eventsFrom(emptyModelLane);
+    await expect(emptyModelLane.start({ text: "model" })).resolves.toMatchObject({
+      ok: false,
+      reason: "transient_start_failure",
+      error: expect.stringContaining("model catalog is temporarily unavailable"),
+    });
+
+    const emptyEffort = installServer({ initializeResult: emptyInit, sessionResult: emptySession });
+    const emptyEffortLane = new GrokAcpLane(
+      { spawn: async () => ({ process: emptyEffort.process }) },
+      context({ config: { runtimeConfig: { model: { kind: "default" }, reasoningEffort: "high" } } }),
+    );
+    eventsFrom(emptyEffortLane);
+    await expect(emptyEffortLane.start({ text: "effort" })).resolves.toMatchObject({
+      ok: false,
+      reason: "transient_start_failure",
+      error: expect.stringContaining("model catalog is temporarily unavailable"),
+    });
+
+    const first = installServer({ initializeResult: emptyInit, sessionResult: emptySession });
+    const second = installServer();
+    let opens = 0;
+    const openSpy = vi.spyOn(GrokDriver.prototype, "openLane").mockImplementation(async (ctx) => {
+      const server = opens++ === 0 ? first : second;
+      return new GrokAcpLane({ spawn: async () => ({ process: server.process }) }, ctx);
+    });
+    const workingDirectory = await mkdtemp(join(tmpdir(), "grok-empty-retry-"));
+    try {
+      const opened = await createAgentDriverSdk({ host: createFakeAgentDriverHost() }).open({
+        backend: "grok",
+        config: { model: { kind: "named", name: "grok-4.6" } },
+        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "grok-retry" },
+      });
+      if (!opened.ok) throw new Error(opened.error.message);
+      try {
+        expect(await opened.session.start({ id: "retry", kind: "user", text: "hi" })).toMatchObject({ status: "accepted" });
+        expect(openSpy).toHaveBeenCalledTimes(2);
+        expect(second.prompts).toHaveLength(1);
+      } finally {
+        await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+        await opened.session.closed;
+      }
+    } finally {
+      openSpy.mockRestore();
+      await rm(workingDirectory, { recursive: true, force: true });
+    }
+  });
 });

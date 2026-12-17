@@ -37,6 +37,7 @@ function fixture(options: {
   version?: string;
   pollMs?: number;
   hangClose?: boolean;
+  emptyCatalog?: boolean;
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "agy-acp-"));
   roots.push(directory);
@@ -49,9 +50,27 @@ function fixture(options: {
   const effort = { id: "thought_level", type: "select", currentValue: "low", options: [
     { value: "low", name: "Low" }, { value: "high", name: "High" },
   ] };
-  const session = { sessionId: options.resume ?? "native", configOptions: [model, effort], models: {
-    currentModelId: "gemini-default-low", availableModels: [{ modelId: "gemini-flash-high" }, { modelId: "gemini-flash-low" }],
-  } };
+  const session = options.emptyCatalog
+    ? {
+        sessionId: options.resume ?? "orphan-empty",
+        modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+        configOptions: [{
+          id: "mode",
+          name: "Mode",
+          category: "mode",
+          type: "select",
+          currentValue: "default",
+          options: [{ value: "default", name: "Default" }],
+        }],
+      }
+    : {
+        sessionId: options.resume ?? "native",
+        configOptions: [model, effort],
+        models: {
+          currentModelId: "gemini-default-low",
+          availableModels: [{ modelId: "gemini-flash-high" }, { modelId: "gemini-flash-low" }],
+        },
+      };
   const respond = (request: Message, result: unknown) => respondJsonRpc(child, request, result);
   const fail = (request: Message, code: number, message: string) => failJsonRpc(child, request, message, { code });
   const update = (value: object, sessionId = session.sessionId) => sendJsonRpc(child, {
@@ -1263,5 +1282,221 @@ describe("Antigravity CLI native ACP", () => {
       await resumed.session.stop({ reason: "shutdown", forceAfterMs: 0 });
       await resumed.session.closed;
     }
+  });
+
+  it("retries with a fresh process on transient empty ACP model catalog during session/new without resuming the orphan session", async () => {
+    const first = fixture({ version: "1.5.32", emptyCatalog: true, resume: "orphan-session-1" });
+    const second = fixture({ version: "1.5.32", resume: "fresh-session-2" });
+    const spawnSpy = vi.spyOn(AgyDriver.prototype, "spawn")
+      .mockResolvedValueOnce({ process: first.process, stateHome: first.directory })
+      .mockResolvedValueOnce({ process: second.process, stateHome: first.directory });
+    const host = createFakeAgentDriverHost();
+    const opened = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "named", name: "gemini-flash" } },
+      launch: { workingDirectory: first.directory, instructions: { format: "markdown", content: "standing" }, launchId: "agy-empty-retry-new" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const events: Array<{ type: string; backendSessionId?: string }> = [];
+    const collecting = (async () => { for await (const event of opened.session.events) events.push(event as never); })();
+    try {
+      expect(await opened.session.start({ id: "first", kind: "user", text: "hello" })).toMatchObject({ status: "accepted" });
+      expect(spawnSpy).toHaveBeenCalledTimes(2);
+      expect(first.requests.some((request) => request.method === "session/close" && request.params?.sessionId === "orphan-session-1")).toBe(true);
+      expect(first.child.kill).toHaveBeenCalled();
+      expect(first.prompts).toHaveLength(0);
+      expect(second.requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+      expect(second.requests.some((request) => request.method === "session/resume")).toBe(false);
+      expect(second.requests).toContainEqual(expect.objectContaining({
+        method: "session/set_config_option",
+        params: { sessionId: "fresh-session-2", configId: "model", value: "gemini-flash" },
+      }));
+      expect(second.prompts).toHaveLength(1);
+      await vi.waitFor(() => expect(events.filter((event) => event.type === "session_started")).toEqual([
+        expect.objectContaining({ type: "session_started", backendSessionId: "fresh-session-2" }),
+      ]));
+    } finally {
+      await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await opened.session.closed;
+      await collecting;
+    }
+  });
+
+  it("retries empty ACP model catalog on session/resume while preserving the original resumeSessionId and on effort-only default model", async () => {
+    const resumeAttempt1 = fixture({ version: "1.5.32", emptyCatalog: true, resume: "saved-session", listedCwd: undefined });
+    const resumeAttempt2 = fixture({ version: "1.5.32", resume: "saved-session", listedCwd: resumeAttempt1.directory });
+    const spawnSpy = vi.spyOn(AgyDriver.prototype, "spawn")
+      .mockResolvedValueOnce({ process: resumeAttempt1.process, stateHome: resumeAttempt1.directory })
+      .mockResolvedValueOnce({ process: resumeAttempt2.process, stateHome: resumeAttempt1.directory });
+    const host = createFakeAgentDriverHost();
+    const openedResume = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "named", name: "gemini-flash" } },
+      launch: {
+        workingDirectory: resumeAttempt1.directory,
+        instructions: { format: "markdown", content: "standing" },
+        launchId: "agy-empty-retry-resume",
+        resumeSessionId: "saved-session",
+      },
+    });
+    if (!openedResume.ok) throw new Error(openedResume.error.message);
+    const resumeEvents: Array<{ type: string; backendSessionId?: string; acquisition?: unknown }> = [];
+    const collectResume = (async () => { for await (const event of openedResume.session.events) resumeEvents.push(event as never); })();
+    try {
+      expect(await openedResume.session.start({ id: "resume-1", kind: "user", text: "continue" })).toMatchObject({ status: "accepted" });
+      expect(spawnSpy).toHaveBeenCalledTimes(2);
+      expect(resumeAttempt1.child.kill).toHaveBeenCalled();
+      expect(resumeAttempt2.requests).toContainEqual(expect.objectContaining({
+        method: "session/resume",
+        params: expect.objectContaining({ sessionId: "saved-session" }),
+      }));
+      expect(resumeAttempt2.requests.some((request) => request.method === "session/new")).toBe(false);
+      expect(resumeAttempt2.prompts).toHaveLength(1);
+      await vi.waitFor(() => expect(resumeEvents.filter((event) => event.type === "session_started")).toEqual([
+        expect.objectContaining({
+          type: "session_started",
+          backendSessionId: "saved-session",
+        }),
+      ]));
+      expect(openedResume.session.snapshot().acquisition).toEqual({ status: "resumed", evidence: "native_api" });
+    } finally {
+      await openedResume.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await openedResume.session.closed;
+      await collectResume;
+    }
+
+    spawnSpy.mockReset();
+    const effortAttempt1 = fixture({ version: "1.5.32", emptyCatalog: true, resume: "orphan-effort" });
+    const effortAttempt2 = fixture({ version: "1.5.32", resume: "effort-session" });
+    spawnSpy
+      .mockResolvedValueOnce({ process: effortAttempt1.process, stateHome: effortAttempt1.directory })
+      .mockResolvedValueOnce({ process: effortAttempt2.process, stateHome: effortAttempt1.directory });
+    const openedEffort = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "default" }, reasoningEffort: "high" },
+      launch: { workingDirectory: effortAttempt1.directory, instructions: { format: "markdown", content: "standing" }, launchId: "agy-empty-retry-effort" },
+    });
+    if (!openedEffort.ok) throw new Error(openedEffort.error.message);
+    try {
+      expect(await openedEffort.session.start({ id: "effort-1", kind: "user", text: "think hard" })).toMatchObject({ status: "accepted" });
+      expect(spawnSpy).toHaveBeenCalledTimes(2);
+      expect(effortAttempt1.child.kill).toHaveBeenCalled();
+      expect(effortAttempt2.requests).toContainEqual(expect.objectContaining({
+        method: "session/set_config_option",
+        params: { sessionId: "effort-session", configId: "thought_level", value: "high" },
+      }));
+      expect(effortAttempt2.prompts).toHaveLength(1);
+    } finally {
+      await openedEffort.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await openedEffort.session.closed;
+    }
+  });
+
+  it("surfaces retryable failed_to_start after exhausting empty-catalog retries and keeps non-empty missing models fast-failing as incompatible_configuration", async () => {
+    const a1 = fixture({ version: "1.5.32", emptyCatalog: true, resume: "e1" });
+    const a2 = fixture({ version: "1.5.32", emptyCatalog: true, resume: "e2" });
+    const a3 = fixture({ version: "1.5.32", emptyCatalog: true, resume: "e3" });
+    const exhaustedSpawn = vi.spyOn(AgyDriver.prototype, "spawn")
+      .mockResolvedValueOnce({ process: a1.process, stateHome: a1.directory })
+      .mockResolvedValueOnce({ process: a2.process, stateHome: a1.directory })
+      .mockResolvedValueOnce({ process: a3.process, stateHome: a1.directory });
+    const host = createFakeAgentDriverHost();
+    const opened = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "named", name: "gemini-flash" } },
+      launch: { workingDirectory: a1.directory, instructions: { format: "markdown", content: "standing" }, launchId: "agy-empty-exhausted" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    try {
+      const receipt = await opened.session.start({ id: "first", kind: "user", text: "hello" });
+      expect(receipt).toMatchObject({
+        status: "rejected",
+        reason: "runtime_unavailable",
+        error: {
+          category: "process",
+          code: "failed_to_start",
+          retryable: true,
+          message: expect.stringContaining("Antigravity CLI model catalog is temporarily unavailable"),
+        },
+      });
+      expect(exhaustedSpawn).toHaveBeenCalledTimes(3);
+      expect(a1.child.kill).toHaveBeenCalled();
+      expect(a2.child.kill).toHaveBeenCalled();
+      expect(a3.child.kill).toHaveBeenCalled();
+      expect(await opened.session.closed).toMatchObject({
+        outcome: "failed_to_start",
+        error: { code: "failed_to_start", retryable: true },
+      });
+    } finally {
+      await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    }
+
+    exhaustedSpawn.mockReset();
+    const nonEmpty = fixture({ version: "1.5.32" });
+    exhaustedSpawn.mockResolvedValueOnce({ process: nonEmpty.process, stateHome: nonEmpty.directory });
+    const missingModel = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "named", name: "nonexistent-model" } },
+      launch: { workingDirectory: nonEmpty.directory, instructions: { format: "markdown", content: "standing" }, launchId: "agy-missing-model" },
+    });
+    if (!missingModel.ok) throw new Error(missingModel.error.message);
+    try {
+      const receipt = await missingModel.session.start({ id: "missing", kind: "user", text: "hello" });
+      expect(receipt).toMatchObject({
+        status: "rejected",
+        reason: "runtime_unavailable",
+        error: {
+          category: "configuration",
+          code: "incompatible_configuration",
+          retryable: false,
+          message: "Configured Antigravity CLI model is unavailable",
+        },
+      });
+      expect(exhaustedSpawn).toHaveBeenCalledTimes(1);
+      expect(nonEmpty.child.kill).toHaveBeenCalled();
+      expect(nonEmpty.prompts).toHaveLength(0);
+    } finally {
+      await missingModel.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    }
+  });
+
+  it("classifies empty ACP model catalog as transient_start_failure at the lane boundary and cancels retry backoff on session.stop()", async () => {
+    const direct = fixture({ version: "1.5.32", emptyCatalog: true, resume: "orphan-direct" });
+    const directLane = new AgyAcpLane(
+      { spawn: async () => ({ process: direct.process, stateHome: direct.directory }) },
+      { ...direct.ctx, config: { runtimeConfig: { model: { kind: "named", name: "gemini-flash" } } } },
+      { handshakeTimeoutMs: 100 },
+    );
+    expect(await directLane.start({ text: "hello" })).toEqual({
+      ok: false,
+      reason: "transient_start_failure",
+      error: "Antigravity CLI model catalog is temporarily unavailable",
+    });
+    expect(direct.requests.some((request) => request.method === "session/close" && request.params?.sessionId === "orphan-direct")).toBe(true);
+    expect(direct.child.kill).toHaveBeenCalled();
+
+    let firstKilled!: () => void;
+    const killedPromise = new Promise<void>((resolve) => { firstKilled = resolve; });
+    const first = fixture({ version: "1.5.32", emptyCatalog: true, resume: "orphan-cancel" });
+    const originalKill = first.child.kill;
+    first.child.kill = vi.fn((signal?: Parameters<typeof originalKill>[0]) => {
+      const result = originalKill(signal);
+      firstKilled();
+      return result;
+    });
+    const spawn = vi.spyOn(AgyDriver.prototype, "spawn").mockResolvedValue({ process: first.process, stateHome: first.directory });
+    const host = createFakeAgentDriverHost();
+    const opened = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "named", name: "gemini-flash" } },
+      launch: { workingDirectory: first.directory, instructions: { format: "markdown", content: "standing" }, launchId: "agy-cancel-backoff" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const starting = opened.session.start({ id: "cancel-1", kind: "user", text: "hello" });
+    await killedPromise;
+    await opened.session.stop({ reason: "owner_request", forceAfterMs: 0 });
+    expect(await starting).toEqual({ status: "rejected", reason: "closed" });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(first.prompts).toHaveLength(0);
   });
 });

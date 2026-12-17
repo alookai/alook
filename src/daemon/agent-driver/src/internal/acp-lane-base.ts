@@ -23,6 +23,7 @@ import { asRecord } from "./utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 export const ACP_HANDSHAKE_TIMEOUT_MS = 15_000;
+const TRANSIENT_START_CLOSE_BUDGET_MS = 250;
 export const ACP_PROMPT_STOP_REASONS = new Set([
   "end_turn",
   "max_tokens",
@@ -83,6 +84,7 @@ interface AcpLaneConfig {
 export class AcpResetRequiredError extends Error {}
 export class AcpIncompatibleError extends Error {}
 export class AcpAuthenticationError extends Error {}
+export class AcpTransientStartError extends Error {}
 
 export class AcpRpcError extends Error {
   constructor(
@@ -225,7 +227,11 @@ export abstract class AcpLaneBase<
       // LogicalAgentSession owns failed-start settlement. Do not let the child
       // exit caused by this cleanup race that admission into a false crash.
       this.suppressExit = true;
-      await this.stop({ reason: "failed_start", forceAfterMs: 0 }).catch(() => {});
+      const forceAfterMs = error instanceof AcpTransientStartError ? TRANSIENT_START_CLOSE_BUDGET_MS : 0;
+      await this.stop({ reason: "failed_start", forceAfterMs }).catch(() => {});
+      if (error instanceof AcpTransientStartError) {
+        return { ok: false, reason: "transient_start_failure", error: error.message };
+      }
       if (error instanceof AcpResetRequiredError) {
         return { ok: false, reason: "reset_required", error: error.message };
       }
