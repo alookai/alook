@@ -9,7 +9,16 @@ vi.mock("./changelog.module.css", () => ({
 
 describe("ChangelogPage", () => {
   it("exports canonical metadata with Alook siteName", () => {
-    expect(metadata.title).toEqual({ absolute: "Changelog — Alook" });
+    expect(metadata.title).toEqual({ absolute: "Alook Changelog — Product Updates & Release History" });
+    const titleText =
+      typeof metadata.title === "object" && metadata.title !== null && "absolute" in metadata.title
+        ? metadata.title.absolute
+        : "";
+    expect(titleText.length).toBeGreaterThanOrEqual(50);
+    expect(titleText.length).toBeLessThanOrEqual(58);
+    expect(typeof metadata.description).toBe("string");
+    expect(metadata.description!.length).toBeGreaterThanOrEqual(140);
+    expect(metadata.description!.length).toBeLessThanOrEqual(160);
     expect(metadata.alternates?.canonical).toBe("https://alook.ai/changelog");
     expect(metadata.openGraph).toMatchObject({
       siteName: "Alook",

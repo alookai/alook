@@ -144,9 +144,15 @@ describe("Compare marketing pages", () => {
     expect(hermesContainer.querySelector('a[href="/blog/hermes-agent-alternatives"]')).not.toBeNull()
   })
 
-  it("links alook-vs-grok-bot to /blog/grok-bot-alternatives in the sources bar", () => {
-    const page = getComparisonPage("alook-vs-grok-bot")!
-    const { container } = render(<CompareDetailView page={page} />)
-    expect(container.querySelector('a[href="/blog/grok-bot-alternatives"]')).not.toBeNull()
+  it("links alook-vs-grok-bot and alook-vs-openclaw to their alternatives guides in the sources bar", () => {
+    for (const [slug, expectedHref] of [
+      ["alook-vs-grok-bot", "/blog/grok-bot-alternatives"],
+      ["alook-vs-openclaw", "/blog/openclaw-alternatives"],
+    ] as const) {
+      const page = getComparisonPage(slug)!
+      const { container, unmount } = render(<CompareDetailView page={page} />)
+      expect(container.querySelector(`a[href="${expectedHref}"]`)).not.toBeNull()
+      unmount()
+    }
   })
 })
