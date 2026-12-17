@@ -38,10 +38,10 @@ export async function handleRateLimit(
   if (!automation && (!isPositiveFiniteNumber(windowMs) || !isPositiveFiniteNumber(max))) {
     return new Response("windowMs and max must be positive numbers", { status: 400 })
   }
-  // Short fixed windows (<= 60s) share 16 warm in-memory shards in `wnam`;
-  // long fixed windows (> 60s) stay on durable `wnam:` DOs, and 24h rolling
-  // `automation:` DOs remain strictly transactional.
-  const useSharded = !automation && isShardedFixedWindow(windowMs as number)
+  // Short fixed windows (<= 60s) and webhook:coalesce (<= 1h) share 16 warm
+  // in-memory shards in `wnam`; other long fixed windows (> 60s) stay on durable
+  // `wnam:` DOs, and 24h rolling `automation:` DOs remain strictly transactional.
+  const useSharded = !automation && isShardedFixedWindow(windowMs as number, name)
   const doName = automation
     ? `automation:${name}:${key}`
     : useSharded

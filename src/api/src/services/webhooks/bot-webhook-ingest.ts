@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid"
-import { BOT_IM_MAX_ALLOWED_SENDERS, BOT_IM_MAX_ATTACHMENTS, BOT_WEBHOOK_MAX_BODY_BYTES, BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SUMMARY_MAX_LENGTH, MAX_ATTACHMENT_SIZE_BYTES, buildBotImEventLine, buildBotWebhookEventPrompt, createLogger, formatGenericWebhookEvent, formatGitHubWebhookEvent, formatGitLabWebhookEvent, formatLinearWebhookEvent, formatSentryWebhookEvent, formatStandardWebhookEvent, formatStripeWebhookEvent, formatVercelWebhookEvent, isFeishuFamilyProvider, matchesWebhookEventFilter, resolveFeishuRegion, type BotImAttachmentRef, type FormattedWebhookEvent, type StoredBotWebhook } from "@alook/shared"
+import { BOT_IM_MAX_ALLOWED_SENDERS, BOT_IM_MAX_ATTACHMENTS, BOT_WEBHOOK_MAX_BODY_BYTES, BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SUMMARY_MAX_LENGTH, MAX_ATTACHMENT_SIZE_BYTES, buildBotImEventLine, buildBotWebhookEventPrompt, createLogger, formatGenericWebhookEvent, formatGitHubWebhookEvent, formatGitLabWebhookEvent, formatLinearWebhookEvent, formatSentryWebhookEvent, formatStandardWebhookEvent, formatStripeWebhookEvent, formatVercelWebhookEvent, isFeishuFamilyProvider, matchesWebhookEventFilter, matchesWebhookPayloadFilter, resolveFeishuRegion, resolveWebhookCoalesceKey, type BotImAttachmentRef, type FormattedWebhookEvent, type StoredBotWebhook } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import {
@@ -621,6 +621,7 @@ export async function ingestBotWebhook(
 
   let formatted: FormattedWebhookEvent
   let externalDeliveryId: string | null = null
+  let parsedPayload: unknown = undefined
 
   switch (meta.protocol) {
     case "github": {
@@ -642,6 +643,7 @@ export async function ingestBotWebhook(
         : bodyResult.text
       const parsed = parseJsonBody(jsonSource)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
 
       formatted = formatGitHubWebhookEvent(ghEvent, parsed.value)
       if (ghEvent === "ping") {
@@ -672,6 +674,7 @@ export async function ingestBotWebhook(
 
       const parsed = parseJsonBody(bodyResult.text)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
       externalDeliveryId = req.headers.get("linear-delivery")?.trim() || null
       formatted = formatLinearWebhookEvent(req.headers.get("linear-event"), parsed.value)
       break
@@ -688,6 +691,7 @@ export async function ingestBotWebhook(
 
       const parsed = parseJsonBody(bodyResult.text)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
       externalDeliveryId = req.headers.get("request-id")?.trim() || null
       formatted = formatSentryWebhookEvent(req.headers.get("sentry-hook-resource"), parsed.value)
       break
@@ -704,6 +708,7 @@ export async function ingestBotWebhook(
 
       const parsed = parseJsonBody(bodyResult.text)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
       externalDeliveryId = getStringField(parsed.value, "id")
       formatted = formatStripeWebhookEvent(parsed.value)
       break
@@ -720,6 +725,7 @@ export async function ingestBotWebhook(
 
       const parsed = parseJsonBody(bodyResult.text)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
       externalDeliveryId = getStringField(parsed.value, "id")
       formatted = formatVercelWebhookEvent(parsed.value)
       break
@@ -732,6 +738,7 @@ export async function ingestBotWebhook(
 
       const parsed = parseJsonBody(bodyResult.text)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
       externalDeliveryId =
         req.headers.get("x-gitlab-event-uuid")?.trim() ||
         req.headers.get("x-gitlab-delivery")?.trim() ||
@@ -750,6 +757,7 @@ export async function ingestBotWebhook(
 
       const parsed = parseJsonBody(bodyResult.text)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      parsedPayload = parsed.value
       externalDeliveryId = msgId?.trim() || null
       formatted = formatStandardWebhookEvent(meta.label, parsed.value)
       break
@@ -763,9 +771,19 @@ export async function ingestBotWebhook(
         req.headers.get("x-alook-delivery")?.trim() ||
         req.headers.get("idempotency-key")?.trim() ||
         null
+      const contentType = req.headers.get("content-type")
+      const trimmed = bodyResult.text.trim()
+      const looksJson =
+        (contentType?.toLowerCase().includes("json") ?? false) ||
+        trimmed.startsWith("{") ||
+        trimmed.startsWith("[")
+      if (looksJson && trimmed.length > 0) {
+        const parsed = parseJsonBody(trimmed)
+        if (parsed.ok) parsedPayload = parsed.value
+      }
       formatted = formatGenericWebhookEvent(
         bodyResult.text,
-        req.headers.get("content-type"),
+        contentType,
         req.headers.get("x-webhook-event")?.trim() || null,
         webhook.provider === "generic" ? undefined : meta.label,
       )
@@ -789,6 +807,43 @@ export async function ingestBotWebhook(
       lastError: "event_filtered",
     })
     return jsonResponse({ ok: true, ignored: "event_filtered" })
+  }
+
+  if (!matchesWebhookPayloadFilter(parsedPayload, webhook.payloadFilter)) {
+    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
+      webhookId: webhook.id,
+      ownerUserId: webhook.ownerUserId,
+      botUserId: webhook.botUserId,
+      externalDeliveryId,
+      eventType: formatted.eventType,
+      summary: formatted.summary,
+      promptText: "",
+      status: "ignored",
+      lastError: "payload_filtered",
+    })
+    return jsonResponse({ ok: true, ignored: "payload_filtered" })
+  }
+
+  if (webhook.coalesce) {
+    const coalesceKey = resolveWebhookCoalesceKey(
+      parsedPayload,
+      formatted.eventType,
+      webhook.coalesce.keyPath,
+    )
+    const keyHash = (await hashBotWebhookToken(coalesceKey)).slice(0, 32)
+    const coalesceLimit = await checkRateLimit(
+      env,
+      "webhook:coalesce",
+      `${webhook.id}:${keyHash}`,
+      { windowMs: webhook.coalesce.windowSec * 1000 },
+    )
+    if (!coalesceLimit.allowed) {
+      return jsonResponse({
+        ok: true,
+        ignored: "coalesced",
+        retryAfterSec: coalesceLimit.retryAfterSec,
+      })
+    }
   }
 
   const deliveryId = `whd_${nanoid(16)}`

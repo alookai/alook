@@ -1,13 +1,15 @@
-import type { RateLimitResult } from "@alook/shared"
+import { BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC, type RateLimitResult } from "@alook/shared"
 
 export const RATE_LIMIT_SHARD_COUNT = 16
 export const SHARDED_WINDOW_MAX_MS = 60_000
+export const SHARDED_COALESCE_WINDOW_MAX_MS = BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC * 1_000
 export const MAX_KEYS_PER_SCOPE_PER_SHARD = 4_096
 export const MAX_SCOPES_PER_SHARD = 64
 
 const SHARD_PREFIX = "wnam-shard:"
 const SWEEP_THRESHOLD = 256
 const SWEEP_INTERVAL_MS = 10_000
+const EVICT_OLDEST_ON_FULL_SCOPES = new Set(["webhook:coalesce"])
 
 interface HotWindowEntry {
   count: number
@@ -28,8 +30,12 @@ export function isPositiveFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
 }
 
-export function isShardedFixedWindow(windowMs: number): boolean {
-  return isPositiveFiniteNumber(windowMs) && windowMs <= SHARDED_WINDOW_MAX_MS
+export function isShardedFixedWindow(windowMs: number, scope?: string): boolean {
+  if (!isPositiveFiniteNumber(windowMs)) return false
+  if (scope && EVICT_OLDEST_ON_FULL_SCOPES.has(scope)) {
+    return windowMs <= SHARDED_COALESCE_WINDOW_MAX_MS
+  }
+  return windowMs <= SHARDED_WINDOW_MAX_MS
 }
 
 function hashShardInput(input: string): number {
@@ -85,8 +91,12 @@ export class ShardedFixedWindowStore {
     bucket.lastSweepAt = now
   }
 
-  private evictOldestSingleHit(bucket: ScopeBucket, max: number): boolean {
-    const victimKey = max > 1 ? bucket.singleHitKeys.values().next().value : undefined
+  private evictOldestSingleHit(bucket: ScopeBucket, scope: string, max: number): boolean {
+    const victimKey = EVICT_OLDEST_ON_FULL_SCOPES.has(scope)
+      ? bucket.entries.keys().next().value
+      : max > 1
+        ? bucket.singleHitKeys.values().next().value
+        : undefined
     if (victimKey === undefined) {
       if (bucket.earliestExpiryDirty) {
         let earliest = Number.POSITIVE_INFINITY
@@ -169,9 +179,14 @@ export class ShardedFixedWindowStore {
     if (existing) {
       if (now - existing.windowStart >= windowMs) {
         const windowEnd = now + windowMs
-        existing.count = 1
-        existing.windowStart = now
-        existing.windowEnd = windowEnd
+        if (EVICT_OLDEST_ON_FULL_SCOPES.has(scope)) {
+          bucket.entries.delete(key)
+          bucket.entries.set(key, { count: 1, windowStart: now, windowEnd })
+        } else {
+          existing.count = 1
+          existing.windowStart = now
+          existing.windowEnd = windowEnd
+        }
         bucket.singleHitKeys.delete(key)
         bucket.singleHitKeys.add(key)
         if (bucket.entries.size === 1) {
@@ -231,7 +246,7 @@ export class ShardedFixedWindowStore {
         this.sweepScope(bucket, now)
       }
       if (bucket.entries.size >= this.maxKeysPerScope) {
-        if (!this.evictOldestSingleHit(bucket, max)) {
+        if (!this.evictOldestSingleHit(bucket, scope, max)) {
           return {
             allowed: false,
             retryAfterSec: toRetryAfterSec(bucket.earliestExpiryMs, now),

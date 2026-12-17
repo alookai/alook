@@ -194,6 +194,8 @@ function makeWebhook(overrides: Partial<BotWebhookSummary> = {}): BotWebhookSumm
     machineOnline: true,
     daemonLastError: null,
     eventFilter: null,
+    payloadFilter: null,
+    coalesce: null,
     instruction: "",
     enabled: true,
     lastTriggeredAt: null,
@@ -379,11 +381,17 @@ describe("Bot form close guard and edit Save disable", () => {
     fireEvent.change(nameInput, { target: { value: "alook CI" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
 
-    // Editing eventFilter marks draft dirty, and reverting clears dirty.
+    // Editing eventFilter or coalesce marks draft dirty, and reverting clears dirty.
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     const filterInput = view.getByTestId(tid.botWebhookEventFilterInput)
     fireEvent.change(filterInput, { target: { value: "workflow_run.completed" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
     fireEvent.change(filterInput, { target: { value: "" } })
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+    const coalesceInput = view.getByTestId(tid.botWebhookCoalesceWindow)
+    fireEvent.change(coalesceInput, { target: { value: "60" } })
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
+    fireEvent.change(coalesceInput, { target: { value: "" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
 
     // Re-dirty and test outer sheet swipe cancel + Keep editing + Cancel Discard.

@@ -10,7 +10,7 @@
     "server-output": 4,
     "composition": 445,
     "environment": 24,
-    "direct": 201,
+    "direct": 202,
     "nonvisual": 32
   },
   "entries": [
@@ -2548,6 +2548,7 @@
         "ImPairingCodeWell",
         "MonoInputField",
         "SetupStepsList",
+        "TriggerProposalFilterDetails",
         "WeChatQrStage"
       ],
       "kind": "composition",
@@ -2562,6 +2563,24 @@
         }
       ],
       "reason": "Shared Trigger UI primitives reused by both BotWebhooksSheet and BotTriggerRequestCard."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-webhook-filter-fields.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotWebhookFilterBadges",
+        "BotWebhookFilterFields",
+        "PayloadRuleRow",
+        "RuleSelect"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-bot-webhook-payload-filter--filter-fields-light",
+          "region": "Webhook payload filter rule builder, storm coalescing inputs, and list filter pills"
+        }
+      ],
+      "reason": "The authored story mounts BotWebhookFilterFields and BotWebhookFilterBadges directly with realistic multi-operator rules and coalescing configuration."
     },
     {
       "source": "src/web/src/components/community/bots/bot-webhooks-sheet.tsx",
@@ -11870,6 +11889,36 @@
       "title": "Web/Business/Bot model",
       "name": "Mismatches",
       "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-webhook-payload-filter--filter-fields-light",
+      "title": "Web/Business/Bot Webhook Payload Filter",
+      "name": "Filter Fields Light",
+      "source": "src/storybook/stories/business/bot-webhook-filters.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-webhook-payload-filter--filter-fields-dark",
+      "title": "Web/Business/Bot Webhook Payload Filter",
+      "name": "Filter Fields Dark",
+      "source": "src/storybook/stories/business/bot-webhook-filters.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-webhook-payload-filter--approval-card-light",
+      "title": "Web/Business/Bot Webhook Payload Filter",
+      "name": "Approval Card Light",
+      "source": "src/storybook/stories/business/bot-webhook-filters.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-webhook-payload-filter--approval-card-dark",
+      "title": "Web/Business/Bot Webhook Payload Filter",
+      "name": "Approval Card Dark",
+      "source": "src/storybook/stories/business/bot-webhook-filters.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-webhook-payload-filter--interactive-sheet",
+      "title": "Web/Business/Bot Webhook Payload Filter",
+      "name": "Interactive Sheet",
+      "source": "src/storybook/stories/business/bot-webhook-filters.stories.tsx"
     },
     {
       "id": "web-business-botworkingbadge--owner-with-parallel-tasks",

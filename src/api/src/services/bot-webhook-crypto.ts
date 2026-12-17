@@ -255,6 +255,8 @@ export function toBotWebhookSummary(
     machineOnline,
     daemonLastError: row.config.daemonLastError ?? null,
     eventFilter: row.eventFilter,
+    payloadFilter: row.category === "webhook" ? row.payloadFilter : null,
+    coalesce: row.category === "webhook" ? row.coalesce : null,
     instruction: row.instruction,
     enabled: row.enabled,
     lastTriggeredAt:

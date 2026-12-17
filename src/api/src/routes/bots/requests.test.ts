@@ -29,6 +29,9 @@ const mockGetBotBinding = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockGetBotWakeContext = vi.fn()
 const mockCreateBotWebhook = vi.fn()
+const mockGetBotWebhookById = vi.fn()
+const mockUpdateBotWebhook = vi.fn()
+const mockGetLatestDeliveryForWebhook = vi.fn()
 const mockGetMachineByIdForUser = vi.fn()
 const mockEnsureNewSiblingBotFriendships = vi.fn()
 const mockCreateOrGetDM = vi.fn()
@@ -89,6 +92,10 @@ vi.mock("@alook/shared/db", async () => {
       communityBotWebhook: {
         ...actual.queries.communityBotWebhook,
         createBotWebhook: (...args: unknown[]) => mockCreateBotWebhook(...args),
+        getBotWebhookById: (...args: unknown[]) => mockGetBotWebhookById(...args),
+        updateBotWebhook: (...args: unknown[]) => mockUpdateBotWebhook(...args),
+        getLatestDeliveryForWebhook: (...args: unknown[]) =>
+          mockGetLatestDeliveryForWebhook(...args),
       },
       communityBotCreation: {
         ...actual.queries.communityBotCreation,
@@ -406,6 +413,8 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         outboundCredsEnc: null,
         config: { ...DEFAULT_BOT_IM_CONFIG },
         eventFilter: null,
+        payloadFilter: null,
+        coalesce: null,
         instruction: "Watch PRs",
         enabled: true,
         lastTriggeredAtMs: null,
@@ -507,6 +516,195 @@ describe("community bots creation-requests and trigger-requests routes", () => {
       cardMessageId: "msg-cr-wt-1",
       dmRef: null,
       hint: "Your owner must approve this request in the work thread before any bots are created.",
+    })
+  })
+
+  it("round-trips payloadFilter and coalesce through trigger-request approval (create & update clear)", async () => {
+    const payloadFilter = {
+      match: "all" as const,
+      rules: [{ path: "workflow_run.conclusion", op: "eq" as const, value: "failure" }],
+    }
+    const coalesce = { windowSec: 60, keyPath: "workflow_run.name" }
+
+    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-pf-1",
+      row: {
+        id: "tr-pf-1",
+        requesterId: "bot-1",
+        channelId: "dm-1",
+        messageId: "msg-tr-pf-1",
+        spec: {
+          action: "create",
+          provider: "github",
+          targetName: "GH Filtered",
+          create: {
+            name: "GH Filtered",
+            eventFilter: ["workflow_run.completed"],
+            payloadFilter,
+            coalesce,
+            instruction: "Watch CI",
+          },
+        },
+      },
+    })
+    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    mockGetMachineByIdForUser.mockResolvedValueOnce({
+      id: "mach-1",
+      displayName: "Mac",
+      hostname: "mac.local",
+      status: "online",
+    })
+    mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
+      ok: true,
+      webhook: {
+        id: "wh-pf-new",
+        ownerUserId: "owner-1",
+        botUserId: "bot-1",
+        name: input.name,
+        provider: "github",
+        category: "webhook",
+        transport: "cloud_webhook",
+        tokenHash: "hash",
+        signingSecretEnc: "v1:aa:bb",
+        outboundCredsEnc: null,
+        config: { ...DEFAULT_BOT_IM_CONFIG },
+        eventFilter: input.eventFilter,
+        payloadFilter: input.payloadFilter ?? null,
+        coalesce: input.coalesce ?? null,
+        instruction: input.instruction,
+        enabled: true,
+        lastTriggeredAtMs: null,
+        createdAtMs: 1_700_000_000_000,
+        updatedAtMs: 1_700_000_000_000,
+      },
+    }))
+    mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: {
+        id: "tr-pf-1",
+        requesterId: "bot-1",
+        channelId: "dm-1",
+        messageId: "msg-tr-pf-1",
+        spec: { action: "create", provider: "github", targetName: "GH Filtered" },
+      },
+    })
+    mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-1", status: "approved" })
+
+    const createApproved = await app.request(
+      "https://alook.ai/api/community/bots/trigger-requests/tr-pf-1",
+      {
+        method: "PATCH",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ decision: "approve" }),
+      },
+      makeEnv(),
+    )
+    expect(createApproved.status).toBe(200)
+    await expect(createApproved.json()).resolves.toMatchObject({
+      webhook: { id: "wh-pf-new", payloadFilter, coalesce },
+    })
+
+    // Update approval clearing payloadFilter to null
+    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-pf-2",
+      row: {
+        id: "tr-pf-2",
+        requesterId: "bot-1",
+        channelId: "dm-1",
+        messageId: "msg-tr-pf-2",
+        spec: {
+          action: "update",
+          provider: "github",
+          targetTriggerId: "wh-pf-new",
+          targetName: "GH Filtered",
+          update: { payloadFilter: null, coalesce: null },
+        },
+      },
+    })
+    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    mockGetLatestDeliveryForWebhook.mockResolvedValueOnce(null)
+    mockGetMachineByIdForUser.mockResolvedValueOnce({
+      id: "mach-1",
+      displayName: "Mac",
+      hostname: "mac.local",
+      status: "online",
+    })
+    mockGetBotWebhookById.mockResolvedValueOnce({
+      id: "wh-pf-new",
+      ownerUserId: "owner-1",
+      botUserId: "bot-1",
+      name: "GH Filtered",
+      provider: "github",
+      category: "webhook",
+      transport: "cloud_webhook",
+      tokenHash: "hash",
+      signingSecretEnc: "v1:aa:bb",
+      outboundCredsEnc: null,
+      config: { ...DEFAULT_BOT_IM_CONFIG },
+      eventFilter: ["workflow_run.completed"],
+      payloadFilter,
+      coalesce,
+      instruction: "Watch CI",
+      enabled: true,
+      lastTriggeredAtMs: null,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+    })
+    mockUpdateBotWebhook.mockImplementationOnce(async (_db, _o, _b, _id, patch) => ({
+      id: "wh-pf-new",
+      ownerUserId: "owner-1",
+      botUserId: "bot-1",
+      name: "GH Filtered",
+      provider: "github",
+      category: "webhook",
+      transport: "cloud_webhook",
+      tokenHash: "hash",
+      signingSecretEnc: "v1:aa:bb",
+      outboundCredsEnc: null,
+      config: { ...DEFAULT_BOT_IM_CONFIG },
+      eventFilter: ["workflow_run.completed"],
+      payloadFilter: patch.runtimeConfig?.payloadFilter ?? null,
+      coalesce: patch.runtimeConfig?.coalesce ?? null,
+      instruction: "Watch CI",
+      enabled: true,
+      lastTriggeredAtMs: null,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+    }))
+    mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: {
+        id: "tr-pf-2",
+        requesterId: "bot-1",
+        channelId: "dm-1",
+        messageId: "msg-tr-pf-2",
+        spec: { action: "update", provider: "github", targetName: "GH Filtered" },
+      },
+    })
+    mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-2", status: "approved" })
+
+    const updateApproved = await app.request(
+      "https://alook.ai/api/community/bots/trigger-requests/tr-pf-2",
+      {
+        method: "PATCH",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ decision: "approve" }),
+      },
+      makeEnv(),
+    )
+    expect(updateApproved.status).toBe(200)
+    await expect(updateApproved.json()).resolves.toMatchObject({
+      webhook: { id: "wh-pf-new", payloadFilter: null, coalesce: null },
     })
   })
 })

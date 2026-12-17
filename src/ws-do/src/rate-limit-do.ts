@@ -318,7 +318,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       if (
         typeof scope !== "string" || scope.length === 0 ||
         typeof key !== "string" || key.length === 0 ||
-        !isPositiveFiniteNumber(windowMs) || !isShardedFixedWindow(windowMs) ||
+        !isPositiveFiniteNumber(windowMs) || !isShardedFixedWindow(windowMs, scope) ||
         !isPositiveFiniteNumber(max)
       ) {
         return new Response("invalid sharded rate limit request", { status: 400 })

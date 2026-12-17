@@ -120,8 +120,8 @@ export function registerPlatformCommands(
     .option("--deliveries", "list recent deliveries for --id (optional --limit 1-50)")
     .option("--test", "send a synthetic test delivery for --id")
     .option("--qr", "check WeChat QR/connection status for --id")
-    .option("--create", "request owner-approved creation of a trigger/IM (pass --json <json> or --stdin; required: provider, name, reason; never include secret fields)")
-    .option("--update", "request owner-approved update of --id (pass --json <json> or --stdin; required: reason and at least one field; set updateCredentials:true to ask owner to enter/replace secrets on the card)")
+    .option("--create", "request owner-approved creation of a trigger/IM (pass --json <json> or --stdin; required: provider, name, reason; optional webhook fields: eventFilter, payloadFilter, coalesce; never include secret fields)")
+    .option("--update", "request owner-approved update of --id (pass --json <json> or --stdin; required: reason and at least one field; supports eventFilter, payloadFilter, coalesce (null clears); set updateCredentials:true to ask owner to enter/replace secrets on the card)")
     .option("--delete", "request owner-approved deletion of --id (requires --reason)")
     .option("--allow-sender <senderId>", "request owner-approved IM allowlist addition for --id (requires --reason)")
     .option("--id <triggerId>", "target trigger ID (wh_...)")
@@ -129,6 +129,12 @@ export function registerPlatformCommands(
     .option("--stdin", "read non-secret JSON payload from non-TTY stdin for --create or --update")
     .option("--reason <text>", "reason shown on the owner DM approval card (required for --delete and --allow-sender)")
     .option("--limit <n>", "max deliveries to return for --deliveries (1-50)")
+    .addHelpText(
+      "after",
+      "\nExamples:\n" +
+        '  alook platform trigger --create --json \'{"provider":"github","name":"CI Failures","eventFilter":["workflow_run.completed"],"payloadFilter":{"match":"all","rules":[{"path":"workflow_run.conclusion","op":"eq","value":"failure"},{"path":"workflow_run.name","op":"neq","value":"Cache Cleanup"}]},"coalesce":{"windowSec":60,"keyPath":"workflow_run.name"},"reason":"Alert only on real CI failures"}\'\n' +
+        '  alook platform trigger --update --id bwh_123 --json \'{"payloadFilter":null,"coalesce":{"windowSec":120},"reason":"Clear payload rules and widen cooldown"}\'\n',
+    )
   trigger.action(async () => {
     const opts = trigger.opts<{
       providers?: boolean | string

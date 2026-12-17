@@ -6,7 +6,11 @@ import {
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
   BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookUpdateSchema,
+  formatCoalesceSummary,
+  formatPayloadFilterRule,
   isFeishuFamilyProvider,
+  type BotWebhookCoalesce,
+  type BotWebhookPayloadFilter,
   type BotWebhookProvider,
 } from "@alook/shared"
 import {
@@ -16,6 +20,7 @@ import {
   Copy,
   RefreshCw,
 } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -705,5 +710,77 @@ export function WeChatQrStage({
         </Button>
       </div>
     </div>
+  )
+}
+
+export function TriggerProposalFilterDetails({
+  mode,
+  eventFilter,
+  payloadFilter,
+  coalesce,
+}: {
+  mode: "create" | "update"
+  eventFilter?: string[] | null
+  payloadFilter?: BotWebhookPayloadFilter | null
+  coalesce?: BotWebhookCoalesce | null
+}) {
+  const showEvent = mode === "update" ? eventFilter !== undefined : Boolean(eventFilter?.length)
+  const showPayload =
+    mode === "update" ? payloadFilter !== undefined : Boolean(payloadFilter?.rules.length)
+  const showCoalesce = mode === "update" ? coalesce !== undefined : Boolean(coalesce)
+  if (!showEvent && !showPayload && !showCoalesce) return null
+
+  return (
+    <>
+      {showEvent ? (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">Event filter</p>
+          {eventFilter && eventFilter.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {eventFilter.map((ev) => (
+                <Badge key={ev} variant="outline" className="max-w-full truncate font-mono font-normal">
+                  {ev}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="text-foreground">Clear filter (accept all events)</p>
+          )}
+        </div>
+      ) : null}
+
+      {showPayload ? (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">
+            {payloadFilter && payloadFilter.rules.length > 0
+              ? `Payload filter · ${payloadFilter.match === "any" ? "Any" : "All"}`
+              : "Payload filter"}
+          </p>
+          {payloadFilter && payloadFilter.rules.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {payloadFilter.rules.map((rule, index) => (
+                <span
+                  key={`${index}:${rule.path}:${rule.op}`}
+                  className="inline-block max-w-full wrap-anywhere rounded-md border border-border/75 bg-muted/40 px-2 py-0.5 font-mono text-xs leading-5 text-foreground"
+                >
+                  {formatPayloadFilterRule(rule)}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-foreground">Clear payload filter</p>
+          )}
+        </div>
+      ) : null}
+
+      {showCoalesce ? (
+        <div className="space-y-0.5">
+          <p className="text-muted-foreground">Storm coalescing</p>
+          <p className={cn("wrap-anywhere text-foreground", coalesce && "font-mono")}>
+            {coalesce ? formatCoalesceSummary(coalesce) : "Disable coalescing"}
+          </p>
+        </div>
+      ) : null}
+    </>
   )
 }

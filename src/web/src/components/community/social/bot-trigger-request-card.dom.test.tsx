@@ -31,6 +31,8 @@ function webhookFixture(overrides: Partial<BotWebhookSummary> = {}): BotWebhookS
     hasOutboundCredentials: false,
     connectionStatus: "connected",
     eventFilter: ["workflow_run.completed"],
+    payloadFilter: null,
+    coalesce: null,
     instruction: "Summarize failed CI jobs.",
     accessPolicy: "allowlist",
     allowedSenders: [],
@@ -780,5 +782,86 @@ describe("BotTriggerRequestCard", () => {
         "declined",
       ),
     )
+  })
+
+  it("renders payloadFilter and coalesce on create/update cards and allows updateCredentials approval with filter changes", async () => {
+    const createReq = requestFixture({
+      requestId: "req-pf-create",
+      action: "create",
+      provider: "github",
+      targetName: "GitHub CI",
+      create: {
+        name: "GitHub CI",
+        eventFilter: ["workflow_run.completed"],
+        payloadFilter: {
+          match: "all",
+          rules: [
+            { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
+            { path: "workflow_run.conclusion", op: "in", value: ["failure", "timed_out"] },
+          ],
+        },
+        coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
+        instruction: "Summarize failures.",
+      },
+    })
+
+    const { rerender } = render(
+      <BotTriggerRequestCard request={createReq} messageId="msg-pf-c" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Payload filter · All")).toBeInTheDocument()
+    expect(screen.getByText('workflow_run.name neq "Cache Cleanup"')).toBeInTheDocument()
+    expect(screen.getByText("workflow_run.conclusion in [failure, timed_out]")).toBeInTheDocument()
+    expect(screen.getByText("Storm coalescing")).toBeInTheDocument()
+    expect(screen.getByText("60s cooldown · by workflow_run.name")).toBeInTheDocument()
+
+    const updateClearReq = requestFixture({
+      requestId: "req-pf-update",
+      action: "update",
+      provider: "stripe",
+      targetTriggerId: "wh-stripe-1",
+      targetName: "Billing alerts",
+      create: undefined,
+      update: {
+        updateCredentials: true,
+        payloadFilter: null,
+        coalesce: null,
+      },
+    })
+    mocks.request.mockResolvedValueOnce({
+      botTrigger: { ...updateClearReq, status: "approved", resolvedAt: "2026-12-17T10:00:00.000Z" },
+      webhook: webhookFixture({ id: "wh-stripe-1", provider: "stripe", name: "Billing alerts" }),
+    })
+
+    rerender(
+      <BotTriggerRequestCard request={updateClearReq} messageId="msg-pf-u" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Clear payload filter")).toBeInTheDocument()
+    expect(screen.getByText("Disable coalescing")).toBeInTheDocument()
+
+    // hasOtherUpdateFields() includes payloadFilter & coalesce, so owner can approve without entering a new secret
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1))
+
+    const updateSetReq = requestFixture({
+      requestId: "req-pf-update-set",
+      action: "update",
+      provider: "sentry",
+      targetTriggerId: "wh-sentry-1",
+      targetName: "Sentry Prod",
+      create: undefined,
+      update: {
+        payloadFilter: {
+          match: "any",
+          rules: [{ path: "data.issue.level", op: "eq", value: "fatal" }],
+        },
+        coalesce: { windowSec: 120, keyPath: null },
+      },
+    })
+    rerender(
+      <BotTriggerRequestCard request={updateSetReq} messageId="msg-pf-us" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Payload filter · Any")).toBeInTheDocument()
+    expect(screen.getByText('data.issue.level eq "fatal"')).toBeInTheDocument()
+    expect(screen.getByText("120s cooldown · per event type")).toBeInTheDocument()
   })
 })

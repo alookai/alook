@@ -21,6 +21,7 @@ import {
   ImPairingCodeWell,
   MonoInputField,
   SetupStepsList,
+  TriggerProposalFilterDetails,
   triggerUrlLabel,
   WeChatQrStage,
 } from "@/components/community/bots/bot-trigger-shared"
@@ -72,6 +73,8 @@ function hasOtherUpdateFields(update: NonNullable<BotTriggerRequestPayload["upda
     update.name !== undefined ||
     update.enabled !== undefined ||
     update.eventFilter !== undefined ||
+    update.payloadFilter !== undefined ||
+    update.coalesce !== undefined ||
     update.instruction !== undefined ||
     update.requireSecret !== undefined ||
     update.rotateCredentials === true ||
@@ -134,6 +137,8 @@ function ProposalDetails({
       (showFeishuAppIdRow && Boolean(spec.feishuAppId)) ||
       (spec.allowedSenders && spec.allowedSenders.length > 0) ||
       (spec.eventFilter && spec.eventFilter.length > 0) ||
+      Boolean(spec.payloadFilter?.rules.length) ||
+      Boolean(spec.coalesce) ||
       Boolean(spec.instruction)
 
     if (!hasDetails) return null
@@ -172,18 +177,12 @@ function ProposalDetails({
           </div>
         ) : null}
 
-        {spec.eventFilter && spec.eventFilter.length > 0 ? (
-          <div className="space-y-1">
-            <p className="text-muted-foreground">Event filter</p>
-            <div className="flex flex-wrap gap-1">
-              {spec.eventFilter.map((ev) => (
-                <Badge key={ev} variant="outline" className="max-w-full truncate font-mono font-normal">
-                  {ev}
-                </Badge>
-              ))}
-            </div>
-          </div>
-        ) : null}
+        <TriggerProposalFilterDetails
+          mode="create"
+          eventFilter={spec.eventFilter}
+          payloadFilter={spec.payloadFilter}
+          coalesce={spec.coalesce}
+        />
 
         {spec.instruction ? (
           <div className="space-y-0.5 rounded-lg bg-muted/40 p-2">
@@ -266,22 +265,12 @@ function ProposalDetails({
           </dl>
         ) : null}
 
-        {u.eventFilter !== undefined ? (
-          <div className="space-y-1">
-            <p className="text-muted-foreground">Event filter</p>
-            {u.eventFilter && u.eventFilter.length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {u.eventFilter.map((ev) => (
-                  <Badge key={ev} variant="outline" className="max-w-full truncate font-mono font-normal">
-                    {ev}
-                  </Badge>
-                ))}
-              </div>
-            ) : (
-              <p className="text-foreground">Clear filter (accept all events)</p>
-            )}
-          </div>
-        ) : null}
+        <TriggerProposalFilterDetails
+          mode="update"
+          eventFilter={u.eventFilter}
+          payloadFilter={u.payloadFilter}
+          coalesce={u.coalesce}
+        />
 
         {u.allowedSenders !== undefined ? (
           <div className="space-y-1">

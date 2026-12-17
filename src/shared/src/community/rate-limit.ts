@@ -38,9 +38,13 @@ export async function checkRateLimit(
 ): Promise<RateLimitResult> {
   const policy: RateLimitPolicy = RATE_LIMITS[name]
   const windowMs = overrides?.windowMs ?? policy.windowMs
-  const multiplier = resolveRateLimitMaxMultiplier(env.RATE_LIMIT_MAX_MULTIPLIER)
+  const ignoreMultiplier = overrides?.ignoreMultiplier ?? policy.ignoreMultiplier === true
+  const multiplier = ignoreMultiplier
+    ? 1
+    : resolveRateLimitMaxMultiplier(env.RATE_LIMIT_MAX_MULTIPLIER)
   const max = (overrides?.max ?? policy.max) * multiplier
-  const unavailable: RateLimitResult = policy.failClosed
+  const failClosed = overrides?.failClosed ?? policy.failClosed === true
+  const unavailable: RateLimitResult = failClosed
     ? { allowed: false, retryAfterSec: 60 }
     : { allowed: true }
   try {

@@ -978,6 +978,16 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/bot-webhook-filter-fields.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-bot-webhook-payload-filter--filter-fields-light",
+        "region": "Webhook payload filter rule builder, storm coalescing inputs, and list filter pills"
+      }
+    ],
+    "reason": "The authored story mounts BotWebhookFilterFields and BotWebhookFilterBadges directly with realistic multi-operator rules and coalescing configuration."
+  },
   "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": {
     "kind": "composition",
     "examples": [

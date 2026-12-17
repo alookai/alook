@@ -108,6 +108,36 @@ export async function submitBotTriggerRequest(
 
   if (input.action === "create") {
     const meta = BOT_WEBHOOK_PROVIDER_META[input.provider]
+    if (meta.category === "im" && (input.payloadFilter != null || input.coalesce != null)) {
+      throw new BotTriggerRequestError(
+        "INVALID_PROPOSAL",
+        "Payload filters and coalescing are only supported on webhook triggers",
+        400,
+        { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
+      )
+    }
+    if (
+      meta.category !== "im"
+      && (
+        input.accessPolicy !== undefined
+        || input.allowedSenders !== undefined
+        || input.requireMentionInGroups !== undefined
+      )
+    ) {
+      throw new BotTriggerRequestError(
+        "INVALID_PROPOSAL",
+        "IM access settings are only supported on IM triggers",
+        400,
+        {
+          field:
+            input.accessPolicy !== undefined
+              ? "accessPolicy"
+              : input.allowedSenders !== undefined
+                ? "allowedSenders"
+                : "requireMentionInGroups",
+        },
+      )
+    }
     if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
       throw new BotTriggerRequestError(
         "INVALID_PROPOSAL",
@@ -135,6 +165,8 @@ export async function submitBotTriggerRequest(
       create: {
         name: input.name,
         ...(input.eventFilter !== undefined ? { eventFilter: input.eventFilter } : {}),
+        ...(input.payloadFilter !== undefined ? { payloadFilter: input.payloadFilter } : {}),
+        ...(input.coalesce !== undefined ? { coalesce: input.coalesce } : {}),
         instruction: input.instruction,
         ...(input.requireSecret !== undefined ? { requireSecret: input.requireSecret } : {}),
         ...(input.feishuRegion !== undefined ? { feishuRegion: input.feishuRegion } : {}),
@@ -157,6 +189,36 @@ export async function submitBotTriggerRequest(
     const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
 
     if (input.action === "update") {
+      if (meta.category === "im" && (input.payloadFilter != null || input.coalesce != null)) {
+        throw new BotTriggerRequestError(
+          "INVALID_PROPOSAL",
+          "Payload filters and coalescing are only supported on webhook triggers",
+          400,
+          { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
+        )
+      }
+      if (
+        meta.category !== "im"
+        && (
+          input.accessPolicy !== undefined
+          || input.allowedSenders !== undefined
+          || input.requireMentionInGroups !== undefined
+        )
+      ) {
+        throw new BotTriggerRequestError(
+          "INVALID_PROPOSAL",
+          "IM access settings are only supported on IM triggers",
+          400,
+          {
+            field:
+              input.accessPolicy !== undefined
+                ? "accessPolicy"
+                : input.allowedSenders !== undefined
+                  ? "allowedSenders"
+                  : "requireMentionInGroups",
+          },
+        )
+      }
       if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
         throw new BotTriggerRequestError(
           "INVALID_PROPOSAL",
@@ -177,6 +239,8 @@ export async function submitBotTriggerRequest(
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
           ...(input.eventFilter !== undefined ? { eventFilter: input.eventFilter } : {}),
+          ...(input.payloadFilter !== undefined ? { payloadFilter: input.payloadFilter } : {}),
+          ...(input.coalesce !== undefined ? { coalesce: input.coalesce } : {}),
           ...(input.instruction !== undefined ? { instruction: input.instruction } : {}),
           ...(input.requireSecret !== undefined ? { requireSecret: input.requireSecret } : {}),
           ...(input.rotateCredentials !== undefined ? { rotateCredentials: input.rotateCredentials } : {}),
