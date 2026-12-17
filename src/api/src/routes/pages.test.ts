@@ -720,7 +720,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(badName.status).toBe(400)
 
-    // P1-3: Reject PUT /:id/cover on slides/docs and defensively delete any legacy page-covers/<id> on DELETE
+    // Slides support 16:10 covers via PUT/GET /:id/cover (with non-member 404), while Docs still reject covers
     mockResolveBotActor.mockResolvedValueOnce({
       kind: "bot",
       actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
@@ -730,10 +730,50 @@ describe("pages & public-pages routes", () => {
       { method: "PUT", headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
       env,
     )
-    expect(coverOnSlides.status).toBe(400)
-    await env.COMMUNITY_MEDIA.put("page-covers/page_slides_1", png1x1)
+    expect(coverOnSlides.status).toBe(200)
+    await expect(coverOnSlides.json()).resolves.toMatchObject({ id: "page_slides_1" })
+    expect(await env.COMMUNITY_MEDIA.get("page-covers/page_slides_1")).not.toBeNull()
 
-    // Cascade delete removes content.md, theme.css, assets/*, and any legacy cover
+    const slidesCoverGet = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/cover?sourceMessageId=msg_slides_1",
+      { method: "GET", headers: { Cookie: humanCookie() } },
+      env,
+    )
+    expect(slidesCoverGet.status).toBe(200)
+    expect(slidesCoverGet.headers.get("content-type")).toBe("image/png")
+    expect(new Uint8Array(await slidesCoverGet.arrayBuffer())).toEqual(new Uint8Array(png1x1))
+
+    // Non-member cannot read Slides cover (404)
+    mockGetReadablePage.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    const nonMemberSlidesCover = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/cover?sourceMessageId=msg_slides_1",
+      { method: "GET", headers: { Cookie: humanCookie() } },
+      env,
+    )
+    expect(nonMemberSlidesCover.status).toBe(404)
+
+    // Docs still reject PUT /:id/cover (400) and return 404 on GET /:id/cover
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    mockGetOwnedPage.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    const coverOnDocs = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_only/cover",
+      { method: "PUT", headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
+      env,
+    )
+    expect(coverOnDocs.status).toBe(400)
+    await env.COMMUNITY_MEDIA.put("page-covers/page_doc_only", png1x1)
+    mockGetReadablePage.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    const docsCoverGet = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_only/cover?sourceMessageId=msg_doc_1",
+      { method: "GET", headers: { Cookie: humanCookie() } },
+      env,
+    )
+    expect(docsCoverGet.status).toBe(404)
+
+    // Cascade delete removes content.md, theme.css, assets/*, and Slides cover
     const delRes = await app.request(
       "https://alook.ai/api/community/pages/page_slides_1",
       { method: "DELETE", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },

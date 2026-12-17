@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   captureLocalPagePreview,
+  captureLocalSlidesPreview,
   defaultPreviewTimeoutMs,
   findLocalBrowser,
   isAllowedPreviewRequestUrl,
   parseDevToolsActivePort,
   resolveDevToolsStartupTimeoutMs,
   resolvePageTargetWsUrl,
+  startLocalSlidesCoverServer,
   startStaticPageServer,
   waitForDevToolsPort,
 } from "./page-local-preview";
@@ -441,4 +443,65 @@ describe("captureLocalPagePreview", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("captureLocalSlidesPreview", () => {
+  it("serves Slide 1 HTML, bundled Caveat woff2, and safe local assets on loopback with strict CSP", async () => {
+    const assetsDir = await mkdtemp(join(tmpdir(), "alook-slides-assets-"));
+    try {
+      const png1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");
+      await writeFile(join(assetsDir, "hero.png"), png1x1);
+      const { server, port } = await startLocalSlidesCoverServer("<!doctype html><html><body>Slide 1</body></html>", assetsDir);
+      try {
+        const htmlRes = await fetch(`http://127.0.0.1:${port}/`);
+        expect(htmlRes.status).toBe(200);
+        expect(htmlRes.headers.get("content-security-policy")).toBe(
+          "default-src 'self' data: blob: 'unsafe-inline'; connect-src 'none'; frame-src 'none'",
+        );
+        expect(htmlRes.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(await htmlRes.text()).toContain("Slide 1");
+
+        const fontRes = await fetch(`http://127.0.0.1:${port}/__fonts/caveat-latin.woff2`);
+        expect(fontRes.status).toBe(200);
+        expect(fontRes.headers.get("content-type")).toBe("font/woff2");
+        expect((await fontRes.arrayBuffer()).byteLength).toBeGreaterThan(10_000);
+
+        const fontHead = await fetch(`http://127.0.0.1:${port}/__fonts/caveat-latin.woff2`, { method: "HEAD" });
+        expect(fontHead.status).toBe(200);
+
+        const assetRes = await fetch(`http://127.0.0.1:${port}/assets/hero.png`);
+        expect(assetRes.status).toBe(200);
+        expect(assetRes.headers.get("content-type")).toBe("image/png");
+
+        const badAsset = await fetch(`http://127.0.0.1:${port}/assets/..evil.png`);
+        expect(badAsset.status).toBe(404);
+
+        const postRes = await fetch(`http://127.0.0.1:${port}/`, { method: "POST" });
+        expect(postRes.status).toBe(405);
+      } finally {
+        await new Promise<void>(r => server.close(() => r()));
+      }
+    } finally {
+      await rm(assetsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("renders Slide 1 of a local Markdown deck with Caveat accent into a valid 16:10 raster cover when a local browser is installed", async () => {
+    const browserPath = findLocalBrowser();
+    if (!browserPath) return;
+
+    const previewTimeoutMs = process.platform === "win32" ? 60_000 : 35_000;
+    const preview = await captureLocalSlidesPreview(
+      {
+        markdown: "<!-- theme: alook-light -->\n<!-- kicker: Offline Test -->\n\n# Ship *Caveat* Cover\n\n---\n\n## Slide 2",
+        title: "Slides Cover Test",
+      },
+      { browserPath, settleMs: 150, timeoutMs: previewTimeoutMs },
+    );
+    expect(preview.type).toBe("slides");
+    expect(preview.contentType).toBe("image/png");
+    expect(preview.width).toBe(1280);
+    expect(preview.height).toBe(800);
+    expect(preview.data.byteLength).toBeGreaterThan(1000);
+  }, process.platform === "win32" ? 75_000 : 40_000);
 });

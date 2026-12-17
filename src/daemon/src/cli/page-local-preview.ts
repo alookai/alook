@@ -4,8 +4,11 @@ import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@alook/shared";
+import { renderSlideCoverHtml } from "@alook/shared/slide-html";
+import { isSafeSlideAssetName } from "@alook/shared/slide-markdown";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./page-directory.js";
 
 export interface LocalPagePreviewResult {
@@ -22,6 +25,13 @@ export interface LocalPagePreviewOptions {
   settleMs?: number;
   width?: number;
   height?: number;
+}
+
+export interface LocalSlidesCoverInput {
+  markdown: string;
+  themeCss?: string;
+  title?: string;
+  assetsDir?: string;
 }
 
 const DEFAULT_WIDTH = 1280;
@@ -532,8 +542,10 @@ export function isAllowedPreviewRequestUrl(rawUrl: string, allowedOrigin: string
   }
 }
 
-export async function startStaticPageServer(absDir: string): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
-  const realRoot = realpathSync(resolve(absDir));
+async function startLoopbackPreviewServer(
+  csp: string,
+  resolveResponse: (urlPath: string) => Promise<{ status: number; contentType?: string; body?: Uint8Array | string }>,
+): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
   let boundPort = 0;
   const server = createServer((req, res) => {
     void (async () => {
@@ -550,52 +562,13 @@ export async function startStaticPageServer(absDir: string): Promise<{ server: R
           res.end("Forbidden");
           return;
         }
-        res.setHeader("Content-Security-Policy", PREVIEW_STATIC_CSP);
+        res.setHeader("Content-Security-Policy", csp);
         res.setHeader("X-Content-Type-Options", "nosniff");
         const urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://127.0.0.1").pathname);
-        const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-        // Enforce the exact same allowed-file boundary as upload packaging:
-        // exclude .env, .git, _agent, .DS_Store, node_modules, and hidden machine files.
-        if (!isAllowedPageRelativePath(rel) || rel === ".artifact.json") {
-          res.statusCode = 404;
-          res.end("Not Found");
-          return;
-        }
-        const filePath = resolve(realRoot, rel);
-        if (filePath !== realRoot && !filePath.startsWith(`${realRoot}/`) && !filePath.startsWith(`${realRoot}\\`)) {
-          res.statusCode = 403;
-          res.end("Forbidden");
-          return;
-        }
-        // Reject any symlink segment along the path (matching preparePageDirectory's zero-symlink rule).
-        let cursor = realRoot;
-        for (const segment of rel.split("/")) {
-          cursor = join(cursor, segment);
-          const segInfo = await lstat(cursor).catch(() => null);
-          if (!segInfo || segInfo.isSymbolicLink()) {
-            res.statusCode = 404;
-            res.end("Not Found");
-            return;
-          }
-        }
-        const info = await lstat(filePath).catch(() => null);
-        if (!info || info.isSymbolicLink() || !info.isFile()) {
-          res.statusCode = 404;
-          res.end("Not Found");
-          return;
-        }
-        const realFile = realpathSync(filePath);
-        if (!realFile.startsWith(`${realRoot}/`) && !realFile.startsWith(`${realRoot}\\`)) {
-          res.statusCode = 403;
-          res.end("Forbidden");
-          return;
-        }
-        res.setHeader("content-type", STATIC_MIME[extname(realFile).toLowerCase()] ?? "application/octet-stream");
-        if (method === "HEAD") {
-          res.end();
-          return;
-        }
-        res.end(await readFile(realFile));
+        const reply = await resolveResponse(urlPath);
+        res.statusCode = reply.status;
+        if (reply.contentType) res.setHeader("content-type", reply.contentType);
+        res.end(method === "HEAD" ? undefined : reply.body);
       } catch {
         res.statusCode = 500;
         res.end("Internal Server Error");
@@ -605,6 +578,40 @@ export async function startStaticPageServer(absDir: string): Promise<{ server: R
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   boundPort = (server.address() as { port: number }).port;
   return { server, port: boundPort };
+}
+
+export async function startStaticPageServer(absDir: string): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
+  const realRoot = realpathSync(resolve(absDir));
+  return startLoopbackPreviewServer(PREVIEW_STATIC_CSP, async (urlPath) => {
+    const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+    // Enforce the exact same allowed-file boundary as upload packaging:
+    // exclude .env, .git, _agent, .DS_Store, node_modules, and hidden machine files.
+    if (!isAllowedPageRelativePath(rel) || rel === ".artifact.json") {
+      return { status: 404, body: "Not Found" };
+    }
+    const filePath = resolve(realRoot, rel);
+    if (filePath !== realRoot && !filePath.startsWith(`${realRoot}/`) && !filePath.startsWith(`${realRoot}\\`)) {
+      return { status: 403, body: "Forbidden" };
+    }
+    // Reject any symlink segment along the path (matching preparePageDirectory's zero-symlink rule).
+    let cursor = realRoot;
+    for (const segment of rel.split("/")) {
+      cursor = join(cursor, segment);
+      const segInfo = await lstat(cursor).catch(() => null);
+      if (!segInfo || segInfo.isSymbolicLink()) return { status: 404, body: "Not Found" };
+    }
+    const info = await lstat(filePath).catch(() => null);
+    if (!info || info.isSymbolicLink() || !info.isFile()) return { status: 404, body: "Not Found" };
+    const realFile = realpathSync(filePath);
+    if (!realFile.startsWith(`${realRoot}/`) && !realFile.startsWith(`${realRoot}\\`)) {
+      return { status: 403, body: "Forbidden" };
+    }
+    return {
+      status: 200,
+      contentType: STATIC_MIME[extname(realFile).toLowerCase()] ?? "application/octet-stream",
+      body: await readFile(realFile),
+    };
+  });
 }
 
 async function captureUrlWithCdp(
@@ -756,6 +763,107 @@ export async function captureLocalPagePreview(
 
   const normalized = await normalizeCoverBytes(rawPng, width, height);
   return { ...normalized, type: prepared.type, width, height };
+}
+
+const SLIDES_COVER_CSP = "default-src 'self' data: blob: 'unsafe-inline'; connect-src 'none'; frame-src 'none'";
+const BUNDLED_CAVEAT_FONT_URL_PATH = "/__fonts/caveat-latin.woff2";
+let cachedCaveatFontBytes: Uint8Array | null | undefined;
+
+function readBundledCaveatFont(): Uint8Array | null {
+  if (cachedCaveatFontBytes !== undefined) return cachedCaveatFontBytes;
+  const candidates = [
+    new URL("../assets/caveat-latin.woff2", import.meta.url),
+    new URL("./assets/caveat-latin.woff2", import.meta.url),
+    new URL("../../dist/assets/caveat-latin.woff2", import.meta.url),
+    new URL("../../../web/public/fonts/caveat-latin.woff2", import.meta.url),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const path = fileURLToPath(candidate);
+      if (existsSync(path)) {
+        cachedCaveatFontBytes = readFileSync(path);
+        return cachedCaveatFontBytes;
+      }
+    } catch {
+      continue;
+    }
+  }
+  cachedCaveatFontBytes = null;
+  return null;
+}
+
+export async function startLocalSlidesCoverServer(
+  html: string,
+  assetsDir?: string,
+  caveatFontBytes: Uint8Array | null = readBundledCaveatFont(),
+): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
+  const realAssetsDir = assetsDir ? realpathSync(resolve(assetsDir)) : null;
+  const htmlBytes = Buffer.from(html, "utf8");
+  return startLoopbackPreviewServer(SLIDES_COVER_CSP, async (urlPath) => {
+    if (urlPath === "/") {
+      return { status: 200, contentType: "text/html; charset=utf-8", body: htmlBytes };
+    }
+    if (caveatFontBytes && urlPath === BUNDLED_CAVEAT_FONT_URL_PATH) {
+      return { status: 200, contentType: "font/woff2", body: caveatFontBytes };
+    }
+    if (realAssetsDir && urlPath.startsWith("/assets/")) {
+      const name = urlPath.slice("/assets/".length);
+      if (!isSafeSlideAssetName(name)) return { status: 404, body: "Not Found" };
+      const candidate = join(realAssetsDir, name);
+      const info = await lstat(candidate).catch(() => null);
+      if (!info || info.isSymbolicLink() || !info.isFile()) return { status: 404, body: "Not Found" };
+      const realFile = realpathSync(candidate);
+      if (!realFile.startsWith(`${realAssetsDir}/`) && !realFile.startsWith(`${realAssetsDir}\\`)) {
+        return { status: 403, body: "Forbidden" };
+      }
+      return {
+        status: 200,
+        contentType: STATIC_MIME[extname(realFile).toLowerCase()] ?? "application/octet-stream",
+        body: await readFile(realFile),
+      };
+    }
+    return { status: 404, body: "Not Found" };
+  });
+}
+
+export async function captureLocalSlidesPreview(
+  input: LocalSlidesCoverInput,
+  options: LocalPagePreviewOptions = {},
+): Promise<LocalPagePreviewResult> {
+  const browserPath = options.browserPath ?? findLocalBrowser();
+  if (!browserPath) {
+    throw new Error("No local Chrome, Chromium, or Edge browser found to render the Slides cover. Install Chrome/Chromium, set ALOOK_PAGE_BROWSER_PATH, or pass --cover <image>.");
+  }
+  const width = options.width ?? DEFAULT_WIDTH;
+  const height = options.height ?? DEFAULT_HEIGHT;
+  const timeoutMs = options.timeoutMs ?? defaultPreviewTimeoutMs();
+  const settleMs = options.settleMs ?? 250;
+  const caveatFont = readBundledCaveatFont();
+  const html = renderSlideCoverHtml({
+    markdown: input.markdown,
+    themeCss: input.themeCss,
+    title: input.title,
+    assetBase: "/assets",
+    ...(caveatFont ? { caveatFontUrl: BUNDLED_CAVEAT_FONT_URL_PATH } : {}),
+    width,
+    height,
+  });
+  const { server, port } = await startLocalSlidesCoverServer(html, input.assetsDir, caveatFont);
+  try {
+    const rawPng = await captureUrlWithCdp(`http://127.0.0.1:${port}/`, {
+      browserPath,
+      width,
+      height,
+      timeoutMs,
+      settleMs,
+      readyExpression: "document.readyState === 'complete' && !!document.querySelector('.alook-slide-canvas') && Array.from(document.images).every(img => img.complete) && (!document.fonts || document.fonts.status === 'loaded')",
+      label: "Local Slides cover",
+    });
+    const normalized = await normalizeCoverBytes(rawPng, width, height);
+    return { ...normalized, type: "slides", width, height };
+  } finally {
+    await new Promise<void>(r => server.close(() => r()));
+  }
 }
 
 export async function writeLocalPagePreviewFile(

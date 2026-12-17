@@ -84,6 +84,7 @@ describe("packed daemon version", () => {
       .filter((name): name is string => typeof name === "string" && name.endsWith(".js"));
     expect(distFiles.length).toBeGreaterThan(2);
     expect(statSync(cliEntry).size).toBeLessThan(512 * 1024);
+    expect(statSync(join(distDir, "assets", "caveat-latin.woff2")).size).toBeGreaterThan(10_000);
 
     const helpRun = await execFileAsync(process.execPath, [cliEntry, "--help"], {
       maxBuffer: 10 * 1024 * 1024,

@@ -14,7 +14,7 @@ export const previewNetworkHandlers = [
   http.get("*/api/community/messages/storybook-unavailable", () => communityError("temporarily_unavailable", "This message preview is temporarily unavailable.", 503)),
   http.get("*/api/community/pages/:id/cover", async ({ params, request }) => {
     const id = String(params.id ?? "")
-    if (id === "storybook-page-revoked" || id === "storybook-page-nocover") {
+    if (id === "storybook-page-revoked" || id === "storybook-page-nocover" || id === "storybook-page-slides-nocover") {
       return new HttpResponse(null, { status: 404 })
     }
     const origin = new URL(request.url).origin

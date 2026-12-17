@@ -72,6 +72,13 @@ const slidesPage: AlookPageEmbed = {
   title: "Multi-Agent Slides",
 }
 
+const slidesNoCoverPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-slides-nocover",
+  type: "slides",
+  title: "Legacy Deck (No Cover Yet)",
+}
+
 const noCoverPage: AlookPageEmbed = {
   kind: "alook_page",
   id: "storybook-page-nocover",
@@ -97,7 +104,7 @@ function InteractivePageExample() {
           authorName: "Alli",
           content: "Drafted both the brief and the slide deck — click either card to open and edit side by side.",
           grouped: false,
-          pages: [markdownDocPage, docPage, slidesPage, noCoverPage],
+          pages: [markdownDocPage, docPage, slidesPage, slidesNoCoverPage, noCoverPage],
         }}
         onCopy={fn()}
         onOpenPage={(page) => setActivePage(page)}

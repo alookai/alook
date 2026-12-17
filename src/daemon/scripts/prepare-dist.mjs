@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, chmodSync, copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 const bin = resolve("dist/cli/index.js");
@@ -52,3 +52,10 @@ const rootLicense = resolve("../../LICENSE");
 const packageLicense = resolve("LICENSE");
 copyFileSync(rootLicense, packageLicense);
 console.log("copied", rootLicense, "->", packageLicense);
+
+const caveatFontSrc = resolve("../web/public/fonts/caveat-latin.woff2");
+const distAssetsDir = resolve("dist/assets");
+mkdirSync(distAssetsDir, { recursive: true });
+const caveatFontDest = resolve(distAssetsDir, "caveat-latin.woff2");
+copyFileSync(caveatFontSrc, caveatFontDest);
+console.log("copied", caveatFontSrc, "->", caveatFontDest);

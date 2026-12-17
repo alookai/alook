@@ -1,14 +1,7 @@
 import { escapeHtmlText } from "@alook/shared/doc-markdown-ast"
 import { PUBLIC_PAGE_TESTIDS } from "@alook/shared/public-share-constants"
-import {
-  countSlideClicks,
-  parseSlideInline,
-  parseSlidesDeck,
-  partitionSlideBlocks,
-  resolveSlideImageSrc,
-  type SlideBlock,
-  type SlideItem,
-} from "@alook/shared/slide-markdown"
+import { renderSlideSectionHtml } from "@alook/shared/slide-html"
+import { parseSlidesDeck } from "@alook/shared/slide-markdown"
 import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
 import {
   CAVEAT_FONT_FACE_CSS,
@@ -16,6 +9,7 @@ import {
   PUBLIC_BADGE_CSS,
   PUBLIC_BADGE_HTML,
   PUBLIC_BADGE_SCRIPT,
+  PUBLIC_FAVICON_HTML,
 } from "./public-doc-html"
 
 export interface ApiPublicSlidesHtmlInput {
@@ -24,48 +18,6 @@ export interface ApiPublicSlidesHtmlInput {
   markdown: string
   themeCss?: string
   etag?: string
-}
-
-function renderInline(text: string): string {
-  return parseSlideInline(text).map((tok) => {
-    if (tok.type === "bold") return `<strong>${escapeHtmlText(tok.text)}</strong>`
-    if (tok.type === "italic") return `<em>${escapeHtmlText(tok.text)}</em>`
-    if (tok.type === "code") return `<code>${escapeHtmlText(tok.text)}</code>`
-    if (tok.type === "link") return `<a href="${escapeHtmlText(tok.href)}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(tok.text)}</a>`
-    return escapeHtmlText(tok.text)
-  }).join("")
-}
-
-function renderBlocks(blocks: readonly SlideBlock[], assetBase: string, clicks: boolean, startStep = 0): string {
-  let step = startStep
-  return blocks.map((b) => {
-    if (b.type === "heading") return `<h${b.level}${b.level <= 2 ? ' class="alook-slide-title"' : ""}>${renderInline(b.text)}</h${b.level}>`
-    if (b.type === "paragraph") return `<p>${renderInline(b.text)}</p>`
-    if (b.type === "list") {
-      const tag = b.ordered ? "ol" : "ul"
-      return `<${tag}>${b.items.map((item) => `<li class="alook-slide-bullet"${clicks ? ` data-click="${++step}"` : ""}>${renderInline(item)}</li>`).join("")}</${tag}>`
-    }
-    if (b.type === "quote") return `<blockquote class="alook-slide-quote"><p>${renderInline(b.text)}</p>${b.attribution ? `<cite>${escapeHtmlText(b.attribution)}</cite>` : ""}</blockquote>`
-    if (b.type === "code") return `<pre><code>${escapeHtmlText(b.code)}</code></pre>`
-    if (b.type === "image") {
-      const src = resolveSlideImageSrc(b.src, assetBase)
-      return src ? `<figure class="alook-slide-media"><img src="${escapeHtmlText(src)}" alt="${escapeHtmlText(b.alt)}" loading="lazy" decoding="async"></figure>` : ""
-    }
-    return ""
-  }).join("")
-}
-
-function renderSlideHtml(slide: SlideItem, idx: number, assetBase: string): string {
-  const part = partitionSlideBlocks(slide)
-  const kicker = slide.kicker ? `<div class="alook-slide-kicker">${escapeHtmlText(slide.kicker)}</div>` : ""
-  const extraClasses = slide.classNames?.length ? ` ${slide.classNames.join(" ")}` : ""
-  const classAttr = slide.classNames?.length ? ` data-slide-class="${escapeHtmlText(slide.classNames.join(" "))}"` : ""
-  const inner = part.kind === "split"
-    ? `<div class="alook-slide-split"><div>${kicker}${renderBlocks(part.copy, assetBase, slide.clicks)}</div><div class="alook-slide-media">${renderBlocks(part.image ? [part.image] : [], assetBase, false)}</div></div>`
-    : part.kind === "two-col"
-      ? `${kicker}${renderBlocks(part.head, assetBase, false)}<div class="alook-slide-cols"><div class="alook-slide-col">${renderBlocks(part.left, assetBase, slide.clicks, 0)}</div><div class="alook-slide-col">${renderBlocks(part.right, assetBase, slide.clicks, part.leftClicks)}</div></div>`
-      : `<div class="alook-slide-body">${kicker}${renderBlocks(part.blocks, assetBase, slide.clicks)}</div>`
-  return `<section class="slide alook-slide-canvas${extraClasses}" data-idx="${idx}" data-layout="${slide.layout}" data-tone="${slide.tone}" data-clicks="${countSlideClicks(slide)}"${classAttr}${idx === 0 ? ' data-active="true"' : ""}>${inner}</section>`
 }
 
 const SLIDES_CSS = `${CAVEAT_FONT_FACE_CSS}
@@ -96,7 +48,7 @@ export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Res
   const deck = parseSlidesDeck(input.markdown)
   const assetBase = `/p/${encodeURIComponent(input.token)}/assets`
   const escapedTitle = escapeHtmlText(input.title)
-  const slidesHtml = deck.slides.map((s, i) => renderSlideHtml(s, i, assetBase)).join("")
+  const slidesHtml = deck.slides.map((s, i) => renderSlideSectionHtml(s, i, assetBase)).join("")
   const dotsHtml = deck.slides.map((_, i) => `<button type="button" class="dot" aria-label="Slide ${i + 1}"${i === 0 ? ' data-active="true"' : ""}></button>`).join("")
   const extraCss: string[] = []
   if (deck.accent) extraCss.push(`.alook-slide-stage{--slide-accent:${deck.accent}}`)
@@ -116,7 +68,7 @@ export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Res
     "frame-ancestors 'none'",
   ].join("; ")
 
-  const html = `<!doctype html><html lang="en" data-theme="${activeTheme}" data-font="${deck.font}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title><style>${fullCss}</style></head><body><main class="deck alook-slide-stage" data-slide-scope="public" data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}" data-theme="${activeTheme}" data-font="${deck.font}"><div id="s-wrap" class="stage-wrap"><div id="s-stage" class="stage alook-slide-card">${slidesHtml}</div></div><nav class="nav" aria-label="Slide navigation"><button id="s-prev" type="button" aria-label="Previous slide">&lsaquo;</button><span class="dots">${dotsHtml}</span><span id="s-count" class="count">01 / ${String(deck.slides.length).padStart(2, "0")}</span><button id="s-next" type="button" aria-label="Next slide">&rsaquo;</button></nav></main>${PUBLIC_BADGE_HTML}<script>${SLIDES_SCRIPT}</script></body></html>`
+  const html = `<!doctype html><html lang="en" data-theme="${activeTheme}" data-font="${deck.font}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title><style>${fullCss}</style></head><body><main class="deck alook-slide-stage" data-slide-scope="public" data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}" data-theme="${activeTheme}" data-font="${deck.font}"><div id="s-wrap" class="stage-wrap"><div id="s-stage" class="stage alook-slide-card">${slidesHtml}</div></div><nav class="nav" aria-label="Slide navigation"><button id="s-prev" type="button" aria-label="Previous slide">&lsaquo;</button><span class="dots">${dotsHtml}</span><span id="s-count" class="count">01 / ${String(deck.slides.length).padStart(2, "0")}</span><button id="s-next" type="button" aria-label="Next slide">&rsaquo;</button></nav></main>${PUBLIC_BADGE_HTML}<script>${SLIDES_SCRIPT}</script></body></html>`
 
   return new Response(html, {
     status: 200,

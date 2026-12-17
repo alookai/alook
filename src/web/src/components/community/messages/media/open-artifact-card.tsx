@@ -111,7 +111,7 @@ export function OpenArtifactCard({
   const isDoc = typeInfo.kind === "docs"
   const isSlides = typeInfo.kind === "slides"
   const isNativeMarkdown = isDoc || isSlides
-  const coverUrl = isNativeMarkdown ? null : buildPageCoverUrl(page.id, sourceMessageId)
+  const coverUrl = isDoc ? null : buildPageCoverUrl(page.id, sourceMessageId)
   const preconnectOrigin = isNativeMarkdown ? null : resolvePageHostPreconnectOrigin()
   if (preconnectOrigin) {
     preconnect(preconnectOrigin)
@@ -140,7 +140,7 @@ export function OpenArtifactCard({
       disabled={disabled}
       data-testid={tid.openArtifactCard(page.id)}
       data-page-type={page.type}
-      data-has-cover={isNativeMarkdown ? "false" : (isError ? "false" : "true")}
+      data-has-cover={coverUrl === null ? "false" : (isError ? "false" : "true")}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
       onPointerDown={() => {
@@ -173,20 +173,18 @@ export function OpenArtifactCard({
                 <DocFallbackSvg />
               )
             ) : (
-              <>
-                <PageFallbackSvg />
-                {coverUrl && !isError && (
-                  <img
-                    src={coverUrl}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    onLoad={() => setCoverStatus({ url: coverUrl, state: "loaded" })}
-                    onError={() => setCoverStatus({ url: coverUrl, state: "error" })}
-                    className={`${styles.coverImage} ${isLoaded ? styles.coverImageLoaded : ""}`}
-                  />
-                )}
-              </>
+              <PageFallbackSvg />
+            )}
+            {coverUrl && !isError && (
+              <img
+                src={coverUrl}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setCoverStatus({ url: coverUrl, state: "loaded" })}
+                onError={() => setCoverStatus({ url: coverUrl, state: "error" })}
+                className={`${styles.coverImage} ${isLoaded ? styles.coverImageLoaded : ""}`}
+              />
             )}
           </span>
         </span>

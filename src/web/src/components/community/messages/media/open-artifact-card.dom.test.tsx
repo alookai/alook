@@ -175,4 +175,56 @@ describe("OpenArtifactCard", () => {
     fireEvent.pointerDown(screen.getByTestId(tid.openArtifactCard("pg_doc_tap")))
     expect(onPrefetch).toHaveBeenCalledTimes(1)
   })
+
+  it("loads Slide 1 cover image for Slides cards and gracefully falls back to excerpt or SlidesFallbackSvg on error", () => {
+    const onOpen = vi.fn()
+    const slidesWithCover = {
+      kind: "alook_page" as const,
+      id: "pg_slides_1",
+      type: "slides",
+      title: "Q4 Keynote",
+      excerpt: "Ship faster with agents in chat.",
+    }
+    const slidesLegacy = {
+      kind: "alook_page" as const,
+      id: "pg_slides_legacy",
+      type: "slides",
+      title: "Legacy Deck",
+    }
+
+    render(
+      <div>
+        <OpenArtifactCard page={slidesWithCover} sourceMessageId="msg_slides_1" onOpen={onOpen} />
+        <OpenArtifactCard page={slidesLegacy} onOpen={onOpen} />
+      </div>,
+    )
+
+    const coverBtn = screen.getByTestId(tid.openArtifactCard("pg_slides_1"))
+    expect(coverBtn.getAttribute("data-page-type")).toBe("slides")
+    expect(coverBtn.getAttribute("data-has-cover")).toBe("true")
+    expect(coverBtn.textContent).toContain("Q4 Keynote")
+    expect(coverBtn.textContent).toContain("Slides")
+    expect(coverBtn.querySelector("svg.lucide-presentation")).not.toBeNull()
+    const coverImg = coverBtn.querySelector("img") as HTMLImageElement | null
+    expect(coverImg?.getAttribute("src")).toBe("/api/community/pages/pg_slides_1/cover?sourceMessageId=msg_slides_1")
+
+    // On 404/onError, drops <img> cleanly and reveals excerpt fallback
+    fireEvent.error(coverImg!)
+    expect(coverBtn.getAttribute("data-has-cover")).toBe("false")
+    expect(coverBtn.querySelector("img")).toBeNull()
+    expect(screen.getByTestId(tid.docCardExcerpt).textContent).toContain("Ship faster with agents in chat.")
+
+    // Legacy deck without excerpt falls back to SlidesFallbackSvg on 404/onError
+    const legacyBtn = screen.getByTestId(tid.openArtifactCard("pg_slides_legacy"))
+    expect(legacyBtn.getAttribute("data-has-cover")).toBe("true")
+    const legacyImg = legacyBtn.querySelector("img") as HTMLImageElement | null
+    expect(legacyImg?.getAttribute("src")).toBe("/api/community/pages/pg_slides_legacy/cover")
+    fireEvent.error(legacyImg!)
+    expect(legacyBtn.getAttribute("data-has-cover")).toBe("false")
+    expect(legacyBtn.querySelector("img")).toBeNull()
+    expect(legacyBtn.querySelector('svg[data-fallback-kind="slides"]')).not.toBeNull()
+
+    fireEvent.click(coverBtn)
+    expect(onOpen).toHaveBeenCalledWith({ ...slidesWithCover, sourceMessageId: "msg_slides_1" })
+  })
 })
