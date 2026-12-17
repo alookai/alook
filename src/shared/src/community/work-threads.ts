@@ -820,6 +820,96 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
 ].join("\n") + "\n";
 
 const SILENT_WORK_REPLY_SENTINEL = "NO_REPLY";
+const SILENT_WRAPPER_PAIRS: ReadonlyArray<readonly [string, string]> = [["```", "```"], ["**", "**"], ["__", "__"], ["`", "`"], ['"', '"'], ["'", "'"]];
+const SHELL_CHAIN_OR_REDIRECT_RE = /[;&|><`\r\n]|\$\(/;
+const ALOOK_CLI_BINS = new Set(["$ALOOK_CLI", "${ALOOK_CLI}", "alook", "alook-cli"]);
+const READ_ONLY_SIMPLE_BINS = new Set(["ls", "pwd", "cat", "head", "tail", "wc", "stat", "file", "which", "rg", "grep", "find"]);
+const READ_ONLY_GIT_SUBS = new Set(["status", "log", "diff", "show", "rev-parse"]);
+const READ_ONLY_GIT_BRANCH_FLAGS = new Set(["--list", "--show-current", "-a", "-r", "-v", "-vv"]);
+const FIND_MUTATING_FLAGS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir"]);
+const READ_ONLY_CLI_PAIRS = new Set(["channel:list", "channel:history", "channel:member", "server:list", "server:member", "friend:list", "schedule:list", "clone:list", "page:read", "page:list", "page:preview"]);
+
+function isInvisibleOrWhitespace(code: number): boolean {
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d) || code === 0x00a0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200d) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x2060 || code === 0x3000 || code === 0xfeff;
+}
+
+function stripInvisibleLeading(text: string): string {
+  let start = 0;
+  while (start < text.length && isInvisibleOrWhitespace(text.charCodeAt(start))) start += 1;
+  return start === 0 ? text : text.slice(start);
+}
+
+function stripInvisibleTrim(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isInvisibleOrWhitespace(text.charCodeAt(start))) start += 1;
+  while (end > start && isInvisibleOrWhitespace(text.charCodeAt(end - 1))) end -= 1;
+  return start === 0 && end === text.length ? text : text.slice(start, end);
+}
+
+function unwrapSilentSentinel(text: string): string {
+  let current = stripInvisibleTrim(text);
+  for (const [open, close] of SILENT_WRAPPER_PAIRS) {
+    if (current.length > open.length + close.length && current.startsWith(open) && current.endsWith(close)) {
+      current = stripInvisibleTrim(current.slice(open.length, current.length - close.length));
+      break;
+    }
+  }
+  return current;
+}
+
+export function isSilentWorkReplyText(text: string): boolean {
+  return unwrapSilentSentinel(text) === SILENT_WORK_REPLY_SENTINEL;
+}
+
+export function couldBeSilentWorkReplyPrefix(text: string): boolean {
+  const trimmedLeading = stripInvisibleLeading(text);
+  if (trimmedLeading.length === 0) return true;
+  if (trimmedLeading.length > 32) return false;
+  for (const [open, close] of [["", ""], ...SILENT_WRAPPER_PAIRS] as const) {
+    const candidate = `${open}${SILENT_WORK_REPLY_SENTINEL}${close}`;
+    if (candidate.startsWith(trimmedLeading)) return true;
+    if (trimmedLeading.startsWith(candidate) && stripInvisibleTrim(trimmedLeading.slice(candidate.length)) === "") return true;
+  }
+  return false;
+}
+
+export function isReadOnlyWorkCommand(target?: string | null): boolean {
+  if (!target) return false;
+  const trimmed = target.trim();
+  if (!trimmed || SHELL_CHAIN_OR_REDIRECT_RE.test(trimmed)) return false;
+  const parts = trimmed.split(/\s+/);
+  const [bin, sub, sub2, sub3] = parts;
+  if (!bin) return false;
+  if (ALOOK_CLI_BINS.has(bin)) {
+    if (sub === "-h" || sub === "--help") return true;
+    if (sub === "inbox" && sub2 === "pull") return !parts.slice(3).some((arg) => arg === "--ack" || arg.startsWith("--ack="));
+    if (sub && sub2 && READ_ONLY_CLI_PAIRS.has(`${sub}:${sub2}`)) return true;
+    if (sub === "message" && (sub2 === "property" || sub2 === "mark") && sub3 === "list") return true;
+    return sub === "platform" && (sub2 === "bot" || sub2 === "machine") && (sub3 === "--list" || sub3 === "list");
+  }
+  if (bin === "git") return (sub !== undefined && READ_ONLY_GIT_SUBS.has(sub)) || (sub === "branch" && parts.slice(2).every((arg) => READ_ONLY_GIT_BRANCH_FLAGS.has(arg)));
+  return READ_ONLY_SIMPLE_BINS.has(bin) && (bin !== "find" || !parts.slice(1).some((arg) => FIND_MUTATING_FLAGS.has(arg)));
+}
+
+export function sanitizeWorkTurnSilentSentinel(
+  blocks: readonly WorkTurnBlock[],
+  finalText: string,
+): { blocks: WorkTurnBlock[]; finalText: string } {
+  const sanitizedBlocks = blocks.filter(
+    (block) => !(block.kind === "text" && isSilentWorkReplyText(block.text)),
+  );
+  if (!isSilentWorkReplyText(finalText)) {
+    return { blocks: sanitizedBlocks, finalText };
+  }
+  let trailingStart = sanitizedBlocks.length;
+  while (trailingStart > 0 && sanitizedBlocks[trailingStart - 1]?.kind === "text") trailingStart -= 1;
+  const nextFinalText = sanitizedBlocks
+    .slice(trailingStart)
+    .map((b) => (b as Extract<WorkTurnBlock, { kind: "text" }>).text)
+    .join("\n\n");
+  return { blocks: sanitizedBlocks, finalText: nextFinalText };
+}
 
 export function isSilentCompletedWorkTurn(input: {
   status: WorkTurnTerminalStatus;
@@ -831,12 +921,15 @@ export function isSilentCompletedWorkTurn(input: {
   if (input.status !== "completed") return false;
   if (input.error?.trim()) return false;
   if ((input.attachmentCount ?? 0) > 0) return false;
-  const trimmed = input.finalText.trim();
-  if (trimmed.length > 0 && trimmed !== SILENT_WORK_REPLY_SENTINEL) return false;
+  const trimmed = stripInvisibleTrim(input.finalText);
+  if (trimmed.length > 0 && !isSilentWorkReplyText(input.finalText)) return false;
   return !input.blocks.some(
     (block) =>
-      (block.kind === "text" && block.text.trim().length > 0 && block.text.trim() !== SILENT_WORK_REPLY_SENTINEL)
-      || (block.kind === "tool_call" && block.category !== "read"),
+      (block.kind === "text" && stripInvisibleTrim(block.text).length > 0 && !isSilentWorkReplyText(block.text))
+      || (block.kind === "tool_call"
+        && block.category !== "read"
+        && block.category !== "search"
+        && !(block.category === "command" && isReadOnlyWorkCommand(block.target))),
   );
 }
 

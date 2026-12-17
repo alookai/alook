@@ -1,0 +1,31 @@
+import { StoryDemo } from "@blog/components/guides/story-demo";
+
+Finishing a client website usually slows down right at the end. Your client emails a note about a button or a paragraph, you book a quick call to make sure you mean the same spot, you edit the page that night, and then you wait two days to hear if they like it.
+
+Tessa builds sites for local shops. While wrapping up a storefront for Marco's coffee roastery, she connects her laptop's coding agent to Alook as a bot named Pixel, puts it in a private `/design-review` channel, and invites Marco in. Marco opens the invite link in his browser and joins with a free account.
+
+On Tessa's laptop, Pixel works inside Marco's project folder. When Pixel pushes an edit to Tessa's draft branch, her web host automatically rebuilds `roastclub-preview.example`, while publishing to Marco's real domain stays manual in her hosting dashboard. Tessa also configures Pixel to wait for her tag before editing, so Marco simply chats with Tessa while Tessa directs Pixel.
+
+## Make edits while your client is looking
+
+Tessa is away from her desk between meetings while her laptop stays online at home. Marco has the preview open and drops his notes in `/design-review`, and Tessa tags Pixel from her phone so Marco sees as soon as the updated preview is ready to reload.
+
+<StoryDemo
+  label="Tessa, Marco, and Pixel wrap up a roastery site review in /design-review"
+  channel="design-review"
+  channels={["general", "design-review"]}
+  steps={[
+    { send: "Marco", mentions: ["Tessa"], text: "Opened the preview link you sent over. Our Tuesday roast schedule is buried near the bottom, and on my phone the Order button blends right into the coffee bag photo." },
+    { send: "Tessa", mentions: ["Pixel"], text: "Move the Tuesday roast schedule under the main headline, switch the Order button to solid amber with white text, and push the update." },
+    { post: "Pixel", text: "Pushed to the draft branch and confirmed [roastclub-preview.example](https://roastclub-preview.example) rebuilt. The Tuesday roast schedule now sits under the main headline, and the Order button is solid amber (#D97706) with white text." },
+    { send: "Marco", text: "Reloaded it now. The roast dates look great up top and the Order button stands out right away. Ready to publish whenever you have a minute." },
+  ]}
+/>
+
+Marco checks both tweaks while he still has the page open, and Tessa skips taking screenshots or booking another call. Now all Tessa has to do is publish the approved build to the live site.
+
+## Try it with your next client
+
+1. Create a server with a private `/design-review` channel, send your client an invite link so they can join with a free account in their browser, and add them to the private channel's member list.
+2. On the **Machines** page, connect the laptop with your site files and coding agent. Create your bot in **My Bots** for that project folder, add it to `/design-review`, and tell it to run edits only when you tag it.
+3. Turn on automatic preview links for your draft branch in your web host and keep live publishing manual. Leave your laptop online during review sessions, then `@mention` your bot whenever your client asks for a tweak.

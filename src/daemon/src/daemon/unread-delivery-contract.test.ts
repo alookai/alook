@@ -33,7 +33,11 @@ interface MockAlookServer {
   close: () => Promise<void>;
 }
 
-async function startMockAlookServer(botId: string, extraBotIds: string[] = []): Promise<MockAlookServer> {
+async function startMockAlookServer(
+  botId: string,
+  extraBotIds: string[] = [],
+  serverOpts: { ignoreAckPulled?: boolean; ignoreMaxBytes?: boolean; failAckChannels?: ReadonlySet<string> } = {},
+): Promise<MockAlookServer> {
   const allBotIds = [botId, ...extraBotIds];
   const messages: MockServerMessage[] = [];
   const readState = new Map<string, number>();
@@ -106,11 +110,24 @@ async function startMockAlookServer(botId: string, extraBotIds: string[] = []): 
           const preCursors = Array.isArray(body.ackCursors) ? body.ackCursors as Array<{ channel: string; channelId?: string; seq: number }> : [];
           const preApplied = preCursors.length > 0 ? bump(preCursors).applied : [];
           const max = typeof body.max === "number" ? body.max : 200;
+          const maxBytes = !serverOpts.ignoreMaxBytes && typeof body.maxBytes === "number" ? body.maxBytes : undefined;
           const unread = messages
             .filter((m) => m.seq > readWatermark(m.channel, m.channelId))
             .sort((a, b) => a.seq - b.seq);
-          const hasMore = unread.length > max;
-          const page = unread.slice(0, max);
+          let hasMore = unread.length > max;
+          let page = unread.slice(0, max);
+          let wireMessages = page.map((m) => ({ channel: m.channel, seq: `#${m.seq}`, sender: m.sender, content: { text: m.text }, time: "2026-12-10T12:00:00Z" }));
+          if (maxBytes !== undefined && wireMessages.length > 0) {
+            let totalBytes = 0;
+            let fitted = 0;
+            for (const msg of wireMessages) {
+              const lineBytes = Buffer.byteLength(JSON.stringify(msg), "utf8") + (fitted > 0 ? 1 : 0);
+              if (totalBytes + lineBytes > maxBytes) break;
+              totalBytes += lineBytes;
+              fitted += 1;
+            }
+            if (fitted < wireMessages.length) { hasMore = true; page = page.slice(0, fitted); wireMessages = wireMessages.slice(0, fitted); }
+          }
           const cursorByChannel = new Map<string, { channel: string; channelId: string; seq: number }>();
           for (const m of page) {
             const prev = cursorByChannel.get(keyFor(m.channel));
@@ -119,7 +136,11 @@ async function startMockAlookServer(botId: string, extraBotIds: string[] = []): 
             }
           }
           const ackCursors = [...cursorByChannel.values()];
-          const postApplied = body.ackPulled === true && ackCursors.length > 0 ? bump(ackCursors).applied : [];
+          const shouldAckPulled = !serverOpts.ignoreAckPulled && body.ackPulled === true;
+          const isFailedCh = (c: { channel: string }) => Boolean(serverOpts.failAckChannels?.has(keyFor(c.channel)));
+          const okAckCursors = ackCursors.filter((c) => !isFailedCh(c));
+          const failedAckCursors = ackCursors.filter(isFailedCh).map((c) => ({ ...c, code: "transient_error", error: "transient ack failure" }));
+          const postApplied = shouldAckPulled && okAckCursors.length > 0 ? bump(okAckCursors).applied : [];
           const mergedApplied = new Map<string, { channel: string; seq: number }>();
           for (const item of [...preApplied, ...postApplied]) {
             const k = keyFor(item.channel);
@@ -128,18 +149,12 @@ async function startMockAlookServer(botId: string, extraBotIds: string[] = []): 
           }
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({
-            messages: page.map((m) => ({
-              channel: m.channel,
-              seq: `#${m.seq}`,
-              sender: m.sender,
-              content: { text: m.text },
-              time: "2026-12-10T12:00:00Z",
-            })),
+            messages: wireMessages,
             hasMore,
             markedCount: 0,
             ...(ackCursors.length > 0 ? { ackCursors } : {}),
-            ...(preCursors.length > 0 || body.ackPulled === true
-              ? { ackApplied: [...mergedApplied.values()], ackFailed: [] }
+            ...(preCursors.length > 0 || shouldAckPulled
+              ? { ackApplied: [...mergedApplied.values()], ackFailed: failedAckCursors }
               : {}),
           }));
         };
@@ -280,12 +295,22 @@ interface HarnessOptions {
   failBusySteerRetryableOnce?: boolean;
   /** When true, the first `session.send` rejects with `{ status: "rejected", reason: "closed" }` and crashes S1 (non-owner lane crash race). */
   failSendClosedCrashOnce?: boolean;
+  /** Simulate an older server that ignores `ackPulled: true` on `POST /me/inbox/pull`. */
+  ignoreAckPulled?: boolean;
+  /** Simulate a current server that honors `ackPulled: true` but ignores `maxBytes`. */
+  ignoreMaxBytes?: boolean;
+  /** Simulate partial transient `ackFailed` for specific lowercased channel refs during `ackPulled: true`. */
+  failAckChannels?: ReadonlySet<string>;
 }
 
 async function createContractHarness(opts: HarnessOptions = {}): Promise<ContractHarness> {
   const botId = "bot_contract";
   const extraBotIds = opts.extraBotIds ?? [];
-  const server = await startMockAlookServer(botId, extraBotIds);
+  const server = await startMockAlookServer(botId, extraBotIds, {
+    ignoreAckPulled: opts.ignoreAckPulled,
+    ignoreMaxBytes: opts.ignoreMaxBytes,
+    failAckChannels: opts.failAckChannels,
+  });
   const workingDirectoryBase = mkdtempSync(join(tmpdir(), "alook-unread-contract-"));
   for (const id of [botId, ...extraBotIds]) {
     mkdirSync(join(workingDirectoryBase, id), { recursive: true });
@@ -819,26 +844,35 @@ afterEach(async () => {
 });
 
 describe("Unread delivery & explicit ack behavioral contract (architecture-agnostic)", () => {
-  it("1. unified read-only pre-pull on idle + mid-turn steer with zero background ack and single-request cumulative --ack", async () => {
+  it("1. idle atomic pull+ack omits beacon (0-tool silence + 409 on newer msg) while mid-turn steer keeps read-only pre-pull + [ack:<id>]", async () => {
     const h = await createContractHarness();
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 10, sender: "@gus#1813", text: "first msg" });
     h.wake("/Alook#5620/general", 10, "l_10");
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    expect(h.sessions[0]!.deliveredPrompts[0]!.text).toContain("first msg");
+    const idlePrompt = h.sessions[0]!.deliveredPrompts[0]!.text;
+    expect(idlePrompt).toContain("first msg");
+    expect(idlePrompt).not.toContain("[ack:");
+    expect(idlePrompt).not.toContain("--ack");
+    expect(h.server.pullRequests[0]).toMatchObject({ max: 20, maxBytes: 32 * 1024, ackPulled: true });
     expect(h.server.ackRequests).toHaveLength(0);
-    expect(h.server.readSeq("/Alook#5620/general")).toBe(0);
+    expect(h.server.readSeq("/Alook#5620/general")).toBe(10);
 
-    // Mid-turn steer inlines ONLY #11 (deduplicates #10) without background ack.
+    // Mid-turn steer uses read-only pre-pull (no ackPulled) and carries [ack:<id>] beacon.
     h.server.addMessage({ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 11, sender: "@gus#1813", text: "mid-turn steer" });
     h.wake("/Alook#5620/general", 11, "l_11");
     await vi.waitFor(() => expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
     const steerPrompt = h.sessions[0]!.deliveredPrompts[1]!.text;
     expect(steerPrompt).toContain("mid-turn steer");
     expect(steerPrompt).not.toContain("first msg");
+    expect(h.server.pullRequests[1]?.ackPulled).toBeUndefined();
     expect(h.server.ackRequests).toHaveLength(0);
-    expect(h.server.readSeq("/Alook#5620/general")).toBe(0);
+    expect(h.server.readSeq("/Alook#5620/general")).toBe(10);
+
+    // Blind send without --ack is still blocked (409 alignment) because #11 is unacked.
+    const blockedRes = await h.sendViaProxy({ channel: "/Alook#5620/general", content: { text: "blind" } });
+    expect(blockedRes.json.state).toBe("blocked");
 
     // Single-request send with --ack b2 advances D1 read state without extra /inbox/ack.
     const b2 = extractBeacon(steerPrompt);
@@ -850,7 +884,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("2. delayed --ack of Turn 1 (#10) while #11/#12 are queued never prematurely drops or duplicates Turn 2", async () => {
-    const h = await createContractHarness({ queueBusyDeliveries: true });
+    const h = await createContractHarness({ queueBusyDeliveries: true, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch", channelId: "ch_1", seq: 10, sender: "@gus#1813", text: "msg-10" });
@@ -883,7 +917,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("3. delivery cancelled before acceptance never pollutes cumulative --ack on a later delivery", async () => {
-    const h = await createContractHarness({ rejectBeforeAcceptAt: (idx) => idx === 1 });
+    const h = await createContractHarness({ rejectBeforeAcceptAt: (idx) => idx === 1, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-root", channelId: "ch_r", seq: 1, sender: "@gus#1813", text: "root" });
@@ -911,7 +945,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("4a. retryable command_returned after command_accepted rolls back beacon, retries without duplicate_conflict, and emits zero extra turn", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch", channelId: "ch_1", seq: 1, sender: "@gus#1813", text: "turn1" });
@@ -982,7 +1016,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("dropped-b");
   });
 
-  it("5. truncated delivery (>20 messages) fires zero mid-turn steer storms and keeps beacon ackable", async () => {
+  it("5. truncated delivery (>20 messages) atomically acks ONLY returned batch, fires zero mid-turn steer storms, and keeps remainder pullable", async () => {
     const h = await createContractHarness();
     activeCleanups.push(h.cleanup);
 
@@ -997,15 +1031,17 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
     const prompt = h.sessions[0]!.deliveredPrompts[0]!.text;
     expect(prompt).toContain("(more unread remain)");
-    const b1 = extractBeacon(prompt);
+    expect(prompt).toContain("Run `inbox pull` to read the rest.");
+    expect(prompt).not.toContain("[ack:");
+    expect(h.server.readSeq("/Alook#5620/burst")).toBe(20);
 
-    const pullRes = await h.pullViaProxy({ ack: b1, ackPulled: true });
+    const pullRes = await h.pullViaProxy({ ackPulled: true });
     expect(pullRes.status).toBe(200);
     expect((pullRes.json.messages as unknown[]).length).toBe(5);
     expect(h.server.readSeq("/Alook#5620/burst")).toBe(25);
   });
 
-  it("5b. truncated byte-budget burst (>32 KiB) fires zero mid-turn steer storms and keeps remainder pullable via --ack", async () => {
+  it("5b. truncated byte-budget burst (>32 KiB) atomically acks ONLY fitted prefix, fires zero steer storms, and keeps remainder pullable", async () => {
     const h = await createContractHarness();
     activeCleanups.push(h.cleanup);
 
@@ -1020,9 +1056,11 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
     const prompt = h.sessions[0]!.deliveredPrompts[0]!.text;
     expect(prompt).toContain("(more unread remain)");
-    const b1 = extractBeacon(prompt);
+    expect(prompt).toContain("Run `inbox pull` to read the rest.");
+    expect(prompt).not.toContain("[ack:");
+    expect(h.server.readSeq("/Alook#5620/big")).toBeLessThan(4);
 
-    const pullRes = await h.pullViaProxy({ ack: b1, ackPulled: true });
+    const pullRes = await h.pullViaProxy({ ackPulled: true });
     expect(pullRes.status).toBe(200);
     expect((pullRes.json.messages as unknown[]).length).toBeGreaterThanOrEqual(1);
     expect(h.server.readSeq("/Alook#5620/big")).toBe(4);
@@ -1035,7 +1073,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     "agent:model_switch",
     "bot:removed",
   ] as const)("6. stale command_accepted after %s NEVER revives pre-boundary beacon into post-boundary session", async (boundary) => {
-    const h = await createContractHarness({ holdFirstAccepted: true });
+    const h = await createContractHarness({ holdFirstAccepted: true, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-old", channelId: "ch_old", seq: 5, sender: "@gus#1813", text: "pre-boundary" });
@@ -1087,10 +1125,15 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     const h = await createContractHarness();
     activeCleanups.push(h.cleanup);
 
+    h.server.addMessage({ channel: "/Alook#5620/ch-ms-root", channelId: "ch_ms_root", seq: 1, sender: "@gus#1813", text: "root" });
+    h.wake("/Alook#5620/ch-ms-root", 1, "l_ms1");
+    await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+
+    // Mid-turn steer delivers ch-ms#7 with an explicit [ack:<id>] beacon.
     h.server.addMessage({ channel: "/Alook#5620/ch-ms", channelId: "ch_ms", seq: 7, sender: "@gus#1813", text: "before switch" });
     h.wake("/Alook#5620/ch-ms", 7, "l_ms7");
-    await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = extractBeacon(h.sessions[0]!.deliveredPrompts[0]!.text);
+    await vi.waitFor(() => expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+    const b1 = extractBeacon(h.sessions[0]!.deliveredPrompts[1]!.text);
 
     h.socket.emit("message", JSON.stringify({
       type: "agent:model_switch",
@@ -1113,7 +1156,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("8. subprocess crash clears active-turn dedup so unacked messages are redelivered on recovery", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-crash", channelId: "ch_cr", seq: 4, sender: "@gus#1813", text: "before crash" });
@@ -1133,7 +1176,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("9. prior-turn unacked channel A delivered when newly woken channel B was deleted neither spins nor wedges mid-turn steers", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 5, sender: "@gus#1813", text: "unacked-a5" });
@@ -1155,7 +1198,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("10. non-batch consecutive retryable command_returned (2x in a row) succeeds without duplicate_conflict or stale beacon replay", async () => {
-    const h = await createContractHarness({ sessionSupportsBatchPreparation: false });
+    const h = await createContractHarness({ sessionSupportsBatchPreparation: false, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-nb", channelId: "ch_nb", seq: 1, sender: "@gus#1813", text: "nb-root" });
@@ -1186,7 +1229,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("10b. coalesced busy wake hitting retryable command_returned retries cleanly with zero duplicate_conflict and zero extra turn", async () => {
-    const h = await createContractHarness({ queueBusyDeliveries: true });
+    const h = await createContractHarness({ queueBusyDeliveries: true, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-c", channelId: "ch_c", seq: 1, sender: "@gus#1813", text: "c-root" });
@@ -1219,7 +1262,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("11. failed local memory.commit resetSession() keeps live session beacons intact", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-cm", channelId: "ch_cm", seq: 3, sender: "@gus#1813", text: "before failed commit" });
@@ -1246,7 +1289,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("12. filteredMessages.length === 0 && hasMore === true falls back to bodiless inbox pull prompt instead of silent empty skip", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     // Batch 1 (Turn 1 start): 11 messages (not truncated).
@@ -1332,7 +1375,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("16. bot:updated rename stops subprocess and invalidates beacons/coverage so unacked messages redeliver cleanly", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-ren", channelId: "ch_ren", seq: 4, sender: "@gus#1813", text: "before-rename" });
@@ -1354,7 +1397,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.sessions[1]!.deliveredPrompts[0]!.text).toContain("before-rename");
   });
 
-  it("17. multi-page inbox pull --ack (hasMore: true) NEVER fires a duplicate steer while bot is still paginating", async () => {
+  it("17. multi-page inbox pull (hasMore: true) NEVER fires a duplicate steer while bot is still paginating", async () => {
     const h = await createContractHarness();
     activeCleanups.push(h.cleanup);
 
@@ -1363,10 +1406,11 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     }
     h.wake("/Alook#5620/mp", 25, "l_mp25");
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = extractBeacon(h.sessions[0]!.deliveredPrompts[0]!.text);
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).not.toContain("[ack:");
+    expect(h.server.readSeq("/Alook#5620/mp")).toBe(20);
 
     // Bot fetches page 1 of the remainder with max: 2 -> server returns #21..#22 with hasMore: true!
-    const page1 = await h.pullViaProxy({ ack: b1, max: 2, ackPulled: true });
+    const page1 = await h.pullViaProxy({ max: 2, ackPulled: true });
     expect(page1.status).toBe(200);
     expect(page1.json.hasMore).toBe(true);
     await new Promise((r) => setTimeout(r, 60));
@@ -1491,7 +1535,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("22. sequential machine:reset_all invalidates Bot2 beacons and coveredSeq at Bot2's actual reset boundary", async () => {
     const bot2 = "bot_contract_2";
-    const h = await createContractHarness({ extraBotIds: [bot2], deferFirstStop: true });
+    const h = await createContractHarness({ extraBotIds: [bot2], deferFirstStop: true, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     // Start both Bot1 and Bot2.
@@ -1541,7 +1585,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("23. agent:runtime_config_update switching runtime clears pre-restart beacons & coveredSeq and blocks stale command_accepted", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     // S1 receives ch-a#10 (b1) and finishes Turn 1 without acking.
@@ -1582,7 +1626,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("24. mid-turn subprocess crash invalidates pre-crash beacons and coveredSeq even when recovery skips idle", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     // S1 receives ch-crash#4 (b1) and crashes mid-turn (triggers interrupted recovery directly to S2 without going idle!).
@@ -1831,7 +1875,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("33. crash emitting turn_completed(failed) before session_closed preserves unacked active-turn inlined wake", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-cf", channelId: "ch_cf", seq: 1, sender: "@gus#1813", text: "crash-turn-failed-1" });
@@ -1887,7 +1931,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("35. agent:model_switch preserves unacked wake cleanly across config update", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-ms-eq", channelId: "ch_ms_eq", seq: 1, sender: "@gus#1813", text: "before-switch-eq" });
@@ -1917,7 +1961,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("36. doorbell replay after memory.commit(reset: true) strips stale sessionId from original agent:wake", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-sid", channelId: "ch_sid", seq: 1, sender: "@gus#1813", text: "sid-msg-1" });
@@ -1943,8 +1987,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     h.server.addMessage({ channel: "/Alook#5620/ch-sp", channelId: "ch_sp", seq: 1, sender: "@gus#1813", text: "root-sp" });
     h.wake("/Alook#5620/ch-sp", 1, "l_sp1");
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = h.sessions[0]!.deliveredPrompts[0]!.text.match(/\[ack:([a-z0-9]+)\]/i)![1]!;
-    await h.sendViaProxy({ channel: "/Alook#5620/ch-sp", content: { text: "ack1" }, ack: b1 });
+    await h.sendViaProxy({ channel: "/Alook#5620/ch-sp", content: { text: "ack1" } });
 
     // Start an in-flight pull when inbox is empty, HOLD its HTTP response!
     const releaseStalePull = h.server.holdNextPullResponse();
@@ -1971,7 +2014,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("38. non-crash failed turn with queued next-turn wake still delivers Turn 1 unacked message to Turn 2", async () => {
-    const h = await createContractHarness({ queueBusyDeliveries: true });
+    const h = await createContractHarness({ queueBusyDeliveries: true, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-ft-a", channelId: "ch_fta", seq: 1, sender: "@gus#1813", text: "unacked-turn1-msg" });
@@ -1993,7 +2036,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("39. mid-turn bot:updated rename with deferred stop and accepted-but-unacked beacon re-delivers cleanly on S2", async () => {
-    const h = await createContractHarness({ deferFirstStop: true });
+    const h = await createContractHarness({ deferFirstStop: true, ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-bu", channelId: "ch_bu", seq: 1, sender: "@gus#1813", text: "unacked-before-bot-rename" });
@@ -2077,8 +2120,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     h.server.addMessage({ channel: "/Alook#5620/ch-wi", channelId: "ch_wi", seq: 1, sender: "@gus#1813", text: "wi-root" });
     h.wake("/Alook#5620/ch-wi", 1, "l_wi1");
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = h.sessions[0]!.deliveredPrompts[0]!.text.match(/\[ack:([a-z0-9]+)\]/i)![1]!;
-    await h.sendViaProxy({ channel: "/Alook#5620/ch-wi", content: { text: "done1" }, ack: b1 });
+    await h.sendViaProxy({ channel: "/Alook#5620/ch-wi", content: { text: "done1" } });
     await h.sessions[0]!.completeTurn();
     await new Promise((r) => setTimeout(r, 30));
 
@@ -2094,7 +2136,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   });
 
   it("43. turn_completed(interrupted) followed by session_closed(crashed) preserves unacked active-turn beacon onto S2", async () => {
-    const h = await createContractHarness();
+    const h = await createContractHarness({ ignoreAckPulled: true });
     activeCleanups.push(h.cleanup);
 
     h.server.addMessage({ channel: "/Alook#5620/ch-ic", channelId: "ch_ic", seq: 1, sender: "@gus#1813", text: "interrupted-then-crash-1" });
@@ -2144,8 +2186,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     h.server.addMessage({ channel: "/Alook#5620/ch-rs", channelId: "ch_rs", seq: 1, sender: "@gus#1813", text: "rs-turn1" });
     h.wake("/Alook#5620/ch-rs", 1, "l_rs1");
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = h.sessions[0]!.deliveredPrompts[0]!.text.match(/\[ack:([a-z0-9]+)\]/i)![1]!;
-    await h.sendViaProxy({ channel: "/Alook#5620/ch-rs", content: { text: "reply1" }, ack: b1 });
+    await h.sendViaProxy({ channel: "/Alook#5620/ch-rs", content: { text: "reply1" } });
 
     // Mid-turn steer #3 hits transient retryable delivery_failed (scope=input) -> MUST stay deferred until Turn 1 ends!
     h.server.addMessage({ channel: "/Alook#5620/ch-rs", channelId: "ch_rs", seq: 3, sender: "@gus#1813", text: "rs-retryable-steer-3" });
@@ -2170,8 +2211,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
       config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" }, runtimeConfigRevision: 1 },
     });
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = h.sessions[0]!.deliveredPrompts[0]!.text.match(/\[ack:([a-z0-9]+)\]/i)![1]!;
-    await h.sendViaProxy({ channel: "/Alook#5620/ch-rc", content: { text: "reply1" }, ack: b1 });
+    await h.sendViaProxy({ channel: "/Alook#5620/ch-rc", content: { text: "reply1" } });
     await h.sessions[0]!.completeTurn();
     await new Promise((r) => setTimeout(r, 30));
 
@@ -2211,8 +2251,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     h.server.addMessage({ channel: "/Alook#5620/ch-cl", channelId: "ch_cl", seq: 1, sender: "@gus#1813", text: "cl-turn1" });
     h.wake("/Alook#5620/ch-cl", 1, "l_cl1");
     await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-    const b1 = h.sessions[0]!.deliveredPrompts[0]!.text.match(/\[ack:([a-z0-9]+)\]/i)![1]!;
-    await h.sendViaProxy({ channel: "/Alook#5620/ch-cl", content: { text: "reply1" }, ack: b1 });
+    await h.sendViaProxy({ channel: "/Alook#5620/ch-cl", content: { text: "reply1" } });
 
     // Mid-turn steer #3 hits session.send() -> { status: "rejected", reason: "closed" } racing lane crash!
     h.server.addMessage({ channel: "/Alook#5620/ch-cl", channelId: "ch_cl", seq: 3, sender: "@gus#1813", text: "cl-steer-on-crash-3" });
@@ -2227,5 +2266,184 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
       { timeout: 3000 },
     );
     expect(h.socket.sent.some((f) => f.includes('"code":"closed"'))).toBe(false);
+  });
+
+  const openHarness = async (opts?: HarnessOptions) => {
+    const h = await createContractHarness(opts);
+    activeCleanups.push(h.cleanup);
+    return h;
+  };
+  const addMsg = (h: ContractHarness, channel: string, channelId: string, seq: number, text: string) =>
+    h.server.addMessage({ channel, channelId, seq, sender: "@gus#1813", text });
+  const pushAndWake = (h: ContractHarness, ch: string, chId: string, seq: number, text: string, launchId: string) => {
+    addMsg(h, ch, chId, seq, text);
+    h.wake(ch, seq, launchId);
+  };
+  const waitPrompts = (h: ContractHarness, count: number, sessionIdx = 0) =>
+    vi.waitFor(() => expect(h.sessions[sessionIdx]?.deliveredPrompts).toHaveLength(count), { timeout: 3000 });
+
+  it("48. bidirectional rollout safety: new daemon talking to old server ignoring ackPulled automatically falls back to [ack:<id>]", async () => {
+    const h = await openHarness({ ignoreAckPulled: true });
+    pushAndWake(h, "/Alook#5620/ch-compat", "ch_compat", 10, "legacy-server-msg", "l_compat10");
+    await waitPrompts(h, 1);
+    expect(h.server.pullRequests[0]).toMatchObject({ ackPulled: true });
+    expect(h.server.readSeq("/Alook#5620/ch-compat")).toBe(0);
+
+    const prompt = h.sessions[0]!.deliveredPrompts[0]!.text;
+    const beacon = extractBeacon(prompt);
+    expect(prompt).toContain("legacy-server-msg");
+    expect(prompt).toContain(`inbox pull --ack ${beacon}`);
+    expect((await h.sendViaProxy({ channel: "/Alook#5620/ch-compat", content: { text: "ok" }, ack: beacon })).json.state).toBe("sent");
+    expect(h.server.readSeq("/Alook#5620/ch-compat")).toBeGreaterThanOrEqual(10);
+  });
+
+  it("49. oversized single message (>32 KiB) on idle ackPulled returns 0 acks and falls back to bodiless inbox pull without data loss", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-huge", "ch_huge", 1, "H".repeat(40_000), "l_huge1");
+    await waitPrompts(h, 1);
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).toContain("Use `alook inbox pull`");
+    expect(h.server.readSeq("/Alook#5620/ch-huge")).toBe(0);
+
+    const pullRes = await h.pullViaProxy({ ackPulled: true });
+    expect(pullRes.status).toBe(200);
+    expect((pullRes.json.messages as unknown[]).length).toBe(1);
+    expect(h.server.readSeq("/Alook#5620/ch-huge")).toBe(1);
+  });
+
+  it("50. idle 0-tool silence advances read state with zero extra pull and still enforces 409 on a subsequent newer message", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-silent", "ch_silent", 10, "fyi-only", "l_silent10");
+    await waitPrompts(h, 1);
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).not.toContain("[ack:");
+    expect(h.server.readSeq("/Alook#5620/ch-silent")).toBe(10);
+
+    await h.sessions[0]!.completeTurn();
+    expect(h.server.pullRequests).toHaveLength(1);
+    expect(h.server.ackRequests).toHaveLength(0);
+
+    addMsg(h, "/Alook#5620/ch-silent", "ch_silent", 11, "new-msg-11");
+    expect((await h.sendViaProxy({ channel: "/Alook#5620/ch-silent", content: { text: "stale send" } })).json).toMatchObject({ state: "blocked", reason: "unaligned" });
+  });
+
+  it("51. P0-1 regression: retryable command_returned on idle ackPulled turn retains server-acked batch and redelivers without message loss", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-ret", "ch_ret", 1, "must-survive-return", "l_ret1");
+    await waitPrompts(h, 1);
+    expect(h.server.readSeq("/Alook#5620/ch-ret")).toBe(1);
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).not.toContain("[ack:");
+
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 2);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("must-survive-return");
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).not.toContain("[ack:");
+  });
+
+  it("52. P1-3 regression: rolling deploy against server honoring ackPulled but ignoring maxBytes never drops >32 KiB already-acked messages", async () => {
+    const h = await openHarness({ ignoreMaxBytes: true });
+    const chunk = "R".repeat(12_000);
+    for (let i = 1; i <= 4; i += 1) addMsg(h, "/Alook#5620/ch-roll", "ch_roll", i, `roll-${i}-${chunk}`);
+    h.wake("/Alook#5620/ch-roll", 4, "l_roll4");
+    await waitPrompts(h, 1);
+    expect(h.server.readSeq("/Alook#5620/ch-roll")).toBe(4);
+    const prompt = h.sessions[0]!.deliveredPrompts[0]!.text;
+    expect(prompt).not.toContain("[ack:");
+    for (let i = 1; i <= 4; i += 1) expect(prompt).toContain(`roll-${i}-`);
+  });
+
+  it("53. P1-3 regression: partial ackFailed on idle ackPulled emits [ack:<id>] ONLY for the failed channel", async () => {
+    const h = await openHarness({ failAckChannels: new Set(["/alook#5620/ch-fail"]) });
+    addMsg(h, "/Alook#5620/ch-ok", "ch_ok", 2, "ok-msg");
+    pushAndWake(h, "/Alook#5620/ch-fail", "ch_fail", 3, "fail-msg", "l_partial");
+    await waitPrompts(h, 1);
+
+    expect(h.server.readSeq("/Alook#5620/ch-ok")).toBe(2);
+    expect(h.server.readSeq("/Alook#5620/ch-fail")).toBe(0);
+    const prompt = h.sessions[0]!.deliveredPrompts[0]!.text;
+    expect(prompt).toContain("ok-msg");
+    expect(prompt).toContain("fail-msg");
+    const beacon = extractBeacon(prompt);
+
+    expect((await h.sendViaProxy({ channel: "/Alook#5620/ch-ok", content: { text: "reply-ok" } })).json.state).toBe("sent");
+    expect((await h.sendViaProxy({ channel: "/Alook#5620/ch-fail", content: { text: "blind-fail" } })).json.state).toBe("blocked");
+    expect((await h.sendViaProxy({ channel: "/Alook#5620/ch-fail", content: { text: "reply-fail" }, ack: beacon })).json.state).toBe("sent");
+    expect(h.server.readSeq("/Alook#5620/ch-fail")).toBeGreaterThanOrEqual(3);
+  });
+
+  it("54. P0-1 / Claudette P1-1 regression: retry while stash is non-empty pulls read-only and never over-acks or strands #21..#25", async () => {
+    const h = await openHarness();
+    for (let i = 1; i <= 15; i += 1) addMsg(h, "/Alook#5620/ch-strand", "ch_strand", i, `msg-${i}`);
+    h.wake("/Alook#5620/ch-strand", 15, "l_strand_1");
+    await waitPrompts(h, 1);
+    expect(h.server.readSeq("/Alook#5620/ch-strand")).toBe(15);
+    expect(h.server.pullRequests[0]?.ackPulled).toBe(true);
+
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+    for (let i = 16; i <= 25; i += 1) addMsg(h, "/Alook#5620/ch-strand", "ch_strand", i, `msg-${i}`);
+    await h.sessions[0]!.completeTurn();
+
+    await waitPrompts(h, 2);
+    expect(h.server.pullRequests[1]?.ackPulled).not.toBe(true);
+    expect(h.server.readSeq("/Alook#5620/ch-strand")).toBe(15);
+    const retryPrompt = h.sessions[0]!.deliveredPrompts[1]!.text;
+    expect(retryPrompt).toContain("msg-1");
+    expect(retryPrompt).toContain("msg-15");
+    expect(retryPrompt).toContain("msg-20");
+    expect(retryPrompt).not.toContain("msg-21");
+
+    const rest = await h.pullViaProxy({ ack: extractBeacon(retryPrompt), ackPulled: true });
+    expect(rest.status).toBe(200);
+    expect((rest.json.messages as Array<{ content?: { text?: string } }>).map((m) => m.content?.text)).toEqual(["msg-21", "msg-22", "msg-23", "msg-24", "msg-25"]);
+    expect(h.server.readSeq("/Alook#5620/ch-strand")).toBe(25);
+  });
+
+  it("55. Cecilia P1-1 / Claudette P2-2 regression: retryable command_returned racing epoch bump preserves server-acked msg, and bot:removed clears stash", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-ep", "ch_ep", 1, "survive-epoch-bump", "l_ep_1");
+    await waitPrompts(h, 1);
+    expect(h.server.readSeq("/Alook#5620/ch-ep")).toBe(1);
+
+    const cfg = { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } };
+    h.socket.emit("message", JSON.stringify({ type: "agent:model_switch", agentId: h.botId, launchId: "l_ms_ep", config: cfg }));
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+    await vi.waitFor(() => expect(h.sessions[1]?.deliveredPrompts.length).toBeGreaterThanOrEqual(1), { timeout: 3000 });
+    await h.sessions[1]!.completeTurn();
+
+    h.wake("/Alook#5620/ch-ep", 1, "l_ep_2");
+    await vi.waitFor(() => expect(h.sessions[1]!.deliveredPrompts.some((p) => p.text.includes("survive-epoch-bump"))).toBe(true), { timeout: 3000 });
+
+    const activeSession = h.sessions.at(-1)!;
+    await activeSession.completeTurn();
+    pushAndWake(h, "/Alook#5620/ch-rm", "ch_rm", 1, "removed-bot-secret", "l_rm_1");
+    await vi.waitFor(() => expect(activeSession.deliveredPrompts.some((p) => p.text.includes("removed-bot-secret"))).toBe(true), { timeout: 3000 });
+    await activeSession.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+
+    h.socket.emit("message", JSON.stringify({ type: "bot:removed", botId: h.botId }));
+    await new Promise((r) => setTimeout(r, 40));
+    h.socket.emit("message", JSON.stringify({ type: "bot:added", botId: h.botId, name: "ContractBot", discriminator: "0001" }));
+    await new Promise((r) => setTimeout(r, 20));
+    pushAndWake(h, "/Alook#5620/ch-rm2", "ch_rm2", 1, "fresh-after-readd", "l_rm_2");
+    await vi.waitFor(() => expect(h.sessions.some((s) => s.deliveredPrompts.some((p) => p.text.includes("fresh-after-readd")))).toBe(true), { timeout: 3000 });
+    expect(h.sessions.flatMap((s) => s.deliveredPrompts).find((p) => p.text.includes("fresh-after-readd"))!.text).not.toContain("removed-bot-secret");
+  });
+
+  it("56. Cecilia P1-2 regression: non-batch queued unread step on torn-down session skips runUnreadPreparation (0 D1 ackPulled mutations)", async () => {
+    const h = await openHarness({ sessionSupportsBatchPreparation: false });
+    pushAndWake(h, "/Alook#5620/ch-dead", "ch_dead", 1, "first-msg", "l_dead_1");
+    await waitPrompts(h, 1);
+    await h.sessions[0]!.completeTurn();
+
+    const releasePull2 = h.server.holdNextPullResponse();
+    pushAndWake(h, "/Alook#5620/ch-dead", "ch_dead", 2, "mid-pull-msg", "l_dead_2");
+    await vi.waitFor(() => expect(h.server.pullRequests).toHaveLength(2), { timeout: 3000 });
+
+    h.wake("/Alook#5620/ch-dead", 3, "l_dead_3");
+    h.socket.emit("message", JSON.stringify({ type: "agent:stop", agentId: h.botId }));
+    await new Promise((r) => setTimeout(r, 30));
+    releasePull2();
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(h.server.pullRequests).toHaveLength(2);
+    expect(h.server.readSeq("/Alook#5620/ch-dead")).toBe(2);
   });
 });

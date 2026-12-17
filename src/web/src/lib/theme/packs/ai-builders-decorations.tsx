@@ -1,6 +1,6 @@
 "use client"
 
-import { useId } from "react"
+import { memo, useId } from "react"
 
 function useSvgId(prefix: string) {
   const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
@@ -299,7 +299,7 @@ function AiGeometricMarkGroup({
  * - Bottom engineering blueprint sketch: Singapore Marina Bay Sands, ArtScience Lotus &
  *   Gardens by the Bay Supertrees structural elevation fading cleanly below channels.
  */
-export function AiBuildersSidebarBackdrop() {
+export const AiBuildersSidebarBackdrop = memo(function AiBuildersSidebarBackdrop() {
   const id = useSvgId("ab-sidebar")
   const topGlowId = id("top-glow")
   const topRuleId = id("top-rule")
@@ -371,7 +371,7 @@ export function AiBuildersSidebarBackdrop() {
       </svg>
     </div>
   )
-}
+})
 
 /**
  * AI Builders message-list backdrop (-z-10 inside isolated ConversationSurface, pointer-events: none):
@@ -380,7 +380,7 @@ export function AiBuildersSidebarBackdrop() {
  *   open space (compass arcs, 60° apex angle, R·18 fillet, 120.0/66 dimension brackets,
  *   extended dashed tangent/projection lines, registration crosshairs & right-margin scale ticks).
  */
-export function AiBuildersConversationBackdrop() {
+export const AiBuildersConversationBackdrop = memo(function AiBuildersConversationBackdrop() {
   const id = useSvgId("ab-conv")
   const cobaltId = id("cobalt")
   const indigoId = id("indigo")
@@ -494,7 +494,7 @@ export function AiBuildersConversationBackdrop() {
       </svg>
     </div>
   )
-}
+})
 
 /**
  * AI Builders invite landing backdrop (z-0, pointer-events: none):

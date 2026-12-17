@@ -656,26 +656,31 @@ function ChannelSidebarContent({
       )}
       <ForumPostCountsStatus />
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
-        <ContextMenu disabled={!isAdmin} actionsRef={menuActionsRef}>
-          <ContextMenuTrigger
-            onTouchStart={(event) => { if (isAdmin) event.preventBaseUIHandler() }}
-            render={(
-              <ScrollAreaViewport
-                ref={scrollRef}
-                data-testid={tid.channelSidebarScroll}
-                className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 py-4"
-              />
+        <div
+          data-slot="channel-sidebar-fade-layer"
+          className="flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit"
+        >
+          <ContextMenu disabled={!isAdmin} actionsRef={menuActionsRef}>
+            <ContextMenuTrigger
+              onTouchStart={(event) => { if (isAdmin) event.preventBaseUIHandler() }}
+              render={(
+                <ScrollAreaViewport
+                  ref={scrollRef}
+                  data-testid={tid.channelSidebarScroll}
+                  className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain px-2 py-4"
+                />
+              )}
+            >
+              <ScrollAreaContent className="flex min-h-full flex-col">{channelTree}</ScrollAreaContent>
+            </ContextMenuTrigger>
+            {isAdmin && (
+              <ContextMenuContent className="w-48">
+                <ContextMenuItem onClick={() => requestCreateChannel(noneCatId)}>Create channel</ContextMenuItem>
+                <ContextMenuItem onClick={() => setDialog({ kind: "create-category" })}>Create category</ContextMenuItem>
+              </ContextMenuContent>
             )}
-          >
-            <ScrollAreaContent className="flex min-h-full flex-col">{channelTree}</ScrollAreaContent>
-          </ContextMenuTrigger>
-          {isAdmin && (
-            <ContextMenuContent className="w-48">
-              <ContextMenuItem onClick={() => requestCreateChannel(noneCatId)}>Create channel</ContextMenuItem>
-              <ContextMenuItem onClick={() => setDialog({ kind: "create-category" })}>Create category</ContextMenuItem>
-            </ContextMenuContent>
-          )}
-        </ContextMenu>
+          </ContextMenu>
+        </div>
         <ScrollBar orientation="vertical" />
       </ScrollAreaRoot>
 

@@ -142,7 +142,6 @@
     "src/web/src/components/home/marketing-nav.tsx": 2,
     "src/web/src/components/home/use-landing-motion-playback.ts": 1,
     "src/web/src/components/home/use-landing-scroll-snap.ts": 1,
-    "src/web/src/components/home/use-tab-tray-scroll.ts": 2,
     "src/web/src/components/icons/animated-icon.tsx": 1,
     "src/web/src/components/layout/horizontal-overflow-rail.tsx": 3,
     "src/web/src/components/perf/perf-trace-bootstrap.tsx": 1,

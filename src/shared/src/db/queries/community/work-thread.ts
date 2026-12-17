@@ -13,6 +13,7 @@ import {
   WORK_TURN_NONCE_PREFIX,
   clampWorkTurnEmbed,
   isSilentCompletedWorkTurn,
+  sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkQueuedPrompt,
@@ -474,6 +475,18 @@ export async function completeWorkTurn(
   const model = input.resolvedModel ?? existing.model;
   const effort = input.resolvedEffort ?? existing.effort;
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
+  const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
+  const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
+  const isSilentCompletedTurn = isSilentCompletedWorkTurn({
+    status: input.status,
+    finalText: input.finalText,
+    blocks: rawBlocks,
+    error: clampedError,
+    attachmentCount: attachmentIds.length,
+  });
+  const sanitized = isSilentCompletedTurn
+    ? { blocks: rawBlocks, finalText: input.finalText }
+    : sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
   const embed: WorkTurnEmbed = clampWorkTurnEmbed({
     kind: "work_turn",
     turnId: input.turnId,
@@ -484,16 +497,7 @@ export async function completeWorkTurn(
     error: clampedError,
     ...(input.usage ? { usage: input.usage } : {}),
     ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-    blocks: stripWorkTurnBlocksDetails(input.blocks),
-  });
-
-  const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
-  const isSilentCompletedTurn = isSilentCompletedWorkTurn({
-    status: input.status,
-    finalText: input.finalText,
-    blocks: embed.blocks,
-    error: clampedError,
-    attachmentCount: attachmentIds.length,
+    blocks: sanitized.blocks,
   });
 
   const assistantMessageId = nanoid();
@@ -558,7 +562,7 @@ export async function completeWorkTurn(
         authorId: existing.ownerUserId,
         authorKind: "bot",
         channelId: input.channelId,
-        content: input.finalText,
+        content: sanitized.finalText,
         type: "default",
         embeds: JSON.stringify([embed]),
         ...(attachmentIds.length > 0 ? { attachmentIds } : {}),

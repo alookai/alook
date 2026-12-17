@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { CHANGELOG_ENTRIES } from "@/lib/changelog"
+import { useCases } from "@/lib/usecases"
 import { LandingPage } from "./landing-page"
 import { DiscordAlternativePage } from "./discord-alternative-page"
 import LandingProfileContent from "./landing-profile-content"
@@ -113,7 +114,7 @@ describe("landing feature navigation", () => {
       const tabs = features!.querySelector('[role="tablist"][aria-label="Features"]')
       expect(tabs).not.toBeNull()
       expect(Array.from(tabs!.querySelectorAll('[role="tab"]'), tab => tab.textContent).sort())
-        .toEqual(["Agent identity", "Collaboration", "Free and local", "Persistent Memory", "Remote control"])
+        .toEqual(["Agent identity", "Collaboration", "Free and local", "Memory", "Remote control"])
       const selected = tabs!.querySelectorAll('[role="tab"][aria-selected="true"]')
       expect(selected).toHaveLength(1)
       expect(selected[0].textContent).toBe("Collaboration")
@@ -197,7 +198,7 @@ describe("standalone interactive second screen", () => {
       expect(useCasesSection).not.toBeNull()
       const useCaseHrefs = Array.from(useCasesSection!.querySelectorAll("a"), link => link.getAttribute("href"))
       expect(useCaseHrefs).toContain("/usecases")
-      expect(useCaseHrefs.filter(href => href?.startsWith("/usecases/"))).toHaveLength(6)
+      expect(useCaseHrefs.filter(href => href?.startsWith("/usecases/"))).toHaveLength(useCases.length)
       const scrollAnchors = Array.from(document.querySelectorAll("[data-landing-scroll-anchor]"))
       expect(scrollAnchors.map(node => node.id)).toEqual(["workspace-heading"])
       expect(document.querySelectorAll("[data-landing-scroll-unit]")).toHaveLength(0)

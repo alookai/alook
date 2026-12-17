@@ -1144,6 +1144,16 @@
     ],
     "reason": "Thin dynamic-import and inline chunk-error boundary wrapper around BotTokenUsagePanel with no standalone UI surface."
   },
+  "src/web/src/components/community/bots/bot-token-usage-series-chart.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Interactive daily usage series chart inside BotTokenUsagePanel"
+      }
+    ],
+    "reason": "Extracted interactive daily usage chart subcomponent composed directly inside BotTokenUsagePanel and its detail dialogs."
+  },
   "src/web/src/components/community/bots/bot-token-usage-skeleton.tsx": {
     "kind": "composition",
     "examples": [

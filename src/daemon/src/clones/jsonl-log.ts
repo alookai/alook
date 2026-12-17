@@ -154,8 +154,24 @@ export interface MsgIndexEntry {
   senderLower: string;
   senderRole: "main" | "clone" | "system";
   mainOnly?: true;
+  rootEveryone?: true;
+  rootMentions?: ReadonlySet<string>;
   offset: number;
   length: number;
+}
+
+export function isEntryRelevantToMember(
+  entry: MsgIndexEntry,
+  mKey: string,
+  isMain: boolean,
+): boolean {
+  if (isMain) return entry.senderRole !== "main";
+  if (entry.mainOnly) return false;
+  if (entry.senderLower === mKey) return false;
+  if (entry.threadSeq === null) {
+    return entry.rootEveryone === true || Boolean(entry.rootMentions?.has(mKey));
+  }
+  return true;
 }
 
 export interface LoadedJsonlLog {
@@ -253,8 +269,7 @@ export function collectUnreadFromIndex(input: {
     const beforeLen = unread.length;
     for (let i = start; i < entries.length; i += 1) {
       const entry = entries[i]!;
-      if (!input.isMain && entry.mainOnly) continue;
-      if (input.isMain ? entry.senderRole === "main" : entry.senderLower === input.mKey) continue;
+      if (!isEntryRelevantToMember(entry, input.mKey, input.isMain)) continue;
       unread.push(entry);
     }
     if (unread.length > beforeLen) threadsWithUnread += 1;
@@ -360,12 +375,19 @@ export function loadJsonlIndex(
             const senderRole = inferSenderRole(parsed, senderNorm);
             const senderLower = senderRole === "system" ? "@system" : senderNorm.toLowerCase();
             const threadSeq = parsed.threadSeq ?? null;
+            const mentions = typeof parsed.text === "string" && parsed.text.includes("@")
+              ? extractMentionTargets(parsed.text)
+              : null;
             const entry: MsgIndexEntry = {
               seq: parsed.seq,
               threadSeq,
               senderLower,
               senderRole,
               ...(parsed.mainOnly ? { mainOnly: true as const } : {}),
+              ...(threadSeq === null && !parsed.mainOnly && mentions?.everyone ? { rootEveryone: true as const } : {}),
+              ...(threadSeq === null && !parsed.mainOnly && mentions && mentions.handlesLower.size > 0
+                ? { rootMentions: new Set(mentions.handlesLower) }
+                : {}),
               offset,
               length: lineBytes.length,
             };
@@ -374,8 +396,8 @@ export function loadJsonlIndex(
             referencedHandles.add(senderLower);
             if (parsed.seq >= nextSeq) nextSeq = parsed.seq + 1;
             if (senderRole === "clone") usedHandles.add(senderNorm.toLowerCase());
-            if (typeof parsed.text === "string" && parsed.text.includes("@")) {
-              for (const handle of extractMentionTargets(parsed.text).handlesLower) {
+            if (mentions) {
+              for (const handle of mentions.handlesLower) {
                 referencedHandles.add(handle);
                 if (CLONE_HANDLE_RE.test(handle)) usedHandles.add(handle);
               }
@@ -427,6 +449,7 @@ export function appendJsonlRecord(
   filePath: string,
   currentFileSize: number,
   record: StoredLocalMessage,
+  rootTargets?: { everyone: boolean; handlesLower: ReadonlySet<string> },
 ): { entry: MsgIndexEntry; nextFileSize: number } {
   fs.mkdirSync(stateDir, { recursive: true });
   const lineBuf = Buffer.from(`${JSON.stringify(record)}\n`, "utf8");
@@ -440,6 +463,12 @@ export function appendJsonlRecord(
       senderLower: senderRole === "system" ? "@system" : senderNorm.toLowerCase(),
       senderRole,
       ...(record.mainOnly ? { mainOnly: true as const } : {}),
+      ...(record.threadSeq === null && !record.mainOnly && rootTargets?.everyone
+        ? { rootEveryone: true as const }
+        : {}),
+      ...(record.threadSeq === null && !record.mainOnly && rootTargets && rootTargets.handlesLower.size > 0
+        ? { rootMentions: new Set(rootTargets.handlesLower) }
+        : {}),
       offset: currentFileSize,
       length: lineBuf.length - 1,
     },
@@ -485,6 +514,7 @@ export function compactJsonlFile(
     throw err;
   }
 
+  const prevBySeq = new Map(index.map((entry) => [entry.seq, entry]));
   const nextIndex: MsgIndexEntry[] = [];
   const nextIndexByThread = new Map<number | null, MsgIndexEntry[]>();
   const nextReferencedHandles = new Set<string>();
@@ -495,12 +525,15 @@ export function compactJsonlFile(
     const senderNorm = normalizeHandle(msg.sender);
     const senderRole = inferSenderRole(msg, senderNorm);
     const senderLower = senderRole === "system" ? "@system" : senderNorm.toLowerCase();
+    const prev = prevBySeq.get(msg.seq);
     const entry: MsgIndexEntry = {
       seq: msg.seq,
       threadSeq: msg.threadSeq ?? null,
       senderLower,
       senderRole,
       ...(msg.mainOnly ? { mainOnly: true as const } : {}),
+      ...(prev?.rootEveryone ? { rootEveryone: true as const } : {}),
+      ...(prev?.rootMentions && prev.rootMentions.size > 0 ? { rootMentions: prev.rootMentions } : {}),
       offset,
       length: buf.length - 1, // exclude trailing '\n'
     };

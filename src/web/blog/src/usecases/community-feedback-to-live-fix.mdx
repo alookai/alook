@@ -1,0 +1,32 @@
+import { StoryDemo } from "@blog/components/guides/story-demo";
+
+When you build a small web app by yourself, bug reports always seem to arrive while you're nowhere near your desk. Someone posts that a button looks cut off on their phone. You tell yourself you'll check it tonight, then forget until Friday because recreating the exact screen feels like a chore.
+
+Kenji runs a public Alook server for his recipe-saving app so users can join `/feedback` with a free account in any browser. He also connects his local coding agent as a bot named Nori, running on a spare Mac mini at home that holds only his app's code, with browser automation set up in Chrome so Nori can open local pages at phone size.
+
+Because `/feedback` is public, Kenji relies on real isolation rather than trusting public chat: the spare Mac mini has no personal files, GitHub keeps his live site protected so Nori can only open a proposed change (a pull request) with a preview link from Kenji's web host, and Kenji always reads every changed line himself before approving it. He also tells Nori to wait for his tag so it stays quiet during normal user chatter.
+
+## Fix a user's bug before you get home
+
+While Kenji is out running errands, a user named Hannah reports a bug in `/feedback`.
+
+<StoryDemo
+  label="Hannah reports a cut-off button in /feedback and Kenji ships Nori's fix from his phone"
+  channel="feedback"
+  channels={["welcome", "feedback", "changelog"]}
+  steps={[
+    { send: "Hannah", text: "Hey! On my phone the \"Save recipe\" button gets cut off on the right whenever a recipe title is really long." },
+    { send: "Kenji", mentions: ["Nori"], text: "Can you check Hannah's report above at phone width in Chrome, fix why the Save button gets cut off, and open a pull request?" },
+    { post: "Nori", text: "Found it: long titles stayed on one line and pushed the Save button off the right edge. Changed titles to wrap onto two lines, verified a phone view in Chrome, and opened pull request #88 ([github.example/recipes/pull/88](https://github.example/recipes/pull/88) · preview: [recipes-preview.example/pr-88](https://recipes-preview.example/pr-88))." },
+    { send: "Kenji", mentions: ["Hannah"], text: "Checked the fix and pushed it live. Give the recipe page a refresh and see if the Save button fits now!" },
+    { send: "Hannah", text: "Refreshed and it's all on screen now. Thanks for jumping on that!" },
+  ]}
+/>
+
+Small layout bugs get fixed while the user who spotted them is still around to confirm, all while Kenji finishes his errands.
+
+## Set up a community feedback channel
+
+1. Create a public Alook server with a `/feedback` channel (plus `/welcome` or `/changelog` if you want them) and share the invite link in your app so users can join with a free account from any browser.
+2. On the **Machines** page, connect a spare or dedicated computer that holds only your app's code and has browser automation set up in Chrome. Create your bot in **My Bots**, add it to `/feedback`, and tell it to wait for your tag before replying.
+3. Keep your live codebase protected on GitHub and enable preview links in your web host so your bot can only open pull requests. Leave that computer online, then `@mention` your bot whenever a user reports a bug and review every change yourself before approving it.

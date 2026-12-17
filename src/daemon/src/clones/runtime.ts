@@ -82,6 +82,7 @@ export interface MainAgentCloneContext {
   runnerKey: string;
   capabilities?: readonly string[];
   online: boolean;
+  idle?: boolean;
   status?: { emoji?: string; text?: string };
   workingDirectory: string;
   backendId?: string;
@@ -128,6 +129,8 @@ export class LocalCloneRuntime {
   private readonly inFlightStops = new Map<string, Set<Promise<void>>>();
   private readonly gcTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly clearEpochs = new Map<string, number>();
+  private readonly mainWakeInFlight = new Set<string>();
+  private readonly mainWakeDirty = new Map<string, string>();
   private readonly sendRetryBaseMs: number;
   private readonly maxConsecutiveSendFailures: number;
   private readonly idleTimeoutMs: number;
@@ -294,7 +297,12 @@ export class LocalCloneRuntime {
 
   private wakeMainBot(agentId: string, mainHandle: string): void {
     if (this.closing) return;
-    const batch = this.store.issueUnreadBatch(agentId, mainHandle, { isMain: true, max: 20 });
+    if (this.mainWakeInFlight.has(agentId)) {
+      this.mainWakeDirty.set(agentId, mainHandle);
+      return;
+    }
+    const autoAck = this.opts.resolveMainAgent(agentId)?.idle === true;
+    const batch = this.store.issueUnreadBatch(agentId, mainHandle, { isMain: true, max: 20, autoAck });
     if (batch.messages.length === 0) return;
     const msg: AgentMsg = {
       id: `${agentId}:local-clones:${randomUUID()}`,
@@ -309,10 +317,20 @@ export class LocalCloneRuntime {
       return;
     }
     if (res && typeof (res as Promise<unknown>).then === "function") {
+      this.mainWakeInFlight.add(agentId);
       void (res as Promise<boolean | void>).then((ok) => {
         if (ok !== false) batch.commitDelivery();
       }).catch((err) => {
         this.opts.onError?.(agentId, mainHandle, err);
+      }).finally(() => {
+        this.mainWakeInFlight.delete(agentId);
+        const queuedHandle = this.mainWakeDirty.get(agentId);
+        if (queuedHandle !== undefined) {
+          this.mainWakeDirty.delete(agentId);
+          if (!this.closing && this.opts.resolveMainAgent(agentId)) {
+            this.wakeMainBot(agentId, queuedHandle);
+          }
+        }
       });
     } else if (res !== false) {
       batch.commitDelivery();
@@ -424,6 +442,7 @@ export class LocalCloneRuntime {
 
   async wipeAgent(agentId: string): Promise<void> {
     this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
+    this.mainWakeDirty.delete(agentId);
     this.clearAgentGcTimers(agentId);
     const keyPrefix = `${agentId}::`;
     const pendingStarts: Promise<void>[] = [];
@@ -451,6 +470,7 @@ export class LocalCloneRuntime {
 
   async closeAll(): Promise<void> {
     this.closing = true;
+    this.mainWakeDirty.clear();
     this.clearAllGcTimers();
     const agentIds = new Set<string>();
     for (const entry of this.entries.values()) agentIds.add(entry.agentId);

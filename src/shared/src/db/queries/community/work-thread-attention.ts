@@ -37,12 +37,19 @@ export function isOwnerUnreadCandidateMessage(ownerUserId: string) {
 }
 
 export function isVisibleWorkThreadMessage() {
+  const trimmedContent = sql`trim(COALESCE(${communityMessage.content}, ''), ' ' || char(9, 10, 13))`;
+  const isSilentSentinel = sql`${trimmedContent} IN ('NO_REPLY', '\`NO_REPLY\`')`;
   return or(
     isApprovalCardType(),
     eq(communityMessage.type, "question"),
-    sql`length(trim(COALESCE(${communityMessage.content}, ''), ' ' || char(9, 10, 13))) > 0`,
-    sql`(${communityMessage.embeds} IS NOT NULL AND ${communityMessage.embeds} != '[]')`,
     isNotNull(communityMessageAttachment.messageId),
+    and(
+      sql`NOT (${isSilentSentinel})`,
+      or(
+        sql`length(${trimmedContent}) > 0`,
+        sql`(${communityMessage.embeds} IS NOT NULL AND ${communityMessage.embeds} != '[]')`,
+      ),
+    ),
   );
 }
 

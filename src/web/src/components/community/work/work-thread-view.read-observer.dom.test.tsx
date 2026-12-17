@@ -187,4 +187,118 @@ describe("WorkThreadView timeline read observer", () => {
 
     scrollRoot.remove()
   })
+
+  it("submits read intent for viewer-authored Work Agent approval cards when includeOwnWorkTurns is enabled", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+
+    const approvalCard = {
+      id: "msg-approval-3",
+      channelId: "wt-1",
+      authorId: "viewer",
+      authorName: "Gus",
+      content: "Request to create 1 bot",
+      type: "chat" as const,
+      seq: 3,
+      replyToId: null,
+      clientNonce: "bot-creation:req-1",
+      attachments: [],
+      createdAt: "2026-12-14T10:02:00.000Z",
+      botCreation: {
+        requestId: "req-1",
+        requesterId: "viewer",
+        ownerUserId: "viewer",
+        status: "pending" as const,
+        createdAt: "2026-12-14T10:02:00.000Z",
+        resolvedAt: null,
+        bots: [
+          {
+            itemId: "item-1",
+            name: "Helper",
+            description: "Helps with audits",
+            model: "claude-sonnet-4-6",
+            reasoningEffort: "medium",
+            backendId: "claude",
+            reason: "Requested by work agent",
+            machineId: "m-1",
+            machineName: "MacBook",
+            createdBot: null,
+          },
+        ],
+      },
+    }
+
+    registry.collections.messages.utils.writeInsert(approvalCard)
+
+    const scrollRoot = document.createElement("div")
+    const approvalEl = document.createElement("div")
+    approvalEl.dataset.msgId = "msg-approval-3"
+    scrollRoot.appendChild(approvalEl)
+    document.body.appendChild(scrollRoot)
+
+    function Harness() {
+      useTimelineReadObserver({
+        channelId: "wt-1",
+        messages: [approvalCard],
+        scrollRootEl: scrollRoot,
+        snapshotStatus: "ready",
+        feedStatus: "ready",
+        tailAttached: true,
+        confirmedSeq: 2,
+        catchUp: async () => undefined,
+        includeOwnWorkTurns: true,
+      })
+      return null
+    }
+
+    render(
+      <QueryClientProvider client={client}>
+        <CommunityDbProvider registry={registry}>
+          <CurrentUserProvider
+            initialUser={{
+              id: "viewer",
+              email: "gus@example.com",
+              name: "Gus",
+              discriminator: "1813",
+              avatar: "G",
+            }}
+          >
+            <Harness />
+          </CurrentUserProvider>
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(observerCallback).not.toBeNull()
+      expect(observedNodes.has(approvalEl)).toBe(true)
+    })
+
+    observerCallback!(
+      [
+        {
+          target: approvalEl,
+          isIntersecting: true,
+          intersectionRatio: 1,
+          boundingClientRect: new DOMRect(0, 0, 300, 120),
+          intersectionRect: new DOMRect(0, 0, 300, 120),
+          rootBounds: new DOMRect(0, 0, 300, 600),
+          time: 100,
+        },
+      ],
+      {} as IntersectionObserver,
+    )
+
+    expect(submitReadIntentMock).toHaveBeenCalledTimes(1)
+    expect(submitReadIntentMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        kind: "timeline",
+        channelId: "wt-1",
+        messageId: "msg-approval-3",
+        seq: 3,
+      }),
+    )
+
+    scrollRoot.remove()
+  })
 })

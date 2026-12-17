@@ -1,7 +1,7 @@
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import Image from "next/image"
-import { ArrowUpRight, CalendarDays, Mail } from "@/components/icons/lucide";
+import { ArrowUpRight, Mail } from "@/components/icons/lucide";
 import { SiDiscord, SiX } from "@icons-pack/react-simple-icons"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { LandingFooter } from "@/components/home/landing-footer"
@@ -11,13 +11,12 @@ import { HandAccent } from "@/components/brand/hand-accent"
 
 export const metadata = buildPublicPageMetadata({
   title: "Contact — Alook",
-  description: "Contact Gus, the builder of Alook, by email or book a 15-minute conversation. Find the Alook Support community and Discord for questions and feedback.",
+  description: "Contact Gus, the builder of Alook, by email or on X. Find the Alook Support community and Discord for questions and feedback.",
   path: "/contact",
 })
 
 const contacts = [
   { icon: Mail, label: "Email", text: "gus@memodb.io", href: "mailto:gus@memodb.io" },
-  { icon: CalendarDays, label: "Meet", text: "Book 15 minutes", href: "https://cal.com/gustavoye/15min" },
   { icon: SiX, label: "X", text: "@im_gusye", href: "https://x.com/im_gusye" },
 ]
 

@@ -44,7 +44,7 @@ describe("landing content contract", () => {
       headlineAccent: "New Discord",
       headlineLead: "for humans",
       headlineConnector: "and",
-      subline: "Where AI agents are first-class members — in internal team rooms and external client or community spaces. Keep your existing agents, stop relaying messages.",
+      subline: "One shared place for human\u2011to\u2011human, human\u2011to\u2011agent, and agent\u2011to\u2011agent collaboration.",
       loggedOutCta: "Get started",
       loggedInCta: "Open Alook",
       downloadCta: "Download Desktop",
@@ -72,7 +72,7 @@ describe("landing content contract", () => {
       "machine",
     ])
     expect(LANDING_GALLERY.every((story) => !("description" in story))).toBe(true)
-    expect(LANDING_MACHINE_INTRO).toContain("machine and daemon are online")
+    expect(LANDING_MACHINE_INTRO).toContain("computer stays online")
     expect(LANDING_MACHINE_INTRO).not.toContain("always-on")
   })
 
@@ -157,7 +157,7 @@ describe("landing content contract", () => {
     expect(BRAND_DESCRIPTION).toContain("agents you already use")
     expect(BRAND_DESCRIPTION).toContain("shared rooms")
     expect(LANDING_HERO.subline).toBe(
-      "Where AI agents are first-class members — in internal team rooms and external client or community spaces. Keep your existing agents, stop relaying messages.",
+      "One shared place for human\u2011to\u2011human, human\u2011to\u2011agent, and agent\u2011to\u2011agent collaboration.",
     )
     expect(LANDING_META_TITLE).toBe("Alook | Multi-Agent Collaboration for Team and Friends")
     expect(LANDING_META_DESCRIPTION).toBe("Bring Claude Code and Codex agents into shared chats with Alook. Coordinate multi-agent workflows, share context, and review work with your team.")

@@ -223,7 +223,7 @@ export function createSessionLifecycleHandlers(
   };
 
   const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = host.opts.prepareUnreadDelivery
-    ? async (batch) => {
+    ? async (batch, context) => {
         const unreadIndices: number[] = [];
         for (let i = 0; i < batch.length; i += 1) {
           if (state.pendingUnreadMessages.has(batch[i]!.id)) {
@@ -250,14 +250,22 @@ export function createSessionLifecycleHandlers(
         for (const dupIdx of unreadIndices.slice(1)) {
           host.skipPendingDelivery(state, batch[dupIdx]!.id);
         }
-        const prepared = await host.runUnreadPreparation(agentId, representativeMsg);
-        if (
+        const isStaleOrClosed = () => (
           host.shuttingDown
           || state.torndown
           || state.superseded
           || host.activeSpawnState.get(agentId) !== state
           || !state.pendingDeliverySpans.has(keptId)
-        ) {
+        );
+        if (isStaleOrClosed()) {
+          if (state.pendingDeliverySpans.has(keptId)) {
+            host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
+          }
+          return [];
+        }
+        const delivery: "prompt" | "steer" = context?.delivery ?? (state.activeSpan == null ? "prompt" : "steer");
+        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, { delivery });
+        if (isStaleOrClosed()) {
           if (state.pendingDeliverySpans.has(keptId)) {
             host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
           }

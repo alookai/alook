@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { formatLocalUnreadPrompt } from "../clones/prompt.js";
+import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import { createPrepareUnreadDelivery } from "../daemon/daemon-unread-wiring.js";
 import {
   buildAckCursorsForMessages,
   formatInlinedUnreadWakePrompt,
@@ -168,5 +171,144 @@ describe("unreadDelivery", () => {
     expect(buildAckCursorsForMessages([msg(4, "a"), msg(7, "b")])).toEqual([
       { channel: "/Alook#5620/gus-infra", seq: 7 },
     ]);
+  });
+
+  it("omits [ack:<id>] when alreadyAckedCursors confirms all inlined messages, and falls back to beacon for unacked/partial channels", () => {
+    const mA = msg(10, "a", "/Alook#5620/ch-a");
+    const mB = msg(5, "b", "/Alook#5620/ch-b");
+    const ackCursors = [
+      { channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 10 },
+      { channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 5 },
+    ];
+
+    // All confirmed acked -> no beacon, no --ack footer, keeps hasMore hint when truncated.
+    let issuedFor: unknown = null;
+    const allAcked = formatInlinedUnreadWakePrompt(
+      { messages: [mA, mB], hasMore: true, markedCount: 0, ackCursors },
+      { alreadyAckedCursors: ackCursors, issueAckBeacon: (c) => { issuedFor = c; return "xxxx"; } },
+    );
+    expect(allAcked.kind).toBe("inlined");
+    if (allAcked.kind !== "inlined") return;
+    expect(issuedFor).toBeNull();
+    expect(allAcked.ackBeaconId).toBeUndefined();
+    expect(allAcked.text).not.toContain("[ack:");
+    expect(allAcked.text).not.toContain("--ack");
+    expect(allAcked.text).toContain("Run `inbox pull` to read the rest.");
+
+    // Partial ack (only ch-a confirmed) -> issues beacon ONLY for ch-b.
+    let partialCursors: unknown = null;
+    const partial = formatInlinedUnreadWakePrompt(
+      { messages: [mA, mB], hasMore: false, markedCount: 0, ackCursors },
+      { alreadyAckedCursors: [ackCursors[0]!], issueAckBeacon: (c) => { partialCursors = c; return "b7e2"; } },
+    );
+    expect(partial.kind).toBe("inlined");
+    if (partial.kind !== "inlined") return;
+    expect(partial.ackBeaconId).toBe("b7e2");
+    expect(partialCursors).toEqual([ackCursors[1]]);
+    expect(partial.text).toContain("[ack:b7e2]");
+    expect(partial.text).toContain("inbox pull --ack b7e2");
+
+    // Never drops an already-server-acked message at client byte cap; matches local clone no-ack tail.
+    const bigAcked = msg(11, "z".repeat(400), "/Alook#5620/ch-a");
+    const bigCursor = [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 11 }];
+    const kept = formatInlinedUnreadWakePrompt(
+      { messages: [bigAcked], hasMore: false, markedCount: 0, ackCursors: bigCursor },
+      { maxBytes: 128, alreadyAckedCursors: bigCursor, issueAckBeacon: () => "nope" },
+    );
+    expect(kept.kind).toBe("inlined");
+    if (kept.kind !== "inlined") return;
+    expect(kept.inlinedMessages).toEqual([bigAcked]);
+    expect(kept.ackBeaconId).toBeUndefined();
+    const expectedNoAckTail =
+      "If any unread message addresses you, pause your current work immediately to reply and help first, then resume. Otherwise stay silent or continue your work (already marked read, no ack needed).";
+    expect(kept.text).toContain(expectedNoAckTail);
+    expect(kept.text).not.toContain("no tool calls needed");
+    expect(formatLocalUnreadPrompt([mA], false, null)).toContain(expectedNoAckTail);
+    expect(formatLocalUnreadPrompt([mA], false, null)).not.toContain("[ack:");
+    expect(formatLocalUnreadPrompt([mA], true, null)).toContain("More unread remain. Run `inbox pull` to read the rest.");
+    expect(formatLocalUnreadPrompt([mA], true, null)).not.toContain("already marked read");
+  });
+
+  it("createPrepareUnreadDelivery: drains overlapping >20 stashed messages via defensive follow-up wake and falls back on malformed pull payload", async () => {
+    let epoch = 0;
+    const acceptedCalls: Array<Record<string, unknown>> = [];
+    const returnedCalls: Array<Record<string, unknown>> = [];
+    let nextBody: unknown = null;
+    const prepare = createPrepareUnreadDelivery({
+      serverUrl: "http://127.0.0.1:1", useProxyUpstreamPool: true, stopSignal: new AbortController().signal,
+      proxy: { fetchUpstream: vi.fn(async () => nextBody === null ? new Response("boom", { status: 500 }) : new Response(JSON.stringify(nextBody), { status: 200 })) },
+      inboxAckBeacons: new InboxAckBeaconStore(),
+      log: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as never,
+      isStopping: () => false, getEnrolledKey: () => "rk_test", getFollowWatchdog: () => null,
+      getChannel: () => ({
+        modelSeenGeneration: () => epoch, beginInboxPull: () => ({ dirtyVersion: 1 }), recordSkipped: () => {},
+        recordAccepted: (_id: string, _ep: number, meta: Record<string, unknown>) => acceptedCalls.push(meta),
+        recordReturned: (_id: string, _ep: number, meta: Record<string, unknown>) => returnedCalls.push(meta),
+      } as never),
+    });
+    const pullBody = (messages: ReturnType<typeof msg>[], ch: string, chId: string, seq: number, acked = true) => ({
+      messages, hasMore: false, markedCount: 0, ackCursors: [{ channel: ch, channelId: chId, seq }],
+      ...(acked ? { ackApplied: [{ channel: ch, channelId: chId, seq }] } : {}),
+    });
+    const runPrompt = async (id: string, launchId?: string, text = id) => {
+      const res = await prepare("a1", { id, text, includeWakeFooter: true, ...(launchId ? { unreadLaunchId: launchId } : {}) }, { delivery: "prompt" });
+      expect(res.kind).toBe("deliver");
+      return res as Extract<typeof res, { kind: "deliver" }>;
+    };
+
+    // 1. Malformed non-object JSON payload falls back cleanly.
+    nextBody = ["not-an-object"];
+    expect((await runPrompt("m0", undefined, "fallback-text")).text).toBe("fallback-text");
+
+    // 2. Overlap race (>20 stashed): late retryable return merges batch1+batch2 -> defensive follow-up wake drains remainder.
+    const batch1 = Array.from({ length: 15 }, (_, i) => msg(i + 1, `b1-${i + 1}`, "/Alook#5620/ch-ov"));
+    const batch2 = Array.from({ length: 15 }, (_, i) => msg(i + 16, `b2-${i + 16}`, "/Alook#5620/ch-ov"));
+    nextBody = pullBody(batch1, "/Alook#5620/ch-ov", "ch_ov", 15);
+    const p1 = await runPrompt("m1", "l1");
+    p1.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(false);
+
+    epoch = 1;
+    nextBody = pullBody(batch2, "/Alook#5620/ch-ov", "ch_ov", 30);
+    const p2 = await runPrompt("m2", "l2");
+    p1.onReturned?.(true);
+    expect(prepare.hasStashed("a1")).toBe(true);
+    p2.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(true);
+    expect(acceptedCalls.at(-1)?.truncated).toBe(false);
+    expect(returnedCalls.at(-1)).toMatchObject({ retryable: true, launchId: "l2" });
+
+    // Duplicate re-stash + HTTP 500 drains stash; clearing stash before onAccepted exercises !prev early return.
+    p1.onReturned?.(true);
+    nextBody = null;
+    const p3 = await runPrompt("m3", "l3");
+    expect(p3.text).toContain("b1-1");
+    expect(p3.text).toContain("b1-15");
+    prepare.clearAgent("a1");
+    p3.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(false);
+
+    // 3. Non-positive/malformed seq alongside valid acked msg is safely ignored.
+    nextBody = pullBody([{ ...msg(1, "bad-seq", "/Alook#5620/ch-ov"), seq: "not-a-seq" }, msg(31, "good-31", "/Alook#5620/ch-ov")], "/Alook#5620/ch-ov", "ch_ov", 31);
+    const p4 = await runPrompt("m4", "l4");
+    expect(p4.text).toContain("good-31");
+    p4.onAccepted?.();
+    prepare.clearAgent("a1");
+
+    // 4. Channel rename (same channelId, new ref) between retryable stash & next pull clears stash with zero infinite replay.
+    returnedCalls.length = 0;
+    nextBody = pullBody([msg(1, "before-rename", "/Alook#5620/old-name")], "/Alook#5620/old-name", "ch_ren", 1);
+    (await runPrompt("m5", "l5")).onReturned?.(true);
+    expect(prepare.hasStashed("a1")).toBe(true);
+
+    nextBody = pullBody([msg(2, "after-rename", "/Alook#5620/new-name")], "/Alook#5620/new-name", "ch_ren", 2, false);
+    const p6 = await runPrompt("m6", "l6");
+    expect(p6.text).toContain("before-rename");
+    expect(p6.text).toContain("after-rename");
+    expect(p6.text).toMatch(/\[ack:[a-z0-9]{4}\]/);
+    const prevReturnedLen = returnedCalls.length;
+    p6.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(false);
+    expect(returnedCalls.length).toBe(prevReturnedLen);
   });
 });

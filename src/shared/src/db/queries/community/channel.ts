@@ -97,11 +97,11 @@ export function channelReadableSql(
   return sql<boolean>`(
     case
       when ${channel.type} in ('dm', 'group_dm', 'work_thread') then exists(
-        select 1 from ${communityChannelMember}
-        inner join "user" as wt_u on wt_u.id = ${communityChannelMember.userId}
+        select 1 from community_channel as wt_ch left join "user" as wt_u on wt_u.id = ${userId}
+        left join ${communityChannelMember} as wt_m on wt_m.channel_id = wt_ch.id and wt_m.user_id = wt_u.id and wt_m.relation = 'access'
         left join community_bot_binding as wt_b on wt_b.user_id = wt_u.id
-        where ${communityChannelMember.channelId} = +${channel.id} and ${communityChannelMember.userId} = ${userId} and ${communityChannelMember.relation} = 'access'
-          and (${channel.type} <> 'work_thread' or ${channel.creatorId} = ${communityChannelMember.userId} or (+wt_u."isBot" = 1 and wt_u."ownerUserId" = ${channel.creatorId} and wt_u."deletedAt" is null and wt_b.is_active = 1))
+        where wt_ch.id = ${channel.id} and wt_u.id is not null
+          and ((wt_ch.type = 'work_thread' and wt_ch.creator_id = wt_u.id) or (wt_m.channel_id is not null and (wt_ch.type <> 'work_thread' or (+wt_u."isBot" = 1 and wt_u."ownerUserId" = wt_ch.creator_id and wt_u."deletedAt" is null and wt_b.is_active = 1))))
       )
       else exists(
         select 1

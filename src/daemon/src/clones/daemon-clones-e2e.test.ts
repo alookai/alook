@@ -286,11 +286,12 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-doc.md"))).toBe(false);
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-memory.md"))).toBe(false);
 
-    // Main opens /.local/clones/#1 (wakes clone via root `all` parity) and mentions clone in #1
+    // Main opens /.local/clones/#1 (unmentioned root does NOT spuriously wake clone) and mentions clone in #1
     await mainApi.send({ channel: "/.local/clones", content: { text: "E2E task" } });
     await mainApi.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} report back` } });
     await vi.waitFor(() => expect(cloneSession.sentPrompts.some((p) => p.includes("report back"))).toBe(true));
-    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts.at(-1)!)![1]!;
+    // Idle clone wake uses atomic autoAck (no [ack:lxxx] beacon), so clone replies directly without --ack
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts.at(-1)!)).toBeNull();
 
     // Clone replies mentioning main bot -> main receives direct local wake with 0 extra cloud inbox pulls
     const pullsBeforeCloneReply = cloudInboxPulls;
@@ -299,7 +300,6 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     await cloneApi.send({
       channel: "/.local/clones/#1",
       content: { text: "@Elwira#8700 all green" },
-      ack: cloneBeacon,
     } as never);
     await vi.waitFor(() => expect(mainSession.sentPrompts.some((p) => p.includes("all green"))).toBe(true));
     expect(cloudInboxPulls).toBe(pullsBeforeCloneReply);
@@ -365,12 +365,11 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     const membersAfterModelSwitch = await mainApi3.channelMember({ channel: "/.local/clones" });
     expect(membersAfterModelSwitch.members.some((m) => m.handle === cloneHandle)).toBe(true);
 
-    // Ack main's unread local message via its local beacon, then wake hibernated clone1 -> resumes with gpt-5.4!
-    const mainLocalBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)![1]!;
+    // Main's idle local wake already auto-acked, so wake hibernated clone1 directly -> resumes with gpt-5.4!
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)).toBeNull();
     await mainApi3.send({
       channel: "/.local/clones/#1",
       content: { text: `@${cloneHandle} resume on gpt-5.4` },
-      ack: mainLocalBeacon,
     } as never);
     await vi.waitFor(() => expect(sessions.length).toBe(6));
     const resumedSameBackend = sessions[5]!;
@@ -1480,8 +1479,9 @@ describe("createDaemon — merge local clones working status and token usage int
     const cBStateFile = path.join(cBDir, ".alook", "pi-durable", "state.sqlite");
     fs.mkdirSync(path.dirname(cBStateFile), { recursive: true });
     fs.writeFileSync(cBStateFile, "persisted-clone-b", "utf8");
+    // Idle wake already auto-acked Clone B's batch, so Clone B can send directly without a prior pullInbox
     const pulledB = localClones.pullInbox("bot-parent", { isMain: false, cloneHandle: cB.handle });
-    expect(pulledB.messages.length).toBeGreaterThanOrEqual(1);
+    expect(pulledB.messages).toHaveLength(0);
     localClones.sendMessage(
       "bot-parent",
       { isMain: false, cloneHandle: cB.handle },
@@ -1489,6 +1489,9 @@ describe("createDaemon — merge local clones working status and token usage int
     );
     await vi.waitFor(() => expect(parentSessions).toHaveLength(2));
     await vi.waitFor(() => expect(parentSessions[1]!.sentPrompts[0]).toContain("task B done"));
+    // Cecilia P1-3: Cold-spawn main wake (after idle_stop, status === "idle") retains [ack:lxxx]
+    // so a failed cold spawn never advances LocalClonesStore read cursors prematurely.
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[1]!.sentPrompts[0]!)).not.toBeNull();
 
     // 7. Parent resetSession preserves BOTH hibernated Clone A and live working Clone B
     await vi.waitFor(() => expect(cloneSessions[2]!.stopped).toBe(true));
@@ -1592,5 +1595,87 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(parentSession.stopped).toBe(false);
     wokeRev2.finishTurn();
     parentSession.finishTurn();
+  });
+
+  it("Cecilia P1-3 regression: failed cold spawn of main bot never advances LocalClonesStore read cursor, while warm-idle live main auto-acks", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-p1-3-"));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const parentSessions: ControlledDaemonSession[] = [];
+    const noopLog = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child() { return this; } } as never;
+    let failParentOpen = true;
+    let cloneIdx = 0;
+
+    const sessionFactory: SessionFactory = async ({ ctx }) => {
+      fs.mkdirSync(ctx.workingDirectory, { recursive: true });
+      const preMinted = ctx.credentialProxy?.preMintedVoucher;
+      if (preMinted?.clone) {
+        return new ControlledDaemonSession(`clone-${++cloneIdx}`, ctx.workingDirectory, ctx.standingPrompt, preMinted.voucherFile, true) as unknown as DaemonAgentSession;
+      }
+      const voucherFile = broker.mint(ctx.agentId, ctx.launchId ?? "l-p", ["read", "send"], "rk-p").voucherFile;
+      const s = new ControlledDaemonSession(failParentOpen ? "parent-fail" : `parent-${parentSessions.length + 1}`, ctx.workingDirectory, ctx.standingPrompt, voucherFile, false);
+      if (failParentOpen) {
+        s.start = async () => ({
+          status: "rejected",
+          reason: "failed_to_start",
+          error: { category: "process", code: "failed_to_start", message: "simulated cold-spawn failure", retryable: false },
+        }) as never;
+        return s as unknown as DaemonAgentSession;
+      }
+      parentSessions.push(s);
+      return s as unknown as DaemonAgentSession;
+    };
+
+    const cfg = makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5" } });
+    const manager = new AgentProcessManager({
+      driverFor: () => ({ id: "codex-cli", capabilities: { sessionLifetime: "persistent", midTurnDelivery: "steer" } } as never),
+      sessionFactory,
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: path.join(tmpDir, "workdirs", agentId),
+        standingPrompt: "parent prompt",
+        prompt: "",
+        credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk-p", capabilities: ["read", "send"] },
+        config: { runtimeConfig: cfg },
+      }),
+      logger: noopLog,
+    });
+    manager.start();
+    cleanups.push(() => manager.stopAll());
+    manager.register("bot-cold");
+
+    const { runtime } = createDaemonLocalCloneRuntime({
+      stateRootDir: path.join(tmpDir, "state"),
+      broker,
+      capabilities: ["read", "send"],
+      workdirFor: (id) => path.join(tmpDir, "workdirs", id),
+      daemonSessionFactory: sessionFactory,
+      getBot: () => ({ id: "bot-cold", name: "HelperBot", discriminator: "0001", runtime: "codex-cli", modelName: "gpt-5" }),
+      getEnrolledKey: () => "rk-p",
+      deliverLocalMessage: async () => false,
+      getManager: () => manager,
+      log: noopLog,
+    });
+    cleanups.push(() => runtime.closeAll());
+
+    const c1 = await runtime.createClone("bot-cold", "Cold-spawn reporter");
+    // 1. Cold main + failed spawn -> report MUST remain unread in LocalClonesStore
+    runtime.sendMessage("bot-cold", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@HelperBot#0001 critical report must survive cold-spawn crash" });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(parentSessions).toHaveLength(0);
+    expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true)).toMatchObject({ blocked: true, unreadCount: 1 });
+    expect(runtime.pullInbox("bot-cold", { isMain: true }).messages.map((m) => m.content.text)).toEqual(["@HelperBot#0001 critical report must survive cold-spawn crash"]);
+
+    // 2. Live warm-idle main (status === "running" && !turnActive) -> autoAck: true (no beacon)
+    failParentOpen = false;
+    manager.deliver("bot-cold", { id: "warmup-1", text: "warmup" });
+    await vi.waitFor(() => expect(parentSessions).toHaveLength(1));
+    await vi.waitFor(() => expect(manager.snapshot().agents["bot-cold"]).toMatchObject({ status: "running", turnActive: false }));
+
+    runtime.sendMessage("bot-cold", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@HelperBot#0001 warm-idle report" });
+    await vi.waitFor(() => expect(parentSessions[0]!.sentPrompts).toHaveLength(2));
+    expect(parentSessions[0]!.sentPrompts[1]).toContain("warm-idle report");
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[0]!.sentPrompts[1]!)).toBeNull();
+    expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true).blocked).toBe(false);
   });
 });

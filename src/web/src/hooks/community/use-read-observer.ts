@@ -346,8 +346,13 @@ export function useTimelineReadObserver({
           if (!scrollRootEl.contains(entry.target)) continue
           if ((entry.target as HTMLElement).dataset.msgId !== binding.id) continue
           const message = protocol.get().visibleIds.has(binding.id) ? getCommunityDbRegistry(queryClient)?.collections.messages.get(binding.id) : undefined
-          const isOwnNonWorkTurn = message?.authorId === currentUser.id
-            && !(includeOwnWorkTurns && hasWorkTurnEmbed(message.embeds))
+          const isOwnWorkAgentMessage = includeOwnWorkTurns && Boolean(
+            hasWorkTurnEmbed(message?.embeds)
+            || message?.botCreation
+            || message?.serverSetup
+            || message?.botTrigger,
+          )
+          const isOwnNonWorkTurn = message?.authorId === currentUser.id && !isOwnWorkAgentMessage
           if (!message?.seq || isOwnNonWorkTurn) continue
           const activeCandidate = protocol.get().candidate
           const correlated = activeCandidate?.lastMessageAt === message.createdAt

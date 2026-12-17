@@ -120,4 +120,71 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     expect([...audience.unreadPlainUserIds, ...audience.unreadPassiveUserIds]).toContain("owner")
     expect(audience.unreadPassiveUserIds).toContain("owner")
   })
+
+  it("includes the owner in real-time content and unread.bump audience for legacy pre-PR#2157 work_threads without an owner channel_member row", async () => {
+    const store = createMigratedDb()
+    openDbs.push(store)
+    const stamp = "2026-11-04T00:10:00.000Z"
+
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","isBot","ownerUserId","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?,?,?)',
+      )
+      .run("owner", "owner@example.test", "Owner", "0001", 0, null, stamp, stamp)
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","isBot","ownerUserId","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?,?,?)',
+      )
+      .run("bot-1", "bot1@example.test", "HelperBot", "2001", 1, "owner", stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('wt-legacy',NULL,'Legacy Work','work_thread','',0,0,3,?,'owner')",
+      )
+      .run(stamp)
+    // Only the invited bot has a channel_member row (simulates pre-PR#2157 thread with no owner access row)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_at) VALUES ('ccm-bot','wt-legacy','bot-1','access','added',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-leg-u1','owner','Check status','default','wt-legacy',1,'user-1',NULL,?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_read_state (id,user_id,channel_id,last_read_at,last_read_message_id,last_read_seq) VALUES ('read-leg-owner','owner','wt-legacy',?,'wt-leg-u1',1)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-leg-b1','bot-1','Audit passed','default','wt-legacy',2,'bot-1',NULL,?)",
+      )
+      .run("2026-11-04T00:10:01.000Z")
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-leg-app1','owner','','bot_creation_request','wt-legacy',3,NULL,NULL,?)",
+      )
+      .run("2026-11-04T00:10:02.000Z")
+
+    const ownerMsgCore = await loadCommittedMessageCore(store.db, "wt-leg-u1", {})
+    await ownerMsgCore.replyTargetPromise
+    expect(ownerMsgCore.contentUserIds).toContain("owner")
+    expect(ownerMsgCore.notificationUserIds).not.toContain("owner")
+
+    const botMsgCore = await loadCommittedMessageCore(store.db, "wt-leg-b1", {})
+    await botMsgCore.replyTargetPromise
+    expect(botMsgCore.contentUserIds).toContain("owner")
+    expect(botMsgCore.notificationUserIds).toContain("owner")
+    const botAudience = await resolveAudienceAndWake(store.db, botMsgCore)
+    expect([...botAudience.unreadPlainUserIds, ...botAudience.unreadPassiveUserIds]).toContain("owner")
+
+    const approvalCore = await loadCommittedMessageCore(store.db, "wt-leg-app1", {})
+    await approvalCore.replyTargetPromise
+    expect(approvalCore.contentUserIds).toContain("owner")
+    expect(approvalCore.notificationUserIds).toContain("owner")
+    const approvalAudience = await resolveAudienceAndWake(store.db, approvalCore)
+    expect([...approvalAudience.unreadPlainUserIds, ...approvalAudience.unreadPassiveUserIds]).toContain("owner")
+  })
 })

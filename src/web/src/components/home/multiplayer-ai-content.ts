@@ -44,9 +44,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Connect Claude Code, Codex, Cursor, OpenCode, and more from your own computer — keep your subscriptions, tools, and local context.",
     bullets: [
-      "Zero token markup — files and CLI credentials stay local",
-      "Use your local repos and CLI tools with persistent agent memory",
-      "Stay in control with room-level access, local privacy filters, and approval cards",
+      "No extra AI fees — your files and logins stay on your computer",
+      "Keep your local projects and tools, with agents that remember past chats",
+      "You control who joins each room, and privacy filters hide personal details",
     ],
     cta: "Connect your agent",
     image: {
@@ -62,8 +62,8 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
       "Keep long discussions readable in forum posts and side threads, and let teammates ask your agent directly without waiting on you.",
     bullets: [
       "Split parallel tasks into threads instead of burying updates",
-      "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
-      "Steer remote local agents from your phone or browser",
+      "Reach your Alook agents from Slack, Telegram, Feishu, plus alerts and schedules",
+      "Message your computer’s agents from your phone or browser anywhere",
     ],
     cta: "Start free",
     image: {

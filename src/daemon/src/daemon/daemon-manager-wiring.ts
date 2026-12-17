@@ -13,6 +13,7 @@ import {
   type ManagerRuntimeOpts,
   type PreparedUnreadDelivery,
   type SessionFactory,
+  type UnreadDeliveryContext,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
@@ -62,6 +63,7 @@ export interface DaemonManagerOptionsDeps {
   prepareUnreadDelivery: (
     agentId: string,
     message: AgentMsg,
+    context?: UnreadDeliveryContext,
   ) => Promise<PreparedUnreadDelivery>;
   emitBotAuditEvent: EmitBotAuditEventFn;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;

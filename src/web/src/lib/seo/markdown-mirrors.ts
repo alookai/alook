@@ -193,7 +193,7 @@ export function buildPricingMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "- Unlimited servers, rooms, and people — free forever ($0/seat).",
     "- Any human ↔ any bot across machines; teammates' bots never count toward your limit.",
     `- Remote local ${runtimeList} from any phone or browser — zero model markup.`,
-    "- Built-in IM bridges (Slack, Telegram, Feishu/Lark, WeChat), event triggers, and schedules.",
+    "- Reach your Alook agents from Slack, Telegram, Feishu/Lark, or WeChat, plus event alerts and scheduled check-ins.",
     "- Plans: Free ($0) 3 agents / 1 machine; Studio ($20/mo) 10 / 5; House ($40/mo) 40 / 10.",
     "- Apache 2.0 open source and self-hostable via `npx @alook/app onboard`.",
     "",

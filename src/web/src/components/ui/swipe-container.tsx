@@ -6,7 +6,13 @@ import { useRender } from "@base-ui/react/use-render"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { cn } from "@/lib/utils"
-import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import {
+  hasNativeBackOwner,
+  NativeBackRoot,
+  subscribeNativeBackOwners,
+  useNativeBackPopupRender,
+  useNativeBackRoot,
+} from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
 import { NestedPortalBoundary, useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 import { canStartSwipe, isSystemSwipeStart, type SwipeDirection } from "./swipe-gesture-policy"
@@ -77,32 +83,61 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
 }, ref) {
   const { enabled, kind, swipeDirection, cancelledRef } = React.useContext(SwipeContext)
   const sequence = React.useRef({ started: false, owned: false, touch: false, retired: false })
+  const overlayUnsubRef = React.useRef<(() => void) | null>(null)
+  const detachOverlayWatch = React.useCallback(() => {
+    overlayUnsubRef.current?.()
+    overlayUnsubRef.current = null
+  }, [])
+  const mergedRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (!node) detachOverlayWatch()
+    if (typeof ref === "function") ref(node)
+    else if (ref) ref.current = node
+  }, [detachOverlayWatch, ref])
   const begin = (admitted: boolean, touch: boolean) => {
+    detachOverlayWatch()
     sequence.current = { started: true, owned: admitted, touch, retired: false }
     cancelledRef.current = !admitted
   }
   const finish = () => {
+    detachOverlayWatch()
     sequence.current = { started: false, owned: false, touch: false, retired: false }
   }
   const isolate = (event: React.SyntheticEvent) => {
     if (sequence.current.owned) event.stopPropagation()
     else if (kind === "overlay") stopReactPropagation(event)
   }
-  const cancelTouch = (event: React.TouchEvent<HTMLDivElement>) => {
+  const cancelTouch = (
+    event: React.TouchEvent<HTMLDivElement>,
+    cancelHandler = onTouchCancel,
+  ) => {
+    detachOverlayWatch()
     cancelledRef.current = true
     if (!sequence.current.retired) {
       sequence.current.retired = true
-      onTouchCancel?.(event)
+      cancelHandler?.(event)
     }
   }
-  return <div {...props} ref={ref} data-swipe-viewport={kind}
+  const watchPageOverlay = (doc: Document) => {
+    if (kind !== "page" || overlayUnsubRef.current) return
+    const activeCancel = onTouchCancel
+    overlayUnsubRef.current = subscribeNativeBackOwners(doc, () => {
+      if (!hasNativeBackOwner(doc)) return
+      cancelTouch({
+        touches: [],
+        nativeEvent: new Event("touchcancel"),
+        timeStamp: performance.now(),
+      } as unknown as React.TouchEvent<HTMLDivElement>, activeCancel)
+    })
+  }
+  return <div {...props} ref={mergedRef} data-swipe-viewport={kind}
     onPointerDown={(event) => {
       if (sequence.current.started && sequence.current.touch && event.isPrimary === false) {
         if (sequence.current.owned) cancelledRef.current = true
         isolate(event)
         return
       }
-      const admitted = canStartSwipe({ target: event.target, x: event.clientX, y: event.clientY, root: event.currentTarget,
+      const blockedByOverlay = kind === "page" && hasNativeBackOwner(event.currentTarget.ownerDocument)
+      const admitted = !blockedByOverlay && canStartSwipe({ target: event.target, x: event.clientX, y: event.clientY, root: event.currentTarget,
         enabled, kind, swipeDirection, pointerType: event.pointerType })
       begin(admitted, event.pointerType === "touch")
       if (admitted) onPointerDown?.(event)
@@ -110,13 +145,17 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
     }}
     onTouchStart={(event) => {
       const touch = event.touches[0]
-      const admitted = !!touch && canStartSwipe({ target: event.target, x: touch.clientX, y: touch.clientY, root: event.currentTarget,
+      const blockedByOverlay = kind === "page" && hasNativeBackOwner(event.currentTarget.ownerDocument)
+      const admitted = !blockedByOverlay && !!touch && canStartSwipe({ target: event.target, x: touch.clientX, y: touch.clientY, root: event.currentTarget,
         enabled, kind, swipeDirection, pointerType: "touch", touches: event.touches.length })
       if (!sequence.current.started) begin(admitted, true)
       sequence.current.touch = true
       if (sequence.current.owned) {
         if (!admitted || cancelledRef.current) cancelTouch(event)
-        else onTouchStart?.(event)
+        else {
+          watchPageOverlay(event.currentTarget.ownerDocument)
+          onTouchStart?.(event)
+        }
       }
       isolate(event)
     }}
