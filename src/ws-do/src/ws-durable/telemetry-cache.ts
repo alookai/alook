@@ -1,4 +1,4 @@
-import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, WorkThreadDailyUsageSnapshot } from "@alook/shared"
+import type { AgentActivityState, AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, WorkThreadDailyUsageSnapshot } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
@@ -58,6 +58,7 @@ export class MachineTelemetryCache {
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
   private readonly cloneFingerprints = new Map<string, TtlEntry<string>>()
+  private readonly activityStates = new Map<string, AgentActivityState | null>()
   private readonly readTtlMs: number
   private readonly cloneTtlMs: number
   private readonly maxEntries: number
@@ -235,6 +236,37 @@ export class MachineTelemetryCache {
     }
   }
 
+  shouldSkipActivityState(
+    machineId: string,
+    agentId: string,
+    state: AgentActivityState | null,
+  ): boolean {
+    const key = `${machineId}\u0000${agentId}`
+    if (!this.activityStates.has(key)) return false
+    return this.activityStates.get(key) === state
+  }
+
+  recordActivityState(
+    machineId: string,
+    agentId: string,
+    state: AgentActivityState | null,
+  ): void {
+    const key = `${machineId}\u0000${agentId}`
+    setBoundedMapEntry(this.activityStates, key, state, this.maxEntries)
+  }
+
+  clearActivityForMachine(machineId: string): string[] {
+    const prefix = `${machineId}\u0000`
+    const cleared: string[] = []
+    for (const key of this.activityStates.keys()) {
+      if (key.startsWith(prefix)) {
+        this.activityStates.delete(key)
+        cleared.push(key.slice(prefix.length))
+      }
+    }
+    return cleared
+  }
+
   invalidateAgent(agentId: string): void {
     this.modelObservations.delete(agentId)
     this.botProfiles.delete(agentId)
@@ -255,6 +287,9 @@ export class MachineTelemetryCache {
     for (const key of this.cloneFingerprints.keys()) {
       if (key.endsWith(suffix)) this.cloneFingerprints.delete(key)
     }
+    for (const key of this.activityStates.keys()) {
+      if (key.endsWith(suffix)) this.activityStates.delete(key)
+    }
   }
 
   clear(): void {
@@ -268,5 +303,6 @@ export class MachineTelemetryCache {
     this.botBindingsWithOwner.clear()
     this.botProfiles.clear()
     this.cloneFingerprints.clear()
+    this.activityStates.clear()
   }
 }

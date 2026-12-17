@@ -27,6 +27,7 @@ import {
   mockListChannelMemberUserIds,
   mockLogWarn,
   mockRateLimitFetch,
+  mockReconcileBotActivityFromRunningAgents,
   mockRecordBotModelObservation,
   mockStubFetch,
   mockTouchBotRefreshContext,
@@ -123,7 +124,9 @@ describe("WebSocketDurableObject", () => {
         // Guard skips the write entirely — custom status survives, even though the
         // bot is working. This is what stops T6's heartbeat re-stomp every 5s.
         expect(mockUpdateProfile).not.toHaveBeenCalled()
-        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(
+          mockStubFetch.mock.calls.filter(([req]) => req instanceof Request && new URL(req.url).pathname === "/community-broadcast"),
+        ).toHaveLength(0)
       })
 
       it("regression #3b — a BRAND-NEW bot (profile row exists but status unset: emoji=null, text=\"\") still gets its status written", async () => {
@@ -802,17 +805,102 @@ describe("WebSocketDurableObject", () => {
             model, source: "response", observedAt: new Date(1_700_000_000_000 + seconds * 1000).toISOString(),
           },
         }))
+        const modelBroadcastCalls = async () => {
+          const out: Array<Record<string, unknown>> = []
+          for (const [req] of mockStubFetch.mock.calls) {
+            if (req instanceof Request && new URL(req.url).pathname === "/community-broadcast") {
+              const payload = await req.clone().json() as Record<string, unknown>
+              if (payload.type === "community:bot.model_changed") out.push(payload)
+            }
+          }
+          return out
+        }
         await send("rejected", 3)
-        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(await modelBroadcastCalls()).toHaveLength(0)
         await send("confirmed", 1)
         await send("confirmed", 2)
-        expect(env.WS_DO.idFromName).toHaveBeenCalledExactlyOnceWith("user:u_1")
-        expect(mockStubFetch).toHaveBeenCalledOnce()
-        expect(await (mockStubFetch.mock.calls[0]![0] as Request).clone().json()).toEqual({
+        const modelBroadcasts = await modelBroadcastCalls()
+        expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:u_1")
+        expect(modelBroadcasts).toHaveLength(1)
+        expect(modelBroadcasts[0]).toEqual({
           type: "community:bot.model_changed", botId: "bot_1", runtimeConfigRevision: 2, schemaVersion: BUSINESS_SCHEMA_VERSION,
         })
         await send("different", 3)
-        expect(mockStubFetch).toHaveBeenCalledTimes(2)
+        expect(await modelBroadcastCalls()).toHaveLength(2)
+      })
+
+      it("syncs /owned-bot-activity on active bot state transitions (including custom status) and deduplicates unchanged heartbeats", async () => {
+        const { durable, getWebSockets } = createMachineDO()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+        mockGetProfile.mockResolvedValue({ statusEmoji: "🎨", statusText: "Painting" })
+        const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
+        const activityPosts = async () => {
+          const out: Array<Record<string, unknown>> = []
+          for (const [req] of mockStubFetch.mock.calls) {
+            if (req instanceof Request && new URL(req.url).pathname === "/owned-bot-activity") {
+              out.push(await req.clone().json() as Record<string, unknown>)
+            }
+          }
+          return out
+        }
+
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }))
+        expect(mockUpdateProfile).not.toHaveBeenCalled()
+        expect(await activityPosts()).toEqual([{ botId: "bot_1", state: "running" }])
+
+        mockStubFetch.mockClear()
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }))
+        expect(await activityPosts()).toEqual([])
+
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "idle" }))
+        expect(await activityPosts()).toEqual([{ botId: "bot_1", state: "idle" }])
+
+        // P1-4(b): cold cache miss must NOT suppress null clear for an inactive bot; 2nd identical frame IS deduplicated
+        mockStubFetch.mockClear()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: false })
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_inactive", state: "running" }))
+        expect(await activityPosts()).toEqual([{ botId: "bot_inactive", state: null }])
+        mockStubFetch.mockClear()
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_inactive", state: "running" }))
+        expect(await activityPosts()).toEqual([])
+
+        // P1-4(a): reconnect ready reconciles non-running cached bots by clearing stale owned-bot-activity
+        mockStubFetch.mockClear()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_stopped", state: "running" }))
+        mockStubFetch.mockClear()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: { id: "cm_1", userId: "u_owner", status: "online", availableRuntimes: [{ id: "codex-cli" }], daemonVersion: "0.1.80" },
+          priorStatus: "online",
+          priorAvailableRuntimes: [{ id: "codex-cli" }],
+          priorDaemonVersion: "0.1.80",
+        })
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "ready", hostname: "host-1", platform: "darwin", arch: "arm64", daemonVersion: "0.1.80",
+          runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: ["bot_1"],
+        }))
+        expect(await activityPosts()).toContainEqual({ botIds: ["bot_inactive", "bot_stopped"], state: null })
+
+        // Cold Machine DO (empty telemetryCache) + custom-status bot (activityChanges=[]): nonRunningBotIds clears stale User DO activity
+        const cold = createMachineDO()
+        const coldWs = createMachineSocket()
+        cold.getWebSockets.mockReturnValue([coldWs])
+        mockStubFetch.mockClear()
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce(
+          Object.assign([], { nonRunningBotIds: ["bot_custom_cold"] }),
+        )
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: { id: "cm_1", userId: "u_1", status: "online", availableRuntimes: [{ id: "codex-cli" }], daemonVersion: "0.1.80" },
+          priorStatus: "online",
+          priorAvailableRuntimes: [{ id: "codex-cli" }],
+          priorDaemonVersion: "0.1.80",
+        })
+        await cold.durable.webSocketMessage(coldWs as any, JSON.stringify({
+          type: "ready", hostname: "host-1", platform: "darwin", arch: "arm64", daemonVersion: "0.1.80",
+          runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: [],
+        }))
+        expect(await activityPosts()).toContainEqual({ botIds: ["bot_custom_cold"], state: null })
       })
 
       it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
@@ -1333,7 +1421,9 @@ describe("WebSocketDurableObject", () => {
         )
 
         expect(mockUpdateProfile).not.toHaveBeenCalled()
-        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(
+          mockStubFetch.mock.calls.filter(([req]) => req instanceof Request && new URL(req.url).pathname === "/community-broadcast"),
+        ).toHaveLength(0)
       })
 
       it("does not project an activity status from an inactive bot", async () => {
@@ -1346,7 +1436,9 @@ describe("WebSocketDurableObject", () => {
         )
 
         expect(mockUpdateProfile).not.toHaveBeenCalled()
-        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(
+          mockStubFetch.mock.calls.filter(([req]) => req instanceof Request && new URL(req.url).pathname === "/community-broadcast"),
+        ).toHaveLength(0)
       })
 
       it("classifies activity write failures as plain write drops", async () => {

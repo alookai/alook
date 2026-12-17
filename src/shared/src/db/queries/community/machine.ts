@@ -293,6 +293,12 @@ export async function listMachineBackendQuotasForUser(
  * touched — the `isBotActivityStatus` check requires an exact match against
  * the known emoji+text pairs the WS DO writes.
  */
+type ReconciledBotActivityResult = Array<{
+  botUserId: string;
+  statusEmoji: string;
+  statusText: string;
+}> & { nonRunningBotIds?: string[] };
+
 async function resetStaleBotActivityPresets<TEmoji extends string | null, TText extends string | null>(
   db: Database,
   machineId: string,
@@ -303,7 +309,7 @@ async function resetStaleBotActivityPresets<TEmoji extends string | null, TText 
     targetEmoji: TEmoji;
     targetText: TText;
   },
-): Promise<Array<{ botUserId: string; statusEmoji: TEmoji; statusText: TText }>> {
+): Promise<Array<{ botUserId: string; statusEmoji: TEmoji; statusText: TText }> & { nonRunningBotIds?: string[] }> {
   const rows = await db
     .select({
       userId: communityBotBinding.userId,
@@ -311,16 +317,21 @@ async function resetStaleBotActivityPresets<TEmoji extends string | null, TText 
       statusText: communityUserProfile.statusText,
     })
     .from(communityBotBinding)
-    .innerJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
     .where(opts.activeOnly
       ? and(eq(communityBotBinding.machineId, machineId), eq(communityBotBinding.isActive, true))
       : eq(communityBotBinding.machineId, machineId));
+  const nonRunningBotIds = rows.filter((r) => !opts.skipUserIds?.has(r.userId)).map((r) => r.userId);
+  const attachNonRunning = <T extends Array<{ botUserId: string; statusEmoji: TEmoji; statusText: TText }>>(arr: T) => {
+    Object.defineProperty(arr, "nonRunningBotIds", { value: nonRunningBotIds, enumerable: false });
+    return arr as T & { nonRunningBotIds?: string[] };
+  };
   const stale = rows.filter((r) => (
     !opts.skipUserIds?.has(r.userId)
     && !(r.statusEmoji === opts.targetEmoji && r.statusText === opts.targetText)
     && isBotActivityStatus(r.statusEmoji, r.statusText)
   ));
-  if (stale.length === 0) return [];
+  if (stale.length === 0) return attachNonRunning([]);
 
   const staleStatuses = db.$with("stale_bot_statuses").as(
     db
@@ -361,18 +372,18 @@ async function resetStaleBotActivityPresets<TEmoji extends string | null, TText 
     ))
     .returning({ userId: communityUserProfile.userId });
 
-  return updated.map((r) => ({
+  return attachNonRunning(updated.map((r) => ({
     botUserId: r.userId,
     statusEmoji: opts.targetEmoji,
     statusText: opts.targetText,
-  }));
+  })));
 }
 
 export async function reconcileBotActivityFromRunningAgents(
   db: Database,
   machineId: string,
   runningAgentIds: string[],
-): Promise<Array<{ botUserId: string; statusEmoji: string; statusText: string }>> {
+): Promise<ReconciledBotActivityResult> {
   const idle = BOT_ACTIVITY_PRESETS.idle;
   return resetStaleBotActivityPresets(db, machineId, {
     activeOnly: true,

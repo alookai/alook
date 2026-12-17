@@ -167,7 +167,7 @@ export const mockGetProfile = vi
   .fn<(db: unknown, userId: string) => Promise<{ statusEmoji: string | null; statusText: string | null } | null>>()
   .mockResolvedValue(null)
 export const mockReconcileBotActivityFromRunningAgents = vi
-  .fn<(db: unknown, machineId: string, runningAgentIds: string[]) => Promise<Array<{ botUserId: string; statusEmoji: string; statusText: string }>>>()
+  .fn<(db: unknown, machineId: string, runningAgentIds: string[]) => Promise<Array<{ botUserId: string; statusEmoji: string; statusText: string }> & { nonRunningBotIds?: string[] }>>()
   .mockResolvedValue([])
 const mockD1Prepare = vi.fn((sql: string) => ({
   bind: (...values: unknown[]) => ({ sql, values }),

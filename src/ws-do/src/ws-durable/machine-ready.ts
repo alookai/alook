@@ -32,6 +32,7 @@ import {
   scheduleHeartbeatAlarm,
 } from "./machine-lifecycle"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
+import { clearOwnedBotActivityInUserDo } from "./owned-bot-clones"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 
 function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
@@ -261,7 +262,7 @@ export async function handleReadyFrame(
     const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
       db,
       machine.id,
-      ready.runningAgents
+      ready.runningAgents,
     )
     const reconcileNowMs = Date.now()
     for (const { botUserId, statusEmoji, statusText } of activityChanges) {
@@ -277,6 +278,16 @@ export async function handleReadyFrame(
         ),
       ),
     )
+    const clearedCachedBotIds = context.telemetryCache?.clearActivityForMachine(machine.id) ?? []
+    const runningSet = new Set(ready.runningAgents)
+    const staleBotIds = [...new Set([
+      ...activityChanges.map((change) => change.botUserId),
+      ...(activityChanges.nonRunningBotIds ?? []),
+      ...clearedCachedBotIds.filter((botId) => !runningSet.has(botId)),
+    ])]
+    if (staleBotIds.length > 0) {
+      await clearOwnedBotActivityInUserDo(context, identity.userId, staleBotIds)
+    }
 
     const summary = await summaryWithOverlay(context, machine)
 

@@ -43,7 +43,10 @@ import { handleUserAgentInterrupt } from "./agent-interrupt"
 import { setBoundedMapEntry } from "./bounded-map"
 import {
   ensureOwnedBotClonesHydrated,
+  isValidAgentActivityState,
+  persistOwnedBotActivity,
   persistOwnedBotClones,
+  summarizeOwnedBotRuntime,
   type OwnedBotClonesState,
 } from "./owned-bot-clones"
 
@@ -286,6 +289,55 @@ export async function handleUserFetch(
       }
     }
     return Response.json({ online: hasAuthUser })
+  }
+
+  if (url.pathname === "/owned-bot-activity" && request.method === "POST") {
+    let body: { botId?: unknown; botIds?: unknown; state?: unknown }
+    try {
+      body = (await request.json()) as { botId?: unknown; botIds?: unknown; state?: unknown }
+    } catch {
+      return jsonResponse({ error: "invalid json" }, 400)
+    }
+    const ids = Array.isArray(body.botIds)
+      ? body.botIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : typeof body.botId === "string" && body.botId.length > 0 ? [body.botId] : []
+    const nextState = body.state === null ? null : isValidAgentActivityState(body.state) ? body.state : undefined
+    if (ids.length === 0 || nextState === undefined) {
+      return jsonResponse({ error: ids.length === 0 ? "botId required" : "invalid activity state" }, 400)
+    }
+    let runtimeState: OwnedBotClonesState | null
+    try {
+      runtimeState = await ensureOwnedBotClonesHydrated(context)
+    } catch (err) {
+      context.log.warn("owned_bot_activity_hydrate_failed", { err: String(err) })
+      return jsonResponse({ error: "owned bot activity storage unavailable" }, 503)
+    }
+    if (runtimeState) {
+      let changed = false
+      for (const botId of ids) {
+        if (nextState === null) {
+          if (runtimeState.activityByBotId.delete(botId)) changed = true
+        } else if (runtimeState.activityByBotId.get(botId) !== nextState) {
+          setBoundedMapEntry(runtimeState.activityByBotId, botId, nextState, MAX_OWNED_BOT_CLONES_ENTRIES)
+          changed = true
+        }
+      }
+      if (changed) await persistOwnedBotActivity(context, runtimeState)
+    }
+    return Response.json({ ok: true })
+  }
+
+  if (url.pathname === "/owned-bot-runtime" && request.method === "POST") {
+    let runtimeState: OwnedBotClonesState | null
+    try {
+      runtimeState = await ensureOwnedBotClonesHydrated(context)
+    } catch (err) {
+      context.log.warn("owned_bot_runtime_hydrate_failed", { err: String(err) })
+      return jsonResponse({ error: "owned bot runtime storage unavailable" }, 503)
+    }
+    return Response.json({
+      bots: runtimeState ? summarizeOwnedBotRuntime(runtimeState) : {},
+    })
   }
 
   return null

@@ -476,4 +476,26 @@ describe("ws-do router", () => {
       }), env as any)).status).toBe(503)
     })
   })
+
+  describe("POST /presence/owned-bot-runtime", () => {
+    it("routes owned-bot-runtime to Owner User DO and rejects invalid payloads", async () => {
+      const snapshot = { bots: { bot_1: { activityState: "running", workingClones: 2, totalClones: 3 } } }
+      doMock.stubFetch.mockResolvedValueOnce(Response.json(snapshot))
+      const res = await handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerUserId: "u_owner" }),
+      }), env as any)
+      expect(res.status).toBe(200)
+      expect(doMock.idFromName).toHaveBeenCalledWith("user:u_owner")
+      await expect(res.json()).resolves.toEqual(snapshot)
+
+      const bad = await handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerUserId: "" }),
+      }), env as any)
+      expect(bad.status).toBe(400)
+    })
+  })
 })

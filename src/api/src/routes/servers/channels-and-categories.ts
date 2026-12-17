@@ -1,11 +1,11 @@
-import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategoryResourceSchema, communityChannelResourceFromStorage, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema, compareAsciiSqliteBinary, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, FORUM_SIDEBAR_MAX_PER_PARENT, GROUP_SERVER, isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, parseNameAndTag, WORK_SERVER, WS_EVENTS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategoryResourceSchema, communityChannelResourceFromStorage, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema, compareAsciiSqliteBinary, DM_SERVER, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, FORUM_SIDEBAR_MAX_PER_PARENT, GROUP_SERVER, isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, parseNameAndTag, WORK_SERVER, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { fanOutToServerMembers } from "../../services/fanout"
-import { buildGroupDmChannelGroups, buildServerChannelGroups, buildWorkThreadChannelGroups } from "../../services/list-channels"
+import { buildDmChannelGroups, buildGroupDmChannelGroups, buildServerChannelGroups, buildWorkThreadChannelGroups, listChildThreadsForCli, parseCliChannelListLimit } from "../../services/list-channels"
 import { supportsSidebarThreads } from "../../services/member-dto"
 import { requireServerAdmin, requireServerMember } from "../../services/permissions"
 import type { AppEnv } from "../../types"
@@ -637,15 +637,35 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
 
     const botUserId = actor.userId
     const serverRef = c.req.query("server")
+    const channelRef = c.req.query("channel")
+    if (serverRef && channelRef) {
+      return c.json({ error: "server and channel query params are mutually exclusive" }, 400)
+    }
+    if (channelRef) {
+      const parsedLimit = parseCliChannelListLimit(c.req.query("limit"))
+      if (!parsedLimit.ok) {
+        return c.json({ error: "limit must be an integer between 1 and 100" }, 400)
+      }
+      const callerKind = actor.kind === "bot" ? "bot" : "human"
+      const result = await listChildThreadsForCli(db, botUserId, channelRef, callerKind, parsedLimit.value)
+      if (!result.ok) {
+        return Response.json({ error: result.error }, { status: result.status })
+      }
+      return c.json({ channels: result.channels }, 200)
+    }
     if (!serverRef) {
-      return c.json({ error: "missing server query param" }, 400)
+      return c.json({ error: "missing server or channel query param" }, 400)
+    }
+    if (serverRef === DM_SERVER) {
+      const groups = await buildDmChannelGroups(db, botUserId)
+      return c.json({ groups }, 200)
     }
     if (serverRef === GROUP_SERVER) {
-      const groups = await buildGroupDmChannelGroups(db, botUserId)
+      const groups = await buildGroupDmChannelGroups(db, botUserId, { enrich: true })
       return c.json({ groups }, 200)
     }
     if (serverRef === WORK_SERVER) {
-      const groups = await buildWorkThreadChannelGroups(db, botUserId)
+      const groups = await buildWorkThreadChannelGroups(db, botUserId, { enrich: true })
       return c.json({ groups }, 200)
     }
     if (!parseNameAndTag(serverRef)) {
@@ -659,7 +679,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     if (servers.length === 0) {
       return c.json({ error: `server not found: ${serverRef}` }, 404)
     }
-    const groups = await buildServerChannelGroups(db, servers[0]!, botUserId)
+    const groups = await buildServerChannelGroups(db, servers[0]!, botUserId, { enrich: true })
     return c.json({ groups }, 200)
   })
   .get("/:id/following-bots", requireHumanAuth(), async (c) => {

@@ -1,5 +1,6 @@
 import {
   CommunityPresenceResultSchema,
+  type AgentActivityState,
   type CommunityPresenceResult,
   type FriendCard,
 } from "@alook/shared"
@@ -7,9 +8,23 @@ import { z } from "zod"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const PRESENCE_FETCH_CHUNK_SIZE = 400
+const OWNED_BOT_RUNTIME_TIMEOUT_MS = 1_500
 const ServerOnlineUsersSchema = z.strictObject({
   onlineUserIds: z.array(z.string().min(1)),
 })
+const OwnedBotRuntimeEntrySchema = z.strictObject({
+  activityState: z.enum(["idle", "starting", "running", "stopping"]).optional(),
+  workingClones: z.number().int().nonnegative(),
+  totalClones: z.number().int().nonnegative(),
+})
+const OwnedBotRuntimeResponseSchema = z.strictObject({
+  bots: z.record(z.string(), OwnedBotRuntimeEntrySchema),
+})
+
+export type OwnedBotRuntimeSnapshot = Record<
+  string,
+  { activityState?: AgentActivityState; workingClones: number; totalClones: number }
+>
 
 export interface ApiFriendPeerRow {
   peerUserId: string
@@ -133,5 +148,47 @@ export function toFriendCard(row: ApiFriendPeerRow, onlineSet: Set<string>): Fri
     statusText: row.statusText ?? null,
     statusEmoji: row.statusEmoji ?? null,
     presence: onlineSet.has(row.peerUserId) ? "online" : "offline",
+  }
+}
+
+export async function fetchOwnedBotRuntime(
+  env: ApiWsDoEnv,
+  ownerUserId: string,
+  timeoutMs = OWNED_BOT_RUNTIME_TIMEOUT_MS,
+): Promise<OwnedBotRuntimeSnapshot | null> {
+  if (!env.WS_DO_WORKER && !env.DEV_WS_DO_URL) return null
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        resolve(null)
+      }, timeoutMs)
+    })
+    const fetchPromise = (async (): Promise<OwnedBotRuntimeSnapshot | null> => {
+      const resp = await wsDoFetch(
+        env,
+        "/presence/owned-bot-runtime",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ownerUserId }),
+          signal: controller.signal,
+        },
+        { label: ownerUserId },
+      )
+      if (!resp.ok) {
+        void resp.body?.cancel()
+        return null
+      }
+      const parsed = OwnedBotRuntimeResponseSchema.safeParse(await resp.json())
+      return parsed.success ? parsed.data.bots : null
+    })().catch(() => null)
+    return await Promise.race([fetchPromise, timeoutPromise])
+  } catch {
+    return null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }

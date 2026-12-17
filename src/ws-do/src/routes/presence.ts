@@ -54,10 +54,37 @@ async function handleServerPresence({ request, env, traceId, log }: RouterContex
   return Response.json({ onlineUserIds })
 }
 
+async function handleOwnedBotRuntime({ request, env, traceId, log }: RouterContext): Promise<Response> {
+  let ownerUserId: unknown
+  try {
+    ownerUserId = ((await request.json()) as { ownerUserId?: unknown })?.ownerUserId
+  } catch {
+    return new Response("invalid json", { status: 400 })
+  }
+  if (!isValidCommunityUserTarget(ownerUserId)) return new Response("invalid ownerUserId", { status: 400 })
+  const reqLog = log.child({ traceId, ownerUserId })
+  const userStub = env.WS_DO.get(env.WS_DO.idFromName("user:" + ownerUserId))
+  try {
+    const resp = await userStub.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))
+    if (!resp.ok) {
+      reqLog.warn("owned_bot_runtime_do_non_ok", { status: resp.status })
+      void resp.body?.cancel()
+      return new Response("owned bot runtime unavailable", { status: 503 })
+    }
+    return new Response(resp.body, { status: 200, headers: { "Content-Type": "application/json" } })
+  } catch (err) {
+    reqLog.warn("owned_bot_runtime_do_failed", { err: String(err) })
+    return new Response("owned bot runtime unavailable", { status: 503 })
+  }
+}
+
 export async function handleBatchPresence(ctx: RouterContext): Promise<Response | null> {
   const { request, env, url, traceId, log } = ctx
   if (url.pathname === "/presence/server" && request.method === "POST") {
     return handleServerPresence(ctx)
+  }
+  if (url.pathname === "/presence/owned-bot-runtime" && request.method === "POST") {
+    return handleOwnedBotRuntime(ctx)
   }
   if (url.pathname !== "/presence/users" || request.method !== "POST") return null
 

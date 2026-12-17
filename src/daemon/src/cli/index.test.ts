@@ -1346,12 +1346,50 @@ describe("channel list", () => {
     expect(env.error).toContain("server not found");
   });
 
-  it("missing --server → CLI error, no API call made", async () => {
-    const listChannelsSpy = vi.fn(async () => ({ groups: [] }));
+  it("no --server and no --channel → calls global recent list (with optional --limit)", async () => {
+    const listChannelsSpy = vi.fn(async () => ({
+      channels: [
+        { ref: "/.dm/Alice#0001", name: "Alice#0001", type: "dm" as const, visibility: "private" as const, unread: 1 },
+      ],
+    }));
     setApiForTesting(stubApi({ listChannels: listChannelsSpy }));
-    await main(["channel", "list"]);
+    await main(["channel", "list", "--limit", "10"]);
     const env = parseEnvelope(cap.lines());
-    expect(env).toEqual({ error: "channel list: --server <name#discriminator> is required" });
+    expect(env).toEqual({
+      success: {
+        channels: [
+          { ref: "/.dm/Alice#0001", name: "Alice#0001", type: "dm", visibility: "private", unread: 1 },
+        ],
+      },
+    });
+    expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ limit: 10 }));
+  });
+
+  it("supports --server .dm and --channel <ref>", async () => {
+    const listChannelsSpy = vi.fn(async () => ({ channels: [] }));
+    setApiForTesting(stubApi({ listChannels: listChannelsSpy }));
+
+    await main(["channel", "list", "--server", ".dm"]);
+    expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: ".dm" }));
+
+    await main(["channel", "list", "--channel", "/demo#1234/issues", "--limit", "25"]);
+    expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/demo#1234/issues", limit: 25 }));
+  });
+
+  it("rejects mutually exclusive, empty, or invalid --server / --channel / --limit flags without an API call", async () => {
+    const listChannelsSpy = vi.fn(async () => ({ channels: [] }));
+    setApiForTesting(stubApi({ listChannels: listChannelsSpy }));
+    for (const [args, expectedError] of [
+      [["channel", "list", "--server", ".dm", "--channel", "/demo#1234/issues"], "channel list: --server and --channel are mutually exclusive"],
+      [["channel", "list", "--server", ""], "channel list: --server cannot be empty"],
+      [["channel", "list", "--channel", ""], "channel list: --channel cannot be empty"],
+      [["channel", "list", "--server", ".dm", "--limit", "5"], "channel list: --limit cannot be combined with --server"],
+      [["channel", "list", "--limit", "500"], "channel list: --limit must be an integer between 1 and 100"],
+    ] as const) {
+      const before = cap.lines().length;
+      await main([...args]);
+      expect(parseEnvelope(cap.lines().slice(before))).toEqual({ error: expectedError });
+    }
     expect(listChannelsSpy).not.toHaveBeenCalled();
   });
 
