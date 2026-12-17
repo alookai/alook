@@ -446,7 +446,7 @@ function useMessageRowView({
       data-message-context-menu={interactive && interactions.contextMenuEnabled ? "true" : undefined}
       className={[
         "group relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors",
-        interactions.swipeReplyEnabled ? "z-10 touch-pan-y bg-background" : "",
+        interactions.swipeReplyEnabled ? "z-10 touch-pan-y" : "",
         interactions.swipeVisual.active ? "transition-none" : "transition-transform duration-150 ease-out",
         selectable ? "cursor-pointer" : "",
         selected
@@ -811,8 +811,13 @@ function HostedMessageRow({
           aria-hidden
           data-mobile-reply-affordance
           data-threshold-crossed={swipeVisual.crossed || undefined}
-          className="absolute inset-y-0 right-0 z-0 flex w-14 items-center justify-center text-muted-foreground"
-          style={{ opacity: Math.min(1, -swipeVisual.offset / 48) }}
+          className="pointer-events-none absolute inset-y-0 right-0 z-0 flex w-14 items-center justify-center text-muted-foreground"
+          style={{
+            opacity: Math.min(1, -swipeVisual.offset / 48),
+            ...(swipeVisual.offset < 0
+              ? { transform: `translate3d(${Math.max(0, 48 + swipeVisual.offset)}px, 0, 0)` }
+              : {}),
+          }}
         >
           <Reply className="size-5" />
         </div>

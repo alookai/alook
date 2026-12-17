@@ -114,4 +114,46 @@ describe("StandaloneMessageMenuShell isolation and embed rendering", () => {
 
     view.unmount()
   })
+
+  it.each(["hosted", "standalone"] as const)(
+    "keeps touch swipe-reply rows transparent without bg-background and slides the Reply affordance via GPU transform (%s)",
+    (mode) => {
+      const onReply = vi.fn()
+      const element = <Message m={sampleMessage()} hoverCapable={false} onReply={onReply} />
+      const view = renderCommunity(
+        mode === "hosted"
+          ? <MessageOverlayHostProvider>{element}</MessageOverlayHostProvider>
+          : element,
+      )
+
+      const row = view.container.querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+      const body = view.container.querySelector<HTMLElement>("[data-community-message-body]")!
+      const affordance = view.container.querySelector<HTMLElement>("[data-mobile-reply-affordance]")!
+
+      expect(row).toHaveClass("z-10", "touch-pan-y")
+      expect(row).not.toHaveClass("bg-background")
+      expect(affordance).toHaveClass("pointer-events-none", "right-0")
+      expect(affordance.style.opacity).toBe("0")
+      expect(affordance.style.transform).toBe("")
+
+      fireEvent.pointerDown(body, { pointerType: "touch", pointerId: 1, clientX: 180, clientY: 100 })
+      fireEvent.pointerMove(body, { pointerType: "touch", pointerId: 1, clientX: 156, clientY: 100 })
+      expect(row.style.transform).toBe("translate3d(-24px, 0, 0)")
+      expect(affordance.style.opacity).toBe("0.5")
+      expect(affordance.style.transform).toBe("translate3d(24px, 0, 0)")
+
+      fireEvent.pointerMove(body, { pointerType: "touch", pointerId: 1, clientX: 110, clientY: 100 })
+      expect(row.style.transform).toBe("translate3d(-70px, 0, 0)")
+      expect(affordance.style.opacity).toBe("1")
+      expect(affordance.style.transform).toBe("translate3d(0px, 0, 0)")
+
+      fireEvent.pointerCancel(body, { pointerType: "touch", pointerId: 1 })
+      expect(row.style.transform).toBe("")
+      expect(affordance.style.opacity).toBe("0")
+      expect(affordance.style.transform).toBe("")
+      expect(onReply).not.toHaveBeenCalled()
+
+      view.unmount()
+    },
+  )
 })
