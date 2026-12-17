@@ -59,12 +59,12 @@ function compareByLastAtDesc(
   return aKey !== bKey ? bKey.localeCompare(aKey) : a.ref.localeCompare(b.ref)
 }
 
-function toDmItem(row: DmRow): ChannelListItem {
+function toDmItem(row: DmRow): ChannelListItem<"dm"> {
   const peerHandle = formatHandle(row.otherUserName, row.otherUserDiscriminator)
   return { ref: formatCanonicalRef({ type: "dm", peerSegment: peerHandle })!, name: peerHandle, type: "dm", visibility: "private" }
 }
 
-function toGroupDmItem(group: GroupDmRow, includeResourceIds = false): ChannelListItem {
+function toGroupDmItem(group: GroupDmRow, includeResourceIds = false): ChannelListItem<"group_dm"> {
   const fallbackName = group.memberPreviews.map((m) => m.name).filter(Boolean).join(", ") || group.id
   return {
     ...(includeResourceIds ? { id: group.id } : {}),
@@ -76,7 +76,7 @@ function toGroupDmItem(group: GroupDmRow, includeResourceIds = false): ChannelLi
   }
 }
 
-function toWorkThreadItem(wt: WorkThreadRow, includeResourceIds = false): ChannelListItem {
+function toWorkThreadItem(wt: WorkThreadRow, includeResourceIds = false): ChannelListItem<"work_thread"> {
   return {
     ...(includeResourceIds ? { id: wt.channelId } : {}),
     ref: formatCanonicalRef({ type: "work_thread", workThreadId: wt.channelId })!,
@@ -99,7 +99,7 @@ async function filterUnarchivedForumThreads<T extends ThreadLike>(
 
 function buildChannelGroupsFromRows(
   server: { id: string; name: string; discriminator: string },
-  rows: ReadonlyArray<{ id: string; name: string; type: ChannelListItem["type"]; categoryId: string | null }>,
+  rows: ReadonlyArray<{ id: string; name: string; type: CommunityCliChannelGroup["channels"][number]["type"]; categoryId: string | null }>,
   categories: ReadonlyArray<{ id: string; name: string; position: number | null; private: number | null }>,
   includeResourceIds = false,
   outEntries?: EnrichableItem[],
@@ -110,8 +110,8 @@ function buildChannelGroupsFromRows(
   >()
   for (const cat of categories) categoryById.set(cat.id, cat)
 
-  const uncategorized: ChannelListItem[] = []
-  const byCategory = new Map<string, ChannelListItem[]>()
+  const uncategorized: CommunityCliChannelGroup["channels"] = []
+  const byCategory = new Map<string, CommunityCliChannelGroup["channels"]>()
 
   for (const row of rows) {
     const cat = row.categoryId ? categoryById.get(row.categoryId) : null
@@ -121,7 +121,7 @@ function buildChannelGroupsFromRows(
       serverHandle: formatHandle(server.name, server.discriminator),
       name: row.name,
     })
-    const item: ChannelListItem = {
+    const item: CommunityCliChannelGroup["channels"][number] = {
       ...(includeResourceIds ? { id: row.id } : {}),
       ref: ref!,
       name: row.name,
@@ -176,7 +176,7 @@ export async function buildServerChannelGroups(
   return groups
 }
 
-export async function buildDmChannelGroups(db: Database, memberUserId: string): Promise<CommunityCliChannelGroup[]> {
+export async function buildDmChannelGroups(db: Database, memberUserId: string): Promise<CommunityCliChannelGroup<"dm">[]> {
   const [dmRows, readableDmIds] = await Promise.all([
     retry(() => queries.communityDm.listDMs(db, memberUserId)),
     retry(() => queries.communityInbox.listReadableDmChannelIds(db, memberUserId)),
@@ -201,7 +201,7 @@ export async function buildGroupDmChannelGroups(
 ): Promise<CommunityCliChannelGroup[]> {
   const groupDms = await retry(() => queries.communityGroupDm.listGroupDMs(db, memberUserId))
   if (groupDms.length === 0) return []
-  const entries: EnrichableItem[] = groupDms.map((g) => ({ id: g.id, item: toGroupDmItem(g, opts?.includeResourceIds) }))
+  const entries = groupDms.map((g) => ({ id: g.id, item: toGroupDmItem(g, opts?.includeResourceIds) }))
   if (opts?.enrich) await applyChannelListEnrichment(db, memberUserId, entries)
   return [{ category: null, channels: entries.map((e) => e.item) }]
 }
@@ -213,7 +213,7 @@ export async function buildWorkThreadChannelGroups(
 ): Promise<CommunityCliChannelGroup[]> {
   const threads = await retry(() => queries.communityWorkThread.listAccessibleWorkThreadsForUser(db, memberUserId))
   if (threads.length === 0) return []
-  const entries: EnrichableItem[] = threads.map((t) => ({ id: t.channelId, item: toWorkThreadItem(t, opts?.includeResourceIds) }))
+  const entries = threads.map((t) => ({ id: t.channelId, item: toWorkThreadItem(t, opts?.includeResourceIds) }))
   if (opts?.enrich) await applyChannelListEnrichment(db, memberUserId, entries)
   return [{ category: null, channels: entries.map((e) => e.item) }]
 }

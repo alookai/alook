@@ -136,7 +136,7 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
   it("serves --server .dm with Direct Messages category excluding blocked/deleted peers, and enriched --server <handle> for Bot", async () => {
     const dmRes = await req("/servers/resolve/channels?server=.dm", WT_HDRS)
     expect(dmRes.status).toBe(200)
-    const dmBody = (await dmRes.json()) as { groups: CommunityCliChannelGroup[] }
+    const dmBody = (await dmRes.json()) as { groups: CommunityCliChannelGroup<ChannelListItem["type"]>[] }
     expect(dmBody.groups).toEqual([{
       category: { name: "Direct Messages", private: true },
       channels: [{

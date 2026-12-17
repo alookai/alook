@@ -561,10 +561,10 @@ export interface ListChannelsRequest {
   limit?: number;
 }
 export interface ChannelListLastMessage { at: string; from: string; text: string }
-export interface ChannelListItem {
+export interface ChannelListItem<TType extends string = ChannelType | "dm" | "group_dm" | "work_thread" | "thread"> {
   ref: ChannelRef;
   name: string;
-  type: ChannelType | "dm" | "group_dm" | "work_thread" | "thread";
+  type: TType;
   visibility: "public" | "private";
   memberCount?: number;
   unread?: number;
@@ -572,9 +572,9 @@ export interface ChannelListItem {
   unrepliedMention?: true;
   unrepliedMentionRef?: string;
 }
-export type ListChannelsResult = { groups: ChannelGroup[] } | { channels: ChannelListItem[] };
+export type ListChannelsResult = { groups: ChannelGroup<ChannelListItem["type"]>[] } | { channels: ChannelListItem[] };
 export interface CategoryRef { name: string; private: boolean }
-export interface ChannelGroup { category: CategoryRef | null; channels: ChannelListItem[] }
+export interface ChannelGroup<TType extends string = ChannelType | "group_dm" | "work_thread"> { category: CategoryRef | null; channels: ChannelListItem<TType>[] }
 
 /**
  * `alook channel member` result — public channels/forums return a hint

@@ -336,7 +336,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       return { channels: (body.channels ?? []).map(sanitizeChannelListItem) };
     }
     if (req.server) {
-      const body = await requestJson<{ groups?: ChannelGroup[] }>(
+      const body = await requestJson<{ groups?: ChannelGroup<ChannelListItem["type"]>[] }>(
         `/api/community/servers/${REF_PLACEHOLDER_ID}/channels?server=${encodeURIComponent(req.server)}`,
         "GET",
         "listChannels",
@@ -350,7 +350,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     }
     const q = new URLSearchParams({ view: "recent" });
     if (req.limit !== undefined) q.set("limit", String(req.limit));
-    const body = await requestJson<{ channels?: ChannelListItem[]; groups?: ChannelGroup[] }>(
+    const body = await requestJson<{ channels?: ChannelListItem[]; groups?: ChannelGroup<ChannelListItem["type"]>[] }>(
       `/api/community/servers/channels?${q.toString()}`,
       "GET",
       "listChannels",
