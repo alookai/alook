@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 434,
+    "composition": 435,
     "environment": 24,
     "direct": 200,
     "nonvisual": 31
@@ -7834,6 +7834,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/home/hero-download-cta.tsx",
+      "application": "Web",
+      "candidates": [
+        "HeroDownloadCta"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Original current homepage; primary platform-detected Download Desktop CTA inside the hero section"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/home/hero-scroll-cue.tsx",
       "application": "Web",
       "candidates": [
@@ -12971,6 +12986,30 @@
       "title": "Web/Business/Server Bot Privacy",
       "name": "Hidden Vs Owner Preview",
       "source": "src/storybook/stories/business/server-bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-serverrailoverflow--overflow-dark",
+      "title": "Web/Business/ServerRailOverflow",
+      "name": "Overflow Dark",
+      "source": "src/storybook/stories/business/server-rail-overflow.stories.tsx"
+    },
+    {
+      "id": "web-business-serverrailoverflow--overflow-light",
+      "title": "Web/Business/ServerRailOverflow",
+      "name": "Overflow Light",
+      "source": "src/storybook/stories/business/server-rail-overflow.stories.tsx"
+    },
+    {
+      "id": "web-business-serverrailoverflow--folder-motion-dark",
+      "title": "Web/Business/ServerRailOverflow",
+      "name": "Folder Motion Dark",
+      "source": "src/storybook/stories/business/server-rail-overflow.stories.tsx"
+    },
+    {
+      "id": "web-business-serverrailoverflow--folder-motion-light",
+      "title": "Web/Business/ServerRailOverflow",
+      "name": "Folder Motion Light",
+      "source": "src/storybook/stories/business/server-rail-overflow.stories.tsx"
     },
     {
       "id": "web-business-server-settings-channels--desktop-light",

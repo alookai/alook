@@ -1,0 +1,225 @@
+import React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
+import type { DownloadEnvironment, DownloadInstaller } from "@/lib/download-platforms"
+
+const mocks = vi.hoisted(() => ({
+  trackLandingCtaClicked: vi.fn(),
+  downloadEnvironment: { platform: "unknown", architecture: "unknown" } as DownloadEnvironment,
+  catalogInstallers: [] as DownloadInstaller[],
+  useDownloadCatalogArgs: [] as boolean[],
+}))
+
+vi.mock("@gsap/react", () => ({ useGSAP: vi.fn() }))
+vi.mock("gsap", () => ({ default: { registerPlugin: vi.fn() } }))
+vi.mock("@/lib/analytics", () => ({
+  trackLandingCtaClicked: mocks.trackLandingCtaClicked,
+  trackGithubOutboundClicked: vi.fn(),
+}))
+vi.mock("@/components/brand/typewriter-visual", () => ({
+  TypewriterVisual: ({ frontFacing }: { frontFacing?: boolean }) => (
+    <div data-testid="mock-typewriter" data-front-facing={String(Boolean(frontFacing))} />
+  ),
+}))
+vi.mock("@/hooks/use-download-environment", () => ({
+  useDownloadEnvironment: () => mocks.downloadEnvironment,
+}))
+vi.mock("@/hooks/use-download-catalog", () => ({
+  useDownloadCatalog: (enabled = true) => {
+    mocks.useDownloadCatalogArgs.push(enabled)
+    return {
+      catalog: { installers: mocks.catalogInstallers, unavailable: false },
+      loading: false,
+    }
+  },
+}))
+vi.mock("./landing-page.module.css", () => ({
+  default: new Proxy({}, { get: (_target, key) => String(key) }),
+}))
+vi.mock("./homepage-faq", () => ({ HomepageFaq: () => null, LandingFaqSection: () => null }))
+vi.mock("./landing-reach-motion", () => ({ LandingReachMotion: () => null }))
+vi.mock("./marketing-nav", () => ({ MarketingNav: () => null }))
+vi.mock("./landing-shell-motion", () => ({ LandingShellMotion: () => null }))
+vi.mock("./landing-footer", () => ({ LandingFooter: () => null }))
+vi.mock("./landing-testimonials", () => ({ LandingTestimonials: () => null }))
+vi.mock("./landing-use-cases", () => ({ LandingUseCases: () => null }))
+vi.mock("./landing-value-sections", () => ({ LandingValueSections: () => null }))
+vi.mock("./landing-feature-gallery", () => ({ LandingFeatureGallery: () => null }))
+vi.mock("./landing-interactive-demo", () => ({ LandingInteractiveDemo: () => null }))
+vi.mock("./landing-closing-collage", () => ({ LandingClosingCollage: () => null }))
+vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
+
+import { resolveHeroDownloadAction } from "./hero-download-cta"
+import { HeroSection } from "./hero-section"
+import { LandingPage } from "./landing-page"
+
+const SAMPLE_INSTALLERS: DownloadInstaller[] = [
+  { id: "mac-arm", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_aarch64.dmg", bytes: 42_000_000 },
+  { id: "mac-intel", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_x64.dmg", bytes: 44_000_000 },
+  { id: "windows-exe", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_x64-setup.exe", bytes: 38_000_000 },
+  { id: "linux-appimage", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_amd64.AppImage", bytes: 51_000_000 },
+]
+
+beforeEach(() => {
+  mocks.trackLandingCtaClicked.mockReset()
+  mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }
+  mocks.catalogInstallers = []
+  mocks.useDownloadCatalogArgs = []
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe("resolveHeroDownloadAction", () => {
+  it("falls back to Download Desktop -> /download on unknown, mobile, and unsupported platforms", () => {
+    expect(resolveHeroDownloadAction({ platform: "unknown", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download Desktop", href: "/download" })
+    expect(resolveHeroDownloadAction({ platform: "ios", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download Desktop", href: "/download" })
+    expect(resolveHeroDownloadAction({ platform: "android", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download Desktop", href: "/download" })
+    expect(resolveHeroDownloadAction({ platform: "windows", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download Desktop", href: "/download" })
+  })
+
+  it("never guesses Mac chip when macOS architecture is unknown", () => {
+    expect(resolveHeroDownloadAction({ platform: "macos", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Mac", href: "/download#macos" })
+  })
+
+  it("resolves direct desktop installers when platform and architecture match", () => {
+    expect(resolveHeroDownloadAction({ platform: "macos", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[0]!.url })
+    expect(resolveHeroDownloadAction({ platform: "macos", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[1]!.url })
+    expect(resolveHeroDownloadAction({ platform: "windows", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Windows", href: SAMPLE_INSTALLERS[2]!.url })
+    expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[3]!.url })
+  })
+
+  it("falls back to platform anchors before catalog installers arrive", () => {
+    expect(resolveHeroDownloadAction({ platform: "macos", architecture: "arm64" }, [], "Download Desktop"))
+      .toEqual({ label: "Download for Mac", href: "/download#macos" })
+    expect(resolveHeroDownloadAction({ platform: "windows", architecture: "x64" }, [], "Download Desktop"))
+      .toEqual({ label: "Download for Windows", href: "/download#windows" })
+    expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, [], "Download Desktop"))
+      .toEqual({ label: "Download for Linux", href: "/download#linux" })
+  })
+})
+
+describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
+  it("renders Download Desktop fallback cleanly during SSR without hydration drift", () => {
+    const html = renderToStaticMarkup(
+      <HeroSection isLoggedIn={false} primaryCtaMode="download" highlightPrimaryCta showCommunityLinks={false} />,
+    )
+    expect(html).toContain("Download Desktop")
+    expect(html).toContain('href="/download"')
+    expect(html).toContain("Use Web")
+    expect(html).toContain('href="/sign-in"')
+  })
+
+  it("wires platform-detected primary Download CTA, Web secondary CTA, and typewriter hover", () => {
+    mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
+    mocks.catalogInstallers = SAMPLE_INSTALLERS
+
+    render(
+      <HeroSection
+        isLoggedIn={false}
+        primaryCtaMode="download"
+        highlightPrimaryCta
+        typewriterInteraction="hover"
+        showCommunityLinks={false}
+      />,
+    )
+
+    const primary = screen.getByTestId("hero-download-cta")
+    const web = screen.getByTestId("hero-web-cta")
+    const typewriter = screen.getByTestId("mock-typewriter")
+
+    expect(primary).toHaveTextContent("Download for Mac")
+    expect(primary).toHaveAttribute("href", SAMPLE_INSTALLERS[0]!.url)
+    expect(primary).toHaveAttribute("data-variant", "default")
+    expect(web).toHaveTextContent("Use Web")
+    expect(web).toHaveAttribute("href", "/sign-in")
+    expect(web).toHaveAttribute("data-variant", "outline")
+    expect(mocks.useDownloadCatalogArgs).toContain(true)
+
+    fireEvent.mouseEnter(primary)
+    expect(typewriter).toHaveAttribute("data-front-facing", "true")
+    fireEvent.mouseLeave(primary)
+    expect(typewriter).toHaveAttribute("data-front-facing", "false")
+  })
+
+  it("skips catalog fetch on mobile and unknown-architecture macOS", () => {
+    mocks.downloadEnvironment = { platform: "ios", architecture: "unknown" }
+    const { rerender } = render(
+      <HeroSection isLoggedIn={false} primaryCtaMode="download" showCommunityLinks={false} />,
+    )
+    expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(false)
+    expect(screen.getByTestId("hero-download-cta")).toHaveAttribute("href", "/download")
+
+    mocks.downloadEnvironment = { platform: "macos", architecture: "unknown" }
+    rerender(<HeroSection isLoggedIn={false} primaryCtaMode="download" showCommunityLinks={false} />)
+    expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(false)
+    expect(screen.getByTestId("hero-download-cta")).toHaveTextContent("Download for Mac")
+    expect(screen.getByTestId("hero-download-cta")).toHaveAttribute("href", "/download#macos")
+  })
+
+  it.each([false, true])("places 100%% Open Source as the 4th trust-strip item on LandingPage (loggedIn=%s)", (isLoggedIn) => {
+    mocks.downloadEnvironment = { platform: "windows", architecture: "x64" }
+    mocks.catalogInstallers = SAMPLE_INSTALLERS
+
+    render(
+      <div onClick={(event) => event.preventDefault()}>
+        <LandingPage isLoggedIn={isLoggedIn} />
+      </div>,
+    )
+
+    const hero = screen.getByTestId("landing-hero")
+    const downloadCta = within(hero).getByTestId("hero-download-cta")
+    const webCta = within(hero).getByTestId("hero-web-cta")
+
+    expect(downloadCta).toHaveTextContent("Download for Windows")
+    expect(downloadCta).toHaveAttribute("href", SAMPLE_INSTALLERS[2]!.url)
+    expect(webCta).toHaveTextContent(isLoggedIn ? "Open Web App" : "Use Web")
+    expect(webCta).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
+    expect(within(hero).queryByRole("link", { name: "View on GitHub" })).toBeNull()
+
+    const highlights = within(hero).getByRole("list", { name: "Key highlights" })
+    const items = within(highlights).getAllByRole("listitem")
+    expect(items).toHaveLength(4)
+
+    const osLink = within(highlights).getByTestId("hero-open-source-link")
+    expect(osLink).toHaveTextContent("100% Open Source")
+    expect(osLink).toHaveAttribute("href", "https://github.com/alookai/alook")
+    expect(osLink).toHaveAttribute("target", "_blank")
+    expect(osLink).toHaveAttribute("rel", "noopener noreferrer")
+
+    fireEvent.click(webCta)
+    expect(mocks.trackLandingCtaClicked).toHaveBeenCalledWith(
+      { cta_name: isLoggedIn ? "open_app" : "get_started" },
+      ...(isLoggedIn ? [] : [expect.objectContaining({ type: "click" })]),
+    )
+  })
+
+  it("preserves default app-first CTA hierarchy for campaign and comparison pages", () => {
+    render(
+      <HeroSection
+        isLoggedIn={false}
+        showCommunityLinks={false}
+        primaryCtaLabel="Start free"
+        secondaryCta={{ kind: "link", href: "#workspace", label: "See how it works" }}
+      />,
+    )
+
+    expect(screen.queryByTestId("hero-download-cta")).toBeNull()
+    expect(screen.getByRole("link", { name: "Start free" })).toHaveAttribute("href", "/sign-in")
+    expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute("href", "#workspace")
+  })
+})

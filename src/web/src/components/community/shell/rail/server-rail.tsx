@@ -25,7 +25,7 @@ import { AnimatedAlookLogo } from "../../../brand/animated-alook-logo"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
 import { tid } from "@/lib/community/testids"
-import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
+import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -151,13 +151,18 @@ function ServerRailFrame({
         data-slot="community-server-rail-viewport"
         className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
       >
-        <ScrollAreaViewport
-          ref={scrollRef}
-          data-testid={tid.serverRailScroll}
-          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 ${items ? "py-2 " : ""}thin-scrollbar`}
+        <div
+          data-slot="community-server-rail-fade-layer"
+          className="flex min-h-0 w-full shrink flex-col"
         >
-          {items}
-        </ScrollAreaViewport>
+          <ScrollAreaViewport
+            ref={scrollRef}
+            data-testid={tid.serverRailScroll}
+            className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain ${items ? "py-2 " : ""}thin-scrollbar`}
+          >
+            {items && <ScrollAreaContent className="w-full">{items}</ScrollAreaContent>}
+          </ScrollAreaViewport>
+        </div>
 
         {add && (
           <div
@@ -492,8 +497,9 @@ function ServerRailContent({
     measureItem,
     closingFolderIds,
     retainedNormalFolderIds,
+    folderMotionActive,
+    beginFolderExpand,
     beginFolderCollapse,
-    cancelFolderCollapse,
     handleFolderGridTransitionEnd,
     pinnedEntities,
     onItemsFocusCapture,
@@ -667,11 +673,13 @@ function ServerRailContent({
       />
     )
   }
+  const animateRailDisplacement = folderMotionActive && dragSource === null
   const rootEndDropTop = totalRailSize - (rootEndActive ? RAIL_END_DROP_ACTIVE_HEIGHT : 0)
   const items = serverListPending ? <ServerRailSkeleton /> : topEntries.length === 0 ? null : (
     <div
       ref={bindContainer}
       data-slot="community-server-rail-items"
+      data-folder-motion={animateRailDisplacement ? "true" : undefined}
       className="relative w-full shrink-0"
       style={{
         height: `${totalRailSize}px`,
@@ -722,11 +730,11 @@ function ServerRailContent({
               data-folder-id={folderId}
               data-rail-focus-entity={formatRailFocusEntity(entry)}
               data-rail-preview={operation || undefined}
-              className={`group/folder relative w-full ${open ? "py-1" : ""}`}
+              className={`group/folder relative w-full ${open ? "py-1" : "py-0"}`}
             >
               <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-before" testId={tid.serverRailFolderBefore(folderId)} />
               {virtualItem.index < topEntries.length - 1 && <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-after" testId={tid.serverRailFolderAfter(folderId)} />}
-              <div data-slot="community-rail-folder-backdrop" className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${open ? "inset-x-1 inset-y-0 rounded-[12px]" : `left-1/2 top-0 size-10 -translate-x-1/2 transition-[border-radius] duration-150 ${active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`} />
+              <div data-slot="community-rail-folder-backdrop" className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${open ? "inset-x-1 inset-y-0 rounded-[12px]" : `left-1/2 top-0 size-10 -translate-x-1/2 ${active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`} />
               {operation && operation !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${operation === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
               <RailFolder folderId={folderId} name={folderNames.get(folderId) ?? "Group"} open={open}
                 active={!open && active}
@@ -734,7 +742,7 @@ function ServerRailContent({
                 mentions={open ? 0 : folderMentions}
                 onToggle={() => {
                   const expanding = !expanded.includes(folderId)
-                  if (expanding) cancelFolderCollapse(folderId)
+                  if (expanding) beginFolderExpand(folderId, children.length)
                   else beginFolderCollapse(folderId, children.length)
                   setExpanded((current) => {
                     const nextExpanding = !current.includes(folderId)
@@ -745,8 +753,12 @@ function ServerRailContent({
                 folderServers={children} dragging={dragging(entry)} dnd={dnd} dragDescriptionId={dragInstructionsId}
               />
               <div
-                className={`relative grid ${isMega ? "transition-none" : "transition-[grid-template-rows] duration-150 ease-out motion-reduce:transition-none"} ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
+                data-slot="community-rail-folder-grid"
+                data-open={open ? "true" : "false"}
+                data-mega={isMega ? "true" : undefined}
+                className={`relative grid ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
                 inert={!open}
+                aria-hidden={!open || undefined}
                 onTransitionEnd={!isMega ? (event) => handleFolderGridTransitionEnd(folderId, event) : undefined}
               >
                 <div data-rail-folder-drawer="" className="min-h-0 overflow-hidden">

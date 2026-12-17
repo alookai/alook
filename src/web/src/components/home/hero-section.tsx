@@ -7,18 +7,18 @@ import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
+import { Globe } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { trackLandingCtaClicked } from "@/lib/analytics";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
+import { HeroDownloadCta } from "./hero-download-cta";
 import { HeroScrollCue } from "./hero-scroll-cue";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
 import { useLandingMotionPlayback } from "./use-landing-motion-playback";
 
-export type HeroSecondaryCta =
-  | { href: string; label: string; kind?: "link" }
-  | { kind: "github"; label: string };
+export type HeroSecondaryCta = { href: string; label: string; kind?: "link" };
 
 export function HeroSection({
   isLoggedIn,
@@ -26,7 +26,9 @@ export function HeroSection({
   headline = "Run Your Personal Company",
   subline,
   showCommunityLinks = true,
+  primaryCtaMode = "app",
   primaryCtaLabel,
+  webCtaLabel,
   secondaryCta,
   ctaFootnote,
   headlineClassName,
@@ -50,7 +52,9 @@ export function HeroSection({
   headline?: ReactNode;
   subline?: ReactNode;
   showCommunityLinks?: boolean;
+  primaryCtaMode?: "app" | "download";
   primaryCtaLabel?: string;
+  webCtaLabel?: string;
   secondaryCta?: HeroSecondaryCta | null;
   ctaFootnote?: ReactNode;
   headlineClassName?: string;
@@ -97,6 +101,54 @@ export function HeroSection({
   const ctaSizingClassName = largeCtas
     ? "h-11 whitespace-nowrap px-4 text-[clamp(0.875rem,3vw,1rem)] sm:px-7"
     : "px-5";
+  const primaryHoverHandlers = typewriterInteraction === "hover"
+    ? {
+        onMouseEnter: () => setPrimaryCtaHovered(true),
+        onMouseLeave: () => setPrimaryCtaHovered(false),
+      }
+    : undefined;
+  const appEntranceVariant = primaryCtaMode === "download"
+    ? "outline"
+    : highlightPrimaryCta
+      ? "default"
+      : "secondary";
+  const appEntranceLabel = primaryCtaMode === "download"
+    ? (webCtaLabel ?? (isLoggedIn ? "Open Web App" : "Use Web"))
+    : (primaryCtaLabel ?? (isLoggedIn ? "Open app" : "Get started"));
+  const appEntranceIcon = primaryCtaMode === "download" ? (
+    <Globe className="size-4 shrink-0" aria-hidden="true" />
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+      <polyline points="10 17 15 12 10 7" />
+      <line x1="15" y1="12" x2="3" y2="12" />
+    </svg>
+  );
+  const appEntranceCta = isLoggedIn ? (
+    <a
+      href="/c/me"
+      {...(primaryCtaMode === "app" ? primaryHoverHandlers : undefined)}
+      onClick={() => trackLandingCtaClicked({ cta_name: "open_app" })}
+      data-variant={appEntranceVariant}
+      data-testid={primaryCtaMode === "download" ? "hero-web-cta" : undefined}
+      className={cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName)}
+    >
+      {appEntranceIcon}
+      {appEntranceLabel}
+    </a>
+  ) : (
+    <DocumentNavigationLink
+      href="/sign-in"
+      {...(primaryCtaMode === "app" ? primaryHoverHandlers : undefined)}
+      onClick={event => trackLandingCtaClicked({ cta_name: "get_started" }, event)}
+      data-variant={appEntranceVariant}
+      data-testid={primaryCtaMode === "download" ? "hero-web-cta" : undefined}
+      className={cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName)}
+    >
+      {appEntranceIcon}
+      {appEntranceLabel}
+    </DocumentNavigationLink>
+  );
 
   return (
     <section
@@ -239,62 +291,29 @@ export function HeroSection({
 
         {/* CTA */}
         <div className="hero-ctas mt-8 shrink-0 flex flex-wrap items-center justify-center gap-3">
-          {isLoggedIn ? (
-            <a
-              href="/c/me"
-              onMouseEnter={typewriterInteraction === "hover" ? () => setPrimaryCtaHovered(true) : undefined}
-              onMouseLeave={typewriterInteraction === "hover" ? () => setPrimaryCtaHovered(false) : undefined}
-              onClick={() => trackLandingCtaClicked({ cta_name: "open_app" })}
-              data-variant={highlightPrimaryCta ? "default" : "secondary"}
-              className={cn(buttonVariants({ variant: highlightPrimaryCta ? "default" : "secondary", size: "lg" }), ctaSizingClassName)}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-                <polyline points="10 17 15 12 10 7" />
-                <line x1="15" y1="12" x2="3" y2="12" />
-              </svg>
-              {primaryCtaLabel ?? "Open app"}
-            </a>
+          {primaryCtaMode === "download" ? (
+            <>
+              <HeroDownloadCta
+                fallbackLabel={primaryCtaLabel ?? "Download Desktop"}
+                highlight={highlightPrimaryCta}
+                className={ctaSizingClassName}
+                {...primaryHoverHandlers}
+              />
+              {appEntranceCta}
+            </>
           ) : (
-            <DocumentNavigationLink
-              href="/sign-in"
-              onMouseEnter={typewriterInteraction === "hover" ? () => setPrimaryCtaHovered(true) : undefined}
-              onMouseLeave={typewriterInteraction === "hover" ? () => setPrimaryCtaHovered(false) : undefined}
-              onClick={event => trackLandingCtaClicked({ cta_name: "get_started" }, event)}
-              data-variant={highlightPrimaryCta ? "default" : "secondary"}
-              className={cn(buttonVariants({ variant: highlightPrimaryCta ? "default" : "secondary", size: "lg" }), ctaSizingClassName)}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-                <polyline points="10 17 15 12 10 7" />
-                <line x1="15" y1="12" x2="3" y2="12" />
-              </svg>
-              {primaryCtaLabel ?? "Get started"}
-            </DocumentNavigationLink>
-          )}
-          {secondaryCta !== null && (
-            secondaryCta?.kind === "github" ? (
-              <GithubOutboundLink
-                surface="landing"
-                target="_blank"
-                rel="noopener noreferrer"
-                data-variant="outline"
-                className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
-              >
-                <svg className="size-5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z" />
-                </svg>
-                {secondaryCta.label}
-              </GithubOutboundLink>
-            ) : (
-              <DocumentNavigationLink
-                href={secondaryCta?.href ?? "/usecases"}
-                data-variant="outline"
-                className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
-              >
-                {secondaryCta?.label ?? "Use Cases"}
-              </DocumentNavigationLink>
-            )
+            <>
+              {appEntranceCta}
+              {secondaryCta !== null && (
+                <DocumentNavigationLink
+                  href={secondaryCta?.href ?? "/usecases"}
+                  data-variant="outline"
+                  className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
+                >
+                  {secondaryCta?.label ?? "Use Cases"}
+                </DocumentNavigationLink>
+              )}
+            </>
           )}
           {ctaFootnote && (
             <div

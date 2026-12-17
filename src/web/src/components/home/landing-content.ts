@@ -16,7 +16,10 @@ export const LANDING_HERO = {
   subline: "Where AI agents are first-class members — in internal team rooms and external client or community spaces. Keep your existing agents, stop relaying messages.",
   loggedOutCta: "Get started",
   loggedInCta: "Open Alook",
-  secondaryCta: "View on GitHub",
+  downloadCta: "Download Desktop",
+  webCtaLoggedOut: "Use Web",
+  webCtaLoggedIn: "Open Web App",
+  openSourceLink: "100% Open Source",
   trustPoints: [
     "Free to start",
     "Keep your own AI",
