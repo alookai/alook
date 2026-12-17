@@ -934,18 +934,22 @@ export const StatusRows: Story = {
   render: () => <DmStatusRows />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const plus = canvas.getByTestId(tid.groupDmCreateOpen).getBoundingClientRect()
-    const center = plus.left + plus.width / 2
     const checkRow = async (id: string, count: number) => {
       const row = canvas.getByTestId(tid.dmRow(id))
-      const icons = Array.from(row.querySelectorAll(
+      const rowRect = row.getBoundingClientRect()
+      const icons = Array.from(row.querySelectorAll<HTMLElement>(
         '[data-slot="following-bots-working"], [data-slot="dm-sidebar-blocked-indicator"], [data-slot="dm-sidebar-unread-indicator"], [data-slot="dm-sidebar-pinned-indicator"]',
       ))
       await expect(icons).toHaveLength(count)
-      for (const [index, icon] of icons.reverse().entries()) {
-        const rect = icon.getBoundingClientRect()
-        await expect(rect.width).toBe(plus.width)
-        await expect(rect.left + rect.width / 2).toBeCloseTo(center - index * (plus.width + 2))
+      for (let i = 0; i < icons.length; i += 1) {
+        const rect = icons[i]!.getBoundingClientRect()
+        await expect(rect.width).toBeGreaterThanOrEqual(14)
+        await expect(rect.width).toBeLessThanOrEqual(18.5)
+        await expect(rect.right).toBeLessThanOrEqual(rowRect.right - 7.5)
+        if (i > 0) {
+          const prev = icons[i - 1]!.getBoundingClientRect()
+          await expect(rect.left - prev.right).toBeGreaterThanOrEqual(1.5)
+        }
       }
       await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
     }

@@ -536,15 +536,13 @@ export const AllLiveSurfacesShowcase: Story = {
       await expect(badge.querySelector('[data-slot="bot-working-badge-label"]')?.textContent).toBe("Working")
     }
 
-    // Shared right-rail alignment across +, Pin-only row, and > tasks toggles (including pinned + unread + tasks)
-    const plusButton = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.groupDmCreateOpen}"]`)
+    // Compact right-edge alignment across Pin, Unread, and compact 18px > tasks toggles (0 overlap)
     const mayaPinSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_maya")}"] [data-slot="dm-sidebar-pinned-indicator"]`)
     const evanPinSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"] [data-slot="dm-sidebar-pinned-indicator"]`)
     const noEmojiPinSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_no_emoji")}"] [data-slot="dm-sidebar-pinned-indicator"]`)
     const noEmojiUnreadSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_no_emoji")}"] [data-slot="dm-sidebar-unread-indicator"]`)
     const noEmojiToggle = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_no_emoji")}"]`)
     const idleToggle = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_idle")}"]`)
-    await expect(plusButton).not.toBeNull()
     await expect(mayaPinSlot).not.toBeNull()
     await expect(evanPinSlot).not.toBeNull()
     await expect(noEmojiPinSlot).not.toBeNull()
@@ -552,20 +550,18 @@ export const AllLiveSurfacesShowcase: Story = {
     await expect(noEmojiToggle).not.toBeNull()
     await expect(idleToggle).not.toBeNull()
 
-    const plusRect = plusButton!.getBoundingClientRect()
-    const railCenter = plusRect.left + plusRect.width / 2
-    for (const rightAligned of [mayaPinSlot!, button, noEmojiToggle!, idleToggle!]) {
-      const rect = rightAligned.getBoundingClientRect()
-      await expect(Math.abs(rect.right - plusRect.right)).toBeLessThanOrEqual(0.5)
-      await expect(Math.abs(rect.width - plusRect.width)).toBeLessThanOrEqual(0.5)
-      await expect(Math.abs(rect.left + rect.width / 2 - railCenter)).toBeLessThanOrEqual(0.5)
+    const evanRowRect = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"]`)!.getBoundingClientRect()
+    for (const toggleBtn of [button, noEmojiToggle!, idleToggle!]) {
+      const rect = toggleBtn.getBoundingClientRect()
+      await expect(rect.width).toBeLessThanOrEqual(18.5)
+      await expect(Math.abs((evanRowRect.right - rect.right) - 6)).toBeLessThanOrEqual(0.5)
     }
     const evanPinRect = evanPinSlot!.getBoundingClientRect()
-    await expect(Math.abs(evanPinRect.left + evanPinRect.width / 2 - (railCenter - (plusRect.width + 2)))).toBeLessThanOrEqual(0.5)
+    await expect(button.getBoundingClientRect().left - evanPinRect.right).toBeGreaterThanOrEqual(1.5)
     const noEmojiPinRect = noEmojiPinSlot!.getBoundingClientRect()
-    await expect(Math.abs(noEmojiPinRect.left + noEmojiPinRect.width / 2 - (railCenter - (plusRect.width + 2)))).toBeLessThanOrEqual(0.5)
+    await expect(noEmojiToggle!.getBoundingClientRect().left - noEmojiPinRect.right).toBeGreaterThanOrEqual(1.5)
     const noEmojiUnreadRect = noEmojiUnreadSlot!.getBoundingClientRect()
-    await expect(Math.abs(noEmojiUnreadRect.left + noEmojiUnreadRect.width / 2 - (railCenter - 2 * (plusRect.width + 2)))).toBeLessThanOrEqual(0.5)
+    await expect(noEmojiPinRect.left - noEmojiUnreadRect.right).toBeGreaterThanOrEqual(1.5)
 
     // Assert 0px height delta between working bot DM rows and normal DM rows + zero horizontal overflow
     const workingOwnerRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"]`)

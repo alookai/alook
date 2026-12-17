@@ -485,6 +485,31 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badge).not.toHaveClass("leading-none")
     const label = badge.querySelector('[data-slot="bot-working-badge-label"]')!
     expect(label).toHaveClass("leading-normal")
+
+    const compactRenderer = renderDom(
+      <BotWorkingBadgeView
+        botId="bot_evan"
+        authorName="Evan You"
+        isWorking={true}
+        statusEmoji="🚀"
+        statusLabel="Building"
+        tasks={[{
+          id: "c_compact00000001",
+          purpose: "Compact sidebar status check",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+        }]}
+        ownedByViewer={true}
+        interactive={false}
+        compact={true}
+      />,
+    )
+    const compactBadge = compactRenderer.container.querySelector<HTMLElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)!
+    expect(compactBadge).toHaveClass("leading-3.75", "text-muted-foreground/70")
+    const compactCount = compactBadge.querySelector('[data-slot="bot-working-badge-count"]')
+    expect(compactCount).not.toBeNull()
+    expect(compactCount).toHaveTextContent("1")
+    expect(compactCount).toHaveClass("leading-3.75", "text-muted-foreground/75")
   })
 
   it("renders label-only when statusEmoji is absent across DmSidebar and DmHeader and updates when WS clears statusEmoji", () => {
@@ -619,13 +644,12 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(pinnedSlot).not.toBeNull()
     expect(toggleSpacer).not.toBeNull()
     expect(toggleSpacer).toHaveAttribute("aria-hidden", "true")
-    expect(toggleSpacer).toHaveClass("w-7", "sm:w-6")
     expect(pinnedSlot!.nextElementSibling).toBe(toggleSpacer)
 
     const toggle = renderer.getByTestId(tid.dmBotTasksToggle("bot_evan"))
-    expect(toggle).toHaveClass("size-7", "sm:size-6")
-    expect(toggle).not.toHaveClass("-translate-y-1/2", "top-1/2", "right-1.5")
-    expect(toggle.parentElement).toHaveClass("absolute", "inset-y-0", "right-2", "flex", "items-center")
+    expect(toggle).toHaveClass("px-0")
+    expect(toggle).not.toHaveClass("-translate-y-1/2", "top-1/2")
+    expect(toggle.parentElement).toHaveClass("absolute", "inset-y-0", "right-1.5", "flex", "items-center")
 
     // Clicking the pinned indicator inside the row activates the DM without toggling tasks
     const pinnedBadge = renderer.getByTestId(tid.dmPinnedBadge("dm_evan"))

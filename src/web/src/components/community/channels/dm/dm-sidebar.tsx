@@ -16,7 +16,6 @@ import { BotWorkingBadgeView } from "../../social/bot-working-badge"
 import { DmSidebarBotTasksFolder } from "./dm-sidebar-bot-tasks"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 import { cn } from "@/lib/utils"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   ContextMenu,
@@ -35,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Separator } from "@/components/ui/separator"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { DmRowsSkeleton } from "./dm-sidebar-skeleton"
+import styles from "./dm-sidebar.module.css"
 import { tid } from "@/lib/community/testids"
 import type { DM } from "@/lib/community/models/people"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
@@ -47,7 +47,6 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
-const DM_SIDEBAR_TRAILING_SLOT_CLASS = "inline-flex w-7 shrink-0 items-center justify-center sm:w-6"
 
 const DmSidebarRow = memo(function DmSidebarRow({
   dm,
@@ -84,7 +83,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const isTasksExpanded = canExpandTasks && tasksExpanded
 
   const rowHeader = (
-    <div className="group/dm-row relative flex w-full items-center">
+    <div className={cn(styles.row, "group/dm-row relative flex w-full items-center")}>
       <CommunityNavigationLink
         data-testid={tid.dmRow(dm.id)}
         data-pinned={isPinned ? "true" : undefined}
@@ -104,16 +103,11 @@ const DmSidebarRow = memo(function DmSidebarRow({
           <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
         )}
         <div className="ml-3 min-w-0 flex-1 text-left">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center">
             <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
-            {isGroup && dm.memberCount != null && (
-              <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
-                {dm.memberCount}
-              </Badge>
-            )}
           </div>
           {showBotWorkingBadge && dm.userId ? (
-            <div className="flex items-center text-xs leading-tight">
+            <div data-slot="dm-sidebar-subtitle" className={cn(styles.subtitle, "flex items-center leading-3.75")}>
               <BotWorkingBadgeView
                 botId={dm.userId}
                 authorName={dm.name}
@@ -127,30 +121,30 @@ const DmSidebarRow = memo(function DmSidebarRow({
                 className="max-w-full"
               />
             </div>
-          ) : (
-            <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
-          )}
+          ) : previewText ? (
+            <div data-slot="dm-sidebar-subtitle" className={cn(styles.subtitle, "-my-0.5 truncate py-0.5 leading-3.75 text-muted-foreground/70")}>{previewText}</div>
+          ) : null}
         </div>
-        <span className="inline-flex shrink-0 items-center gap-0.5 *:first:ml-3">
+        <span data-slot="dm-sidebar-trailing" className={styles.trailing}>
           <ChannelRowFollowingBots
             channelId={dm.id}
             active={active}
             showAvatars={isGroup}
             className="gap-0.5"
-            indicatorClassName={DM_SIDEBAR_TRAILING_SLOT_CLASS}
+            indicatorClassName={styles.workingSlot}
           />
           {!isGroup && isBlocked && (
-            <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+            <span data-slot="dm-sidebar-blocked-indicator" className={styles.slot}>
               <Ban className="size-4 text-destructive" />
             </span>
           )}
           {unread.showDot && (
-            <span data-slot="dm-sidebar-unread-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+            <span data-slot="dm-sidebar-unread-indicator" className={styles.unreadSlot}>
               <span className="size-2 shrink-0 rounded-full bg-primary" />
             </span>
           )}
           {isPinned && (
-            <span data-slot="dm-sidebar-pinned-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+            <span data-slot="dm-sidebar-pinned-indicator" className={styles.slot}>
               <Pin
                 data-testid={tid.dmPinnedBadge(dm.id)}
                 aria-label="Pinned"
@@ -162,13 +156,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
             <span
               aria-hidden="true"
               data-slot="dm-sidebar-tasks-toggle-spacer"
-              className={DM_SIDEBAR_TRAILING_SLOT_CLASS}
+              className={styles.chevronSpacer}
             />
           )}
         </span>
       </CommunityNavigationLink>
       {canExpandTasks && dm.userId && (
-        <span className="pointer-events-none absolute inset-y-0 right-2 z-10 flex items-center">
+        <span className="pointer-events-none absolute inset-y-0 right-1.5 z-10 flex items-center">
           <IconButton
             type="button"
             variant="ghost"
@@ -178,7 +172,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
             tooltip={isTasksExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
             aria-expanded={isTasksExpanded}
             aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
-            className="pointer-events-auto rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
+            className={cn(styles.chevronButton, "pointer-events-auto rounded-md px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")}
             onClick={(event) => {
               event.stopPropagation()
               setTasksExpanded((prev) => !prev)
@@ -312,7 +306,7 @@ export const DmSidebar = memo(function DmSidebar({
           <span
             aria-hidden
             data-slot="dm-sidebar-shortcut-indicator"
-            className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-9 rounded-md bg-sidebar-accent transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
+            className={cn(styles.shortcutIndicator, "pointer-events-none absolute inset-x-0 top-0 -z-10 h-9 rounded-md bg-sidebar-accent")}
             style={{ transform: `translateY(${Math.max(activeShortcut, 0) * 2.5}rem)`, opacity: activeShortcut < 0 ? 0 : 1 }}
           />
           {shortcuts.map((shortcut) => (

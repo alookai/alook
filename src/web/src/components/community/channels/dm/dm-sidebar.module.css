@@ -1,0 +1,81 @@
+.subtitle {
+  font-size: 0.6875rem;
+}
+
+.shortcutIndicator {
+  transition:
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shortcutIndicator {
+    transition: none;
+  }
+}
+
+.trailing {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.trailing:not(:empty) {
+  margin-inline-start: 6px;
+}
+
+.slot,
+.unreadSlot,
+.workingSlot,
+.chevronSpacer {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.slot { width: 22px; }
+.unreadSlot { width: 14px; }
+.workingSlot { width: 18px; }
+.chevronSpacer { width: 24px; }
+.chevronButton { width: 24px; height: 24px; }
+
+@media (min-width: 640px) {
+  .slot { width: 18px; }
+  .chevronSpacer { width: 16px; }
+  .chevronButton { width: 18px; height: 24px; }
+}
+
+/* Progressive narrow-sidebar hiding: working count + Pin (+ group avatars) hide first,
+   then Working equalizer hides second, while Unread indicator stays last (highest priority). */
+@container (max-width: 212px) {
+  .row [data-slot="bot-working-badge-count"],
+  .row [data-slot="dm-sidebar-pinned-indicator"],
+  .row [data-slot="following-bots-avatars-group"] {
+    display: none;
+  }
+
+  .trailing:not(:has(
+    [data-slot="channel-row-following-bots"],
+    [data-slot="dm-sidebar-blocked-indicator"],
+    [data-slot="dm-sidebar-unread-indicator"],
+    [data-slot="dm-sidebar-tasks-toggle-spacer"]
+  )) {
+    display: none;
+  }
+}
+
+@container (max-width: 184px) {
+  .row [data-slot="channel-row-following-bots"] {
+    display: none;
+  }
+
+  .trailing:not(:has(
+    [data-slot="dm-sidebar-blocked-indicator"],
+    [data-slot="dm-sidebar-unread-indicator"],
+    [data-slot="dm-sidebar-tasks-toggle-spacer"]
+  )) {
+    display: none;
+  }
+}
