@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { BackendCapabilities, BackendProbe, BuiltinBackendId } from "@alook/agent-driver";
 import { detectRuntimeInstallInfo, type RuntimeInstallInfo } from "@alook/agent-driver/host";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import type { HostReadyRuntime, MachineUpdateRuntimeCommand } from "@alook/shared/community-cli-contract";
 import { envWithNodeDirOnPath } from "../cli/daemon-self-update.js";
 import { getDriver } from "../drivers/index.js";
@@ -75,7 +76,7 @@ function killProcessTree(child: ChildProcess, signal: NodeJS.Signals, platform: 
   if (child.pid && child.pid > 0) {
     try {
       if (platform === "win32") {
-        const killer = spawnFn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        const killer = spawnFn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", env: sanitizeChildEnv(process.env) });
         killer.once("error", () => { try { child.kill(signal); } catch {} });
         killer.unref?.();
         return;
@@ -185,10 +186,10 @@ export class RuntimeUpdater {
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_RUNTIME_UPDATE_TIMEOUT_MS;
     const killGraceMs = this.deps.killGraceMs ?? KILL_GRACE_MS;
     const spawnFn = this.deps.spawnProcess ?? spawn;
-    const childEnv: NodeJS.ProcessEnv = { ...envWithNodeDirOnPath(baseEnv, nodePath, platform), CI: "1" };
-    for (const key of Object.keys(childEnv)) {
-      if (/^AGY_CLI_DISABLE_AUTO_UPDATE$/i.test(key)) delete childEnv[key];
-    }
+    const childEnv = sanitizeChildEnv(envWithNodeDirOnPath(baseEnv, nodePath, platform), {
+      CI: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: undefined,
+    });
 
     if (!hasExplicitProxyEnv(childEnv) && !this.deps.stopSignal?.aborted) {
       const detectProxy = this.deps.detectSystemProxy ?? (() => detectSystemProxy(platform, { signal: this.deps.stopSignal }));

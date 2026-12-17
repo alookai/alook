@@ -504,7 +504,12 @@ export type {
 export { Logger, createLogger } from "./logger";
 export type { LogLevel, LoggerOptions } from "./logger";
 
-export { RATE_LIMITS } from "./lib/rate-limits";
+export {
+  RATE_LIMITS,
+  SHARDED_RATE_LIMIT_WINDOW_MAX_MS,
+  resolveEnvRateLimitPolicy,
+  resolveRateLimitMaxWindowMs,
+} from "./lib/rate-limits";
 export type { RateLimitName, RateLimitPolicy, RateLimitResult } from "./lib/rate-limits";
 export { computeDiscriminator, parseNameAndTag, formatHandle } from "./lib/discriminator";
 export { validateCommunityName, sanitizeCommunityName } from "./lib/community-name";
@@ -710,3 +715,4 @@ export type { WorkThreadRecord } from "./db/queries/community/work-thread";
 export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/community/read-state";
 export { mapWithConcurrency, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
 export { detectRasterImageMime } from "./lib/raster-image-mime";
+export { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "./lib/child-env";

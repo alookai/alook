@@ -39,6 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(testDir, { recursive: true, force: true });
 });
@@ -75,6 +76,10 @@ describe("saved daemon discovery", () => {
 
 describe("daemon lifecycle", () => {
   it("pairs via ALOOK_MACHINE_KEY env without passing --machine-key in argv", () => {
+    vi.stubEnv("alook_machine_key", "stale_lower_key");
+    vi.stubEnv("ALOOK_ACCESS_CODE", "access_secret");
+    vi.stubEnv("ALOOK_PROXY_TOKEN_FILE", "/tmp/parent-voucher");
+    vi.stubEnv("npm_config_package", "@alook/app@latest");
     spawnSync.mockReturnValue(result("daemon started\n"));
     expect(pairAndStartDaemon("cmt_pairing", { web: 15210, wsDo: 15212 })).toBe(true);
     expect(spawnSync).toHaveBeenCalledWith("node", expect.arrayContaining([
@@ -85,6 +90,10 @@ describe("daemon lifecycle", () => {
     ]), expect.objectContaining({
       env: expect.objectContaining({ ALOOK_MACHINE_KEY: "cmt_pairing" }),
     }));
+    const childEnv = (spawnSync.mock.calls[0]![2] as { env: NodeJS.ProcessEnv }).env;
+    for (const k of ["alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "npm_config_package"]) {
+      expect(childEnv).not.toHaveProperty(k);
+    }
     const argv = spawnSync.mock.calls[0]![1] as string[];
     expect(argv).not.toContain("--machine-key");
     expect(argv).not.toContain("cmt_pairing");

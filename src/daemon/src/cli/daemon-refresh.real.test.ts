@@ -24,9 +24,9 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
   mkdirSync(bin);
   mkdirSync(join(baseDir, "daemons"), { recursive: true });
   writeFileSync(shell, `#!/bin/sh\n. '${exportsFile}'\nprintf '__ALOOK_ENV_V1__\\000'\nexec /usr/bin/env -0\n`, { mode: 0o700 });
-  const exportValue = (value: string) => writeFileSync(exportsFile, `export ALOOK_SYNTHETIC_REFRESH='${value}'\nexport PATH='${bin}:/usr/bin:/bin'\n`);
+  const exportValue = (value: string) => writeFileSync(exportsFile, `export REFRESH_TEST_VALUE='${value}'\nexport PATH='${bin}:/usr/bin:/bin'\n`);
   exportValue("v1");
-  writeFileSync(join(bin, "codex"), `#!/bin/sh\nprintf '%s|%s\\n' "$ALOOK_SYNTHETIC_REFRESH" "$ALOOK_OLD_ONLY" >> '${observationFile}'\necho 'codex-cli 0.70.0'\n`, { mode: 0o700 });
+  writeFileSync(join(bin, "codex"), `#!/bin/sh\nprintf '%s|%s\\n' "$REFRESH_TEST_VALUE" "$REFRESH_OLD_ONLY" >> '${observationFile}'\necho 'codex-cli 0.70.0'\n`, { mode: 0o700 });
   const wss = new WebSocketServer({ noServer: true });
   const sockets: WebSocket[] = [];
   const ready: Array<{ socket: WebSocket; frame: { daemonVersion: string; capabilities: string[] } }> = [];
@@ -49,7 +49,7 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
   const cliRun = async (args: string[]) => {
     const child = spawn(process.execPath, ["--import", loader, cli, "daemon", ...args], {
       cwd: packageRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env,
-        HOME: root, SHELL: shell, PATH: `${bin}:/usr/bin:/bin`, ALOOK_SYNTHETIC_REFRESH: "v1", ALOOK_OLD_ONLY: "stale", ALOOK_LOG_LEVEL: "warn" },
+        HOME: root, SHELL: shell, PATH: `${bin}:/usr/bin:/bin`, REFRESH_TEST_VALUE: "v1", REFRESH_OLD_ONLY: "stale", ALOOK_LOG_LEVEL: "warn" },
     });
     let output = "";
     child.stdout.on("data", (data) => { output += String(data); });

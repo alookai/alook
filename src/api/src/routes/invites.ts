@@ -27,7 +27,7 @@ import { checkRateLimit } from "../services/rate-limit"
 import {
   extractRequestSecurityContext,
   isProductionMode,
-  resolveClientIp,
+  resolveRateLimitIpKey,
 } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { makeFanoutDeps } from "./route-helpers"
@@ -65,11 +65,8 @@ async function serveInviteMedia(
   token: string,
   resolveKey: (db: ReturnType<typeof getDb>, invite: ActiveInvite) => Promise<string | null>,
 ): Promise<Response> {
-  const rate = await checkRateLimit(
-    c.env,
-    "community:pageOpen",
-    `invite:${resolveClientIp(c.req.raw)}`,
-  )
+  const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
+  const rate = await checkRateLimit(c.env, "community:inviteMediaIp", ipKey)
   if (!rate.allowed) {
     return c.json({ error: "Too many requests" }, 429, { "Retry-After": String(rate.retryAfterSec) })
   }

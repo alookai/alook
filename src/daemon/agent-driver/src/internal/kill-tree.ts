@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { win32 } from "node:path";
-import { quoteWindowsShimCommand } from "./probe.js";
+import { quoteWindowsShimCommand, scrubAgentSpawnEnv, scrubbedProbeEnv } from "./probe.js";
 
 const POLL_MS = 100;
 const FORCE_EXIT_WAIT_MS = 2_000;
@@ -518,10 +518,15 @@ interface AgentSpawnOptions {
  * See the module doc comment above for why this must be the single spawn
  * entry point rather than each driver calling `child_process.spawn` itself.
  */
+export function buildWindowsSupervisorBaseEnv(parentEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return copyWindowsEnvironment(scrubbedProbeEnv(undefined, parentEnv));
+}
+
 export function spawnAgentProcess(command: string, args: string[], opts: AgentSpawnOptions): ChildProcess {
+  const childEnv = scrubAgentSpawnEnv(opts.env);
   if (!isPosix) {
-    const encodedTargetEnv = Buffer.from(JSON.stringify(copyWindowsEnvironment(opts.env ?? process.env))).toString("base64");
-    const environment = copyWindowsEnvironment(process.env);
+    const encodedTargetEnv = Buffer.from(JSON.stringify(copyWindowsEnvironment(childEnv))).toString("base64");
+    const environment = buildWindowsSupervisorBaseEnv(process.env);
     let chunks = 0;
     for (let offset = 0; offset < encodedTargetEnv.length; offset += WINDOWS_JOB_ENV_CHUNK_SIZE) {
       environment[`${WINDOWS_JOB_ENV_CHUNK_PREFIX}${chunks++}`] = encodedTargetEnv.slice(offset, offset + WINDOWS_JOB_ENV_CHUNK_SIZE);
@@ -599,7 +604,7 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
     // stdout/stderr always piped (we read stream-json/JSON-RPC); stdin defaults
     // to pipe for persistent transports. See AgentSpawnOptions.stdin.
     stdio: [opts.stdin ?? "pipe", "pipe", "pipe"],
-    env: opts.env,
+    env: childEnv,
     shell: false,
     detached: isPosix,
   });
@@ -639,6 +644,7 @@ function capturePosixTreeTargets(rootPid: number, rootOwnsProcessGroup: boolean)
   try {
     output = execFileSync("ps", ["-axo", "pid=,ppid=,pgid="], {
       encoding: "utf8",
+      env: scrubbedProbeEnv(),
       timeout: POSIX_TREE_CAPTURE_TIMEOUT_MS,
       maxBuffer: POSIX_TREE_CAPTURE_MAX_BUFFER,
     });
@@ -712,6 +718,7 @@ class WindowsTreeExitError extends Error {}
 function taskkillTree(pid: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const killer = spawn("taskkill.exe", ["/pid", String(pid), "/t", "/f"], {
+      env: scrubbedProbeEnv(),
       stdio: "ignore",
       windowsHide: true,
     });

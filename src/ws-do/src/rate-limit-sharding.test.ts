@@ -1,3 +1,4 @@
+import { resolveRateLimitMaxWindowMs } from "@alook/shared"
 import { describe, expect, it, vi } from "vitest"
 import {
   isPositiveFiniteNumber,
@@ -6,7 +7,6 @@ import {
   MAX_SCOPES_PER_SHARD,
   RATE_LIMIT_SHARD_COUNT,
   resolveRateLimitShardName,
-  SHARDED_COALESCE_WINDOW_MAX_MS,
   SHARDED_WINDOW_MAX_MS,
   ShardedFixedWindowStore,
 } from "./rate-limit-sharding"
@@ -28,9 +28,19 @@ describe("rate-limit sharding", () => {
     expect(isShardedFixedWindow(3_600_000)).toBe(false)
     expect(isShardedFixedWindow(120_000, "webhook:ingest")).toBe(false)
     expect(isShardedFixedWindow(120_000, "auth:otpSend")).toBe(false)
+    const coalesceMaxMs = resolveRateLimitMaxWindowMs("webhook:coalesce")
     expect(isShardedFixedWindow(120_000, "webhook:coalesce")).toBe(true)
-    expect(isShardedFixedWindow(SHARDED_COALESCE_WINDOW_MAX_MS, "webhook:coalesce")).toBe(true)
-    expect(isShardedFixedWindow(SHARDED_COALESCE_WINDOW_MAX_MS + 1, "webhook:coalesce")).toBe(false)
+    expect(isShardedFixedWindow(coalesceMaxMs, "webhook:coalesce")).toBe(true)
+    expect(isShardedFixedWindow(coalesceMaxMs + 1, "webhook:coalesce")).toBe(false)
+    expect(isShardedFixedWindow(3_600_000, "auth:otpSendDomain")).toBe(true)
+    expect(isShardedFixedWindow(3_600_001, "auth:otpSendDomain")).toBe(false)
+    expect(isShardedFixedWindow(600_000, "auth:otpSendIp")).toBe(true)
+    expect(isShardedFixedWindow(900_000, "auth:otpVerifyIp")).toBe(true)
+    expect(isShardedFixedWindow(600_000, "community:inviteJoinIp")).toBe(true)
+    expect(isShardedFixedWindow(3_600_000, "newsletter:subscribe")).toBe(true)
+    expect(isShardedFixedWindow(10_001, "community:msgSend")).toBe(false)
+    expect(isShardedFixedWindow(30_000, "community:feedback")).toBe(false)
+    expect(isShardedFixedWindow(3_600_000, "community:feedback")).toBe(false)
     expect(isShardedFixedWindow(0)).toBe(false)
     expect(isShardedFixedWindow(-10)).toBe(false)
   })

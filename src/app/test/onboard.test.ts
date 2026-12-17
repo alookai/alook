@@ -90,6 +90,7 @@ describe("onboard command installation repair", () => {
     expect(macRunner).toHaveBeenCalledWith("pbcopy", [], {
       input: email,
       stdio: ["pipe", "ignore", "ignore"],
+      env: expect.any(Object),
     });
 
     const linuxRunner = vi.fn();
@@ -97,6 +98,7 @@ describe("onboard command installation repair", () => {
     expect(linuxRunner).toHaveBeenCalledWith("xclip", ["-selection", "clipboard"], {
       input: email,
       stdio: ["pipe", "ignore", "ignore"],
+      env: expect.any(Object),
     });
 
     const winRunner = vi.fn();
@@ -104,6 +106,7 @@ describe("onboard command installation repair", () => {
     expect(winRunner).toHaveBeenCalledWith("clip", [], {
       input: email,
       stdio: ["pipe", "ignore", "ignore"],
+      env: expect.any(Object),
     });
   });
 });

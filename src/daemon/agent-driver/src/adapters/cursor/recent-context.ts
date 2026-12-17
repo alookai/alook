@@ -2,7 +2,7 @@ import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "
 import type { DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import { discoverAcpRecentContext } from "../../internal/acp-recent-context.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { resolveSpawnSpec } from "../../internal/probe.js";
+import { resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 
 export async function discoverCursorRecentContext(
   request: RecentContextDiscoveryRequest,
@@ -15,7 +15,7 @@ export async function discoverCursorRecentContext(
       const spec = resolveSpawnSpec("cursor-agent", ["acp"], request.command);
       return (dependencies.spawn ?? spawnAgentProcess)(spec.command, spec.args, {
         cwd: dependencies.cwd ?? process.cwd(),
-        env: { ...process.env, CI: "1" },
+        env: scrubbedProbeEnv(),
         shell: spec.shell,
       });
     },

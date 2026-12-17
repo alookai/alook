@@ -2,6 +2,7 @@ import { readDaemonOwnership, sameDaemonOwnership } from "./daemon-ownership.js"
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { parseReleaseVersion, releaseVersionGte } from "@alook/shared";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { readDaemonVersion } from "../version.js";
 import { daemonResume } from "./daemon-start.js";
 import { acquireDaemonReplacementLock, pidfilePathById, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, stopExactDaemonPid } from "./daemon-state.js";
@@ -36,7 +37,7 @@ async function runPinnedResume(args: {
         requestId: args.requestId,
       }),
     ], {
-      env: envWithNodeDirOnPath(process.env, process.execPath, process.platform),
+      env: sanitizeChildEnv(envWithNodeDirOnPath(process.env, process.execPath, process.platform)),
       shell: false,
       stdio: ["ignore", fd, fd],
     });

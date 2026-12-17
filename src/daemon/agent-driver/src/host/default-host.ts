@@ -8,7 +8,9 @@ import type {
 export function createDefaultAgentDriverHost(
   options: DefaultAgentDriverHostOptions = {},
 ): AgentDriverHost {
-  const environment = { ...(options.environment ?? process.env) };
+  const environment: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(options.environment ?? process.env).filter(([k, v]) => v !== undefined && !/^(?:ALOOK_.*|NPM_CONFIG_PACKAGE)$/i.test(k)),
+  );
   return {
     async prepareExecution() {
       const resource: PreparedExecutionResource = {

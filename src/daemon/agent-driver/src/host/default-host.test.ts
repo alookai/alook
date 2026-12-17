@@ -3,7 +3,13 @@ import { createDefaultAgentDriverHost } from "./default-host.js";
 
 describe("createDefaultAgentDriverHost", () => {
   it("prepares an isolated environment snapshot and forwards raw output", async () => {
-    const environment = { TEST_VALUE: "before" };
+    const environment: NodeJS.ProcessEnv = {
+      TEST_VALUE: "before",
+      ALOOK_MACHINE_KEY: "cmk_host_secret",
+      ALOOK_ACCESS_CODE: "access_host_secret",
+      ALOOK_PROXY_TOKEN_FILE: "/tmp/host-voucher",
+      npm_config_package: "@alook/daemon@latest",
+    };
     const onRawOutput = vi.fn();
     const host = createDefaultAgentDriverHost({ environment, onRawOutput });
     environment.TEST_VALUE = "after";

@@ -116,11 +116,12 @@ describe("RuntimeUpdater", () => {
     ]);
   });
 
-  it("strips AGY_CLI_DISABLE_AUTO_UPDATE from childEnv when running agy update", async () => {
+  it("strips AGY_CLI_DISABLE_AUTO_UPDATE and Alook secret env vars from childEnv when running agy update", async () => {
     let capturedEnv: NodeJS.ProcessEnv | undefined;
+    const secrets = ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"];
     const updater = new RuntimeUpdater({
       platform: "darwin",
-      env: { PATH: "/usr/local/bin", AGY_CLI_DISABLE_AUTO_UPDATE: "1", agy_cli_disable_auto_update: "true" },
+      env: { PATH: "/usr/local/bin", AGY_CLI_DISABLE_AUTO_UPDATE: "1", agy_cli_disable_auto_update: "true", ...Object.fromEntries(secrets.map((k) => [k, `val_${k}`])) },
       detectSystemProxy: NO_PROXY_DETECT,
       onRuntimeUpdated: vi.fn(),
       probeRuntime: async () => healthyProbe("1.5.31", "native", "supported"),
@@ -134,8 +135,9 @@ describe("RuntimeUpdater", () => {
     });
 
     await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "agy" });
-    expect(capturedEnv).toBeDefined();
+    expect(capturedEnv?.CI).toBe("1");
     expect(Object.keys(capturedEnv!).some((k) => /^AGY_CLI_DISABLE_AUTO_UPDATE$/i.test(k))).toBe(false);
+    for (const key of secrets) expect(capturedEnv).not.toHaveProperty(key);
   });
 
   it("allows only CLI self-update subcommands and rejects manual, non-allowlisted, relative, and Windows shim paths", () => {
@@ -749,7 +751,7 @@ describe("RuntimeUpdater", () => {
     expect(winSpawns[1]).toEqual({
       file: "taskkill",
       args: ["/pid", "5150", "/T", "/F"],
-      options: { windowsHide: true, stdio: "ignore" },
+      options: expect.objectContaining({ windowsHide: true, stdio: "ignore", env: expect.any(Object) }),
     });
     expect(killerFake.unref).toHaveBeenCalled();
     expect(winFake.killCalls).toContain("SIGTERM");

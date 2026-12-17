@@ -1,10 +1,9 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
 import { Hono } from "hono"
 import { getPrimaryDb } from "../services/db"
-import { sha256Hex } from "../services/native-oauth"
 import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
 import { checkRateLimit } from "../services/rate-limit"
-import { resolveClientIp } from "../services/request-security"
+import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
 
 const PUBLIC_VIEWER_HEADERS = {
@@ -29,7 +28,7 @@ export const publicPagesRoutes = new Hono<AppEnv>().post("/:token/viewer-token",
       { status: 503, headers: PUBLIC_VIEWER_HEADERS },
     )
   }
-  const rateKey = `public-ip:${await sha256Hex(resolveClientIp(c.req.raw))}`
+  const rateKey = `public-ip:${await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))}`
   const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return Response.json(

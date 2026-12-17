@@ -439,7 +439,7 @@ describe("RedTeam R1 API security regressions", () => {
     expect(mockCheckRateLimit).toHaveBeenCalledWith(
       env,
       "billing:publicPricing",
-      expect.stringMatching(/^[0-9a-f]{32}$/),
+      expect.stringMatching(/^[0-9a-f]{64}$/),
     )
   })
 

@@ -4,7 +4,7 @@ import {
   runBoundedDiscoveryProcess,
 } from "../../internal/discovery-process.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { resolveSpawnSpec } from "../../internal/probe.js";
+import { resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { RecentContextCollector } from "../../internal/recent-context.js";
 import { asRecord } from "../../internal/utils.js";
 import { OPEN_CODE_V1, type OpenCodeCompatibility } from "./compatibility.js";
@@ -31,7 +31,7 @@ function collectCommandOutput(
 ): Promise<CommandOutput> {
   const processHandle = (dependencies.spawn ?? spawnAgentProcess)(command, args, {
     cwd: dependencies.cwd ?? process.cwd(),
-    env: { ...process.env, CI: "1" },
+    env: scrubbedProbeEnv(),
     shell,
     stdin: "ignore",
   });

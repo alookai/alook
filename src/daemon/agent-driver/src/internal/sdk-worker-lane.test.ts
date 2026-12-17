@@ -108,4 +108,40 @@ describe("owned SDK worker transport", () => {
     await stderrComplete;
     expect(stderr).toBe("€€€😀€€€");
   });
+
+  it("scrubs daemon secrets inside SdkWorkerLane even if caller passes raw process.env", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "alook-worker-env-"));
+    roots.push(cwd);
+    const lane = new artifact.SdkWorkerLane(
+      async () => ({
+        status: "healthy",
+        version: JSON.stringify({
+          machineKey: process.env.ALOOK_MACHINE_KEY ?? null,
+          accessCode: process.env.ALOOK_ACCESS_CODE ?? null,
+          bridgeToken: process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH ?? null,
+          npmPkg: process.env.npm_config_package ?? null,
+          scopedVoucher: process.env.ALOOK_PROXY_TOKEN_FILE ?? null,
+        }),
+      }),
+      { modulePath: "unused", cwd, config: {}, probe: { includeModels: false } },
+      {
+        ...process.env,
+        ALOOK_MACHINE_KEY: "cmk_sdk_secret",
+        ALOOK_ACCESS_CODE: "access_sdk_secret",
+        ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/sdk-bridge",
+        npm_config_package: "@alook/daemon@latest",
+        ALOOK_PROXY_TOKEN_FILE: "/tmp/scoped-sdk-voucher",
+      },
+    );
+    lanes.push(lane);
+    const result = await lane.probe() as { status: string; version: string };
+    expect(result.status).toBe("healthy");
+    expect(JSON.parse(result.version)).toEqual({
+      machineKey: null,
+      accessCode: null,
+      bridgeToken: null,
+      npmPkg: null,
+      scopedVoucher: "/tmp/scoped-sdk-voucher",
+    });
+  });
 });

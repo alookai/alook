@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 
 const FINGERPRINT_DOMAIN_PREFIX = "alook:device-fingerprint:v1:";
 const COMMAND_TIMEOUT_MS = 3_000;
@@ -37,6 +38,7 @@ export function parseWindowsMachineGuid(output: string): string | undefined {
 function defaultExecCommand(command: string, args: string[]): string {
   return execFileSync(command, args, {
     encoding: "utf8",
+    env: sanitizeChildEnv(process.env),
     timeout: COMMAND_TIMEOUT_MS,
     stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,

@@ -1,6 +1,7 @@
 import { spawnSync } from "child_process";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { DAEMON_BASE_DIR, WEB_URL, WS_URL } from "./constants.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +36,7 @@ export function runEmbeddedDaemon(
   showOutput = true,
   extraEnv?: NodeJS.ProcessEnv,
 ): DaemonProcessResult {
-  const env = extraEnv ? { ...process.env, ...extraEnv } : process.env;
+  const env = sanitizeChildEnv(process.env, extraEnv);
   const result = spawnSync("node", [daemonEntry(), "daemon", ...args, "--base-dir", DAEMON_BASE_DIR], {
     encoding: "utf8",
     env,

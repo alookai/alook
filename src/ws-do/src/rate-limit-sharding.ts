@@ -1,8 +1,14 @@
-import { BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC, type RateLimitResult } from "@alook/shared"
+import {
+  RATE_LIMITS,
+  resolveRateLimitMaxWindowMs,
+  SHARDED_RATE_LIMIT_WINDOW_MAX_MS,
+  type RateLimitName,
+  type RateLimitPolicy,
+  type RateLimitResult,
+} from "@alook/shared"
 
 export const RATE_LIMIT_SHARD_COUNT = 16
-export const SHARDED_WINDOW_MAX_MS = 60_000
-export const SHARDED_COALESCE_WINDOW_MAX_MS = BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC * 1_000
+export const SHARDED_WINDOW_MAX_MS = SHARDED_RATE_LIMIT_WINDOW_MAX_MS
 export const MAX_KEYS_PER_SCOPE_PER_SHARD = 4_096
 export const MAX_SCOPES_PER_SHARD = 64
 
@@ -30,10 +36,24 @@ export function isPositiveFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
 }
 
+function getKnownRateLimitPolicy(
+  scope?: string,
+): { name: RateLimitName; policy: RateLimitPolicy } | null {
+  if (!scope || !Object.hasOwn(RATE_LIMITS, scope)) return null
+  const name = scope as RateLimitName
+  return { name, policy: RATE_LIMITS[name] }
+}
+
+export function isShardedOnlyPolicy(scope: string): boolean {
+  return getKnownRateLimitPolicy(scope)?.policy.storage === "sharded"
+}
+
 export function isShardedFixedWindow(windowMs: number, scope?: string): boolean {
   if (!isPositiveFiniteNumber(windowMs)) return false
-  if (scope && EVICT_OLDEST_ON_FULL_SCOPES.has(scope)) {
-    return windowMs <= SHARDED_COALESCE_WINDOW_MAX_MS
+  const known = getKnownRateLimitPolicy(scope)
+  if (known) {
+    if (known.policy.storage !== "sharded") return false
+    return windowMs <= resolveRateLimitMaxWindowMs(known.name)
   }
   return windowMs <= SHARDED_WINDOW_MAX_MS
 }

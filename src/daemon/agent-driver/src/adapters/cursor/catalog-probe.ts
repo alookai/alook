@@ -7,7 +7,7 @@ import {
   normalizeRuntimeModelId,
   RUNTIME_MODEL_CATALOG_MAX,
 } from "../../internal/model-catalog.js";
-import { resolveSpawnSpec } from "../../internal/probe.js";
+import { resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
@@ -78,7 +78,7 @@ export async function probeCursorAcpCatalog(
   try {
     processHandle = (options.spawn ?? spawnAgentProcess)(spec.command, spec.args, {
       cwd,
-      env: { ...process.env, CI: "1" },
+      env: scrubbedProbeEnv(),
       shell: spec.shell,
     });
   } catch {
