@@ -2,7 +2,6 @@ export type CommunitySurface = "list" | "detail"
 
 type CommunityModuleRoute =
   | "community-root-redirect"
-  | "onboarding-preview"
   | "me-root"
   | "me-friends"
   | "me-machines"
@@ -131,11 +130,6 @@ export function resolveCommunityModulePlan(href: string): CommunityModulePlan {
       sidebar: { kind: "none" },
       main: { kind: "route-resolution" },
     }
-  }
-
-  if (segments[1] === "onboarding-preview" && segments.length === 2) {
-    return { route: "onboarding-preview", canonicalHref: "/c/me/machines?onboarding-preview=1", surface: "detail",
-      rail: "community", sidebar: { kind: "me" }, main: { kind: "route-resolution" } }
   }
 
   if (segments[1] === "invite" && segments.length === 3) {

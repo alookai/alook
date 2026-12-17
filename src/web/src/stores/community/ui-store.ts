@@ -3,7 +3,6 @@ import type React from "react"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import type { Attachment, FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
-import type { CommunityOnboardingState } from "@/lib/community-onboarding"
 import type { CommunityWsSubscription } from "@/lib/community/ws/ws-connection-types"
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -78,7 +77,6 @@ function samePendingReply(left: PendingReply | null, right: PendingReply | null)
 type Timer = ReturnType<typeof setTimeout>
 
 type CommunityStoreState = {
-  onboardingState: CommunityOnboardingState | null
   // Navigation pointers
   currentServerId: string | null
   currentChannelId: string | null
@@ -131,7 +129,6 @@ type CommunityStoreState = {
 const initialState = (): Pick<
   CommunityStoreState,
   | "currentServerId"
-  | "onboardingState"
   | "currentChannelId"
   | "typingByScope"
   | "typingTimers"
@@ -142,7 +139,6 @@ const initialState = (): Pick<
   | "subscription"
   | "uiHandlers"
 > => ({
-  onboardingState: null,
   currentServerId: null,
   currentChannelId: null,
   typingByScope: new Map(),

@@ -402,7 +402,6 @@ describe("complete authenticated route consumer selection", () => {
     ["/c/channels/target/channel?msg=message", "server-route", undefined],
     ["/c/channels/target/settings", "module-route", "server-landing"],
     ["/c/messages/message", "module-route", "route-resolution"],
-    ["/c/onboarding-preview", "module-route", "route-resolution"],
   ])("selects the same actual %s consumer without a directory-ready prerequisite", (href, kind, module) => {
     const pending = resolveCommunityCheckpointPlan({ committedFrame: { ...normalizeCommunityHref("/c/channels/source/channel"), revision: 1 }, targetHref: href, pending: true, targetReady: false })
     const committed = resolveCommunityCheckpointPlan({ committedFrame: { ...normalizeCommunityHref(href), revision: 2 }, targetHref: href, pending: false, targetReady: false })

@@ -7,18 +7,10 @@ import type { BillingSummary, MachineCapacitySummary } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { useCommunityRuntime } from "@/stores/community/runtime"
-import { advanceCommunityOnboarding, skipCommunityOnboarding, startCommunityOnboarding, useCommunityOnboarding } from "@/lib/community-onboarding"
 import { communityKeys } from "@/lib/query-keys"
 import type { MachineSummary } from "@/lib/community/bots/machines"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
-import { CommunityOnboardingForm } from "@/components/community/onboarding/community-onboarding-form"
-import { OnboardingSelectDialogPreview } from "@/components/community/onboarding/onboarding-select-preview"
-import { OnboardingAgentDialog } from "@/components/community/onboarding/onboarding-agent-dialog"
-import { OnboardingMachineDialog } from "@/components/community/onboarding/onboarding-machine-dialog"
-import { OnboardingModelDialog } from "@/components/community/onboarding/onboarding-model-dialog"
-import { OnboardingStatusDialog } from "@/components/community/onboarding/onboarding-status-dialog"
-import type { OnboardingInitializationCheckpoint } from "@/components/community/onboarding/initialize-community-onboarding"
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
 import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
 import { MemoryTile } from "@/components/community/onboarding-tiles/memory-tile"
@@ -62,11 +54,6 @@ const ONLINE_MAC = {
   ],
 } as unknown as MachineSummary
 
-const BROKEN_MAC = {
-  ...ONLINE_MAC,
-  availableRuntimes: [{ id: "claude", version: "2.0.9", status: "unhealthy", lastError: "claude: command not found (PATH=/usr/bin:/bin)" }],
-} as unknown as MachineSummary
-
 const FREE_CAPACITY: MachineCapacitySummary = { isFounder: false, plan: { id: "free", displayName: "Free" }, limit: 1, ownedCount: 0, onlineCount: 0 }
 const HOUSE_CAPACITY: MachineCapacitySummary = { isFounder: false, plan: { id: "house", displayName: "House" }, limit: 3, ownedCount: 2, onlineCount: 2 }
 
@@ -78,12 +65,6 @@ function seedMachines(client: QueryClient, machines: MachineSummary[], capacity?
 }
 
 const BOARD_USER = { id: "demo-gus", email: "gus@example.com", name: DEMO_PROFILES.get("demo-gus")?.name ?? "Gus", avatar: DEMO_PROFILES.get("demo-gus")?.avatar ?? "" }
-
-const CHECKPOINT: OnboardingInitializationCheckpoint = {
-  bot: { id: "demo-alli", name: "Alli" },
-  dmChannelId: "demo-dm-alli",
-  wakeSent: true,
-}
 
 const OFFERS: BillingSummary["offers"] = [
   { priceId: "price_house", botLimit: 5, machineLimit: 2, plan: { id: "house", displayName: "House" }, unitAmount: 1200, currency: "usd", interval: "month", intervalCount: 1 },
@@ -137,169 +118,6 @@ function TileSlot({ children }: { children: ReactNode }) {
   return (
     <div className="w-full max-w-70 overflow-hidden rounded-xl">
       <div className="aspect-200/130 w-full">{children}</div>
-    </div>
-  )
-}
-
-/** Stages that do not call the network on mount. Agent setup, manual pairing and
- * room initialization create real tokens, codes or bots, so the board closes the
- * real setup surface before it mounts those steps. */
-const SAFE_STAGES = new Set(["harness", "model"])
-
-function BoardOnboardingGuard() {
-  const runtime = useCommunityRuntime()
-  const state = useCommunityOnboarding()
-  const safe = state ? SAFE_STAGES.has(state.stage) : true
-  useEffect(() => { if (!safe) skipCommunityOnboarding(runtime) }, [safe, runtime])
-  return null
-}
-
-function BoardOnboardingForm() {
-  const state = useCommunityOnboarding()
-  const safe = state ? SAFE_STAGES.has(state.stage) : false
-  return (
-    <>
-      <BoardOnboardingGuard />
-      {safe ? <CommunityOnboardingForm dismissible /> : null}
-    </>
-  )
-}
-
-function OnboardingShellLaunchers() {
-  const runtime = useCommunityRuntime()
-  const open = (stage: "harness" | "model") => {
-    skipCommunityOnboarding(runtime)
-    startCommunityOnboarding(runtime)
-    if (stage === "harness") return
-    advanceCommunityOnboarding(runtime, "harness", "machine", { harness: "opencode", setupMode: "manual" })
-    advanceCommunityOnboarding(runtime, "machine", "model", { machineId: ONLINE_MAC.id, model: null })
-  }
-  return (
-    <>
-      <div style={row}>
-        <Button onClick={() => open("harness")}>Harness</Button>
-        <Button variant="outline" onClick={() => open("model")}>Model</Button>
-      </div>
-      <BoardOnboardingForm />
-    </>
-  )
-}
-
-function OnboardingPreviewLaunchers() {
-  const [variant, setVariant] = useState<null | { key: number; online?: boolean; settingUp?: boolean }>(null)
-
-  useEffect(() => {
-    if (!variant) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setVariant(null) }
-    window.addEventListener("keydown", onKey, true)
-    return () => window.removeEventListener("keydown", onKey, true)
-  }, [variant])
-  return (
-    <>
-      <div style={row}>
-        <Button onClick={() => setVariant({ key: Date.now() })}>Walkthrough</Button>
-        <Button variant="outline" onClick={() => setVariant({ key: Date.now(), online: true })}>Machine online</Button>
-        <Button variant="outline" onClick={() => setVariant({ key: Date.now(), settingUp: true })}>Setting up</Button>
-      </div>
-      {variant ? <OnboardingSelectDialogPreview key={variant.key} simulateOnlineMachine={variant.online} showSettingUp={variant.settingUp} /> : null}
-    </>
-  )
-}
-
-function StatusDialogLaunchers() {
-  const [status, setStatus] = useState<null | "loading" | "error" | "success">(null)
-  return (
-    <>
-      <div style={row}>
-        {(["loading", "error", "success"] as const).map((value) => (
-          <Button key={value} size="sm" variant="outline" onClick={() => setStatus(value)}>{value[0]!.toUpperCase() + value.slice(1)}</Button>
-        ))}
-      </div>
-      {status ? (
-        <OnboardingStatusDialog
-          status={status}
-          currentStep={status === "loading" ? "opening-dm" : status === "error" ? "creating-butler" : "waking-butler"}
-          checkpoint={CHECKPOINT}
-          detail={status === "error" ? "We couldn’t finish setting up your butler." : status === "success" ? "Alli is ready in your private chat." : "Follow along as your butler comes online."}
-          onRetry={noop}
-          onContinue={() => setStatus(null)}
-          onExit={() => setStatus(null)}
-        />
-      ) : null}
-    </>
-  )
-}
-
-function MachineDialogLaunchers() {
-  const [dialog, setDialog] = useState<null | "command" | "connected" | "agent">(null)
-  const [model, setModel] = useState<string | null>(null)
-  const [modelOpen, setModelOpen] = useState(false)
-  return (
-    <>
-      <div style={row}>
-        <Button size="sm" onClick={() => setDialog("agent")}>Agent setup</Button>
-        <Button size="sm" variant="outline" onClick={() => setDialog("command")}>Pair command</Button>
-        <Button size="sm" variant="outline" onClick={() => setDialog("connected")}>Connected</Button>
-        <Button size="sm" variant="outline" onClick={() => setModelOpen(true)}>Model</Button>
-      </div>
-      {dialog === "agent" ? (
-        <OnboardingAgentDialog
-          harness="claude"
-          harnessLabel="Claude Code"
-          previewPrompt="Follow https://alook.ai/onboard.md to set up my Alook assistant. Agent: claude Connector: npx --yes @alook/daemon@latest daemon start --machine-key mk_7F3C2A91"
-          onChooseAgent={() => setDialog(null)}
-          onExit={() => setDialog(null)}
-          onConnected={() => setDialog(null)}
-        />
-      ) : dialog ? (
-        <OnboardingMachineDialog
-          open harness="claude" harnessLabel="Claude Code" totalSteps={3}
-          {...(dialog === "connected"
-            ? { previewConnectedMachine: { id: "m-mac", hostname: "gus-mbp" } }
-            : { previewCommand: "npx --yes @alook/daemon@latest daemon start --machine-key mk_7F3C2A91" })}
-          onConnected={noop} onChooseAnotherHarness={() => setDialog(null)} onManageMachines={() => setDialog(null)} onExit={() => setDialog(null)}
-        />
-      ) : null}
-      {modelOpen ? (
-        <OnboardingModelDialog runtime={{ id: "opencode", reasoning: OPENCODE_CATALOG } as never} model={model} onModelChange={setModel} onContinue={() => setModelOpen(false)} onExit={() => setModelOpen(false)} />
-      ) : null}
-    </>
-  )
-}
-
-function UnavailableMachineLauncher() {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Agent not detected</Button>
-      {open ? (
-        <OnboardingMachineDialog open harness="claude" harnessLabel="Claude Code" totalSteps={3}
-          onConnected={noop} onChooseAnotherHarness={() => setOpen(false)} onManageMachines={() => setOpen(false)} onExit={() => setOpen(false)} />
-      ) : null}
-    </>
-  )
-}
-
-function OnboardingSpecimens() {
-  return (
-    <div style={grid}>
-      <Specimen label="Setup surface" note="Real onboarding shell; closes before network steps">
-        <Pad><Scope machines={[ONLINE_MAC]}><OnboardingShellLaunchers /></Scope></Pad>
-      </Specimen>
-      <Specimen label="Setup preview flow" note="Shipped preview, no network; Esc closes">
-        <Pad><Scope><OnboardingPreviewLaunchers /></Scope></Pad>
-      </Specimen>
-      <Specimen label="Machine and model steps" note="Standalone dialogs">
-        <Pad>
-          <div style={stack}>
-            <Scope><MachineDialogLaunchers /></Scope>
-            <Scope machines={[BROKEN_MAC]}><UnavailableMachineLauncher /></Scope>
-          </div>
-        </Pad>
-      </Specimen>
-      <Specimen label="Room setup status" note="Loading, error, success">
-        <Pad><Scope><StatusDialogLaunchers /></Scope></Pad>
-      </Specimen>
     </div>
   )
 }
@@ -373,9 +191,9 @@ function MachineSpecimens() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={grid}>
-        <Specimen label="No machines yet" note="Real MachineList with in-place onboarding">
+        <Specimen label="No machines yet" note="Real MachineList empty state">
           <div style={contained(640)}>
-            <Scope capacity={FREE_CAPACITY}><MachineList /><BoardOnboardingGuard /></Scope>
+            <Scope capacity={FREE_CAPACITY}><MachineList /></Scope>
           </div>
         </Specimen>
         <Specimen label="Machine list loading" note="MachineListSkeleton">
@@ -458,7 +276,6 @@ export function AppOnboardingSpecimens(_props: { mode: "light" | "dark" }) {
   if (!mounted) return null
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <OnboardingSpecimens />
       <TileSpecimens />
       <MachineSpecimens />
       <ShellSpecimens />

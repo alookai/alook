@@ -38,6 +38,7 @@ type UseDesktopMachinePairOptions = {
   successMessage: string
   errorFallback: string
   toastErrorFallback: string
+  silent?: boolean
   onLimitReached?: () => void
 }
 
@@ -52,6 +53,7 @@ export function useDesktopMachinePair({
   successMessage,
   errorFallback,
   toastErrorFallback,
+  silent = false,
   onLimitReached,
 }: UseDesktopMachinePairOptions) {
   const capability = useQuery({
@@ -82,6 +84,11 @@ export function useDesktopMachinePair({
     nodeVersion: null,
   } : null)
   const checkingRuntime = enabled && capability.isPending
+  const fetchingRuntime = enabled && capability.isFetching
+  const refetchRuntimeCapability = useCallback(async (): Promise<DaemonRuntimeCapability | null> => {
+    const result = await capability.refetch()
+    return result.data ?? null
+  }, [capability])
 
   const launch = useMutation({
     gcTime: 0,
@@ -141,9 +148,17 @@ export function useDesktopMachinePair({
         : nativeErrorMessage(launch.error, errorFallback))
     : null
 
-  const connect = async (): Promise<{ key: string } | null> => {
+  const connect = async (
+    options?: { ignoreCapabilityCheck?: boolean },
+  ): Promise<{ key: string } | null> => {
     const requiresExistingToken = pendingTokenId !== undefined
-    if ((requiresExistingToken && !pendingTokenId) || connecting || !runtimeCapability?.available) return null
+    if (
+      (requiresExistingToken && !pendingTokenId)
+      || connecting
+      || (!options?.ignoreCapabilityCheck && !runtimeCapability?.available)
+    ) {
+      return null
+    }
     clearConnectTimer()
     setConnectTimedOut(false)
     const assert = source.tryCapture()
@@ -157,7 +172,7 @@ export function useDesktopMachinePair({
         assert,
       })
       assert()
-      toast.success(successMessage)
+      if (!silent) toast.success(successMessage)
       const timer = setTimeout(() => {
         connectTimerRef.current = null
         try {
@@ -178,11 +193,11 @@ export function useDesktopMachinePair({
           onLimitReached()
           return null
         }
-        toast.error(toastErrorFallback)
+        if (!silent) toast.error(toastErrorFallback)
         return null
       }
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        toast.error(nativeErrorMessage(error, toastErrorFallback))
+        if (!silent) toast.error(nativeErrorMessage(error, toastErrorFallback))
       }
       return null
     }
@@ -191,6 +206,8 @@ export function useDesktopMachinePair({
   return {
     runtimeCapability,
     checkingRuntime,
+    fetchingRuntime,
+    refetchRuntimeCapability,
     connecting,
     started,
     connectTimedOut: connectTimedOutActive,

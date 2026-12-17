@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState } from "react"
 import { fn } from "storybook/test"
-import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AtSign, Ban, Bell, BellOff, Bookmark, Bot, BotOff, Box, Brain, CalendarDays, Camera, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUpIcon, CircleCheck, CircleDot, CircleAlert, PlusCircle, HelpCircle, CircleStop, Code2Icon, Copy, CreditCard, Database, Dices, Download, MoreHorizontal, MoreVertical, ExternalLink, Eye, File, FileImage, FileSpreadsheet, FileText, Folder, FolderLock, Gauge, Globe, Hash, Highlighter, HouseIcon, ImageIcon, ImageOff, ImagePlus, Inbox, InfoIcon, KeyRound, Link2, Link2Off, ListChevronsUpDown, ListFilter, Loader2, Lock, LockKeyhole, LogOut, Mail, MailWarning, Maximize, Maximize2, MessageSquare, MessageSquareLock, MessagesSquare, Minimize, MinusIcon, Monitor, MonitorDot, Moon, Network, Palette, Pause, Pencil, PencilOff, Pin, Play, Plus, Pointer, Presentation, RefreshCw, Reply, RocketIcon, RotateCcw, Search, Settings, Share, Shield, Shuffle, Smartphone, Smile, SmilePlus, Square, Sun, Tag, Terminal, WrapText, Trash2, TriangleAlertIcon, Upload, User, UserMinus, UserPlus, UserRound, Users, UsersRound, Volume1, Volume2, VolumeX, WifiOff, X } from "@/components/icons/lucide"
+import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AtSign, Ban, Bell, BellOff, Bookmark, Bot, BotOff, Box, Brain, CalendarDays, Camera, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUpIcon, CircleCheck, CircleDot, CircleAlert, PlusCircle, HelpCircle, CircleStop, Code2Icon, Copy, CreditCard, Database, Dices, Download, MoreHorizontal, MoreVertical, ExternalLink, Eye, File, FileImage, FileSpreadsheet, FileText, Folder, FolderLock, Gauge, Globe, Hash, Highlighter, ImageIcon, ImageOff, ImagePlus, Inbox, InfoIcon, KeyRound, Link2, Link2Off, ListChevronsUpDown, ListFilter, Loader2, Lock, LockKeyhole, LogOut, Mail, MailWarning, Maximize, Maximize2, MessageSquare, MessageSquareLock, MessagesSquare, Minimize, MinusIcon, Monitor, MonitorDot, Moon, Network, Palette, Pause, Pencil, PencilOff, Pin, Play, Plus, Pointer, Presentation, RefreshCw, Reply, RotateCcw, Search, Settings, Share, Shield, Shuffle, Smartphone, Smile, SmilePlus, Square, Sun, Tag, Terminal, WrapText, Trash2, TriangleAlertIcon, Upload, User, UserMinus, UserPlus, UserRound, Users, UsersRound, Volume1, Volume2, VolumeX, WifiOff, X } from "@/components/icons/lucide"
 import { BriefcaseBusinessIcon, FileCode2, FileWarning, FileAudio, FileVideo, MousePointer2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -36,7 +36,7 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "chevron-left", Icon: ChevronLeft, animated: true, aliases: "ChevronLeft, ChevronLeftIcon" },
   { name: "chevron-right", Icon: ChevronRight, animated: true, aliases: "ChevronRight, ChevronRightIcon" },
   { name: "chevron-up", Icon: ChevronUpIcon, animated: true, aliases: "ChevronUpIcon" },
-  { name: "circle-check", Icon: CircleCheck, animated: true, aliases: "CheckCircle2Icon, CircleCheck, CircleCheckIcon" },
+  { name: "circle-check", Icon: CircleCheck, animated: true, aliases: "CircleCheck" },
   { name: "circle-dot", Icon: CircleDot, animated: true, aliases: "CircleDot" },
   { name: "circle-exclamation-point", Icon: CircleAlert, animated: true, aliases: "AlertCircle, CircleAlert" },
   { name: "circle-plus", Icon: PlusCircle, animated: true, aliases: "PlusCircle" },
@@ -68,7 +68,6 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "globe", Icon: Globe, animated: true, aliases: "Globe" },
   { name: "hash", Icon: Hash, animated: true, aliases: "Hash" },
   { name: "highlighter", Icon: Highlighter, animated: true, aliases: "Highlighter" },
-  { name: "house", Icon: HouseIcon, animated: true, aliases: "HouseIcon" },
   { name: "image", Icon: ImageIcon, animated: true, aliases: "ImageIcon" },
   { name: "image-off", Icon: ImageOff, animated: true, aliases: "ImageOff" },
   { name: "image-plus", Icon: ImagePlus, animated: true, aliases: "ImagePlus" },
@@ -99,16 +98,15 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "network", Icon: Network, animated: true, aliases: "Network" },
   { name: "palette", Icon: Palette, animated: true, aliases: "Palette" },
   { name: "pause", Icon: Pause, animated: true, aliases: "Pause" },
-  { name: "pencil", Icon: Pencil, animated: true, aliases: "Pencil, PencilIcon" },
+  { name: "pencil", Icon: Pencil, animated: true, aliases: "Pencil" },
   { name: "pencil-off", Icon: PencilOff, animated: true, aliases: "PencilOff" },
   { name: "pin", Icon: Pin, animated: true, aliases: "Pin" },
   { name: "play", Icon: Play, animated: true, aliases: "Play" },
   { name: "plus", Icon: Plus, animated: true, aliases: "Plus, PlusIcon" },
   { name: "pointer", Icon: Pointer, animated: true, aliases: "Pointer" },
   { name: "presentation", Icon: Presentation, animated: true, aliases: "Presentation" },
-  { name: "refresh-cw", Icon: RefreshCw, animated: true, aliases: "RefreshCw, RefreshCwIcon" },
+  { name: "refresh-cw", Icon: RefreshCw, animated: true, aliases: "RefreshCw" },
   { name: "reply", Icon: Reply, animated: true, aliases: "Reply" },
-  { name: "rocket", Icon: RocketIcon, animated: true, aliases: "RocketIcon" },
   { name: "rotate-ccw", Icon: RotateCcw, animated: true, aliases: "RotateCcw, RotateCcwIcon" },
   { name: "search", Icon: Search, animated: true, aliases: "Search" },
   { name: "settings", Icon: Settings, animated: true, aliases: "Settings" },

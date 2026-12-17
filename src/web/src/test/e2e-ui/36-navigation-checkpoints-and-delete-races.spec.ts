@@ -733,11 +733,11 @@ test.describe("community navigation checkpoint matrix", () => {
     await expect(page.getByPlaceholder("Search friends")).toHaveCount(0)
     await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
     await expect(page.locator('[data-slot="community-machines-heading"] [data-slot="skeleton"]').first()).toBeVisible()
-    await expect(page.getByRole("heading", { name: "Connect your first computer", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toHaveCount(0)
     await expect(page.getByTestId(tid.machinePairOpen)).toHaveCount(0)
     expect(new URL(page.url()).pathname).toBe("/c/me/machines")
     await machineDataGate.release()
-    await expect(page.getByRole("heading", { name: "Connect your first computer", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toBeVisible()
     const homeMachinesReport = await finishSkeletonContinuityObserver(page, homeMachinesProbe)
     // Cross-route CommunityPendingFrame -> lazy route Suspense may mount up to 2 groups on cold bundle;
     // verify zero vertical jump, zero CLS, and global shimmer phase synchronization across the boundary.
@@ -747,9 +747,9 @@ test.describe("community navigation checkpoint matrix", () => {
       maxShiftPx: 1,
       requirePhaseDelay: true,
     })
-    await expect(page.getByTestId(tid.onboardingSurface)).toBeVisible()
+    await expect(page.getByTestId(tid.machinesWebEmptyState)).toBeVisible()
     expect(new URL(page.url()).pathname).toBe("/c/me/machines")
-    const cachedMachineContent = page.getByRole("heading", { name: "Connect your first computer", exact: true })
+    const cachedMachineContent = page.getByRole("heading", { name: "No machines yet", exact: true })
     await cachedMachineContent.evaluate(element => { element.setAttribute("data-e2e-cached-identity", "retained") })
     await expect.poll(() => new URL(page.url()).pathname).toBe("/c/me/machines")
     await expect(cachedMachineContent).toHaveAttribute("data-e2e-cached-identity", "retained")
@@ -757,7 +757,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await expect(page.getByPlaceholder("Search friends")).toBeVisible()
     await page.getByRole("link", {name: "Machines", exact: true}).click()
     await expect(cachedMachineContent).toBeVisible()
-    await expect(page.getByTestId(tid.onboardingSurface)).toBeVisible()
+    await expect(page.getByTestId(tid.machinesWebEmptyState)).toBeVisible()
     await expect(page.getByPlaceholder("Search friends")).toHaveCount(0)
     await expect.poll(() => new URL(page.url()).pathname).toBe("/c/me/machines")
 

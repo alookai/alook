@@ -178,7 +178,6 @@ test.describe("invite accept", () => {
       await page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
       await expect(page.getByTestId(tid.userBar)).toBeVisible({ timeout: 20_000 })
       await expect(page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
-      await expect(page.getByTestId(tid.onboardingSurface)).toHaveCount(0)
 
       const cookies = await context.cookies(WEB_URL)
       expect(cookies.some((cookie) => cookie.name === "is_new_signup" || cookie.name === "is_pending_onboarding")).toBe(false)

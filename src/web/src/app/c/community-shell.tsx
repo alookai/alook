@@ -26,7 +26,6 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
 import { PerfTraceBootstrap } from "@/components/perf/perf-trace-bootstrap"
-import { useCommunityOnboardingCompletion } from "@/lib/community-onboarding"
 import { CommunityWsReconnectBoundary } from "@/components/community/shell/community-ws-reconnect-overlay"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { OwnerServerDeleteRouteGuard } from "@/components/community/shell/owner-server-delete-route-guard"
@@ -80,8 +79,6 @@ function ProfileAccountBoundary({
 function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewerId: string }) {
   const profileQueryClient = useQueryClient()
   const pathname = usePathname()
-
-  useCommunityOnboardingCompletion(pathname)
 
   useNotificationSettings()
   const readStateQuery = useAccountReadState()

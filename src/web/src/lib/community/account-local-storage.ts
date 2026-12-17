@@ -10,6 +10,8 @@ const ACCOUNT_SCOPED_PREFIXES = [
   "community:recentRoutes:",
   "community:collapsedCategories:",
   "community:desktopTabs:",
+  "community:desktopDownloadPromptDismissed:",
+  "community:desktopOnboardingCompleted:",
   "c-composer-draft:",
   "alook:work-threads:",
 ] as const

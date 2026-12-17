@@ -28,8 +28,7 @@ const mocks = vi.hoisted(() => ({
   retryMachines: vi.fn(),
   capacity: { current: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } },
   machines: { current: [] as unknown[] },
-  onboardingState: { current: null as unknown },
-  onboardingMountCount: { current: 0 },
+  tauri: { current: false },
 }))
 
 vi.mock("sonner", () => ({
@@ -82,21 +81,19 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@alook/shared/mode")>(),
+  isTauri: () => mocks.tauri.current,
+}))
 vi.mock("@/components/ui/button", () => ({
-  Button: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("button", props, children),
+  Button: ({ children, render: renderEl, nativeButton: _nativeButton, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.isValidElement(renderEl)
+      ? React.cloneElement(renderEl as React.ReactElement<Record<string, unknown>>, props, children)
+      : React.createElement("button", props, children),
 }))
 vi.mock("@/components/ui/card", () => ({ Card: () => null }))
 vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: (props: Record<string, unknown>) => React.createElement("skeleton-row", props),
-}))
-vi.mock("@/components/community/onboarding/community-onboarding-form", () => ({
-  CommunityOnboardingForm: ({ dismissible }: { dismissible?: boolean }) => {
-    React.useEffect(() => {
-      mocks.onboardingMountCount.current += 1
-    }, [])
-    return React.createElement("section", { "data-testid": "onboarding-surface", "data-dismissible": String(Boolean(dismissible)) }, "Connect your first computer")
-  },
 }))
 vi.mock("./machine-card", async () => {
   const { getUpgradableRuntimeIds } = await import("@/lib/community/bots/runtime-updates")
@@ -153,9 +150,6 @@ vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await 
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(),
   useUiHandlers: () => ({ goBackMobile: mocks.goBackMobile }),
-}))
-vi.mock("@/lib/community-onboarding", () => ({
-  useCommunityOnboarding: () => mocks.onboardingState.current,
 }))
 vi.mock("@/lib/api/config", () => ({
   fetchLatestDaemonVersion: mocks.fetchLatestDaemonVersion,
@@ -249,8 +243,7 @@ describe("machine daemon update UI", () => {
     mocks.machinesLoading.current = false
     mocks.machinesError.current = false
     mocks.machines.current = []
-    mocks.onboardingState.current = null
-    mocks.onboardingMountCount.current = 0
+    mocks.tauri.current = false
   })
 
   it("publishes a pending View plan click through the latest navigation owner", () => {
@@ -380,7 +373,7 @@ describe("machine daemon update UI", () => {
   it("shows Retry when the list is unknown rather than claiming no machines exist", () => {
     mocks.machinesError.current = true
     const view = render(React.createElement(MachineList))
-    expect(view.container.textContent).not.toContain("Connect your first computer")
+    expect(view.container.textContent).not.toContain("No machines yet")
     fireEvent.click(view.getByRole("button", { name: "Retry" }))
     expect(mocks.retryMachines).toHaveBeenCalledOnce()
   })
@@ -450,39 +443,30 @@ describe("machine daemon update UI", () => {
     expect(view.queryByText("Machine limit reached")).not.toBeInTheDocument()
   })
 
-  it("renders in-place onboarding when no machines are connected without redundant header action or Guide me trap", () => {
+  it("renders the minimal empty state on Web with Connect a machine and Download Desktop app when no machines exist", () => {
     mocks.machines.current = []
-    mocks.onboardingState.current = null
-    mocks.onboardingMountCount.current = 0
+    mocks.tauri.current = false
     const renderer = render(React.createElement(MachineList))
 
-    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-dismissible", "false")
-    expect(renderer.queryByTestId(tid.machinePairOpen)).toBeNull()
-    expect(renderer.queryByTestId(tid.onboardingStart)).toBeNull()
+    expect(renderer.getByTestId(tid.machinesWebEmptyState)).toBeInTheDocument()
+    expect(renderer.getByRole("heading", { name: "No machines yet" })).toBeInTheDocument()
+    expect(renderer.getByTestId(tid.machinePairOpen)).toBeInTheDocument()
+    expect(renderer.getByTestId(tid.machineEmptyDownloadDesktop)).toHaveAttribute("href", "/download")
   })
 
-  it("hides onboarding once machines exist and onboarding is inactive, and keeps inline onboarding mounted below MachineCards without remounting on 0 -> 1", () => {
+  it("hides Download Desktop app in the empty state inside Tauri Desktop and switches cleanly to machine cards on 0 -> 1", () => {
     mocks.machines.current = []
-    mocks.onboardingState.current = { status: "active", stage: "machine", harness: "claude", setupMode: "manual" }
+    mocks.tauri.current = true
     const renderer = render(React.createElement(MachineList))
 
-    expect(mocks.onboardingMountCount.current).toBe(1)
-    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-dismissible", "false")
+    expect(renderer.getByTestId(tid.machinesWebEmptyState)).toBeInTheDocument()
+    expect(renderer.getByTestId(tid.machinePairOpen)).toBeInTheDocument()
+    expect(renderer.queryByTestId(tid.machineEmptyDownloadDesktop)).toBeNull()
 
     mocks.machines.current = [machine()]
-    mocks.onboardingState.current = { status: "active", stage: "initializing", machineId: "machine-1", harness: "claude" }
     renderer.rerender(React.createElement(MachineList))
 
-    const machineRow = renderer.getByTestId("machine-row-machine-1")
-    const onboardingSurface = renderer.getByTestId("onboarding-surface")
-    expect(mocks.onboardingMountCount.current).toBe(1)
-    expect(onboardingSurface).toHaveAttribute("data-dismissible", "true")
-    expect(machineRow.compareDocumentPosition(onboardingSurface) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
-    mocks.onboardingState.current = null
-    renderer.rerender(React.createElement(MachineList))
-
-    expect(renderer.queryByTestId("onboarding-surface")).toBeNull()
+    expect(renderer.queryByTestId(tid.machinesWebEmptyState)).toBeNull()
     expect(renderer.getByTestId("machine-row-machine-1")).toBeInTheDocument()
   })
 

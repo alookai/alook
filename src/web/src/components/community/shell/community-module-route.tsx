@@ -1,8 +1,8 @@
 "use client"
 
 import { useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
-import { CommunityModuleRouteContext, useCommunityRouter } from "@/contexts/community/module-route"
+import { lazy, Suspense, useCallback, useMemo, useState } from "react"
+import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import { normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
 import { CommunityPendingFrame } from "./community-pending-frame"
@@ -119,7 +119,6 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
   )
 
   const content = plan.route === "community-root-redirect" ? <CommunityRootRoute />
-    : plan.route === "onboarding-preview" ? <CommunityRouteRedirect href={plan.canonicalHref!} />
     : plan.main.kind === "server-conversation" ? (
     <ServerConversationRoute serverId={plan.main.serverId} serverParam={encodeURIComponent(plan.main.serverId)}
       channelId={plan.main.leafId} href={target.href} routeCommitted={routeCommitted} />
@@ -150,10 +149,4 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
       </Suspense>
     </CommunityChunkErrorBoundary>
   </CommunityModuleRouteContext>
-}
-
-function CommunityRouteRedirect({ href }: { href: string }) {
-  const router = useCommunityRouter()
-  useEffect(() => { router.replace(href) }, [href, router])
-  return <CommunityPendingFrame href={href} />
 }

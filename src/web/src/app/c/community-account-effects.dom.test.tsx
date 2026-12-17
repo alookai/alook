@@ -19,7 +19,6 @@ vi.mock("@/components/runtime/authenticated-context-menu-boundary", () => ({ Aut
 vi.mock("@/app/c/community-shell", () => ({ CommunityShell: CachedShell }))
 vi.mock("@/components/community/shell/community-route-frame", () => ({ CommunityRouteFrame: () => null }))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (...args: unknown[]) => state.analytics(...args) }))
-vi.mock("@/lib/analytics", () => ({ trackCommunityOnboardingStarted: vi.fn() }))
 vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => true, isDesktop: () => true, tauriInvoke: (...args: unknown[]) => state.invoke(...args) }))
 
 import { CommunityLayoutClient } from "./community-layout-client"
@@ -56,13 +55,12 @@ it.each(["pending", "network-error"])("keeps the cached view and native attempt 
   expect(state.invoke).not.toHaveBeenCalled()
 })
 
-it.each(["pending", "network-error"])("preserves cookies, analytics, onboarding and navigation during %s", async mode => {
+it.each(["pending", "network-error"])("preserves cookies, analytics and navigation during %s", async mode => {
   if (mode === "network-error") state.session = { ...state.session, isPending: false, error: new TypeError("Offline") }
   cookies(); render(<CommunityLayoutClient />)
   await screen.findByText("cached-a")
   expect(document.cookie).toContain("is_sign_in=google"); expect(document.cookie).toContain("is_new_signup=google")
   expect(state.analytics).not.toHaveBeenCalled(); expect(state.replace).not.toHaveBeenCalled()
-  expect(registries.get("cached-a")!.runtime.ui.get().onboardingState).toBeNull()
 })
 
 it("enables the original effects on matching confirmation without replacing the shell or draft", async () => {
@@ -82,8 +80,7 @@ it("enables the original effects on matching confirmation without replacing the 
   expect(state.analytics).toHaveBeenCalledTimes(2)
   const guards = state.analytics.mock.calls.map(([, guard]) => guard as () => void)
   for (const guard of guards) expect(guard).not.toThrow()
-  expect(original.runtime.ui.get().onboardingState).toMatchObject({ stage: "harness" })
-  expect(window.location.pathname).toBe("/c/me/machines")
+  expect(window.location.pathname).toBe("/c/me")
   expect(state.replace).not.toHaveBeenCalled()
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/auth/native/cancel", expect.objectContaining({ method: "POST", body: JSON.stringify({ attemptId: "a".repeat(43), state: "s".repeat(43), verifier: "v".repeat(43) }) })))
   await act(async () => { await original.cleanup() })
@@ -93,13 +90,11 @@ it("enables the original effects on matching confirmation without replacing the 
 it("runs confirmed B's effects only after withdrawing cached A", async () => {
   cookies(); const view = render(<CommunityLayoutClient />)
   await screen.findByText("cached-a")
-  const original = registries.get("cached-a")!
   state.analytics.mockImplementation(() => expect(screen.getByText("online-b")).toBeInTheDocument())
   confirm("online-b"); view.rerender(<CommunityLayoutClient />)
   await screen.findByText("online-b")
   await waitFor(() => expect(nativeCancels()).toHaveLength(1))
-  expect(original.runtime.ui.get().onboardingState).toBeNull()
-  expect(registries.get("online-b")!.runtime.ui.get().onboardingState).toMatchObject({ stage: "harness" })
+  expect(state.analytics).toHaveBeenCalledWith({ event: "sign_up", method: "google" }, expect.any(Function))
   expect(screen.queryByText("cached-a")).toBeNull()
 })
 
@@ -108,5 +103,4 @@ it("does not enable effects for displayed A when only B is confirmed", async () 
   expect(screen.getByText("cached-a")).toBeInTheDocument()
   expect(state.invoke).not.toHaveBeenCalled(); expect(state.analytics).not.toHaveBeenCalled()
   expect(document.cookie).toContain("is_new_signup=google")
-  expect(registries.get("cached-a")!.runtime.ui.get().onboardingState).toBeNull()
 })

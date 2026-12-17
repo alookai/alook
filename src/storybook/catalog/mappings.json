@@ -1486,96 +1486,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/onboarding/community-onboarding-form.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-agent-dialog.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-desktop-connect.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-machine-dialog.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-model-dialog.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-select-preview.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-select-dialog.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-status-dialog.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/onboarding/onboarding-surface.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
   "src/web/src/components/community/settings/account-deletion-flow.tsx": {
     "kind": "composition",
     "examples": [
@@ -3722,6 +3632,46 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/desktop-onboarding-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-desktop-onboarding--pick-agent",
+        "region": "Desktop first-run onboarding modal with connecting, pick-agent, no-agents, and error states"
+      },
+      {
+        "story": "web-business-desktop-onboarding--connecting",
+        "region": "Desktop zero-click daemon auto-connect loading state"
+      },
+      {
+        "story": "web-business-desktop-onboarding--no-agents",
+        "region": "Desktop fallback when no healthy coding agent is detected"
+      },
+      {
+        "story": "web-business-desktop-onboarding--connection-error",
+        "region": "Desktop fallback when local setup encounters an error"
+      }
+    ],
+    "reason": "The authored story directly mounts DesktopOnboardingDialog across all four view states. Runtime verification is tracked separately."
+  },
+  "src/web/src/components/community/shell/web-desktop-download-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-web-desktop-download-prompt--desktop-prompt-mac-os",
+        "region": "Web PC first-run Get Alook for Desktop modal with OS-aware download CTA"
+      },
+      {
+        "story": "web-business-web-desktop-download-prompt--desktop-prompt-windows",
+        "region": "Web PC first-run Get Alook for Desktop modal for Windows"
+      },
+      {
+        "story": "web-business-web-desktop-download-prompt--web-mobile-welcome",
+        "region": "Web Mobile first-run 2-choice Welcome to Alook modal"
+      }
+    ],
+    "reason": "The authored story directly mounts WebDesktopDownloadDialog and WebMobileWelcomeDialog across desktop and mobile web variants. Runtime verification is tracked separately."
+  },
   "src/web/src/components/community/shell/me-sidebar.tsx": {
     "kind": "composition",
     "examples": [
@@ -5680,16 +5630,6 @@
     ],
     "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
   },
-  "src/web/src/components/icons/animateicons/house.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-foundations-icons--all-identities",
-        "region": "house row; current 16px and 24px icons"
-      }
-    ],
-    "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-  },
   "src/web/src/components/icons/animateicons/image.tsx": {
     "kind": "direct",
     "examples": [
@@ -6046,16 +5986,6 @@
       {
         "story": "web-foundations-icons--all-identities",
         "region": "reply row; current 16px and 24px icons"
-      }
-    ],
-    "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-  },
-  "src/web/src/components/icons/animateicons/rocket.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-foundations-icons--all-identities",
-        "region": "rocket row; current 16px and 24px icons"
       }
     ],
     "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."

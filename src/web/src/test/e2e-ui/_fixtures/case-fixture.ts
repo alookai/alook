@@ -15,9 +15,16 @@ import { createSeed, type CaseSeed } from "./seed"
 import { retrySeedRequest } from "./seed-retry"
 import type { HistoricalRow } from "./historical-profile"
 import { seedLocalHistory } from "./local-history"
+import { tid } from "./testids"
+import { desktopOnboardingCompletedKey } from "@/lib/community/desktop-onboarding"
+import { webDesktopDownloadPromptDismissedKey } from "@/lib/community/web-desktop-download-prompt"
+
+export type CaseActorContextOptions = Omit<BrowserContextOptions, "storageState"> & {
+  allowFirstRunPrompt?: boolean
+}
 
 export type CaseActors = {
-  asUser: (key: UserKey, options?: Omit<BrowserContextOptions, "storageState">) => Promise<{ context: BrowserContext; page: Page }>
+  asUser: (key: UserKey, options?: CaseActorContextOptions) => Promise<{ context: BrowserContext; page: Page }>
   asNaturalUser: (key: UserKey, viewport: { width: number; height: number }) => Promise<{ context: BrowserContext; page: Page }>
   signInOnPage: (key: UserKey, page: Page) => Promise<void>
   userId: (key: UserKey) => string
@@ -397,7 +404,23 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
             await testInfo.attach("case-same-device-login", { body: JSON.stringify({ identity, contextOrdinal: registration.ordinal, role: key, userId: actor.userId, sessionFingerprint: createHash("sha256").update(cookie).digest("hex"), originalResourceSessionPreserved: true }), contentType: "application/json" })
           },
           asUser: async (key, options) => {
-            const context = await newContext({ ...options, storageState: user(key).storageState }, key)
+            const { allowFirstRunPrompt = false, ...contextOptions } = options ?? {}
+            const actor = user(key)
+            const context = await newContext({ ...contextOptions, storageState: actor.storageState }, key)
+            if (!allowFirstRunPrompt) {
+              await context.addInitScript(
+                ({ webDismissalKey, desktopCompletedKey }: { webDismissalKey: string; desktopCompletedKey: string }) => {
+                  try {
+                    localStorage.setItem(webDismissalKey, "1")
+                    localStorage.setItem(desktopCompletedKey, "1")
+                  } catch {}
+                },
+                {
+                  webDismissalKey: webDesktopDownloadPromptDismissedKey(actor.userId),
+                  desktopCompletedKey: desktopOnboardingCompletedKey(actor.userId),
+                },
+              )
+            }
             const page = await context.newPage()
             return { context, page }
           },
@@ -416,7 +439,17 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
               }),
             })
             own(natural, async (captured) => { await captured.close() })
-            return natural.ready
+            const ready = await natural.ready
+            await ready.page.addLocatorHandler(
+              ready.page.getByTestId(tid.webDesktopDownloadDialog),
+              async () => {
+                const dismiss = ready.page.getByTestId(tid.webDesktopDownloadContinue)
+                if (await dismiss.isVisible().catch(() => false)) {
+                  await dismiss.click()
+                }
+              },
+            )
+            return ready
           },
           userId: (key) => user(key).userId,
           userName: (key) => user(key).name,

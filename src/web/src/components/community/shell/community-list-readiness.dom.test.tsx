@@ -13,7 +13,6 @@ const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: load }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
-vi.mock("@/lib/community-onboarding", async original => ({ ...await original<typeof import("@/lib/community-onboarding")>(), useCommunityOnboarding: () => null }))
 vi.mock("../machines/pair-machine-sheet", () => ({ PairMachineSheet: () => null }))
 beforeEach(() => { load.mockReset(); load.mockImplementation(() => new Promise(() => {})) })
 

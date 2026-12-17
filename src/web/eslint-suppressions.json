@@ -134,11 +134,6 @@
       "count": 3
     }
   },
-  "src/components/community/onboarding/onboarding-agent-dialog.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/people-picker.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 4

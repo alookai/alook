@@ -13,7 +13,7 @@ import {
   DESKTOP_CONNECT_TIMEOUT_MS,
   useDesktopMachinePair,
   type DaemonRuntimeCapability,
-} from "./use-desktop-machine-pair"
+} from "@/hooks/community/use-desktop-machine-pair"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
