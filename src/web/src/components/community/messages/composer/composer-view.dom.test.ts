@@ -1232,7 +1232,7 @@ describe("ComposerView", () => {
     const replyBar = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar"]')!
     expect(composerBase).toHaveClass("rounded-(--community-composer-top-radius)", "z-1")
     expect(composerBase.className).not.toContain("rounded-b-(--community-composer-top-radius)")
-    expect(replyBar).toHaveClass("community-composer-tray-enter", "mb-1.5", "rounded-(--community-composer-top-radius)", "shadow-(--e1)")
+    expect(replyBar).toHaveClass("community-composer-tray", "community-composer-tray-bottom-edge", "community-composer-tray-enter", "mb-1.5", "rounded-(--community-composer-top-radius)", "shadow-(--e1)")
     expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toHaveClass("min-w-0", "flex-1", "truncate")
     expect(view.getByRole("button", { name: "Cancel reply" })).toHaveClass("shrink-0")
 
@@ -1247,9 +1247,10 @@ describe("ComposerView", () => {
     })))
     const stackedReply = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar"]')!
     const stackedAttach = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')!
-    expect(stackedReply).toHaveClass("rounded-t-(--community-composer-top-radius)", "border-b-0")
+    expect(stackedReply).toHaveClass("community-composer-tray", "community-composer-tray-stacked-top", "rounded-t-(--community-composer-top-radius)", "border-b-0")
     expect(stackedReply.className).not.toContain("mb-1.5")
-    expect(stackedAttach).toHaveClass("mb-1.5", "rounded-b-(--community-composer-top-radius)", "shadow-(--e1)")
+    expect(stackedReply.className).not.toContain("community-composer-tray-bottom-edge")
+    expect(stackedAttach).toHaveClass("community-composer-tray", "community-composer-tray-stacked-bottom", "community-composer-tray-bottom-edge", "mb-1.5", "rounded-b-(--community-composer-top-radius)", "shadow-(--e1)")
     expect(stackedAttach.parentElement).toBe(composerBase.parentElement)
     expect(composerBase).toHaveClass("rounded-(--community-composer-top-radius)")
     expect(view.container.querySelectorAll('[data-slot="composer-pending-attachment-chip"]')).toHaveLength(6)

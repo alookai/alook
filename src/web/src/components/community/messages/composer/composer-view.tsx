@@ -339,10 +339,10 @@ export function ComposerView({
       {replyingTo && (
         <div
           data-slot="composer-reply-bar"
-          className={`community-composer-tray-enter pointer-events-auto relative z-0 flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
+          className={`community-composer-tray community-composer-tray-enter pointer-events-auto relative z-0 flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
             pendingFiles.length > 0
-              ? "rounded-t-(--community-composer-top-radius) border-b-0"
-              : "mb-1.5 rounded-(--community-composer-top-radius) shadow-(--e1)"
+              ? "community-composer-tray-stacked-top rounded-t-(--community-composer-top-radius) border-b-0"
+              : "community-composer-tray-bottom-edge mb-1.5 rounded-(--community-composer-top-radius) shadow-(--e1)"
           }`}
         >
           <div
@@ -369,8 +369,8 @@ export function ComposerView({
       {pendingFiles.length > 0 && (
         <div
           data-slot="composer-pending-attachments"
-          className={`community-composer-tray-enter pointer-events-auto relative z-0 mb-1.5 grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
-            replyingTo ? "rounded-b-(--community-composer-top-radius)" : "rounded-(--community-composer-top-radius)"
+          className={`community-composer-tray community-composer-tray-bottom-edge community-composer-tray-enter pointer-events-auto relative z-0 mb-1.5 grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
+            replyingTo ? "community-composer-tray-stacked-bottom rounded-b-(--community-composer-top-radius)" : "rounded-(--community-composer-top-radius)"
           }`}
         >
           {pendingFiles.map((pendingFile, index) => (
@@ -401,10 +401,10 @@ export function ComposerView({
               {exitingTray.replyingTo && (
                 <div
                   data-slot="composer-reply-bar-exit"
-                  className={`flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
+                  className={`community-composer-tray flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
                     exitingTray.pendingFiles.length > 0
-                      ? "rounded-t-(--community-composer-top-radius) border-b-0"
-                      : "rounded-(--community-composer-top-radius) shadow-(--e1)"
+                      ? "community-composer-tray-stacked-top rounded-t-(--community-composer-top-radius) border-b-0"
+                      : "community-composer-tray-bottom-edge rounded-(--community-composer-top-radius) shadow-(--e1)"
                   }`}
                 >
                   <div className="min-w-0 flex-1 truncate">
@@ -423,8 +423,8 @@ export function ComposerView({
               {exitingTray.pendingFiles.length > 0 && (
                 <div
                   data-slot="composer-pending-attachments-exit"
-                  className={`grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
-                    exitingTray.replyingTo ? "rounded-b-(--community-composer-top-radius)" : "rounded-(--community-composer-top-radius)"
+                  className={`community-composer-tray community-composer-tray-bottom-edge grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
+                    exitingTray.replyingTo ? "community-composer-tray-stacked-bottom rounded-b-(--community-composer-top-radius)" : "rounded-(--community-composer-top-radius)"
                   }`}
                 >
                   {exitingTray.pendingFiles.map((pendingFile, index) => (

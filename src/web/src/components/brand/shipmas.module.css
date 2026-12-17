@@ -285,22 +285,28 @@
 }
 
 /* ── Composer Neobrutalist Console Frame & Color-Block Keys (skip frameless forum body) ── */
-.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]),
-.theme :is([data-slot="composer-reply-bar"], [data-slot="composer-reply-bar-exit"], [data-slot="composer-pending-attachments"], [data-slot="composer-pending-attachments-exit"]) {
+.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]) {
   border-radius: 4px;
   background-color: #16110c;
   border: 2px solid rgba(246, 231, 200, 0.32);
   box-shadow: 3px 3px 0 #050403;
 }
 
-.theme :is([data-slot="composer-reply-bar"], [data-slot="composer-reply-bar-exit"])[class~="border-b-0"] {
+.theme :global(.community-composer-tray) {
+  border-radius: 4px;
+  background-color: #16110c;
+  border: 2px solid rgba(246, 231, 200, 0.32);
+  box-shadow: 3px 3px 0 #050403;
+}
+
+.theme :global(.community-composer-tray-stacked-top) {
   border-bottom-width: 0;
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
   box-shadow: 3px 0 0 #050403;
 }
 
-.theme :is([data-slot="composer-reply-bar"], [data-slot="composer-reply-bar-exit"]) + :is([data-slot="composer-pending-attachments"], [data-slot="composer-pending-attachments-exit"]) {
+.theme :global(.community-composer-tray-stacked-bottom) {
   border-top-width: 1px;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
