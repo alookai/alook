@@ -9,6 +9,7 @@ import {
   createLocalApiWorkerConfig,
   createPortOffsetWorkerConfigs,
   exactWorkerDevArgs,
+  LOCAL_WORKER_ENDPOINTS,
   mainWorkerConfigPaths,
   resolveWorkerEndpoints,
   workerDevArgs,
