@@ -108,6 +108,8 @@ describe("HTTP cache configuration", () => {
     "/compare/alook-vs-slack",
     "/tools",
     "/tools/agents-md-generator",
+    "/tools/codex-config-generator",
+    "/tools/opencode-config-generator",
   ])("declares public SWR document cache policy for %s", (pathname) => {
     expect(matchingPolicies("public/_headers", pathname)).toEqual([
       "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400",

@@ -47,9 +47,14 @@ describe("ToolsHubPage", () => {
     expect(container.textContent).toContain("Studio ($20/mo)")
     expect(container.textContent).toContain("House ($40/mo)")
 
-    const openLinks = screen.getAllByRole("link", { name: /Open tool/i })
-    expect(openLinks).toHaveLength(LIVE_TOOLS.length)
-    expect(openLinks.map((link) => link.getAttribute("href"))).toEqual(LIVE_TOOLS.map((tool) => tool.href))
+    expect(LIVE_TOOLS).toHaveLength(9)
+    expect(container.querySelector(".line-clamp-2")).toBeNull()
+    for (const tool of LIVE_TOOLS) {
+      const link = container.querySelector(`a[href="${tool.href}"]`)
+      expect(link).not.toBeNull()
+      expect(link).toHaveTextContent(tool.name)
+      expect(link).toHaveTextContent(tool.hubSummary)
+    }
 
     const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
       "@graph": Array<Record<string, unknown>>

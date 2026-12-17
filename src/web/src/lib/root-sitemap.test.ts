@@ -54,7 +54,9 @@ describe("sitemap", () => {
     expect(urls).toContain("https://alook.ai/tools/claude-code-guardrails-builder");
     expect(urls).toContain("https://alook.ai/tools/claude-code-session-viewer");
     expect(urls).toContain("https://alook.ai/tools/claude-context-window-calculator");
+    expect(urls).toContain("https://alook.ai/tools/codex-config-generator");
     expect(urls).toContain("https://alook.ai/tools/mcp-config-converter");
+    expect(urls).toContain("https://alook.ai/tools/opencode-config-generator");
     expect(urls).toContain("https://alook.ai/tools/skill-md-generator");
     expect(urls).toContain("https://alook.ai/download");
     expect(urls).toContain("https://alook.ai/compare");

@@ -4288,6 +4288,46 @@
     ],
     "reason": "Mounted directly by ClaudeContextWindowCalculatorPage; tokenization, MCP overhead waterfall, prompt caching break-even, .claudeignore generation, and ?embed=1 mode are verified in DOM and unit tests."
   },
+  "src/web/src/app/tools/codex-config-generator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--codex-config-generator",
+        "region": "Codex CLI config.toml generator and validator page with live builder, SSR guide, and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts CodexConfigGeneratorPage directly; Global/Project/Profile scopes, 6-check TOML validator and Auto-Fix, 7-layer precedence CLI builder, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/codex-config-builder-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--codex-config-generator",
+        "region": "Interactive config.toml Builder, Validator & Auto-Fix, and Precedence & CLI -c workbench inside CodexConfigGeneratorPage"
+      }
+    ],
+    "reason": "Mounted directly by CodexConfigGeneratorPage; scope key stripping, wire_api and secret diagnostics, profile splitting, CLI overrides, and ?embed=1 mode are verified in DOM and unit tests."
+  },
+  "src/web/src/app/tools/opencode-config-generator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--open-code-config-generator",
+        "region": "OpenCode opencode.json config builder and linter page with live builder, SSR guide, and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts OpenCodeConfigGeneratorPage directly; JSON/JSONC toggling, OS paths, lossless JSONC-to-JSON conversion, 6-bug Auto-Fix, Global+Project deep merge, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/opencode-config-builder-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--open-code-config-generator",
+        "region": "Interactive opencode.json Builder, Lint/JSONC Converter, and Global vs Project Merge workbench inside OpenCodeConfigGeneratorPage"
+      }
+    ],
+    "reason": "Mounted directly by OpenCodeConfigGeneratorPage; JSON/JSONC formatting, string-safe JSONC stripping, MCP disabled/command linting, deep-merge provenance, and ?embed=1 mode are verified in DOM and unit tests."
+  },
   "src/web/src/app/tools/claude-code-session-viewer/page.tsx": {
     "kind": "composition",
     "examples": [

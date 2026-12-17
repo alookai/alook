@@ -58,9 +58,12 @@ describe("AiAgentCostCalculatorPage", () => {
 
     // 390px mobile zero-clipping contracts
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
-      expect(tablist).not.toHaveClass("overflow-x-auto")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const advancedDetails = container.querySelector("details")
+    expect(advancedDetails).not.toBeNull()
+    expect(advancedDetails?.hasAttribute("open")).toBe(false)
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(5)
     for (const row of comparisonRows) {
@@ -68,23 +71,22 @@ describe("AiAgentCostCalculatorPage", () => {
       expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
     }
 
-    // Default 5-dev startup preset numbers
-    expect(screen.getByTestId("active-cost-preset")).toHaveTextContent("5-dev startup team")
-    expect(screen.getByTestId("cloud-total-value")).toHaveTextContent("$845/mo")
-    expect(screen.getByTestId("alook-total-value")).toHaveTextContent("$620/mo")
+    // Default 5-dev startup preset numbers (Annual default -> toggle to Monthly)
+    expect(screen.getByRole("button", { name: "5-dev startup" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByTestId("cloud-total-value")).toHaveTextContent("$10,140/yr")
+    expect(screen.getByTestId("alook-total-value")).toHaveTextContent("$7,440/yr")
     expect(screen.getByTestId("cost-annual-savings")).toHaveTextContent("$2,700/yr")
     expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Studio")
 
-    // Switch to Annual billing view
-    fireEvent.click(screen.getByRole("tab", { name: "Annual" }))
-    expect(screen.getByTestId("cloud-total-value")).toHaveTextContent("$10,140/yr")
-    expect(screen.getByTestId("alook-total-value")).toHaveTextContent("$7,440/yr")
+    // Switch to Monthly billing view -> hero headline updates live
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly" }))
+    expect(screen.getByTestId("cost-annual-savings")).toHaveTextContent("$225/mo")
+    expect(screen.getByTestId("cloud-total-value")).toHaveTextContent("$845/mo")
+    expect(screen.getByTestId("alook-total-value")).toHaveTextContent("$620/mo")
 
     // Switch preset to 12-dev engineering squad -> auto-recommends Alook House ($40/mo)
-    fireEvent.click(screen.getByTestId("cost-presets-trigger"))
-    const presetItems = await screen.findAllByRole("menuitem")
-    expect(presetItems).toHaveLength(4)
-    fireEvent.click(screen.getByRole("menuitem", { name: /12-dev engineering squad/i }))
+    expect(screen.getByTestId("cost-presets-trigger").querySelectorAll("button")).toHaveLength(4)
+    fireEvent.click(screen.getByRole("button", { name: "12-dev squad" }))
     expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook House")
 
     // Switch to Markdown Budget view and verify live report
@@ -135,10 +137,10 @@ describe("AiAgentCostCalculatorPage", () => {
     expect(screen.queryByTestId("usage-tracking-cta")).toBeNull()
     expect(container.querySelector('a[href="/pricing"]')).toBeNull()
     expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Free")
-    expect(screen.getByTestId("active-cost-preset")).toHaveTextContent("Solo indie dev")
+    expect(screen.getByRole("button", { name: "Solo" })).toHaveAttribute("aria-pressed", "true")
   })
 
-  it("does not show a stale default preset badge when hydrated from a custom #cfg= URL hash", () => {
+  it("does not show a stale default preset selection when hydrated from a custom #cfg= URL hash", () => {
     const customHash = encodeCostConfigToHash({
       teammates: 7,
       activeBots: 9,
@@ -151,7 +153,9 @@ describe("AiAgentCostCalculatorPage", () => {
     })
     window.history.replaceState({}, "", `/tools/ai-agent-cost-calculator${customHash}`)
     render(<AiAgentCostCalculatorPage />)
-    expect(screen.queryByTestId("active-cost-preset")).toBeNull()
+    for (const btn of screen.getByTestId("cost-presets-trigger").querySelectorAll("button")) {
+      expect(btn).toHaveAttribute("aria-pressed", "false")
+    }
     expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Studio")
   })
 })

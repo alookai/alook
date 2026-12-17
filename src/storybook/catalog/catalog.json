@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 441,
+    "composition": 445,
     "environment": 24,
     "direct": 200,
     "nonvisual": 31
@@ -1632,6 +1632,21 @@
       "reason": "The authored story mounts ClaudeContextWindowCalculatorPage directly; model switching, auto-compaction threshold, 5m vs 1h caching, bloat audit, and ?embed=1 mode are covered by DOM tests."
     },
     {
+      "source": "src/web/src/app/tools/codex-config-generator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "CodexConfigGeneratorPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--codex-config-generator",
+          "region": "Codex CLI config.toml generator and validator page with live builder, SSR guide, and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts CodexConfigGeneratorPage directly; Global/Project/Profile scopes, 6-check TOML validator and Auto-Fix, 7-layer precedence CLI builder, and ?embed=1 mode are covered by DOM tests."
+    },
+    {
       "source": "src/web/src/app/tools/mcp-config-converter/page.tsx",
       "application": "Web",
       "candidates": [
@@ -1645,6 +1660,21 @@
         }
       ],
       "reason": "The authored story mounts McpConfigConverterPage directly; format tabs, preset picker, Audit & Sanitize, and ?embed=1 mode are covered by DOM tests."
+    },
+    {
+      "source": "src/web/src/app/tools/opencode-config-generator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "OpenCodeConfigGeneratorPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--open-code-config-generator",
+          "region": "OpenCode opencode.json config builder and linter page with live builder, SSR guide, and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts OpenCodeConfigGeneratorPage directly; JSON/JSONC toggling, OS paths, lossless JSONC-to-JSON conversion, 6-bug Auto-Fix, Global+Project deep merge, and ?embed=1 mode are covered by DOM tests."
     },
     {
       "source": "src/web/src/app/tools/page.tsx",
@@ -10567,6 +10597,21 @@
       "reason": "Mounted directly by ClaudeCodeGuardrailsBuilderPage; presets, simulator evaluation, hooks validation, subagent Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
     },
     {
+      "source": "src/web/src/components/tools/codex-config-builder-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "CodexConfigBuilderWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--codex-config-generator",
+          "region": "Interactive config.toml Builder, Validator & Auto-Fix, and Precedence & CLI -c workbench inside CodexConfigGeneratorPage"
+        }
+      ],
+      "reason": "Mounted directly by CodexConfigGeneratorPage; scope key stripping, wire_api and secret diagnostics, profile splitting, CLI overrides, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
       "source": "src/web/src/components/tools/mcp-config-converter-tool.tsx",
       "application": "Web",
       "candidates": [
@@ -10582,11 +10627,26 @@
       "reason": "Mounted directly by McpConfigConverterPage; conversion formats, 12 presets, 1-click secret sanitization, and ?embed=1 mode are verified in DOM and unit tests."
     },
     {
+      "source": "src/web/src/components/tools/opencode-config-builder-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "OpenCodeConfigBuilderWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--open-code-config-generator",
+          "region": "Interactive opencode.json Builder, Lint/JSONC Converter, and Global vs Project Merge workbench inside OpenCodeConfigGeneratorPage"
+        }
+      ],
+      "reason": "Mounted directly by OpenCodeConfigGeneratorPage; JSON/JSONC formatting, string-safe JSONC stripping, MCP disabled/command linting, deep-merge provenance, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
       "source": "src/web/src/components/tools/session-viewer-tool.tsx",
       "application": "Web",
       "candidates": [
         "RedactedText",
-        "SessionTurnCard",
+        "SessionTurnRow",
         "SessionViewerWorkbench"
       ],
       "kind": "composition",
@@ -10635,12 +10695,15 @@
       "source": "src/web/src/components/tools/tool-page-shell.tsx",
       "application": "Web",
       "candidates": [
+        "ToolAdvancedDisclosure",
         "ToolAuditScoreCard",
         "ToolEmbedDisclosure",
         "ToolOutputPanel",
         "ToolPageFrame",
         "ToolPresetMenu",
         "ToolShareButton",
+        "ToolStep",
+        "ToolSteps",
         "ToolTextInputCard",
         "ToolWorkbenchSection"
       ],
@@ -14206,9 +14269,21 @@
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {
+      "id": "web-pages-public-pages--codex-config-generator",
+      "title": "Web/Pages/Public pages",
+      "name": "Codex Config Generator",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
       "id": "web-pages-public-pages--mcp-config-converter",
       "title": "Web/Pages/Public pages",
       "name": "Mcp Config Converter",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--open-code-config-generator",
+      "title": "Web/Pages/Public pages",
+      "name": "Open Code Config Generator",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

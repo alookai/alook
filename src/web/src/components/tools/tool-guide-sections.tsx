@@ -13,10 +13,17 @@ import { ToolPageFrame } from "./tool-page-shell"
 
 export const TOOL_GUIDE_LINK_CLASS = "font-medium text-foreground underline underline-offset-4 transition-opacity hover:opacity-75"
 
-function ToolLocalFreeStamp({ className }: { className?: string }) {
+function ToolLocalFreeStamp({ compact, className }: { compact?: boolean; className?: string }) {
+  if (compact) {
+    return (
+      <div data-slot="tool-local-free-stamp-compact" className={`pointer-events-none inline-flex -rotate-2 items-center rounded-sm border border-current px-2 py-0.5 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
+        <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
+      </div>
+    )
+  }
   return (
-    <div data-slot="tool-local-free-stamp" className={`pointer-events-none inline-flex -rotate-6 flex-col items-center rounded-sm border-2 border-current p-1 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
-      <div className="flex flex-col items-center rounded-xs border border-dashed border-current/70 px-3 py-1.5 text-center">
+    <div data-slot="tool-local-free-stamp" className={`pointer-events-none inline-flex -rotate-3 flex-col items-center rounded-sm border-2 border-current p-0.5 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
+      <div className="flex flex-col items-center rounded-xs border border-dashed border-current/70 px-2.5 py-1 text-center">
         <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
         <Separator className="my-1 bg-current/35" />
         <span className="font-mono text-xs leading-none font-medium tracking-tight whitespace-nowrap opacity-85">IN BROWSER · ZERO UPLOAD</span>
@@ -25,23 +32,29 @@ function ToolLocalFreeStamp({ className }: { className?: string }) {
   )
 }
 
-export function ToolHeroHeader({ breadcrumbLabel, eyebrow, heading, subtitle }: { breadcrumbLabel?: string; eyebrow: string; heading: ReactNode; subtitle: string }) {
+export function ToolHeroHeader({ breadcrumbLabel, eyebrow, heading, subtitle }: { breadcrumbLabel?: string; eyebrow?: string; heading: ReactNode; subtitle: string }) {
   return (
-    <div className={`${TOOL_CONTAINER_CLASS} relative`}>
-      <header className={`hero mx-auto max-w-190 text-center ${breadcrumbLabel ? "pt-5 pb-5 sm:pt-8 sm:pb-7" : "pt-6 pb-8 sm:pt-10 sm:pb-10"}`}>
-        {breadcrumbLabel ? (
-          <nav aria-label="Breadcrumb" className="mb-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-            <Link href="/tools" prefetch={false} className="font-medium text-muted-foreground transition-colors hover:text-foreground">All tools</Link>
-            <span aria-hidden="true">/</span>
-            <span aria-current="page" className="font-medium text-foreground">{breadcrumbLabel}</span>
-          </nav>
-        ) : null}
-        <div className="mb-5 flex justify-end pr-1.5 lg:mb-0 lg:block lg:pr-0">
-          <ToolLocalFreeStamp className={breadcrumbLabel ? "lg:absolute lg:top-10 lg:right-2" : "lg:absolute lg:top-8 lg:right-2"} />
+    <div className={TOOL_CONTAINER_CLASS}>
+      <header className="hero pt-3 pb-3 sm:pt-5 sm:pb-4">
+        <div className="flex items-center justify-between gap-3">
+          {breadcrumbLabel ? (
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <Link href="/tools" prefetch={false} className="shrink-0 font-medium text-muted-foreground transition-colors hover:text-foreground">All tools</Link>
+              <span aria-hidden="true">/</span>
+              <span aria-current="page" className="truncate font-medium text-foreground">{breadcrumbLabel}</span>
+            </nav>
+          ) : (
+            <p className="m-0 font-mono text-xs font-medium text-muted-foreground">{eyebrow}</p>
+          )}
+          <div className="shrink-0 sm:hidden"><ToolLocalFreeStamp compact /></div>
         </div>
-        <p className="m-0 font-mono text-xs font-medium text-muted-foreground">{eyebrow}</p>
-        <h1 className="mx-auto mt-3 font-heading text-3xl font-semibold tracking-tight leading-tight text-balance sm:text-5xl">{heading}</h1>
-        <p className="mx-auto mt-3 max-w-[58ch] text-base leading-relaxed text-muted-foreground text-balance">{subtitle}</p>
+        <div className="mt-1.5 flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="m-0 font-heading text-2xl font-semibold tracking-tight leading-tight sm:text-3xl">{heading}</h1>
+            <p className="mt-1 mb-0 max-w-[68ch] text-sm leading-snug text-muted-foreground">{subtitle}</p>
+          </div>
+          <div className="hidden shrink-0 sm:block"><ToolLocalFreeStamp /></div>
+        </div>
       </header>
     </div>
   )

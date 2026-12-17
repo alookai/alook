@@ -49,12 +49,6 @@ export const ENGINEERING_GUARDRAILS: readonly { id: GuardrailId; label: string; 
   { id: "focused-diffs", label: "Keep diffs focused (<2k lines)", rule: "Keep each PR focused on one goal and under 2,000 changed lines. Reuse existing primitives instead of copying or hand-rolling lookalike code." },
 ] as const
 
-export const OUTPUT_FORMATS: readonly { id: OutputFormat; label: string }[] = [
-  { id: "agents-md", label: "AGENTS.md" },
-  { id: "claude-md", label: "CLAUDE.md" },
-  { id: "multi-tool", label: "Multi-tool bundle" },
-] as const
-
 export const AGENTS_MD_TOOL_URL = toolUrl("agents-md-generator")
 export const getTechStackSpec = (stackId: TechStackId): TechStackSpec => TECH_STACKS.find((i) => i.id === stackId) ?? TECH_STACKS[0]
 
@@ -169,7 +163,7 @@ export function decodeConfigFromHash(hash: string): GeneratorConfig | null {
   const stack = TECH_STACKS.some((s) => s.id === raw.stack) ? (raw.stack as TechStackId) : DEFAULT_GENERATOR_CONFIG.stack
   const spec = getTechStackSpec(stack)
   return {
-    format: OUTPUT_FORMATS.some((f) => f.id === raw.format) ? (raw.format as OutputFormat) : DEFAULT_GENERATOR_CONFIG.format,
+    format: raw.format === "agents-md" || raw.format === "claude-md" || raw.format === "multi-tool" ? raw.format : DEFAULT_GENERATOR_CONFIG.format,
     projectName: pickStr(raw.projectName, spec.defaultProjectName, 80), buildCommand: pickStr(raw.buildCommand, spec.defaultBuildCommand, 140),
     testCommand: pickStr(raw.testCommand, spec.defaultTestCommand, 140), lintCommand: pickStr(raw.lintCommand, spec.defaultLintCommand, 140),
     doNotTouch: pickStr(raw.doNotTouch, spec.defaultDoNotTouch, 240), gotchas: pickStr(raw.gotchas, "", 800), stack,
