@@ -250,7 +250,11 @@ export async function deliverBotErrorDmAlert(
     })
 
     const fetchedProfiles = await withD1Retry(
-      () => queries.communityUserProfile.getResourceProfiles(db, [input.botId]),
+      () =>
+        queries.communityUserProfile.getResourceProfiles(db, [input.botId], {
+          kind: "owner_self",
+          ownerUserId: input.ownerUserId,
+        }),
       { route: "ws-do:bot-error-dm-profile" },
     ).catch(() => [])
     const existingProfile = fetchedProfiles.find((profile) => profile.id === input.botId)

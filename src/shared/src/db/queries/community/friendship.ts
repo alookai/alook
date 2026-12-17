@@ -160,7 +160,7 @@ function projectApproval(
 
 async function loadApprovalMessageProfiles(db: Database, viewerId: string, authorId: string, approval: FriendApprovalPayload | undefined) {
   const requiredIds = communityMessageProfileIds([{ authorId, approval }]);
-  const resourceProfiles = await getResourceProfiles(db, requiredIds, { viewerId, alwaysHideNonFriends: true });
+  const resourceProfiles = await getResourceProfiles(db, requiredIds, { kind: "viewer", viewerId, alwaysHideNonFriends: true });
   const byId = new Map(resourceProfiles.map((profile) => [profile.id, profile]));
   const authorProfile = byId.get(authorId);
   if (!authorProfile || requiredIds.some((id) => !byId.has(id))) {

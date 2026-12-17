@@ -320,10 +320,11 @@ describe("getResourceProfiles", () => {
         return origPrepare(sqlText);
       }) as typeof store.sqlite.prepare;
 
-      await expect(profileQueries.getResourceProfiles(store.db, [])).resolves.toEqual([]);
+      const scope = { kind: "owner_self", ownerUserId: "owner_1" } as const;
+      await expect(profileQueries.getResourceProfiles(store.db, [], scope)).resolves.toEqual([]);
       expect(executedSql).toHaveLength(0);
 
-      const profiles = await profileQueries.getResourceProfiles(store.db, ["bot_1", "human_1", "bot_1"]);
+      const profiles = await profileQueries.getResourceProfiles(store.db, ["bot_1", "human_1", "bot_1"], scope);
       expect(executedSql).toHaveLength(1);
       expect(executedSql[0]).toMatch(/left join/i);
       expect(profiles).toHaveLength(2);

@@ -5,6 +5,7 @@ import {
   communityReadSchemas,
   CommunityResourceProfileSchema,
   FORUM_ARCHIVE_TAG,
+  scopeForChannel,
   type CommunityContract,
   type CommunityMemberRelation,
   type CommunityResourceProfile,
@@ -305,10 +306,11 @@ export async function readCommunityThreadsResource(
   ]
   const deltaAuthorProfiles =
     missingAuthorIds.length > 0
-      ? await readCommunityResourceProfiles(db, missingAuthorIds, {
-          viewerId: userId,
-          serverId: parent.serverId ?? null,
-        })
+      ? await readCommunityResourceProfiles(
+          db,
+          missingAuthorIds,
+          scopeForChannel(userId, parent),
+        )
       : []
   return communityReadSchemas(contract).threads.parse({
     contractVersion: contract,

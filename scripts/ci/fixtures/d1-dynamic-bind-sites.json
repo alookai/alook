@@ -1005,9 +1005,6 @@
     "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:6"
   },
   {
-    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsByUserIds:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsForViewer:inArray:1"
   },
   {

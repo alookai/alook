@@ -1,4 +1,4 @@
-import { AccountAttentionSnapshotSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityCategoryResourceSchema, CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema, communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner, type AccountAttentionProjection, type AccountAttentionSnapshot, type CommunityResourceBundle } from "@alook/shared"
+import { AccountAttentionSnapshotSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityCategoryResourceSchema, CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema, communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner, type AccountAttentionProjection, type AccountAttentionSnapshot, type ActorVisibilityScope, type CommunityResourceBundle } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { serverIconUrl } from "./list-channels"
 import {
@@ -151,15 +151,23 @@ export async function readCommunityResourceBundle(
   const allChannelsInSingleServer =
     requestedServerIds.length === 1
     && channels.every((ch) => ch.serverId === requestedServerIds[0])
+  const allWorkThreads =
+    channels.length > 0 && channels.every((ch) => !ch.serverId && ch.type === "work_thread")
+  const allNonServerNonWorkChannels =
+    channels.length > 0 && channels.every((ch) => !ch.serverId && ch.type !== "work_thread")
+  const effectiveAlwaysHideNonFriends =
+    Boolean(input.alwaysHideNonFriendBots) || allNonServerNonWorkChannels
   const profileServerId =
-    !input.alwaysHideNonFriendBots && allChannelsInSingleServer && dmIds.length === 0
+    !effectiveAlwaysHideNonFriends && allChannelsInSingleServer && dmIds.length === 0
       ? requestedServerIds[0]
       : null
-  const profileMask = {
-    viewerId,
-    serverId: profileServerId,
-    alwaysHideNonFriends: input.alwaysHideNonFriendBots,
-  }
+  const profileScope: ActorVisibilityScope = profileServerId
+    ? { kind: "server", serverId: profileServerId, viewerId }
+    : allWorkThreads && !input.alwaysHideNonFriendBots
+      ? { kind: "work_thread", viewerId }
+      : effectiveAlwaysHideNonFriends
+        ? { kind: "group_dm", viewerId }
+        : { kind: "viewer", viewerId }
 
   if (canSidebarBatch && input.sidebarHydration) {
     const batched = await withD1Retry(
@@ -200,7 +208,8 @@ export async function readCommunityResourceBundle(
       dmIds,
       initialProfileIds,
       profileServerId,
-      alwaysHideNonFriendBots: input.alwaysHideNonFriendBots,
+      alwaysHideNonFriendBots: effectiveAlwaysHideNonFriends,
+      profileScope,
       ...(allMessagesPrefetched
         ? {
             contextMessageIds: prefetchedRequestedMessages.map((row) => row.id),
@@ -253,7 +262,7 @@ export async function readCommunityResourceBundle(
       dmIds.length
         ? queries.communityDm.listOtherDmAccessMembers(db, viewerId, dmIds)
         : Promise.resolve([]),
-      readCommunityResourceProfiles(db, initialProfileIds, profileMask),
+      readCommunityResourceProfiles(db, initialProfileIds, profileScope),
     ])
     const fetchedMsgById = new Map(fetchedMessages.map((row) => [row.id, row] as const))
     messageRows = allMessagesPrefetched
@@ -339,7 +348,7 @@ export async function readCommunityResourceBundle(
   ].filter((id) => !requestedProfileSet.has(id))
   const extraProfiles =
     extraProfileIds.length > 0
-      ? await readCommunityResourceProfiles(db, extraProfileIds, profileMask)
+      ? await readCommunityResourceProfiles(db, extraProfileIds, profileScope)
       : []
   const profiles =
     extraProfiles.length > 0

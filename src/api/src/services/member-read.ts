@@ -1,5 +1,6 @@
-import { COMMUNITY_CONTRACT_VERSION, communityReadSchemas, isHiddenServerBotRow, projectCommunityResourceProfile, type CommunityContract } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION, communityReadSchemas, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { createActorEgress } from "./actor-egress"
 import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess } from "./permissions"
 
 const DEFAULT_CHANNEL_MEMBERS_LIMIT = 200
@@ -151,41 +152,11 @@ export async function readCommunityMembers(
   }
   const memberByUser = new Map(serverMembers.map((row) => [row.userId, row]))
   const userProfileByUser = new Map(userProfiles.map((row) => [row.userId, row]))
-  const hiddenGroupBotIds = isGroupScoped
-    ? await queries.communityUserProfile.resolveHiddenBotIdsForViewer(
-        db,
-        userId,
-        users.map((row) => ({
-          id: row.id,
-          isBot: "isBot" in row ? row.isBot : false,
-          ownerUserId: "ownerUserId" in row ? row.ownerUserId : null,
-        })),
-        { alwaysHideNonFriends: true },
-      )
-    : new Set<string>()
-  const profiles = users.map((row) => {
-    const internal = "isBot" in row ? row : null
-    const serverMember = memberByUser.get(row.id)
-    const userProfile = userProfileByUser.get(row.id)
-    const isBot = internal ? internal.isBot === true : Boolean(channel.serverId && serverMember?.userIsBot === true)
-    const revealBot = internal
-      ? internal.isBot === true && !hiddenGroupBotIds.has(row.id)
-      : Boolean(channel.serverId && serverMember?.userIsBot === true && !isHiddenServerBotRow(serverMember))
-    const ownerUserId = internal ? internal.ownerUserId : (serverMember?.userOwnerUserId ?? null)
-    return projectCommunityResourceProfile({
-      id: row.id,
-      name: row.name,
-      discriminator: row.discriminator,
-      image: row.image,
-      avatarVersion: row.avatarVersion,
-      isBot,
-      revealBot,
-      ownerUserId,
-      viewerId: userId,
-      statusEmoji: serverMember ? serverMember.statusEmoji : (userProfile?.statusEmoji ?? null),
-      statusText: serverMember ? serverMember.statusText : (userProfile?.statusText ?? null),
-      includeStatus: Boolean(serverMember || !channel.serverId),
-    })
+  const profiles = await createActorEgress(db, userId).projectChannelMemberProfiles({
+    channel,
+    users,
+    memberByUser,
+    userProfileByUser,
   })
   const available = new Set(profiles.map((profile) => profile.id))
   const data = communityReadSchemas(contract).members.parse({

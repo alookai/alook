@@ -97,10 +97,25 @@ export {
 export type { NotificationLevelValue, NotifLevel, ParticipantSource, MentionKind } from "./constants/community";
 export {
   HUMAN_STATUS_PRESETS,
-  isHiddenServerBotRow,
-  pickMaskedBotStatus,
   type StatusPreset,
 } from "./community/status-presets";
+export {
+  canonicalCommunityUserImage,
+  communityBotAvatarUrl,
+  communityUserAvatarUrl,
+  isHiddenServerBotRow,
+  pickMaskedBotStatus,
+  projectActorFields,
+  projectCliMember,
+  projectCommunityResourceProfile,
+  projectPendingFriendCard,
+  projectServerActorBadge,
+  projectSplitBotProfileEvents,
+  scopeForChannel,
+  type ActorProjectionInput,
+  type ActorVisibilityScope,
+  type ProjectedActorFields,
+} from "./community/actor-egress";
 export {
   isChannelDefaultNotificationLevel,
   isNullableChannelDefaultNotificationLevel,

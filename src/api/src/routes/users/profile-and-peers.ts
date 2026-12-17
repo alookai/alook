@@ -1,7 +1,8 @@
-import { BANNER_COLOR_REGEX, CACHE_REVALIDATE, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseCommunityUserCardRead, parseNameAndTag, projectCommunityUserFields, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
+import { BANNER_COLOR_REGEX, CACHE_REVALIDATE, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import {
@@ -512,70 +513,12 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     if (!profile) return c.json({ error: "user not found" }, 404)
 
     const serverId = c.req.query("serverId")?.trim() || null
-    const [viewerServerIds, targetServerIds] = await Promise.all([
-      queries.communityMember.listMemberServerIds(db, auth.userId),
-      queries.communityMember.listMemberServerIds(db, id),
-    ])
-    const viewerSet = new Set(viewerServerIds)
-    const targetSet = new Set(targetServerIds)
-    const mutualServers = targetServerIds.filter((sid) => viewerSet.has(sid)).length
-    let isHiddenBot = false
-    if (profile.identity.kind === "bot" && !profile.identity.ownedByViewer && profile.id !== auth.userId) {
-      if (serverId && (!viewerSet.has(serverId) || !targetSet.has(serverId))) {
-        // Fail closed when caller or target is not a member of the requested serverId!
-        isHiddenBot = true
-      } else {
-        const hiddenBotIds = await queries.communityUserProfile.resolveHiddenBotIdsForViewer(
-          db,
-          auth.userId,
-          [{ id: profile.id, isBot: true, ownerUserId: profile.identity.ownerProfile.id }],
-          serverId ? { serverId, revealToOwner: true } : { revealToOwner: true, preloadedViewerServerIds: viewerServerIds },
-        )
-        isHiddenBot = hiddenBotIds.has(profile.id)
-      }
-    }
     const includeRuntime = c.req.raw.headers.get("x-alook-profile-runtime") === "1"
-    const projected = projectCommunityUserFields({
-      id: profile.id,
-      isBot: profile.identity.kind === "bot",
-      revealBot: profile.identity.kind === "bot" && !isHiddenBot,
-      image: profile.image,
-      avatarVersion: profile.avatarVersion,
-      aboutMe: profile.aboutMe,
-      bannerColor: profile.bannerColor,
-      statusEmoji: profile.statusEmoji,
-      statusText: profile.statusText,
+    const card = await getActorEgress(c, db, auth.userId).projectUserCard(profile, {
+      serverId,
+      includeRuntime,
     })
-    const identity = projected.isBot && profile.identity.kind === "bot"
-      ? !includeRuntime
-        ? {
-            kind: "bot" as const,
-            ownerProfile: profile.identity.ownerProfile,
-            ownedByViewer: profile.identity.ownedByViewer,
-          }
-        : profile.identity
-      : ({ kind: "human" as const })
-
-    return c.json(
-      parseCommunityUserCardRead(
-        {
-          id: profile.id,
-          name: profile.name,
-          discriminator: profile.discriminator,
-          image: projected.avatar,
-          avatarVersion: profile.avatarVersion,
-          aboutMe: projected.aboutMe,
-          bannerColor: projected.bannerColor,
-          mutualServers,
-          statusEmoji: projected.statusEmoji,
-          statusText: projected.statusText,
-          ...identity,
-        },
-        id,
-        auth.userId,
-      ),
-      200,
-    )
+    return c.json(card, 200)
   })
   .post("/:userId/block", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!

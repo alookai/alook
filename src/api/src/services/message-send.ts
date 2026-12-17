@@ -1,4 +1,4 @@
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, createLogger, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, createLogger, scopeForChannel, type ActorVisibilityScope, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createMessageWithThread } from "./create-channels"
 import {
@@ -54,8 +54,8 @@ async function humanMessageConfirmation(
     localWakes?: AgentWakeCommand[]
   },
   status: number,
+  profileScope: ActorVisibilityScope,
   prefetchedAuthorProfile?: CommunityResourceProfile,
-  profileMask?: { viewerId: string; serverId?: string | null },
 ): Promise<Response> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
   const allMessages = [message, ...(payload.relatedMessages ?? [])]
@@ -65,7 +65,7 @@ async function humanMessageConfirmation(
     && requiredProfileIds.length === 1
     && requiredProfileIds[0] === prefetchedAuthorProfile.id
       ? [prefetchedAuthorProfile]
-      : await readCommunityMessageProfiles(db, allMessages, undefined, profileMask)
+      : await readCommunityMessageProfiles(db, allMessages, profileScope)
   return Response.json(
     CommunityMessagePostedSchema.parse({
       contractVersion: contract,
@@ -217,8 +217,8 @@ export async function handleHumanSend(
         ...(localWakes ? { localWakes } : {}),
       },
       created.deduped ? 200 : 201,
+      { kind: "server", serverId: target.serverId, viewerId: userId },
       created.deduped ? undefined : created.authorResourceProfile,
-      { viewerId: userId, serverId: target.serverId },
     )
   }
 
@@ -251,8 +251,10 @@ export async function handleHumanSend(
         deduped: true,
       },
       200,
-      undefined,
-      { viewerId: userId, serverId: resolved.value.access.channel?.serverId ?? null },
+      scopeForChannel(userId, {
+        serverId: resolved.value.access.channel?.serverId ?? null,
+        type: resolved.value.access.channel?.type ?? target.kind,
+      }),
     )
   }
 
@@ -318,8 +320,11 @@ export async function handleHumanSend(
       ...(localWakes ? { localWakes } : {}),
     },
     201,
+    scopeForChannel(userId, {
+      serverId: resolvedChannel?.serverId ?? null,
+      type: resolvedChannel?.type ?? target.kind,
+    }),
     result.deduped ? undefined : result.authorResourceProfile,
-    { viewerId: userId, serverId: resolvedChannel?.serverId ?? null },
   )
 }
 
@@ -369,7 +374,10 @@ export async function sendHumanForwardedMessage(
     params.target.channelId,
     { ...mapped, deduped: created.deduped },
     created.deduped ? 200 : 201,
+    scopeForChannel(params.authorId, {
+      serverId: "serverId" in params.target ? params.target.serverId : null,
+      type: params.target.kind,
+    }),
     created.deduped ? undefined : created.authorResourceProfile,
-    { viewerId: params.authorId, serverId: "serverId" in params.target ? params.target.serverId : null },
   )
 }

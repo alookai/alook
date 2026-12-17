@@ -40,7 +40,7 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityUserProfile: {
         ...actual.queries.communityUserProfile,
-        resolveHiddenBotIdsForViewer: async (_db: unknown, _viewerId: string, bots: Array<{ id: string }>) => {
+        resolveHiddenBotIds: async (_db: unknown, _scope: unknown, bots: Array<{ id: string }>) => {
           const isHidden = await mockGetListBotVisible()
           return isHidden ? new Set(bots.map((b) => b.id)) : new Set<string>()
         },
@@ -48,6 +48,7 @@ vi.mock("@alook/shared/db", async () => {
       communityMember: {
         ...actual.queries.communityMember,
         getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
+        listMemberServerIds: async () => [],
       },
       communityFriendship: {
         ...actual.queries.communityFriendship,

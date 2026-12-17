@@ -31,7 +31,7 @@ import {
   markIdentityOffline,
   scheduleHeartbeatAlarm,
 } from "./machine-lifecycle"
-import { broadcastToAudience } from "./presence-typing"
+import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 
 function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
@@ -269,14 +269,13 @@ export async function handleReadyFrame(
     }
     await Promise.allSettled(
       activityChanges.map(({ botUserId, statusEmoji, statusText }) =>
-        broadcastToAudience(context, botUserId, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: botUserId,
-          statusEmoji,
-          statusText,
-          isBot: true,
-        }, { ownerUserId: identity.userId })
-      )
+        broadcastBotStatusUpdate(
+          context,
+          botUserId,
+          { statusEmoji, statusText },
+          identity.userId,
+        ),
+      ),
     )
 
     const summary = await summaryWithOverlay(context, machine)

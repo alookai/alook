@@ -161,7 +161,6 @@ export {
 export {
   parseGroupDmName,
   postGroupDmSystemMessage,
-  serializeGroupDmConversation,
   validateGroupDmInvitees,
   type ApiGroupDmNameResult,
   type ApiInviteeValidationResult,
@@ -218,14 +217,11 @@ export {
   generateApiId,
   groupAttachments,
   groupReactions,
-  mapMemberForApi,
   parseBoundedInt,
   parseMemberCursor,
   parseMemberSearchCursor,
   projectMessageWireType,
   supportsSidebarThreads,
-  type ApiMappedMember,
-  type ApiMemberRow,
   type ApiMemberSearchCursor,
   type ApiMessageWireType,
 } from "./member-dto"
@@ -337,7 +333,6 @@ export {
   fetchUserPresence,
   resolveFriendPresence,
   toFriendCard,
-  toMemberStatus,
   type ApiFriendPeerRow,
 } from "./presence"
 export {

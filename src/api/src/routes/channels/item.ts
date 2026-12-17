@@ -6,6 +6,7 @@ import {
   readCommunityForumRows,
   readCommunityThreadsResource,
 } from "../../services/conversation-entry"
+import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
@@ -408,9 +409,10 @@ export const channelItemRoutes = new Hono<AppEnv>()
         isPrivate
           ? queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
           : queries.communityMember.listMemberUserIds(db, channel.serverId),
-        queries.communityUserProfile.resolveHiddenBotIdsByUserIds(db, "", preservedAdminBotIds, {
-          serverId: channel.serverId,
-        }),
+        getActorEgress(c, db, "").resolveHiddenByUserIds(
+          { kind: "broadcast_server", serverId: channel.serverId },
+          preservedAdminBotIds,
+        ),
       ])
       const visiblePreserved = preservedAdminBotIds.filter((botId) => !hiddenPreserved.has(botId))
       await Promise.all(

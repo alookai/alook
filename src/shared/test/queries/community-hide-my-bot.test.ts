@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url"
 import Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { describe, expect, it } from "vitest"
-import { HUMAN_STATUS_PRESETS, pickMaskedBotStatus } from "../../src/community/status-presets"
+import { HUMAN_STATUS_PRESETS } from "../../src/community/status-presets"
+import { pickMaskedBotStatus } from "../../src/community/actor-egress"
 import type { Database } from "../../src/db"
 import * as botFollow from "../../src/db/queries/community/bot-follow"
 import * as markQueries from "../../src/db/queries/community/mark"
@@ -196,6 +197,7 @@ describe("hide my bots D1 queries & security invariants", () => {
     })
 
     const maskedProfiles = await userProfile.getResourceProfiles(db, ["bot_a1", "owner_a"], {
+      kind: "server",
       viewerId: "stranger_u",
       serverId: "srv_hidden",
     })
@@ -211,6 +213,7 @@ describe("hide my bots D1 queries & security invariants", () => {
     expect(maskedBot?.ownerUserId).toBeUndefined()
 
     const unmaskedProfiles = await userProfile.getResourceProfiles(db, ["bot_a1"], {
+      kind: "server",
       viewerId: "stranger_u",
       serverId: "srv_open",
     })

@@ -3,10 +3,8 @@ import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
-import {
-  broadcastToAudience,
-  notifyUserDO,
-} from "./presence-typing"
+import { notifyUserDO } from "./presence-typing"
+import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import {
   prepareActivityProfileUpsert,
   prepareQuotaReplace,
@@ -340,13 +338,12 @@ export async function handleActivityFrame(
           { route: "ws-do:agent-activity-profile" },
         )
         context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
-        await broadcastToAudience(context, agentId, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: agentId,
-          statusEmoji: preset.emoji,
-          statusText: preset.text,
-          isBot: true,
-        }, { ownerUserId: identity.userId })
+        await broadcastBotStatusUpdate(
+          context,
+          agentId,
+          { statusEmoji: preset.emoji, statusText: preset.text },
+          identity.userId,
+        )
         return
       }
       const statements: D1PreparedStatement[] = []
@@ -413,13 +410,12 @@ export async function handleActivityFrame(
         && (results[profileStatementIndex]?.meta.changes ?? 0) > 0
       ) {
         context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
-        await broadcastToAudience(context, agentId, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: agentId,
-          statusEmoji: preset.emoji,
-          statusText: preset.text,
-          isBot: true,
-        }, { ownerUserId: identity.userId })
+        await broadcastBotStatusUpdate(
+          context,
+          agentId,
+          { statusEmoji: preset.emoji, statusText: preset.text },
+          identity.userId,
+        )
       }
     },
   })

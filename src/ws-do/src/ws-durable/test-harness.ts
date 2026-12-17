@@ -319,7 +319,8 @@ vi.mock("@alook/shared/db", async () => {
         updateProfile: (...a: any[]) =>
           mockUpdateProfile(...(a as [unknown, string, { statusEmoji?: string | null; statusText?: string | null }])),
         getProfile: (...a: any[]) => mockGetProfile(...(a as [unknown, string])),
-        getResourceProfiles: (...a: [unknown, readonly string[]]) => mockGetResourceProfiles(...a),
+        getResourceProfiles: (...a: [unknown, readonly string[], unknown?]) =>
+          mockGetResourceProfiles(...(a.slice(0, 2) as [unknown, readonly string[]])),
         resolveHiddenBotChannelKeys: (...a: [unknown, readonly { botId: string; channelId: string }[]]) =>
           mockResolveHiddenBotChannelKeys(...a),
       },

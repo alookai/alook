@@ -1,7 +1,8 @@
-import { canManageServer, canonicalCommunityUserImage, CommunityResourceWsEventSchema, evaluateChannelCapability, isChannelPermission, isGroupDm, isHiddenServerBotRow, isThread, isUniqueConstraintError, normalizeChannelPostingPolicy, resolveChannelPermission, WS_EVENTS } from "@alook/shared"
+import { canManageServer, CommunityResourceWsEventSchema, evaluateChannelCapability, isChannelPermission, isGroupDm, isHiddenServerBotRow, isThread, isUniqueConstraintError, normalizeChannelPostingPolicy, resolveChannelPermission, WS_EVENTS } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import {
   readCommunityResourceBundle,
   type ApiPrefetchedBundleChannel,
@@ -58,24 +59,14 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       access.value.isPrivate,
     )
 
+    const egress = getActorEgress(c, db, userId)
     return c.json({
       channelId: anchor.id,
       postingPolicy: state.postingPolicy,
       botDefaultPermission: state.botDefaultPermission,
       overrides: state.overrides.map((row) => ({
-        userId: row.userId,
+        ...egress.projectChannelActor(row),
         permission: row.permission,
-        name: row.name,
-        discriminator: row.discriminator,
-        avatar: canonicalCommunityUserImage(row.userId, row.image, row.avatarVersion ?? 0) ?? "",
-        avatarVersion: row.avatarVersion ?? 0,
-        role: row.role,
-        kind:
-          row.isBot && row.ownerHideMyBots === false && row.ownerUserId === userId
-            ? ("bot" as const)
-            : ("human" as const),
-        addedBy: row.addedBy,
-        addedAt: row.addedAt,
       })),
       readOnlyUserIds: state.readOnlyUserIds,
       noAccessUserIds: state.noAccessUserIds,
@@ -354,6 +345,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const resources = await readCommunityResourceBundle(db, userId, {
       channelIds: [channelId],
       ...(channelRow?.serverId ? { serverIds: [channelRow.serverId] } : {}),
+      alwaysHideNonFriendBots: !channelRow?.serverId && channelRow?.type !== "work_thread",
       messageIds: pins.map((row) => row.id),
       ...(prefetchedChannels ? { prefetchedChannels } : {}),
       ...(prefetchedMessages ? { prefetchedMessages } : {}),
@@ -463,20 +455,11 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     }
 
     const rows = await queries.communityChannel.listChannelPosters(db, anchor.id, anchor.serverId)
+    const egress = getActorEgress(c, db, userId)
     return c.json({
       channelId: anchor.id,
       postingPolicy: normalizeChannelPostingPolicy(anchor.postingPolicy),
-      posters: rows.map((row) => ({
-        userId: row.userId,
-        name: row.name,
-        discriminator: row.discriminator,
-        avatar: canonicalCommunityUserImage(row.userId, row.image, row.avatarVersion ?? 0) ?? "",
-        avatarVersion: row.avatarVersion ?? 0,
-        role: row.role,
-        kind: row.isBot && row.ownerHideMyBots === false ? ("bot" as const) : ("human" as const),
-        addedBy: row.addedBy,
-        addedAt: row.addedAt,
-      })),
+      posters: rows.map((row) => egress.projectChannelActor(row)),
     })
   })
   .post("/:id/posters", requireHumanAuth(), async (c) => {

@@ -2,6 +2,7 @@ import { createLogger, isReservedServerName, isServerDefaultNotificationLevel, i
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
@@ -466,11 +467,9 @@ export const serverCoreRoutes = new Hono<AppEnv>()
         case "target_not_member":
           return c.json({ error: "target user is not a member of this server" }, 400)
         case "target_is_bot": {
-          const isHidden = await queries.communityUserProfile.isBotHiddenForViewer(
-            db,
-            authUser.userId,
+          const isHidden = await getActorEgress(c, db, authUser.userId).isBotHiddenById(
+            { kind: "server", serverId, viewerId: authUser.userId },
             targetUserId,
-            { serverId },
           )
           return c.json(
             {

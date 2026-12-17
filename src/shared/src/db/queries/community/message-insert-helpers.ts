@@ -1,6 +1,6 @@
+import { canonicalCommunityUserImage } from "../../../community/actor-egress";
 import {
   CommunityResourceProfileSchema,
-  canonicalCommunityUserImage,
   type CommunityResourceProfile,
 } from "../../../community/resources";
 

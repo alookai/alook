@@ -10,6 +10,7 @@ import {
   serverRoomDoName,
 } from "./scope-room"
 import { createPrimaryDb, normalizeBrowserPayload } from "./typing-fanout"
+import { filterPresenceSnapshotBots } from "./ws-actor-egress"
 
 export {
   handleClientTypingStart,
@@ -286,13 +287,18 @@ export function handleClientFocusSet(
               ...roomOnline.filter((id) => id !== state.userId && !d1BotIdSet.has(id)),
               ...d1Bots.onlineBotUserIds.filter((id) => id !== state.userId),
             ].sort()
-            const visibleScopeIds = d1Bots.visibleBotUserIds ?? d1Bots.botUserIds
+            const { scopeUserIds, botStatuses } = filterPresenceSnapshotBots({
+              viewerId: state.userId,
+              candidateBotIds: d1Bots.visibleBotUserIds ?? d1Bots.botUserIds,
+              botStatuses: d1Bots.botStatuses,
+              mode: { kind: "pre_filtered_server" },
+            })
             sendPresenceSnapshotFrame(context, ws, {
               onlineUserIds,
               scope: "server",
               serverId: authorizedServerId,
-              scopeUserIds: visibleScopeIds.filter((id) => id !== state.userId),
-              botStatuses: d1Bots.botStatuses.filter((entry) => entry.userId !== state.userId),
+              scopeUserIds,
+              botStatuses,
             })
           } else {
             sendPresenceSnapshotFrame(context, ws, {
@@ -792,16 +798,11 @@ export function enqueueUserPresenceTransition(
 async function listDirectPresencePeerIds(
   db: Database,
   userId: string,
-  opts?: { includeGroupDmPeers?: boolean; includeDmPeers?: boolean },
 ): Promise<string[]> {
   const [friendIds, dmPeerIds, groupDmPeerIds] = await Promise.all([
     queries.communityFriendship.getFriendUserIds(db, userId),
-    opts?.includeDmPeers === false
-      ? Promise.resolve([] as string[])
-      : queries.communityDm.listDmPeerUserIds(db, userId),
-    opts?.includeGroupDmPeers === false
-      ? Promise.resolve([] as string[])
-      : queries.communityDm.listGroupDmPeerUserIds(db, userId),
+    queries.communityDm.listDmPeerUserIds(db, userId),
+    queries.communityDm.listGroupDmPeerUserIds(db, userId),
   ])
   const unique = new Set<string>(friendIds)
   for (const peerId of dmPeerIds) {
@@ -817,53 +818,26 @@ export async function broadcastToAudience(
   context: WsDurableContext,
   userId: string,
   payload: unknown,
-  opts?: { ownerUserId?: string },
 ): Promise<boolean> {
   const normalized = normalizeBrowserPayload(context, payload)
   if (!normalized.ok) return true
-  const outboundPayload = normalized.payload as {
+  const wirePayload = normalized.payload as {
     type?: string
     online?: boolean
-    isBot?: boolean
   }
-  const isBotStatusUpdate =
-    outboundPayload.type === WS_EVENTS.STATUS_UPDATE && outboundPayload.isBot === true
   const db = createDb(context.env.DB)
   const [serverIdsResult, peerIdsResult] = await Promise.allSettled([
     withD1Retry(
-      () =>
-        isBotStatusUpdate
-          ? queries.communityMember.listVisibleServerIdsForBot(db, userId)
-          : queries.communityMember.listServerIdsForUser(db, userId),
+      () => queries.communityMember.listServerIdsForUser(db, userId),
       { route: "ws-do:broadcast-audience-servers" },
     ),
     withD1Retry(
-      () =>
-        listDirectPresencePeerIds(db, userId, {
-          includeGroupDmPeers: !isBotStatusUpdate,
-          includeDmPeers: !isBotStatusUpdate,
-        }),
+      () => listDirectPresencePeerIds(db, userId),
       { route: "ws-do:broadcast-audience-peers" },
     ),
   ])
   const serverIds = serverIdsResult.status === "fulfilled" ? serverIdsResult.value : []
-  const rawPeerIds = peerIdsResult.status === "fulfilled" ? peerIdsResult.value : []
-  const ownerUserId = opts?.ownerUserId
-  const peerIds =
-    isBotStatusUpdate
-    && typeof ownerUserId === "string"
-    && ownerUserId.length > 0
-    && ownerUserId !== userId
-      ? [...new Set([...rawPeerIds, ownerUserId])]
-      : rawPeerIds
-
-  const wirePayload =
-    outboundPayload.type === WS_EVENTS.STATUS_UPDATE && "isBot" in outboundPayload
-      ? (() => {
-          const { isBot: _isBot, ...rest } = outboundPayload as Record<string, unknown>
-          return rest as typeof outboundPayload
-        })()
-      : outboundPayload
+  const peerIds = peerIdsResult.status === "fulfilled" ? peerIdsResult.value : []
 
   let allServerPresenceOk = serverIdsResult.status === "fulfilled"
   await settleInBatches(serverIds, async (serverId) => {
@@ -946,8 +920,13 @@ export async function sendPresenceSnapshot(
   const humanPeerIds = directIds.filter((id) => !botUserIds.has(id))
   const onlineHumanIds = await checkHumansOnlineWithRelay(context, humanPeerIds)
   const onlineUserIds = [...onlineBotUserIds, ...onlineHumanIds].sort()
-  const visibleDirectBotStatuses = botStatuses.filter((entry) => revealedBotPeerIds.has(entry.userId))
-  const visibleDirectScopeIds = [...botUserIds].filter((id) => revealedBotPeerIds.has(id))
+  const { scopeUserIds: visibleDirectScopeIds, botStatuses: visibleDirectBotStatuses } =
+    filterPresenceSnapshotBots({
+      viewerId: userId,
+      candidateBotIds: botUserIds,
+      botStatuses,
+      mode: { kind: "direct_allowlist", revealedBotIds: revealedBotPeerIds },
+    })
   sendPresenceSnapshotFrame(context, ws, d1BotStateFailed
     ? { onlineUserIds }
     : {
