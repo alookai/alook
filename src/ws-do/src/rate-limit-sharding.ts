@@ -1,7 +1,8 @@
-import type { RateLimitResult } from "@alook/shared"
+import { BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC, type RateLimitResult } from "@alook/shared"
 
 export const RATE_LIMIT_SHARD_COUNT = 16
 export const SHARDED_WINDOW_MAX_MS = 60_000
+export const SHARDED_COALESCE_WINDOW_MAX_MS = BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC * 1_000
 export const MAX_KEYS_PER_SCOPE_PER_SHARD = 4_096
 export const MAX_SCOPES_PER_SHARD = 64
 
@@ -29,8 +30,12 @@ export function isPositiveFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
 }
 
-export function isShardedFixedWindow(windowMs: number): boolean {
-  return isPositiveFiniteNumber(windowMs) && windowMs <= SHARDED_WINDOW_MAX_MS
+export function isShardedFixedWindow(windowMs: number, scope?: string): boolean {
+  if (!isPositiveFiniteNumber(windowMs)) return false
+  if (scope && EVICT_OLDEST_ON_FULL_SCOPES.has(scope)) {
+    return windowMs <= SHARDED_COALESCE_WINDOW_MAX_MS
+  }
+  return windowMs <= SHARDED_WINDOW_MAX_MS
 }
 
 function hashShardInput(input: string): number {

@@ -395,10 +395,11 @@ export async function allowBotImTriggerSender(
   nowMs = Date.now(),
 ): Promise<
   | { ok: true; webhook: StoredBotWebhook; added: boolean }
-  | { ok: false; code: "not_found" | "limit_exceeded" }
+  | { ok: false; code: "not_found" | "not_im" | "limit_exceeded" }
 > {
   const existing = await getBotWebhookById(db, ownerUserId, botUserId, triggerId)
   if (!existing) return { ok: false, code: "not_found" }
+  if (existing.category !== "im") return { ok: false, code: "not_im" }
 
   const normalized = senderId.trim()
   if (existing.config.allowedSenders.includes(normalized)) {
@@ -436,7 +437,7 @@ export async function updateBotImDaemonStatus(
   },
 ): Promise<StoredBotWebhook | null> {
   const existing = await getBotWebhookById(db, ownerUserId, botUserId, triggerId)
-  if (!existing) return null
+  if (!existing || existing.category !== "im") return null
   const nowMs = patch.nowMs ?? Date.now()
   const nextConfig: BotImConfig = {
     ...existing.config,

@@ -605,6 +605,67 @@ describe("community bots webhook and IM trigger routes", () => {
     )
     expect(imPatchRes.status).toBe(400)
 
+    // 3b. Symmetrically reject IM access settings & allow-sender on webhook triggers (never wipe payloadFilter/coalesce)
+    const whImCreateRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({
+          name: "GH Bad IM Field",
+          provider: "github",
+          accessPolicy: "anyone",
+          payloadFilter,
+          coalesce,
+        }),
+      },
+      makeEnv(),
+    )
+    expect(whImCreateRes.status).toBe(400)
+
+    mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
+    const whImPatchRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1",
+      {
+        method: "PATCH",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ accessPolicy: "anyone", payloadFilter }),
+      },
+      makeEnv(),
+    )
+    expect(whImPatchRes.status).toBe(400)
+    expect(mockUpdateBotWebhook).toHaveBeenCalledTimes(1)
+
+    mockAllowBotImTriggerSender.mockResolvedValueOnce({ ok: false, code: "not_im" })
+    const whAllowSenderRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/allow-sender",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ senderId: "U999" }),
+      },
+      makeEnv(),
+    )
+    expect(whAllowSenderRes.status).toBe(400)
+    await expect(whAllowSenderRes.json()).resolves.toMatchObject({
+      error: {
+        code: "invalid_input",
+        message: "Allow-sender is only supported on IM triggers",
+      },
+    })
+
     // 4. POST /:id/webhooks/:webhookId/test bypasses payloadFilter and coalesce
     mockGetBotWebhookById.mockResolvedValueOnce(
       makeWebhookRow({

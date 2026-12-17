@@ -6,6 +6,7 @@ import {
   MAX_SCOPES_PER_SHARD,
   RATE_LIMIT_SHARD_COUNT,
   resolveRateLimitShardName,
+  SHARDED_COALESCE_WINDOW_MAX_MS,
   SHARDED_WINDOW_MAX_MS,
   ShardedFixedWindowStore,
 } from "./rate-limit-sharding"
@@ -25,6 +26,11 @@ describe("rate-limit sharding", () => {
     expect(isShardedFixedWindow(SHARDED_WINDOW_MAX_MS)).toBe(true)
     expect(isShardedFixedWindow(SHARDED_WINDOW_MAX_MS + 1)).toBe(false)
     expect(isShardedFixedWindow(3_600_000)).toBe(false)
+    expect(isShardedFixedWindow(120_000, "webhook:ingest")).toBe(false)
+    expect(isShardedFixedWindow(120_000, "auth:otpSend")).toBe(false)
+    expect(isShardedFixedWindow(120_000, "webhook:coalesce")).toBe(true)
+    expect(isShardedFixedWindow(SHARDED_COALESCE_WINDOW_MAX_MS, "webhook:coalesce")).toBe(true)
+    expect(isShardedFixedWindow(SHARDED_COALESCE_WINDOW_MAX_MS + 1, "webhook:coalesce")).toBe(false)
     expect(isShardedFixedWindow(0)).toBe(false)
     expect(isShardedFixedWindow(-10)).toBe(false)
   })

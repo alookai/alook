@@ -372,6 +372,20 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(fetched?.payloadFilter).toEqual(payloadFilter)
     expect(fetched?.coalesce).toEqual(coalesce)
 
+    // allowBotImTriggerSender MUST reject non-IM webhook triggers without touching config_json
+    const allowOnWebhook = await allowBotImTriggerSender(
+      db,
+      "owner_1",
+      "bot_1",
+      created.webhook.id,
+      "tg:999",
+      baseMs + 500,
+    )
+    expect(allowOnWebhook).toEqual({ ok: false, code: "not_im" })
+    const afterRejectedAllow = await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id)
+    expect(afterRejectedAllow?.payloadFilter).toEqual(payloadFilter)
+    expect(afterRejectedAllow?.coalesce).toEqual(coalesce)
+
     // Ignored delivery must NOT bump last_triggered_at_ms
     const ignoredDelivery = await createBotWebhookDelivery(db, {
       webhookId: created.webhook.id,

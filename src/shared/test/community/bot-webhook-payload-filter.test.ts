@@ -263,13 +263,48 @@ describe("BotWebhookPayloadFilterSchema & matchesWebhookPayloadFilter", () => {
       }),
     ).toBe(false)
 
-    // Non-JSON / undefined payload fails closed on positive rules
+    // Non-JSON / non-object payloads fail closed across ALL operators (including neq, not_in, exists:false)
+    for (const nonObj of [undefined, null, "plain text", 42, true]) {
+      expect(
+        matchesWebhookPayloadFilter(nonObj, {
+          match: "all",
+          rules: [{ path: "level", op: "eq", value: "error" }],
+        }),
+      ).toBe(false)
+      expect(
+        matchesWebhookPayloadFilter(nonObj, {
+          match: "all",
+          rules: [{ path: "workflow_run.name", op: "neq", value: "Cache Cleanup" }],
+        }),
+      ).toBe(false)
+      expect(
+        matchesWebhookPayloadFilter(nonObj, {
+          match: "all",
+          rules: [{ path: "workflow_run.name", op: "not_in", value: ["Cache Cleanup"] }],
+        }),
+      ).toBe(false)
+      expect(
+        matchesWebhookPayloadFilter(nonObj, {
+          match: "all",
+          rules: [{ path: "missing.field", op: "exists", value: false }],
+        }),
+      ).toBe(false)
+    }
+
+    // Valid empty JSON object `{}` still evaluates missing fields as true for neq / not_in / exists:false
     expect(
-      matchesWebhookPayloadFilter(undefined, {
-        match: "all",
-        rules: [{ path: "level", op: "eq", value: "error" }],
-      }),
-    ).toBe(false)
+      matchesWebhookPayloadFilter(
+        {},
+        {
+          match: "all",
+          rules: [
+            { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
+            { path: "workflow_run.name", op: "not_in", value: ["Cache Cleanup"] },
+            { path: "missing.field", op: "exists", value: false },
+          ],
+        },
+      ),
+    ).toBe(true)
   })
 })
 

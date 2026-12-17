@@ -569,4 +569,34 @@ describe("RateLimitDurableObject", () => {
     expect(mock.kv.get("automation") as number[]).toHaveLength(1)
     expect(mock.getAlarm()).toBe(Date.now() + 24 * 3_600_000)
   })
+
+  it("accepts webhook:coalesce up to 1h on /check-sharded with zero DO storage writes and rejects >1h or non-coalesce >60s", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    const postSharded = (body: Record<string, unknown>) =>
+      limiter.fetch(
+        new Request("http://internal/check-sharded", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      )
+
+    const first = await postSharded({ scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_000, max: 1 })
+    expect(first.status).toBe(200)
+    expect(await first.json()).toEqual({ allowed: true })
+
+    const second = await postSharded({ scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_000, max: 1 })
+    expect(second.status).toBe(200)
+    expect(await second.json()).toEqual({ allowed: false, retryAfterSec: 3600 })
+    expect(mock.counts.put).toBe(0)
+    expect(mock.counts.setAlarm).toBe(0)
+
+    const tooLong = await postSharded({ scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_001, max: 1 })
+    expect(tooLong.status).toBe(400)
+
+    const otherLong = await postSharded({ scope: "webhook:ingest", key: "tok_1", windowMs: 120_000, max: 60 })
+    expect(otherLong.status).toBe(400)
+  })
 })

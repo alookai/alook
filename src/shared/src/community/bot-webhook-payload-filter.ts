@@ -232,6 +232,7 @@ export function matchesWebhookPayloadFilter(
   filter: BotWebhookPayloadFilter | null | undefined,
 ): boolean {
   if (!filter || filter.rules.length === 0) return true
+  if (payload === null || typeof payload !== "object") return false
   if (filter.match === "any") {
     return filter.rules.some((rule) => evaluateRule(payload, rule))
   }

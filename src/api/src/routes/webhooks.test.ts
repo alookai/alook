@@ -458,6 +458,59 @@ describe("POST /api/webhooks/bot/:token", () => {
     )
     expect(plainTextRes.status).toBe(200)
     await expect(plainTextRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
+
+    // 6. Generic negative operators (neq, not_in, exists:false) fail closed on non-JSON and malformed JSON,
+    //    while passing on valid JSON object `{}` with missing fields.
+    mockGetBotWebhookByTokenHash.mockResolvedValue(
+      makeWebhookRow({
+        provider: "generic",
+        signingSecretEnc: null,
+        payloadFilter: {
+          match: "all",
+          rules: [
+            { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
+            { path: "workflow_run.name", op: "not_in", value: ["Auto-Tag"] },
+            { path: "debug", op: "exists", value: false },
+          ],
+        },
+      }),
+    )
+
+    const plainTextNegRes = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "plain text spam",
+      },
+      env,
+    )
+    expect(plainTextNegRes.status).toBe(200)
+    await expect(plainTextNegRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
+
+    const malformedJsonNegRes = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{broken-json",
+      },
+      env,
+    )
+    expect(malformedJsonNegRes.status).toBe(200)
+    await expect(malformedJsonNegRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
+
+    const emptyObjNegRes = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+      env,
+    )
+    expect(emptyObjNegRes.status).toBe(200)
+    await expect(emptyObjNegRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
   })
 
   it("coalesces burst webhooks with immediate-first dispatch, 0 D1 writes on suppression, distinct-key isolation, and eventType fallback", async () => {

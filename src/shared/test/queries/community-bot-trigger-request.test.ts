@@ -296,5 +296,28 @@ describe("bot trigger requests on real migrated SQLite", () => {
         reason: "Should fail on IM update",
       }),
     ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "coalesce" } })
+
+    // Symmetrically reject IM access fields on webhook create & update proposals
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-wh-im-create",
+        action: "create",
+        provider: "github",
+        name: "Bad GH",
+        accessPolicy: "anyone",
+        instruction: "",
+        reason: "Should fail on webhook create",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "accessPolicy" } })
+
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-wh-im-upd",
+        action: "update",
+        targetTriggerId: existingWebhook.webhook.id,
+        allowedSenders: ["tg:123"],
+        reason: "Should fail on webhook update",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "allowedSenders" } })
   })
 })

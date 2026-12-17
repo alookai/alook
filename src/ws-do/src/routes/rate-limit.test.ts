@@ -142,6 +142,54 @@ describe("ws-do router", () => {
       expect(res.status).toBe(200)
     })
 
+    it("routes webhook:coalesce windows up to 1h (120s and 3600s) to wnam-shard DOs via /check-sharded without creating per-key durable DOs", async () => {
+      for (const windowMs of [120_000, 3_600_000]) {
+        rateLimitMock.idFromName.mockClear()
+        rateLimitMock.stubFetch.mockClear()
+        rateLimitMock.stubFetch.mockResolvedValueOnce(
+          new Response(JSON.stringify({ allowed: true }), { status: 200 }),
+        )
+        const res = await handler.fetch(
+          new Request("http://localhost/rate-limit/check", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "webhook:coalesce", key: "wh_1:abc", windowMs, max: 1 }),
+          }),
+          env as any,
+        )
+        expect(res.status).toBe(200)
+        expect(rateLimitMock.idFromName).toHaveBeenCalledWith(
+          resolveRateLimitShardName("webhook:coalesce", "wh_1:abc"),
+        )
+        const internal = rateLimitMock.stubFetch.mock.calls[0][0] as Request
+        expect(internal.url).toBe("http://internal/check-sharded")
+        expect(await internal.json()).toEqual({
+          scope: "webhook:coalesce",
+          key: "wh_1:abc",
+          windowMs,
+          max: 1,
+        })
+      }
+
+      // Non-coalesce scope with windowMs = 120_000 remains on durable per-key DO
+      rateLimitMock.idFromName.mockClear()
+      rateLimitMock.stubFetch.mockClear()
+      rateLimitMock.stubFetch.mockResolvedValueOnce(
+        new Response(JSON.stringify({ allowed: true }), { status: 200 }),
+      )
+      const ingestRes = await handler.fetch(
+        new Request("http://localhost/rate-limit/check", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "webhook:ingest", key: "tok_1", windowMs: 120_000, max: 60 }),
+        }),
+        env as any,
+      )
+      expect(ingestRes.status).toBe(200)
+      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("wnam:webhook:ingest:tok_1")
+      expect((rateLimitMock.stubFetch.mock.calls[0][0] as Request).url).toBe("http://internal/check")
+    })
+
     it("returns 503 and logs warn without raw key on RATE_LIMIT_DO disconnect", async () => {
       rateLimitMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
       const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {

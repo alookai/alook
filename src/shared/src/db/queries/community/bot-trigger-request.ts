@@ -116,6 +116,28 @@ export async function submitBotTriggerRequest(
         { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
       )
     }
+    if (
+      meta.category !== "im"
+      && (
+        input.accessPolicy !== undefined
+        || input.allowedSenders !== undefined
+        || input.requireMentionInGroups !== undefined
+      )
+    ) {
+      throw new BotTriggerRequestError(
+        "INVALID_PROPOSAL",
+        "IM access settings are only supported on IM triggers",
+        400,
+        {
+          field:
+            input.accessPolicy !== undefined
+              ? "accessPolicy"
+              : input.allowedSenders !== undefined
+                ? "allowedSenders"
+                : "requireMentionInGroups",
+        },
+      )
+    }
     if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
       throw new BotTriggerRequestError(
         "INVALID_PROPOSAL",
@@ -173,6 +195,28 @@ export async function submitBotTriggerRequest(
           "Payload filters and coalescing are only supported on webhook triggers",
           400,
           { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
+        )
+      }
+      if (
+        meta.category !== "im"
+        && (
+          input.accessPolicy !== undefined
+          || input.allowedSenders !== undefined
+          || input.requireMentionInGroups !== undefined
+        )
+      ) {
+        throw new BotTriggerRequestError(
+          "INVALID_PROPOSAL",
+          "IM access settings are only supported on IM triggers",
+          400,
+          {
+            field:
+              input.accessPolicy !== undefined
+                ? "accessPolicy"
+                : input.allowedSenders !== undefined
+                  ? "allowedSenders"
+                  : "requireMentionInGroups",
+          },
         )
       }
       if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
