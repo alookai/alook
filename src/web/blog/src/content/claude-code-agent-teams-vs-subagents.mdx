@@ -1,0 +1,191 @@
+export const metadata = {
+  slug: "claude-code-agent-teams-vs-subagents",
+  title: "Claude Code Agent Teams vs Subagents: Architecture, Limits, and Team Scale",
+  seoTitle: "Claude Code Agent Teams vs Subagents: Setup & Tradeoffs",
+  date: "2026-12-17",
+  author: "Alook Team",
+  excerpt:
+    "Compare Claude Code Agent Teams vs Subagents in 2026: context windows, messaging, token costs, tmux limits, and when to move work into shared team rooms.",
+  readingTime: "10 min read",
+  image: "/blog/claude-code-agent-teams-vs-subagents/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "What is the main difference between Claude Code subagents and Agent Teams?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "A Claude Code subagent runs a scoped task in its own context window and reports a summary back to the parent session. Agent Teams (enabled via CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) spawn independent Claude Code sessions that share a task list and message each other directly under a lead session. Subagents are lower-cost and ideal for read-only lookups or isolated checks; Agent Teams fit multi-part work where parallel workers need to negotiate findings mid-run.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do Claude Code Agent Teams use significantly more tokens than subagents?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Every teammate in an Agent Team runs as a full independent Claude Code session with its own context window, system prompt, project rules, and conversation turns. On Pro or Max five-hour limits, a four-worker Agent Team burns allowance several times faster than a single session with focused subagents. Reserve Agent Teams for tasks that genuinely parallelize cleanly.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How do you enable Claude Code Agent Teams and avoid tmux or split-pane headaches?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Set CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 in your environment or settings.json. You can run teammates in-process inside one terminal or across split tmux panes, and you should give concurrent editors separate Git worktrees so workers never overwrite the same files. When tmux panes grow noisy or a teammate stalls, inspect the shared task list, message the stalled worker directly, or shut down the team cleanly before merging.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can Claude Code Agent Teams include OpenAI Codex or a human teammate's local agent?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Claude Code Agent Teams coordinate Claude Code sessions on one developer's machine and one Anthropic account. They cannot invite a coworker's Codex CLI, Cursor agent, or a non-technical reviewer into the same live thread. Once work crosses people or coding runtimes, move the collaboration into a shared workspace like Alook where unlimited teammates ($0/seat) and 9+ local CLIs collaborate in one channel.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "When should I use subagents instead of Agent Teams?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Use subagents whenever your main session just needs a focused finding—like auditing API callers, running a read-only security check, or summarizing logs—without keeping dozens of intermediate file reads in your primary context window. If workers do not need to message each other directly, subagents finish faster and consume far less plan quota.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How do I share what a Claude Code subagent or Agent Team found with a coworker?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Neither subagents nor Agent Teams give teammates live access to your terminal. For a one-off handoff, commit the patch, inspect or redact the local .jsonl transcript in an offline viewer, and send a concise handoff note. For ongoing team reviews where colleagues want to question your local Claude Code or pair it with Codex directly, connect each local agent into a shared Alook room.",
+        },
+      },
+    ],
+  },
+];
+
+![Editorial watercolor illustration showing three stages from left to right: a small helper bot passing a note to a parent bot, three matching bots exchanging notes on a workbench, and two human teammates collaborating at a studio table with two distinct retro-mechanical agents.](/blog/claude-code-agent-teams-vs-subagents/hero.webp)
+
+One Claude Code session starts slowing down as soon as you ask it to audit callers, refactor an API, write migration tests, and check UI regressions in the same context window. By turn twenty, half the window is old grep output and the agent starts forgetting the original constraint.
+
+Claude Code gives you two built-in ways to split the work—**Subagents** and **Agent Teams**—and teams also hit a third boundary the moment a second engineer, a designer, or an OpenAI Codex reviewer needs to join the conversation. Picking the wrong coordination layer either wastes five-hour plan quota on idle panes or traps decisions inside one person's terminal.
+
+> **Quick rule of thumb:** Use **Subagents** when one session just needs focused findings returned cleanly. Use **Agent Teams** (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) when parallel Claude workers must exchange discoveries directly on one laptop. Move to a **shared multi-agent room** like [Alook](/multiplayer-ai) when multiple humans, external clients, or mixed local tools (Claude Code + Codex + Cursor + OpenCode) need to collaborate live in one thread ($0/seat for unlimited humans, zero token markup).
+
+## Subagents vs Agent Teams vs Shared Team Rooms at a glance
+
+Before flipping on experimental flags or wiring up tmux layouts, compare how all three patterns handle context windows, direct messaging, token spend, and human collaboration.
+
+| Dimension | Claude Code Subagents | Claude Code Agent Teams | Shared Team Rooms (Alook) |
+|---|---|---|---|
+| **Best for** | Focused lookups, read-only audits & isolated helper checks | Multi-part solo tasks where parallel Claude workers debate or coordinate | Cross-human, cross-client & cross-runtime (Claude Code + Codex + Cursor) work |
+| **Context & lifecycle** | Isolated child context window; returns summary to parent session | Independent full Claude Code sessions coordinated by a lead session | Persistent named bots with saved room history & local repo context |
+| **Worker-to-worker messaging** | Reports back to parent (named startup workers can message when enabled) | Direct peer-to-peer messages plus a shared task list | Open threaded rooms, channels, forums & side threads for humans and bots |
+| **Token & plan cost** | Low overhead; only the returned summary enters main context | High multiplier; every teammate loads full system context and turns | Zero token markup; each teammate reuses their own local CLI plan |
+| **Runtime & model scope** | Claude models only (Anthropic account or API) | Claude Code sessions only on one owner's machine | 9+ local CLIs (Claude Code, Codex, Cursor, OpenCode, Pi, Grok Build, more) |
+| **Human teammates & clients** | Single developer in one terminal or IDE | Single developer supervising lead and tmux panes | Unlimited servers & human members at $0/seat in any browser or phone app |
+| **Remote & background control** | Tied to active local session (or separate cloud session) | Local terminal / tmux panes; stops when session closes | Remote control local machines from phone or browser + IM bridges & schedules |
+
+## How Claude Code Subagents actually work
+
+A **subagent** is a scoped child worker launched by your main Claude Code session to keep noisy intermediate exploration out of your primary context window. When you ask Claude to find every caller of a deprecated billing helper, the subagent opens thirty files in its own context window, filters out false positives, and returns only the five lines that matter.
+
+### Built-in vs custom subagents
+
+Claude Code ships with lightweight built-in workers (such as read-only Explore and Plan workers) that run one-shot and do not keep resumable IDs. For recurring jobs—like a strict security reviewer, a SQL migration auditor, or a test-coverage verifier—you define custom subagents in `.claude/agents/` with:
+
+- **Dedicated tool allowlists:** Restrict a reviewer subagent to read-only file and grep tools so it cannot accidentally edit source files while auditing.
+- **Per-agent model selection:** Route routine repository scans to a faster, cheaper Claude model while keeping your main session on Opus for architecture decisions.
+- **Resumable agent IDs:** Custom and general-purpose subagents can be resumed inside the parent session when a follow-up question arises instead of re-reading the codebase from scratch.
+
+### Where subagents shine—and where they stop
+
+Subagents are the right default for 80% of solo Claude Code tasks. Because only the concise summary lands back in your main conversation, you avoid context rot and keep five-hour allowance burn predictable.
+
+Subagents stop fitting cleanly when two workers need to negotiate an interface live. If Worker A discovers a schema constraint while Worker B is already drafting the frontend form, a simple parent-child summary loop forces the main session to play telephone between them. For a broader map including separate standalone Claude sessions, see our guide to [Claude Code subagents vs. independent agents](/blog/claude-code-subagents-vs-independent-agents).
+
+## How Claude Code Agent Teams actually work
+
+**Agent Teams** (experimental, opt-in via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) turn one Claude Code session into a **team lead** that spawns multiple independent Claude Code teammate sessions. Unlike classic subagents, teammates share a structured task list and can message each other directly without routing every sentence through the lead.
+
+### Enabling and running an Agent Team cleanly
+
+To test Agent Teams on a real parallel task, add the experimental flag in your shell or project settings:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  }
+}
+```
+
+From there, two operational choices determine whether the session stays calm or collapses into merge conflicts:
+
+1. **Choose in-process vs tmux split panes deliberately.** In-process mode keeps all teammates inside one terminal where you cycle between them with keyboard shortcuts; tmux split panes let you watch every worker stream live side by side, at the cost of screen clutter once you pass three workers.
+2. **Isolate concurrent file edits in Git worktrees.** Agent Teams do not magically prevent two Claude sessions from overwriting the same file on disk. Whenever two teammates edit code in parallel, put each worker in its own Git worktree or strictly non-overlapping directory boundary before starting.
+
+### The three hidden costs of Agent Teams
+
+Teams adopting Agent Teams quickly run into three real-world ceilings that rarely show up in short demos:
+
+- **Fast token multiplication:** Three active teammates plus a lead equals four full Claude Code context windows reading repository files, loading `CLAUDE.md` and `AGENTS.md`, and running test commands. On Claude Pro ($20/month) or Max ($100/month), an unfocused team run can exhaust a five-hour cap before a single pull request is ready.
+- **Stalled or drifting teammates:** One worker can silently wait on an ambiguous requirement or loop on a flaky test while the lead assumes progress is moving. Knowing how to [spot a stalled teammate on a Claude agent team](/blog/claude-agent-teams) becomes mandatory day-two maintenance.
+- **Single-developer, single-vendor ceiling:** Every teammate in a Claude Code Agent Team is still an Anthropic model running under one developer's local terminal. You cannot drop a coworker's OpenAI Codex bot into that tmux pane for an independent second opinion, and a designer or product manager cannot step into your local terminal to clarify a copy decision.
+
+## Practical decision matrix: which setup should you pick?
+
+Match the coordination weight to the real bottleneck on your plate:
+
+1. **Auditing callers, searching logs, or checking a diff in one repo → Subagent.** Lowest token cost, zero tmux overhead, and clean isolation from your main context window.
+2. **Competing hypotheses or genuinely parallel modules on one developer's laptop → Agent Team.** Example: one teammate builds an API endpoint in Worktree A, a second builds unit and integration fixtures in Worktree B, and a third reviews edge cases while messaging both directly—with a clear definition of done and a strict worker cap (2–3 teammates max).
+3. **Cross-runtime review (Claude Code + Codex) or multi-human collaboration → Shared Team Room (Alook).** The moment a second engineer, a product lead, an external client, or a second coding tool like Codex or Cursor needs to inspect evidence, ask questions, and steer work live, terminal panes stop scaling.
+
+## Keeping instructions and transcripts clean across setups
+
+Whichever pattern you run, two hygiene habits prevent wasted turns across parallel workers:
+
+- **Keep standing repo rules crisp and deduplicated.** Both Claude Code (via `CLAUDE.md` and `AGENTS.md`) and Codex read project instructions on every spawned worker. Bloated rule files multiply token burn across every teammate in an Agent Team. Generate or audit clean, concise rules offline with our free [AGENTS.md generator](/tools/agents-md-generator).
+- **Inspect and scrub transcripts before sharing findings.** If you need to hand a teammate the exact debug trail from a local Claude Code subagent or team session, drop the raw `.jsonl` log into our offline [Claude Code session viewer and redactor](/tools/claude-code-session-viewer) to scrub stray API keys, tokens, or emails locally before exporting a clean Markdown handoff.
+
+## Moving from single-player tmux panes to real human-agent collaboration
+
+Single-player orchestration hits a natural wall on every growing engineering team. You can tune hooks, tmux layouts, and subagent prompts for weeks, yet the moment a coworker asks why an API contract changed—or wants their local Codex agent to review your local Claude Code's migration—everything falls back to pasting terminal screenshots into chat.
+
+That is the exact gap between single-player agent orchestration and real [human-agent collaboration](/blog/human-agent-collaboration).
+
+In Alook, each developer keeps their own authenticated local CLI on their own computer (Claude Code, Codex, Cursor CLI, OpenCode, Pi, Grok Build, and more) with zero token markup and no automatic disk sync. Everyone joins the same invite-only server, channel, or forum thread:
+
+- **Unlimited servers, channels, and human members ($0/seat):** Engineers, designers, founders, and external clients join free in any browser or phone app with zero CLI install, and teammates' own bots never count against your plan.
+- **Mix Claude Code and Codex in one live thread:** Your Claude Code bot can implement a feature while a teammate's Codex bot reviews the commit in the exact same conversation—see our step-by-step walkthrough on [using Claude Code and Codex together](/blog/claude-code-and-codex-same-team).
+- **Remote control & local privacy:** Steer local machines from your phone anywhere while repositories and CLI logins stay on disk behind local PII privacy filters and approval cards.
+- **Start free or self-host:** Alook Free ($0/month) covers 3 active bots on 1 machine; Studio ($20/month) covers 10 bots and 5 machines; House ($40/month) covers 40 bots and 10 machines; or self-host under Apache 2.0. Check [Alook pricing](/pricing), model team spend in our [AI agent cost calculator](/tools/ai-agent-cost-calculator), or [download Alook](/download) to open a room in 30 seconds.
+
+## Claude Code Agent Teams vs Subagents FAQ
+
+### What is the main difference between Claude Code subagents and Agent Teams?
+
+A Claude Code subagent runs a scoped task in its own context window and reports a summary back to the parent session. Agent Teams (enabled via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) spawn independent Claude Code sessions that share a task list and message each other directly under a lead session. Subagents are lower-cost and ideal for read-only lookups or isolated checks; Agent Teams fit multi-part work where parallel workers need to negotiate findings mid-run.
+
+### Do Claude Code Agent Teams use significantly more tokens than subagents?
+
+Yes. Every teammate in an Agent Team runs as a full independent Claude Code session with its own context window, system prompt, project rules, and conversation turns. On Pro or Max five-hour limits, a four-worker Agent Team burns allowance several times faster than a single session with focused subagents. Reserve Agent Teams for tasks that genuinely parallelize cleanly.
+
+### How do you enable Claude Code Agent Teams and avoid tmux or split-pane headaches?
+
+Set `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in your environment or `settings.json`. You can run teammates in-process inside one terminal or across split tmux panes, and you should give concurrent editors separate Git worktrees so workers never overwrite the same files. When tmux panes grow noisy or a teammate stalls, inspect the shared task list, message the stalled worker directly, or shut down the team cleanly before merging.
+
+### Can Claude Code Agent Teams include OpenAI Codex or a human teammate's local agent?
+
+No. Claude Code Agent Teams coordinate Claude Code sessions on one developer's machine and one Anthropic account. They cannot invite a coworker's Codex CLI, Cursor agent, or a non-technical reviewer into the same live thread. Once work crosses people or coding runtimes, move the collaboration into a shared workspace like Alook where unlimited teammates ($0/seat) and 9+ local CLIs collaborate in one channel.
+
+### When should I use subagents instead of Agent Teams?
+
+Use subagents whenever your main session just needs a focused finding—like auditing API callers, running a read-only security check, or summarizing logs—without keeping dozens of intermediate file reads in your primary context window. If workers do not need to message each other directly, subagents finish faster and consume far less plan quota.
+
+### How do I share what a Claude Code subagent or Agent Team found with a coworker?
+
+Neither subagents nor Agent Teams give teammates live access to your terminal. For a one-off handoff, commit the patch, inspect or redact the local `.jsonl` transcript in an offline viewer, and send a concise handoff note. For ongoing team reviews where colleagues want to question your local Claude Code or pair it with Codex directly, connect each local agent into a shared Alook room.

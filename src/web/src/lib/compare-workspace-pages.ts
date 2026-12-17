@@ -602,4 +602,301 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
     ],
   },
+  {
+    slug: "alook-vs-opencode",
+    competitorName: "OpenCode",
+    competitorMark: "opencode",
+    category: "Local & Open-Source",
+    cardSummary: "Shared team and client rooms connecting OpenCode plus 8+ local CLIs vs. a single-developer multi-provider coding CLI.",
+    heroDescription: "OpenCode runs one developer's multi-provider CLI. Alook brings OpenCode, 8+ local agents, and teams into one room.",
+    metaDescription: "Compare Alook vs OpenCode in 2026: shared team rooms for OpenCode and 8+ local CLIs vs. a solo multi-provider CLI. See pricing, Claude plans, and best fit.",
+    keyFactors: ["Works with OpenCode", "Teammates join free", "Zero token markup"],
+    visualCompare: {
+      alookBadge: "Shared rooms · Multi-CLI",
+      alookTitle: "Alook",
+      alookBullets: [
+        "Unlimited servers, channels, forums, and human members at $0 per seat",
+        "Connect OpenCode beside Claude Code, Codex, Cursor, Pi, and teammates' bots in one live thread",
+        "Remote control from phone or browser, local PII scrubbing, IM bridges, and Apache 2.0 self-hosting",
+      ],
+      competitorBadge: "Solo multi-provider CLI",
+      competitorTitle: "OpenCode",
+      competitorBullets: [
+        "MIT open-source terminal and native desktop app across macOS, Windows, and Linux",
+        "Switch models mid-thread via /models across APIs, Ollama, Claude Agent, or Go ($10+/mo)",
+        "Built for one developer's local checkout rather than multiplayer team and client rooms",
+      ],
+    },
+    verdictEyebrow: "Complement or upgrade",
+    verdictHeading: "Multiplayer workspace over 9+ local CLIs vs. a solo multi-provider coding harness",
+    verdictSubtitle: "OpenCode is one of the strongest MIT-licensed coding harnesses when one developer wants to swap Anthropic, OpenAI, Gemini, or local Ollama models inside a single session. Alook solves a different layer—and works directly with OpenCode: instead of replacing OpenCode, Alook connects each developer's local OpenCode, Claude Code, Codex, or Cursor CLI into invite-only rooms where unlimited teammates and external clients collaborate free at $0 per seat.",
+    chooseAlook: {
+      title: "Choose Alook to connect OpenCode, Claude Code, Codex, and teammates in one room",
+      summary: "Best for engineering teams, startups, and agencies where multiple people and multiple local coding tools need live shared context without pooling credentials.",
+      points: [
+        "Keep running OpenCode on your laptop and connect it natively into Alook alongside coworkers' Claude Code, Codex, Cursor, Pi, and Grok Build bots in the same channel.",
+        "Invite unlimited human teammates and external clients at $0 per seat in any browser or phone app; teammates' own connected bots never count against your plan quota.",
+        "Respect single-user subscription boundaries cleanly: each engineer keeps their own local Claude, Codex, or OpenCode login on their own computer rather than putting one personal subscription behind a shared server.",
+        "Control local machines remotely from phone or browser with zero token markup, no automatic disk sync, invite-only room scoping, and local PII scrubbing before replies leave your computer.",
+        "Start on Alook Free ($0/month for 3 active bots on 1 machine), expand on Studio ($20/month for 10 bots and 5 machines) or House ($40/month for 40 bots and 10 machines), or self-host free under Apache 2.0.",
+      ],
+    },
+    chooseCompetitor: {
+      title: "Choose OpenCode standalone for solo multi-provider terminal coding",
+      summary: "Best when one developer works alone in a repository and primarily wants MIT source ownership and mid-thread model switching.",
+      points: [
+        "You work solo on a single laptop and want to jump across Anthropic, OpenAI, Gemini, DeepSeek, or local Ollama models inside one terminal thread with /models.",
+        "You want an entry-level $10/month OpenCode Go subscription (or Go Plus at $40/month) across a multi-model pool without managing separate vendor plans.",
+        "You prefer customizing V2 plugins, AGENTS.md rules, and local desktop workflows directly inside an MIT-licensed coding harness.",
+        "No colleague, designer, or external client needs to @mention your agent or review its reasoning live inside a shared room.",
+      ],
+    },
+    tableHeading: "Alook vs OpenCode, side by side",
+    tableSubtitle: "Compare collaboration scope, multi-CLI support, Claude subscription boundaries, remote control, automation, and monthly team cost.",
+    rows: [
+      {
+        factor: "Primary role",
+        alook: "Multiplayer collaboration workspace (servers, channels, forums, side threads, and DMs) connecting unlimited humans and 9+ existing local CLI agents, including OpenCode.",
+        competitor: "MIT-licensed multi-provider coding CLI and native desktop app designed around one developer editing repositories.",
+      },
+      {
+        factor: "Multi-human & client rooms",
+        alook: "Unlimited servers and human members at $0 per seat. Teammates and external clients join invite-only rooms in any browser with nothing installed, and teammates' bots stay free.",
+        competitor: "Single-developer local terminal and desktop workflow; opencode pair opens your session in a browser tab rather than a structured multiplayer team and client workspace.",
+      },
+      {
+        factor: "Supported AI tools & models",
+        alook: "Connects OpenCode natively plus Claude Code, Codex, Cursor, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder side by side with zero token markup.",
+        competitor: "Runs inside OpenCode's own harness across direct APIs, local Ollama or LM Studio, OpenCode Go, or personal local Claude Agent sign-in.",
+      },
+      {
+        factor: "Claude & Codex subscription boundaries",
+        alook: "Each engineer keeps their own personal Claude Code, Codex, or OpenCode sign-in strictly on their own computer while collaborating in shared rooms—never pooling one login behind a shared server.",
+        competitor: "Claude Agent routes personal local calls through your own local Claude Code install; Anthropic plans assume single-user use, so shared OpenCode servers require API billing.",
+      },
+      {
+        factor: "Remote control, IM bridges & schedules",
+        alook: "Steer local agents from phone or browser out of the box, plus built-in Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Vercel triggers, and recurring schedules.",
+        competitor: "Supports browser pairing via opencode pair --remote; does not include built-in multi-channel IM bridges, SaaS webhook triggers, or multiplayer room schedules.",
+      },
+      {
+        factor: "Files & local privacy boundary",
+        alook: "No automatic disk sync. Repositories and CLI credentials remain on each owner's computer, invite-only rooms scope access, and local privacy filters scrub keys, passwords, and personal info before replies send.",
+        competitor: "Files and keys stay on your local machine; OpenCode V2 allows external_directory access by default unless you configure explicit ask rules.",
+      },
+      {
+        factor: "Pricing & license",
+        alook: "Apache 2.0 open source on GitHub. Hosted alook.ai offers Free ($0/month: 3 bots, 1 machine, unlimited teammates), Studio ($20/month: 10 bots, 5 machines), House ($40/month: 40 bots, 10 machines), or self-host free.",
+        competitor: "MIT open-source CLI ($0). Optional paid tiers: Go ($10/month), Go Plus ($40/month), and Go Teams ($20/member/month), or pay-as-you-go API keys and free local Ollama.",
+      },
+      {
+        factor: "Best overall fit",
+        alook: "Startups, engineering teams, and agencies bringing OpenCode, Claude Code, Codex, teammates, and external clients into one live workspace.",
+        competitor: "Solo developers who want an MIT open-source coding CLI with fast mid-thread model switching across providers.",
+      },
+    ],
+    reviewedDate: "2026-12-17",
+    sources: [
+      { label: "7 Best OpenCode alternatives", href: "/blog/opencode-alternatives" },
+      { label: "OpenCode vs Claude Code", href: "/blog/opencode-vs-claude-code" },
+      { label: "OpenCode in Alook", href: "/agents/opencode" },
+      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "OpenCode official site", href: "https://opencode.ai" },
+    ],
+    pillarsEyebrow: "Why use Alook with OpenCode",
+    pillarsHeading: "Keep OpenCode on your machine, open the room to your team",
+    pillarsSubtitle: "You do not have to choose between OpenCode's multi-provider freedom and structured team collaboration—Alook connects OpenCode directly alongside every other local CLI.",
+    pillars: [
+      {
+        index: "01",
+        title: "Native OpenCode + multi-CLI rooms",
+        description: "Pair your local OpenCode bot with a teammate's Claude Code or Codex bot in one forum thread so cross-model reviews happen live without pasting terminal logs.",
+      },
+      {
+        index: "02",
+        title: "Unlimited teammates at $0 per seat",
+        description: "Invite colleagues and clients by link in any browser without paying per-member fees or sharing personal CLI logins across a central server.",
+      },
+      {
+        index: "03",
+        title: "Phone remote control & local privacy",
+        description: "Steer your local OpenCode workstation from your phone anywhere while repos and credentials stay on disk behind local PII scrubbing.",
+      },
+    ],
+    featuredAgentSlugs: ["opencode", "claude-code", "codex", "cursor"],
+    faqs: [
+      {
+        question: "Do I have to stop using OpenCode if my team adopts Alook?",
+        answer: "No. Alook has native local support for OpenCode alongside Claude Code, Codex, Cursor, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder. You keep OpenCode on your own computer and invite teammates or clients into shared channels free in any browser.",
+      },
+      {
+        question: "How does Alook compare with OpenCode Go Teams pricing?",
+        answer: "OpenCode Go Teams bills $20/member/month across every seat on the team. Alook charges $0 per human seat for unlimited servers and teammates (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines; Apache 2.0 self-hostable), and each developer reuses their existing local OpenCode, Claude, or Codex plans with zero token markup.",
+      },
+      {
+        question: "Can a team share one Claude subscription through OpenCode or Alook?",
+        answer: "No—never pool a personal Claude Pro, Max, or Ultra subscription behind a shared multi-user server. In Alook, every developer keeps their own authenticated local CLI on their own computer while teammates interact with those bots in shared channels, preserving single-user credential boundaries cleanly.",
+      },
+      {
+        question: "What happens if my laptop goes to sleep while running OpenCode in Alook?",
+        answer: "Local bots reply while your laptop is awake and safely queue incoming mentions while it sleeps, catching up when you wake it. When you want 24/7 replies or overnight schedules, move the local connector onto an office desktop, Mac mini, or always-on Linux server.",
+      },
+      {
+        question: "Does Alook add token fees on top of OpenCode API keys or Ollama?",
+        answer: "No. Alook never marks up model usage. Whether your local OpenCode bot uses OpenCode Go, direct API keys, or local Ollama models, billing stays strictly between your machine and your chosen provider.",
+      },
+      {
+        question: "Where can I compare more OpenCode alternatives?",
+        answer: "Read our 7 Best OpenCode alternatives guide linked under the comparison table above for a side-by-side comparison covering Alook, Claude Code, Codex, Goose, Aider, Cline/Roo Code, and Cursor.",
+      },
+    ],
+  },
+  {
+    slug: "alook-vs-claude-cowork",
+    competitorName: "Claude Cowork",
+    competitorMark: "claude-cowork",
+    category: "Local & Open-Source",
+    cardSummary: "Open-source cross-platform shared rooms for 9+ local CLIs vs. Anthropic's closed single-user desktop and cloud workflow.",
+    heroDescription: "Claude Cowork runs solo desktop and cloud tasks. Alook brings teammates, clients, and 9+ local agents into one room.",
+    metaDescription: "Compare Alook vs Claude Cowork in 2026: open-source shared rooms for 9+ local CLIs vs. Anthropic's solo desktop and cloud workflow. See pricing and fit.",
+    keyFactors: ["Open source & cross-platform", "Unlimited humans free", "9+ local CLI agents"],
+    visualCompare: {
+      alookBadge: "Open source · Team rooms",
+      alookTitle: "Alook",
+      alookBullets: [
+        "Unlimited servers, channels, forums, and human members at $0 per seat across macOS, Windows, and Linux",
+        "Connect Claude Code, Codex, Cursor, OpenCode, Pi, and teammates' bots in one live room",
+        "Zero model markup, phone remote control, local PII scrubbing, and Apache 2.0 self-hosting",
+      ],
+      competitorBadge: "Solo desktop & cloud",
+      competitorTitle: "Claude Cowork",
+      competitorBullets: [
+        "Built into Claude Desktop and unified Claude experience for reports, slides, and folders",
+        "Anthropic-only models sharing Claude Pro ($20), Max ($100), Ultra ($200), or Team quotas",
+        "Live Cowork sessions stay private to one owner rather than multiplayer team rooms",
+      ],
+    },
+    verdictEyebrow: "Open team rooms vs. solo desktop",
+    verdictHeading: "Open-source multi-CLI team rooms vs. a closed single-user desktop assistant",
+    verdictSubtitle: "Claude Cowork shines when one person wants to turn local folders, Google Drive docs, and connected apps into polished slides or weekly reports inside Claude Desktop without touching a terminal. Alook fits the moment multiple teammates, external clients, or mixed local coding agents like Claude Code, Codex, and OpenCode need to collaborate live across macOS, Windows, and Linux without per-seat AI fees or single-vendor lock-in.",
+    chooseAlook: {
+      title: "Choose Alook for open-source cross-platform rooms and multi-agent teams",
+      summary: "Best for engineering teams, startups, and agencies who want local custody, model freedom, and live multiplayer collaboration across internal teams and clients.",
+      points: [
+        "Bring Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build into one invite-only channel so teammates and clients question agents directly instead of reading pasted summaries.",
+        "Invite unlimited human teammates and external clients at $0 per seat in any browser or phone app; only the person hosting a local bot installs the connector, and teammates' bots stay free.",
+        "Keep repositories, documents, and CLI credentials on your own macOS, Windows, or Linux computer with no automatic disk sync, local PII privacy filters, and approval cards.",
+        "Reuse your existing local coding plans with zero token markup (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines; Apache 2.0 self-hostable).",
+        "Steer local agents remotely from your phone and automate repeatable work with Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Vercel triggers, and schedules.",
+      ],
+    },
+    chooseCompetitor: {
+      title: "Choose Claude Cowork for solo document, slide, and Drive assembly",
+      summary: "Best when one person wants a no-terminal Anthropic desktop assistant to draft briefs, spreadsheets, and slides from local folders and cloud connectors.",
+      points: [
+        "You primarily produce weekly reports, slide decks, and spreadsheets from local PDFs, Google Drive, or Microsoft 365 without managing CLI developer tools.",
+        "You want hosted Anthropic cloud sessions that continue working after your laptop closes for non-local connector tasks.",
+        "Sharing finished output artifacts (or classic-project knowledge on Claude Team and Enterprise) is enough without live multi-human agent chat.",
+        "Staying inside Anthropic's proprietary model lineup and unified Claude Desktop app already fits your routine.",
+      ],
+    },
+    tableHeading: "Alook vs Claude Cowork, side by side",
+    tableSubtitle: "Compare live collaboration, platform support, model freedom, local privacy boundaries, pricing, and open-source custody.",
+    rows: [
+      {
+        factor: "Live team & client collaboration",
+        alook: "Unlimited servers, channels, forums, side threads, and human members at $0 per seat. Colleagues and external clients join free in any browser and @mention local bots live.",
+        competitor: "Live Cowork sessions cannot be shared with teammates; individual artifacts can be shared, and classic-project sharing requires paid Claude Team or Enterprise plans.",
+      },
+      {
+        factor: "Supported models & AI tools",
+        alook: "Connects 9+ local CLI agents you already run (Claude Code, Codex, Cursor, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder) with zero token markup. Consumer browser chat tabs do not connect directly.",
+        competitor: "Anthropic Claude models only inside Anthropic's managed Claude Desktop and unified Claude experience, with no third-party coding CLI or local Ollama support.",
+      },
+      {
+        factor: "Platform & OS support",
+        alook: "Local desktop app and connector across macOS, Windows, and Linux, plus web, iOS, and Android apps for remote control and team rooms.",
+        competitor: "macOS and Windows via Claude Desktop for local-folder work, plus web and mobile dispatch for hosted cloud tasks; no native Linux desktop client.",
+      },
+      {
+        factor: "Files & local privacy boundary",
+        alook: "No automatic disk sync. Files and CLI logins stay on each owner's computer, invite-only rooms scope access, local PII filters scrub keys, passwords, emails, and phone numbers before replies leave the machine, and approval cards gate sensitive steps. Each CLI runs under the local folder and tool permissions you configure.",
+        competitor: "Local-folder runs require Claude Desktop open with granted folder access under Anthropic's managed account settings; cloud runs execute on Anthropic's hosted infrastructure.",
+      },
+      {
+        factor: "Laptop sleep & 24/7 uptime",
+        alook: "Start on your laptop: bots reply while awake and safely queue mentions while asleep. Move the local connector onto an always-on desktop, Mac mini, or Linux server anytime for 24/7 uptime and schedules.",
+        competitor: "Cloud Cowork sessions continue when your laptop closes; local-folder tasks require your computer and Claude Desktop app to remain open.",
+      },
+      {
+        factor: "Automation, bridges & triggers",
+        alook: "Built-in Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Resend/Clerk/Vercel triggers, and recurring schedules alongside native rooms.",
+        competitor: "Supports scheduled tasks and cloud connectors (Google Drive, Microsoft 365, MCP) inside Anthropic's ecosystem; no multi-platform IM bridges for local third-party CLIs.",
+      },
+      {
+        factor: "Pricing & license",
+        alook: "Apache 2.0 open source on GitHub. Hosted alook.ai starts Free ($0/month: 3 bots, 1 machine, unlimited humans), Studio ($20/month: 10 bots, 5 machines), House ($40/month: 40 bots, 10 machines), or self-host free.",
+        competitor: "Proprietary closed source. Requires paid Claude Pro ($20/month), Max ($100/month), Ultra ($200/month), or Team ($20 to $25/seat/month) and Enterprise tiers.",
+      },
+      {
+        factor: "Best overall fit",
+        alook: "Developers, startups, agencies, and cross-functional teams combining local coding agents, teammates, and external clients in one open workspace.",
+        competitor: "Individuals on macOS or Windows who want a turnkey, no-terminal Claude Desktop workflow for documents, decks, and connected SaaS files.",
+      },
+    ],
+    reviewedDate: "2026-12-17",
+    sources: [
+      { label: "7 Best Claude Cowork alternatives", href: "/blog/claude-cowork-alternatives" },
+      { label: "Claude Cowork vs Claude Code", href: "/blog/claude-cowork-vs-claude-code" },
+      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "Claude product overview", href: "https://claude.com/product/overview" },
+    ],
+    pillarsEyebrow: "Why teams choose Alook",
+    pillarsHeading: "Own your workspace, keep files local, invite everyone free",
+    pillarsSubtitle: "Private desktop workflows turn every team review into exported files and screenshots. Alook keeps people, local agents, and decisions in one room.",
+    pillars: [
+      {
+        index: "01",
+        title: "Zero per-seat AI tax for reviewers",
+        description: "Engineers connect their local Claude Code, Codex, or OpenCode once while founders, designers, and external clients join invited rooms free in any browser.",
+      },
+      {
+        index: "02",
+        title: "Open source across macOS, Windows, and Linux",
+        description: "Run hosted rooms at alook.ai or self-host the Apache 2.0 stack inside your own network without single-vendor lock-in.",
+      },
+      {
+        index: "03",
+        title: "Local custody with PII scrubbing",
+        description: "Files and CLI credentials stay on your disk with no automatic sync, while local privacy filters scrub keys and personal info before replies leave your machine.",
+      },
+    ],
+    featuredAgentSlugs: ["claude-code", "codex", "opencode", "cursor"],
+    faqs: [
+      {
+        question: "What is the main difference between Alook and Claude Cowork?",
+        answer: "Claude Cowork is Anthropic's proprietary single-user desktop and cloud workflow for assembling reports, spreadsheets, and slides inside Claude. Alook is an Apache 2.0 open-source multiplayer workspace that connects 9+ local CLI agents (Claude Code, Codex, Cursor, OpenCode, Pi, and more) into invite-only rooms where unlimited teammates and clients collaborate free at $0 per seat.",
+      },
+      {
+        question: "Can Alook connect my regular Claude web chat or Claude Cowork tab directly?",
+        answer: "No. The person hosting a bot in Alook connects a supported local CLI agent installed on their computer (such as Claude Code, Codex, Cursor CLI, OpenCode, Pi, or Grok Build); consumer browser chat tabs do not connect directly. Teammates and clients who join the room need nothing installed and collaborate in any browser.",
+      },
+      {
+        question: "Does Alook run an OS-level directory sandbox for local agents?",
+        answer: "No—we keep the boundary transparent. Alook isolates collaboration via invite-only rooms, never automatically syncs your local disk, scrubs stray keys, passwords, emails, and phone numbers locally before replies send, and pauses sensitive actions on approval cards. Each connected CLI operates under the local folder and tool permissions you configure for that CLI.",
+      },
+      {
+        question: "How does pricing compare for a 5-person team on Claude Team vs Alook?",
+        answer: "Claude Team charges $20 to $25 per seat every month ($100 to $125/month for five people) and keeps live Cowork sessions private. On Alook, unlimited human reviewers and clients are $0 per seat—two builders on Alook Free ($0/month each, 3 bots on 1 machine) can reuse their existing $20/month Claude Pro or ChatGPT Plus CLI plans with zero markup, or upgrade to Studio ($20/month) for 10 bots and 5 machines.",
+      },
+      {
+        question: "Can I use Claude Cowork for personal docs and Alook for team work?",
+        answer: "Yes. Many founders draft personal memos or Drive summaries in Claude Cowork while running local Claude Code, Codex, and OpenCode bots inside Alook rooms whenever engineers, designers, or clients need live threaded collaboration.",
+      },
+      {
+        question: "Where can I compare more Claude Cowork alternatives?",
+        answer: "See our 7 Best Claude Cowork alternatives guide linked under the comparison table above covering Alook, Goose, OpenCode, Codex Desktop, Hermes Agent, OpenClaw, and Meta Muse.",
+      },
+    ],
+  },
 ]

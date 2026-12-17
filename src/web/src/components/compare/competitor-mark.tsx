@@ -26,6 +26,10 @@ export function CompetitorMark({
       return <Network className={className} aria-hidden="true" />
     case "hermes":
       return <Terminal className={className} aria-hidden="true" />
+    case "opencode":
+      return <ProviderLogo provider="opencode" className={className} />
+    case "claude-cowork":
+      return <ProviderLogo provider="claude" className={className} />
     default:
       return <Box className={className} aria-hidden="true" />
   }

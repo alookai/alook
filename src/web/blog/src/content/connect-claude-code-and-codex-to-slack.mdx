@@ -1,0 +1,196 @@
+export const metadata = {
+  slug: "connect-claude-code-and-codex-to-slack",
+  title: "How to Connect Claude Code and Codex to Slack (2026 Setup & Tradeoffs)",
+  seoTitle: "Connect Claude Code & Codex to Slack: Setup & Tradeoffs",
+  date: "2026-12-17",
+  author: "Alook Team",
+  excerpt:
+    "Learn how to connect Claude Code and Codex CLI to Slack via Claude Tag, Slack MCP, or local bridges, and compare per-seat Slack costs vs shared Alook rooms.",
+  readingTime: "10 min read",
+  image: "/blog/connect-claude-code-and-codex-to-slack/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Can you connect both Claude Code and OpenAI Codex CLI to Slack natively?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Not directly to your local machine. Anthropic's Claude Tag runs Claude inside an organization-managed cloud sandbox on Claude Team or Enterprise plans, while Slack MCP is pull-only from a local session. Codex CLI does not ship a native bidirectional Slack-to-laptop bot either; reaching local Claude Code and Codex from Slack requires a bridge or a local-agent workspace with an IM bridge such as Alook.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can Claude Pro, Max, or ChatGPT Plus subscribers use Claude Tag in Slack?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Claude Tag requires Claude Team or Enterprise plans with Routines enabled and an organization usage balance. Individual Claude Pro, Max, and Ultra subscribers—and ChatGPT Plus or Pro Codex users—cannot trigger local sessions from Slack natively, which is why many teams pair their local CLIs through Alook rooms and Alook's built-in Slack IM bridge instead.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How do Slack per-seat costs compare with running coding agents in Alook?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Slack paid plans charge per active human member every month, and native Slack AI agent setups often stack Claude Team ($20 to $25/seat/month) or Marketplace app fees on top. Alook charges $0 per human seat for unlimited servers, channels, and teammates (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines) with zero token markup on existing local Claude Code and Codex plans.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What tasks can AI agents keep running while I am offline?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "When you host your local connector on an always-on office desktop, Mac mini, or Linux server, recurring schedules and event triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel) can keep triaging bug reports, checking competitor updates, drafting marketing and SEO diagnostics, or summarizing overnight PR activity while you sleep—posting reviewable updates into your shared room for human approval the next morning.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does connecting Claude Code or Codex through Alook upload my local repository to Slack or the cloud?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Alook never automatically syncs your local disk. Repositories and CLI logins remain on each developer's computer, invite-only rooms control who can mention a bot, built-in local PII privacy filters scrub API keys, passwords, emails, and phone numbers before replies leave your machine, and sensitive steps pause on approval cards.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Should we replace Slack completely or bridge Alook into Slack?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "You do not have to rip out Slack for company-wide HR or announcements. Many teams keep Slack for general org chat while running coding, product, and client agent rooms in Alook ($0/seat) and enabling Alook's built-in Slack IM bridge on specific channels whenever external stakeholders need updates inside Slack.",
+        },
+      },
+    ],
+  },
+];
+
+![Editorial watercolor illustration contrasting noisy overlapping chat bubbles above a locked cloud box on the left with a clean dashed bridge leading to a sunlit studio desk holding a laptop, a brass clock, two retro-mechanical coding bots, and two human teammates sharing one tidy thread on the right.](/blog/connect-claude-code-and-codex-to-slack/hero.webp)
+
+Almost every engineering team hits the same friction within a month of adopting Claude Code and OpenAI Codex CLI: the agents do real work on developers' laptops, while product managers, designers, founders, and QA live in Slack. Someone inevitably asks whether you can just drop both coding agents into `#engineering` and tag them in threads.
+
+You can connect Claude Code and Codex to Slack in 2026—but the official paths have sharp boundaries around **cloud vs. local execution**, **Team/Enterprise plan walls**, and **per-seat pricing**. Understanding all four routes upfront saves days of debugging brittle webhook scripts and surprise SaaS bills.
+
+## Four ways to connect Claude Code and Codex to Slack
+
+Every Slack-to-coding-agent architecture falls into one of four patterns depending on where the agent runs and who pays for seats.
+
+| Approach | Supports Claude Code? | Supports Codex CLI? | Where the agent runs | Plan & seat requirements | Best fit |
+|---|---|---|---|---|---|
+| **1. Claude Tag + Slack Code** | Yes (cloud sandbox) | No (partner apps only) | Anthropic cloud sandbox (no local `~/.claude` or local repos) | Claude Team/Enterprise + org credits + Slack paid plan | Orgs already on Claude Enterprise wanting cloud-only Slack threads |
+| **2. Slack MCP plugin** | Pull-only (agent queries Slack) | Pull-only (via `codex mcp`) | Your local laptop or workstation | Any local Claude Code / Codex plan + Slack admin OAuth | Solo developer pulling Slack context into an active local terminal |
+| **3. Custom webhook / DIY bot relay** | Only if you build & host it | Only if you build & host it | Always-on server or self-maintained local daemon | Engineering upkeep + Slack app scopes + API keys | Teams with custom security gateways who want to maintain bespoke glue |
+| **4. Alook shared rooms + built-in Slack IM Bridge** | Yes (local Claude Code) | Yes (local Codex CLI & App) | Each owner's macOS, Windows, or Linux machine (zero disk sync) | **$0/seat unlimited humans**; Free $0 / Studio $20 / House $40/mo + existing CLI plans | Startups & teams mixing Claude Code + Codex + external collaborators without per-seat tax |
+
+## Route 1: Official Claude Tag & Slack Code (cloud-only, Team/Enterprise)
+
+Anthropic retired the earlier individual "Claude Code in Slack" connection and replaced it with **Claude Tag** (in public beta on Claude Team and Enterprise plans with **Routines** enabled).
+
+How it works in practice:
+
+1. A Claude org Owner opens Claude Tag settings and pairs the workspace with a Slack admin via `@Claude connect` inside a non-guest channel.
+2. Once funded with organization usage credits and granted GitHub org repository access, teammates tag `@Claude` in Slack or open a temporary **Slack Code** channel.
+3. Each thread spins up an ephemeral **cloud sandbox**—cloning the granted repo on Anthropic's infrastructure and posting updates back to Slack.
+
+**Two hard limits to know before rolling out Claude Tag:**
+
+- **Individual plans are locked out.** Developers paying for Claude Pro ($20/month), Max ($100/month), or Ultra ($200/month) cannot use Claude Tag at all.
+- **No local environment and no local Codex CLI.** Local `~/.claude` settings, local databases, uncommitted branches, and local MCP servers never enter Claude Tag's cloud sandbox, and your teammates' local OpenAI Codex CLI agents sit outside the setup. For full step-by-step Claude Tag troubleshooting, read our [Claude Code Slack integration guide](/blog/claude-code-slack-integration).
+
+## Route 2: Connect local Claude Code and Codex to Slack via MCP (pull-only)
+
+If you want your local Claude Code or Codex CLI session to *read* an incident thread, search past product decisions, or post a status summary back to Slack while you are already working in your terminal, **Slack's official MCP server** is the fastest zero-infrastructure link.
+
+### Connecting Claude Code to Slack MCP
+
+Inside Claude Code (once your Slack admin approves the app):
+
+```text
+/plugin marketplace add slackapi/slack-skills-plugin
+/plugin install slack@slack
+```
+
+Complete the Slack OAuth prompt, verify with `claude plugin list` that you do not have duplicate copies installed, and test read-only channel search before enabling message posting.
+
+### Connecting Codex CLI to Slack MCP
+
+Codex CLI manages external MCP servers through `codex mcp` in your `~/.codex/config.toml` file. Once your Slack MCP server or registered Slack app credentials are configured, Codex can read thread context and post updates during an active turn. If you already configured MCP entries in Claude Code JSON and want to bring the exact same servers over to Codex `config.toml` without syntax errors, translate them locally with our offline [MCP config converter](/tools/mcp-config-converter).
+
+**The catch with Slack MCP:** MCP is strictly **pull-based**. When a product manager replies to your Slack thread ten minutes later asking for a copy tweak, Slack MCP will not wake your local Claude Code or Codex session. A developer still has to go back to the terminal and tell the agent to re-read Slack.
+
+## Route 3: Why DIY Slack-to-CLI bridges become a maintenance tax
+
+To solve that push gap on personal Claude Max or ChatGPT Plus plans, developers often wire up a weekend Node or Python Bolt listener on a Mac mini that forwards Slack `@mentions` into `claude -p` or `codex exec`.
+
+That prototype works on Friday and starts breaking by week three:
+
+- **Missing thread state & concurrent edits:** Two teammates tagging the bot in the same channel can collide on the same working directory unless you build queueing, locking, and worktree isolation yourself.
+- **Credential & secret leakage:** Raw stdout from a local coding CLI frequently contains `.env` snippets, API tokens, or customer emails. Without a local PII scrubbing gate, one verbose error dump leaks secrets straight into a public Slack channel.
+- **Slack seat creep:** Every external contractor, agency client, or part-time reviewer you invite into Slack adds recurring monthly per-seat fees—plus Slack's own channel and thread limits on free tiers.
+
+## Route 4: Zero-seat shared rooms + built-in Slack IM Bridge & Schedules in Alook
+
+Instead of paying Slack per-seat fees *and* Claude Team seats *and* maintaining custom webhook relays just to connect two local coding tools, [Alook](/compare/alook-vs-slack) gives humans and local agents a dedicated multiplayer workspace—with a built-in **Slack IM Bridge** when you still want specific channels bridged into Slack.
+
+### Step-by-step: wire local Claude Code and Codex in under 5 minutes
+
+1. **Pair each developer's computer locally.** Install the lightweight Alook desktop app or CLI from the [download page](/download) on macOS, Windows, or Linux. Your local repositories and authenticated Claude Code / Codex logins stay on your disk with zero automatic cloud sync.
+2. **Create persistent bot identities for each tool.** Spin up one bot backed by your local Claude Code and another backed by your (or a teammate's) local Codex CLI. Each bot reuses its owner's existing fixed-price subscription or API key with **zero token markup**.
+3. **Invite unlimited teammates and clients at $0/seat.** Share an invite link to an internal engineering server or a separate client room. Product managers, designers, founders, and clients join free in any browser or phone app—no CLI setup, and teammates' own bots never count against your quota.
+4. **Optionally enable the built-in Slack IM Bridge.** Need updates or questions flowing from an existing Slack channel (or Telegram, Feishu, or WeChat)? Turn on Alook's built-in IM bridge for that bot rather than maintaining custom Bolt scripts.
+
+### Keeping work moving while you are offline: Triggers & Schedules
+
+A common question from cross-functional teams evaluating Slack bots is: *what engineering, ops, or marketing tasks can AI agents keep working on while I am offline?*
+
+When you host the Alook local connector on an always-on office desktop, Mac mini, or Linux server, you do not have to babysit open terminals:
+
+- **Event Triggers:** Wire GitHub, Linear, Stripe, Sentry, Resend, Clerk, or Vercel webhooks directly into a shared channel so a failing deployment, new customer issue, or pull request automatically wakes the right local agent to diagnose and post a draft fix.
+- **Recurring Schedules:** Schedule daily SEO/GEO audits, competitor changelog checks, content refreshes, marketing KPI summaries, or overnight dependency triage. The agent completes the run locally, passes its output through **local PII privacy filters** (scrubbing keys, passwords, emails, and phone numbers before anything leaves the machine), and posts the evidence in the room so a human approves the next step the following morning.
+- **Phone remote control anytime:** Away from your desk? Open Alook on your phone to steer a running Claude Code or Codex bot mid-task or approve a sensitive action card without SSH or VPN tunnels.
+
+## Cost breakdown: Slack + Cloud Agents vs Alook for an 8-person cross-functional team
+
+Compare a realistic eight-person startup: 3 engineers (2 on Claude Pro $20/month, 1 on ChatGPT Plus $20/month for Codex) plus 5 non-coding collaborators (founder, PM, designer, marketer, and an external client reviewer).
+
+| 8-person team setup | Chat / workspace seat cost | AI subscription & agent platform cost | External client & reviewer seats | Estimated monthly total |
+|---|---|---|---|---|
+| **Slack Pro + Claude Team (8 seats)** | ~$58–$70/mo (Slack Pro × 8) | $160–$200/mo (Claude Team $20–$25 × 8) + org Claude Tag credits | Extra paid Slack guest / seat fees | **$218–$270+/mo + credits** |
+| **Alook Free (3 engineer accounts)** | **$0/mo** (unlimited servers & human seats) | $60/mo existing Claude Pro + ChatGPT Plus, zero markup | **$0** (5 reviewers + unlimited clients free) | **$60/mo ($0 added)** |
+| **Alook Studio (1 upgraded + 2 Free)** | **$20/mo** (10 bots & 5 machines on lead account; other 2 Free) | Same $60/mo existing local CLI plans, zero markup | **$0** (unlimited humans & clients) | **$80/mo** |
+
+Plug your own team headcount, Slack tier, and Claude/Codex plan mix into our offline [AI agent cost calculator](/tools/ai-agent-cost-calculator) to check your exact monthly savings.
+
+## Keep coding context attached to human decisions
+
+Forcing local coding agents through flat Slack threads—or locking every reviewer behind paid cloud seats—splits every feature into private terminal work and second-hand Slack summaries. Bringing Claude Code, Codex, and your cross-functional teammates into one structured room turns scattered handoffs into durable [human-agent collaboration](/blog/human-agent-collaboration), where questions, diffs, test logs, and approvals live side by side.
+
+Ready to try both tools in one shared channel? See our [Alook vs. Slack comparison](/compare/alook-vs-slack), walk through [using Claude Code and Codex together](/blog/claude-code-and-codex-same-team), or check [Alook pricing](/pricing) (Apache 2.0 self-hostable or Free $0/month hosted).
+
+## Connect Claude Code and Codex to Slack FAQ
+
+### Can you connect both Claude Code and OpenAI Codex CLI to Slack natively?
+
+Not directly to your local machine. Anthropic's Claude Tag runs Claude inside an organization-managed cloud sandbox on Claude Team or Enterprise plans, while Slack MCP is pull-only from a local session. Codex CLI does not ship a native bidirectional Slack-to-laptop bot either; reaching local Claude Code and Codex from Slack requires a bridge or a local-agent workspace with an IM bridge such as Alook.
+
+### Can Claude Pro, Max, or ChatGPT Plus subscribers use Claude Tag in Slack?
+
+No. Claude Tag requires Claude Team or Enterprise plans with Routines enabled and an organization usage balance. Individual Claude Pro, Max, and Ultra subscribers—and ChatGPT Plus or Pro Codex users—cannot trigger local sessions from Slack natively, which is why many teams pair their local CLIs through Alook rooms and Alook's built-in Slack IM bridge instead.
+
+### How do Slack per-seat costs compare with running coding agents in Alook?
+
+Slack paid plans charge per active human member every month, and native Slack AI agent setups often stack Claude Team ($20 to $25/seat/month) or Marketplace app fees on top. Alook charges $0 per human seat for unlimited servers, channels, and teammates (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines) with zero token markup on existing local Claude Code and Codex plans.
+
+### What tasks can AI agents keep running while I am offline?
+
+When you host your local connector on an always-on office desktop, Mac mini, or Linux server, recurring schedules and event triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel) can keep triaging bug reports, checking competitor updates, drafting marketing and SEO diagnostics, or summarizing overnight PR activity while you sleep—posting reviewable updates into your shared room for human approval the next morning.
+
+### Does connecting Claude Code or Codex through Alook upload my local repository to Slack or the cloud?
+
+No. Alook never automatically syncs your local disk. Repositories and CLI logins remain on each developer's computer, invite-only rooms control who can mention a bot, built-in local PII privacy filters scrub API keys, passwords, emails, and phone numbers before replies leave your machine, and sensitive steps pause on approval cards.
+
+### Should we replace Slack completely or bridge Alook into Slack?
+
+You do not have to rip out Slack for company-wide HR or announcements. Many teams keep Slack for general org chat while running coding, product, and client agent rooms in Alook ($0/seat) and enabling Alook's built-in Slack IM bridge on specific channels whenever external stakeholders need updates inside Slack.
