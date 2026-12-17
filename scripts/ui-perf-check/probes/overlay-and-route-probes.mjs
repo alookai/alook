@@ -3,6 +3,7 @@ import {
   sampleCdpMetrics,
   settleFrames,
 } from '../lib.mjs'
+import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
 import { waitForPainted, withAlookCdpTrace } from './shell-and-channel-probes.mjs'
 
 export const HOME_MODULE_ROUTE_PATHS = [
@@ -79,7 +80,13 @@ export async function runQuickSwitcherProbe({
     const m = await sampleCdpMetricsFn(cdp)
     switcherSamples.push({ cycle: c, ...m })
   }
-  leakProbes.push(analyzeNavigationLeak({ cycleName: 'quick_switcher_open_close', samples: switcherSamples }))
+  leakProbes.push(
+    analyzeNavigationLeak({
+      cycleName: 'quick_switcher_open_close',
+      samples: switcherSamples,
+      budget: LEAK_PROBE_STEADY_BUDGET,
+    }),
+  )
 }
 
 export async function runOfflineMachineAlertProbe({
@@ -138,7 +145,13 @@ export async function runOfflineMachineAlertProbe({
     const m = await sampleCdpMetricsFn(cdp)
     alertSamples.push({ cycle: c, ...m })
   }
-  leakProbes.push(analyzeNavigationLeak({ cycleName: 'offline_machine_alert_open_close', samples: alertSamples }))
+  leakProbes.push(
+    analyzeNavigationLeak({
+      cycleName: 'offline_machine_alert_open_close',
+      samples: alertSamples,
+      budget: LEAK_PROBE_STEADY_BUDGET,
+    }),
+  )
 }
 
 export async function runServerRailFolderProbe({
@@ -302,7 +315,13 @@ export async function runMemberProfileCardProbe({
       const m = await sampleCdpMetricsFn(cdp)
       profileSamples.push({ cycle: c, ...m })
     }
-    leakProbes.push(analyzeNavigationLeak({ cycleName: 'member_profile_card_open_close', samples: profileSamples }))
+    leakProbes.push(
+      analyzeNavigationLeak({
+        cycleName: 'member_profile_card_open_close',
+        samples: profileSamples,
+        budget: LEAK_PROBE_STEADY_BUDGET,
+      }),
+    )
   } finally {
     await ensureCardClosed().catch(() => {})
   }

@@ -80,10 +80,18 @@ export function defineUiPerfCheckConfig(config) {
   }
   const trace = {
     localO1Scenarios: normalizeSet(config.trace?.localO1Scenarios),
+    styleRecalcBlastBudgets: normalizeMap(config.trace?.styleRecalcBlastBudgets),
     zeroFullLayoutScenarios: normalizeSet(config.trace?.zeroFullLayoutScenarios),
     switchScenarios: normalizeSet(config.trace?.switchScenarios),
     forcedReflowLoopScenarios: normalizeSet(config.trace?.forcedReflowLoopScenarios),
     forcedReflowLoopMinCount: Number(config.trace?.forcedReflowLoopMinCount ?? 6),
+    forcedLayoutTotalMaxMs:
+      config.trace?.forcedLayoutTotalMaxMs != null ? Number(config.trace.forcedLayoutTotalMaxMs) : null,
+    forcedLayoutTotalBudgets: normalizeMap(config.trace?.forcedLayoutTotalBudgets),
+    switchLoafInpWarnMs:
+      config.trace?.switchLoafInpWarnMs != null ? Number(config.trace.switchLoafInpWarnMs) : null,
+    switchLoafInpErrorMs:
+      config.trace?.switchLoafInpErrorMs != null ? Number(config.trace.switchLoafInpErrorMs) : null,
     switchTimerFireStormMax: Number(config.trace?.switchTimerFireStormMax ?? 100),
   }
   const companionLabel = config.report?.companionLabel ?? config.runtime?.companionLabel ?? 'companion panel'
@@ -93,6 +101,7 @@ export function defineUiPerfCheckConfig(config) {
     postSwitchLabel: config.runtime?.postSwitchLabel ?? 'switch',
     bootBundle: config.runtime?.bootBundle ?? null,
     bootApis: config.runtime?.bootApis ?? null,
+    leakBudget: config.runtime?.leakBudget ?? null,
     liveCssom: {
       rootHasPattern: config.runtime?.liveCssom?.rootHasPattern ?? null,
       unrelatedContainerPattern: config.runtime?.liveCssom?.unrelatedContainerPattern ?? null,

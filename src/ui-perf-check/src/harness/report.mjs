@@ -225,12 +225,12 @@ export function markdownReport(report, options = {}) {
       lines.push(
         '### Blink Trace Metrics by Scenario',
         '',
-        '| Scenario | DOM | Max Style Recalc Els | Max Dirty Layout Objs | Forced Reflow Sites | TimerFire | Max LoAF (ms) | CLS |',
-        '|---|---:|---:|---:|---:|---:|---:|---:|',
+        '| Scenario | DOM | Max Style Recalc Els | Max Dirty Layout Objs | Forced Reflow Sites | Forced Layout (ms) | TimerFire | Max LoAF (ms) | CLS |',
+        '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
       )
       for (const t of report.runtime.scenarioTraces) {
         const m = t.metrics
-        lines.push(`| \`${t.scenario}\` | ${m.totalDomNodes} | ${m.recalcMaxElements} | ${m.layoutMaxDirtyObjects} | ${m.forcedReflowSites} | ${m.timerFireCount ?? 0} | ${m.maxLoafMs} | ${m.clsScore} |`)
+        lines.push(`| \`${t.scenario}\` | ${m.totalDomNodes} | ${m.recalcMaxElements} | ${m.layoutMaxDirtyObjects} | ${m.forcedReflowSites} | ${m.forcedLayoutTotalMs ?? 0} | ${m.timerFireCount ?? 0} | ${m.maxLoafMs} | ${m.clsScore} |`)
       }
       lines.push('')
 

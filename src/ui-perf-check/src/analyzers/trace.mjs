@@ -14,6 +14,7 @@ export const LOAF_INP_ERROR_MS = Math.round(
 export const TIMING_ONLY_HAZARD_RULES = new Set([
   'runtime-loaf-inp-breach',
   'runtime-loaf-forced-layout-stall',
+  'runtime-forced-layout-total-budget',
 ])
 
 function toScenarioSet(input) {
@@ -21,6 +22,64 @@ function toScenarioSet(input) {
   if (input instanceof Set) return input
   if (Array.isArray(input)) return new Set(input)
   return new Set()
+}
+
+function toScenarioMap(input) {
+  if (!input) return new Map()
+  if (input instanceof Map) return input
+  if (Array.isArray(input)) return new Map(input)
+  if (typeof input === 'object') return new Map(Object.entries(input))
+  return new Map()
+}
+
+function toOptionalPositiveNumber(value) {
+  if (value === null || value === undefined) return null
+  const num = Number(value)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+function resolveStyleRecalcBlastBudget(scenario, localO1Set, blastBudgetMap) {
+  if (blastBudgetMap.has(scenario)) {
+    const raw = blastBudgetMap.get(scenario)
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return { maxRatio: raw, minElements: 200 }
+    }
+    if (raw && typeof raw === 'object') {
+      const maxRatio = toOptionalPositiveNumber(raw.maxRatio)
+      if (maxRatio !== null) {
+        const minElements = toOptionalPositiveNumber(raw.minElements) ?? 200
+        return { maxRatio, minElements }
+      }
+    }
+  }
+  if (localO1Set.has(scenario)) {
+    return { maxRatio: 0.25, minElements: 200 }
+  }
+  return null
+}
+
+function resolveForcedLayoutTotalBudget(scenario, defaultMaxMs, perScenarioMap) {
+  const raw = perScenarioMap.has(scenario) ? perScenarioMap.get(scenario) : defaultMaxMs
+  const warnMs = toOptionalPositiveNumber(raw)
+  if (warnMs === null) return null
+  return {
+    warnMs,
+    errorMs: Math.round(warnMs * (1 + TIMING_JITTER_BUFFER_RATIO)),
+  }
+}
+
+function resolveLoafInpThresholds(scenario, switchSet, switchWarnMs, switchErrorMs) {
+  if (!switchSet.has(scenario)) {
+    return { warnMs: LOAF_INP_WARN_MS, errorMs: LOAF_INP_ERROR_MS, isSwitchOverride: false }
+  }
+  const resolvedWarn = toOptionalPositiveNumber(switchWarnMs)
+  const resolvedError = toOptionalPositiveNumber(switchErrorMs)
+  if (resolvedWarn === null && resolvedError === null) {
+    return { warnMs: LOAF_INP_WARN_MS, errorMs: LOAF_INP_ERROR_MS, isSwitchOverride: false }
+  }
+  const warnMs = resolvedWarn ?? Math.round(resolvedError / (1 + TIMING_JITTER_BUFFER_RATIO))
+  const errorMs = resolvedError ?? Math.round(warnMs * (1 + TIMING_JITTER_BUFFER_RATIO))
+  return { warnMs, errorMs, isSwitchOverride: true }
 }
 
 function round2(n) {
@@ -52,6 +111,7 @@ export function selectMedianTimingAnalysis(samples) {
       hasTimingErr,
       Number(a?.metrics?.maxLoafMs ?? 0),
       maxForcedLayoutOf(a),
+      Number(a?.metrics?.forcedLayoutTotalMs ?? 0),
     ]
   }
   const sorted = [...samples].sort((a, b) => {
@@ -68,6 +128,7 @@ export function selectMedianTimingAnalysis(samples) {
     confirmationSamples: samples.map(s => ({
       maxLoafMs: round2(Number(s?.metrics?.maxLoafMs ?? 0)),
       maxForcedLayoutMs: round2(maxForcedLayoutOf(s)),
+      forcedLayoutTotalMs: round2(Number(s?.metrics?.forcedLayoutTotalMs ?? 0)),
       errorCount: (s?.hazards ?? []).filter(h => h.severity === 'error').length,
     })),
   }
@@ -101,19 +162,37 @@ export function analyzeScenarioTrace({
   loafEntries = [],
   layoutShifts = [],
   localO1Scenarios = null,
+  styleRecalcBlastBudgets = null,
   zeroFullLayoutScenarios = null,
   switchScenarios = null,
   forcedReflowLoopScenarios = null,
   forcedReflowLoopMinCount = null,
+  forcedLayoutTotalMaxMs = null,
+  forcedLayoutTotalBudgets = null,
+  switchLoafInpWarnMs = null,
+  switchLoafInpErrorMs = null,
   switchTimerFireStormMax = null,
   options = null,
 }) {
   const localO1Set = toScenarioSet(localO1Scenarios ?? options?.localO1Scenarios)
+  const styleBlastBudgetMap = toScenarioMap(styleRecalcBlastBudgets ?? options?.styleRecalcBlastBudgets)
+  const styleBlastBudget = resolveStyleRecalcBlastBudget(scenario, localO1Set, styleBlastBudgetMap)
   const zeroFullLayoutSet = toScenarioSet(zeroFullLayoutScenarios ?? options?.zeroFullLayoutScenarios)
   const switchSet = toScenarioSet(switchScenarios ?? options?.switchScenarios)
   const reflowLoopSet = toScenarioSet(forcedReflowLoopScenarios ?? options?.forcedReflowLoopScenarios)
   const reflowLoopMinCount = Number(
     forcedReflowLoopMinCount ?? options?.forcedReflowLoopMinCount ?? DEFAULT_FORCED_REFLOW_LOOP_MIN_COUNT,
+  )
+  const forcedTotalBudget = resolveForcedLayoutTotalBudget(
+    scenario,
+    forcedLayoutTotalMaxMs ?? options?.forcedLayoutTotalMaxMs,
+    toScenarioMap(forcedLayoutTotalBudgets ?? options?.forcedLayoutTotalBudgets),
+  )
+  const inpThresholds = resolveLoafInpThresholds(
+    scenario,
+    switchSet,
+    switchLoafInpWarnMs ?? options?.switchLoafInpWarnMs,
+    switchLoafInpErrorMs ?? options?.switchLoafInpErrorMs,
   )
   const timerFireStormMax = Number(
     switchTimerFireStormMax ?? options?.switchTimerFireStormMax ?? DEFAULT_SWITCH_TIMER_FIRE_STORM_MAX,
@@ -130,6 +209,7 @@ export function analyzeScenarioTrace({
   let layoutTotalMs = 0
   let layoutMaxDirtyObjects = 0
   let layoutMaxTotalObjects = 0
+  let forcedLayoutTotalMs = 0
   let timerFireCount = 0
 
   for (const ev of traceEvents) {
@@ -149,13 +229,14 @@ export function analyzeScenarioTrace({
       if (elementCount > recalcMaxElements) recalcMaxElements = elementCount
 
       if (stack.length > 0 && !isHarnessStack(stack) && (durMs >= 1.0 || elementCount >= 20)) {
+        forcedLayoutTotalMs += durMs
         const top = formatStackFrame(stack[0])
         const key = `UpdateLayoutTree::${top}`
         const isLocalBlast =
-          localO1Set.has(scenario) &&
+          styleBlastBudget !== null &&
           totalDomNodes > 0 &&
-          elementCount >= 200 &&
-          elementCount / totalDomNodes >= 0.25
+          elementCount >= styleBlastBudget.minElements &&
+          elementCount / totalDomNodes >= styleBlastBudget.maxRatio
         const existing = forcedReflowGroups.get(key)
         if (existing) {
           existing.count += 1
@@ -178,10 +259,10 @@ export function analyzeScenarioTrace({
       }
 
       if (
-        localO1Set.has(scenario) &&
+        styleBlastBudget !== null &&
         totalDomNodes > 0 &&
-        elementCount >= 200 &&
-        elementCount / totalDomNodes >= 0.25
+        elementCount >= styleBlastBudget.minElements &&
+        elementCount / totalDomNodes >= styleBlastBudget.maxRatio
       ) {
         styleBlastEvents.push({
           elementCount,
@@ -201,6 +282,7 @@ export function analyzeScenarioTrace({
       if (totalObjects > layoutMaxTotalObjects) layoutMaxTotalObjects = totalObjects
 
       if (stack.length > 0 && !isHarnessStack(stack) && (durMs >= 1.0 || dirtyObjects >= 10)) {
+        forcedLayoutTotalMs += durMs
         const top = formatStackFrame(stack[0])
         const key = `Layout::${top}`
         const isLocalBlast =
@@ -277,7 +359,7 @@ export function analyzeScenarioTrace({
         maxDirtyObjects: group.maxDirtyObjects ?? null,
         topFrame: group.topFrame,
         stack: group.stack,
-        reason: `JavaScript forced full-tree synchronous ${group.eventName} ${group.count}x (max ${group.maxElements ?? group.maxDirtyObjects} nodes, max ${group.maxMs}ms, total ${group.totalMs}ms) during O(1) interaction "${scenario}" from ${group.topFrame}.`,
+        reason: `JavaScript forced full-tree synchronous ${group.eventName} ${group.count}x (max ${group.maxElements ?? group.maxDirtyObjects} nodes, max ${group.maxMs}ms, total ${group.totalMs}ms) during "${scenario}" from ${group.topFrame}.`,
       })
     } else if (reflowLoopSet.has(scenario) && group.count >= reflowLoopMinCount) {
       hazards.push({
@@ -298,8 +380,31 @@ export function analyzeScenarioTrace({
     }
   }
 
+  const roundedForcedLayoutTotalMs = round2(forcedLayoutTotalMs)
+  if (forcedTotalBudget !== null && roundedForcedLayoutTotalMs > forcedTotalBudget.warnMs) {
+    const severity = roundedForcedLayoutTotalMs > forcedTotalBudget.errorMs ? 'error' : 'warning'
+    const topDiag = forcedReflowDiagnostics[0] ?? null
+    hazards.push({
+      ruleId: 'runtime-forced-layout-total-budget',
+      category: 'forced-reflow',
+      severity,
+      scenario,
+      forcedLayoutTotalMs: roundedForcedLayoutTotalMs,
+      warnThresholdMs: forcedTotalBudget.warnMs,
+      errorThresholdMs: forcedTotalBudget.errorMs,
+      forcedReflowSites: forcedReflowGroups.size,
+      topFrame: topDiag?.topFrame ?? null,
+      stack: topDiag?.stack ?? [],
+      reason:
+        severity === 'error'
+          ? `Scenario "${scenario}" spent ${roundedForcedLayoutTotalMs}ms total across ${forcedReflowGroups.size} forced synchronous layout site(s) (> ${forcedTotalBudget.errorMs}ms error ceiling; ${forcedTotalBudget.warnMs}ms budget + 10% jitter buffer${topDiag ? `; top: ${topDiag.eventName} ${topDiag.count}x ${topDiag.totalMs}ms @ ${topDiag.topFrame}` : ''}).`
+          : `Scenario "${scenario}" spent ${roundedForcedLayoutTotalMs}ms total across ${forcedReflowGroups.size} forced synchronous layout site(s) (in ${forcedTotalBudget.warnMs}–${forcedTotalBudget.errorMs}ms +10% jitter buffer band${topDiag ? `; top: ${topDiag.eventName} ${topDiag.count}x ${topDiag.totalMs}ms @ ${topDiag.topFrame}` : ''}).`,
+    })
+  }
+
   if (styleBlastEvents.length > 0) {
     const worst = styleBlastEvents.reduce((a, b) => (b.elementCount > a.elementCount ? b : a))
+    const maxRatioPct = Math.round((styleBlastBudget?.maxRatio ?? 0.25) * 100)
     hazards.push({
       ruleId: 'runtime-style-recalc-blast-radius',
       category: 'cssom-invalidation',
@@ -309,8 +414,9 @@ export function analyzeScenarioTrace({
       worstElementCount: worst.elementCount,
       totalDomNodes: worst.totalDomNodes,
       ratio: worst.ratio,
+      maxRatio: styleBlastBudget?.maxRatio ?? 0.25,
       forcedBy: worst.forcedBy,
-      reason: `Local O(1) interaction "${scenario}" invalidated styles on ${worst.elementCount}/${worst.totalDomNodes} DOM nodes (${Math.round(worst.ratio * 100)}%) — full-document style recalc storm.`,
+      reason: `Interaction "${scenario}" invalidated styles on ${worst.elementCount}/${worst.totalDomNodes} DOM nodes (${Math.round(worst.ratio * 100)}%, budget: < ${maxRatioPct}%) — excessive style recalc blast radius.`,
     })
   }
 
@@ -378,8 +484,11 @@ export function analyzeScenarioTrace({
       })
     }
 
-    if (duration > LOAF_INP_WARN_MS) {
-      const severity = duration > LOAF_INP_ERROR_MS ? 'error' : 'warning'
+    if (duration > inpThresholds.warnMs) {
+      const severity = duration > inpThresholds.errorMs ? 'error' : 'warning'
+      const baselineLabel = inpThresholds.isSwitchOverride
+        ? `${inpThresholds.warnMs}ms warm-switch INP baseline`
+        : `${LOAF_INP_WARN_MS}ms Google Web Vitals INP baseline`
       hazards.push({
         ruleId: 'runtime-loaf-inp-breach',
         category: 'main-thread-blocking',
@@ -388,13 +497,13 @@ export function analyzeScenarioTrace({
         frameDurationMs: duration,
         blockingDurationMs: blockingDuration,
         forcedStyleAndLayoutMs: totalForcedLayoutMs,
-        warnThresholdMs: LOAF_INP_WARN_MS,
-        errorThresholdMs: LOAF_INP_ERROR_MS,
+        warnThresholdMs: inpThresholds.warnMs,
+        errorThresholdMs: inpThresholds.errorMs,
         topScript,
         reason:
           severity === 'error'
-            ? `Animation frame took ${duration}ms (> ${LOAF_INP_ERROR_MS}ms error ceiling; ${LOAF_INP_WARN_MS}ms Google Web Vitals INP baseline + 10% jitter buffer) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`
-            : `Animation frame took ${duration}ms (in ${LOAF_INP_WARN_MS}–${LOAF_INP_ERROR_MS}ms +10% jitter buffer band above Google Web Vitals INP baseline) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`,
+            ? `Animation frame took ${duration}ms (> ${inpThresholds.errorMs}ms error ceiling; ${baselineLabel} + 10% jitter buffer) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`
+            : `Animation frame took ${duration}ms (in ${inpThresholds.warnMs}–${inpThresholds.errorMs}ms +10% jitter buffer band above ${baselineLabel}) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`,
       })
     }
   }
@@ -441,6 +550,7 @@ export function analyzeScenarioTrace({
       layoutMaxDirtyObjects,
       layoutMaxTotalObjects,
       forcedReflowSites: forcedReflowGroups.size,
+      forcedLayoutTotalMs: roundedForcedLayoutTotalMs,
       timerFireCount,
       loafCount: attributedLoafs.length,
       maxLoafMs: attributedLoafs.length ? Math.max(...attributedLoafs.map(l => l.duration)) : 0,

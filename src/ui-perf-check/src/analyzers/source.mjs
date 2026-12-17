@@ -253,7 +253,7 @@ function collectStaticStringValues(expr, out) {
         }
         variants = next
       } else {
-        const placeholder = /^m?s(?:\s|,|$)/i.test(literalText) ? '0' : '0ms'
+        const placeholder = /^m?s(?:\s|,|$)/i.test(literalText) ? '0' : 'var(--dynamic)'
         variants = variants.map(base => `${base}${placeholder}${literalText}`)
       }
     }
