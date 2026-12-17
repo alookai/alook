@@ -2,28 +2,29 @@
 
 import { useMemo } from "react"
 import { formatEstimatedUsd } from "@alook/shared"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { BotUsageDay } from "@/hooks/community/use-bots"
 import { cn } from "@/lib/utils"
 import {
-  computeCacheSharePct,
-  countActiveTimeDataDays,
   countEstimatedCostDataDays,
   findBusiestActiveDay,
   formatActiveDuration,
   formatCompactTokens,
-  formatEstimatedCostSummary,
-  formatEstimatedDayCost,
   formatExactTokens,
-  formatMetricValue,
   formatUsageDayLabel,
   type AggregatedUsageDay,
   type EstimatedCostSummary,
   type UsageMetricMode,
   type UsageWindowDays,
 } from "./bot-token-usage-model"
+import {
+  ActiveTimeFooterBar,
+  DayTooltipBody,
+  EstimatedCostPill,
+  MetricTooltipPill,
+  TokenMixShareBar,
+} from "./bot-token-usage-series-primitives"
 
 export type UsageChartSeriesSummary = {
   days: AggregatedUsageDay[]
@@ -46,318 +47,6 @@ export type UsageChartSeriesSummary = {
 function barHeightPercent(value: number, peak: number): number {
   if (value <= 0 || peak <= 0) return 0
   return Math.max(8, Math.round((value / peak) * 100))
-}
-
-function formatSummaryTotal(total: number): string {
-  const compact = formatCompactTokens(total)
-  const exact = formatExactTokens(total)
-  return compact === exact ? compact : `${compact} (${exact})`
-}
-
-function buildTokenMixSegments(input: number, output: number, cache: number, rawDay?: BotUsageDay) {
-  return [
-    {
-      key: "output",
-      label: "Output",
-      value: output,
-      display: rawDay ? formatMetricValue(rawDay.metrics.output, "compact") : formatCompactTokens(output),
-      isNull: rawDay ? rawDay.metrics.output === null : false,
-      barClass: "bg-primary",
-    },
-    {
-      key: "input",
-      label: "New input",
-      value: input,
-      display: rawDay ? formatMetricValue(rawDay.metrics.input, "compact") : formatCompactTokens(input),
-      isNull: rawDay ? rawDay.metrics.input === null : false,
-      barClass: "bg-primary/55",
-    },
-    {
-      key: "cache",
-      label: "Cached",
-      value: cache,
-      display: rawDay ? formatMetricValue(rawDay.metrics.cache, "compact") : formatCompactTokens(cache),
-      isNull: rawDay ? rawDay.metrics.cache === null : false,
-      barClass: "bg-foreground/20",
-    },
-  ] as const
-}
-
-function MetricTooltipPill({
-  label,
-  value,
-  tooltip,
-}: {
-  label: string
-  value: string
-  tooltip: string
-}) {
-  return (
-    <TooltipProvider delay={120}>
-      <Tooltip>
-        <TooltipTrigger
-          delay={80}
-          render={
-            <Badge variant="secondary" className="cursor-help gap-1 font-mono tabular-nums" />
-          }
-        >
-          <span className="font-sans font-normal text-muted-foreground">{label}</span>
-          <span>{value}</span>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
-          {tooltip}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
-
-function TokenMixShareBar({
-  input,
-  output,
-  cache,
-  rawDay,
-  unavailable,
-}: {
-  input: number
-  output: number
-  cache: number
-  rawDay?: BotUsageDay
-  unavailable?: boolean
-}) {
-  if (unavailable && !rawDay) {
-    return (
-      <div className="flex min-h-8 flex-col justify-center gap-2">
-        <div aria-hidden className="h-1.5 w-full rounded-full bg-muted/60" />
-        <span className="text-xs text-muted-foreground">No usage recorded on this day.</span>
-      </div>
-    )
-  }
-
-  const total = input + output + cache
-  if (total <= 0 && !rawDay) return null
-
-  const segments = buildTokenMixSegments(input, output, cache, rawDay)
-  const activeSegments = segments.filter((segment) => segment.value > 0)
-  const visibleLegend = rawDay ? segments : activeSegments
-  const cacheShare = computeCacheSharePct(total, cache)
-
-  return (
-    <div className="flex min-h-8 flex-col justify-center gap-2">
-      <div aria-hidden className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted/60">
-        {activeSegments.map((segment) => (
-          <div
-            key={segment.key}
-            className={cn(
-              "h-full min-w-1 transition-colors duration-200 ease-out motion-reduce:transition-none first:rounded-l-full last:rounded-r-full",
-              segment.barClass,
-            )}
-            style={{ flex: `${segment.value} 1 0` }}
-          />
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        {visibleLegend.map((segment) => (
-          <span key={segment.key} className="inline-flex items-center gap-1.5">
-            <span aria-hidden className={cn("size-2 shrink-0 rounded-xs", segment.barClass)} />
-            <span>{segment.label}</span>
-            <span className={cn("font-mono tabular-nums", segment.isNull ? "text-muted-foreground" : "font-medium text-foreground")}>
-              {segment.display}
-            </span>
-            {segment.key === "cache" && cacheShare !== null && (
-              <span className="text-muted-foreground">({cacheShare}%)</span>
-            )}
-          </span>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function EstimatedCostPill({
-  cost,
-  selectedDay,
-}: {
-  cost?: EstimatedCostSummary
-  selectedDay: AggregatedUsageDay | null
-}) {
-  const label = selectedDay
-    ? formatEstimatedDayCost(selectedDay)
-    : (cost ? formatEstimatedCostSummary(cost) : null)
-
-  if (!label) return null
-
-  const isPartial = selectedDay
-    ? selectedDay.estimatedCostPartial === true
-    : cost?.coverage === "partial"
-  const hasApproxCache = !selectedDay && cost?.hasApproximateCache === true
-
-  const tooltipNote = [
-    "Estimated API-equivalent value from public list prices (not your subscription bill).",
-    isPartial ? "Excludes unpriced models or earlier unattributed usage." : null,
-    hasApproxCache ? "Entries without a cache read/write split use the cache-read rate." : null,
-  ].filter(Boolean).join(" ")
-
-  return <MetricTooltipPill label="Est. API" value={label} tooltip={tooltipNote} />
-}
-
-function DayTooltipBody({
-  day,
-  rawDay,
-  metricMode = "tokens",
-  showActiveTime = false,
-}: {
-  day: AggregatedUsageDay
-  rawDay?: BotUsageDay
-  metricMode?: UsageMetricMode
-  showActiveTime?: boolean
-}) {
-  const dayCachePct = computeCacheSharePct(day.total, day.cache)
-  const dayCostLabel = formatEstimatedDayCost(day)
-  const hasActive = showActiveTime && !day.activeUnavailable && day.activeMs > 0
-  const header = (
-    <div className="flex items-baseline justify-between gap-4">
-      <span className="font-medium">
-        {formatUsageDayLabel(day.day)}
-        {day.period === "in_progress" && <span className="ml-1 opacity-75">Today</span>}
-      </span>
-      <span className="font-mono font-medium tabular-nums">
-        {metricMode === "active_time"
-          ? (day.activeUnavailable ? "No data" : formatActiveDuration(day.activeMs))
-          : (day.unavailable ? "No data" : formatSummaryTotal(day.total))}
-      </span>
-    </div>
-  )
-
-  if (metricMode === "active_time") {
-    return (
-      <div className="flex flex-col gap-1">
-        {header}
-        {day.activeUnavailable ? (
-          <span className="opacity-75">No agent time recorded</span>
-        ) : !day.unavailable ? (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 opacity-85">
-            <span>
-              Tokens{" "}
-              <span className="font-mono tabular-nums">{formatCompactTokens(day.total)}</span>
-            </span>
-            {dayCostLabel && (
-              <span>
-                Est. API{" "}
-                <span className="font-mono tabular-nums">{dayCostLabel}</span>
-              </span>
-            )}
-          </div>
-        ) : (
-          <span className="opacity-75">Agent time only</span>
-        )}
-      </div>
-    )
-  }
-
-  const segments = buildTokenMixSegments(day.input, day.output, day.cache, rawDay)
-
-  return (
-    <div className="flex flex-col gap-1">
-      {header}
-      {day.unavailable && !rawDay && !hasActive ? (
-        <span className="opacity-75">No usage recorded</span>
-      ) : (
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 opacity-85">
-          {(!day.unavailable || rawDay) && segments.map((segment) => (
-            <span key={segment.key}>
-              {segment.label}{" "}
-              <span className="font-mono tabular-nums">{segment.display}</span>
-              {segment.key === "cache" && dayCachePct !== null && ` (${dayCachePct}%)`}
-            </span>
-          ))}
-          {hasActive && (
-            <span>
-              Agent time{" "}
-              <span className="font-mono tabular-nums">{formatActiveDuration(day.activeMs)}</span>
-            </span>
-          )}
-          {dayCostLabel && (
-            <span>
-              Est. API{" "}
-              <span className="font-mono tabular-nums">{dayCostLabel}</span>
-            </span>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ActiveTimeFooterBar({
-  selected,
-  busiestActiveDay,
-  hasActiveTimeData,
-  days,
-}: {
-  selected: AggregatedUsageDay | null
-  busiestActiveDay?: AggregatedUsageDay | null
-  hasActiveTimeData?: boolean
-  days: AggregatedUsageDay[]
-}) {
-  const activeDayCount = countActiveTimeDataDays(days)
-
-  if (selected) {
-    if (selected.activeUnavailable) {
-      return (
-        <div className="flex min-h-8 items-center text-xs text-muted-foreground">
-          No agent time recorded on this day.
-        </div>
-      )
-    }
-    return (
-      <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="size-2 shrink-0 rounded-xs bg-primary" />
-          <span>Agent time</span>
-          <span className="font-mono font-medium tabular-nums text-foreground">
-            {formatActiveDuration(selected.activeMs)}
-          </span>
-        </span>
-        {!selected.unavailable && (
-          <span>
-            Tokens{" "}
-            <span className="font-mono font-medium tabular-nums text-foreground">
-              {formatCompactTokens(selected.total)}
-            </span>
-          </span>
-        )}
-      </div>
-    )
-  }
-
-  if (!hasActiveTimeData) {
-    return (
-      <div className="flex min-h-8 items-center text-xs text-muted-foreground">
-        Agent time starts counting as your bots and clones work.
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden className="size-2 shrink-0 rounded-xs bg-primary" />
-        <span>Active days</span>
-        <span className="font-mono font-medium tabular-nums text-foreground">
-          {activeDayCount} / {days.length}
-        </span>
-      </span>
-      {busiestActiveDay && busiestActiveDay.activeMs > 0 && (
-        <span>
-          Peak day{" "}
-          <span className="font-mono font-medium tabular-nums text-foreground">
-            {formatUsageDayLabel(busiestActiveDay.day)} ({formatActiveDuration(busiestActiveDay.activeMs)})
-          </span>
-        </span>
-      )}
-    </div>
-  )
 }
 
 export function InteractiveUsageChart({
@@ -430,13 +119,8 @@ export function InteractiveUsageChart({
         ? (selected.unavailable ? "No data" : formatCompactTokens(selected.total))
         : (hasKnownData ? formatCompactTokens(total) : "—"))
 
-  const exactSuffix = !isActiveMode && selected && !selected.unavailable
-    ? (() => {
-        const compact = formatCompactTokens(selected.total)
-        const exact = formatExactTokens(selected.total)
-        return compact === exact ? null : `(${exact})`
-      })()
-    : null
+  const exactSelected = !isActiveMode && selected && !selected.unavailable ? formatExactTokens(selected.total) : null
+  const exactSuffix = exactSelected && exactSelected !== formatCompactTokens(selected!.total) ? `(${exactSelected})` : null
 
   const todayValue = !selected
     ? (isActiveMode
@@ -571,13 +255,10 @@ export function InteractiveUsageChart({
               const inputPct = !isActiveMode && day.total > 0 ? (day.input / day.total) * 100 : 0
               const cachePct = !isActiveMode && day.total > 0 ? (day.cache / day.total) * 100 : 0
               const rawDay = rawDaysByKey?.get(day.day)
+              const dayLabel = formatUsageDayLabel(day.day)
               const label = isActiveMode
-                ? (day.activeUnavailable
-                    ? `${formatUsageDayLabel(day.day)}: No agent time`
-                    : `${formatUsageDayLabel(day.day)}: ${formatActiveDuration(day.activeMs)} agent time`)
-                : (day.unavailable
-                    ? `${formatUsageDayLabel(day.day)}: No data`
-                    : `${formatUsageDayLabel(day.day)}: ${formatCompactTokens(day.total)} tokens`)
+                ? `${dayLabel}: ${day.activeUnavailable ? "No agent time" : `${formatActiveDuration(day.activeMs)} agent time`}`
+                : `${dayLabel}: ${day.unavailable ? "No data" : `${formatCompactTokens(day.total)} tokens`}`
 
               return (
                 <Tooltip key={day.day}>
