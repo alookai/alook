@@ -244,11 +244,6 @@
       "count": 6
     }
   },
-  "src/components/compare/compare-detail-view.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 2
-    }
-  },
   "src/components/home/hero-section.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3

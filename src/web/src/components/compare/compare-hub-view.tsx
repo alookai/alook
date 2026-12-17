@@ -1,19 +1,15 @@
-import Image from "next/image"
 import Link from "next/link"
-import { ArrowRight } from "@/components/icons/lucide"
+import { ArrowRight } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { CdPlayer, Mac } from "@/components/brand/retro-objects"
 import { DocumentNavigationLink } from "@/components/home/document-navigation-link"
+import { EmbeddedMockShell } from "@/components/home/embedded-mock-shell"
 import {
   buildBreadcrumbSchema,
-  DirectoryClosingCta,
   DirectoryPageShell,
   serializeJsonLd,
 } from "@/components/marketing/directory-shell"
-import shared from "@/components/marketing/directory-pages.module.css"
-import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import { COMPARE_PAGES } from "@/lib/compare"
 import { cn } from "@/lib/utils"
 import { CompetitorMark } from "./competitor-mark"
@@ -26,7 +22,8 @@ const HUB_SCHEMA_JSON = serializeJsonLd({
       "@type": "CollectionPage",
       name: "Alook vs. Other AI Agent Platforms",
       url: "https://alook.ai/compare",
-      description: "Compare Alook with MyClaw, OpenClaw, Grok Bot, Meta Muse, Slack AI Agents, Buzz, and Paperclip across runtime location, billing, privacy, and team collaboration.",
+      description:
+        "Compare Alook with MyClaw, OpenClaw, Grok Bot, Meta Muse, Slack AI Agents, Buzz, and Paperclip across runtime location, billing, privacy, and team collaboration.",
     },
     {
       "@type": "ItemList",
@@ -54,105 +51,112 @@ const COMPARE_SOLUTION_LINKS = [
 export function CompareHubView() {
   return (
     <DirectoryPageShell currentPath="/compare" schemaJson={HUB_SCHEMA_JSON}>
-      <section className={`${shared.container} ${styles.hubHero}`} aria-labelledby="compare-hub-heading">
-        <p className={shared.eyebrow}>Compare · Honest fit guide</p>
-        <h1 id="compare-hub-heading">
-          <HandAccent>Alook</HandAccent> vs other agent workspaces
-        </h1>
-        <p>
-          See how local agents in shared rooms compare with cloud-hosted bots and chat plugins — including honest tradeoffs.
-        </p>
-      </section>
+      <div className={styles.heroBand}>
+        <section className={`${styles.inner} ${styles.hubHero}`} aria-labelledby="compare-hub-heading">
+          <p className={styles.eyebrow}>Compare · Honest fit guide</p>
+          <h1 id="compare-hub-heading">
+            <HandAccent>Alook</HandAccent> vs other agent workspaces
+          </h1>
+          <p className={styles.hubLead}>
+            See how local agents in shared rooms compare with cloud-hosted bots and chat plugins — including honest tradeoffs.
+          </p>
+        </section>
+      </div>
 
-      <section className={`${shared.container} ${styles.hubGridSection}`} aria-label="Comparison guides">
-        <figure className={styles.roomProof}>
-          <Image
-            src="/landing/posters/server.webp"
-            alt="Alook shared team workspace showing humans and local AI agents collaborating in one channel"
-            width={1120}
-            height={660}
-            className={styles.roomProofLight}
-          />
-          <Image
-            src="/landing/posters/server-dark.webp"
-            alt="Alook shared team workspace in dark mode showing humans and local AI agents collaborating in one channel"
-            width={1120}
-            height={660}
-            className={styles.roomProofDark}
-          />
-          <figcaption className={styles.roomProofCaption}>
-            One shared room for teammates, external clients, and local AI agents — no per-seat fees.
-          </figcaption>
-        </figure>
+      <div className={styles.editorialBody}>
+        <div className={styles.bodyInner}>
+          <section className={styles.section} aria-label="Interactive workspace preview">
+            <div className={styles.sectionHeader}>
+              <p className={styles.eyebrow}>Interactive preview</p>
+              <h2>One shared room for teammates, clients, and local AI</h2>
+              <p className={styles.sectionLead}>
+                Try the live workspace below — click channels, inspect Alli&apos;s profile and Bot log, or message the room directly.
+              </p>
+            </div>
+            <EmbeddedMockShell
+              className={styles.mockShellWrap}
+              title="Alook shared team workspace preview"
+              caption="One shared room for teammates, external clients, and local AI agents — no per-seat fees."
+            />
+          </section>
 
-        <div className={shared.directoryGrid}>
-          {COMPARE_PAGES.map((item) => (
-            <Link key={item.slug} href={`/compare/${item.slug}`} className={`${shared.cardLink} stagger-enter`}>
-              <Card className={shared.directoryCard}>
-                <div className={shared.directoryCardHead}>
-                  <span className={shared.iconTile}>
-                    <CompetitorMark mark={item.competitorMark} />
+          <section className={styles.section} aria-labelledby="compare-index-heading">
+            <div className={styles.sectionHeader}>
+              <p className={styles.eyebrow}>Side-by-side guides</p>
+              <h2 id="compare-index-heading">Pick a comparison</h2>
+              <p className={styles.sectionLead}>
+                Every guide breaks down where agents run, who holds your keys, how teammates join, and when another tool is the better fit.
+              </p>
+            </div>
+
+            <div className={styles.compareIndex}>
+              {COMPARE_PAGES.map((item) => (
+                <Link
+                  key={item.slug}
+                  href={`/compare/${item.slug}`}
+                  className={`${styles.indexLink} stagger-enter`}
+                >
+                  <div className={styles.indexHead}>
+                    <div className={styles.indexTitleRow}>
+                      <span className={styles.indexMark}>
+                        <CompetitorMark mark={item.competitorMark} />
+                      </span>
+                      <h2>vs {item.competitorName}</h2>
+                    </div>
+                    <span className={styles.indexCategory}>{item.category}</span>
+                  </div>
+                  <p className={styles.indexSummary}>{item.cardSummary}</p>
+                  <span className={styles.indexCta}>
+                    Read comparison <ArrowRight size={15} aria-hidden="true" />
                   </span>
-                  <Badge variant="secondary" className="h-auto px-2.5 py-0.5 text-xs">
-                    {item.category}
-                  </Badge>
-                </div>
-                <h2>vs {item.competitorName}</h2>
-                <p>{item.cardSummary}</p>
-                <div className={shared.directoryCardFooter}>
-                  <span>Read comparison</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </div>
-              </Card>
-            </Link>
-          ))}
+                </Link>
+              ))}
+            </div>
+
+            <nav className={styles.siblingStrip} aria-label="Related Alook solutions">
+              <span className={styles.siblingLabel}>Explore also</span>
+              {COMPARE_SOLUTION_LINKS.map((item) => (
+                <Link key={item.href} href={item.href} className={styles.siblingLink}>
+                  <span>{item.label}</span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              ))}
+            </nav>
+          </section>
+
+          <section className={`${styles.section} ${styles.closingSection}`} aria-label="Get started with Alook">
+            <div className={styles.closingCopy}>
+              <p className={styles.eyebrow}>Local-first · Open source</p>
+              <h2>
+                Bring the agents you already run into one <HandAccent>room</HandAccent>
+              </h2>
+              <p>
+                Open a room in 30 seconds and invite teammates or clients by link in any browser. Only the person hosting an AI installs the lightweight desktop app.
+              </p>
+              <div className={styles.heroActions}>
+                <DocumentNavigationLink
+                  href="/sign-in"
+                  data-variant="default"
+                  className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
+                >
+                  Get started <ArrowRight size={16} aria-hidden="true" />
+                </DocumentNavigationLink>
+                <Link
+                  href="/agents"
+                  data-variant="secondary"
+                  className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
+                >
+                  Explore supported agents
+                </Link>
+              </div>
+            </div>
+            <div className={styles.closingArt} aria-hidden="true">
+              <Mac label="Alook" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
+              <CdPlayer className="-ml-8 mb-1 w-16 rotate-8" />
+            </div>
+          </section>
         </div>
-
-        <nav className={shared.siblingStrip} aria-label="Related Alook solutions">
-          {COMPARE_SOLUTION_LINKS.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              data-variant="secondary"
-              className={cn(buttonVariants({ variant: "secondary", size: "sm" }), shared.siblingPill)}
-            >
-              <span>{item.label}</span>
-              <ArrowRight size={14} aria-hidden="true" />
-            </Link>
-          ))}
-        </nav>
-      </section>
-
-      <DirectoryClosingCta
-        ariaLabel="Get started with Alook"
-        badge="Local-first · Open source"
-        heading={<>Bring the agents you already run into one <HandAccent>room</HandAccent></>}
-        description="Open a room in 30 seconds and invite teammates or clients by link in any browser. Only the person hosting an AI installs the lightweight desktop app."
-        actions={(
-          <>
-            <DocumentNavigationLink
-              href="/sign-in"
-              data-variant="default"
-              className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
-            >
-              Get started <ArrowRight size={16} aria-hidden="true" />
-            </DocumentNavigationLink>
-            <Link
-              href="/agents"
-              data-variant="secondary"
-              className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
-            >
-              Explore supported agents
-            </Link>
-          </>
-        )}
-        art={(
-          <>
-            <Mac label="Alook" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
-            <CdPlayer className="-ml-8 mb-1 w-16 rotate-8" />
-          </>
-        )}
-      />
+      </div>
     </DirectoryPageShell>
   )
 }

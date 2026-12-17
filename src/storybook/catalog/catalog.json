@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 439,
+    "composition": 441,
     "environment": 24,
     "direct": 200,
     "nonvisual": 31
@@ -1495,9 +1495,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/app/security/copy-command-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "CopyCommandBar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--security",
+          "region": "Self-hosting CLI command bar with copy feedback on the /security page"
+        }
+      ],
+      "reason": "Mounted directly inside SecurityPage for copying the local self-host onboarding CLI command."
+    },
+    {
       "source": "src/web/src/app/security/page.tsx",
       "application": "Web",
       "candidates": [
+        "Icon",
         "SecurityPage"
       ],
       "kind": "composition",
@@ -7844,6 +7860,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/embedded-mock-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "EmbeddedMockShell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-compare--hub",
+          "region": "Live interactive /demo workspace preview embedded on /compare"
+        },
+        {
+          "story": "web-pages-compare--detail",
+          "region": "Live interactive /demo workspace preview embedded on /compare/[slug]"
+        }
+      ],
+      "reason": "Viewport-gated /demo iframe preview mounted directly by CompareHubView and CompareDetailView."
     },
     {
       "source": "src/web/src/components/home/faq-connect-machine-replay.tsx",

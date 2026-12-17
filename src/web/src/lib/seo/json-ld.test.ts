@@ -17,6 +17,7 @@ import ChangelogPage from "@/app/changelog/page";
 import PricingPage from "@/app/pricing/page";
 import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
 import SecurityPage from "@/app/security/page";
+import { SECURITY_FAQS } from "@/app/security/security-content";
 import ToolsHubPage from "@/app/tools/page";
 import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page";
 import AiAgentCostCalculatorPage from "@/app/tools/ai-agent-cost-calculator/page";
@@ -78,7 +79,7 @@ describe("json-ld helpers and public page schemas", () => {
     );
   });
 
-  it("renders WebPage, BreadcrumbList, and 3-item FAQPage JSON-LD on SecurityPage", () => {
+  it("renders WebPage, BreadcrumbList, and 5-item FAQPage JSON-LD on SecurityPage", () => {
     const html = renderToStaticMarkup(SecurityPage());
     const blocks = extractJsonLdBlocks(html);
     expect(blocks).toHaveLength(1);
@@ -88,8 +89,14 @@ describe("json-ld helpers and public page schemas", () => {
       "BreadcrumbList",
       "FAQPage",
     ]);
-    const faqNode = graph[2] as { mainEntity: Array<{ name: string }> };
-    expect(faqNode.mainEntity).toHaveLength(3);
+    const faqNode = graph[2] as { mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
+    expect(faqNode.mainEntity).toHaveLength(SECURITY_FAQS.length);
+    expect(faqNode.mainEntity.map((entry) => entry.name)).toEqual(
+      SECURITY_FAQS.map((item) => item.question),
+    );
+    expect(faqNode.mainEntity.map((entry) => entry.acceptedAnswer.text)).toEqual(
+      SECURITY_FAQS.map((item) => item.answer),
+    );
   });
 
   it("renders WebPage and BreadcrumbList JSON-LD on ChangelogPage", () => {

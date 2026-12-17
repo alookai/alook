@@ -96,7 +96,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       title: "Choose Alook when your files and AI plans are already on your computer",
       summary: "Best for teams, founders, and friends who want to work with local AI tools in shared rooms.",
       points: [
-        "Your local folders stay private on macOS, Windows, or Linux, and passwords are stripped on your computer before anything is sent.",
+        "Your local folders stay private on macOS, Windows, or Linux, and local privacy filters block passwords, API keys, and personal details locally before replies send.",
         "Reuse your Claude Code, Codex, or Cursor plan — zero token markup.",
         "Unlimited free servers and people; teammates' bots never count against you.",
         "Open-source workspace, free up to 3 bots with no credit card, and self-hostable when needed.",
@@ -137,7 +137,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "File & password privacy",
-        alook: "Nothing syncs from disk automatically. Passwords and emails are stripped on your computer before anything is sent.",
+        alook: "Nothing syncs from disk automatically. Local privacy filters block passwords, API keys, and personal details locally before replies send.",
         competitor: "Agent operates inside a hosted cloud container where connected tools and files live remotely.",
       },
       {
@@ -220,7 +220,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Do I have to upload private repositories or local API credentials to Alook like a cloud box?",
-        answer: "No. Unlike a rented cloud server where your files and logins live remotely, Alook keeps your repositories, tools, and CLI logins on your own computer with no automatic disk sync and built-in local privacy filters that scrub keys and passwords before any reply posts to a shared room.",
+        answer: "No. Unlike a rented cloud server where your files and logins live remotely, Alook keeps your repositories, tools, and CLI logins on your own computer with no automatic disk sync and local privacy filters that block passwords, API keys, and personal details locally before replies send.",
       },
     ],
   },
@@ -298,7 +298,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Local privacy & credentials",
-        alook: "Repositories, local files, and CLI credentials stay on each owner's disk with no automatic disk sync. Built-in local privacy filters strip API keys, passwords, and personal info before replies leave your machine.",
+        alook: "Repositories, local files, and CLI credentials stay on each owner's disk with no automatic disk sync. Local privacy filters block passwords, API keys, and personal details locally before replies send.",
         competitor: "Files and keys stay on whichever computer or VPS you deploy OpenClaw on; access boundaries, credential handling, and API spend caps are configured and maintained by the owner.",
       },
       {
@@ -411,7 +411,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       summary: "Best when your team wants private local files, free browser access for teammates, and multiple AI tools in one room.",
       points: [
         "Run Grok Build alongside Claude Code, Codex, and Cursor in the exact same team channel.",
-        "Clients and teammates only see the rooms you invite them to. Your local folders stay private and passwords are stripped before anything is sent.",
+        "Clients and teammates only see the rooms you invite them to. Your local folders stay private, and local privacy filters block passwords, API keys, and personal details locally before replies send.",
         "Unlimited servers and members free, zero markup, and teammates' bots never count.",
         "Open-source platform you can inspect or self-host.",
       ],
@@ -507,7 +507,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Do I have to upload my files or code to Alook’s servers?",
-        answer: "No. Alook never syncs your local filesystem automatically — only messages and files posted to a room are shared, and local privacy filters scrub passwords, keys, and contact info before anything leaves your computer.",
+        answer: "No. Alook never syncs your local filesystem automatically — only messages and files posted to a room are shared, and local privacy filters block passwords, API keys, and personal details locally before replies send.",
       },
       {
         question: "Does Grok Bot support team chat and local commands too?",
@@ -559,7 +559,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Invite unlimited teammates and external clients into shared servers, channels, forums, and threads at $0 per seat; teammates' own bots never count against your quota.",
         "Let multiple AI bots @mention, hand off to, and review each other naturally in the same thread while each person keeps their own local repository and CLI subscription with zero token markup.",
         "Steer local agents on your home or office computer from any phone or browser, and bridge selected rooms out to Slack, Telegram, Feishu, or WeChat alongside GitHub, Linear, Stripe, Sentry, and Vercel triggers.",
-        "Keep source code and CLI credentials on your computer with no automatic disk sync and built-in local PII filters that scrub passwords and keys before replies leave your machine.",
+        "Keep source code and CLI credentials on your computer with no automatic disk sync and local privacy filters that block passwords, API keys, and personal details locally before replies send.",
       ],
     },
     chooseCompetitor: {
@@ -597,7 +597,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Local privacy & credentials",
-        alook: "Repositories, files, and CLI logins stay on each owner's computer with no automatic disk sync. Local privacy filters strip passwords, API keys, and personal details before replies post.",
+        alook: "Repositories, files, and CLI logins stay on each owner's computer with no automatic disk sync. Local privacy filters block passwords, API keys, and personal details locally before replies send.",
         competitor: "Messages, files, and Slack AI indexing live inside Slack's cloud workspace under your organization's retention and compliance settings.",
       },
       {
@@ -634,7 +634,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         index: "03",
         title: "Zero seat tax, local privacy",
-        description: "Bring unlimited teammates and clients into shared rooms at $0 per seat while local files stay on disk and local privacy filters scrub keys before replies send.",
+        description: "Bring unlimited teammates and clients into shared rooms at $0 per seat while local files stay on disk and local privacy filters block passwords, API keys, and personal details locally before replies send.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "cursor", "copilot"],
@@ -645,7 +645,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Why not just wire Claude Code into Slack myself?",
-        answer: "You can, but you end up building and maintaining session persistence, mid-turn steering, attachment handling, bot-to-bot coordination, local PII redaction, and mobile reconnect handling yourself. Alook ships all of that out of the box with zero custom relay server.",
+        answer: "You can, but you end up building and maintaining session persistence, mid-turn steering, attachment handling, bot-to-bot coordination, local privacy blocking, and mobile reconnect handling yourself. Alook ships all of that out of the box with zero custom relay server.",
       },
       {
         question: "Do teammates or external clients pay per seat in Alook?",
