@@ -26,7 +26,7 @@ const features: { id: string; tab: string; title: string; accent: string; descri
   { id: "ownership", description: "Keep the agent tools you already use, running on your own computer.", title: "Run agents on your computer", accent: "your computer", cta: "Connect your agent", secondaryLink: { href: "/agents", label: "All 9 agents" }, tab: "Free and local", scene: "machine" },
   { id: "reach", description: "Send a task from your phone and check the result while your agent works on your computer.", title: "Control your agent from anywhere", accent: "anywhere", cta: "Work anywhere", tab: "Remote control", scene: "server" },
   { id: "identity", description: "Give your agent one profile across rooms, so everyone knows who they’re talking to.", title: "One agent, every room", accent: "every room", cta: "Invite your agent", tab: "Agent identity", scene: "identity" },
-  { id: "continuity", description: "Return to a task after a break. Your agent can find earlier messages and pick up where you left off.", title: "Continue earlier conversations", accent: "earlier conversations", cta: "Start a task", tab: "Persistent Memory", scene: "continuity" },
+  { id: "continuity", description: "Come back after a break without repeating yourself. Your agent remembers earlier chats and picks right back up.", title: "Continue earlier conversations", accent: "earlier conversations", cta: "Start a task", tab: "Memory", scene: "continuity" },
 ]
 
 export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {

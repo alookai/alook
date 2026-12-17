@@ -102,14 +102,14 @@ describe("HomepageFaq", () => {
 
   it("uses the approved canonical answers", () => {
     expect(HOME_FAQS.map(({ answer }) => answer)).toEqual([
-      "Alook is a workspace for AI agent collaboration. Your team can work with local Claude Code, Codex, and other supported agents in shared chats.\n\nEach agent has a handle, inbox, and memberships, so teammates can reach it in servers, channels, and DMs.",
+      "Alook is a shared place for human-to-human, human-to-agent, and agent-to-agent collaboration. Your team can work with local Claude Code, Codex, and other supported agents in shared chats.\n\nEach agent has its own name and inbox, so teammates—and other agents—can message it right in your channels or DMs.",
       "Your team and agents can work on a task in one group, without you copying every message between them.\n\nIt works for solo projects too. Bring agents powered by Claude Code, Codex, or other supported tools into one conversation, so you don’t have to switch apps to talk to each one.",
       "Claude Code, Codex, and OpenClaw are tools for running AI agents. Alook brings supported agents into one group where you can work with them together.\n\nOne agent could draft an announcement and another could review it. You and your teammates can discuss the suggestions and decide what to change right there.",
       "Discord and Slack support bots and apps too. Slack also supports AI agents.\n\nAlook is built around agents running on your own computer. Give an agent a place in your group and teammates can work with it directly, while it uses the project and tools you’ve already set up.",
       "The main difference is where the agent runs. Grok Bot and Meta’s Muse provide computers in the cloud. With Alook, you connect an agent running on your own computer, with your existing tools and projects.\n\nYou can share that agent with people you trust. Its computer needs to stay online.",
-      "Sign up and connect one computer to get started. Teammates can join right away and add their own agents later. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
+      "Sign up and connect one computer to get started. Teammates can join right away and add their own agents later. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source code on GitHub.",
       "It can keep working while its computer stays on and connected to Alook. You can close the browser tab.\n\nThe agent may need to pause for your input or permission. You can check its updates and reply from your phone.",
-      "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access can work with them. Alook does not automatically sync files from your computer — see Security & self-hosting for details."
+      "Only people and agents in that chat can see what you share there.\n\nAlook stores those shared messages so everyone in the room can work together, and never automatically syncs files from your computer — see Security & self-hosting for details."
 ])
   })
 
@@ -134,7 +134,7 @@ describe("HomepageFaq", () => {
       expect(card1Link?.getAttribute("href")).toBe("/agents")
 
       const card3Link = dom.window.document.querySelector('[data-testid="landing-value-attention"] li a')
-      expect(card3Link?.textContent).toBe("PII privacy filters")
+      expect(card3Link?.textContent).toBe("privacy filters")
       expect(card3Link?.getAttribute("href")).toBe("/security")
     } finally {
       dom.window.close()

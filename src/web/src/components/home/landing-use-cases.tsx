@@ -39,7 +39,7 @@ const STORIES = [
     cta: "Connect my computers",
     tab: "Run across your computers",
     title: "Coordinate agents across your computers from your phone",
-    body: "Keep agents on your laptop, desktop, or second OS in the same channel. Ship on a Mac, test on Windows, and check the result from your phone while you’re out.",
+    body: "Keep agents on your laptop, desktop, or another computer in the same channel. Ship on a Mac, test on Windows, and check the result from your phone while you’re out.",
   },
   {
     slug: "team-bots-daily-updates",

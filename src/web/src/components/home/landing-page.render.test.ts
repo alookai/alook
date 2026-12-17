@@ -113,7 +113,7 @@ describe("landing feature navigation", () => {
       const tabs = features!.querySelector('[role="tablist"][aria-label="Features"]')
       expect(tabs).not.toBeNull()
       expect(Array.from(tabs!.querySelectorAll('[role="tab"]'), tab => tab.textContent).sort())
-        .toEqual(["Agent identity", "Collaboration", "Free and local", "Persistent Memory", "Remote control"])
+        .toEqual(["Agent identity", "Collaboration", "Free and local", "Memory", "Remote control"])
       const selected = tabs!.querySelectorAll('[role="tab"][aria-selected="true"]')
       expect(selected).toHaveLength(1)
       expect(selected[0].textContent).toBe("Collaboration")
