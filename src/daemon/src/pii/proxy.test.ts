@@ -387,6 +387,9 @@ it("P0-5 & P2-3: blocks PII across all outbound proxy routes and scans/preserves
     ["POST", "/api/community/schedule/events", { title: "Call alice@example.com", startsAt: "2026-12-20T00:00:00Z" }],
     ["PATCH", "/api/community/schedule/events/evt_1", { description: "Email alice@example.com" }],
     ["POST", "/api/community/platform/feedback", { content: "My email is alice@example.com" }],
+    ["POST", "/api/community/bots/creation-requests", { requestId: "req_1", bots: [{ name: "Helper", reason: "Email alice@example.com" }] }],
+    ["POST", "/api/community/servers/setup-requests", { requestId: "req_2", name: "Ops", reason: "Email alice@example.com" }],
+    ["POST", "/api/community/bots/trigger-requests", { requestId: "req_3", action: "delete", targetTriggerId: "wh_1", reason: "Email alice@example.com" }],
     ["PUT", "/api/community/pages/page_1/doc", { markdown: "# Clean slide", themeCss: "/* alice@example.com */ body { color: red; }", ifMatch: '"v1"' }],
   ];
 

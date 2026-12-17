@@ -814,6 +814,19 @@ describe("canonical execution plan", () => {
       )
     }
 
+    for (const guardedPiiRouteFile of [
+      "src/daemon/src/credentials/route-policy.ts",
+      "src/daemon/src/credentials/proxy-ack-rewrite.ts",
+      "src/daemon/src/pii/proxy.ts",
+      "src/daemon/src/pii/attachment-filter.ts",
+    ]) {
+      const piiPlan = plan([guardedPiiRouteFile])
+      expect(piiPlan.full, guardedPiiRouteFile).toBe(false)
+      expect(piiPlan.suites.ci_contracts, guardedPiiRouteFile).toContain(
+        "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
+      )
+    }
+
     const stagingWorkflow = plan([".github/workflows/staging-loadtest.yml"])
     expect(stagingWorkflow.full).toBe(false)
     expect(stagingWorkflow.workflow_changed).toBe(true)

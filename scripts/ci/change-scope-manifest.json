@@ -854,6 +854,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
+      "prefixes": [
+        "src/daemon/src/credentials/route-policy.ts",
+        "src/daemon/src/credentials/proxy-ack-rewrite.ts",
+        "src/daemon/src/pii/proxy.ts",
+        "src/daemon/src/pii/attachment-filter.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
       "prefixes": [
         "src/"
