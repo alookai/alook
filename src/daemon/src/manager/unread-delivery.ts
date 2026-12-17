@@ -1,4 +1,10 @@
-import { normalizeChannelKey, parsePositiveSeq } from "../credentials/inbox-ack-beacon-store.js";
+import {
+  accumulateMaxSeq,
+  createMaxSeqIndex,
+  lookupMaxSeq,
+  normalizeChannelKey,
+  parsePositiveSeq,
+} from "../credentials/inbox-ack-beacon-store.js";
 import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
 import { formatAgentMessage } from "../util/agent-message.js";
 
@@ -15,6 +21,7 @@ export type FormattedUnreadDelivery =
       includeWakeFooter: false;
       inlinedMessages: Message[];
       ackCursors: Cursor[];
+      unackedCursors: Cursor[];
       ackBeaconId?: string;
       truncated: boolean;
     };
@@ -54,6 +61,7 @@ export function formatInlinedUnreadWakePrompt(
     maxMessages?: number;
     maxBytes?: number;
     fallbackText?: string;
+    alreadyAckedCursors?: ReadonlyArray<Cursor>;
     issueAckBeacon?: (ackCursors: Cursor[]) => string;
   } = {},
 ): FormattedUnreadDelivery {
@@ -68,6 +76,25 @@ export function formatInlinedUnreadWakePrompt(
     return { kind: "empty" };
   }
 
+  const channelIdByRef = new Map<string, string>();
+  for (const cursor of pull.ackCursors ?? []) {
+    if (cursor.channel && cursor.channelId) {
+      channelIdByRef.set(normalizeChannelKey(cursor.channel), cursor.channelId);
+    }
+  }
+  const ackedIndex = createMaxSeqIndex();
+  if (options.alreadyAckedCursors && options.alreadyAckedCursors.length > 0) {
+    accumulateMaxSeq(ackedIndex, options.alreadyAckedCursors);
+  }
+  const hasAckedCursors = ackedIndex.byChannelAll.size > 0 || ackedIndex.byChannelId.size > 0;
+  const isMessageAlreadyAcked = (message: Message): boolean => {
+    if (!hasAckedCursors || !message.channel?.trim()) return false;
+    const seq = parsePositiveSeq(message.seq);
+    if (seq === null) return false;
+    const key = normalizeChannelKey(message.channel);
+    return lookupMaxSeq(ackedIndex, key, channelIdByRef.get(key)) >= seq;
+  };
+
   const inlinedMessages: Message[] = [];
   const lines: string[] = [];
   let totalBytes = 0;
@@ -76,7 +103,9 @@ export function formatInlinedUnreadWakePrompt(
     if (inlinedMessages.length >= maxMessages) break;
     const serialized = JSON.stringify(formatAgentMessage(message));
     const lineBytes = Buffer.byteLength(serialized, "utf8") + (lines.length > 0 ? 1 : 0);
-    if (totalBytes + lineBytes > maxBytes) break;
+    // Never drop a message the server already acknowledged (covers tiny server/client formatting deltas
+    // and rolling deploys against servers that honor ackPulled without maxBytes).
+    if (totalBytes + lineBytes > maxBytes && !isMessageAlreadyAcked(message)) break;
     totalBytes += lineBytes;
     inlinedMessages.push(message);
     lines.push(serialized);
@@ -87,8 +116,13 @@ export function formatInlinedUnreadWakePrompt(
   }
 
   const ackCursors = buildAckCursorsForMessages(inlinedMessages, pull.ackCursors);
-  const ackBeaconId = ackCursors.length > 0 && options.issueAckBeacon
-    ? options.issueAckBeacon(ackCursors)
+  const unackedCursors = hasAckedCursors
+    ? ackCursors.filter(
+        (cursor) => lookupMaxSeq(ackedIndex, normalizeChannelKey(cursor.channel), cursor.channelId) < cursor.seq,
+      )
+    : ackCursors;
+  const ackBeaconId = unackedCursors.length > 0 && options.issueAckBeacon
+    ? options.issueAckBeacon(unackedCursors)
     : undefined;
   const truncated = inlinedMessages.length < pull.messages.length || pull.hasMore;
   const count = inlinedMessages.length;
@@ -127,6 +161,7 @@ export function formatInlinedUnreadWakePrompt(
     includeWakeFooter: false,
     inlinedMessages,
     ackCursors,
+    unackedCursors,
     ...(ackBeaconId ? { ackBeaconId } : {}),
     truncated,
   };

@@ -127,7 +127,9 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
           host.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null, !isUnread);
           host.enqueueDeliveryStep(effect.agentId, async () => {
             const prepared = isUnread
-              ? await host.runUnreadPreparation(effect.agentId, effect.message)
+              ? await host.runUnreadPreparation(effect.agentId, effect.message, {
+                  delivery: exactOwner.activeSpan != null ? "steer" : "prompt",
+                })
               : null;
             if (
               host.shuttingDown

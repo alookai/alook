@@ -169,4 +169,66 @@ describe("unreadDelivery", () => {
       { channel: "/Alook#5620/gus-infra", seq: 7 },
     ]);
   });
+
+  it("omits [ack:<id>] when alreadyAckedCursors confirms all inlined messages, and falls back to beacon for unacked/partial channels", () => {
+    const mA = msg(10, "a", "/Alook#5620/ch-a");
+    const mB = msg(5, "b", "/Alook#5620/ch-b");
+    const ackCursors = [
+      { channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 10 },
+      { channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 5 },
+    ];
+
+    // All confirmed acked -> no beacon, no --ack footer, still keeps hasMore hint when truncated.
+    let issuedFor: unknown = null;
+    const allAcked = formatInlinedUnreadWakePrompt(
+      { messages: [mA, mB], hasMore: true, markedCount: 0, ackCursors },
+      {
+        alreadyAckedCursors: ackCursors,
+        issueAckBeacon: (cursors) => { issuedFor = cursors; return "xxxx"; },
+      },
+    );
+    expect(allAcked.kind).toBe("inlined");
+    if (allAcked.kind !== "inlined") return;
+    expect(issuedFor).toBeNull();
+    expect(allAcked.ackBeaconId).toBeUndefined();
+    expect(allAcked.text).not.toContain("[ack:");
+    expect(allAcked.text).not.toContain("--ack");
+    expect(allAcked.text).toContain("Run `inbox pull` to read the rest.");
+
+    // Partial ack (only ch-a confirmed; ch-b failed) -> issues beacon ONLY for ch-b.
+    let partialCursors: unknown = null;
+    const partial = formatInlinedUnreadWakePrompt(
+      { messages: [mA, mB], hasMore: false, markedCount: 0, ackCursors },
+      {
+        alreadyAckedCursors: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 10 }],
+        issueAckBeacon: (cursors) => { partialCursors = cursors; return "b7e2"; },
+      },
+    );
+    expect(partial.kind).toBe("inlined");
+    if (partial.kind !== "inlined") return;
+    expect(partial.ackBeaconId).toBe("b7e2");
+    expect(partialCursors).toEqual([{ channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 5 }]);
+    expect(partial.text).toContain("[ack:b7e2]");
+    expect(partial.text).toContain("inbox pull --ack b7e2");
+
+    // Never drops an already-server-acked message at the client byte cap (old-server rollouts without maxBytes).
+    const bigAcked = msg(11, "z".repeat(400), "/Alook#5620/ch-a");
+    const kept = formatInlinedUnreadWakePrompt(
+      {
+        messages: [bigAcked],
+        hasMore: false,
+        markedCount: 0,
+        ackCursors: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 11 }],
+      },
+      {
+        maxBytes: 128,
+        alreadyAckedCursors: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 11 }],
+        issueAckBeacon: () => "nope",
+      },
+    );
+    expect(kept.kind).toBe("inlined");
+    if (kept.kind !== "inlined") return;
+    expect(kept.inlinedMessages).toEqual([bigAcked]);
+    expect(kept.ackBeaconId).toBeUndefined();
+  });
 });

@@ -9,6 +9,7 @@ import {
   type DaemonAgentSession,
   type PendingDeliveryTrace,
   type PreparedUnreadDelivery,
+  type UnreadDeliveryContext,
 } from "./manager-trace-types.js";
 import { nowLocalISO } from "../util/local-time.js";
 
@@ -190,9 +191,10 @@ export async function runUnreadPreparation(
   host: ManagerRuntimeHost,
   agentId: string,
   message: AgentMsg,
+  context?: UnreadDeliveryContext,
 ): Promise<PreparedUnreadDelivery> {
   try {
-    return await host.opts.prepareUnreadDelivery!(agentId, message);
+    return await host.opts.prepareUnreadDelivery!(agentId, message, context);
   } catch {
     return { kind: "deliver", text: message.text, includeWakeFooter: true };
   }

@@ -295,7 +295,7 @@ export function spawnAgentSession(
         return;
       }
       host.enqueueDeliveryStep(agentId, async () => {
-        const prepared = await host.runUnreadPreparation(agentId, first);
+        const prepared = await host.runUnreadPreparation(agentId, first, { delivery: "prompt" });
         if (
           state.torndown
           || state.superseded

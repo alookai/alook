@@ -561,6 +561,7 @@ export type CommunityAgentUpdateProfileRequest = z.infer<
 
 export const CommunityAgentInboxPullRequestSchema = z.object({
   max: z.number().int().min(1).max(200).optional(),
+  maxBytes: z.number().int().min(1).max(1024 * 1024).optional(),
   ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
   ackPulled: z.boolean().optional(),
 });

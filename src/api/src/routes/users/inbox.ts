@@ -18,6 +18,7 @@ import { makeDispatchDeps, makeFanoutDeps, requireBotOrWorkThreadActor } from ".
 
 const MAX_PULL = 200
 const log = createLogger({ service: "api-community-inbox" })
+const textEncoder = new TextEncoder()
 
 function groupAttachmentRefsByMessageId(
   rows: ReadonlyArray<{
@@ -382,6 +383,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       }
 
       const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
+      const maxBytes = parsed.data.maxBytes
       const preAckCursors = parsed.data.ackCursors ?? []
       // Work threads read the owner's unread without clearing red dots until explicit --ack.
       const ackPulled = !isWorkThread && parsed.data.ackPulled === true
@@ -447,8 +449,8 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       ),
       markedCountPromise,
     ])
-    const hasMore = rows.length > max
-    const page = hasMore ? rows.slice(0, max) : rows
+    let hasMore = rows.length > max
+    let page = hasMore ? rows.slice(0, max) : rows
     if (page.length === 0) {
       const mergedAck = shouldReturnAckResult ? mergeAckCursorResults(preAckResult) : null
       return c.json(
@@ -468,7 +470,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       { route: "community/users/me/inbox/pull:attachments" },
     ).then(groupAttachmentRefsByMessageId)
 
-    const messages = await withD1Retry(
+    let messages = await withD1Retry(
       () =>
         queries.communityAgentInbox.toAgentMessages(
           db,
@@ -479,6 +481,21 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         ),
       { route: "community/users/me/inbox/pull:hydrate" },
     )
+    if (maxBytes !== undefined && messages.length > 0) {
+      let totalBytes = 0
+      let fittedCount = 0
+      for (const msg of messages) {
+        const lineBytes = textEncoder.encode(JSON.stringify(msg)).byteLength + (fittedCount > 0 ? 1 : 0)
+        if (totalBytes + lineBytes > maxBytes) break
+        totalBytes += lineBytes
+        fittedCount += 1
+      }
+      if (fittedCount < messages.length) {
+        hasMore = true
+        page = page.slice(0, fittedCount)
+        messages = messages.slice(0, fittedCount)
+      }
+    }
     const ackCursorByChannelId = new Map<
       string,
       { channel: string; channelId: string; seq: number; id?: string; createdAt?: string }

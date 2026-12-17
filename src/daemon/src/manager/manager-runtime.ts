@@ -28,6 +28,7 @@ import type {
   RuntimeConfigUpdateResult,
   TraceAbortCause,
   TraceTerminationCause,
+  UnreadDeliveryContext,
 } from "./manager-trace-types.js";
 import * as trace from "./manager-trace-recorder.js";
 import * as configOps from "./manager-runtime-config.js";
@@ -47,6 +48,7 @@ export type {
   RuntimeConfigUpdateResult,
   SessionFactory,
   TimelineRecorder,
+  UnreadDeliveryContext,
 } from "./manager-trace-types.js";
 export {
   canonicalToolName,
@@ -171,8 +173,8 @@ export class AgentProcessManager {
         delivery.dropPendingUnreadForState(this.host, agentId, state),
       takeUnreadRejecter: (agentId: string, owner: ActiveSpawnState, commandId: string) =>
         delivery.takeUnreadRejecter(this.host, agentId, owner, commandId),
-      runUnreadPreparation: (agentId: string, message: AgentMsg) =>
-        delivery.runUnreadPreparation(this.host, agentId, message),
+      runUnreadPreparation: (agentId: string, message: AgentMsg, context?: UnreadDeliveryContext) =>
+        delivery.runUnreadPreparation(this.host, agentId, message, context),
       skipPendingDelivery: (owner: ActiveSpawnState, commandId: string) => delivery.skipPendingDelivery(this.host, owner, commandId),
       registerPreparedUnreadHooks: delivery.registerPreparedUnreadHooks,
       handleFailedCommand: (failedOpts: FailedCommandOpts) => this.handleFailedCommand(failedOpts),

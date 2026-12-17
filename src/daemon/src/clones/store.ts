@@ -16,6 +16,7 @@ import {
   cursorKey,
   extractMentionTargets,
   formatLocalChannelRef,
+  isEntryRelevantToMember,
   loadJsonlIndex,
   loadPersistedClones,
   lowerBoundSeq,
@@ -342,8 +343,13 @@ export class LocalClonesStore {
     this.rebuildUsedHandles(agentId, state);
   }
 
-  private appendRawRecord(agentId: string, state: AgentLocalState, record: StoredLocalMessage): Message {
-    const appended = appendJsonlRecord(this.stateDir, state.filePath, state.fileSize, record);
+  private appendRawRecord(
+    agentId: string,
+    state: AgentLocalState,
+    record: StoredLocalMessage,
+    rootTargets?: { everyone: boolean; handlesLower: ReadonlySet<string> },
+  ): Message {
+    const appended = appendJsonlRecord(this.stateDir, state.filePath, state.fileSize, record, rootTargets);
     state.index.push(appended.entry);
     pushThreadIndexEntry(state.indexByThread, appended.entry);
     recordMessageReferencedHandles(state.referencedHandles, appended.entry.senderLower, record.text);
@@ -535,6 +541,11 @@ export class LocalClonesStore {
       }
     }
 
+    const { everyone, handlesLower } = extractMentionTargets(text, [
+      mainNorm,
+      ...[...state.clones.values()].map((c) => c.handle),
+    ]);
+
     const seq = state.nextSeq++;
     const senderRole: "main" | "clone" | "system" = senderLower === "@system"
       ? "system"
@@ -550,7 +561,12 @@ export class LocalClonesStore {
       ...(replyTo ? { replyTo } : {}),
       time: new Date().toISOString(),
     };
-    const message = this.appendRawRecord(agentId, state, stored);
+    const message = this.appendRawRecord(
+      agentId,
+      state,
+      stored,
+      threadSeq === null ? { everyone, handlesLower } : undefined,
+    );
 
     let shouldPersistClones = false;
     if (senderRole !== "system") {
@@ -573,22 +589,19 @@ export class LocalClonesStore {
       }
     }
 
-    // Resolve recipients under cloud `/.group/<id>` `all`-notification parity:
-    // - Root (`threadSeq === null`): all members (main + all clones, excluding sender).
+    // Resolve recipients:
+    // - Root (`threadSeq === null`): main + ONLY clones explicitly hit by `@handle` or `@everyone`
+    //   (invalid/deleted handles drop silently and never fall back to broadcast).
     // - Side thread (`threadSeq !== null`): main + existing thread participants + newly
     //   `@handle` / `@everyone` mentioned clones (excluding sender).
-    const { everyone, handlesLower } = extractMentionTargets(text, [
-      mainNorm,
-      ...[...state.clones.values()].map((c) => c.handle),
-    ]);
     const wakesMain = senderLower !== mainLower;
     const wakeClones: string[] = [];
 
     for (const clone of state.clones.values()) {
       const lower = clone.handle.toLowerCase();
       if (lower === senderLower) continue;
-      const inThread = threadSeq === null || Boolean(state.cloneThreads.get(lower)?.has(threadSeq));
-      if (inThread || everyone || handlesLower.has(lower)) {
+      const inSideThread = threadSeq !== null && Boolean(state.cloneThreads.get(lower)?.has(threadSeq));
+      if (inSideThread || everyone || handlesLower.has(lower)) {
         wakeClones.push(clone.handle);
       }
     }
@@ -804,8 +817,7 @@ export class LocalClonesStore {
       const start = lowerBoundSeq(entries, lastRead + 1);
       for (let i = start; i < entries.length; i += 1) {
         const entry = entries[i]!;
-        if (!isMain && entry.mainOnly) continue;
-        if (isMain ? entry.senderRole === "main" : entry.senderLower === mKey) continue;
+        if (!isEntryRelevantToMember(entry, mKey, isMain)) continue;
         unreadCount += 1;
         if (entry.seq > latestSeq) latestSeq = entry.seq;
       }
@@ -819,16 +831,29 @@ export class LocalClonesStore {
     };
   }
 
+  private pruneSatisfiedBeacons(state: AgentLocalState, mKey: string): void {
+    const beacons = state.beacons.get(mKey);
+    if (!beacons) return;
+    const remaining = beacons.filter((b) => {
+      for (const [threadSeq, seq] of b.cursors) {
+        if ((state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0) < seq) return true;
+      }
+      return false;
+    });
+    if (remaining.length === 0) state.beacons.delete(mKey);
+    else state.beacons.set(mKey, remaining);
+  }
+
   /**
-   * Prepare an unread wake batch for a member (main bot or clone) with a local
-   * `[ack:xxxx]` beacon. Clones only receive threads they participate in (P0-1).
-   * Calling `commitDelivery()` records `deliveredSeqs` once the prompt is accepted;
-   * committed `cursors` advance only when `--ack <id>` or `inbox pull` runs.
+   * Prepare an unread wake batch for a member (main bot or clone).
+   * When `autoAck: true` (idle fresh turn), omits `[ack:xxxx]` and advances both
+   * `deliveredSeqs` and `cursors` once `commitDelivery()` runs. Otherwise issues
+   * a local beacon and leaves `cursors` until `--ack <id>` or `inbox pull`.
    */
   issueUnreadBatch(
     agentId: string,
     memberHandle: string,
-    options: { isMain: boolean; max?: number; maxBytes?: number },
+    options: { isMain: boolean; max?: number; maxBytes?: number; autoAck?: boolean },
   ): PullUnreadResult {
     const state = this.getOrLoadAgent(agentId);
     const mKey = memberKey(memberHandle, options.isMain);
@@ -855,7 +880,8 @@ export class LocalClonesStore {
       if (entry.seq > prev) maxSeqByThread.set(entry.threadSeq, entry.seq);
     }
 
-    const ackBeaconId = this.allocateLocalBeacon(state, mKey, maxSeqByThread);
+    const autoAck = options.autoAck === true;
+    const ackBeaconId = autoAck ? null : this.allocateLocalBeacon(state, mKey, maxSeqByThread);
     const prevDelivered = new Map<string, number>();
     let committed = false;
     return {
@@ -869,7 +895,12 @@ export class LocalClonesStore {
           const prev = state.deliveredSeqs.get(cKey) ?? 0;
           if (!prevDelivered.has(cKey)) prevDelivered.set(cKey, prev);
           if (seq > prev) state.deliveredSeqs.set(cKey, seq);
+          if (autoAck) {
+            const prevCur = state.cursors.get(cKey) ?? 0;
+            if (seq > prevCur) state.cursors.set(cKey, seq);
+          }
         }
+        if (autoAck) this.pruneSatisfiedBeacons(state, mKey);
         committed = true;
       },
       revertDelivery: () => {
@@ -926,17 +957,7 @@ export class LocalClonesStore {
       if (entry.seq > prevApplied) appliedByChannel.set(ch, entry.seq);
     }
     // Prune any beacons whose cursors are now completely satisfied.
-    const beacons = state.beacons.get(mKey);
-    if (beacons) {
-      const remaining = beacons.filter((b) => {
-        for (const [threadSeq, seq] of b.cursors) {
-          if ((state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0) < seq) return true;
-        }
-        return false;
-      });
-      if (remaining.length === 0) state.beacons.delete(mKey);
-      else state.beacons.set(mKey, remaining);
-    }
+    this.pruneSatisfiedBeacons(state, mKey);
 
     const ackApplied: Cursor[] = [...appliedByChannel.entries()].map(([channel, seq]) => ({ channel, seq }));
     return {

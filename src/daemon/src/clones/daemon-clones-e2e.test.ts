@@ -286,11 +286,12 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-doc.md"))).toBe(false);
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-memory.md"))).toBe(false);
 
-    // Main opens /.local/clones/#1 (wakes clone via root `all` parity) and mentions clone in #1
+    // Main opens /.local/clones/#1 (unmentioned root does NOT spuriously wake clone) and mentions clone in #1
     await mainApi.send({ channel: "/.local/clones", content: { text: "E2E task" } });
     await mainApi.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} report back` } });
     await vi.waitFor(() => expect(cloneSession.sentPrompts.some((p) => p.includes("report back"))).toBe(true));
-    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts.at(-1)!)![1]!;
+    // Idle clone wake uses atomic autoAck (no [ack:lxxx] beacon), so clone replies directly without --ack
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts.at(-1)!)).toBeNull();
 
     // Clone replies mentioning main bot -> main receives direct local wake with 0 extra cloud inbox pulls
     const pullsBeforeCloneReply = cloudInboxPulls;
@@ -299,7 +300,6 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     await cloneApi.send({
       channel: "/.local/clones/#1",
       content: { text: "@Elwira#8700 all green" },
-      ack: cloneBeacon,
     } as never);
     await vi.waitFor(() => expect(mainSession.sentPrompts.some((p) => p.includes("all green"))).toBe(true));
     expect(cloudInboxPulls).toBe(pullsBeforeCloneReply);
@@ -365,12 +365,11 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     const membersAfterModelSwitch = await mainApi3.channelMember({ channel: "/.local/clones" });
     expect(membersAfterModelSwitch.members.some((m) => m.handle === cloneHandle)).toBe(true);
 
-    // Ack main's unread local message via its local beacon, then wake hibernated clone1 -> resumes with gpt-5.4!
-    const mainLocalBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)![1]!;
+    // Main's idle local wake already auto-acked, so wake hibernated clone1 directly -> resumes with gpt-5.4!
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)).toBeNull();
     await mainApi3.send({
       channel: "/.local/clones/#1",
       content: { text: `@${cloneHandle} resume on gpt-5.4` },
-      ack: mainLocalBeacon,
     } as never);
     await vi.waitFor(() => expect(sessions.length).toBe(6));
     const resumedSameBackend = sessions[5]!;
@@ -1480,8 +1479,9 @@ describe("createDaemon — merge local clones working status and token usage int
     const cBStateFile = path.join(cBDir, ".alook", "pi-durable", "state.sqlite");
     fs.mkdirSync(path.dirname(cBStateFile), { recursive: true });
     fs.writeFileSync(cBStateFile, "persisted-clone-b", "utf8");
+    // Idle wake already auto-acked Clone B's batch, so Clone B can send directly without a prior pullInbox
     const pulledB = localClones.pullInbox("bot-parent", { isMain: false, cloneHandle: cB.handle });
-    expect(pulledB.messages.length).toBeGreaterThanOrEqual(1);
+    expect(pulledB.messages).toHaveLength(0);
     localClones.sendMessage(
       "bot-parent",
       { isMain: false, cloneHandle: cB.handle },
@@ -1489,6 +1489,7 @@ describe("createDaemon — merge local clones working status and token usage int
     );
     await vi.waitFor(() => expect(parentSessions).toHaveLength(2));
     await vi.waitFor(() => expect(parentSessions[1]!.sentPrompts[0]).toContain("task B done"));
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[1]!.sentPrompts[0]!)).toBeNull();
 
     // 7. Parent resetSession preserves BOTH hibernated Clone A and live working Clone B
     await vi.waitFor(() => expect(cloneSessions[2]!.stopped).toBe(true));

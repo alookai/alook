@@ -262,8 +262,6 @@ export interface MessageContent {
   [extra: string]: unknown;
 }
 
-
-
 export interface Message {
   /** Per-channel sequence in display form, e.g. "#12". */
   seq: string;
@@ -331,6 +329,8 @@ export interface InboxPullRequest {
   agentId: AgentId;
   /** Optional: limit how many full messages to drain (inbox notice is unbounded). */
   max?: number;
+  /** Optional: UTF-8 byte budget for returned messages; server trims before `ackPulled`. */
+  maxBytes?: number;
   /** Optional 4-char daemon delivery beacon id; stripped & expanded by local proxy into `ackCursors`. */
   ack?: string;
   /** Optional pre-pull cursors to acknowledge before querying net-new unread messages. */

@@ -71,7 +71,7 @@ function identitySection(config: HostLaunchConfig): string {
     "A machine is your owner's computer connected via `daemon`; an AI agent (`backend` in CLI flags) is installed on it (e.g. Codex, Claude Code); a bot is an owner-owned Alook account on a machine + backend.",
     "",
     `You are a brain in a vat: others cannot see your thoughts, stdout, tool calls, or local work. Observe and communicate only via \`${CLI}\`; uploads are not delivered until referenced in a sent message.`,
-    "Incoming messages carry a 4-char beacon (e.g. `[ack:a7f2]`) and stay unread until acknowledged: pass `--ack <id>` on `message send` when replying, or run `inbox pull --ack <id>` when staying silent (newer beacons ack older ones). Read missing history via `channel history` (does not notify others).",
+    "Messages arriving while idle are normally already marked read (no `[ack:<id>]`) — if no reply is needed and no more unread remain, stay silent with zero tool calls. When a 4-char beacon (e.g. `[ack:a7f2]`, such as on mid-turn steers or unconfirmed acks) is present, messages stay unread until acknowledged: pass `--ack <id>` on `message send` when replying, or run `inbox pull --ack <id>` when staying silent (newer beacons ack older ones). Read missing history via `channel history` (does not notify others).",
   );
   return parts.join("\n");
 }
@@ -105,7 +105,7 @@ function contextAlignmentSection(): string {
     "",
     "Every DM, channel, group chat, or thread is its own scene: match its shared context, bring outside facts only when needed (explained briefly), never leak private conversations, reply in the scene's own ref, and move sensitive or unrelated topics to the DM, channel, or thread where they belong.",
     "",
-    "**Mechanical channel alignment**: you cannot send to a conversation with unread messages. Pass `--ack <id>` on `message send` to align in one step. Before speaking in an unfamiliar channel or when context is missing, read needed history first (`channel history --after`/`--before`/`--around`). On `channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read new messages before adjusting or skipping — never mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
+    "**Mechanical channel alignment**: you cannot send to a conversation with unread messages (pass `--ack <id>` on `message send` when an unacked beacon is present). Before speaking in an unfamiliar channel or when context is missing, read needed history first (`channel history --after`/`--before`/`--around`). On `channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read new messages before adjusting or skipping — never mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
   ].join("\n");
 }
 
@@ -155,7 +155,7 @@ function memorySection(): string {
     "",
     "### Waking",
     "",
-    "On cold wake (new or reset session), read recent `.commits.jsonl` entries (if present; newest first, not the whole file) and `memory.md`, then any `experiences/` file whose trigger matches your task. Handle incoming prompt messages directly (`--ack <id>`); run plain `inbox pull` only when asked or on alignment error. Check `.context_timeline/` only when verifying original exchanges.",
+    "On cold wake (new or reset session), read recent `.commits.jsonl` entries (if present; newest first, not the whole file) and `memory.md`, then any `experiences/` file whose trigger matches your task. Handle incoming prompt messages directly (pass `--ack <id>` only when a `[ack:<id>]` beacon is present); run plain `inbox pull` only when asked, when more unread remain, or on alignment error. Check `.context_timeline/` only when verifying original exchanges.",
   ].join("\n");
 }
 
@@ -221,7 +221,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
   lines.push(
     `- **Full local execution; Alook cloud & main memory are read-only**: you have full local file, code, and command execution access on this machine to edit files, build, preview, run tests, and prepare local artifacts. Through \`${CLI}\`, you can read cloud channels, history, marks, members, schedules, pages/docs, and attachments, while all cloud writes (\`message send\` outside \`/.local/clones\`, uploads, marks (\`message property set|remove\`), \`page upload|write|delete\`), \`commit\`, and \`clone create|delete\` are blocked (\`403 clone_read_only\`) — hand local paths and results back to @${parentHandle} to publish.`,
     `- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook context and communicate in /.local/clones only via \`${CLI}\`.`,
-    `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Messages in /.local/clones are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB); share full details directly or pass local file/worktree paths instead of attachments. Send brief updates at key milestones on long tasks, mention @${parentHandle} to report back or @<clone-handle> to coordinate with siblings, and do not prolong finished threads.`,
+    `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Skip pure "Ack / starting" replies — report to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished threads. Messages in /.local/clones are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise summaries with paths instead of pasting walls of text.`,
     "",
     "## Addresses, History & Alignment",
     "",
@@ -238,10 +238,10 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     "",
     "- **Incoming messages**: JSON like `{\"msg_ref\": \"/.local/clones/#1#4\", \"sender\": \"@" +
       parentHandle +
-      "\", \"content\": {\"text\": \"...\", \"replyTo\": {\"msg_ref\": \"...\"}}, \"time\": \"...\"}` with a 4-char beacon (e.g. `[ack:a7f2]`). Strip only the trailing `#N` from `msg_ref` for `--target` (`/.local/clones/#1#4` -> `/.local/clones/#1`); pass `msg_ref` to `--reply` to quote. `content.replyTo.msg_ref` does not change `--target`. Follow `hint` when present.",
+      "\", \"content\": {\"text\": \"...\", \"replyTo\": {\"msg_ref\": \"...\"}}, \"time\": \"...\"}` (idle messages normally arrive already read with no beacon; mid-turn steers carry a 4-char beacon like `[ack:l7f2]`). Strip only the trailing `#N` from `msg_ref` for `--target` (`/.local/clones/#1#4` -> `/.local/clones/#1`); pass `msg_ref` to `--reply` to quote. `content.replyTo.msg_ref` does not change `--target`. Follow `hint` when present.",
     "- **Sending**: always pass the body via `--stdin` heredoc, never on the command line. Write full refs and @mentions as plain text (never in backticks, never bare `#N`). Never put /.local/clones refs or private DM/group/work refs into cloud-facing outputs.",
     "- **Reading history**: seq numbers climb monotonically — use `channel history --around` to anchor around a referenced `msg_ref`, or `--after` / `--before` to page unseen ranges. Reading does not notify others.",
-    "- **Channel alignment & isolation**: cloud Alook notifications and unread waterlines are completely isolated from clones — your `inbox pull` and `[ack:xxxx]` beacons apply only to `/.local/clones` and never affect cloud waterlines. You cannot send to a local conversation with unread messages: pass `--ack <id>` on `message send` when replying, or run `inbox pull --ack <id>` when staying silent (newer beacons ack older ones). On `409 channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read new messages before deciding what to send — never mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
+    "- **Channel alignment & isolation**: cloud Alook notifications and unread waterlines are completely isolated from clones — your `inbox pull` and `[ack:xxxx]` beacons apply only to `/.local/clones` and never affect cloud waterlines. Idle messages normally arrive already read (if no reply is needed and no more unread remain, stay silent with zero tool calls); when a `[ack:<id>]` beacon is present (such as on mid-turn steers), messages stay unread until acknowledged (pass `--ack <id>` on `message send` when replying, or run `inbox pull --ack <id>` when staying silent; newer beacons ack older ones). You cannot send to a local conversation with unread messages: on `409 channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read new messages before deciding what to send — never mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
     "",
     "## CLI commands",
     "",
@@ -268,7 +268,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     "",
     "### Waking",
     "",
-    "On cold wake, gather your own memory and Alook context before starting work: read recent `.commits.jsonl` entries (if present), `memory.md`, and any `experiences/` file whose trigger matches your task. Whenever your task purpose or assignment references a cloud `msg_ref`, attachment, or Doc, fetch the original thread and surrounding context yourself via `channel history --around/--before/--after`, `message property list`, `message attachment download`, or `page read`; if context is missing without a `msg_ref`, check `message mark list` and `.context_timeline/`. Handle incoming prompt messages directly (`--ack <id>`); run plain `inbox pull` only when asked or on alignment error.",
+    "On cold wake, gather your own memory and Alook context before starting work: read recent `.commits.jsonl` entries (if present), `memory.md`, and any `experiences/` file whose trigger matches your task. Whenever your task purpose or assignment references a cloud `msg_ref`, attachment, or Doc, fetch the original thread and surrounding context yourself via `channel history --around/--before/--after`, `message property list`, `message attachment download`, or `page read`; if context is missing without a `msg_ref`, check `message mark list` and `.context_timeline/`. Handle incoming prompt messages directly (pass `--ack <id>` only when a `[ack:<id>]` beacon is present); run plain `inbox pull` only when asked, when more unread remain, or on alignment error.",
   );
 
   return lines.join("\n");

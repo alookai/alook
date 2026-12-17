@@ -66,6 +66,11 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       const manager = deps.getManager();
       const agentState = manager?.snapshot().agents[agentId];
       const working = agentState ? isActivelyWorking(agentState) : false;
+      // Only treat main as idle when already registered in manager and not resetting/working,
+      // so async enrollAgent (deliverLocalMessage) and reset boundaries always retain [ack:lxxx].
+      const idle = Boolean(agentState)
+        && !agentState!.resetting
+        && (agentState!.status === "idle" || (agentState!.status === "running" && !working));
       const activeBackend = manager?.agentRuntimeConfig(agentId)?.runtime
         ?? manager?.agentBackendId(agentId)
         ?? botMeta.runtime;
@@ -75,6 +80,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         runnerKey,
         capabilities: deps.capabilities,
         online: true,
+        idle,
         status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
         workingDirectory: deps.workdirFor(agentId),
         ...(activeBackend ? { backendId: activeBackend } : {}),
