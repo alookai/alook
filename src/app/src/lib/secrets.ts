@@ -21,8 +21,8 @@ export function ensurePrivateDir(dirPath: string): void {
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new Error(`Refusing non-directory self-hosted path: ${dirPath}`);
     }
-    if (process.platform !== "win32") {
-      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      if (stat.uid !== process.getuid()) {
         throw new Error(`Self-hosted directory not owned by current user: ${dirPath}`);
       }
       if ((stat.mode & 0o022) !== 0) {

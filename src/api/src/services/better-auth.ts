@@ -433,7 +433,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         : {}),
     },
     rateLimit: {
-      enabled: isProd || env.ALOOK_SELF_HOSTED === "1",
+      enabled: env.ALOOK_SELF_HOSTED === "1",
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
