@@ -6,6 +6,10 @@ import {
   BotImAccessPolicySchema,
 } from "../contracts/im-contract"
 import {
+  BotWebhookCoalesceSchema,
+  BotWebhookPayloadFilterSchema,
+} from "./bot-webhook-payload-filter"
+import {
   BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH,
   BOT_WEBHOOK_NAME_MAX_LENGTH,
   BOT_WEBHOOK_PROVIDER_META,
@@ -81,6 +85,8 @@ export const BotTriggerCreateFieldsSchema = z.strictObject({
   provider: BotWebhookProviderSchema,
   name: z.string().trim().min(1, "Name is required").max(BOT_WEBHOOK_NAME_MAX_LENGTH),
   eventFilter: BotWebhookEventFilterSchema.nullable().optional(),
+  payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
+  coalesce: BotWebhookCoalesceSchema.nullable().optional(),
   instruction: z.string().trim().max(BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH).optional().default(""),
   requireSecret: z.boolean().optional(),
   feishuRegion: BotImFeishuRegionSchema.optional(),
@@ -94,6 +100,8 @@ export const BotTriggerUpdateFieldsSchema = z.strictObject({
   name: z.string().trim().min(1).max(BOT_WEBHOOK_NAME_MAX_LENGTH).optional(),
   enabled: z.boolean().optional(),
   eventFilter: BotWebhookEventFilterSchema.nullable().optional(),
+  payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
+  coalesce: BotWebhookCoalesceSchema.nullable().optional(),
   instruction: z.string().trim().max(BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH).optional(),
   requireSecret: z.boolean().optional(),
   rotateCredentials: z.boolean().optional(),
@@ -111,6 +119,8 @@ function hasAnyTriggerUpdateField(v: z.infer<typeof BotTriggerUpdateFieldsSchema
     v.name !== undefined ||
     v.enabled !== undefined ||
     v.eventFilter !== undefined ||
+    v.payloadFilter !== undefined ||
+    v.coalesce !== undefined ||
     v.instruction !== undefined ||
     v.requireSecret !== undefined ||
     v.rotateCredentials === true ||
@@ -169,6 +179,8 @@ export type BotTriggerRequestSubmit = z.infer<typeof BotTriggerRequestSubmitSche
 export const BotTriggerStoredCreateSpecSchema = z.strictObject({
   name: z.string().min(1),
   eventFilter: z.array(z.string()).nullable().optional(),
+  payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
+  coalesce: BotWebhookCoalesceSchema.nullable().optional(),
   instruction: z.string(),
   requireSecret: z.boolean().optional(),
   feishuRegion: BotImFeishuRegionSchema.optional(),
@@ -182,6 +194,8 @@ export const BotTriggerStoredUpdateSpecSchema = z.strictObject({
   name: z.string().min(1).optional(),
   enabled: z.boolean().optional(),
   eventFilter: z.array(z.string()).nullable().optional(),
+  payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
+  coalesce: BotWebhookCoalesceSchema.nullable().optional(),
   instruction: z.string().optional(),
   requireSecret: z.boolean().optional(),
   rotateCredentials: z.boolean().optional(),
@@ -325,6 +339,8 @@ function botCreateFieldsFor(provider: BotWebhookProvider): readonly string[] {
   return [
     ...common,
     "eventFilter?",
+    "payloadFilter?",
+    "coalesce?",
     ...(meta.secretMode === "optional" ? ["requireSecret?"] : []),
   ]
 }

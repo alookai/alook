@@ -222,4 +222,41 @@ describe("rate-limit sharding", () => {
       mapIterSpy.mockRestore()
     }
   })
+
+  it("enforces max=1 cooldown for webhook:coalesce and evicts oldest entries in O(1) at shard capacity", () => {
+    const store = new ShardedFixedWindowStore({ maxKeysPerScope: 3 })
+
+    // Leading edge passes, duplicate within windowSec is suppressed with retryAfterSec
+    expect(store.check("webhook:coalesce", "wh_1:k1", 45_000, 1, 10_000)).toEqual({ allowed: true })
+    expect(store.check("webhook:coalesce", "wh_1:k1", 45_000, 1, 20_000)).toEqual({
+      allowed: false,
+      retryAfterSec: 35,
+    })
+    // Distinct key passes immediately
+    expect(store.check("webhook:coalesce", "wh_1:k2", 45_000, 1, 20_100)).toEqual({ allowed: true })
+    expect(store.check("webhook:coalesce", "wh_1:k3", 45_000, 1, 20_200)).toEqual({ allowed: true })
+
+    // Adversarial random keyPath flood evicts oldest entry in O(1) without scanning Map or rejecting unseen keys
+    const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        expect(store.check("webhook:coalesce", `wh_1:rand_${i}`, 45_000, 1, 21_000 + i)).toEqual({
+          allowed: true,
+        })
+      }
+      expect(mapIterSpy).not.toHaveBeenCalled()
+    } finally {
+      mapIterSpy.mockRestore()
+    }
+
+    // Most recent keys remain active and enforce cooldown
+    expect(store.check("webhook:coalesce", "wh_1:rand_9", 45_000, 1, 25_000)).toEqual({
+      allowed: false,
+      retryAfterSec: 42,
+    })
+    // Window expiry allows the key again
+    expect(store.check("webhook:coalesce", "wh_1:rand_9", 45_000, 1, 66_009)).toEqual({
+      allowed: true,
+    })
+  })
 })

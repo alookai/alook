@@ -31,6 +31,8 @@ function webhookFixture(overrides: Partial<BotWebhookSummary> = {}): BotWebhookS
     hasOutboundCredentials: false,
     connectionStatus: "connected",
     eventFilter: ["workflow_run.completed"],
+    payloadFilter: null,
+    coalesce: null,
     instruction: "Summarize failed CI jobs.",
     accessPolicy: "allowlist",
     allowedSenders: [],

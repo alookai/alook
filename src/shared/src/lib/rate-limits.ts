@@ -50,6 +50,7 @@ export const RATE_LIMITS = {
   "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true },
   "newsletter:subscribe": { windowMs: 3_600_000, max: 10 },
   "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true },
+  "webhook:coalesce": { windowMs: 60_000, max: 1, failClosed: false, ignoreMultiplier: true },
 } as const
 
 export type RateLimitName = keyof typeof RATE_LIMITS
@@ -58,6 +59,7 @@ export type RateLimitPolicy = {
   windowMs: number
   max: number
   failClosed?: boolean
+  ignoreMultiplier?: boolean
 }
 
 export type RateLimitResult =

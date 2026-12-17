@@ -338,4 +338,90 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(observedBindCounts.length).toBe(2)
     expect(Math.max(...observedBindCounts)).toBeLessThanOrEqual(100)
   })
+
+  it("persists payloadFilter and coalesce in config_json for webhooks and skips last_triggered_at_ms bump on ignored deliveries", async () => {
+    const baseMs = Date.parse("2026-12-17T08:00:00.000Z")
+    const payloadFilter = {
+      match: "all" as const,
+      rules: [
+        { path: "workflow_run.conclusion", op: "eq" as const, value: "failure" },
+        { path: "workflow_run.name", op: "neq" as const, value: "Cache Cleanup" },
+      ],
+    }
+    const coalesce = { windowSec: 60, keyPath: "workflow_run.name" }
+
+    const created = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Filtered GitHub",
+      provider: "github",
+      tokenHash: "hash_pf_1",
+      signingSecretEnc: "v1:aa:bb",
+      eventFilter: ["workflow_run.completed"],
+      payloadFilter,
+      coalesce,
+      instruction: "Investigate real failures",
+      nowMs: baseMs,
+    })
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    expect(created.webhook.payloadFilter).toEqual(payloadFilter)
+    expect(created.webhook.coalesce).toEqual(coalesce)
+
+    const fetched = await getBotWebhookByTokenHash(db, "hash_pf_1")
+    expect(fetched?.payloadFilter).toEqual(payloadFilter)
+    expect(fetched?.coalesce).toEqual(coalesce)
+
+    // Ignored delivery must NOT bump last_triggered_at_ms
+    const ignoredDelivery = await createBotWebhookDelivery(db, {
+      webhookId: created.webhook.id,
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      externalDeliveryId: "gh-ignored-1",
+      eventType: "workflow_run.completed",
+      summary: "Cache Cleanup skipped",
+      promptText: "",
+      status: "ignored",
+      lastError: "payload_filtered",
+      nowMs: baseMs + 1_000,
+    })
+    expect(ignoredDelivery.inserted).toBe(true)
+    expect((await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id))?.lastTriggeredAtMs).toBeNull()
+
+    // Dispatched/pending delivery DOES bump last_triggered_at_ms
+    const realDelivery = await createBotWebhookDelivery(db, {
+      webhookId: created.webhook.id,
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      externalDeliveryId: "gh-real-1",
+      eventType: "workflow_run.completed",
+      summary: "CI Gate failure",
+      promptText: "prompt",
+      status: "pending",
+      nowMs: baseMs + 2_000,
+    })
+    expect(realDelivery.inserted).toBe(true)
+    expect((await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id))?.lastTriggeredAtMs).toBe(baseMs + 2_000)
+
+    // Updating only coalesce preserves payloadFilter; clearing both sets config_json = NULL
+    const updatedCoalesce = await updateBotWebhook(db, "owner_1", "bot_1", created.webhook.id, {
+      runtimeConfig: { payloadFilter, coalesce: { windowSec: 120, keyPath: null } },
+      hasRuntimeConfig: true,
+      nowMs: baseMs + 3_000,
+    })
+    expect(updatedCoalesce?.payloadFilter).toEqual(payloadFilter)
+    expect(updatedCoalesce?.coalesce).toEqual({ windowSec: 120, keyPath: null })
+
+    const cleared = await updateBotWebhook(db, "owner_1", "bot_1", created.webhook.id, {
+      runtimeConfig: { payloadFilter: null, coalesce: null },
+      hasRuntimeConfig: true,
+      nowMs: baseMs + 4_000,
+    })
+    expect(cleared?.payloadFilter).toBeNull()
+    expect(cleared?.coalesce).toBeNull()
+    const rawRow = sqlite
+      .prepare("SELECT config_json FROM community_bot_webhook WHERE id = ?")
+      .get(created.webhook.id) as { config_json: string | null }
+    expect(rawRow.config_json).toBeNull()
+  })
 })

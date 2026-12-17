@@ -120,6 +120,8 @@ function makeWebhookRow(overrides: Partial<StoredBotWebhook> = {}): StoredBotWeb
     outboundCredsEnc: null,
     config: { ...DEFAULT_BOT_IM_CONFIG },
     eventFilter: null,
+    payloadFilter: null,
+    coalesce: null,
     instruction: "Summarize PRs",
     enabled: true,
     lastTriggeredAtMs: null,
@@ -496,6 +498,183 @@ describe("community bots webhook and IM trigger routes", () => {
     expect(ownerListRes.status).toBe(200)
     await expect(ownerListRes.json()).resolves.toMatchObject({
       webhooks: [{ id: "wh-tg", pairingCode: "654321" }],
+    })
+  })
+
+  it("supports payloadFilter and coalesce on webhook create/update/clear, rejects them on IM triggers with 400, and lets /test bypass filters", async () => {
+    const payloadFilter = {
+      match: "all" as const,
+      rules: [{ path: "workflow_run.conclusion", op: "eq" as const, value: "failure" }],
+    }
+    const coalesce = { windowSec: 90, keyPath: "workflow_run.name" }
+
+    // 1. Create webhook with payloadFilter + coalesce
+    mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
+      ok: true,
+      webhook: makeWebhookRow({
+        name: input.name,
+        payloadFilter: input.payloadFilter ?? null,
+        coalesce: input.coalesce ?? null,
+      }),
+    }))
+    const createRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({
+          name: "CI Failures",
+          provider: "github",
+          payloadFilter,
+          coalesce,
+        }),
+      },
+      makeEnv(),
+    )
+    expect(createRes.status).toBe(201)
+    await expect(createRes.json()).resolves.toMatchObject({
+      webhook: { payloadFilter, coalesce },
+    })
+
+    // 2. PATCH updating ONLY payloadFilter (clearing with null) preserves coalesce
+    mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
+    mockUpdateBotWebhook.mockImplementationOnce(async (_db, _owner, _bot, _id, patch) =>
+      makeWebhookRow({
+        payloadFilter: patch.runtimeConfig?.payloadFilter ?? null,
+        coalesce: patch.runtimeConfig?.coalesce ?? null,
+      }),
+    )
+    const clearFilterRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1",
+      {
+        method: "PATCH",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ payloadFilter: null }),
+      },
+      makeEnv(),
+    )
+    expect(clearFilterRes.status).toBe(200)
+    await expect(clearFilterRes.json()).resolves.toMatchObject({
+      webhook: { payloadFilter: null, coalesce },
+    })
+
+    // 3. Reject non-null payloadFilter or coalesce on IM triggers (POST & PATCH) with 400
+    const imCreateRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({
+          name: "TG Bot",
+          provider: "telegram",
+          botToken: "123456:ABC-DEF",
+          payloadFilter,
+        }),
+      },
+      makeEnv(),
+    )
+    expect(imCreateRes.status).toBe(400)
+
+    mockGetBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({ id: "wh-im", provider: "slack", category: "im" }),
+    )
+    const imPatchRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-im",
+      {
+        method: "PATCH",
+        headers: {
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ coalesce }),
+      },
+      makeEnv(),
+    )
+    expect(imPatchRes.status).toBe(400)
+
+    // 4. POST /:id/webhooks/:webhookId/test bypasses payloadFilter and coalesce
+    mockGetBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        payloadFilter: {
+          match: "all",
+          rules: [{ path: "impossible.field", op: "eq", value: "never" }],
+        },
+        coalesce: { windowSec: 3600, keyPath: "id" },
+      }),
+    )
+    mockCreateBotWebhookDelivery.mockResolvedValueOnce({
+      inserted: true,
+      delivery: {
+        id: "whd_test_1",
+        sourceKind: "webhook",
+        sourceId: "wh-1",
+        sourceRefId: null,
+        ownerUserId: "owner-1",
+        botUserId: "bot-1",
+        direction: "inbound",
+        senderId: null,
+        senderLabel: null,
+        chatLabel: null,
+        dedupeKey: null,
+        eventType: "test",
+        summary: "Test notification",
+        promptText: "prompt",
+        status: "pending",
+        lastError: null,
+        createdAtMs: 1_700_000_000_000,
+        dispatchedAtMs: null,
+      },
+    })
+    mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({
+      outcome: "dispatched",
+      event: {
+        id: "whd_test_1",
+        sourceKind: "webhook",
+        sourceId: "wh-1",
+        sourceRefId: null,
+        ownerUserId: "owner-1",
+        botUserId: "bot-1",
+        direction: "inbound",
+        senderId: null,
+        senderLabel: null,
+        chatLabel: null,
+        dedupeKey: null,
+        eventType: "test",
+        summary: "Test notification",
+        promptText: "prompt",
+        status: "dispatched",
+        lastError: null,
+        createdAtMs: 1_700_000_000_000,
+        dispatchedAtMs: 1_700_000_001_000,
+      },
+    })
+    const testRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/test",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(),
+    )
+    expect(testRes.status).toBe(200)
+    await expect(testRes.json()).resolves.toMatchObject({
+      delivery: { id: "whd_test_1", eventType: "test", status: "dispatched" },
     })
   })
 })

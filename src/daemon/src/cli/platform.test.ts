@@ -273,4 +273,102 @@ describe("platform trigger CLI transport and zero-secret guard", () => {
       reason: "Owner approved Alice",
     });
   });
+
+  it("supports payloadFilter and coalesce in --providers, --list, --create, and --update (including null clear)", async () => {
+    const fetchImpl = vi.fn();
+
+    const ghCatalog = await run(["platform", "trigger", "--providers", "github"], fetchImpl);
+    expect(ghCatalog.output.mock.calls[0][0].success.providers[0].botCreateFields).toEqual(
+      expect.arrayContaining(["eventFilter?", "payloadFilter?", "coalesce?"]),
+    );
+
+    const tgCatalog = await run(["platform", "trigger", "--providers", "telegram"], fetchImpl);
+    expect(tgCatalog.output.mock.calls[0][0].success.providers[0].botCreateFields).not.toContain("payloadFilter?");
+    expect(tgCatalog.output.mock.calls[0][0].success.providers[0].botCreateFields).not.toContain("coalesce?");
+
+    const payloadFilter = {
+      match: "all",
+      rules: [
+        { path: "workflow_run.conclusion", op: "eq", value: "failure" },
+        { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
+      ],
+    };
+    const coalesce = { windowSec: 60, keyPath: "workflow_run.name" };
+
+    fetchImpl.mockResolvedValueOnce(
+      Response.json({
+        webhooks: [{ id: "wh_1", name: "CI", provider: "github", payloadFilter, coalesce }],
+      }),
+    );
+    const listed = await run(["platform", "trigger", "--list"], fetchImpl);
+    expect(listed.output.mock.calls[0][0].success.webhooks[0]).toMatchObject({
+      id: "wh_1",
+      payloadFilter,
+      coalesce,
+    });
+
+    fetchImpl.mockImplementation(async () => Response.json({ kind: "bot_trigger_request", status: "pending" }));
+    await run(
+      [
+        "platform",
+        "trigger",
+        "--create",
+        "--json",
+        JSON.stringify({
+          provider: "github",
+          name: "CI Failures",
+          eventFilter: ["workflow_run.completed"],
+          payloadFilter,
+          coalesce,
+          reason: "Filter noisy runs and coalesce bursts",
+        }),
+      ],
+      fetchImpl,
+    );
+    expect(JSON.parse((fetchImpl.mock.calls[1] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+      action: "create",
+      provider: "github",
+      payloadFilter,
+      coalesce,
+    });
+
+    await run(
+      [
+        "platform",
+        "trigger",
+        "--update",
+        "--id",
+        "wh_1",
+        "--json",
+        JSON.stringify({ payloadFilter: null, coalesce: { windowSec: 120 }, reason: "Clear filter" }),
+      ],
+      fetchImpl,
+    );
+    expect(JSON.parse((fetchImpl.mock.calls[2] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+      action: "update",
+      targetTriggerId: "wh_1",
+      payloadFilter: null,
+      coalesce: { windowSec: 120 },
+    });
+
+    // Rejects prototype-polluting path locally before network call
+    await expect(
+      run(
+        [
+          "platform",
+          "trigger",
+          "--create",
+          "--json",
+          JSON.stringify({
+            provider: "github",
+            name: "Bad",
+            payloadFilter: { match: "all", rules: [{ path: "__proto__.polluted", op: "eq", value: "x" }] },
+            reason: "Bad path",
+          }),
+        ],
+        fetchImpl,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL" });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
 });

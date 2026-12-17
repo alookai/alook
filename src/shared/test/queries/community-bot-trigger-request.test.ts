@@ -207,4 +207,94 @@ describe("bot trigger requests on real migrated SQLite", () => {
     const declinedAgain = await declineBotTriggerRequest(db, "owner", "req-allow-1")
     expect(declinedAgain.changed).toBe(false)
   })
+
+  it("persists payloadFilter and coalesce on webhook create/update requests and rejects them on IM triggers", async () => {
+    const payloadFilter = {
+      match: "all" as const,
+      rules: [{ path: "workflow_run.conclusion", op: "eq" as const, value: "failure" }],
+    }
+    const coalesce = { windowSec: 60, keyPath: "workflow_run.name" }
+
+    // Reject payloadFilter on IM create
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-im-bad-1",
+        action: "create",
+        provider: "telegram",
+        name: "TG Bad",
+        payloadFilter,
+        instruction: "",
+        reason: "Should fail on IM",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "payloadFilter" } })
+
+    // Create webhook request round-trips payloadFilter + coalesce
+    const createReq = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-wh-pf-1",
+      action: "create",
+      provider: "github",
+      name: "CI Failures",
+      eventFilter: ["workflow_run.completed"],
+      payloadFilter,
+      coalesce,
+      instruction: "Inspect failures",
+      reason: "Reduce CI noise",
+    })
+    expect(createReq.isNew).toBe(true)
+    expect(createReq.row.spec.create?.payloadFilter).toEqual(payloadFilter)
+    expect(createReq.row.spec.create?.coalesce).toEqual(coalesce)
+
+    // Update webhook request supports clearing with null
+    const existingWebhook = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-1",
+      name: "CI Failures",
+      provider: "github",
+      tokenHash: "hash_wh_pf",
+      signingSecretEnc: "enc_1",
+      eventFilter: ["workflow_run.completed"],
+      payloadFilter,
+      coalesce,
+      instruction: "Inspect failures",
+    })
+    if (!existingWebhook.ok) throw new Error("expected webhook")
+
+    const updateReq = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-wh-pf-upd",
+      action: "update",
+      targetTriggerId: existingWebhook.webhook.id,
+      payloadFilter: null,
+      coalesce: { windowSec: 120 },
+      reason: "Clear filter and adjust cooldown",
+    })
+    expect(updateReq.isNew).toBe(true)
+    expect(updateReq.row.spec.update?.payloadFilter).toBeNull()
+    expect(updateReq.row.spec.update?.coalesce).toEqual({ windowSec: 120 })
+
+    // Reject coalesce on IM update
+    const existingIm = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-1",
+      name: "Slack IM",
+      provider: "slack",
+      category: "im",
+      transport: "cloud_webhook",
+      tokenHash: "hash_im_pf",
+      signingSecretEnc: "enc_2",
+      outboundCredsEnc: "enc_3",
+      eventFilter: null,
+      instruction: "",
+    })
+    if (!existingIm.ok) throw new Error("expected IM trigger")
+
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-im-bad-upd",
+        action: "update",
+        targetTriggerId: existingIm.webhook.id,
+        coalesce,
+        reason: "Should fail on IM update",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "coalesce" } })
+  })
 })

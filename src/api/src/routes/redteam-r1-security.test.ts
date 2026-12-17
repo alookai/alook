@@ -254,6 +254,8 @@ describe("RedTeam R1 API security regressions", () => {
       outboundCredsEnc,
       config: { ...DEFAULT_BOT_IM_CONFIG },
       eventFilter: null,
+      payloadFilter: null,
+      coalesce: null,
       instruction: "",
       enabled: true,
       lastTriggeredAtMs: null,

@@ -689,6 +689,7 @@ export type {
   StoredBotPrivateInboxSummary,
 } from "./db/queries/community/bot-private-inbox";
 export * from "./community/bot-webhook";
+export * from "./community/bot-webhook-payload-filter";
 export * from "./community/server-theme";
 export * from "./community/state-machines";
 

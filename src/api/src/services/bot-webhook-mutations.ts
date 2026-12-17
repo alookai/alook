@@ -80,9 +80,19 @@ export async function getBotMachineContext(
 
 function checkWebhookSecretFlags(
   meta: { category: string; secretMode?: string; label: string },
-  body: { requireSecret?: boolean; signingSecret?: string | null },
+  body: {
+    requireSecret?: boolean
+    signingSecret?: string | null
+    payloadFilter?: unknown
+    coalesce?: unknown
+  },
 ): string | null {
-  if (meta.category !== "webhook") return null
+  if (meta.category !== "webhook") {
+    if (body.payloadFilter != null || body.coalesce != null) {
+      return "Payload filters and coalescing are only supported on webhook triggers"
+    }
+    return null
+  }
   if (meta.secretMode !== "optional" && body.requireSecret === false) {
     return `${meta.label} webhooks require a signing secret`
   }
@@ -235,6 +245,8 @@ export async function executeCreateBotWebhook(
     config: meta.category === "im" ? config : null,
     outboundCredsEnc,
     eventFilter: body.eventFilter ?? null,
+    payloadFilter: meta.category === "webhook" ? (body.payloadFilter ?? null) : null,
+    coalesce: meta.category === "webhook" ? (body.coalesce ?? null) : null,
     instruction: body.instruction,
   })
 
@@ -536,6 +548,17 @@ export async function executeUpdateBotWebhook(
     }
   }
 
+  const hasRuntimeConfig =
+    meta.category === "webhook"
+    && (body.payloadFilter !== undefined || body.coalesce !== undefined)
+  const nextRuntimeConfig = hasRuntimeConfig
+    ? {
+        payloadFilter:
+          body.payloadFilter !== undefined ? body.payloadFilter : existing.payloadFilter,
+        coalesce: body.coalesce !== undefined ? body.coalesce : existing.coalesce,
+      }
+    : undefined
+
   const updated = await queries.communityBotWebhook.updateBotWebhook(
     db,
     ownerUserId,
@@ -552,6 +575,8 @@ export async function executeUpdateBotWebhook(
       hasSigningSecretEnc,
       config: hasConfig ? nextConfig : undefined,
       hasConfig,
+      runtimeConfig: nextRuntimeConfig,
+      hasRuntimeConfig,
       outboundCredsEnc: nextOutboundCredsEnc,
       hasOutboundCredsEnc,
     },

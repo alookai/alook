@@ -8,6 +8,7 @@ export const MAX_SCOPES_PER_SHARD = 64
 const SHARD_PREFIX = "wnam-shard:"
 const SWEEP_THRESHOLD = 256
 const SWEEP_INTERVAL_MS = 10_000
+const EVICT_OLDEST_ON_FULL_SCOPES = new Set(["webhook:coalesce"])
 
 interface HotWindowEntry {
   count: number
@@ -85,8 +86,12 @@ export class ShardedFixedWindowStore {
     bucket.lastSweepAt = now
   }
 
-  private evictOldestSingleHit(bucket: ScopeBucket, max: number): boolean {
-    const victimKey = max > 1 ? bucket.singleHitKeys.values().next().value : undefined
+  private evictOldestSingleHit(bucket: ScopeBucket, scope: string, max: number): boolean {
+    const victimKey = EVICT_OLDEST_ON_FULL_SCOPES.has(scope)
+      ? bucket.entries.keys().next().value
+      : max > 1
+        ? bucket.singleHitKeys.values().next().value
+        : undefined
     if (victimKey === undefined) {
       if (bucket.earliestExpiryDirty) {
         let earliest = Number.POSITIVE_INFINITY
@@ -169,9 +174,14 @@ export class ShardedFixedWindowStore {
     if (existing) {
       if (now - existing.windowStart >= windowMs) {
         const windowEnd = now + windowMs
-        existing.count = 1
-        existing.windowStart = now
-        existing.windowEnd = windowEnd
+        if (EVICT_OLDEST_ON_FULL_SCOPES.has(scope)) {
+          bucket.entries.delete(key)
+          bucket.entries.set(key, { count: 1, windowStart: now, windowEnd })
+        } else {
+          existing.count = 1
+          existing.windowStart = now
+          existing.windowEnd = windowEnd
+        }
         bucket.singleHitKeys.delete(key)
         bucket.singleHitKeys.add(key)
         if (bucket.entries.size === 1) {
@@ -231,7 +241,7 @@ export class ShardedFixedWindowStore {
         this.sweepScope(bucket, now)
       }
       if (bucket.entries.size >= this.maxKeysPerScope) {
-        if (!this.evictOldestSingleHit(bucket, max)) {
+        if (!this.evictOldestSingleHit(bucket, scope, max)) {
           return {
             allowed: false,
             retryAfterSec: toRetryAfterSec(bucket.earliestExpiryMs, now),

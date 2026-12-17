@@ -178,6 +178,8 @@ const webhookItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSumm
   machineOnline: true,
   daemonLastError: null,
   eventFilter: null,
+  payloadFilter: null,
+  coalesce: null,
   instruction: "",
   enabled: true,
   lastTriggeredAt: "2026-11-27T08:00:00.000Z",

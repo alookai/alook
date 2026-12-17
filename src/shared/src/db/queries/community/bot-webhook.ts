@@ -7,6 +7,12 @@ import {
   communityBotWebhook,
 } from "../../community-bot-webhook-schema"
 import {
+  parseBotWebhookRuntimeConfig,
+  type BotWebhookCoalesce,
+  type BotWebhookPayloadFilter,
+  type BotWebhookRuntimeConfig,
+} from "../../../community/bot-webhook-payload-filter"
+import {
   BOT_IM_MAX_ALLOWED_SENDERS,
   BOT_IM_REPLY_REF_TTL_MS,
   BOT_WEBHOOK_DELIVERY_LIST_DEFAULT,
@@ -47,6 +53,8 @@ export interface StoredBotWebhook {
   config: BotImConfig
   outboundCredsEnc: string | null
   eventFilter: string[] | null
+  payloadFilter: BotWebhookPayloadFilter | null
+  coalesce: BotWebhookCoalesce | null
   instruction: string
   enabled: boolean
   lastTriggeredAtMs: number | null
@@ -79,20 +87,38 @@ function parseEventFilter(raw: string | null): string[] | null {
   }
 }
 
+function serializeWebhookRuntimeConfig(
+  payloadFilter: BotWebhookPayloadFilter | null,
+  coalesce: BotWebhookCoalesce | null,
+): string | null {
+  if (!payloadFilter && !coalesce) return null
+  return JSON.stringify({
+    ...(payloadFilter ? { payloadFilter } : {}),
+    ...(coalesce ? { coalesce } : {}),
+  })
+}
+
 function mapWebhookRow(row: typeof communityBotWebhook.$inferSelect): StoredBotWebhook {
+  const category = row.category ?? getProviderCategory(row.provider)
+  const runtimeConfig =
+    category === "webhook"
+      ? parseBotWebhookRuntimeConfig(row.configJson)
+      : { payloadFilter: null, coalesce: null }
   return {
     id: row.id,
     ownerUserId: row.ownerUserId,
     botUserId: row.botUserId,
     name: row.name,
     provider: row.provider,
-    category: row.category ?? getProviderCategory(row.provider),
+    category,
     transport: row.transport ?? getProviderTransport(row.provider),
     tokenHash: row.tokenHash,
     signingSecretEnc: row.signingSecretEnc ?? null,
     config: parseBotImConfig(row.configJson),
     outboundCredsEnc: row.outboundCredsEnc ?? null,
     eventFilter: parseEventFilter(row.eventFilterJson),
+    payloadFilter: runtimeConfig.payloadFilter,
+    coalesce: runtimeConfig.coalesce,
     instruction: row.instruction,
     enabled: Boolean(row.enabled),
     lastTriggeredAtMs: row.lastTriggeredAtMs ?? null,
@@ -216,6 +242,8 @@ export async function createBotWebhook(
     config?: BotImConfig | null
     outboundCredsEnc?: string | null
     eventFilter: string[] | null
+    payloadFilter?: BotWebhookPayloadFilter | null
+    coalesce?: BotWebhookCoalesce | null
     instruction: string
     nowMs?: number
   },
@@ -239,7 +267,12 @@ export async function createBotWebhook(
   const category = input.category ?? getProviderCategory(input.provider)
   const transport = input.transport ?? getProviderTransport(input.provider)
   const config = input.config ?? parseBotImConfig(null)
-  const configJson = category === "im" ? JSON.stringify(config) : null
+  const payloadFilter = category === "webhook" ? (input.payloadFilter ?? null) : null
+  const coalesce = category === "webhook" ? (input.coalesce ?? null) : null
+  const configJson =
+    category === "im"
+      ? JSON.stringify(config)
+      : serializeWebhookRuntimeConfig(payloadFilter, coalesce)
   const outboundCredsEnc = input.outboundCredsEnc ?? null
   const eventFilterJson = input.eventFilter ? JSON.stringify(input.eventFilter) : null
 
@@ -278,6 +311,8 @@ export async function createBotWebhook(
       config,
       outboundCredsEnc,
       eventFilter: input.eventFilter,
+      payloadFilter,
+      coalesce,
       instruction: input.instruction,
       enabled: true,
       lastTriggeredAtMs: null,
@@ -303,6 +338,8 @@ export async function updateBotWebhook(
     hasSigningSecretEnc?: boolean
     config?: BotImConfig
     hasConfig?: boolean
+    runtimeConfig?: BotWebhookRuntimeConfig
+    hasRuntimeConfig?: boolean
     outboundCredsEnc?: string | null
     hasOutboundCredsEnc?: boolean
     nowMs?: number
@@ -324,6 +361,11 @@ export async function updateBotWebhook(
   }
   if (patch.hasConfig && patch.config !== undefined) {
     values.configJson = JSON.stringify(patch.config)
+  } else if (patch.hasRuntimeConfig && patch.runtimeConfig !== undefined) {
+    values.configJson = serializeWebhookRuntimeConfig(
+      patch.runtimeConfig.payloadFilter,
+      patch.runtimeConfig.coalesce,
+    )
   }
   if (patch.hasOutboundCredsEnc) {
     values.outboundCredsEnc = patch.outboundCredsEnc ?? null
@@ -475,7 +517,7 @@ export async function createBotWebhookDelivery(
     retentionLimit: BOT_WEBHOOK_DELIVERY_RETENTION,
   })
 
-  if (inserted) {
+  if (inserted && input.status !== "ignored") {
     await db
       .update(communityBotWebhook)
       .set({ lastTriggeredAtMs: nowMs })
