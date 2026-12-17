@@ -112,7 +112,22 @@ describe("alook-api Hono app and worker entry", () => {
         {} as ApiEnv,
         {} as ExecutionContext,
       )
-      expect(favicon.status).toBe(204)
+      expect(favicon.status).toBe(200)
+      expect(favicon.headers.get("content-type")).toBe("image/x-icon")
+      expect(favicon.headers.get("cache-control")).toBe("public, max-age=86400")
+      expect(favicon.headers.get("x-content-type-options")).toBe("nosniff")
+      const faviconBytes = new Uint8Array(await favicon.arrayBuffer())
+      expect(faviconBytes.length).toBeGreaterThan(64)
+      expect([...faviconBytes.subarray(0, 4)]).toEqual([0, 0, 1, 0])
+
+      const faviconHead = await worker.fetch!(
+        new Request("https://alook.page/favicon.ico", { method: "HEAD" }) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(faviconHead.status).toBe(200)
+      expect(faviconHead.headers.get("content-type")).toBe("image/x-icon")
+      expect((await faviconHead.arrayBuffer()).byteLength).toBe(0)
 
       const httpUpgrade = await worker.fetch!(
         new Request(`http://alook.page/${validToken}`, {

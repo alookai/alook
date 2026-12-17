@@ -434,7 +434,11 @@ describe("alook-api Phase 3 workerd runtime", () => {
     expect(svgRes.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8")
 
     const favRes = await worker.fetch(new Request("https://alook.page/favicon.ico"))
-    expect(favRes.status).toBe(204)
+    expect(favRes.status).toBe(200)
+    expect(favRes.headers.get("content-type")).toBe("image/x-icon")
+    const favBytes = new Uint8Array(await favRes.arrayBuffer())
+    expect(favBytes.length).toBeGreaterThan(64)
+    expect([...favBytes.subarray(0, 4)]).toEqual([0, 0, 1, 0])
 
     const fallbackRes = await worker.fetch(
       new Request("https://alook.page/sign-in", { redirect: "manual" }),

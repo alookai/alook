@@ -319,6 +319,8 @@ describe("static HTML page host", () => {
     const shellHtml = await shellRes.text();
     expect(shellHtml).toContain("Launch Demo");
     expect(shellHtml).toContain("Made with");
+    expect(shellHtml).toContain('<link rel="icon" type="image/svg+xml" href="/alook.svg">');
+    expect(shellHtml).toContain('<link rel="icon" href="/favicon.ico">');
     const srcMatch = /src="(https:\/\/art-pub123456789\.alook\.page\/_pub\/[^"]+)"/.exec(shellHtml);
     expect(srcMatch).not.toBeNull();
 
@@ -334,6 +336,29 @@ describe("static HTML page host", () => {
     const logoRes = await handleStaticPageHostRequest(new Request("https://alook.page/alook.svg"), env);
     expect(logoRes.status).toBe(200);
     expect(logoRes.headers.get("content-type")).toContain("image/svg+xml");
+
+    const faviconRes = await handleStaticPageHostRequest(new Request("https://alook.page/favicon.ico"), env);
+    expect(faviconRes.status).toBe(200);
+    expect(faviconRes.headers.get("content-type")).toBe("image/x-icon");
+    expect(faviconRes.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(faviconRes.headers.get("x-content-type-options")).toBe("nosniff");
+    const faviconBytes = new Uint8Array(await faviconRes.arrayBuffer());
+    expect(faviconBytes.length).toBeGreaterThan(64);
+    expect([...faviconBytes.subarray(0, 4)]).toEqual([0, 0, 1, 0]);
+
+    const faviconHead = await handleStaticPageHostRequest(
+      new Request("https://alook.page/favicon.ico", { method: "HEAD" }),
+      env,
+    );
+    expect(faviconHead.status).toBe(200);
+    expect(faviconHead.headers.get("content-type")).toBe("image/x-icon");
+    expect((await faviconHead.arrayBuffer()).byteLength).toBe(0);
+
+    const unavailableRes = await handleStaticPageHostRequest(new Request("https://alook.page/not-a-valid-token"), env);
+    expect(unavailableRes.status).toBe(404);
+    const unavailableHtml = await unavailableRes.text();
+    expect(unavailableHtml).toContain('<link rel="icon" type="image/svg+xml" href="/alook.svg">');
+    expect(unavailableHtml).toContain('<link rel="icon" href="/favicon.ico">');
 
     await handleStaticPageHostRequest(
       new Request(`https://page.alook.ai/alook/invalidate/${artifactId}`, {
@@ -601,6 +626,57 @@ describe("static HTML page host", () => {
     } finally {
       globalThis.caches = prevCaches;
     }
+  });
+
+  it("serves Alook fallback /favicon.ico on content origins while preserving bundle-provided favicons", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_fav123456789";
+    const customFavicon = Buffer.from([0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10]);
+
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+        body: makeZip([
+          { name: "index.html", data: "<!doctype html><h1>Raw Page</h1>" },
+          { name: "favicon.ico", data: customFavicon },
+        ]),
+      }),
+      env,
+    );
+
+    const openData = await (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ subject: "user_1", name: "Gus", role: "editor" }),
+      }),
+      env,
+    )).json();
+
+    const fallbackFavicon = await handleStaticPageHostRequest(
+      new Request(`${openData.contentOrigin}/favicon.ico`, {
+        headers: { "sec-fetch-dest": "image", "sec-fetch-site": "none" },
+      }),
+      env,
+    );
+    expect(fallbackFavicon.status).toBe(200);
+    expect(fallbackFavicon.headers.get("content-type")).toBe("image/x-icon");
+    expect(fallbackFavicon.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(fallbackFavicon.headers.get("x-content-type-options")).toBe("nosniff");
+    const fallbackBytes = new Uint8Array(await fallbackFavicon.arrayBuffer());
+    expect(fallbackBytes.length).toBeGreaterThan(64);
+    expect([...fallbackBytes.subarray(0, 4)]).toEqual([0, 0, 1, 0]);
+
+    const bundleFaviconUrl = openData.directUrl.replace(/index\.html$/, "favicon.ico");
+    const bundleFavicon = await handleStaticPageHostRequest(
+      new Request(bundleFaviconUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+      env,
+    );
+    expect(bundleFavicon.status).toBe(200);
+    expect(bundleFavicon.headers.get("content-type")).toBe("image/x-icon");
+    expect(Buffer.from(await bundleFavicon.arrayBuffer())).toEqual(customFavicon);
   });
 
   it("routes worker.mjs default.fetch through the static page host", async () => {
