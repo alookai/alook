@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   docJsonToMarkdown,
@@ -7,6 +9,27 @@ import {
   renderDocJsonToHtml,
 } from "@alook/shared/doc-markdown"
 import { fallbackTextToDocJson } from "@alook/shared/doc-markdown-ast"
+
+interface AdversarialUrlFixture {
+  previewBypassPaths: string[]
+  apiPreviewBypassPaths: string[]
+  malformedPercentPaths: string[]
+  encodedBackslashPaths: string[]
+  encodedSlashOpenRedirectPaths: string[]
+  rawOpenRedirectPaths: string[]
+  decodeLimitBoundary: {
+    acceptedAtCap: Array<{ path: string }>
+    rejectedAboveCap: Array<{ path: string }>
+  }
+  validControlPaths: Array<{ path: string }>
+}
+
+const adversarialUrlFixture: AdversarialUrlFixture = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "../../../../../../scripts/ci/fixtures/adversarial-url-paths.json"),
+    "utf8",
+  ),
+)
 
 describe("Alook Docs Markdown engine", () => {
   it("round-trips GFM headings, inline marks, lists, task lists, quotes, GitHub Alert callouts, code blocks, tables, rules, and images", () => {
@@ -113,16 +136,6 @@ describe("Alook Docs Markdown engine", () => {
     expect(isSafeDocUrl("data:text/html,<script>alert(1)</script>")).toBe(false)
     expect(isSafeDocUrl("//evil.example")).toBe(false)
     expect(isSafeDocUrl("/\\evil.example")).toBe(false)
-    expect(isSafeDocUrl("/c/preview/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("/c//preview/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("/c/%252fpreview/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("/c/Preview/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("/c/%70review/channels/c1/attachments/att_1")).toBe(false)
-    expect(isSafeDocUrl("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("https://alook.ai/c//preview/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("/api/community/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("/api//community/channels/c1/attachments/att_1?preview=html")).toBe(false)
-    expect(isSafeDocUrl("https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html")).toBe(false)
     expect(isSafeDocUrl("/api/community/channels/c1/attachments/att_1", false)).toBe(true)
     expect(isSafeDocUrl("https://alook.ai/api/community/channels/c1/attachments/att_1", false)).toBe(true)
     expect(isSafeDocUrl("https://alook.ai/diagram.png", false)).toBe(true)
@@ -134,6 +147,34 @@ describe("Alook Docs Markdown engine", () => {
     expect(isSafeDocUrl("http://localhost:3000/auth/native/start?attempt=1", false)).toBe(false)
     expect(isSafeDocUrl("/c/preview/channels/c1/attachments/att_1?preview=html", false)).toBe(false)
     expect(isSafeDocUrl("/c/me", false)).toBe(false)
+
+    for (const path of [
+      ...adversarialUrlFixture.previewBypassPaths,
+      ...adversarialUrlFixture.apiPreviewBypassPaths,
+    ]) {
+      expect(isSafeDocUrl(path), path).toBe(false)
+      expect(isSafeDocUrl(`https://alook.ai${path}`), `https://alook.ai${path}`).toBe(false)
+    }
+    for (const path of [
+      ...adversarialUrlFixture.malformedPercentPaths,
+      ...adversarialUrlFixture.encodedBackslashPaths,
+      ...adversarialUrlFixture.encodedSlashOpenRedirectPaths,
+      ...adversarialUrlFixture.rawOpenRedirectPaths,
+    ]) {
+      expect(isSafeDocUrl(path), path).toBe(false)
+    }
+    for (const entry of adversarialUrlFixture.decodeLimitBoundary.acceptedAtCap) {
+      expect(isSafeDocUrl(entry.path), entry.path).toBe(true)
+      expect(isSafeDocUrl(`https://alook.ai${entry.path}`), `https://alook.ai${entry.path}`).toBe(true)
+    }
+    for (const entry of adversarialUrlFixture.decodeLimitBoundary.rejectedAboveCap) {
+      expect(isSafeDocUrl(entry.path), entry.path).toBe(false)
+      expect(isSafeDocUrl(`https://alook.ai${entry.path}`), `https://alook.ai${entry.path}`).toBe(false)
+    }
+    for (const entry of adversarialUrlFixture.validControlPaths) {
+      expect(isSafeDocUrl(entry.path), entry.path).toBe(true)
+      expect(isSafeDocUrl(`https://alook.ai${entry.path}`), `https://alook.ai${entry.path}`).toBe(true)
+    }
 
     const malicious = [
       "<script>alert(1)</script>",

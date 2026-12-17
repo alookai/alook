@@ -794,6 +794,39 @@ describe("canonical execution plan", () => {
     expect(viewRatchet.jobs.db_query_check).toBe(false)
     expect(viewRatchet.jobs.ui_e2e).toBe(false)
 
+    const urlFixture = plan(["scripts/ci/fixtures/adversarial-url-paths.json"])
+    expect(urlFixture.full).toBe(false)
+    expect(urlFixture.jobs.test_linux).toBe(true)
+    expect(urlFixture.jobs.rust).toBe(true)
+    expect(urlFixture.jobs.db_query_check).toBe(false)
+    expect(urlFixture.jobs.ui_e2e).toBe(false)
+    expect(urlFixture.suites.ci_contracts).toEqual(["scripts/ci/contracts/adversarial-url-fixture-contract.test.ts"])
+
+    for (const guardedUrlFile of [
+      "src/desktop/src-tauri/src/native_command_guard.rs",
+      "src/shared/src/lib/safe-redirect.ts",
+      "src/shared/src/community/doc-markdown-ast.ts",
+    ]) {
+      const guardedPlan = plan([guardedUrlFile])
+      expect(guardedPlan.full, guardedUrlFile).toBe(false)
+      expect(guardedPlan.suites.ci_contracts, guardedUrlFile).toContain(
+        "scripts/ci/contracts/adversarial-url-fixture-contract.test.ts",
+      )
+    }
+
+    for (const guardedPiiRouteFile of [
+      "src/daemon/src/credentials/route-policy.ts",
+      "src/daemon/src/credentials/proxy-ack-rewrite.ts",
+      "src/daemon/src/pii/proxy.ts",
+      "src/daemon/src/pii/attachment-filter.ts",
+    ]) {
+      const piiPlan = plan([guardedPiiRouteFile])
+      expect(piiPlan.full, guardedPiiRouteFile).toBe(false)
+      expect(piiPlan.suites.ci_contracts, guardedPiiRouteFile).toContain(
+        "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
+      )
+    }
+
     const stagingWorkflow = plan([".github/workflows/staging-loadtest.yml"])
     expect(stagingWorkflow.full).toBe(false)
     expect(stagingWorkflow.workflow_changed).toBe(true)

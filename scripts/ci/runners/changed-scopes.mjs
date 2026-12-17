@@ -57,6 +57,7 @@ const DB_QUERY_SKIP_DIRECTORIES = [
   ...FRONTEND_ONLY_WEB_DIRECTORIES,
 ]
 const SCOPED_FIXTURE_CONTRACTS = {
+  "scripts/ci/fixtures/adversarial-url-paths.json": "scripts/ci/contracts/adversarial-url-fixture-contract.test.ts",
   "scripts/ci/fixtures/d1-deprecated-columns.json": "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
   "scripts/ci/fixtures/d1-dynamic-bind-sites.json": "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
   "scripts/ci/fixtures/exported-type-mirrors.json": "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
@@ -64,6 +65,9 @@ const SCOPED_FIXTURE_CONTRACTS = {
   "scripts/ci/fixtures/filename-convention-allowlist.json": "scripts/ci/contracts/filename-convention-contract.test.ts",
   "scripts/ci/fixtures/web-view-effect-ratchet.json": "scripts/ci/contracts/web-view-effect-contract.test.ts",
 }
+const RUST_SCOPED_FIXTURE_PATHS = new Set([
+  "scripts/ci/fixtures/adversarial-url-paths.json",
+])
 const DB_QUERY_SKIP_FILES = [
   STAGING_WORKFLOW,
   /(?:^|\/)wrangler\.toml$/,
@@ -535,7 +539,9 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     && paths.some((path) => isBlogMultizonePath(path) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path))) {
     uiSpecs = sorted([...uiSpecs, ...manifest.ui.contracts.blog])
   }
-  const rust = full || [...affectedPackages, ...direct.map((name) => byName.get(name))].some((entry) => entry.rust)
+  const rust = full
+    || paths.some((path) => RUST_SCOPED_FIXTURE_PATHS.has(path))
+    || [...affectedPackages, ...direct.map((name) => byName.get(name))].some((entry) => entry.rust)
   const directPackages = direct.map((name) => byName.get(name))
   const appArtifact = full || (!blogPathsOnly && !authPathsOnly && !frontendOnlyWeb && [...affectedPackages, ...directPackages]
     .some((entry) => entry.app_artifact))

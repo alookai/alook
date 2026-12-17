@@ -41,6 +41,28 @@ const nativeWebviewIframeContract: NativeWebviewIframeContract = JSON.parse(
   ),
 )
 
+type AdversarialUrlFixture = {
+  previewBypassPaths: string[]
+  apiPreviewBypassPaths: string[]
+  publicShareBypassPaths: string[]
+  malformedPercentPaths: string[]
+  encodedBackslashPaths: string[]
+  encodedSlashOpenRedirectPaths: string[]
+  rawOpenRedirectPaths: string[]
+  decodeLimitBoundary: {
+    acceptedAtCap: Array<{ path: string }>
+    rejectedAboveCap: Array<{ path: string }>
+  }
+  validControlPaths: Array<{ path: string }>
+}
+
+const adversarialUrlFixture: AdversarialUrlFixture = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "../../../../scripts/ci/fixtures/adversarial-url-paths.json"),
+    "utf8",
+  ),
+)
+
 describe("native app route allowlist", () => {
   it("recognizes /c and its subpaths without prefix collisions", () => {
     for (const path of ["/c", "/c/", "/c/me", "/c/channels/s1/c1", "/c/invite/tok"]) {
@@ -97,11 +119,6 @@ describe("native app route allowlist", () => {
   })
 
   it("restricts native redirects to /c routes and rejects traversal or prefix collisions", () => {
-    expect(safeNativeAppRedirectPath("/c")).toBe("/c")
-    expect(safeNativeAppRedirectPath("/c/me")).toBe("/c/me")
-    expect(safeNativeAppRedirectPath("/c/channels/s1/c1?seq=42")).toBe("/c/channels/s1/c1?seq=42")
-    expect(safeNativeAppRedirectPath("/c/me?next=%2Fpricing")).toBe("/c/me?next=%2Fpricing")
-
     for (const rejected of [
       null,
       undefined,
@@ -114,17 +131,25 @@ describe("native app route allowlist", () => {
       "/c/../pricing",
       "/c/%2e%2e/pricing",
       "/c/%252e%252e/pricing",
-      "/c/preview",
-      "/c/preview/channels/c1/attachments/a1?preview=html",
-      "/c//preview/channels/c1/attachments/a1?preview=html",
-      "/c/%252fpreview/channels/c1/attachments/a1?preview=html",
-      "/c/Preview/channels/c1/attachments/a1?preview=html",
-      "/c/%70review/channels/c1/attachments/a1",
-      "/c/%2570review%25ZZ/channels/c1/attachments/a1",
       "//evil.test/c/me",
       "https://evil.test/c/me",
+      ...adversarialUrlFixture.previewBypassPaths,
+      ...adversarialUrlFixture.apiPreviewBypassPaths,
+      ...adversarialUrlFixture.publicShareBypassPaths,
+      ...adversarialUrlFixture.malformedPercentPaths,
+      ...adversarialUrlFixture.encodedBackslashPaths,
+      ...adversarialUrlFixture.encodedSlashOpenRedirectPaths,
+      ...adversarialUrlFixture.rawOpenRedirectPaths,
+      ...adversarialUrlFixture.decodeLimitBoundary.rejectedAboveCap.map((entry) => entry.path),
     ]) {
       expect(safeNativeAppRedirectPath(rejected), String(rejected)).toBe(NATIVE_APP_HOME_PATH)
+    }
+
+    for (const accepted of [
+      ...adversarialUrlFixture.decodeLimitBoundary.acceptedAtCap.map((entry) => entry.path),
+      ...adversarialUrlFixture.validControlPaths.map((entry) => entry.path),
+    ]) {
+      expect(safeNativeAppRedirectPath(accepted), accepted).toBe(accepted)
     }
   })
 

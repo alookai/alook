@@ -1,4 +1,5 @@
 const MAX_REDIRECT_BYTES = 2048;
+const MAX_PERCENT_DECODE_PASSES = 4;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
 function isSafeCandidate(value: string): boolean {
@@ -14,7 +15,7 @@ export function isSafeRedirectPath(value: string): boolean {
   if (!isSafeCandidate(value)) return false;
 
   let decoded = value;
-  for (let depth = 0; depth < 8; depth += 1) {
+  for (let depth = 0; depth <= MAX_PERCENT_DECODE_PASSES; depth += 1) {
     let next: string;
     try {
       next = decodeURIComponent(decoded);
@@ -42,7 +43,7 @@ export function isSafeRedirectPath(value: string): boolean {
     if (next === decoded) break;
     if (!isSafeCandidate(next)) return false;
     decoded = next;
-    if (depth === 7) return false;
+    if (depth === MAX_PERCENT_DECODE_PASSES) return false;
   }
 
   try {
@@ -60,7 +61,7 @@ export function normalizeRedirectPathname(pathWithQuery: string): string | null 
     const initial = new URL(pathWithQuery, base);
     if (initial.origin !== base.origin) return null;
     let current = initial.pathname.replace(/\/{2,}/g, "/");
-    for (let depth = 0; depth < 8; depth += 1) {
+    for (let depth = 0; depth <= MAX_PERCENT_DECODE_PASSES; depth += 1) {
       let decoded: string;
       try {
         decoded = decodeURIComponent(current);

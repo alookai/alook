@@ -68,9 +68,11 @@ fn is_denied_normalized_path(path: &str) -> bool {
         || matches_path_segment(path, "/api")
 }
 
+const MAX_PERCENT_DECODE_PASSES: usize = 4;
+
 fn normalized_untrusted_path_denied(raw_path: &str) -> bool {
     let mut current = raw_path.to_owned();
-    for _ in 0..4 {
+    for _ in 0..=MAX_PERCENT_DECODE_PASSES {
         let normalized = collapse_slashes_and_lower(&current);
         if has_encoded_separator_or_dot(&normalized)
             || normalized.contains("/..")
@@ -113,7 +115,43 @@ pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::caller_allowed;
+    use serde::Deserialize;
+
+    use super::{caller_allowed, MAX_PERCENT_DECODE_PASSES};
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PathVector {
+        path: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct DecodeLimitBoundary {
+        accepted_at_cap: Vec<PathVector>,
+        rejected_above_cap: Vec<PathVector>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AdversarialUrlFixture {
+        max_decode_passes: usize,
+        preview_bypass_paths: Vec<String>,
+        api_preview_bypass_paths: Vec<String>,
+        public_share_bypass_paths: Vec<String>,
+        malformed_percent_paths: Vec<String>,
+        encoded_backslash_paths: Vec<String>,
+        encoded_slash_open_redirect_paths: Vec<String>,
+        decode_limit_boundary: DecodeLimitBoundary,
+        valid_control_paths: Vec<PathVector>,
+    }
+
+    fn load_fixture() -> AdversarialUrlFixture {
+        serde_json::from_str(include_str!(
+            "../../../../scripts/ci/fixtures/adversarial-url-paths.json"
+        ))
+        .expect("adversarial-url-paths.json must be valid JSON")
+    }
 
     #[test]
     fn proxy_origins_never_grant_command_access() {
@@ -174,61 +212,67 @@ mod tests {
 
     #[test]
     fn rejects_preview_and_public_share_paths_on_main_origin() {
-        for (development, target) in [
-            (false, "https://alook.ai/c/preview"),
-            (
-                false,
-                "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
-            ),
-            (
-                false,
-                "https://alook.ai/c/%70review/channels/c1/attachments/att_1?preview=html",
-            ),
-            (
-                false,
-                "https://alook.ai/c/%2570review/channels/c1/attachments/att_1?preview=html",
-            ),
-            (false, "https://alook.ai/c/me/..%2fpreview/channels/c1"),
-            (false, "https://alook.ai/c/%2e%2e/c/preview"),
-            (
-                false,
-                "https://alook.ai/c//preview/channels/c1/attachments/att_1?preview=html",
-            ),
-            (
-                false,
-                "https://alook.ai/c/%252fpreview/channels/c1/attachments/att_1?preview=html",
-            ),
-            (
-                false,
-                "https://alook.ai/c/Preview/channels/c1/attachments/att_1?preview=html",
-            ),
-            (
-                false,
-                "https://alook.ai/api/community/channels/c1/attachments/a1?preview=html",
-            ),
-            (
-                false,
-                "https://alook.ai/c/%252525252570review/channels/c1/attachments/att_1?preview=html",
-            ),
-            (false, "https://alook.ai/p"),
-            (false, "https://alook.ai/p/share-token"),
-            (false, "https://alook.ai/%70/share-token"),
-            (
-                true,
-                "http://localhost:3000/c/preview/channels/c1/attachments/att_1?preview=html",
-            ),
-            (true, "http://localhost:3000/p/share-token"),
-        ] {
-            let url = url::Url::parse(target).unwrap();
+        let fixture = load_fixture();
+        assert_eq!(fixture.max_decode_passes, MAX_PERCENT_DECODE_PASSES);
+
+        let denied_on_both_origins = fixture
+            .preview_bypass_paths
+            .iter()
+            .chain(fixture.api_preview_bypass_paths.iter())
+            .chain(fixture.public_share_bypass_paths.iter());
+        for path in denied_on_both_origins {
+            for (development, origin) in [
+                (false, "https://alook.ai"),
+                (true, "http://localhost:3000"),
+            ] {
+                let target = format!("{origin}{path}");
+                let url = url::Url::parse(&target).unwrap();
+                assert!(
+                    !caller_allowed("main", &url, development),
+                    "accepted untrusted content path {target}"
+                );
+            }
+        }
+
+        let denied_malformed_or_encoded_escapes = fixture
+            .malformed_percent_paths
+            .iter()
+            .chain(fixture.encoded_backslash_paths.iter())
+            .chain(fixture.encoded_slash_open_redirect_paths.iter());
+        for path in denied_malformed_or_encoded_escapes {
+            let target = format!("https://alook.ai{path}");
+            let url = url::Url::parse(&target).unwrap();
             assert!(
-                !caller_allowed("main", &url, development),
-                "accepted untrusted content path {target}"
+                !caller_allowed("main", &url, false),
+                "accepted malformed or encoded escape path {target}"
             );
         }
-        assert!(caller_allowed(
-            "main",
-            &url::Url::parse("https://alook.ai/c/preview-not-segment").unwrap(),
-            false,
-        ));
+
+        for entry in &fixture.decode_limit_boundary.accepted_at_cap {
+            let target = format!("https://alook.ai{}", entry.path);
+            let url = url::Url::parse(&target).unwrap();
+            assert!(
+                caller_allowed("main", &url, false),
+                "rejected valid boundary path at cap {target}"
+            );
+        }
+
+        for entry in &fixture.decode_limit_boundary.rejected_above_cap {
+            let target = format!("https://alook.ai{}", entry.path);
+            let url = url::Url::parse(&target).unwrap();
+            assert!(
+                !caller_allowed("main", &url, false),
+                "accepted over-limit path above cap {target}"
+            );
+        }
+
+        for entry in &fixture.valid_control_paths {
+            let target = format!("https://alook.ai{}", entry.path);
+            let url = url::Url::parse(&target).unwrap();
+            assert!(
+                caller_allowed("main", &url, false),
+                "rejected valid control path {target}"
+            );
+        }
     }
 }

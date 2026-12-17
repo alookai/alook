@@ -623,6 +623,14 @@
   ],
   "ci_contract_tests": [
     {
+      "file": "scripts/ci/contracts/adversarial-url-fixture-contract.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/src/native_command_guard.rs",
+        "src/shared/src/lib/safe-redirect.ts",
+        "src/shared/src/community/doc-markdown-ast.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/release/android-toolchain.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"
@@ -843,6 +851,15 @@
       "prefixes": [
         "src/",
         "tests/utils/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
+      "prefixes": [
+        "src/daemon/src/credentials/route-policy.ts",
+        "src/daemon/src/credentials/proxy-ack-rewrite.ts",
+        "src/daemon/src/pii/proxy.ts",
+        "src/daemon/src/pii/attachment-filter.ts"
       ]
     },
     {

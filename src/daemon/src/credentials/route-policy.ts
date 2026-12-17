@@ -590,6 +590,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "send",
     auditOperation: null,
     workThreadAllowed: true,
+    requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
   {
@@ -599,6 +600,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "send",
     auditOperation: null,
     workThreadAllowed: true,
+    requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
   {
@@ -639,6 +641,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/bots\/trigger-requests$/,
     capability: "send",
     auditOperation: "triggerRequest",
+    requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
   {

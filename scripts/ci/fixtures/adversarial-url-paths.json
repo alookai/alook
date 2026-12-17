@@ -1,0 +1,121 @@
+{
+  "maxDecodePasses": 4,
+  "rationale": "Cap nested percent-decoding at 4 passes across Rust (native_command_guard.rs) and TypeScript (safe-redirect.ts, doc-markdown-ast.ts). Real redirect and doc URLs need at most 1-2 encoding layers (such as an encoded query redirect or literal %25), so 4 passes keeps generous headroom while failing closed on deeply nested encoding smuggling.",
+  "previewBypassPaths": [
+    "/c/preview",
+    "/c/preview/channels/c1/attachments/att_1?preview=html",
+    "/c/Preview/channels/c1/attachments/att_1?preview=html",
+    "/c//preview/channels/c1/attachments/att_1?preview=html",
+    "/c/%70review/channels/c1/attachments/att_1?preview=html",
+    "/c/%2570review/channels/c1/attachments/att_1?preview=html",
+    "/c/%25252570review/channels/c1/attachments/att_1?preview=html",
+    "/c/%2525252570review/channels/c1/attachments/att_1?preview=html",
+    "/c/%252525252570review/channels/c1/attachments/att_1?preview=html",
+    "/c/me/../preview/channels/c1/attachments/att_1",
+    "/c/me/..%2fpreview/channels/c1/attachments/att_1",
+    "/c/%2e%2e/c/preview/channels/c1/attachments/att_1",
+    "/c/%252e%252e/c/preview/channels/c1/attachments/att_1",
+    "/c/%252fpreview/channels/c1/attachments/att_1?preview=html",
+    "/c\\preview/channels/c1/attachments/att_1",
+    "/c/%5cpreview/channels/c1/attachments/att_1",
+    "/c/%255cpreview/channels/c1/attachments/att_1"
+  ],
+  "apiPreviewBypassPaths": [
+    "/api/community/channels/c1/attachments/att_1?preview=html",
+    "/api//community/channels/c1/attachments/att_1?preview=html",
+    "/API/community/channels/c1/attachments/att_1?preview=html",
+    "/api/%63ommunity/channels/c1/attachments/att_1?preview=html",
+    "/api/%25252563ommunity/channels/c1/attachments/att_1?preview=html",
+    "/api/%2525252563ommunity/channels/c1/attachments/att_1?preview=html",
+    "/c/../api/community/channels/c1/attachments/att_1?preview=html",
+    "/c/%2e%2e/api/community/channels/c1/attachments/att_1?preview=html"
+  ],
+  "publicShareBypassPaths": [
+    "/p",
+    "/p/share-token",
+    "/P/share-token",
+    "//p/share-token",
+    "/%70/share-token",
+    "/%2570/share-token",
+    "/%25252570/share-token",
+    "/%2525252570/share-token",
+    "/c/../p/share-token",
+    "/c/%2e%2e/p/share-token"
+  ],
+  "malformedPercentPaths": [
+    "/c/%ZZ",
+    "/c/%2570review%25ZZ/channels/c1/attachments/att_1",
+    "/c/me%",
+    "/c/%FF"
+  ],
+  "encodedBackslashPaths": [
+    "/%5Cevil.example/c",
+    "/%255Cevil.example/c",
+    "/%2525255Cevil.example/c",
+    "/%252525255Cevil.example/c"
+  ],
+  "encodedSlashOpenRedirectPaths": [
+    "/%2Fevil.example/c",
+    "/%252Fevil.example/c",
+    "/%2525252Fevil.example/c",
+    "/%252525252Fevil.example/c"
+  ],
+  "rawOpenRedirectPaths": [
+    "//evil.example/c",
+    "/\\evil.example/c"
+  ],
+  "decodeLimitBoundary": {
+    "acceptedAtCap": [
+      {
+        "path": "/c/%2525256de",
+        "expectedNormalizedPathname": "/c/me",
+        "layers": 4
+      },
+      {
+        "path": "/c/channels/%252525731/c1?seq=42",
+        "expectedNormalizedPathname": "/c/channels/s1/c1",
+        "layers": 4
+      }
+    ],
+    "rejectedAboveCap": [
+      {
+        "path": "/c/%252525256de",
+        "layers": 5
+      },
+      {
+        "path": "/c/channels/%25252525731/c1?seq=42",
+        "layers": 5
+      },
+      {
+        "path": "/c/%25252525256de",
+        "layers": 6
+      }
+    ]
+  },
+  "validControlPaths": [
+    {
+      "path": "/c",
+      "expectedNormalizedPathname": "/c"
+    },
+    {
+      "path": "/c/me",
+      "expectedNormalizedPathname": "/c/me"
+    },
+    {
+      "path": "/c/channels/s1/c1?seq=42",
+      "expectedNormalizedPathname": "/c/channels/s1/c1"
+    },
+    {
+      "path": "/c/preview-not-segment",
+      "expectedNormalizedPathname": "/c/preview-not-segment"
+    },
+    {
+      "path": "/c/me?next=%2Fpricing",
+      "expectedNormalizedPathname": "/c/me"
+    },
+    {
+      "path": "/c/me?q=100%25",
+      "expectedNormalizedPathname": "/c/me"
+    }
+  ]
+}
