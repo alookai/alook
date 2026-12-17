@@ -279,7 +279,11 @@ describe("auth, native OAuth, and ws/token routes", () => {
     )
     expect(prodRes.status).toBe(200)
     expect(prodRes.headers.get("Cache-Control")).toBe("public, max-age=300")
-    await expect(prodRes.json()).resolves.toEqual({ isProd: true, appleEnabled: false })
+    await expect(prodRes.json()).resolves.toEqual({
+      isProd: true,
+      appleEnabled: false,
+      turnstileSiteKey: null,
+    })
 
     const devAppleRes = await app.request(
       "https://alook.ai/api/auth/config",
@@ -296,7 +300,11 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(devAppleRes.status).toBe(200)
     expect(devAppleRes.headers.get("Cache-Control")).toBe("no-store")
     const devAppleText = await devAppleRes.text()
-    expect(JSON.parse(devAppleText)).toEqual({ isProd: false, appleEnabled: true })
+    expect(JSON.parse(devAppleText)).toEqual({
+      isProd: false,
+      appleEnabled: true,
+      turnstileSiteKey: null,
+    })
     expect(devAppleText).not.toContain("private-key-never-exposed")
 
     const devOtpRes = await app.request(
@@ -305,7 +313,48 @@ describe("auth, native OAuth, and ws/token routes", () => {
       { ...testEnv, NODE_ENV: "development", DEV_AUTH_OTP: "1" },
     )
     expect(devOtpRes.status).toBe(200)
-    await expect(devOtpRes.json()).resolves.toEqual({ isProd: true, appleEnabled: false })
+    await expect(devOtpRes.json()).resolves.toEqual({
+      isProd: true,
+      appleEnabled: false,
+      turnstileSiteKey: null,
+    })
+
+    // Turnstile site key is exposed ONLY when BOTH site key and secret key are set, and secret is never exposed.
+    const bothTurnstileRes = await app.request(
+      "https://alook.ai/api/auth/config",
+      undefined,
+      {
+        ...testEnv,
+        NODE_ENV: "production",
+        TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+        TURNSTILE_SECRET_KEY: "turnstile-secret-never-exposed",
+      },
+    )
+    expect(bothTurnstileRes.status).toBe(200)
+    const bothTurnstileText = await bothTurnstileRes.text()
+    expect(JSON.parse(bothTurnstileText)).toEqual({
+      isProd: true,
+      appleEnabled: false,
+      turnstileSiteKey: "1x00000000000000000000AA",
+    })
+    expect(bothTurnstileText).not.toContain("turnstile-secret-never-exposed")
+
+    for (const partialTurnstileEnv of [
+      { ...testEnv, NODE_ENV: "production", TURNSTILE_SITE_KEY: "1x00000000000000000000AA" },
+      { ...testEnv, NODE_ENV: "production", TURNSTILE_SECRET_KEY: "turnstile-secret-only" },
+    ]) {
+      const partialRes = await app.request(
+        "https://alook.ai/api/auth/config",
+        undefined,
+        partialTurnstileEnv,
+      )
+      expect(partialRes.status).toBe(200)
+      await expect(partialRes.json()).resolves.toEqual({
+        isProd: true,
+        appleEnabled: false,
+        turnstileSiteKey: null,
+      })
+    }
 
     const partialAppleRes = await app.request(
       "https://alook.ai/api/auth/config",
@@ -313,5 +362,385 @@ describe("auth, native OAuth, and ws/token routes", () => {
       { ...testEnv, NODE_ENV: "production", APPLE_CLIENT_ID: "ai.alook.web" },
     )
     expect(partialAppleRes.status).toBe(500)
+  })
+
+  it("rate limits POST /api/auth/sign-in/email-otp per IP (trusting CF-Connecting-IP in prod) before auth.handler", async () => {
+    const handler = vi.fn(async () => Response.json({ ok: true }))
+    mockGetAuth.mockReturnValue({ handler })
+
+    await app.request(
+      "https://alook.ai/api/auth/sign-in/email-otp",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.77",
+          "X-Forwarded-For": "1.1.1.1",
+        },
+        body: JSON.stringify({ email: "alice@gmail.com", otp: "000000" }),
+      },
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    await app.request(
+      "https://alook.ai/api/auth/sign-in/email-otp",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.77",
+          "X-Forwarded-For": "2.2.2.2",
+        },
+        body: JSON.stringify({ email: "alice@gmail.com", otp: "111111" }),
+      },
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    const verifyIpKeys = mockCheckRateLimit.mock.calls
+      .filter((call) => call[1] === "auth:otpVerifyIp")
+      .map((call) => call[2])
+    expect(verifyIpKeys).toHaveLength(2)
+    expect(verifyIpKeys[0]).toBe(verifyIpKeys[1])
+
+    // IPv6 /64 prefix and IPv4-mapped IPv6 normalize into the same bucket key.
+    mockCheckRateLimit.mockClear()
+    for (const ip of ["2001:db8:1:2::1", "2001:db8:1:2::beef"]) {
+      await app.request(
+        "https://alook.ai/api/auth/sign-in/email-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+          body: JSON.stringify({ email: "alice@gmail.com", otp: "000000" }),
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+    }
+    const ipv6Keys = mockCheckRateLimit.mock.calls
+      .filter((call) => call[1] === "auth:otpVerifyIp")
+      .map((call) => call[2])
+    expect(ipv6Keys).toHaveLength(2)
+    expect(ipv6Keys[0]).toBe(ipv6Keys[1])
+
+    mockCheckRateLimit.mockClear()
+    for (const ip of ["::ffff:198.51.100.1", "198.51.100.1"]) {
+      await app.request(
+        "https://alook.ai/api/auth/sign-in/email-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+          body: JSON.stringify({ email: "alice@gmail.com", otp: "000000" }),
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+    }
+    const mappedKeys = mockCheckRateLimit.mock.calls
+      .filter((call) => call[1] === "auth:otpVerifyIp")
+      .map((call) => call[2])
+    expect(mappedKeys).toHaveLength(2)
+    expect(mappedKeys[0]).toBe(mappedKeys[1])
+
+    handler.mockClear()
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 300 })
+
+    const res = await app.request(
+      "https://alook.ai/api/auth/sign-in/email-otp",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.77",
+        },
+        body: JSON.stringify({ email: "alice@gmail.com", otp: "000000" }),
+      },
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    expect(res.status).toBe(429)
+    expect(res.headers.get("Retry-After")).toBe("300")
+    await expect(res.json()).resolves.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    })
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.anything(),
+      "auth:otpVerifyIp",
+      expect.any(String),
+    )
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it("enforces Cloudflare Turnstile fail-closed on OTP send when TURNSTILE_SECRET_KEY is configured, exempts APP_REVIEW_EMAIL and native OAuth, and skips when unconfigured", async () => {
+    const handler = vi.fn(async () => Response.json({ ok: true }))
+    mockGetAuth.mockReturnValue({ handler })
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+
+    try {
+      const turnstileEnv: ApiEnv = {
+        ...testEnv,
+        NODE_ENV: "production",
+        TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+        TURNSTILE_SECRET_KEY: "test-turnstile-secret-never-logged",
+        APP_REVIEW_EMAIL: "review@alook.ai",
+      }
+
+      // 1) Configured + missing token -> 400 TURNSTILE_REQUIRED, zero fetch / zero auth.handler
+      const missingRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.21",
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(missingRes.status).toBe(400)
+      await expect(missingRes.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(handler).not.toHaveBeenCalled()
+
+      // 2) Configured + valid token + matching hostname -> siteverify called with form body -> passes to auth.handler
+      fetchSpy.mockResolvedValueOnce(Response.json({ success: true, hostname: "alook.ai" }))
+      const passRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.22",
+            "X-Turnstile-Token": "tok-valid-123",
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(passRes.status).toBe(200)
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.stringContaining("response=tok-valid-123"),
+        }),
+      )
+      expect(String(fetchSpy.mock.calls[0]?.[1]?.body)).toContain("remoteip=198.51.100.22")
+      expect(handler).toHaveBeenCalledTimes(1)
+
+      // 2b) Token > 2048 chars -> rejected locally with 403 TURNSTILE_FAILED and 0 outbound fetch
+      fetchSpy.mockClear()
+      const oversizedTokenRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.22",
+            "X-Turnstile-Token": "a".repeat(2049),
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(oversizedTokenRes.status).toBe(403)
+      await expect(oversizedTokenRes.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(handler).toHaveBeenCalledTimes(1)
+
+      // 2c) Mismatched hostname in prod -> fail-closed 403 TURNSTILE_FAILED
+      fetchSpy.mockResolvedValueOnce(Response.json({ success: true, hostname: "evil.example" }))
+      const hostMismatchRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.22",
+            "X-Turnstile-Token": "tok-wrong-host",
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(hostMismatchRes.status).toBe(403)
+      await expect(hostMismatchRes.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
+      expect(handler).toHaveBeenCalledTimes(1)
+
+      // 2d) JSON null response from siteverify -> fail-closed 403 TURNSTILE_FAILED (invalid_response)
+      fetchSpy.mockResolvedValueOnce(
+        new Response("null", { status: 200, headers: { "Content-Type": "application/json" } }),
+      )
+      const nullPayloadRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.22",
+            "X-Turnstile-Token": "tok-null-json",
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(nullPayloadRes.status).toBe(403)
+      await expect(nullPayloadRes.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
+      expect(handler).toHaveBeenCalledTimes(1)
+
+      // 3) Configured + invalid token -> 403 TURNSTILE_FAILED
+      fetchSpy.mockResolvedValueOnce(
+        Response.json({ success: false, "error-codes": ["invalid-input-response"] }),
+      )
+      const invalidRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.23",
+            "X-Turnstile-Token": "tok-bad",
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(invalidRes.status).toBe(403)
+      await expect(invalidRes.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
+      expect(handler).toHaveBeenCalledTimes(1)
+
+      // 4) Configured + network timeout -> fail-closed 403 TURNSTILE_FAILED
+      fetchSpy.mockRejectedValueOnce(Object.assign(new Error("timed out"), { name: "TimeoutError" }))
+      const timeoutRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.24",
+            "X-Turnstile-Token": "tok-timeout",
+          },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(timeoutRes.status).toBe(403)
+      await expect(timeoutRes.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
+      expect(handler).toHaveBeenCalledTimes(1)
+
+      // 5) Configured + APP_REVIEW_EMAIL -> exempt ONLY for type="sign-in", NOT for forget-password
+      fetchSpy.mockClear()
+      const reviewRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "review@alook.ai", type: "sign-in" }),
+        },
+        turnstileEnv,
+      )
+      expect(reviewRes.status).toBe(200)
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(handler).toHaveBeenCalledTimes(2)
+
+      const reviewForgetRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "review@alook.ai", type: "forget-password" }),
+        },
+        turnstileEnv,
+      )
+      expect(reviewForgetRes.status).toBe(400)
+      await expect(reviewForgetRes.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
+      expect(handler).toHaveBeenCalledTimes(2)
+
+      // 5b) Unused password-reset OTP routes -> 404 in prod, gated by Turnstile in dev
+      for (const path of [
+        "/api/auth/email-otp/request-password-reset",
+        "/api/auth/forget-password/email-otp",
+      ]) {
+        const prodBlocked = await app.request(
+          `https://alook.ai${path}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "alice@gmail.com" }),
+          },
+          turnstileEnv,
+        )
+        expect(prodBlocked.status, path).toBe(404)
+
+        const devGated = await app.request(
+          `https://alook.ai${path}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "alice@gmail.com" }),
+          },
+          { ...turnstileEnv, NODE_ENV: "development" },
+        )
+        expect(devGated.status, path).toBe(400)
+        await expect(devGated.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
+      }
+      expect(handler).toHaveBeenCalledTimes(2)
+
+      // 6) Configured + native OAuth route -> NOT gated by Turnstile
+      mockRegisterAttempt.mockResolvedValueOnce(undefined)
+      const nativeRes = await app.request(
+        "https://alook.ai/api/auth/native/attempt",
+        {
+          method: "POST",
+          headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attemptId: validAttemptId,
+            stateHash: "a".repeat(64),
+            codeChallenge: "b".repeat(43),
+            instanceKeyHash: "c".repeat(64),
+            platform: "macos",
+            provider: "github",
+            redirectPath: "/c/me",
+          }),
+        },
+        turnstileEnv,
+      )
+      expect(nativeRes.status).toBe(200)
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      // 7) Unconfigured or partially configured (only site key OR only secret key) -> skips Turnstile cleanly
+      for (const partialEnv of [
+        { ...testEnv, NODE_ENV: "production" },
+        { ...testEnv, NODE_ENV: "production", TURNSTILE_SECRET_KEY: "secret-only" },
+        { ...testEnv, NODE_ENV: "production", TURNSTILE_SITE_KEY: "1x00000000000000000000AA" },
+      ]) {
+        const unconfiguredRes = await app.request(
+          "https://alook.ai/api/auth/email-otp/send-verification-otp",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "CF-Connecting-IP": "198.51.100.25",
+            },
+            body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+          },
+          partialEnv,
+        )
+        expect(unconfiguredRes.status).toBe(200)
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(handler).toHaveBeenCalledTimes(5)
+
+      // 8) Oversized OTP body (> 4096 bytes) rejected with 413 EVEN when Turnstile is unconfigured
+      const oversizedBodyRes = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "alice@gmail.com", pad: "x".repeat(5000) }),
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(oversizedBodyRes.status).toBe(413)
+      await expect(oversizedBodyRes.json()).resolves.toMatchObject({ code: "PAYLOAD_TOO_LARGE" })
+      expect(handler).toHaveBeenCalledTimes(5)
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })

@@ -521,6 +521,7 @@ function startService(definition: ServiceDefinition): ManagedService {
       detached: true,
       env: {
         ...process.env,
+        RATE_LIMIT_MAX_MULTIPLIER: process.env.RATE_LIMIT_MAX_MULTIPLIER ?? "100",
         ...(EFFECTIVE_PORT_OFFSET > 0 ? { ALOOK_E2E_PORT_OFFSET: String(EFFECTIVE_PORT_OFFSET), ALOOK_E2E_STATE_DIR: STATE_DIR } : {}),
         ...wranglerLogEnvironment(internalLogDirectory),
       },

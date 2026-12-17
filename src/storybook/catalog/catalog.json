@@ -651,7 +651,8 @@
         "ProductGallery",
         "SignInForm",
         "SignInPageClient",
-        "SignInSteps"
+        "SignInSteps",
+        "TurnstileSlot"
       ],
       "kind": "composition",
       "examples": [

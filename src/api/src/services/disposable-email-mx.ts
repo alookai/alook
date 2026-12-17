@@ -43,6 +43,8 @@ export const MAINSTREAM_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
   "gmx.de",
   "web.de",
   "hey.com",
+  "duck.com",
+  "tuta.com",
   "tuta.io",
   "tutanota.com",
   "yandex.com",

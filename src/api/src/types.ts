@@ -42,6 +42,8 @@ export interface ApiEnv {
   APP_REVIEW_EMAIL?: string
   APP_REVIEW_OTP?: string
   DEV_AUTH_OTP?: string
+  TURNSTILE_SITE_KEY?: string
+  TURNSTILE_SECRET_KEY?: string
   STRIPE_SECRET_KEY?: string
   STRIPE_WEBHOOK_SECRET?: string
   STRIPE_RETURN_ORIGIN?: string

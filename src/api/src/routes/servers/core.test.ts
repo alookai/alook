@@ -112,7 +112,13 @@ function makeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
   return {
     DB: {} as D1Database,
     COMMUNITY_MEDIA: { delete: vi.fn(async () => undefined) } as unknown as R2Bucket,
-    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ sent: 1 })) } as unknown as Fetcher,
+    WS_DO_WORKER: {
+      fetch: vi.fn(async (url: string) =>
+        url.includes("/rate-limit/check")
+          ? Response.json({ allowed: true })
+          : Response.json({ sent: 1 }),
+      ),
+    } as unknown as Fetcher,
     BETTER_AUTH_SECRET: SECRET,
     ...overrides,
   } as ApiEnv
@@ -224,6 +230,27 @@ describe("community/servers core routes", () => {
     )
     expect(createdRes.status).toBe(201)
     expect(mockCompleteIdempotencyKey).toHaveBeenCalledOnce()
+
+    const limitedRes = await app.request(
+      "https://alook.ai/api/community/servers",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "SpamServer" }),
+      },
+      makeEnv({
+        WS_DO_WORKER: {
+          fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 180 })),
+        } as unknown as Fetcher,
+      }),
+    )
+    expect(limitedRes.status).toBe(429)
+    expect(limitedRes.headers.get("Retry-After")).toBe("180")
+    expect(mockCreateServer).toHaveBeenCalledOnce()
 
     mockGetMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
     mockGetServer.mockResolvedValueOnce({

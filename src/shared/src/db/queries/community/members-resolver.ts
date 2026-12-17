@@ -268,13 +268,14 @@ export async function resolveScopeMembers(
         };
       });
     }
-    const conditions = [eq(communityServerMember.serverId, serverId)];
+    const conditions = [eq(communityServerMember.serverId, serverId), isNull(user.deletedAt)];
     if (opts?.cursor) {
       conditions.push(gt(communityServerMember.userId, opts.cursor));
     }
     const baseQuery = db
       .select({ userId: communityServerMember.userId, role: communityServerMember.role })
       .from(communityServerMember)
+      .innerJoin(user, eq(user.id, communityServerMember.userId))
       .where(and(...conditions))
       .orderBy(asc(communityServerMember.userId));
     const rows = opts?.limit !== undefined ? await baseQuery.limit(opts.limit) : await baseQuery;
@@ -300,7 +301,7 @@ export async function resolveScopeMembers(
           .limit(1))[0]?.creatorId;
   if (anchorCreatorId) explicit.add(anchorCreatorId);
 
-  let userIds = [...explicit];
+  const userIds = [...explicit];
   if (userIds.length === 0) return [];
   if (queryText) {
     const pattern = `${escapeLikePattern(queryText)}%`;
@@ -327,31 +328,27 @@ export async function resolveScopeMembers(
     }));
   }
 
-  if (opts?.cursor !== undefined || opts?.limit !== undefined) {
-    userIds.sort();
-    if (opts.cursor !== undefined) {
-      const cursor = opts.cursor;
-      userIds = userIds.filter((id) => id > cursor);
-    }
-    if (opts.limit !== undefined) {
-      userIds = userIds.slice(0, opts.limit);
-    }
-  }
-  if (userIds.length === 0) return [];
-
-  const roleRows = await db
-    .select({ userId: communityServerMember.userId, role: communityServerMember.role })
-    .from(communityServerMember)
+  const roleQuery = db
+    .select({ userId: user.id, role: communityServerMember.role })
+    .from(user)
+    .leftJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, serverId),
+        eq(communityServerMember.userId, user.id),
+      ),
+    )
     .where(and(
-      eq(communityServerMember.serverId, serverId),
-      inArray(communityServerMember.userId, jsonTextSet(db, userIds)),
-    ));
-  const roleByUser = new Map<string, CommunityRole>();
-  for (const r of roleRows) roleByUser.set(r.userId, r.role as CommunityRole);
+      inArray(user.id, jsonTextSet(db, userIds)),
+      isNull(user.deletedAt),
+      ...(opts?.cursor !== undefined ? [gt(user.id, opts.cursor)] : []),
+    ))
+    .orderBy(asc(user.id));
+  const roleRows = opts?.limit !== undefined ? await roleQuery.limit(opts.limit) : await roleQuery;
 
-  return userIds.map((userId) => ({
-    userId,
-    role: roleByUser.get(userId) ?? "member",
+  return roleRows.map((r) => ({
+    userId: r.userId,
+    role: (r.role as CommunityRole) ?? "member",
     source: "explicit",
   }));
 }
@@ -403,7 +400,7 @@ export async function getServerPresenceRoster(
       communityServerMember,
       eq(communityServerMember.serverId, callerMembership.serverId),
     )
-    .leftJoin(user, eq(user.id, communityServerMember.userId))
+    .innerJoin(user, eq(user.id, communityServerMember.userId))
     .leftJoin(
       communityBotBinding,
       and(
@@ -419,6 +416,7 @@ export async function getServerPresenceRoster(
       and(
         eq(callerMembership.serverId, serverId),
         eq(callerMembership.userId, callerUserId),
+        isNull(user.deletedAt),
       ),
     )
     .limit(cap + 1)) as PresenceRosterRow[];
@@ -432,10 +430,10 @@ export async function getServerPresenceRoster(
   const offlineBotUserIds: string[] = [];
 
   for (const row of capped) {
+    if (row.deletedAt !== null) continue;
     if (row.isBot) {
       if (
-        row.deletedAt === null
-        && row.botBindingIsActive === true
+        row.botBindingIsActive === true
         && row.machineStatus !== null
         && isPresenceOnline(row.machineStatus)
       ) {

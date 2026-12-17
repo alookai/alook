@@ -1,4 +1,4 @@
-import { isReservedServerName, isServerDefaultNotificationLevel, isServerOwner, isServerPolicyScope, isValidServerTheme, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, slugify, WS_EVENTS, type ServerCapability, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
+import { createLogger, isReservedServerName, isServerDefaultNotificationLevel, isServerOwner, isServerPolicyScope, isValidServerTheme, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, slugify, WS_EVENTS, type ServerCapability, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -19,6 +19,8 @@ import {
   requireServerCapability,
   requireServerMember,
 } from "../../services/permissions"
+import { checkRateLimit } from "../../services/rate-limit"
+import { extractRequestSecurityContext, isProductionMode } from "../../services/request-security"
 import { createServerForUser } from "../../services/server-domain"
 import type { AppEnv } from "../../types"
 import {
@@ -30,6 +32,7 @@ import {
 } from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
+const serverLog = createLogger({ service: "community/servers" })
 
 export const serverCoreRoutes = new Hono<AppEnv>()
   .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }), async (c) => {
@@ -127,6 +130,22 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const denied = rejectBotResponse(actor)
     if (denied) return denied
+    const rate = await checkRateLimit(c.env, "community:serverCreate", actor.userId)
+    if (!rate.allowed) {
+      const secCtx = await extractRequestSecurityContext(c.req.raw, isProductionMode(c.env))
+      serverLog.warn("community_rate_limited", {
+        action: "server_create",
+        reason: "user",
+        userId: actor.userId,
+        retryAfterSec: rate.retryAfterSec,
+        ...secCtx,
+      })
+      return c.json(
+        { error: "Too many server creation requests. Please try again later." },
+        429,
+        { "Retry-After": String(rate.retryAfterSec) },
+      )
+    }
     return withIdempotency(
       c.req.raw,
       {

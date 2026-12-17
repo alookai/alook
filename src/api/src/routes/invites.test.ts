@@ -581,4 +581,90 @@ describe("community invite public media routes", () => {
     expect((await app.request("https://alook.ai/api/community/users/u_inviter/avatar", {}, env)).status).toBe(401)
     expect((await app.request("https://alook.ai/api/community/bots/b_bot_v/avatar", {}, env)).status).toBe(401)
   })
+
+  it("rate limits POST /:token/join per user and per IP before querying invites", async () => {
+    const { env: userLimitedEnv } = makeEnv({}, { allowed: true })
+    userLimitedEnv.WS_DO_WORKER = {
+      fetch: vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+        if (body.name === "community:inviteJoinUser") {
+          return Response.json({ allowed: false, retryAfterSec: 42 })
+        }
+        return Response.json({ allowed: true })
+      }),
+    } as unknown as Fetcher
+
+    const userRes = await app.request(
+      "https://alook.ai/api/community/invites/tok123/join",
+      {
+        method: "POST",
+        headers: {
+          ...CONTRACT,
+          Cookie: makeCookie(),
+          "CF-Connecting-IP": "198.51.100.12",
+        },
+      },
+      { ...userLimitedEnv, NODE_ENV: "production" },
+    )
+    expect(userRes.status).toBe(429)
+    expect(userRes.headers.get("Retry-After")).toBe("42")
+    expect(mockGetInviteByToken).not.toHaveBeenCalled()
+
+    const { env: ipLimitedEnv } = makeEnv({}, { allowed: true })
+    ipLimitedEnv.WS_DO_WORKER = {
+      fetch: vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+        if (body.name === "community:inviteJoinIp") {
+          return Response.json({ allowed: false, retryAfterSec: 95 })
+        }
+        return Response.json({ allowed: true })
+      }),
+    } as unknown as Fetcher
+
+    const ipRes = await app.request(
+      "https://alook.ai/api/community/invites/tok123/join",
+      {
+        method: "POST",
+        headers: {
+          ...CONTRACT,
+          Cookie: makeCookie(),
+          "CF-Connecting-IP": "198.51.100.13",
+        },
+      },
+      { ...ipLimitedEnv, NODE_ENV: "production" },
+    )
+    expect(ipRes.status).toBe(429)
+    expect(ipRes.headers.get("Retry-After")).toBe("95")
+    expect(mockGetInviteByToken).not.toHaveBeenCalled()
+
+    // IPv6 /64 prefix and IPv4-mapped IPv6 normalize to the exact same community:inviteJoinIp bucket key.
+    const seenKeys: string[] = []
+    const { env: bucketEnv } = makeEnv({}, { allowed: true })
+    bucketEnv.WS_DO_WORKER = {
+      fetch: vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { name?: string; key?: string }
+        if (body.name === "community:inviteJoinIp" && body.key) {
+          seenKeys.push(body.key)
+          return Response.json({ allowed: false, retryAfterSec: 10 })
+        }
+        return Response.json({ allowed: true })
+      }),
+    } as unknown as Fetcher
+
+    for (const ip of ["2001:db8:1:2::1", "2001:db8:1:2::beef", "::ffff:198.51.100.1", "198.51.100.1"]) {
+      const res = await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        {
+          method: "POST",
+          headers: { ...CONTRACT, Cookie: makeCookie(), "CF-Connecting-IP": ip },
+        },
+        { ...bucketEnv, NODE_ENV: "production" },
+      )
+      expect(res.status, ip).toBe(429)
+    }
+    expect(seenKeys).toHaveLength(4)
+    expect(seenKeys[0]).toBe(seenKeys[1])
+    expect(seenKeys[2]).toBe(seenKeys[3])
+    expect(seenKeys[0]).not.toBe(seenKeys[2])
+  })
 })

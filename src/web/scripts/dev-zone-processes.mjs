@@ -111,9 +111,9 @@ function writeLocalApiWorkerConfig({ apiDir, tempApiDir, envOverrides }) {
   return apiConfigPath
 }
 
-export function createLocalApiWorkerConfig({ apiDir, parentDir = tmpdir() }) {
+export function createLocalApiWorkerConfig({ apiDir, parentDir = tmpdir(), envOverrides }) {
   const dir = mkdtempSync(resolve(parentDir, "alook-dev-zone-api-"))
-  const configPath = writeLocalApiWorkerConfig({ apiDir, tempApiDir: dir })
+  const configPath = writeLocalApiWorkerConfig({ apiDir, tempApiDir: dir, envOverrides })
   let cleaned = false
   return {
     dir,
@@ -126,7 +126,7 @@ export function createLocalApiWorkerConfig({ apiDir, parentDir = tmpdir() }) {
   }
 }
 
-export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, parentDir = tmpdir() }) {
+export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, parentDir = tmpdir(), apiEnvOverrides }) {
   const offset = parsePortOffset(portOffset)
   if (offset === 0) throw new Error("createPortOffsetWorkerConfigs requires a positive portOffset")
   const dir = mkdtempSync(resolve(parentDir, `alook-dev-zone-offset-${offset}-`))
@@ -148,7 +148,11 @@ export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, pare
   writeFileSync(resolve(tempWebDir, ".dev.vars"), rewriteDevVars(webDevVarsSource, envOverrides), "utf8")
 
   const apiConfigPath = apiDir
-    ? writeLocalApiWorkerConfig({ apiDir, tempApiDir, envOverrides })
+    ? writeLocalApiWorkerConfig({
+        apiDir,
+        tempApiDir,
+        envOverrides: apiEnvOverrides ? { ...envOverrides, ...apiEnvOverrides } : envOverrides,
+      })
     : undefined
 
   let cleaned = false

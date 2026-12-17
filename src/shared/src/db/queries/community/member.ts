@@ -31,11 +31,7 @@ export async function addMember(
 ) {
   const rows = await db
     .insert(communityServerMember)
-    .values({
-      serverId: data.serverId,
-      userId: data.userId,
-      role: data.role ?? "member",
-    })
+    .values({ serverId: data.serverId, userId: data.userId, role: data.role ?? "member" })
     .returning();
   return rows[0]!;
 }
@@ -284,32 +280,20 @@ export async function listMemberUserIds(db: Database, serverId: string): Promise
 }
 
 export async function countMembers(db: Database, serverId: string): Promise<number> {
-  return (await db.select({ cnt: count() }).from(communityServerMember).where(eq(communityServerMember.serverId, serverId)))[0]?.cnt ?? 0;
+  return (await db.select({ cnt: count() }).from(communityServerMember).innerJoin(user, eq(communityServerMember.userId, user.id)).where(and(eq(communityServerMember.serverId, serverId), isNull(user.deletedAt))))[0]?.cnt ?? 0;
 }
 
-export type ExcludeChannelMemberFilter = {
-  channelId: string;
-  relation?: "access" | "notify";
-  excludeUserId?: string | null;
-};
+export type ExcludeChannelMemberFilter = { channelId: string; relation?: "access" | "notify"; excludeUserId?: string | null };
 
-function buildExcludeChannelConditions(
-  db: Database,
-  filter: ExcludeChannelMemberFilter,
-) {
+function buildExcludeChannelConditions(db: Database, filter: ExcludeChannelMemberFilter) {
   const relation = filter.relation ?? "access";
   const result = [
     notExists(
-      db
-        .select({ id: communityChannelMember.id })
-        .from(communityChannelMember)
-        .where(
-          and(
-            eq(communityChannelMember.channelId, filter.channelId),
-            eq(communityChannelMember.relation, relation),
-            eq(communityChannelMember.userId, communityServerMember.userId),
-          ),
-        ),
+      db.select({ id: communityChannelMember.id }).from(communityChannelMember).where(and(
+        eq(communityChannelMember.channelId, filter.channelId),
+        eq(communityChannelMember.relation, relation),
+        eq(communityChannelMember.userId, communityServerMember.userId),
+      )),
     ),
   ];
   if (filter.excludeUserId) {

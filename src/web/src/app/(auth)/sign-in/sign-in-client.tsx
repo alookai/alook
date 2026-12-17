@@ -4,11 +4,12 @@ import { captureProductAnalytics } from "@/lib/product-analytics"
 import { authFailureParams, oauthCallbackErrorMessage } from "@/lib/auth-failure"
 import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef } from "react"
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, type RefObject } from "react"
 import { useSearchParams } from "next/navigation"
 import { useAuthPageState } from "@/hooks/use-auth-page-state"
 import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useTurnstile } from "@/hooks/use-turnstile"
 import { signIn, signUp, authClient } from "@/lib/auth-client"
 import {
   normalizeLoginMethod,
@@ -114,12 +115,51 @@ function normalizeOauthProvider(value: string | null): NativeOauthProvider | nul
   return value === "github" || value === "google" || value === "apple" ? value : null
 }
 
+function TurnstileSlot({
+  containerRef,
+  failed,
+  onRetry,
+  testId,
+  className,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>
+  failed: boolean
+  onRetry: () => void
+  testId: string
+  className: string
+}) {
+  return (
+    <div className={className}>
+      <div
+        ref={containerRef}
+        data-testid={testId}
+        className="min-h-16.25 w-full"
+      />
+      {failed ? (
+        <div className="mt-1 flex items-center justify-between gap-2">
+          <FieldError>Verification check failed to load.</FieldError>
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            className="h-7 shrink-0 px-2 text-xs"
+            onClick={onRetry}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function SignInForm({
   postLoginUrl,
   isProd,
   accountDeleted,
   accountDeletionPending,
   appleEnabled,
+  turnstileSiteKey,
   initialLastUsedMethod = null,
   oauthError = null,
   oauthProvider = null,
@@ -129,6 +169,7 @@ function SignInForm({
   accountDeleted: boolean
   accountDeletionPending: boolean
   appleEnabled: boolean
+  turnstileSiteKey: string
   initialLastUsedMethod?: LoginMethod | null
   oauthError?: string | null
   oauthProvider?: NativeOauthProvider | null
@@ -299,16 +340,21 @@ function SignInForm({
   async function sendCode(targetEmail: string, options?: { resend?: boolean }) {
     const isResend = options?.resend === true
     if (retryAfter != null || (isResend && resendCooldown != null)) return
+    const activeTurnstile = isResend ? resendTurnstile : emailTurnstile
+    const turnstileToken = turnstileEnabled ? activeTurnstile.token : null
+    if (turnstileEnabled && !turnstileToken) return
     if (isResend) setOtpError("")
     else setEmailError("")
     setRetryAfter(null)
     setLoading(true)
     let parsedRetryAfter: number | null = null
+    let succeeded = false
     try {
       const { error } = await authClient.emailOtp.sendVerificationOtp({
         email: targetEmail,
         type: "sign-in",
         fetchOptions: {
+          ...(turnstileToken ? { headers: { "X-Turnstile-Token": turnstileToken } } : {}),
           onError: (ctx: { response: Response }) => {
             if (ctx.response.status === 429) {
               if (isResend) setOtpError("")
@@ -334,6 +380,7 @@ function SignInForm({
           else setEmailError(fallback)
         }
       } else {
+        succeeded = true
         setEmail(targetEmail)
         setEmailError("")
         setOtpError("")
@@ -344,6 +391,8 @@ function SignInForm({
       failed("send_code", error)
       if (isResend) setOtpError("Failed to send code")
       else setEmailError("Failed to send code")
+    } finally {
+      if (turnstileEnabled && (isResend || !succeeded)) activeTurnstile.reset()
     }
     setLoading(false)
   }
@@ -424,6 +473,15 @@ function SignInForm({
   const showMethodsPane = viewState === "methods" || methodsTransition
   const showEmailPane = viewState === "email" || isTransitioning
   const showCodePane = isProd && (viewState === "code" || (isTransitioning && !methodsTransition))
+  const turnstileEnabled = isProd && Boolean(turnstileSiteKey)
+  const emailTurnstile = useTurnstile({
+    siteKey: turnstileSiteKey,
+    enabled: turnstileEnabled && showEmailPane,
+  })
+  const resendTurnstile = useTurnstile({
+    siteKey: turnstileSiteKey,
+    enabled: turnstileEnabled && showCodePane,
+  })
   const isSliding = viewState.startsWith("sliding-")
   const isExitingEmail = viewState === "prepare-to-code" || viewState === "sliding-to-code"
     || viewState === "prepare-to-methods" || viewState === "sliding-to-methods"
@@ -569,12 +627,26 @@ function SignInForm({
                           setEmailError("")
                         }}
                       />
+                      {turnstileEnabled ? (
+                        <TurnstileSlot
+                          containerRef={emailTurnstile.containerRef}
+                          failed={emailTurnstile.failed}
+                          onRetry={emailTurnstile.retry}
+                          testId="sign-in-turnstile"
+                          className="pt-1"
+                        />
+                      ) : null}
                       <div className="relative">
                         <Button
-                          variant="outline"
+                          variant="default"
                           size="lg"
                           type="submit"
-                          disabled={loading || isTransitioning || (isProd && isCoolingDown)}
+                          disabled={
+                            loading
+                            || isTransitioning
+                            || (isProd && isCoolingDown)
+                            || (turnstileEnabled && !emailTurnstile.token)
+                          }
                           className="h-11 w-full justify-center px-4 text-sm font-medium"
                         >
                           {isProd ? sendLabel : loading ? "Signing in..." : "Sign in"}
@@ -620,11 +692,26 @@ function SignInForm({
                   Didn&apos;t get it? Check your spam folder or resend.
                 </p>
                 <div className="flex flex-col gap-1.5">
+                  {turnstileEnabled ? (
+                    <TurnstileSlot
+                      containerRef={resendTurnstile.containerRef}
+                      failed={resendTurnstile.failed}
+                      onRetry={resendTurnstile.retry}
+                      testId="sign-in-resend-turnstile"
+                      className="pb-1"
+                    />
+                  ) : null}
                   <Button
                     variant="outline"
                     type="button"
                     className="h-11 w-full sm:h-9"
-                    disabled={loading || isTransitioning || retryAfter != null || resendCooldown != null}
+                    disabled={
+                      loading
+                      || isTransitioning
+                      || retryAfter != null
+                      || resendCooldown != null
+                      || (turnstileEnabled && !resendTurnstile.token)
+                    }
                     onClick={() => void sendCode(email, { resend: true })}
                   >
                     {(retryAfter ?? resendCooldown) != null
@@ -674,10 +761,12 @@ export default function SignInPageClient({
   isProd: initialIsProd,
   appleEnabled: initialAppleEnabled,
   initialLastUsedMethod = null,
+  turnstileSiteKey,
 }: {
   isProd?: boolean
   appleEnabled?: boolean
   initialLastUsedMethod?: LoginMethod | null
+  turnstileSiteKey?: string
 } = {}) {
   const searchParams = useSearchParams()
   const postLoginUrl = safeRedirectUrl(searchParams.get("redirect"))
@@ -686,12 +775,21 @@ export default function SignInPageClient({
   const accountDeletionPending = searchParams.get("account_deleted") === "pending"
   const oauthError = searchParams.get("error")?.trim() || null
   const oauthProvider = normalizeOauthProvider(searchParams.get("oauth_provider"))
-  const { ready, isProd, appleEnabled } = useAuthPageState({
+  const {
+    ready,
+    isProd,
+    appleEnabled,
+    turnstileSiteKey: configTurnstileSiteKey,
+  } = useAuthPageState({
     postLoginUrl,
     bypassRedirect: logoutEntry || accountDeleted || accountDeletionPending,
     initialIsProd,
     initialAppleEnabled,
+    initialTurnstileSiteKey: turnstileSiteKey,
   })
+  const resolvedTurnstileSiteKey = (
+    turnstileSiteKey ?? configTurnstileSiteKey ?? process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ""
+  ).trim()
 
   return (
     <div
@@ -709,6 +807,7 @@ export default function SignInPageClient({
                 accountDeleted={accountDeleted}
                 accountDeletionPending={accountDeletionPending}
                 appleEnabled={appleEnabled}
+                turnstileSiteKey={resolvedTurnstileSiteKey}
                 initialLastUsedMethod={initialLastUsedMethod}
                 oauthError={oauthError}
                 oauthProvider={oauthProvider}

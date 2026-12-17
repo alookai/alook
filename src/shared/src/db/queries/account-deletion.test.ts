@@ -140,16 +140,26 @@ describe("account deletion snapshot and delete queries", () => {
   }
 
 
-  it("atomically disables the owner and bots, revokes sessions, and retains cleanup roots", async () => {
+  it("atomically disables the owner and bots, revokes sessions, removes server memberships, and retains cleanup roots", async () => {
+    const now = "2026-09-08T00:00:00.000Z"
     run("INSERT INTO user (id, email, name, discriminator) VALUES ('owner', 'owner@test', 'Owner', '0001'), ('other', 'other@test', 'Other', '0002')")
     run("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES ('bot', 'bot@test', 'Bot', '0003', 1, 'owner')")
     run("INSERT INTO session (id, userId, token, expiresAt) VALUES ('s1', 'owner', 'test', '2099-01-01T00:00:00.000Z')")
+    run("INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES ('shared_srv', 'Shared', '1001', 'other', ?), ('owned_srv', 'Owned', '1002', 'owner', ?)", now, now)
+    run("INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('m_owner_shared', 'shared_srv', 'owner', 'member', ?), ('m_bot_shared', 'shared_srv', 'bot', 'member', ?), ('m_other_shared', 'shared_srv', 'other', 'owner', ?), ('m_owner_owned', 'owned_srv', 'owner', 'owner', ?), ('m_other_owned', 'owned_srv', 'other', 'member', ?)", now, now, now, now, now)
     await beginAccountDeletion(db, "owner")
     expect(sqlite.prepare("SELECT id FROM user WHERE deletedAt IS NOT NULL ORDER BY id").all()).toEqual([{ id: "bot" }, { id: "owner" }])
     expect(sqlite.prepare("SELECT id FROM session").all()).toEqual([])
+    expect(sqlite.prepare("SELECT id FROM community_server_member ORDER BY id").all()).toEqual([
+      { id: "m_other_owned" },
+      { id: "m_other_shared" },
+    ])
     expect(await listPendingAccountDeletions(db)).toEqual([{ id: "owner" }])
     const snapshot = await getAccountDeletionSnapshot(db, "owner")
     expect(snapshot?.identities.map(identity => identity.id).sort()).toEqual(["bot", "owner"])
+    expect(snapshot?.ownedServers).toEqual([
+      expect.objectContaining({ id: "owned_srv", memberIds: ["other"] }),
+    ])
     await beginAccountDeletion(db, "owner")
     expect(await listPendingAccountDeletions(db)).toEqual([{ id: "owner" }])
     expect((await deleteAccountRows(db, snapshot!)).deleted).toBe(true)
