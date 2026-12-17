@@ -15,6 +15,8 @@ import { createSeed, type CaseSeed } from "./seed"
 import { retrySeedRequest } from "./seed-retry"
 import type { HistoricalRow } from "./historical-profile"
 import { seedLocalHistory } from "./local-history"
+import { tid } from "./testids"
+import { desktopOnboardingCompletedKey } from "@/lib/community/desktop-onboarding"
 import { webDesktopDownloadPromptDismissedKey } from "@/lib/community/web-desktop-download-prompt"
 
 export type CaseActorContextOptions = Omit<BrowserContextOptions, "storageState"> & {
@@ -406,11 +408,18 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
             const actor = user(key)
             const context = await newContext({ ...contextOptions, storageState: actor.storageState }, key)
             if (!allowFirstRunPrompt) {
-              await context.addInitScript((dismissalKey: string) => {
-                try {
-                  localStorage.setItem(dismissalKey, "1")
-                } catch {}
-              }, webDesktopDownloadPromptDismissedKey(actor.userId))
+              await context.addInitScript(
+                ({ webDismissalKey, desktopCompletedKey }: { webDismissalKey: string; desktopCompletedKey: string }) => {
+                  try {
+                    localStorage.setItem(webDismissalKey, "1")
+                    localStorage.setItem(desktopCompletedKey, "1")
+                  } catch {}
+                },
+                {
+                  webDismissalKey: webDesktopDownloadPromptDismissedKey(actor.userId),
+                  desktopCompletedKey: desktopOnboardingCompletedKey(actor.userId),
+                },
+              )
             }
             const page = await context.newPage()
             return { context, page }
@@ -430,7 +439,17 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
               }),
             })
             own(natural, async (captured) => { await captured.close() })
-            return natural.ready
+            const ready = await natural.ready
+            await ready.page.addLocatorHandler(
+              ready.page.getByTestId(tid.webDesktopDownloadDialog),
+              async () => {
+                const dismiss = ready.page.getByTestId(tid.webDesktopDownloadContinue)
+                if (await dismiss.isVisible().catch(() => false)) {
+                  await dismiss.click()
+                }
+              },
+            )
+            return ready
           },
           userId: (key) => user(key).userId,
           userName: (key) => user(key).name,
