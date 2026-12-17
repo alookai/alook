@@ -144,7 +144,9 @@ export function formatInlinedUnreadWakePrompt(
   } else if (truncated) {
     sections.push(`${priorityDirective} More unread remain. Run \`inbox pull\` to read the rest.`);
   } else {
-    sections.push(priorityDirective);
+    sections.push(
+      `${priorityDirective} Otherwise stay silent or continue your work (already marked read, no ack needed).`,
+    );
   }
 
   if (pull.markedCount > 0) {

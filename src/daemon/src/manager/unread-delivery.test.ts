@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { formatLocalUnreadPrompt } from "../clones/prompt.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { createPrepareUnreadDelivery } from "../daemon/daemon-unread-wiring.js";
 import {
@@ -232,6 +233,18 @@ describe("unreadDelivery", () => {
     if (kept.kind !== "inlined") return;
     expect(kept.inlinedMessages).toEqual([bigAcked]);
     expect(kept.ackBeaconId).toBeUndefined();
+    const expectedNoAckTail =
+      "If any unread message addresses you, pause your current work immediately to reply and help first, then resume. Otherwise stay silent or continue your work (already marked read, no ack needed).";
+    expect(kept.text).toContain(expectedNoAckTail);
+    expect(kept.text).not.toContain("no tool calls needed");
+
+    // Local clone unread formatter matches the exact same already-marked-read tail when !ackBeaconId && !hasMore.
+    const localNoAck = formatLocalUnreadPrompt([mA], false, null);
+    expect(localNoAck).toContain(expectedNoAckTail);
+    expect(localNoAck).not.toContain("[ack:");
+    const localMore = formatLocalUnreadPrompt([mA], true, null);
+    expect(localMore).toContain("More unread remain. Run `inbox pull` to read the rest.");
+    expect(localMore).not.toContain("already marked read");
   });
 
   it("createPrepareUnreadDelivery: drains overlapping >20 stashed messages via defensive follow-up wake and falls back on malformed pull payload", async () => {

@@ -174,5 +174,17 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("/.work/<id>");
     expect(mainRendered).toContain("setting notification --target /.work/<id> --level all");
     expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, `\/\.work\/<id>`, or `\/\.local\/clones` refs/);
+    // Keep AGENTS.md concise: beacon rules apply when a beacon is present (no verbose idle/steer explanations).
+    expect(mainRendered).toContain("When an incoming message carries a 4-char beacon");
+    expect(mainRendered).not.toContain("Messages arriving while idle");
+    expect(mainRendered).not.toContain("zero tool calls");
+
+    const cloneRendered = buildCliSystemPrompt(baseConfig, {
+      clone: { cloneHandle: "Nova#7392#0261", parentHandle: "Nova#7392", purpose: "Investigate issue" },
+    });
+    expect(cloneRendered).toContain('Skip pure "Ack / starting" replies');
+    expect(cloneRendered).toContain("When a message carries a `[ack:<id>]` beacon");
+    expect(cloneRendered).not.toContain("Idle messages normally arrive already read");
+    expect(cloneRendered).not.toContain("zero tool calls");
   });
 });
