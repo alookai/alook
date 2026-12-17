@@ -146,5 +146,44 @@ describe("formatDesktopAgentLabel and extractHealthyDesktopAgents", () => {
       { id: "codex-app", label: "Codex App", defaultModelId: null },
       { id: "codex-cli", label: "Codex CLI", defaultModelId: null },
     ])
+
+    const explicitModelFallback = machineResourceFixture({
+      id: "machine-3",
+      status: "online",
+      availableRuntimes: [
+        {
+          id: "opencode",
+          status: "healthy",
+          reasoning: {
+            updateMode: "unsupported",
+            models: [
+              { id: "openai/gpt-5", supportedReasoningEfforts: [] },
+              { id: "anthropic/claude-sonnet-4-6", supportedReasoningEfforts: [] },
+            ],
+          },
+        },
+        {
+          id: "pi-durable",
+          status: "healthy",
+          reasoning: {
+            updateMode: "unsupported",
+            models: [{ id: "anthropic/claude-sonnet-4-6", supportedReasoningEfforts: [] }],
+          },
+        },
+        {
+          id: "cursor-sdk",
+          status: "healthy",
+          reasoning: {
+            updateMode: "unsupported",
+            models: [],
+          },
+        },
+      ],
+    })
+    expect(extractHealthyDesktopAgents(explicitModelFallback)).toEqual([
+      { id: "opencode", label: "OpenCode", defaultModelId: "openai/gpt-5" },
+      { id: "pi-durable", label: "Pi Durable", defaultModelId: "anthropic/claude-sonnet-4-6" },
+      { id: "cursor-sdk", label: "Cursor SDK", defaultModelId: null },
+    ])
   })
 })

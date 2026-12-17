@@ -161,6 +161,8 @@ export function useDesktopOnboarding({
   const {
     runtimeCapability,
     checkingRuntime,
+    fetchingRuntime,
+    refetchRuntimeCapability,
     connecting,
     started,
     connectTimedOut,
@@ -180,12 +182,15 @@ export function useDesktopOnboarding({
 
   const autoConnectSignalRef = useRef<AbortSignal | null>(null)
   const connectInFlightRef = useRef(false)
+  const retryingRuntimeRef = useRef(false)
+  const [retryingRuntime, setRetryingRuntime] = useState(false)
 
-  const runConnect = useCallback(async () => {
+  const runConnect = useCallback(async (options?: { capabilityAvailable?: boolean }) => {
+    const capabilityAvailable = options?.capabilityAvailable ?? Boolean(runtimeCapability?.available)
     if (
       connectInFlightRef.current
-      || checkingRuntime
-      || !runtimeCapability?.available
+      || (!options?.capabilityAvailable && checkingRuntime)
+      || !capabilityAvailable
       || connecting
       || Boolean(connectedMachine)
       || !source.online
@@ -196,7 +201,9 @@ export function useDesktopOnboarding({
     const currentSignal = source.signal
     setPairSession({ signal: currentSignal, tokenId: null })
     try {
-      const launched = await connect()
+      const launched = await connect(
+        options?.capabilityAvailable ? { ignoreCapabilityCheck: true } : undefined,
+      )
       if (currentSignal.aborted) return
       if (!launched) {
         setPairSession((current) => (current?.signal === currentSignal ? null : current))
@@ -266,9 +273,35 @@ export function useDesktopOnboarding({
   }, [machinesQuery])
 
   const handleRetry = useCallback(() => {
-    autoConnectSignalRef.current = null
+    if (retryingRuntimeRef.current || connectInFlightRef.current || connecting) return
+    const currentSignal = source.signal
+    if (!runtimeCapability?.available) {
+      retryingRuntimeRef.current = true
+      setRetryingRuntime(true)
+      autoConnectSignalRef.current = currentSignal
+      void refetchRuntimeCapability()
+        .then((fresh) => {
+          if (currentSignal.aborted) return
+          if (fresh?.available) {
+            void runConnect({ capabilityAvailable: true })
+            return
+          }
+          autoConnectSignalRef.current = null
+        })
+        .catch(() => {
+          if (!currentSignal.aborted) {
+            autoConnectSignalRef.current = null
+          }
+        })
+        .finally(() => {
+          retryingRuntimeRef.current = false
+          setRetryingRuntime(false)
+        })
+      return
+    }
+    autoConnectSignalRef.current = currentSignal
     void runConnect()
-  }, [runConnect])
+  }, [connecting, refetchRuntimeCapability, runConnect, runtimeCapability?.available, source.signal])
 
   const handlePickAgent = useCallback(
     async (agent: DesktopOnboardingAgent) => {
@@ -388,27 +421,28 @@ export function useDesktopOnboarding({
         refreshing: machinesQuery.isFetching,
       }
     }
+    const retrying = connecting || fetchingRuntime || retryingRuntime
     if (!checkingRuntime && runtimeCapability && !runtimeCapability.available) {
       return {
         kind: "error",
         message:
           runtimeCapability.reason
           ?? "Node.js 22.12+ and npm 10+ are required to connect this computer.",
-        retrying: connecting,
+        retrying,
       }
     }
     if (launchError) {
       return {
         kind: "error",
         message: launchError,
-        retrying: connecting,
+        retrying,
       }
     }
     if (connectTimedOut) {
       return {
         kind: "error",
         message: "Setup took too long. Try again.",
-        retrying: connecting,
+        retrying,
       }
     }
     return { kind: "connecting" }
@@ -417,10 +451,12 @@ export function useDesktopOnboarding({
     connectTimedOut,
     connectedMachine,
     connecting,
+    fetchingRuntime,
     healthyAgents,
     launchAgentError,
     launchError,
     machinesQuery.isFetching,
+    retryingRuntime,
     runtimeCapability,
     startingAgentId,
   ])

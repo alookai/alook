@@ -66,7 +66,7 @@ export function extractHealthyDesktopAgents(
   return healthy.map((rt) => ({
     id: rt.id,
     label: formatDesktopAgentLabel(rt.id, allIds),
-    defaultModelId: rt.reasoning?.defaultModelId ?? null,
+    defaultModelId: rt.reasoning?.defaultModelId ?? rt.reasoning?.models?.[0]?.id ?? null,
   }))
 }
 

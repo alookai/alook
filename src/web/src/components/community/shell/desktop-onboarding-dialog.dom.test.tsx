@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => ({
       nodeVersion: string | null
     } | null,
     checkingRuntime: false,
+    fetchingRuntime: false,
+    refetchRuntimeCapability: vi.fn(),
     connecting: false,
     started: false,
     connectTimedOut: false,
@@ -220,6 +222,12 @@ describe("DesktopOnboardingPrompt", () => {
     mocks.pair = {
       runtimeCapability: { available: true, reason: null, nodeVersion: "22.12.0" },
       checkingRuntime: false,
+      fetchingRuntime: false,
+      refetchRuntimeCapability: vi.fn().mockResolvedValue({
+        available: true,
+        reason: null,
+        nodeVersion: "22.12.0",
+      }),
       connecting: false,
       started: false,
       connectTimedOut: false,
@@ -454,6 +462,113 @@ describe("DesktopOnboardingPrompt", () => {
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
     expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+  })
+
+  it("refetches daemon-runtime-capability on Try again when runtimeCapability was unavailable and connects once upon recovery", async () => {
+    mocks.pair.runtimeCapability = {
+      available: false,
+      reason: "Node.js 22.12+ is missing.",
+      nodeVersion: null,
+    }
+    let resolveFirstRefetch!: (
+      value: { available: boolean; reason: string | null; nodeVersion: string | null } | null,
+    ) => void
+    mocks.pair.refetchRuntimeCapability.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFirstRefetch = resolve
+      }),
+    )
+
+    const { rerender } = renderPrompt()
+    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+    expect(mocks.pair.connect).not.toHaveBeenCalled()
+
+    // First retry: still unavailable -> does not call connect()
+    const retryBtn = screen.getByTestId(tid.desktopOnboardingRetry)
+    fireEvent.click(retryBtn)
+    expect(retryBtn).toBeDisabled()
+    expect(retryBtn).toHaveTextContent("Setting up…")
+    expect(mocks.pair.refetchRuntimeCapability).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirstRefetch({
+        available: false,
+        reason: "Node.js 22.12+ is still missing.",
+        nodeVersion: null,
+      })
+      await Promise.resolve()
+    })
+    expect(mocks.pair.connect).not.toHaveBeenCalled()
+    expect(screen.getByTestId(tid.desktopOnboardingRetry)).toBeEnabled()
+
+    // Second retry: capability becomes available -> connects exactly once even when state re-renders
+    mocks.pair.refetchRuntimeCapability.mockImplementationOnce(async () => {
+      const fresh = { available: true, reason: null, nodeVersion: "22.12.0" }
+      mocks.pair.runtimeCapability = fresh
+      return fresh
+    })
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingRetry))
+    await waitFor(() => {
+      expect(mocks.pair.connect).toHaveBeenCalledTimes(1)
+    })
+    expect(mocks.pair.connect).toHaveBeenCalledWith({ ignoreCapabilityCheck: true })
+    rerender()
+    expect(mocks.pair.connect).toHaveBeenCalledTimes(1)
+  })
+
+  it("falls back to reasoning.models[0].id when defaultModelId is omitted for explicit-model runtimes", async () => {
+    mocks.pair.connect.mockResolvedValue(null)
+    const { rerender } = renderPrompt()
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    mocks.machines.machines = [
+      machineResourceFixture({
+        id: "machine-local",
+        status: "online",
+        availableRuntimes: [
+          {
+            id: "cursor-sdk",
+            status: "healthy",
+            reasoning: {
+              updateMode: "unsupported",
+              models: [{ id: "cursor-default-model", supportedReasoningEfforts: [] }],
+            },
+          },
+        ],
+      }),
+    ]
+    rerender()
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("cursor-sdk")))
+
+    await waitFor(() => {
+      expect(mocks.createThreadMutateAsync).toHaveBeenCalledWith({
+        projectId: null,
+        machineId: "machine-local",
+        cwd: null,
+        title: "Welcome to Alook",
+        runtime: "cursor-sdk",
+        model: "cursor-default-model",
+        effort: null,
+      })
+    })
+    expect(mocks.rememberWorkRuntimeDefaults).toHaveBeenCalledWith(null, {
+      runtime: "cursor-sdk",
+      model: "cursor-default-model",
+      effort: null,
+    })
+    await waitFor(() => {
+      expect(mocks.sendWorkTurnLocalFirst).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          runtime: "cursor-sdk",
+          model: "cursor-default-model",
+        }),
+        "acct-desktop",
+      )
+    })
   })
 
   it("shows an inline alert and allows retrying when creating the welcome thread fails, and passes defaultModelId for explicit-model runtimes", async () => {
