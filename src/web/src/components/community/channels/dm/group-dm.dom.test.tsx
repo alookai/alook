@@ -148,7 +148,8 @@ describe("Group DM UI primitives", () => {
     expect(onCreateGroupDm).toHaveBeenCalledTimes(1)
     const row = view.getByTestId(tid.dmRow("k7m3p9x2"))
     expect(row).toHaveTextContent("Launch Crew")
-    expect(row).toHaveTextContent("3")
+    expect(row).not.toHaveTextContent("3")
+    expect(row.querySelector('[data-slot="badge"]')).toBeNull()
     expect(row.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
   })
 
@@ -236,22 +237,21 @@ describe("Group DM UI primitives", () => {
     expect(badgeSlot).toHaveClass("min-w-7", "sm:min-w-6")
 
     const working = view.getByTestId(tid.channelRowFollowingBots("dm-working"))
-    expect(working.querySelector('[data-slot="following-bots-working"]')).toHaveClass("w-7", "justify-center", "sm:w-6")
+    expect(working.querySelector('[data-slot="following-bots-working"]')).not.toBeNull()
     expect(working.querySelector('[data-slot="following-bots-avatars"]')).toBeNull()
 
     const groupCluster = view.getByTestId(tid.channelRowFollowingBots("k7m3p9x2"))
-    expect(groupCluster).not.toHaveClass("w-7")
     expect(groupCluster).toHaveClass("ml-auto")
     expect(groupCluster.querySelector('[data-slot="following-bots-avatars"]')).not.toBeNull()
-    expect(groupCluster.querySelector('[data-slot="following-bots-working"]')).toHaveClass("w-7", "justify-center", "sm:w-6")
+    expect(groupCluster.querySelector('[data-slot="following-bots-working"]')).not.toBeNull()
 
     const unreadSlot = view.getByTestId(tid.dmRow("dm-unread")).querySelector<HTMLElement>('[data-slot="dm-sidebar-unread-indicator"]')
     expect(unreadSlot).not.toBeNull()
-    expect(unreadSlot).toHaveClass("w-7", "sm:w-6")
+    expect(unreadSlot?.closest('[data-slot="dm-sidebar-trailing"]')).not.toBeNull()
 
     const blockedSlot = view.getByTestId(tid.dmRow("dm-blocked")).querySelector<HTMLElement>('[data-slot="dm-sidebar-blocked-indicator"]')
     expect(blockedSlot).not.toBeNull()
-    expect(blockedSlot).toHaveClass("w-7", "sm:w-6")
+    expect(blockedSlot?.closest('[data-slot="dm-sidebar-trailing"]')).not.toBeNull()
   })
 
   it("reuses ChannelHeader for group chats with collage icon, count badge, and freeform rename", () => {

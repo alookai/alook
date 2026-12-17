@@ -13205,6 +13205,36 @@
       "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {
+      "id": "web-business-sidebarnarrowpolish--dm-sidebar-narrow-cleanup-light",
+      "title": "Web/Business/SidebarNarrowPolish",
+      "name": "Dm Sidebar Narrow Cleanup Light",
+      "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
+    },
+    {
+      "id": "web-business-sidebarnarrowpolish--dm-sidebar-narrow-cleanup-dark",
+      "title": "Web/Business/SidebarNarrowPolish",
+      "name": "Dm Sidebar Narrow Cleanup Dark",
+      "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
+    },
+    {
+      "id": "web-business-sidebarnarrowpolish--inbox-dock-trigger-motion-light",
+      "title": "Web/Business/SidebarNarrowPolish",
+      "name": "Inbox Dock Trigger Motion Light",
+      "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
+    },
+    {
+      "id": "web-business-sidebarnarrowpolish--inbox-dock-trigger-motion-dark",
+      "title": "Web/Business/SidebarNarrowPolish",
+      "name": "Inbox Dock Trigger Motion Dark",
+      "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
+    },
+    {
+      "id": "web-business-sidebarnarrowpolish--inbox-dock-trigger-badge-states-dark",
+      "title": "Web/Business/SidebarNarrowPolish",
+      "name": "Inbox Dock Trigger Badge States Dark",
+      "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
+    },
+    {
       "id": "web-business-threads-and-panels--parallel-threads",
       "title": "Web/Business/Threads and panels",
       "name": "Parallel Threads",

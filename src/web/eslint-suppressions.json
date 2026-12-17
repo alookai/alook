@@ -54,11 +54,6 @@
       "count": 2
     }
   },
-  "src/components/community/channels/dm/dm-sidebar.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 2
-    }
-  },
   "src/components/community/channels/forum/forum-post-item.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 4

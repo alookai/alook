@@ -124,15 +124,15 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
         <span data-slot="inbox-action-icon" className="relative z-1 inline-grid flex-none place-items-center">
           <Inbox aria-hidden="true" className="size-4 shrink-0" />
         </span>
-        <span data-slot="inbox-action-label" className={cn(styles.label, "relative z-1 ms-1.5 flex-none text-xs leading-tight whitespace-nowrap", showCount ? "font-semibold" : "font-medium")}>
-          Inbox
+        <span data-slot="inbox-action-label" className={cn(styles.label, "relative z-1 inline-grid flex-none items-center text-xs leading-normal whitespace-nowrap", showCount ? "font-semibold" : "font-medium")}>
+          <span className="min-w-0 overflow-hidden">Inbox</span>
         </span>
         <span
           data-slot="inbox-unread-indicator" data-count={String(effectiveUnreadCount)} data-unread={showCount ? "true" : "false"} data-partial={effectivePartial ? "true" : "false"} aria-hidden="true"
           className={cn(styles.countSlot, "relative z-1 inline-grid flex-none items-center")}
         >
           <span className="inline-flex min-w-0 items-center overflow-hidden">
-            <span data-slot="inbox-unread-circle" className={cn(styles.countPill, "inline-grid flex-none place-items-center rounded-full px-1 leading-none font-bold tabular-nums")}>
+            <span data-slot="inbox-unread-circle" className={cn(styles.countPill, "inline-grid flex-none place-items-center rounded-full px-1 leading-normal font-bold tabular-nums")}>
               {overflow ? <span data-slot="inbox-unread-overflow-count">99+</span> : effectivePartial ? <InboxUnreadOverflowIcon /> : <NumberTicker value={retainedCount} duration={220} />}
             </span>
           </span>

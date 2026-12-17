@@ -26,9 +26,13 @@ describe("InboxDockTrigger", () => {
     expect(trigger).toHaveAttribute("aria-label", "Inbox")
     expect(view.getAllByRole("button")).toHaveLength(1)
     expect(trigger.querySelector('[data-slot="inbox-action-icon"] svg')).not.toBeNull()
-    expect(trigger.querySelector('[data-slot="inbox-action-label"]')).toHaveTextContent("Inbox")
+    const label = trigger.querySelector('[data-slot="inbox-action-label"]')
+    expect(label).toHaveTextContent("Inbox")
+    expect(label).toHaveClass("inline-grid", "leading-normal", "whitespace-nowrap")
+    expect(label?.firstElementChild).toHaveClass("min-w-0", "overflow-hidden")
     expect(trigger.querySelector("kbd")).toBeNull()
     expect(trigger.querySelector('[data-slot="inbox-unread-indicator"]')).toHaveAttribute("data-unread", "false")
+    expect(trigger.querySelector('[data-slot="inbox-unread-circle"]')).toHaveClass("leading-normal")
   })
 
   it("retains the previous non-zero count while animating the badge out on open or clear", () => {

@@ -8,6 +8,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { FollowingBotsWorkingIndicator } from "../channels/channel-following-bots"
 import { BotParallelTasksList } from "./bot-parallel-tasks-list"
+import styles from "./bot-working-badge.module.css"
 
 export type BotWorkingBadgeViewProps = {
   botId: string
@@ -51,8 +52,10 @@ export function BotWorkingBadgeView({
   const showActiveCount = ownedByViewer && activeTaskCount > 0
 
   const badgeClasses = cn(
-    "inline-flex max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium whitespace-nowrap text-muted-foreground select-none",
-    compact ? "-my-0.5 py-0.5 leading-tight" : "min-h-5 leading-normal",
+    "inline-flex max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent whitespace-nowrap select-none",
+    compact
+      ? cn(styles.compact, "-my-0.5 py-0.5 font-normal leading-3.75 text-muted-foreground/70")
+      : "min-h-5 text-xs font-medium leading-normal text-muted-foreground",
     interactive
       ? "cursor-pointer px-1.5 transition-colors duration-120 hover:bg-accent/70 hover:text-foreground active:bg-accent/90 data-popup-open:bg-accent/80 data-popup-open:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       : compact
@@ -93,7 +96,7 @@ export function BotWorkingBadgeView({
           data-slot="bot-working-badge-label"
           className={cn(
             "max-w-36 truncate leading-normal",
-            compact && "-my-0.5 py-0.5 leading-tight",
+            compact && "-my-0.5 py-0.5 leading-3.75",
           )}
         >
           {label}
@@ -102,9 +105,12 @@ export function BotWorkingBadgeView({
           <>
             {" "}
             <span
+              data-slot="bot-working-badge-count"
               className={cn(
-                "shrink-0 font-mono text-xs font-semibold text-foreground/85 tabular-nums",
-                compact ? "leading-tight" : "leading-normal",
+                "shrink-0 font-mono tabular-nums",
+                compact
+                  ? cn(styles.compactCount, "font-medium leading-3.75 text-muted-foreground/75")
+                  : "text-xs font-semibold leading-normal text-foreground/85",
               )}
             >
               {activeTaskCount}
