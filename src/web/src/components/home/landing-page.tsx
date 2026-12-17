@@ -232,7 +232,7 @@ export function LandingPageShell({
       )}
 
       <section className={styles.closingSection} data-testid="landing-closing">
-        <div data-slot="landing-closing" className={styles.closingCta} data-landing-scroll-anchor>
+        <div data-slot="landing-closing" className={styles.closingCta}>
           <div className={styles.closingCopy}>
           <p className={styles.kicker}>{closing?.kicker ?? "Ready to share"}</p>
           <h2>{closing?.heading ?? <>Bring your team into the <HandAccent>conversation</HandAccent></>}</h2>

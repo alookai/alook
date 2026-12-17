@@ -21,6 +21,7 @@ describe("HomepageFaq lazy Connect a machine replay", () => {
     render(<HomepageFaq />)
 
     const summary = screen.getByText("How do I get started with Alook?")
+    expect(document.querySelector("[data-landing-scroll-anchor]")).toBeNull()
     const details = summary.closest("details") as HTMLDetailsElement
     expect(details).not.toBeNull()
     expect(details.open).toBe(false)
