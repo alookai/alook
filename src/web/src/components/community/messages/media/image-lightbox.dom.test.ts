@@ -5,9 +5,10 @@ import { act, fireEvent, mockElementGeometry, waitFor, type RenderResult } from 
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children, onOpenChange }: {
+  Dialog: ({ children, onOpenChange, onOpenChangeComplete }: {
     children: React.ReactNode
     onOpenChange: (open: boolean) => void
+    onOpenChangeComplete: (open: boolean) => void
   }) => React.createElement("div", { "data-testid": "dialog-mock" },
     React.createElement("button", {
       "data-dialog-open-change": "true",
@@ -16,6 +17,10 @@ vi.mock("@/components/ui/dialog", () => ({
     React.createElement("button", {
       "data-dialog-open-change": "false",
       onClick: () => onOpenChange(false),
+    }),
+    React.createElement("button", {
+      "data-dialog-close-complete": "",
+      onClick: () => onOpenChangeComplete(false),
     }),
     children,
   ),
@@ -30,6 +35,22 @@ function renderLightbox(image: React.ComponentProps<typeof ImageLightbox>["image
 
 function image(renderer: RenderResult, testId: string): HTMLImageElement {
   return renderer.container.querySelector<HTMLImageElement>(`[data-testid="${testId}"]`)!
+}
+
+function lightboxStage(renderer: RenderResult) {
+  return renderer.getByTestId(tid.imageLightbox).querySelector<HTMLElement>('[data-alook="image-lightbox-stage"]')!
+}
+
+function holdClose(stage: HTMLElement) {
+  let finish!: () => void
+  let cancel!: () => void
+  const finished = new Promise<void>((resolve, reject) => {
+    finish = resolve
+    cancel = () => reject(new DOMException("Cancelled", "AbortError"))
+  })
+  const animate = vi.fn(() => ({ finished, cancel: vi.fn() }) as unknown as Animation)
+  stage.animate = animate
+  return { animate, finish, cancel }
 }
 
 function prepareImage(
@@ -360,6 +381,88 @@ describe("ImageLightbox", () => {
     { key: "a:1", originalUrl: "/b", name: "second" },
     { key: "b:0", originalUrl: "/c", name: "third" },
   ]
+
+  it.each([
+    { target: "same key", index: 0, outcome: "finish" },
+    { target: "same key", index: 0, outcome: "cancel" },
+    { target: "different image", index: 1, outcome: "finish" },
+    { target: "different image", index: 1, outcome: "cancel" },
+  ])("keeps a reopened $target visible after a stale $outcome", async ({ index, outcome }) => {
+    const originRect = { left: 10, top: 20, width: 80, height: 60 }
+    const first = { ...gallery[0]!, originRect }
+    const next = { ...gallery[index]!, originRect }
+    const onClose = vi.fn()
+    const viewer = (photo: typeof first) => React.createElement(React.Fragment, null,
+      React.createElement("div", { "data-lightbox-source": first.key, "data-testid": "first-source" }),
+      React.createElement("div", { "data-lightbox-source": gallery[1]!.key, "data-testid": "second-source" }),
+      React.createElement(ImageLightbox, { image: photo, onClose }),
+    )
+    const renderer = render(viewer(first))
+    const firstSource = renderer.getByTestId("first-source")
+    const nextSource = renderer.getByTestId(index === 0 ? "first-source" : "second-source")
+    const close = () => fireEvent.click(renderer.getByRole("button", { name: "Close image preview" }))
+    const oldStage = lightboxStage(renderer)
+    const oldImage = image(renderer, tid.imageLightboxOriginal)
+    await loadImage(oldImage, 800, 600, () => Promise.resolve())
+    mockElementGeometry(firstSource, originRect)
+    mockElementGeometry(renderer.getByTestId(tid.imageLightbox), { left: 0, top: 0, width: 1000, height: 800 })
+    const stale = holdClose(oldStage)
+    close()
+    expect(stale.animate).toHaveBeenCalledOnce()
+    expect(firstSource.style.opacity).toBe("0")
+    expect(onClose).not.toHaveBeenCalled()
+
+    renderer.rerender(viewer(next))
+    expect(nextSource.style.opacity).toBe("0")
+    await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600, () => Promise.resolve())
+    await act(async () => {
+      if (outcome === "finish") stale.finish()
+      else stale.cancel()
+    })
+
+    const stage = lightboxStage(renderer)
+    const original = image(renderer, tid.imageLightboxOriginal)
+    expect(stage).not.toBe(oldStage)
+    expect(original).not.toBe(oldImage)
+    expect(stage).toBeVisible()
+    expect(original).toHaveAttribute("src", next.originalUrl)
+    expect(original).toHaveAttribute("data-remote-image-state", "ready")
+    expect(original).toBeVisible()
+    expect(renderer.getByRole("toolbar", { name: "Image controls" })).not.toHaveAttribute("data-closing")
+    expect(nextSource.style.opacity).toBe("0")
+    if (index !== 0) expect(firstSource.style.opacity).toBe("")
+    expect(onClose).not.toHaveBeenCalled()
+
+    const current = holdClose(stage)
+    close()
+    close()
+    expect(current.animate).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => { current.finish() })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(stage.style.opacity).toBe("0")
+    expect(nextSource.style.opacity).toBe("")
+  })
+
+  it("does not hide a cancelled stage and reopens the same object before dialog exit completes", async () => {
+    const photo = { ...gallery[0]!, originRect: { left: 10, top: 20, width: 80, height: 60 } }
+    const { renderer, onClose } = renderLightbox(photo)
+    const stage = lightboxStage(renderer)
+    const flight = holdClose(stage)
+    fireEvent.click(renderer.getByRole("button", { name: "Close image preview" }))
+    expect(flight.animate).toHaveBeenCalledOnce()
+    await act(async () => { flight.cancel() })
+    expect(stage.style.opacity).toBe("")
+    expect(onClose).toHaveBeenCalledOnce()
+    renderer.rerender(React.createElement(ImageLightbox, { image: null, onClose }))
+    expect(lightboxStage(renderer)).toBe(stage)
+    renderer.rerender(React.createElement(ImageLightbox, { image: photo, onClose }))
+    fireEvent.click(renderer.container.querySelector("[data-dialog-close-complete]")!)
+    expect(lightboxStage(renderer)).not.toBe(stage)
+    expect(lightboxStage(renderer)).toBeVisible()
+    expect(renderer.getByRole("toolbar", { name: "Image controls" })).not.toHaveAttribute("data-closing")
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 
   it("opens the selected image, switches in order, and stops at both ends", () => {
     const { renderer, onClose } = renderLightbox({ ...gallery[1], images: gallery })

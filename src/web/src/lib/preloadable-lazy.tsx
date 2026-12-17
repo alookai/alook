@@ -1,6 +1,6 @@
 "use client"
 
-import { createElement, useEffect, useState, type ComponentType, type ReactNode } from "react"
+import { createElement, useCallback, useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
 
 export type PreloadableLazyOptions = {
   errorFallback?: (retry: () => void) => ReactNode
@@ -23,6 +23,12 @@ export function createPreloadableLazy<P extends object>(
 } {
   let cached: ComponentType<P> | null = null
   let pending: Promise<ComponentType<P>> | null = null
+  const listeners = new Set<() => void>()
+  const read = () => cached
+  const subscribe = (notify: () => void) => {
+    if (!cached) listeners.add(notify)
+    return () => { listeners.delete(notify) }
+  }
 
   const preload = (): Promise<ComponentType<P>> => {
     if (cached) return Promise.resolve(cached)
@@ -30,6 +36,9 @@ export function createPreloadableLazy<P extends object>(
       pending = loader().then(
         (Component) => {
           cached = Component
+          pending = null
+          for (const notify of listeners) notify()
+          listeners.clear()
           return Component
         },
         (error) => {
@@ -44,55 +53,29 @@ export function createPreloadableLazy<P extends object>(
   function useLoad(
     enabled: boolean,
     onLoadError?: (error: unknown) => void,
+    retryNonce = 0,
   ): ComponentType<P> | null {
-    const [loaded, setLoaded] = useState<{ Component: ComponentType<P> } | null>(
-      () => (cached ? { Component: cached } : null),
-    )
+    const loaded = useSyncExternalStore(subscribe, read, read)
 
     useEffect(() => {
-      if (!enabled || loaded || cached) return
+      if (!enabled || loaded) return
       let cancelled = false
-      void preload()
-        .then((Component) => {
-          if (!cancelled) setLoaded({ Component })
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) onLoadError?.(error)
-        })
+      void preload().catch((error: unknown) => {
+        if (!cancelled) onLoadError?.(error)
+      })
       return () => {
         cancelled = true
       }
-    }, [enabled, loaded, onLoadError])
+    }, [enabled, loaded, onLoadError, retryNonce])
 
-    return loaded?.Component ?? cached
+    return loaded
   }
 
   function LazyComponent(props: P) {
-    const [loaded, setLoaded] = useState<{ Component: ComponentType<P> } | null>(
-      () => (cached ? { Component: cached } : null),
-    )
     const [failed, setFailed] = useState(false)
     const [retryNonce, setRetryNonce] = useState(0)
-
-    useEffect(() => {
-      if (loaded || cached) return
-      let cancelled = false
-      void preload()
-        .then((Component) => {
-          if (!cancelled) {
-            setFailed(false)
-            setLoaded({ Component })
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setFailed(true)
-        })
-      return () => {
-        cancelled = true
-      }
-    }, [loaded, retryNonce])
-
-    const resolved = loaded?.Component ?? cached
+    const handleError = useCallback(() => setFailed(true), [])
+    const resolved = useLoad(true, handleError, retryNonce)
     if (resolved) {
       return createElement(resolved, props)
     }

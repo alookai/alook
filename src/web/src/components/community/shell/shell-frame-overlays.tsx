@@ -1,6 +1,7 @@
 "use client"
 
-import { useId, useState, type ReactNode } from "react"
+import { createElement, useCallback, useId, useState, type ReactNode } from "react"
+import { toast } from "sonner"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -19,9 +20,9 @@ const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
 const UserSettings = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.UserSettings),
 ).Component
-const ImageLightbox = createPreloadableLazy(
+const imageLightboxLazy = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.ImageLightbox),
-).Component
+)
 const AttachmentPreviewSheet = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.AttachmentPreviewSheet),
 ).Component
@@ -57,7 +58,13 @@ export function ShellFrameOverlays({
     page: false,
     settings: false,
   })
-  const nextPreview = everOpened.preview || Boolean(controller.preview)
+  const { preview, closePreview } = controller
+  const handlePreviewError = useCallback(() => {
+    closePreview()
+    toast.error("Couldn’t load the image preview. Open the image to try again.")
+  }, [closePreview])
+  const ImageLightbox = imageLightboxLazy.useLoad(Boolean(preview), handlePreviewError)
+  const nextPreview = everOpened.preview || Boolean(preview && ImageLightbox)
   const nextAttachment = everOpened.attachment || Boolean(controller.attachmentPreview)
   const nextForwarded = everOpened.forwarded || Boolean(controller.forwardedPreview)
   const nextPage = everOpened.page || Boolean(controller.activePage)
@@ -119,7 +126,7 @@ export function ShellFrameOverlays({
             maskedStatus={controller.profileMaskedStatus}
           />
         )}
-        {nextPreview && <ImageLightbox image={controller.preview} onClose={controller.closePreview} />}
+        {nextPreview && ImageLightbox && createElement(ImageLightbox, { image: preview, onClose: closePreview })}
         {nextAttachment && (
           <AttachmentPreviewSheet
             attachment={controller.attachmentPreview}

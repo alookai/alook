@@ -1,8 +1,30 @@
 import { describe, expect, it, vi } from "vitest"
-import { act, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createPreloadableLazy } from "./preloadable-lazy"
 
 describe("createPreloadableLazy", () => {
+  it("recovers both mounted consumers when one retries a shared rejected load", async () => {
+    const loader = vi.fn(async () => {
+      return function RetryPanel({ label }: { label: string }) {
+        return <div>{label}</div>
+      }
+    }).mockRejectedValueOnce(new Error("offline"))
+    const lazy = createPreloadableLazy(loader, undefined, {
+      errorFallback: retry => <button type="button" onClick={retry}>Retry</button>,
+    })
+    render(<><lazy.Component label="First" /><lazy.Component label="Second" /></>)
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(2))
+    expect(loader).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]!)
+    await waitFor(() => {
+      expect(screen.getByText("First")).toBeVisible()
+      expect(screen.getByText("Second")).toBeVisible()
+    })
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+    expect(loader).toHaveBeenCalledTimes(2)
+  })
+
   it("renders synchronously on the first frame after preload resolves", async () => {
     const loader = vi.fn(async () => {
       return function PreloadedPanel({ label }: { label: string }) {

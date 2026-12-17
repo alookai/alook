@@ -1,17 +1,74 @@
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, waitFor, within } from "@/test/react-dom-harness"
+import type { ImagePreview } from "@/lib/community/models/message"
 import { useChannelTree } from "../channels/sidebar/use-channel-tree"
 
 afterEach(() => {
   vi.doUnmock("./media/markdown-block-sheets-bundle")
   vi.doUnmock("./message-rich-blocks-bundle")
   vi.doUnmock("../shell/shell-overlays-bundle")
+  vi.doUnmock("../shell/quick-switcher-dialog")
+  vi.doUnmock("sonner")
   vi.doUnmock("../shell/community-me-routes-bundle")
   vi.resetModules()
 })
 
 describe("Community lazy chunk transient rejection recovery", () => {
+  it.each(["loads", "fails"])("reopens a failed lightbox after a sibling overlay %s", async (sibling) => {
+    const error = vi.fn()
+    vi.doMock("sonner", () => ({ toast: { error } }))
+    vi.doMock("../shell/quick-switcher-dialog", () => ({ QuickSwitcherDialog: () => null }))
+    let attempts = 0
+    vi.doMock("../shell/shell-overlays-bundle", () => {
+      attempts += 1
+      if (attempts === 1 || (attempts === 2 && sibling === "fails")) {
+        return Promise.reject(new Error("transient overlay chunk failure"))
+      }
+      return Promise.resolve({
+        MessageContextSheet: () => <div>Context loaded</div>,
+        ImageLightbox: ({ image, onClose }: { image: ImagePreview | null; onClose: () => void }) =>
+          <button type="button" onClick={onClose}>{image?.name ?? "Closed preview"}</button>,
+      })
+    })
+    const { ShellFrameOverlays } = await import("../shell/shell-frame-overlays")
+    const { LazyMessageContextSheet } = await import("./message-context-sheet-lazy")
+    const photo = { key: "a:0", originalUrl: "/photo", name: "photo.png" }
+    function Host() {
+      const [preview, setPreview] = useState<ImagePreview | null>(null)
+      const closePreview = useCallback(() => setPreview(null), [])
+      const controller = { currentUser: { id: "self" }, preview, closePreview, editingProfile: false }
+      return <>
+        <button type="button" disabled={!!preview} onClick={() => setPreview(photo)}>Open photo</button>
+        <ShellFrameOverlays controller={controller as never} breakpoint="desktop" />
+      </>
+    }
+
+    const view = render(<Host />)
+    const open = view.getByRole("button", { name: "Open photo" })
+    fireEvent.click(open)
+    await waitFor(() => {
+      expect(error).toHaveBeenCalledOnce()
+      expect(open).toBeEnabled()
+    })
+    expect(attempts).toBe(1)
+    const siblingClose = vi.fn()
+    const context = render(<LazyMessageContextSheet open onOpenChange={siblingClose}
+      channelId="c1" targetSeq={1} onOpenProfile={vi.fn()} />)
+    if (sibling === "loads") await waitFor(() => expect(context.getByText("Context loaded")).toBeVisible())
+    else await waitFor(() => expect(siblingClose).toHaveBeenCalledWith(false))
+    expect(attempts).toBe(2)
+    expect(view.queryByText("Closed preview")).toBeNull()
+    expect(view.queryByText("photo.png")).toBeNull()
+
+    fireEvent.click(open)
+    await waitFor(() => expect(view.getByRole("button", { name: "photo.png" })).toBeVisible())
+    fireEvent.click(view.getByRole("button", { name: "photo.png" }))
+    expect(view.getByText("Closed preview")).toBeVisible()
+    expect(open).toBeEnabled()
+    expect(error).toHaveBeenCalledOnce()
+  })
+
   it("closes LazyMessageContextSheet cleanly on transient chunk rejection, retries on next open, and retains mount for close animation once loaded", async () => {
     let attempts = 0
     vi.doMock("../shell/shell-overlays-bundle", () => {
