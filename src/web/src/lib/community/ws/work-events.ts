@@ -265,7 +265,7 @@ export function patchCachedWorkThread(
     updated = nextThread
     return { ...prev, threads: upsertWorkThreadSummary(prev.threads, nextThread) }
   })
-  if (updated) syncActiveWorkThreadOverlay(queryClient, updated, "local")
+  if (updated) syncActiveWorkThreadOverlay(queryClient, updated)
 }
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
@@ -483,6 +483,7 @@ export function patchWorkThreadCacheSafe(
 ): void {
   const source = options?.source ?? "local"
   let applied: WorkThreadSummary | null = null
+  let serverUpdatedAt: string | undefined
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     const prevThread = prev?.threads.find((t) => t.channelId === incoming.channelId)
     const safe = guardIncomingCloudWorkThreadSummary(prevThread, incoming, {
@@ -492,23 +493,24 @@ export function patchWorkThreadCacheSafe(
     if (!safe) return prev
     if (source === "server") {
       recordServerUpdatedAt(queryClient, incoming.channelId, incoming.updatedAt)
+      if (safe === incoming) serverUpdatedAt = incoming.updatedAt
     }
     applied = mergeWorkThreadSummary(prevThread, safe)
     return prev
       ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, safe) }
       : { projects: [], threads: [safe] }
   })
-  if (applied) syncActiveWorkThreadOverlay(queryClient, applied, source)
+  if (applied) syncActiveWorkThreadOverlay(queryClient, applied, serverUpdatedAt)
 }
 
 function syncActiveWorkThreadOverlay(
   queryClient: QueryClient,
   thread: WorkThreadSummary,
-  source: "server" | "local",
+  serverUpdatedAt?: string,
 ): void {
   const wsActions = getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions
   if (!wsActions) return
-  const serverOpts = source === "server" ? { serverUpdatedAt: thread.updatedAt } : undefined
+  const serverOpts = serverUpdatedAt ? { serverUpdatedAt } : undefined
   if (!thread.archivedAt && thread.status === "running") {
     const cachedProjects = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.projects
     const projectName = thread.projectId
@@ -554,7 +556,7 @@ export function handleWorkThreadUpdated(
   if (!guarded) return
   recordServerUpdatedAt(queryClient, thread.channelId, thread.updatedAt)
   const merged = mergeWorkThreadSummary(prevThread, guarded)
-  syncActiveWorkThreadOverlay(queryClient, merged, "server")
+  syncActiveWorkThreadOverlay(queryClient, merged, guarded === thread ? thread.updatedAt : undefined)
   const liveTurn = getWorkLiveTurn(thread.channelId)
 
   if (

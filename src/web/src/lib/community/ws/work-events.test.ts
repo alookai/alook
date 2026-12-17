@@ -1623,6 +1623,19 @@ describe("work WS events (Route B)", () => {
       expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
       registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_patch", title: "Server Live", projectId: null, projectName: null, updatedAt: "2026-12-18T01:09:10.000Z", lastMessageAt: "2026-12-18T01:09:10.000Z" }], "2026-12-18T01:09:15.000Z")
       expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
+
+      // Guard mergeSafeNonStatusMetadata must NEVER leak local +10m prev.updatedAt into serverUpdatedAt or tombstones
+      startOptimisticWorkLiveTurn("ch_wt_skew_run", "t_skew_run", { localPendingSync: true })
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_skew_run", title: "Local +10m", status: "running", activeTurnId: "t_skew_run", updatedAt: "2026-12-18T01:20:00.000Z" }))
+      send("ch_wt_skew_run", makeThread({ channelId: "ch_wt_skew_run", title: "Retitled", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:10:00.000Z" }))
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [], "2026-12-18T01:10:05.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_skew_run")).toBe(false)
+
+      markWorkThreadTurnPersisted(queryClient, "ch_wt_skew_idle", "t_skew_done")
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_skew_idle", title: "Local idle +10m", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:20:00.000Z" }))
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_skew_idle", title: "Stale running", status: "running", activeTurnId: "t_skew_done", updatedAt: "2026-12-18T01:10:00.000Z" }), { source: "server" })
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [{ channelId: "ch_wt_skew_idle", title: "Next Turn", projectId: null, projectName: null, updatedAt: "2026-12-18T01:11:00.000Z", lastMessageAt: "2026-12-18T01:11:00.000Z" }], "2026-12-18T01:11:05.000Z")
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_skew_idle")).toBe(true)
     } finally {
       mocks.useRealRegistry = false
     }
