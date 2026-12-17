@@ -46,6 +46,33 @@ const BYTE_CLASS = (() => {
   return table;
 })();
 
+// Precomputed 64 KiB transition table for lossless stride-5 UTF-8 binary scanning:
+// bit 0 (1): valid adjacent pair inside an RFC 3629 UTF-8 text run
+// bit 1 (2): valid 3/4-byte UTF-8 lead+continuation pair (L3/L4, valid C)
+// bit 2 (4): continuation+continuation pair (C, C)
+const UTF8_PAIR_FLAGS = (() => {
+  const table = new Uint8Array(65536);
+  for (let a = 0; a < 256; a += 1) {
+    const ca = BYTE_CLASS[a]!;
+    const aCont = (a & 0xc0) === 0x80;
+    if (ca === 0 && !aCont) continue;
+    for (let b = 0; b < 256; b += 1) {
+      const cb = BYTE_CLASS[b]!;
+      const bCont = (b & 0xc0) === 0x80;
+      let flags = 0;
+      if (ca === 1 && cb >= 1) flags = 1;
+      else if (ca === 2 && bCont) flags = 1;
+      else if (ca === 3 && (a === 0xe0 ? (b >= 0xa0 && b <= 0xbf) : a === 0xed ? (b >= 0x80 && b <= 0x9f) : bCont)) flags = 3;
+      else if (ca === 4 && (a === 0xf0 ? (b >= 0x90 && b <= 0xbf) : a === 0xf4 ? (b >= 0x80 && b <= 0x8f) : bCont)) flags = 3;
+      else if (aCont) flags = bCont ? 5 : cb >= 1 ? 1 : 0;
+      if (flags !== 0) table[(a << 8) | b] = flags;
+    }
+  }
+  return table;
+})();
+
+const TRIPLE_NUL = Buffer.from([0, 0, 0]);
+
 const TEXT_MIME_EXACT = new Set([
   "application/json",
   "application/xml",
@@ -303,42 +330,24 @@ function isHighTextRatio(bytes: Uint8Array): boolean {
   return printable / sampled >= BINARY_HIGH_TEXT_RATIO;
 }
 
-function extractUtf8TextRuns(
+function scanUtf8TextRange(
   bytes: Uint8Array,
+  buf: Buffer,
+  runs: string[],
   minAsciiRun: number,
-): string {
+  startOffset: number,
+  stopAfterOffset: number,
+): number {
   const len = bytes.byteLength;
-  if (len < Math.min(minAsciiRun, BINARY_MIN_WIDE_UTF8_BYTES)) return "";
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const runs: string[] = [];
-  let i = 0;
+  let i = startOffset;
   let start = -1;
   let asciiBytes = 0;
   let multiByteBytes = 0;
   let wideUtf8Bytes = 0;
 
-  const flush = (end: number) => {
-    if (
-      asciiBytes >= minAsciiRun
-      || wideUtf8Bytes >= BINARY_MIN_WIDE_UTF8_BYTES
-      || multiByteBytes >= BINARY_MIN_MULTIBYTE_UTF8_BYTES
-    ) {
-      runs.push(buf.toString("utf8", start, end));
-    }
-    start = -1;
-    asciiBytes = 0;
-    multiByteBytes = 0;
-    wideUtf8Bytes = 0;
-  };
-
   while (i < len) {
     const b0 = bytes[i]!;
     const cls = BYTE_CLASS[b0]!;
-    if (cls === 0) {
-      if (start !== -1) flush(i);
-      i += 1;
-      continue;
-    }
     if (cls === 1) {
       if (start === -1) start = i;
       asciiBytes += 1;
@@ -355,7 +364,7 @@ function extractUtf8TextRuns(
           seqLen = 3;
         }
       }
-    } else if (i + 3 < len && (bytes[i + 2]! & 0xc0) === 0x80 && (bytes[i + 3]! & 0xc0) === 0x80) {
+    } else if (cls === 4 && i + 3 < len && (bytes[i + 2]! & 0xc0) === 0x80 && (bytes[i + 3]! & 0xc0) === 0x80) {
       const b1 = bytes[i + 1]!;
       if (b0 === 0xf0 ? (b1 >= 0x90 && b1 <= 0xbf) : b0 === 0xf4 ? (b1 >= 0x80 && b1 <= 0x8f) : (b1 & 0xc0) === 0x80) {
         seqLen = 4;
@@ -366,30 +375,117 @@ function extractUtf8TextRuns(
       multiByteBytes += seqLen;
       if (seqLen >= 3) wideUtf8Bytes += seqLen;
       i += seqLen;
-    } else {
-      if (start !== -1) flush(i);
-      i += 1;
+      continue;
     }
+    if (start !== -1) {
+      if (
+        asciiBytes >= minAsciiRun
+        || wideUtf8Bytes >= BINARY_MIN_WIDE_UTF8_BYTES
+        || multiByteBytes >= BINARY_MIN_MULTIBYTE_UTF8_BYTES
+      ) {
+        runs.push(buf.toString("utf8", start, i));
+      }
+      start = -1;
+      asciiBytes = 0;
+      multiByteBytes = 0;
+      wideUtf8Bytes = 0;
+    }
+    i += 1;
+    if (i > stopAfterOffset) break;
   }
-  if (start !== -1) flush(len);
+  if (
+    start !== -1
+    && (
+      asciiBytes >= minAsciiRun
+      || wideUtf8Bytes >= BINARY_MIN_WIDE_UTF8_BYTES
+      || multiByteBytes >= BINARY_MIN_MULTIBYTE_UTF8_BYTES
+    )
+  ) {
+    runs.push(buf.toString("utf8", start, i));
+  }
+  return i;
+}
+
+function extractUtf8TextRuns(
+  bytes: Uint8Array,
+  minAsciiRun: number,
+): string {
+  const len = bytes.byteLength;
+  const minRunBytes = Math.min(minAsciiRun, BINARY_MIN_WIDE_UTF8_BYTES);
+  if (len < minRunBytes) return "";
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const runs: string[] = [];
+  if (minAsciiRun < 10) {
+    scanUtf8TextRange(bytes, buf, runs, minAsciiRun, 0, len);
+    return runs.join("\n");
+  }
+
+  // Lossless branchless stride-5 filter: every run of length >= 10 covers a valid 6-byte
+  // window [p..p+5] at stride 5, and every shorter wide-UTF-8 run (>= 6 bytes of 3/4-byte
+  // chars) either fills [p..p+5] or places a complete (L3/L4, C, C) triple inside [p..p+5].
+  let minScanStart = 0;
+  let probe = 0;
+  const probeLimit = len - 5;
+  while (probe < probeLimit) {
+    const b1 = bytes[probe + 1]!;
+    const b2 = bytes[probe + 2]!;
+    const b3 = bytes[probe + 3]!;
+    const b4 = bytes[probe + 4]!;
+    const p01 = UTF8_PAIR_FLAGS[(bytes[probe]! << 8) | b1]!;
+    const p12 = UTF8_PAIR_FLAGS[(b1 << 8) | b2]!;
+    const p23 = UTF8_PAIR_FLAGS[(b2 << 8) | b3]!;
+    const p34 = UTF8_PAIR_FLAGS[(b3 << 8) | b4]!;
+    const p45 = UTF8_PAIR_FLAGS[(b4 << 8) | bytes[probe + 5]!]!;
+    const hitLong = p01 & p12 & p23 & p34 & p45 & 1;
+    const hitWide = (((p01 << 1) & p12) | ((p12 << 1) & p23) | ((p23 << 1) & p34) | ((p34 << 1) & p45)) & 4;
+    if ((hitLong | hitWide) === 0) {
+      probe += 5;
+      continue;
+    }
+    let scanStart = probe;
+    while (scanStart > minScanStart && UTF8_PAIR_FLAGS[(bytes[scanStart - 1]! << 8) | bytes[scanStart]!] !== 0) {
+      scanStart -= 1;
+    }
+    const nextPos = scanUtf8TextRange(bytes, buf, runs, minAsciiRun, scanStart, probe + 5);
+    minScanStart = nextPos;
+    probe = nextPos;
+  }
+  if (len - minScanStart >= BINARY_MIN_WIDE_UTF8_BYTES) {
+    let scanStart = Math.max(minScanStart, probe - 5);
+    while (scanStart > minScanStart && UTF8_PAIR_FLAGS[(bytes[scanStart - 1]! << 8) | bytes[scanStart]!] !== 0) {
+      scanStart -= 1;
+    }
+    scanUtf8TextRange(bytes, buf, runs, minAsciiRun, scanStart, len);
+  }
   return runs.join("\n");
 }
 
 function extractEmbeddedUtf16Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF16_CHARS): string {
   const len = bytes.byteLength;
-  const minBytes = minChars * 2;
-  if (len < minBytes) return "";
-  const stride = minBytes - 2;
+  if (len < minChars * 2) return "";
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const runs: string[] = [];
-  let i = 0;
-  while (i + 1 < len) {
-    const a = bytes[i]!;
-    const b = bytes[i + 1]!;
-    let textIdx = -1;
-    if (BYTE_CLASS[a] === 1 && b === 0) textIdx = i;
-    else if (a === 0 && BYTE_CLASS[b] === 1) textIdx = i + 1;
+  let pos = 0;
+  while (pos < len) {
+    const z = buf.indexOf(0, pos);
+    if (z === -1 || z + 2 >= len) break;
+    if (bytes[z + 2] !== 0) {
+      pos = z + 1;
+      continue;
+    }
+    const textIdx = z > 0 && BYTE_CLASS[bytes[z - 1]!] === 1
+      ? z - 1
+      : BYTE_CLASS[bytes[z + 1]!] === 1
+        ? z + 1
+        : -1;
     if (textIdx === -1) {
-      i += stride;
+      if (bytes[z + 1] === 0) {
+        let endZero = z + 3;
+        while (endZero < len && bytes[endZero] === 0) endZero += 1;
+        pos = endZero - 1;
+      } else {
+        pos = z + 2;
+      }
       continue;
     }
     let start = textIdx;
@@ -403,45 +499,44 @@ function extractEmbeddedUtf16Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF16
     const charCount = ((end - start) >> 1) + 1;
     if (charCount >= minChars) {
       const chars = Buffer.allocUnsafe(charCount);
-      for (let k = 0, pos = start; k < charCount; k += 1, pos += 2) {
-        chars[k] = bytes[pos]!;
+      for (let k = 0, p = start; k < charCount; k += 1, p += 2) {
+        chars[k] = bytes[p]!;
       }
       runs.push(chars.toString("latin1"));
+      pos = end + 2;
+    } else if (bytes[z + 1] === 0) {
+      let endZero = z + 3;
+      while (endZero < len && bytes[endZero] === 0) endZero += 1;
+      pos = endZero - 1;
+    } else {
+      pos = z + 1;
     }
-    i = end + 2;
   }
   return runs.join("\n");
 }
 
 function extractEmbeddedUtf32Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF32_CHARS): string {
   const len = bytes.byteLength;
-  const minBytes = minChars * 4;
-  if (len < minBytes) return "";
-  const stride = minBytes - 4;
+  if (len < minChars * 4) return "";
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const runs: string[] = [];
-  let i = 0;
-  while (i + 3 < len) {
-    const pairA = bytes[i] === 0 && bytes[i + 1] === 0;
-    const pairB = bytes[i + 2] === 0 && bytes[i + 3] === 0;
-    if (!pairA && !pairB) {
-      i += stride;
-      continue;
-    }
-    let zStart = pairA ? i : i + 2;
-    let zEnd = zStart + 1;
-    while (zStart > 0 && bytes[zStart - 1] === 0) zStart -= 1;
+  let pos = 0;
+  while (pos < len) {
+    const z = buf.indexOf(TRIPLE_NUL, pos);
+    if (z === -1) break;
+    let zEnd = z + 2;
     while (zEnd + 1 < len && bytes[zEnd + 1] === 0) zEnd += 1;
-    if (zEnd - zStart + 1 !== 3) {
-      i = zEnd + 1;
+    if (zEnd - z + 1 !== 3) {
+      pos = zEnd + 1;
       continue;
     }
-    const textIdx = zStart > 0 && BYTE_CLASS[bytes[zStart - 1]!] === 1
-      ? zStart - 1
+    const textIdx = z > 0 && BYTE_CLASS[bytes[z - 1]!] === 1
+      ? z - 1
       : zEnd + 1 < len && BYTE_CLASS[bytes[zEnd + 1]!] === 1
         ? zEnd + 1
         : -1;
     if (textIdx === -1) {
-      i = zEnd + 1;
+      pos = zEnd + 1;
       continue;
     }
     let start = textIdx;
@@ -467,12 +562,14 @@ function extractEmbeddedUtf32Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF32
     const charCount = ((end - start) >> 2) + 1;
     if (charCount >= minChars) {
       const chars = Buffer.allocUnsafe(charCount);
-      for (let k = 0, pos = start; k < charCount; k += 1, pos += 4) {
-        chars[k] = bytes[pos]!;
+      for (let k = 0, p = start; k < charCount; k += 1, p += 4) {
+        chars[k] = bytes[p]!;
       }
       runs.push(chars.toString("latin1"));
+      pos = end + 4;
+    } else {
+      pos = zEnd + 1;
     }
-    i = end + 4;
   }
   return runs.join("\n");
 }
@@ -506,10 +603,11 @@ function* iteratePiiScanTexts(
   if (mimeText || extText) {
     const decoded = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(bytes);
     if (hasNul) {
-      const replaced = decoded.replaceAll("\0", "\n");
-      if (replaced.length > 0) yield replaced;
       const stripped = decoded.replaceAll("\0", "");
-      if (stripped.length > 0) yield stripped;
+      if (stripped.length > 0) {
+        yield decoded.replaceAll("\0", "\n");
+        yield stripped;
+      }
     } else if (decoded.length > 0) {
       yield decoded;
     }
@@ -524,10 +622,11 @@ function* iteratePiiScanTexts(
   }
   if (strictUtf8 !== null) {
     if (hasNul) {
-      const replaced = strictUtf8.replaceAll("\0", "\n");
-      if (replaced.length > 0) yield replaced;
       const stripped = strictUtf8.replaceAll("\0", "");
-      if (stripped.length > 0) yield stripped;
+      if (stripped.length > 0) {
+        yield strictUtf8.replaceAll("\0", "\n");
+        yield stripped;
+      }
     } else if (strictUtf8.length > 0) {
       yield strictUtf8;
     }

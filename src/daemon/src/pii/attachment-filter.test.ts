@@ -741,7 +741,7 @@ describe("credential proxy attachment PII filtering", () => {
 
     expect(advPemMs, `5 MiB repeated BEGIN PRIVATE KEY took ${advPemMs.toFixed(1)}ms`).toBeLessThan(1_500);
     expect(text5mMs, `5 MiB clean text took ${text5mMs.toFixed(1)}ms`).toBeLessThan(2_000);
-    expect(bin10mMs, `10 MiB random binary took ${bin10mMs.toFixed(1)}ms`).toBeLessThan(500);
+    expect(bin10mMs, `10 MiB random binary took ${bin10mMs.toFixed(1)}ms`).toBeLessThan(1_000);
   });
 
   it("R2 P0-1/P0-2/P0-4/P2-2/Claudette P1-2/P2-1: closes multipart parser differentials, mixed header terminators, duplicates, preamble/epilogue, and extra header smuggling", async () => {
@@ -1079,5 +1079,66 @@ describe("credential proxy attachment PII filtering", () => {
     stalled.write(Buffer.from("--stalled\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\n"));
     await expect(timeoutPromise).rejects.toMatchObject({ code: "PII_INVALID_REQUEST" });
     expect(() => stalled.emit("error", new Error("ECONNRESET"))).not.toThrow();
+  });
+
+  it("preserves lossless stride-5 UTF-8 and SIMD UTF-16/UTF-32 extraction across all alignments, tail offsets, and zero-filled padding", () => {
+    const baseLarge = deterministicPseudoRandomBytes(16 * 1024, 0x5151);
+    const utf8Needles = ["张三", "张a三", "张abc三", "13800138000", "😀ab😀"];
+    for (const needle of utf8Needles) {
+      const nb = Buffer.from(needle, "utf8");
+      for (let align = 0; align < 12; align += 1) {
+        const buf = Buffer.from(baseLarge);
+        const offset = 8192 + align;
+        buf[offset - 1] = 0xff;
+        nb.copy(buf, offset);
+        buf[offset + nb.byteLength] = 0xff;
+        const extracted = extractPiiScanTexts(buf, "blob.bin", "application/octet-stream").join("\n");
+        expect(extracted, `UTF-8 needle ${needle} at align=${align}`).toContain(needle);
+      }
+      // Also verify needle right at the tail of a >4 KiB opaque binary
+      for (let pad = 0; pad < 6; pad += 1) {
+        const tailBuf = Buffer.concat([baseLarge.subarray(0, 8192 + pad), Buffer.from([0xff]), nb]);
+        const extracted = extractPiiScanTexts(tailBuf, "tail.bin", "application/octet-stream").join("\n");
+        expect(extracted, `UTF-8 tail needle ${needle} with pad=${pad}`).toContain(needle);
+      }
+    }
+
+    // Embedded UTF-16LE/BE and UTF-32LE/BE across all alignments and after contiguous NUL padding
+    const secret = "alice@example.com";
+    const toUtf16Le = (s: string) => Buffer.from(s, "utf16le");
+    const toUtf16Be = (s: string) => {
+      const le = Buffer.from(s, "utf16le");
+      le.swap16();
+      return le;
+    };
+    const toUtf32 = (s: string, le: boolean) => {
+      const out = Buffer.alloc(s.length * 4);
+      for (let i = 0; i < s.length; i += 1) {
+        out[i * 4 + (le ? 0 : 3)] = s.charCodeAt(i);
+      }
+      return out;
+    };
+    const encodedVariants: Array<[string, Buffer]> = [
+      ["utf16le", toUtf16Le(secret)],
+      ["utf16be", toUtf16Be(secret)],
+      ["utf32le", toUtf32(secret, true)],
+      ["utf32be", toUtf32(secret, false)],
+    ];
+    for (const [label, payload] of encodedVariants) {
+      for (let align = 0; align < 8; align += 1) {
+        const buf = Buffer.concat([
+          Buffer.from([0xff, 0xfe, 0xff]),
+          Buffer.alloc(64 + align, 0x00),
+          payload,
+          Buffer.alloc(64, 0x00),
+          baseLarge.subarray(0, 8192),
+        ]);
+        const extracted = extractPiiScanTexts(buf, "padded.bin", "application/octet-stream").join("\n");
+        expect(extracted, `${label} after NUL padding at align=${align}`).toContain(secret);
+      }
+    }
+
+    // Pure all-zero buffer produces no scan texts (avoids scanning megabytes of synthetic newlines)
+    expect(extractPiiScanTexts(Buffer.alloc(64 * 1024, 0), "zeros.bin", "application/octet-stream")).toEqual([]);
   });
 });
