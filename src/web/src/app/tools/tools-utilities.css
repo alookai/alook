@@ -1,0 +1,59 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@reference "../tailwind-theme.css";
+
+/* /tools route pages, workbenches, and shared helpers */
+@source "./**/*.{ts,tsx}";
+@source not "./**/*.test.*";
+@source "../../components/tools/**/*.{ts,tsx}";
+@source not "../../components/tools/**/*.test.*";
+@source "../../lib/tools/**/*.{ts,tsx}";
+@source not "../../lib/tools/**/*.test.*";
+
+/* Shared root/public chrome & UI primitives rendered on /tools/* so tools-utilities.css
+ * keeps 100% single-sheet Tailwind v4 cascade order (e.g. grid-cols-1 vs lg:grid-cols-[...],
+ * flex vs lg:hidden) when loaded after public-utilities.css. */
+@source "../layout.tsx";
+@source "../../components/avatar/generated-avatar.tsx";
+@source "../../components/brand/alook-loading/alook-loading.tsx";
+@source "../../components/brand/alook-loading/bot-artwork.tsx";
+@source "../../components/brand/alook-loading/loading-frame.tsx";
+@source "../../components/brand/hand-accent.tsx";
+@source "../../components/brand/provider-logo.tsx";
+@source "../../components/desktop-chrome/desktop-window-caption-fallback.tsx";
+@source "../../components/desktop-chrome/desktop-window-caption-fallback-bar.tsx";
+@source "../../components/desktop-chrome/desktop-window-controls.tsx";
+@source "../../components/dev/mock-network-banner.tsx";
+@source "../../components/dev/mock-network-pill.tsx";
+@source "../../components/home/document-navigation-link.tsx";
+@source "../../components/home/landing-footer.tsx";
+@source "../../components/home/marketing-nav.tsx";
+@source "../../components/home/marketing-site-links.ts";
+@source "../../components/home/public-site-header.tsx";
+@source "../../components/icons/animated-icon.tsx";
+@source "../../components/layout/github-outbound-link.tsx";
+@source "../../components/layout/public-layout.tsx";
+@source "../../components/marketing/directory-shell.tsx";
+@source "../../components/runtime/analytics-consent.tsx";
+@source "../../components/runtime/business-schema-update-overlay.tsx";
+@source "../../components/runtime/toaster-provider.tsx";
+@source "../../components/theme/theme-toggle.tsx";
+@source "../../components/ui/badge.tsx";
+@source "../../components/ui/button.tsx";
+@source "../../components/ui/card.tsx";
+@source "../../components/ui/checkbox.tsx";
+@source "../../components/ui/dropdown-menu.tsx";
+@source "../../components/ui/icon-button.tsx";
+@source "../../components/ui/input.tsx";
+@source "../../components/ui/label.tsx";
+@source "../../components/ui/native-back-layer.tsx";
+@source "../../components/ui/radio-group.tsx";
+@source "../../components/ui/scroll-area.tsx";
+@source "../../components/ui/select.tsx";
+@source "../../components/ui/separator.tsx";
+@source "../../components/ui/slider.tsx";
+@source "../../components/ui/switch.tsx";
+@source "../../components/ui/tabs.tsx";
+@source "../../components/ui/textarea.tsx";
+@source "../../components/ui/toast.tsx";
+@source "../../components/ui/tooltip.tsx";
