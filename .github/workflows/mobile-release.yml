@@ -27,6 +27,11 @@ on:
         required: true
         default: false
         type: boolean
+      play_rejected_release:
+        description: Withhold review after a confirmed rejection (requires play_upload)
+        required: true
+        default: false
+        type: boolean
       publish_release:
         description: Replace the GitHub Release APK on main (requires android or play_upload)
         required: true
@@ -618,6 +623,7 @@ jobs:
         if: github.event_name == 'push' || inputs.play_upload == true
         env:
           GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.play_auth.outputs.access_token }}
+          PLAY_REJECTED_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.play_upload == true && inputs.play_rejected_release == true }}
           BUNDLE_RECEIPT: ${{ steps.aab.outputs.receipt }}
         run: node scripts/ci/release/upload-google-play.mjs "$BUNDLE_RECEIPT" "$RUNNER_TEMP/google-play-result.json"
 
