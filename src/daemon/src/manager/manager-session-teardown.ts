@@ -250,15 +250,22 @@ export function createSessionLifecycleHandlers(
         for (const dupIdx of unreadIndices.slice(1)) {
           host.skipPendingDelivery(state, batch[dupIdx]!.id);
         }
-        const delivery: "prompt" | "steer" = context?.delivery ?? (state.activeSpan == null ? "prompt" : "steer");
-        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, { delivery });
-        if (
+        const isStaleOrClosed = () => (
           host.shuttingDown
           || state.torndown
           || state.superseded
           || host.activeSpawnState.get(agentId) !== state
           || !state.pendingDeliverySpans.has(keptId)
-        ) {
+        );
+        if (isStaleOrClosed()) {
+          if (state.pendingDeliverySpans.has(keptId)) {
+            host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
+          }
+          return [];
+        }
+        const delivery: "prompt" | "steer" = context?.delivery ?? (state.activeSpan == null ? "prompt" : "steer");
+        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, { delivery });
+        if (isStaleOrClosed()) {
           if (state.pendingDeliverySpans.has(keptId)) {
             host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
           }

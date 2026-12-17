@@ -844,12 +844,7 @@ export class LocalClonesStore {
     else state.beacons.set(mKey, remaining);
   }
 
-  /**
-   * Prepare an unread wake batch for a member (main bot or clone).
-   * When `autoAck: true` (idle fresh turn), omits `[ack:xxxx]` and advances both
-   * `deliveredSeqs` and `cursors` once `commitDelivery()` runs. Otherwise issues
-   * a local beacon and leaves `cursors` until `--ack <id>` or `inbox pull`.
-   */
+  /** Prepare an unread wake batch (`autoAck: true` advances cursors on commit; else issues `[ack:lxxx]`). */
   issueUnreadBatch(
     agentId: string,
     memberHandle: string,
@@ -883,6 +878,7 @@ export class LocalClonesStore {
     const autoAck = options.autoAck === true;
     const ackBeaconId = autoAck ? null : this.allocateLocalBeacon(state, mKey, maxSeqByThread);
     const prevDelivered = new Map<string, number>();
+    const prevCursors = new Map<string, number>();
     let committed = false;
     return {
       messages: rows.map(toWireMessage),
@@ -897,6 +893,7 @@ export class LocalClonesStore {
           if (seq > prev) state.deliveredSeqs.set(cKey, seq);
           if (autoAck) {
             const prevCur = state.cursors.get(cKey) ?? 0;
+            if (!prevCursors.has(cKey)) prevCursors.set(cKey, prevCur);
             if (seq > prevCur) state.cursors.set(cKey, seq);
           }
         }
@@ -904,10 +901,14 @@ export class LocalClonesStore {
         committed = true;
       },
       revertDelivery: () => {
-        if (!committed) return;
-        if (!options.isMain && !state.clones.has(mKey)) return;
+        if (!committed || (!options.isMain && !state.clones.has(mKey))) return;
         for (const [threadSeq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
+          if (autoAck && prevCursors.has(cKey)) {
+            const prevCur = prevCursors.get(cKey)!;
+            if (prevCur > 0) state.cursors.set(cKey, prevCur);
+            else state.cursors.delete(cKey);
+          }
           const floor = Math.max(prevDelivered.get(cKey) ?? 0, state.cursors.get(cKey) ?? 0);
           if (floor > 0) state.deliveredSeqs.set(cKey, floor);
           else state.deliveredSeqs.delete(cKey);
@@ -917,11 +918,7 @@ export class LocalClonesStore {
     };
   }
 
-  /**
-   * Standard `alook inbox pull [--ack <id>]` against the local clones store:
-   * optionally acks a local beacon first, then returns wire-compliant
-   * `InboxPullResponse` (`ackApplied` populated so CLI never falls back to cloud `/inbox/ack`).
-   */
+  /** Standard `alook inbox pull [--ack <id>]` against the local clones store. */
   pullInbox(
     agentId: string,
     memberHandle: string,

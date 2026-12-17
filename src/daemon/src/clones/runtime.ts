@@ -327,7 +327,9 @@ export class LocalCloneRuntime {
         const queuedHandle = this.mainWakeDirty.get(agentId);
         if (queuedHandle !== undefined) {
           this.mainWakeDirty.delete(agentId);
-          this.wakeMainBot(agentId, queuedHandle);
+          if (!this.closing && this.opts.resolveMainAgent(agentId)) {
+            this.wakeMainBot(agentId, queuedHandle);
+          }
         }
       });
     } else if (res !== false) {
@@ -440,6 +442,7 @@ export class LocalCloneRuntime {
 
   async wipeAgent(agentId: string): Promise<void> {
     this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
+    this.mainWakeDirty.delete(agentId);
     this.clearAgentGcTimers(agentId);
     const keyPrefix = `${agentId}::`;
     const pendingStarts: Promise<void>[] = [];
@@ -467,6 +470,7 @@ export class LocalCloneRuntime {
 
   async closeAll(): Promise<void> {
     this.closing = true;
+    this.mainWakeDirty.clear();
     this.clearAllGcTimers();
     const agentIds = new Set<string>();
     for (const entry of this.entries.values()) agentIds.add(entry.agentId);

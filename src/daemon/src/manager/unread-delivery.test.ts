@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import { createPrepareUnreadDelivery } from "../daemon/daemon-unread-wiring.js";
 import {
   buildAckCursorsForMessages,
   formatInlinedUnreadWakePrompt,
@@ -230,5 +232,90 @@ describe("unreadDelivery", () => {
     if (kept.kind !== "inlined") return;
     expect(kept.inlinedMessages).toEqual([bigAcked]);
     expect(kept.ackBeaconId).toBeUndefined();
+  });
+
+  it("createPrepareUnreadDelivery: drains overlapping >20 stashed messages via defensive follow-up wake and falls back on malformed pull payload", async () => {
+    let epoch = 0;
+    const acceptedCalls: Array<Record<string, unknown>> = [];
+    const returnedCalls: Array<Record<string, unknown>> = [];
+    let nextBody: unknown = null;
+    const beacons = new InboxAckBeaconStore();
+    const prepare = createPrepareUnreadDelivery({
+      serverUrl: "http://127.0.0.1:1",
+      useProxyUpstreamPool: true,
+      stopSignal: new AbortController().signal,
+      proxy: {
+        fetchUpstream: vi.fn(async () => new Response(JSON.stringify(nextBody), { status: 200 })),
+      },
+      inboxAckBeacons: beacons,
+      log: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as never,
+      isStopping: () => false,
+      getEnrolledKey: () => "rk_test",
+      getChannel: () => ({
+        modelSeenGeneration: () => epoch,
+        beginInboxPull: () => ({ dirtyVersion: 1 }),
+        recordAccepted: (_id: string, _ep: number, meta: Record<string, unknown>) => acceptedCalls.push(meta),
+        recordReturned: (_id: string, _ep: number, meta: Record<string, unknown>) => returnedCalls.push(meta),
+        recordSkipped: () => {},
+      } as never),
+      getFollowWatchdog: () => null,
+    });
+
+    // 1. Malformed non-object JSON payload falls back cleanly.
+    nextBody = ["not-an-object"];
+    const malformed = await prepare("a1", { id: "m0", text: "fallback-text", includeWakeFooter: true }, { delivery: "prompt" });
+    expect(malformed.kind).toBe("deliver");
+    if (malformed.kind === "deliver") expect(malformed.text).toBe("fallback-text");
+
+    // 2. Overlap race: Turn 1 pulls #1..#15 (ackPulled), accepted; epoch bumps; Turn 2 pulls #16..#30 (ackPulled);
+    //    then Turn 1's late retryable return merges #1..#15 back into stash (30 total) -> Turn 2 onAccepted leaves 15
+    //    remaining in stash and schedules a defensive recordReturned follow-up wake to drain them without stranding!
+    const batch1 = Array.from({ length: 15 }, (_, i) => msg(i + 1, `b1-${i + 1}`, "/Alook#5620/ch-ov"));
+    const batch2 = Array.from({ length: 15 }, (_, i) => msg(i + 16, `b2-${i + 16}`, "/Alook#5620/ch-ov"));
+    nextBody = {
+      messages: batch1,
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 15 }],
+      ackApplied: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 15 }],
+    };
+    const p1 = await prepare("a1", { id: "m1", text: "w1", includeWakeFooter: true, unreadLaunchId: "l1" }, { delivery: "prompt" });
+    expect(p1.kind).toBe("deliver");
+    if (p1.kind !== "deliver") return;
+    p1.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(false);
+
+    epoch = 1;
+    nextBody = {
+      messages: batch2,
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 30 }],
+      ackApplied: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 30 }],
+    };
+    const p2 = await prepare("a1", { id: "m2", text: "w2", includeWakeFooter: true, unreadLaunchId: "l2" }, { delivery: "prompt" });
+    expect(p2.kind).toBe("deliver");
+    if (p2.kind !== "deliver") return;
+
+    // Late retryable return from epoch 0 merges batch1 into the active stash alongside batch2 (30 msgs stashed).
+    p1.onReturned?.(true);
+    expect(prepare.hasStashed("a1")).toBe(true);
+
+    // Turn 2 accepts batch2 (15 msgs) -> 15 msgs from batch1 remain in stash -> defensive follow-up wake!
+    p2.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(true);
+    expect(acceptedCalls.at(-1)?.truncated).toBe(false);
+    expect(returnedCalls.at(-1)).toMatchObject({ retryable: true, launchId: "l2" });
+
+    // Next turn drains the remaining 15 stashed messages with read-only pull.
+    nextBody = { messages: [], hasMore: false, markedCount: 0 };
+    const p3 = await prepare("a1", { id: "m3", text: "w3", includeWakeFooter: true, unreadLaunchId: "l3" }, { delivery: "prompt" });
+    expect(p3.kind).toBe("deliver");
+    if (p3.kind !== "deliver") return;
+    expect(p3.text).toContain("b1-1");
+    expect(p3.text).toContain("b1-15");
+    p3.onAccepted?.();
+    expect(prepare.hasStashed("a1")).toBe(false);
+    prepare.clearAgent("a1");
   });
 });

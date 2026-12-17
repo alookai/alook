@@ -2415,4 +2415,117 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(ackedFail.json.state).toBe("sent");
     expect(h.server.readSeq("/Alook#5620/ch-fail")).toBeGreaterThanOrEqual(3);
   });
+
+  it("54. P0-1 / Claudette P1-1 regression: retry while stash is non-empty pulls read-only and never over-acks or strands #21..#25", async () => {
+    const h = await createContractHarness();
+    activeCleanups.push(h.cleanup);
+
+    // Turn 1 pulls #1..#15 with ackPulled: true (server bumps readSeq to 15), then returns retryable.
+    for (let i = 1; i <= 15; i += 1) {
+      h.server.addMessage({ channel: "/Alook#5620/ch-strand", channelId: "ch_strand", seq: i, sender: "@gus#1813", text: `msg-${i}` });
+    }
+    h.wake("/Alook#5620/ch-strand", 15, "l_strand_1");
+    await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+    expect(h.server.readSeq("/Alook#5620/ch-strand")).toBe(15);
+    expect(h.server.pullRequests[0]?.ackPulled).toBe(true);
+
+    // Driver returns Turn 1 retryable -> #1..#15 re-stashed. Meanwhile #16..#25 arrive!
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+    for (let i = 16; i <= 25; i += 1) {
+      h.server.addMessage({ channel: "/Alook#5620/ch-strand", channelId: "ch_strand", seq: i, sender: "@gus#1813", text: `msg-${i}` });
+    }
+    await h.sessions[0]!.completeTurn();
+
+    // Retry Turn 2 MUST pull read-only (ackPulled omitted), deliver #1..#20, and keep #16..#25 UNACKED in D1!
+    await vi.waitFor(() => expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+    expect(h.server.pullRequests[1]?.ackPulled).not.toBe(true);
+    expect(h.server.readSeq("/Alook#5620/ch-strand")).toBe(15);
+    const retryPrompt = h.sessions[0]!.deliveredPrompts[1]!.text;
+    expect(retryPrompt).toContain("msg-1");
+    expect(retryPrompt).toContain("msg-15");
+    expect(retryPrompt).toContain("msg-20");
+    expect(retryPrompt).not.toContain("msg-21");
+    const beacon = extractBeacon(retryPrompt);
+
+    // Bot runs inbox pull --ack <beacon> -> #16..#20 acked AND #21..#25 returned cleanly (0 stranded)!
+    const rest = await h.pullViaProxy({ ack: beacon, ackPulled: true });
+    expect(rest.status).toBe(200);
+    const restTexts = (rest.json.messages as Array<{ content?: { text?: string } }>).map((m) => m.content?.text);
+    expect(restTexts).toEqual(["msg-21", "msg-22", "msg-23", "msg-24", "msg-25"]);
+    expect(h.server.readSeq("/Alook#5620/ch-strand")).toBe(25);
+  });
+
+  it("55. Cecilia P1-1 / Claudette P2-2 regression: retryable command_returned racing epoch bump preserves server-acked msg, and bot:removed clears stash", async () => {
+    const h = await createContractHarness();
+    activeCleanups.push(h.cleanup);
+
+    h.server.addMessage({ channel: "/Alook#5620/ch-ep", channelId: "ch_ep", seq: 1, sender: "@gus#1813", text: "survive-epoch-bump" });
+    h.wake("/Alook#5620/ch-ep", 1, "l_ep_1");
+    await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+    expect(h.server.readSeq("/Alook#5620/ch-ep")).toBe(1);
+
+    // Model switch bumps epoch while S1 is running, then S1 emits retryable command_returned BEFORE exit.
+    const cfg = { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } };
+    h.socket.emit("message", JSON.stringify({ type: "agent:model_switch", agentId: h.botId, launchId: "l_ms_ep", config: cfg }));
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+    await vi.waitFor(() => expect(h.sessions.length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(h.sessions[1]!.deliveredPrompts.length).toBeGreaterThanOrEqual(1), { timeout: 3000 });
+    await h.sessions[1]!.completeTurn();
+
+    // Next wake on S2 (even with 0 unread left in D1 for ch-ep!) MUST deliver the re-stashed server-acked message!
+    h.wake("/Alook#5620/ch-ep", 1, "l_ep_2");
+    await vi.waitFor(
+      () => expect(h.sessions[1]!.deliveredPrompts.some((p) => p.text.includes("survive-epoch-bump"))).toBe(true),
+      { timeout: 3000 },
+    );
+
+    // Now test bot:removed clears unaccepted stash cleanly: hold S2 return -> bot:removed -> bot:added -> new wake must NOT replay removed bot's stash!
+    const activeSession = h.sessions.at(-1)!;
+    await activeSession.completeTurn();
+    h.server.addMessage({ channel: "/Alook#5620/ch-rm", channelId: "ch_rm", seq: 1, sender: "@gus#1813", text: "removed-bot-secret" });
+    h.wake("/Alook#5620/ch-rm", 1, "l_rm_1");
+    await vi.waitFor(() => expect(activeSession.deliveredPrompts.some((p) => p.text.includes("removed-bot-secret"))).toBe(true), { timeout: 3000 });
+    await activeSession.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+
+    h.socket.emit("message", JSON.stringify({ type: "bot:removed", botId: h.botId }));
+    await new Promise((r) => setTimeout(r, 40));
+    h.socket.emit("message", JSON.stringify({ type: "bot:added", botId: h.botId, name: "ContractBot", discriminator: "0001" }));
+    await new Promise((r) => setTimeout(r, 20));
+    h.server.addMessage({ channel: "/Alook#5620/ch-rm2", channelId: "ch_rm2", seq: 1, sender: "@gus#1813", text: "fresh-after-readd" });
+    h.wake("/Alook#5620/ch-rm2", 1, "l_rm_2");
+    await vi.waitFor(
+      () => expect(h.sessions.some((s) => s.deliveredPrompts.some((p) => p.text.includes("fresh-after-readd")))).toBe(true),
+      { timeout: 3000 },
+    );
+    const readdPrompt = h.sessions.flatMap((s) => s.deliveredPrompts).find((p) => p.text.includes("fresh-after-readd"))!;
+    expect(readdPrompt.text).not.toContain("removed-bot-secret");
+  });
+
+  it("56. Cecilia P1-2 regression: non-batch queued unread step on torn-down session skips runUnreadPreparation (0 D1 ackPulled mutations)", async () => {
+    const h = await createContractHarness({ sessionSupportsBatchPreparation: false });
+    activeCleanups.push(h.cleanup);
+
+    // First turn completes so session S1 is live warm-idle.
+    h.server.addMessage({ channel: "/Alook#5620/ch-dead", channelId: "ch_dead", seq: 1, sender: "@gus#1813", text: "first-msg" });
+    h.wake("/Alook#5620/ch-dead", 1, "l_dead_1");
+    await vi.waitFor(() => expect(h.sessions[0]?.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+    await h.sessions[0]!.completeTurn();
+
+    // Hold pull #2 while queuing a 3rd unread wake behind it in deliveryPreparationTails, then stop S1 BEFORE releasing pull #2.
+    const releasePull2 = h.server.holdNextPullResponse();
+    h.server.addMessage({ channel: "/Alook#5620/ch-dead", channelId: "ch_dead", seq: 2, sender: "@gus#1813", text: "mid-pull-msg" });
+    h.wake("/Alook#5620/ch-dead", 2, "l_dead_2");
+    await vi.waitFor(() => expect(h.server.pullRequests).toHaveLength(2), { timeout: 3000 });
+
+    // Queue step #3 behind held step #2, then stop the session BEFORE releasing step #2!
+    h.wake("/Alook#5620/ch-dead", 3, "l_dead_3");
+    h.socket.emit("message", JSON.stringify({ type: "agent:stop", agentId: h.botId }));
+    await new Promise((r) => setTimeout(r, 30));
+    releasePull2();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Queued step #3 MUST skip runUnreadPreparation completely -> zero 3rd pull, readSeq stays at 2!
+    expect(h.server.pullRequests).toHaveLength(2);
+    expect(h.server.readSeq("/Alook#5620/ch-dead")).toBe(2);
+  });
 });

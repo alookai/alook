@@ -2387,4 +2387,55 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       await runtime.closeAll();
     }
   });
+
+  it("Cecilia P2-1 regression: wipeAgent while async wakeMainBot is in-flight clears mainWakeDirty and never resurrects store state", async () => {
+    const stateDir = makeTmpDir("alook-clones-r2-wipe-state-");
+    const mainDir = makeTmpDir("alook-clones-r2-wipe-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    let releaseDeliver!: () => void;
+    let deliverCount = 0;
+    let mainExists = true;
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      resolveMainAgent: () => (mainExists ? {
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk-wipe",
+        capabilities: ["send", "read"],
+        online: true,
+        idle: false,
+        workingDirectory: mainDir,
+        hostConfig: { agentName: "Elwira", agentHandle: "@Elwira#8700", workspaceDir: mainDir },
+      } : null),
+      openSession: async () => new FakeCloneSession(),
+      deliverToMain: () => {
+        deliverCount += 1;
+        if (deliverCount === 1) {
+          return new Promise<boolean>((r) => { releaseDeliver = () => r(true); });
+        }
+        return true;
+      },
+    });
+
+    try {
+      const c1 = await runtime.createClone("bot-wipe", "Wipe target");
+      runtime.sendMessage("bot-wipe", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@Elwira#8700 m1" });
+      runtime.sendMessage("bot-wipe", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@Elwira#8700 m2" });
+      expect(deliverCount).toBe(1);
+
+      // Wipe agent while deliver #1 is still in flight and m2 queued mainWakeDirty
+      mainExists = false;
+      await runtime.wipeAgent("bot-wipe");
+      releaseDeliver();
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(deliverCount).toBe(1);
+      const loadedAgents = (runtime.store as unknown as { agents: Map<string, unknown> }).agents;
+      expect(loadedAgents.has("bot-wipe")).toBe(false);
+    } finally {
+      await runtime.closeAll();
+    }
+  });
 });

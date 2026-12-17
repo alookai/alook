@@ -1196,4 +1196,66 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     ]);
     store.closeAll();
   });
+
+  it("Claudette P2-1 + Cecilia P2-2: revertDelivery restores autoAck cursors & deliveredSeqs, and root mentions enforce exact punctuation/case/prefix boundaries", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    const mainHandle = "Elwira#8700";
+    const cloneA = store.createClone("bot-r2", mainHandle, "Worker A");
+    const cloneB = store.createClone("bot-r2", mainHandle, "Worker B");
+
+    // 1. Punctuation, case-insensitive, and partial-prefix boundaries across wake, checkAlignment, and pullInbox
+    const colon = store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
+      text: `@${cloneA.handle}: colon boundary`,
+    });
+    const parens = store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
+      text: `ping (@${cloneA.handle}) parens boundary`,
+    });
+    const lower = store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
+      text: `ping @${cloneA.handle.toLowerCase()} lowercase`,
+    });
+    const suffixAlpha = store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
+      text: `not a hit @${cloneA.handle}extra`,
+    });
+    const suffixDigit = store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
+      text: `not a hit @${cloneA.handle}5`,
+    });
+
+    expect(colon.wakeTargets).toEqual([cloneA.handle]);
+    expect(parens.wakeTargets).toEqual([cloneA.handle]);
+    expect(lower.wakeTargets).toEqual([cloneA.handle]);
+    expect(suffixAlpha.wakeTargets).toEqual([]);
+    expect(suffixDigit.wakeTargets).toEqual([]);
+
+    expect(store.checkAlignment("bot-r2", cloneA.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 3 });
+    expect(store.checkAlignment("bot-r2", cloneB.handle, null, false)).toMatchObject({ blocked: false, unreadCount: 0 });
+    expect(store.pullInbox("bot-r2", cloneB.handle, { isMain: false }).messages).toEqual([]);
+
+    // 2. Claudette P2-1: revertDelivery() restores BOTH cursors and deliveredSeqs when autoAck: true
+    const autoBatch = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true });
+    expect(autoBatch.ackBeaconId).toBeNull();
+    expect(autoBatch.messages).toHaveLength(3);
+    autoBatch.commitDelivery();
+    expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
+    expect(store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true }).messages).toHaveLength(0);
+
+    autoBatch.revertDelivery();
+    expect(store.checkAlignment("bot-r2", cloneA.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 3 });
+    const reissued = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: false });
+    expect(reissued.messages).toHaveLength(3);
+    expect(reissued.ackBeaconId).toMatch(/^l[0-9a-f]{3}$/);
+    reissued.commitDelivery();
+    reissued.revertDelivery();
+    expect(store.pullInbox("bot-r2", cloneA.handle, { isMain: false }).messages.map((m) => m.content.text)).toEqual([
+      `@${cloneA.handle}: colon boundary`,
+      `ping (@${cloneA.handle}) parens boundary`,
+      `ping @${cloneA.handle.toLowerCase()} lowercase`,
+    ]);
+    store.closeAll();
+  });
 });
