@@ -1,3 +1,4 @@
+import "./blog-utilities.css";
 import { BlogFooter } from "./blog-footer";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { GithubOutboundBoundary } from "@/components/layout/github-outbound-link";

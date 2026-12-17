@@ -1,8 +1,5 @@
 @import "../../../src/app/globals.css";
-@import "tailwindcss/utilities.css" layer(utilities);
 @import "../../../src/components/brand/blog-reading.css";
-@source "../**/*.{ts,tsx,mdx}";
-@source "../../../src/**/*.{ts,tsx,mdx}";
 
 /* ═════════ Technostalgia for Blog and Tutorials (Gus #2477–2478) ═════════
  * CSS only: no new fonts, images or scripts. The palette mirrors the main

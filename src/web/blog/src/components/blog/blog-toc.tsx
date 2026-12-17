@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
-import { ArrowRight, Check, Copy } from "@/components/icons/lucide";
+import { ArrowRight, Check, Copy } from "lucide-react";
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import technostalgia from "@/components/brand/technostalgia";

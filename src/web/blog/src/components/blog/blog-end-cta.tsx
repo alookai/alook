@@ -1,4 +1,4 @@
-import { ArrowRight } from "@/components/icons/lucide";
+import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -46,6 +46,7 @@ export function BlogEndCta({
               </BlogCtaLink>
               <BlogCtaLink
                 href="/usecases"
+                prefetch={false}
                 ctaName="blog_end_use_cases"
                 data-variant="secondary"
                 data-size="lg"

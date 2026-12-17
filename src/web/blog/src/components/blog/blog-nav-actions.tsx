@@ -13,6 +13,7 @@ export function BlogNavCenter() {
       <ZoneLink
         href="/usecases"
         zone="blog"
+        prefetch={false}
         className="transition-colors hover:text-foreground"
       >
         Use Cases

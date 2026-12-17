@@ -1,3 +1,4 @@
+import "./blog/blog-utilities.css";
 import type { Metadata } from "next";
 import { DeferredBlogNotFound } from "@blog/components/blog/deferred-blog-failure";
 

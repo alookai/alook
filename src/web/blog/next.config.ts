@@ -34,7 +34,7 @@ const nextConfig: NextConfig = {
 
 export default async function blogConfig() {
 	const { prepareBlogImages } = createRequire(path.resolve(__dirname, "next.config.ts"))("./scripts/prepare-images.mjs");
-	await prepareBlogImages(__dirname);
+	await prepareBlogImages(__dirname, { extraSources: ["/blog/multiplayer-ai/alook-demo.png"] });
 	const imageManifestHash = createHash("sha256")
 		.update(readFileSync(path.resolve(__dirname, "src/lib/blog/image-assets.json")))
 		.digest("hex")

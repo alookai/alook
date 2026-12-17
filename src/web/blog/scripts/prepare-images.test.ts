@@ -1,6 +1,6 @@
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { prepareBlogImages } from "./prepare-images.mjs";
@@ -54,7 +54,7 @@ describe("Blog image preparation", () => {
 
       const toFileSpy = vi.spyOn(sharp.prototype, "toFile");
       const first = await prepareBlogImages(root);
-      expect(toFileSpy).toHaveBeenCalledTimes(2);
+      expect(toFileSpy).toHaveBeenCalledTimes(3);
 
       toFileSpy.mockClear();
       const second = await prepareBlogImages(root);
@@ -64,14 +64,14 @@ describe("Blog image preparation", () => {
       toFileSpy.mockClear();
       const higherQuality = await prepareBlogImages(root, { quality: 90 });
       expect(higherQuality["/blog/example/hero.png"].srcSet).not.toBe(first["/blog/example/hero.png"].srcSet);
-      expect(toFileSpy).toHaveBeenCalledTimes(2);
+      expect(toFileSpy).toHaveBeenCalledTimes(3);
 
       toFileSpy.mockClear();
       await sharp({ create: { width: 1200, height: 800, channels: 3, background: "black" } }).png().toFile(heroPath);
       toFileSpy.mockClear();
       const updatedSource = await prepareBlogImages(root);
       expect(updatedSource["/blog/example/hero.png"].srcSet).not.toBe(first["/blog/example/hero.png"].srcSet);
-      expect(toFileSpy).toHaveBeenCalledTimes(2);
+      expect(toFileSpy).toHaveBeenCalledTimes(3);
     } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
   });
 
@@ -90,7 +90,7 @@ describe("Blog image preparation", () => {
         .split(", ")
         .map((entry) => entry.split(" ")[0])
         .filter((url) => url.startsWith("/blog/_generated/"));
-      expect(variantRelPaths).toHaveLength(2);
+      expect(variantRelPaths).toHaveLength(3);
       for (const rel of variantRelPaths) {
         const meta = await sharp(await readFile(join(root, "public", rel))).metadata();
         expect(meta.format).toBe("webp");
@@ -142,6 +142,77 @@ describe("Blog image preparation", () => {
       await expect(prepareBlogImages(root)).rejects.toThrow();
       expect(toFileSpy).toHaveBeenCalledTimes(1);
     } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("generates [480, 720, 960] variants for extraSources outside MDX content", async () => {
+    const root = await mkdtemp(join(tmpdir(), "blog-images-extra-"));
+    try {
+      await mkdir(join(root, "src/content"), { recursive: true });
+      await mkdir(join(root, "public/blog/multiplayer-ai"), { recursive: true });
+      await sharp({ create: { width: 1400, height: 900, channels: 3, background: "white" } })
+        .png()
+        .toFile(join(root, "public/blog/multiplayer-ai/alook-demo.png"));
+
+      const assets = await prepareBlogImages(root, {
+        extraSources: ["/blog/multiplayer-ai/alook-demo.png"],
+      });
+      const entry = assets["/blog/multiplayer-ai/alook-demo.png"];
+      expect(entry).toMatchObject({ width: 1400, height: 900 });
+      expect(entry?.srcSet).toContain(" 480w");
+      expect(entry?.srcSet).toContain(" 720w");
+      expect(entry?.srcSet).toContain(" 960w");
+      expect(entry?.srcSet).toContain(" 1400w");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("keeps every published cover thumbnail variant within 480w (<= 60 KiB) and 720w (<= 120 KiB) byte budgets", { timeout: 30_000 }, async () => {
+    const blogRoot = resolve(import.meta.dirname, "..");
+    const assets = JSON.parse(
+      await readFile(join(blogRoot, "src/lib/blog/image-assets.json"), "utf8"),
+    ) as Record<string, { width: number; height: number; srcSet?: string }>;
+    const contentFiles = (await readdir(join(blogRoot, "src/content"))).filter((f) => f.endsWith(".mdx"));
+    const coverSources = new Set<string>(["/blog/multiplayer-ai/alook-demo.png"]);
+    for (const file of contentFiles) {
+      const mdx = await readFile(join(blogRoot, "src/content", file), "utf8");
+      const match = mdx.match(/\bimage:\s*["'](\/blog\/[^"']+)["']/);
+      if (match?.[1] && !match[1].endsWith(".svg")) coverSources.add(match[1]);
+    }
+    expect(coverSources.size).toBeGreaterThan(20);
+
+    const max480Bytes = 60 * 1024;
+    const max720Bytes = 120 * 1024;
+
+    const variantByteSize = async (src: string, url: string, width: number): Promise<number> => {
+      try {
+        const st = await stat(join(blogRoot, "public", url));
+        if (st.isFile() && st.size > 0) return st.size;
+      } catch {
+        // public/blog/_generated/ is gitignored; encode in memory during fresh CI runs
+      }
+      const buf = await sharp(join(blogRoot, "public", src))
+        .resize({ width, withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer();
+      return buf.length;
+    };
+
+    for (const src of coverSources) {
+      const entry = assets[src];
+      expect(entry, `Missing image-assets.json entry for cover ${src}`).toBeDefined();
+      if (!entry) continue;
+      if (entry.width > 480) {
+        const match480 = entry.srcSet?.match(/(\/blog\/_generated\/[^\s]+)\s+480w/);
+        expect(match480, `Cover ${src} must declare a 480w variant in image-assets.json`).toBeTruthy();
+        const bytes480 = await variantByteSize(src, match480![1]!, 480);
+        expect(bytes480, `Cover ${src} 480w variant (${(bytes480 / 1024).toFixed(1)} KiB) exceeds 60 KiB`).toBeLessThanOrEqual(max480Bytes);
+      }
+      if (entry.width > 720) {
+        const match720 = entry.srcSet?.match(/(\/blog\/_generated\/[^\s]+)\s+720w/);
+        expect(match720, `Cover ${src} must declare a 720w variant in image-assets.json`).toBeTruthy();
+        const bytes720 = await variantByteSize(src, match720![1]!, 720);
+        expect(bytes720, `Cover ${src} 720w variant (${(bytes720 / 1024).toFixed(1)} KiB) exceeds 120 KiB`).toBeLessThanOrEqual(max720Bytes);
+      }
+    }
   });
 
 });

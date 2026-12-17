@@ -9,6 +9,8 @@ import {
   within,
 } from "@/test/react-dom-harness";
 
+import technostalgia from "@/components/brand/technostalgia";
+import type { BlogPostCard } from "@blog/lib/blog/post-cards";
 import {
   RecentPosts,
   replaceRecentPostsTopicUrl,
@@ -42,7 +44,7 @@ function recentPost(
   slug: string,
   topicId: string,
   topicLabel: string,
-): BlogIndexPost {
+): BlogPostCard {
   return {
     slug,
     title: slug,
@@ -50,7 +52,8 @@ function recentPost(
     author: "Alook",
     excerpt: `${slug} excerpt`,
     readingTime: "5 min read",
-    imageUrl: `/og/blog/${slug}`,
+    imageUrl: `/blog/${slug}/hero.webp`,
+    imageSrcSet: `/blog/_generated/${slug}-480.webp 480w, /blog/_generated/${slug}-720.webp 720w, /blog/${slug}/hero.webp 1200w`,
     topicId,
     topicLabel,
   };
@@ -173,8 +176,8 @@ describe("RecentPosts", () => {
     }
   });
 
-  it("keeps the topic rail viewport and fades inside the Blog content column", () => {
-    render(createElement(RecentPosts, {
+  it("keeps the canonical single-row Technostalgia pill-tray rail and lazy responsive card images", () => {
+    const { container } = render(createElement(RecentPosts, {
       posts: [recentPost("newest", "foundations", "Foundations")],
       topics: [
         { id: "foundations", label: "Foundations" },
@@ -184,16 +187,36 @@ describe("RecentPosts", () => {
 
     const scroller = screen.getByTestId("blog-topic-scroller");
     expect(scroller.parentElement).toHaveClass("relative", "mt-3", "sm:mt-6");
-    expect(scroller).toHaveClass("thin-scrollbar", "scrollbar-none", "overflow-x-auto", "lg:overflow-visible", "lg:px-0", "lg:mask-none");
+    expect(scroller).toHaveClass(
+      "thin-scrollbar",
+      "scrollbar-none",
+      "overflow-x-auto",
+      "scroll-fade-x",
+      "scroll-fade-6",
+      "scroll-px-4",
+    );
+    expect(scroller).not.toHaveClass("lg:overflow-visible", "lg:mask-none", "px-4");
 
     const topicList = within(scroller).getByRole("tablist", {
       name: "Filter recent posts",
     });
-    expect(topicList).toHaveClass("lg:max-w-full", "lg:flex-wrap");
-    expect(topicList.closest('[data-slot="tabs"]')).toHaveClass("w-max", "min-w-full", "lg:w-full");
+    expect(topicList).toHaveAttribute("data-variant", "default");
+    expect(topicList).toHaveClass("overflow-visible");
+    expect(topicList).not.toHaveClass("lg:flex-wrap", "lg:rounded-2xl!");
+
+    const tabsRoot = topicList.closest('[data-slot="tabs"]');
+    expect(tabsRoot).toHaveClass(technostalgia.theme, "w-max", "py-1");
+    expect(tabsRoot).not.toHaveClass("min-w-full", "lg:w-full");
     for (const tab of within(topicList).getAllByRole("tab")) {
       expect(tab).toHaveClass("shrink-0");
     }
+
+    const cardImg = container.querySelector('[data-columns="1"] img');
+    expect(cardImg).toHaveAttribute("loading", "lazy");
+    expect(cardImg).toHaveAttribute("decoding", "async");
+    expect(cardImg?.getAttribute("srcset")).toContain("480w");
+    expect(cardImg?.getAttribute("srcset")).toContain("720w");
+    expect(cardImg?.getAttribute("sizes")).toBeTruthy();
   });
 
   it("uses the shared rail owner for desktop wheel ownership", () => {
