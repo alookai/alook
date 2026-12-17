@@ -342,7 +342,7 @@ function attachmentText(attachment: HtmlPreviewAttachment): string {
 
 const PREVIEW_PLAIN_TRIGGER_RE = /[*_`[\\&\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFEFF]|~~|\|\||\$\$|<[^><\s]+[:@]/
 const PREVIEW_INLINE_BAIL_RE = /[\\|]|\$\$|!\[|<[^><\s]+[:@]|&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/
-const PREVIEW_TASK_LIST_PREFIX_RE = /^\[[ \txX]\][ \t]+(?=\S)/
+const PREVIEW_TASK_LIST_PREFIX_RE = /^\[[ xX]\][ \t]+(?=\S)/
 const PREVIEW_NESTED_BLOCK_RE = /^(?:```|~~~|\$\$|>|#{1,6}(?:[ \t]|$)|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$))/
 const PREVIEW_COLON_TABLE_SEP_RE = /^:?-+:?$/
 const UNICODE_LETTER_OR_DIGIT_RE = /^[\p{L}\p{N}]$/u
@@ -622,7 +622,8 @@ function projectMarkdownPreviewFast(
       const rawInner = isUnordered ? line.slice(skipLeadingIndent(line, indent + 1)) : ordered!.body
       if (
         rawInner.trim().length === 0
-        || /^\[[ \txX]\][ \t]*$/.test(rawInner)
+        || rawInner.startsWith("[\t")
+        || /^\[[ xX]\][ \t]*$/.test(rawInner)
         || PREVIEW_NESTED_BLOCK_RE.test(rawInner)
         || isThematicBreak(rawInner, 0)
       ) {
