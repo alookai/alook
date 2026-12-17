@@ -101,10 +101,10 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
     >
       <div className={styles.siteContainer}>
         <div
-          className="grid gap-6 lg:grid-cols-3"
+          className="grid gap-6 lg:grid-cols-12"
           style={{ columnGap: "clamp(32px, 5vw, 72px)" }}
         >
-          <div className="flex flex-col justify-start">
+          <div className="flex flex-col justify-start lg:col-span-5">
             <p className="font-mono text-xs text-muted-foreground">Changelog</p>
             <p
               className="mt-2 text-balance text-foreground"
@@ -119,7 +119,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
             </p>
           </div>
 
-          <div className="min-w-0 lg:col-span-2">
+          <div className="min-w-0 lg:col-span-7">
             <ul className="divide-y divide-border/70 border-y border-border/70">
               {recentReleases.map((entry, index) => {
                 const leadTitle = leadReleaseTitle(entry.summary)
@@ -139,7 +139,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
                             href={`/changelog#${entry.version}`}
                             prefetch={false}
                             data-testid={`landing-release-card-${entry.version}`}
-                            className="group min-w-0 flex-1 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+                            className="group min-w-0 flex-1 rounded-lg text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
                           >
                             <span className="inline-flex items-baseline gap-2">
                               <span className="font-mono text-sm font-bold tracking-tight text-foreground tabular-nums sm:text-base">
@@ -147,7 +147,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
                               </span>
                               <span className="text-xs font-medium text-primary">Latest</span>
                             </span>
-                            <span className="mt-1 block text-base font-semibold leading-snug text-foreground transition-colors duration-150 group-hover:text-primary motion-reduce:transition-none">
+                            <span className="mt-1 block text-base font-semibold leading-snug">
                               <span>{leadTitle}</span>
                               {extraCount > 0 ? (
                                 <span className="whitespace-nowrap text-sm font-normal text-muted-foreground">
@@ -177,7 +177,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
                       href={`/changelog#${entry.version}`}
                       prefetch={false}
                       data-testid={`landing-release-card-${entry.version}`}
-                      className="group flex min-h-11 items-baseline gap-4 py-4 text-sm transition-colors duration-150 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
+                      className="group flex min-h-11 items-baseline gap-4 rounded-lg py-4 text-sm text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
                     >
                       <time
                         dateTime={entry.date}
@@ -186,7 +186,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
                         {formatShortReleaseDate(entry.date)}
                       </time>
                       <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2 text-foreground transition-colors duration-150 group-hover:text-primary motion-reduce:transition-none">
+                        <span className="line-clamp-2">
                           <span className="font-medium">{leadTitle}</span>
                           {extraCount > 0 ? (
                             <span className="whitespace-nowrap text-muted-foreground">
@@ -202,7 +202,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
                         {entry.version}
                       </span>
                       <ChevronRight
-                        className="size-4 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-primary motion-reduce:transition-none"
+                        className="size-4 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
                         aria-hidden="true"
                       />
                     </Link>
