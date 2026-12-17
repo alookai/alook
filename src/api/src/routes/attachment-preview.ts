@@ -7,20 +7,26 @@ import { getPrimaryDb } from "../services/db"
 import {
   htmlPreviewIframeRequiredResponse,
   isBlockedHtmlPreviewFetchMetadata,
-  serveSandboxedHtmlPreview,
 } from "../services/html-attachment-preview"
+import {
+  mintHtmlPreviewTarget,
+  validatePreviewableHtmlAttachment,
+} from "../services/html-preview-token"
 import type { AppEnv } from "../types"
 
 const log = createLogger({ service: "community-html-preview" })
+const SHIM_REDIRECT_VARY = "Cookie, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site"
 
-function decodeRawAttachmentId(requestUrl: string): { ok: true; value: string } | { ok: false } {
+function decodeRawPreviewParams(
+  requestUrl: string,
+): { ok: true; channelId: string; attachmentId: string } | { ok: false } {
   const pathname = new URL(requestUrl).pathname
   const match = /^\/c\/preview\/channels\/([^/]+)\/attachments\/([^/]+)$/.exec(pathname)
   if (!match) return { ok: false }
   try {
-    decodeURIComponent(match[1]!)
+    const channelId = decodeURIComponent(match[1]!)
     const attachmentId = decodeURIComponent(match[2]!)
-    return attachmentId ? { ok: true, value: attachmentId } : { ok: false }
+    return channelId && attachmentId ? { ok: true, channelId, attachmentId } : { ok: false }
   } catch {
     return { ok: false }
   }
@@ -33,24 +39,46 @@ export const attachmentPreviewRoutes = new Hono<AppEnv>()
       return htmlPreviewIframeRequiredResponse()
     }
     const actor = c.get("actor")!
-    const decoded = decodeRawAttachmentId(c.req.url)
-    if (
-      !decoded.ok
-      || actor.kind !== "human"
-      || c.req.query("preview") !== "html"
-    ) {
+    if (actor.kind !== "human" || actor.isBot) {
+      return c.json({ error: "forbidden" }, 403)
+    }
+    const decoded = decodeRawPreviewParams(c.req.url)
+    if (!decoded.ok || c.req.query("preview") !== "html") {
       return c.json({ error: "attachment not found" }, 404)
     }
 
-    const attachmentId = decoded.value
+    const { channelId, attachmentId } = decoded
     const userId = actor.userId
     try {
       const db = getPrimaryDb(c.env.DB)
-      const authz = await authorizeAttachment(actor, db, attachmentId)
+      const authz = await authorizeAttachment(actor, db, attachmentId, {
+        requireHuman: true,
+        channelId,
+      })
       if (!authz.ok) {
         return c.json({ error: "attachment not found" }, 404)
       }
-      return await serveSandboxedHtmlPreview(c.req.raw, c.env, authz.row)
+      const invalid = validatePreviewableHtmlAttachment(authz.row)
+      if (invalid) return invalid
+      const minted = mintHtmlPreviewTarget(c.env, c.req.url, {
+        attachmentId,
+        channelId,
+        userId,
+        appVersion: c.req.query("v"),
+      })
+      if (!minted) {
+        return c.json({ error: "HTML preview unavailable" }, 503)
+      }
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: minted.previewUrl,
+          "Cache-Control": "private, no-store",
+          "Referrer-Policy": "no-referrer",
+          Vary: SHIM_REDIRECT_VARY,
+          "X-Content-Type-Options": "nosniff",
+        },
+      })
     } catch (err) {
       log.error("html_preview_route_failure", {
         route: "c/preview/channels/[id]/attachments/[attachmentId]",

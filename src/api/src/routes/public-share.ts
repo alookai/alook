@@ -15,6 +15,7 @@ import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
+import { isLoopbackHostname, stripTrailingDots } from "../services/html-preview-token"
 import { sha256Hex } from "../services/native-oauth"
 import { renderPublicDocResponse } from "../services/public-doc-html"
 import { renderPublicSlidesResponse } from "../services/public-slides-html"
@@ -28,6 +29,45 @@ import { resolveClientIp } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { servePageAssetResponse } from "./pages"
 
+const PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS = {
+  "Content-Type": "text/plain; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "X-Robots-Tag": "noindex, nofollow",
+} as const
+
+function resolveExternalPublicShareOrigin(
+  configuredOrigin: string | undefined,
+  requestUrl: string,
+): string | null {
+  const shareOrigin = pageHostOrigin(configuredOrigin)
+  if (!shareOrigin) return null
+  const reqUrl = new URL(requestUrl)
+  const shareUrl = new URL(shareOrigin)
+  if (isLoopbackHostname(reqUrl.hostname) && !isLoopbackHostname(shareUrl.hostname)) {
+    return null
+  }
+  const reqHost = stripTrailingDots(reqUrl.hostname)
+  const shareHost = stripTrailingDots(shareUrl.hostname)
+  if (reqHost === shareHost && reqUrl.origin === shareOrigin) {
+    return null
+  }
+  return shareOrigin
+}
+
+function publicShareRedirectResponse(location: string): Response {
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: location,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow",
+      "X-Content-Type-Options": "nosniff",
+    },
+  })
+}
+
 async function publicPageOpenRateKey(request: Request): Promise<string> {
   return `public-ip:${await sha256Hex(resolveClientIp(request))}`
 }
@@ -35,6 +75,19 @@ async function publicPageOpenRateKey(request: Request): Promise<string> {
 export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => {
   const token = c.req.param("token")
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
+  const redirectOrigin = resolveExternalPublicShareOrigin(
+    c.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+    c.req.url,
+  )
+  if (redirectOrigin) {
+    if (!parsed.success) {
+      return new Response("Not found\n", {
+        status: 404,
+        headers: PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS,
+      })
+    }
+    return publicShareRedirectResponse(`${redirectOrigin}/${parsed.data}`)
+  }
   if (!parsed.success) return renderPublicPageUnavailableResponse(404)
 
   const rateKey = await publicPageOpenRateKey(c.req.raw)
@@ -119,6 +172,21 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const token = c.req.param("token")
   const name = c.req.param("name")
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
+  const redirectOrigin = resolveExternalPublicShareOrigin(
+    c.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+    c.req.url,
+  )
+  if (redirectOrigin) {
+    if (!parsed.success || !isSafeSlideAssetName(name)) {
+      return new Response("Not found\n", {
+        status: 404,
+        headers: PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS,
+      })
+    }
+    return publicShareRedirectResponse(
+      `${redirectOrigin}/${parsed.data}/assets/${encodeURIComponent(name)}`,
+    )
+  }
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
   const rateKey = await publicPageOpenRateKey(c.req.raw)

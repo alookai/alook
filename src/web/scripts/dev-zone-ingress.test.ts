@@ -76,6 +76,8 @@ describe("development zone selection", () => {
 
     expect(selectZoneForRequest({ url: "/robots.txt", headers: { host: "alook.page" } })).toBe("api")
     expect(selectZoneForRequest({ url: "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", headers: { host: "alook.page.localhost:3000" } })).toBe("api")
+    expect(selectZoneForRequest({ url: "/_att/tok.sig", headers: { host: "preview.alook.page.localhost:3000" } })).toBe("api")
+    expect(selectZoneForRequest({ url: "/_att/tok.sig", headers: { host: "preview.alook.page" } })).toBe("api")
     expect(selectZoneForRequest({ url: "/robots.txt", headers: { host: "alook.ai" } })).toBe("main")
   })
 

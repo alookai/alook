@@ -27,6 +27,10 @@ zone_name = "alook.ai"
 pattern = "alook.page/*"
 zone_name = "alook.page"
 
+[[routes]]
+pattern = "preview.alook.page/*"
+zone_name = "alook.page"
+
 # Pin API execution to US West near WNAM D1 primary and R2 buckets.
 [placement]
 region = "aws:us-west-1"
@@ -102,6 +106,7 @@ id = "3aaa92b4c2c74185b888977e5552e9bf"
 RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
 MIN_CLI_VERSION = "0.1.47"
 ALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"
+ALOOK_HTML_PREVIEW_ORIGIN = "https://preview.alook.page"
 
 [triggers]
 crons = ["17 * * * *"]
@@ -126,6 +131,10 @@ zone_name = "alook.ai"
 [[env.staging.routes]]
 pattern = "staging.alook.ai/c/preview/*"
 zone_name = "alook.ai"
+
+[[env.staging.routes]]
+pattern = "staging-preview.alook.page/*"
+zone_name = "alook.page"
 
 [env.staging.placement]
 region = "aws:us-west-1"
@@ -172,6 +181,7 @@ RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claud
 MIN_CLI_VERSION = "0.1.47"
 RATE_LIMIT_MAX_MULTIPLIER = "100"
 ENABLE_SERVER_TIMING = "1"
+ALOOK_HTML_PREVIEW_ORIGIN = "https://staging-preview.alook.page"
 
 [env.staging.triggers]
 crons = []

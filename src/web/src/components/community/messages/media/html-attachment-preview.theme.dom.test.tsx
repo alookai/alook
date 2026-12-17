@@ -2,12 +2,22 @@ import { afterEach, expect, it, vi } from "vitest"
 import { ThemeProvider, useTheme } from "next-themes"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
-import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
+import { applicationKey, ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { tid } from "@/lib/community/testids"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 
 const storageKey = "html-preview-theme-regression"
 const owners: ReturnType<typeof createApplicationOwner>[] = []
+function seedToken(owner: ReturnType<typeof createApplicationOwner>, id: string, url: string) {
+  owner.queryClient.setQueryData(
+    applicationKey(owner, "html-preview-token", id, url, "", 0),
+    {
+      previewUrl: `https://preview.alook.page/_att/tok_${id}.sig`,
+      origin: "https://preview.alook.page",
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    },
+  )
+}
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.queryClient.clear()
   localStorage.removeItem(storageKey)
@@ -28,6 +38,7 @@ it("syncs the loaded iframe scheme and committed CSS tokens through the real the
   localStorage.setItem(storageKey, "light")
   const owner = createApplicationOwner("theme-viewer")
   owners.push(owner)
+  seedToken(owner, "theme-html", "/api/community/channels/c1/attachments/theme-html")
   try {
     const view = render(<ApplicationOwnerProvider owner={owner}><ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey={storageKey}><ThemeControls /><HtmlAttachmentPreview attachment={{ id: "theme-html", kind: "file", name: "theme.html", url: "/api/community/channels/c1/attachments/theme-html", contentType: "text/html", size: "100 B" }} /></ThemeProvider></ApplicationOwnerProvider>)
     const frame = view.getByTestId(tid.htmlPreviewFrame("theme-html")) as HTMLIFrameElement
@@ -80,6 +91,7 @@ it("keeps dark-mode frames hidden until theme-synced, honors reported author sch
   localStorage.setItem(storageKey, "dark")
   const owner = createApplicationOwner("dark-theme-viewer")
   owners.push(owner)
+  seedToken(owner, "dark-html", "/api/community/channels/c1/attachments/dark-html")
   try {
     const view = render(
       <ApplicationOwnerProvider owner={owner}>
@@ -140,6 +152,7 @@ it("reveals legacy cached frames after the fallback timer when alook-html-theme-
   localStorage.setItem(storageKey, "dark")
   const owner = createApplicationOwner("legacy-cache-viewer")
   owners.push(owner)
+  seedToken(owner, "cached-html", "/api/community/channels/c1/attachments/cached-html")
   try {
     const view = render(
       <ApplicationOwnerProvider owner={owner}>

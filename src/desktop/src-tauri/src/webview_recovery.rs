@@ -341,6 +341,14 @@ fn embedded_page_navigation_allowed(url: &Url, development: bool) -> bool {
         return false;
     }
 
+    if development
+        && url.scheme() == "http"
+        && url.port() == Some(3000)
+        && url.host_str() == Some("preview.alook.page.localhost")
+    {
+        return true;
+    }
+
     if development && url.scheme() == "http" && url.port() == Some(8795) {
         if let Some(host) = url.host_str() {
             if host == "localhost" {
@@ -373,6 +381,9 @@ fn matches_path_segment(path: &str, prefix: &str) -> bool {
 }
 
 fn is_allowed_app_path(path: &str) -> bool {
+    if crate::native_command_guard::is_denied_navigation_path(path) {
+        return false;
+    }
     matches_path_segment(path, "/c")
         || matches_path_segment(path, "/sign-in")
         || matches_path_segment(path, "/auth")
@@ -1894,7 +1905,8 @@ fn recovery_html_for(development: bool) -> String {
       message.textContent=originalMessage;
       try{
         const parsed=new URL(candidate);
-        const allowedPath=p=>p==="/c"||p.startsWith("/c/")||p==="/sign-in"||p.startsWith("/sign-in/")||p==="/auth"||p.startsWith("/auth/")||p==="/api/auth"||p.startsWith("/api/auth/");
+        const isDeniedPreview=p=>p==="/c/preview"||p.startsWith("/c/preview/");
+        const allowedPath=p=>!isDeniedPreview(p)&&(p==="/c"||p.startsWith("/c/")||p==="/sign-in"||p.startsWith("/sign-in/")||p==="/auth"||p.startsWith("/auth/")||p==="/api/auth"||p.startsWith("/api/auth/"));
         const allowedOrigin=parsed.origin==="https://alook.ai"||(devAllowed&&parsed.origin==="http://localhost:3000");
         if((parsed.protocol==="http:"||parsed.protocol==="https:")&&parsed.hostname!=="alook-recovery.localhost"&&allowedOrigin&&allowedPath(parsed.pathname)&&!parsed.username&&!parsed.password)target=candidate;
       }catch(_error){}
@@ -2702,6 +2714,7 @@ for(const state of ['loading','complete']) {
             "https://alook.ai/auth/native/start?attempt=abc",
             "https://alook.ai/auth/native/callback?attempt=abc",
             "https://alook.ai/api/auth/callback/github",
+            "https://alook.ai/api/auth/callback/google",
             "alook-recovery://localhost/bootstrap",
             "alook-recovery://localhost/network-error#target=https%3A%2F%2Falook.ai%2Fc",
         ] {
@@ -2743,6 +2756,13 @@ for(const state of ['loading','complete']) {
             "https://alook.ai/compare",
             "https://alook.ai/discord-alternative",
             "https://alook.ai/c-fake",
+            "https://alook.ai/c/preview",
+            "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/%70review/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/./preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/foo/../preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/p/share-token",
+            "https://alook.ai/%70/share-token",
             "https://alook.ai/c/../pricing",
             "https://alook.ai/c/%2e%2e/pricing",
             "https://alook.ai/sign-in-fake",
@@ -2930,9 +2950,9 @@ for(const state of ['loading','complete']) {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct InlineHtmlPreviewContract {
-            expected_relative_url: String,
             allowed_production: Vec<String>,
             allowed_development: Vec<String>,
+            rejected_first_party_preview: Vec<String>,
             rejected_legacy_api: Vec<String>,
         }
 
@@ -2967,6 +2987,7 @@ for(const state of ['loading','complete']) {
 
         assert!(!contract.inline_html_preview.allowed_production.is_empty());
         assert!(!contract.inline_html_preview.allowed_development.is_empty());
+        assert!(!contract.inline_html_preview.rejected_first_party_preview.is_empty());
         assert!(!contract.inline_html_preview.rejected_legacy_api.is_empty());
         assert!(!contract.onboarding_demo.allowed_production.is_empty());
         assert!(!contract.onboarding_demo.allowed_development.is_empty());
@@ -2975,19 +2996,6 @@ for(const state of ['loading','complete']) {
         assert!(!contract.embedded_alook_page.allowed_development.is_empty());
         assert!(!contract.embedded_alook_page.rejected_production.is_empty());
 
-        let expected_prod = Url::parse("https://alook.ai")
-            .unwrap()
-            .join(&contract.inline_html_preview.expected_relative_url)
-            .unwrap();
-        assert!(
-            main_webview_navigation_allowed(&expected_prod, false),
-            "main webview rejected canonical inline HTML preview {expected_prod}"
-        );
-        assert!(
-            navigation_allowed(&expected_prod, false),
-            "app-route policy rejected canonical inline HTML preview {expected_prod}"
-        );
-
         for target in &contract.inline_html_preview.allowed_production {
             let url = Url::parse(target).unwrap();
             assert!(
@@ -2995,8 +3003,8 @@ for(const state of ['loading','complete']) {
                 "prod main webview rejected inline HTML preview {target}"
             );
             assert!(
-                navigation_allowed(&url, false),
-                "prod app-route policy rejected inline HTML preview {target}"
+                !navigation_allowed(&url, false),
+                "prod app-route policy must reject isolated inline HTML preview {target}"
             );
         }
 
@@ -3007,8 +3015,28 @@ for(const state of ['loading','complete']) {
                 "dev main webview rejected inline HTML preview {target}"
             );
             assert!(
+                !navigation_allowed(&url, true),
+                "dev app-route policy must reject isolated inline HTML preview {target}"
+            );
+            assert!(
                 !main_webview_navigation_allowed(&url, false),
                 "prod main webview accepted dev inline HTML preview {target}"
+            );
+        }
+
+        for target in &contract.inline_html_preview.rejected_first_party_preview {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "prod main webview accepted first-party /c/preview URL {target}"
+            );
+            assert!(
+                !main_webview_navigation_allowed(&url, true),
+                "dev main webview accepted first-party /c/preview URL {target}"
+            );
+            assert!(
+                !navigation_allowed(&url, false),
+                "prod app-route policy accepted first-party /c/preview URL {target}"
             );
         }
 

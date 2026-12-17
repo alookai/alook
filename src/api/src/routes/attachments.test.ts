@@ -258,71 +258,24 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(resHead.headers.get("Content-Range")).toBe("bytes 4-6/10")
   })
 
-  it("serves sandboxed HTML preview for human iframe callers and validates metadata, type, size, and viewport units", async () => {
-    const iframeHeaders = {
-      Cookie: humanCookie(),
-      "Sec-Fetch-Dest": "iframe",
-      "Sec-Fetch-Mode": "navigate",
-      "Sec-Fetch-Site": "same-origin",
-    }
-
-    const blockedNoHeaders = await app.request(
+  it("rejects legacy ?preview=html on /api/community/channels/:id/attachments/:attachmentId with 404 and never serves HTML on alook.ai", async () => {
+    const res = await app.request(
       "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html&v=1",
-      { headers: { Cookie: humanCookie() } },
+      {
+        headers: {
+          Cookie: humanCookie(),
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "same-origin",
+        },
+      },
       makeEnv(),
     )
-    expect(blockedNoHeaders.status).toBe(403)
-    expect(blockedNoHeaders.headers.get("Cache-Control")).toBe("private, no-store")
-    expect(blockedNoHeaders.headers.get("Vary")).toContain("Sec-Fetch-Dest")
-    expect(blockedNoHeaders.headers.get("Vary")).toContain("Sec-Fetch-Mode")
-    expect(blockedNoHeaders.headers.get("Vary")).toContain("Sec-Fetch-Site")
+    expect(res.status).toBe(404)
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(res.headers.get("Content-Type")).not.toContain("text/html")
     expect(mockGetReadableAttachmentById).not.toHaveBeenCalled()
-
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "doc.html", contentType: "text/html", size: 64 }),
-    )
-    mockR2Get.mockResolvedValueOnce(
-      r2Object({}, new TextEncoder().encode("<!doctype html><html><body>Hello</body></html>")),
-    )
-
-    const preview = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html&v=1",
-      { headers: iframeHeaders },
-      makeEnv(),
-    )
-    expect(preview.status).toBe(200)
-    expect(preview.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
-    expect(preview.headers.get("Content-Security-Policy")).toContain("sandbox allow-scripts")
-    expect(preview.headers.get("Referrer-Policy")).toBe("no-referrer")
-    expect(preview.headers.get("Vary")).toContain("Sec-Fetch-Dest")
-    expect(preview.headers.get("Vary")).toContain("Sec-Fetch-Mode")
-    expect(preview.headers.get("Vary")).toContain("Sec-Fetch-Site")
-    expect(await preview.text()).toContain("alook-html-ready")
-
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "photo.png", contentType: "image/png", size: 64 }),
-    )
-    const unsupported = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
-      { headers: iframeHeaders },
-      makeEnv(),
-    )
-    expect(unsupported.status).toBe(415)
-    expect(unsupported.headers.get("Cache-Control")).toBe("private, no-store")
-
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "vh.html", contentType: "text/html", size: 64 }),
-    )
-    mockR2Get.mockResolvedValueOnce(
-      r2Object({}, new TextEncoder().encode("<style>body{height:100vh}</style>")),
-    )
-    const vhRejected = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
-      { headers: iframeHeaders },
-      makeEnv(),
-    )
-    expect(vhRejected.status).toBe(422)
-    expect(vhRejected.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(mockR2Get).not.toHaveBeenCalled()
   })
 
   it("streams attachments over 8 MiB and cancels locked reader on request abort", async () => {

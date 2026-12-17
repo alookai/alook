@@ -142,10 +142,12 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       const wideWrap = useRef<HTMLDivElement>(null)
       const tallWrap = useRef<HTMLDivElement>(null)
       useLayoutEffect(() => {
+        const preview = htmlWrap.current?.querySelector<HTMLElement>(`[data-testid="${tid.htmlPreview(htmlAttachment.id)}"]`)
         const frame = htmlWrap.current?.querySelector<HTMLIFrameElement>(`[data-testid="${tid.htmlPreviewFrame(htmlAttachment.id)}"]`)
         const wideCard = wideWrap.current?.querySelector<HTMLElement>(`[data-testid="${tid.mediaBlock(landscapeVideo.name)}"]`)
         const tallCard = tallWrap.current?.querySelector<HTMLElement>(`[data-testid="${tid.mediaBlock(portraitVideo.name)}"]`)
-        if (frame) observedFirstPaint.htmlHeights.push(frame.style.height)
+        const htmlHeight = frame?.style.height || preview?.style.height
+        if (htmlHeight) observedFirstPaint.htmlHeights.push(htmlHeight)
         if (wideCard) observedFirstPaint.wideRatios.push(wideCard.style.aspectRatio)
         if (tallCard) observedFirstPaint.tallRatios.push(tallCard.style.aspectRatio)
       })

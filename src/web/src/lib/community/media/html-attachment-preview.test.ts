@@ -1,7 +1,14 @@
 import { JSDOM } from "jsdom"
 import { describe, expect, it, vi } from "vitest"
-import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "@alook/shared/html-attachment-preview"
-import { MAX_HTML_PREVIEW_BYTES } from "./html-preview-policy"
+import {
+  buildHtmlPreviewCsp,
+  HTML_PREVIEW_CSP,
+  HtmlPreviewValidationError,
+  isBlockedHtmlPreviewFetchMetadata,
+  prepareHtmlPreview,
+  readHtmlPreview,
+} from "@alook/shared/html-attachment-preview"
+import { MAX_HTML_PREVIEW_BYTES, verifyHtmlPreviewUrl } from "./html-preview-policy"
 import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
 
 const stream = (text: string) => new Response(text).body!
@@ -639,5 +646,103 @@ describe("generated HTML bootstrap", () => {
       dom.window.dispatchEvent(new dom.window.MessageEvent("message", { source: dom.window.parent, data: { type: "alook-html-scroll-to", top: 210 } }))
       expect(scrollTo).toHaveBeenCalledWith(145, 210)
     } finally { frames.clear(); dom.window.close() }
+  })
+
+  it("locks parentOrigin in bootstrap postMessage and rejects foreign-origin host messages", async () => {
+    const post = vi.fn()
+    const dom = new JSDOM(
+      prepareHtmlPreview("<!doctype html><html><body><p>Isolated</p></body></html>", {
+        parentOrigin: "https://alook.ai",
+      }),
+      {
+        runScripts: "dangerously",
+        beforeParse(window) {
+          Object.defineProperty(window, "parent", { value: { postMessage: post } })
+          window.requestAnimationFrame = () => 0
+        },
+      },
+    )
+    try {
+      await new Promise<void>((resolve) =>
+        dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }),
+      )
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-theme-request" }, "https://alook.ai")
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-ready" }, "https://alook.ai")
+
+      dom.window.dispatchEvent(
+        new dom.window.MessageEvent("message", {
+          source: dom.window.parent,
+          origin: "https://evil.example",
+          data: { type: "alook-html-theme", dark: true, variables: { "--background": "#000000" } },
+        }),
+      )
+      expect(dom.window.document.documentElement.classList.contains("dark")).toBe(false)
+
+      dom.window.dispatchEvent(
+        new dom.window.MessageEvent("message", {
+          source: dom.window.parent,
+          origin: "https://alook.ai",
+          data: { type: "alook-html-theme", dark: true, variables: { "--background": "#121314" } },
+        }),
+      )
+      expect(dom.window.document.documentElement.classList.contains("dark")).toBe(true)
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it("builds explicit frame-ancestors CSP, validates isolated preview URLs, and enforces Fetch Metadata modes", () => {
+    const prodCsp = buildHtmlPreviewCsp(["https://alook.ai"])
+    expect(prodCsp).toContain("sandbox allow-scripts;")
+    expect(prodCsp).toContain("frame-ancestors https://alook.ai")
+    expect(prodCsp).not.toContain("frame-ancestors 'self'")
+    expect(buildHtmlPreviewCsp(["https://*.alook.ai"])).toContain("frame-ancestors 'self'")
+
+    expect(isBlockedHtmlPreviewFetchMetadata(new Headers())).toBe(true)
+    expect(isBlockedHtmlPreviewFetchMetadata(new Headers(), { allowCrossSite: true })).toBe(false)
+    expect(
+      isBlockedHtmlPreviewFetchMetadata(
+        new Headers({ "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" }),
+        { allowCrossSite: true },
+      ),
+    ).toBe(false)
+    expect(
+      isBlockedHtmlPreviewFetchMetadata(
+        new Headers({ "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" }),
+        { allowCrossSite: true },
+      ),
+    ).toBe(true)
+    expect(
+      isBlockedHtmlPreviewFetchMetadata(
+        new Headers({ "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate", "sec-fetch-site": "none" }),
+        { allowCrossSite: true },
+      ),
+    ).toBe(true)
+
+    expect(verifyHtmlPreviewUrl("https://preview.alook.page/_att/abc.def?v=1", "https://alook.ai")).toEqual({
+      ok: true,
+      url: "https://preview.alook.page/_att/abc.def?v=1",
+      origin: "https://preview.alook.page",
+    })
+    expect(verifyHtmlPreviewUrl("https://staging-preview.alook.page/_att/abc.def", "https://staging.alook.ai")).toEqual({
+      ok: true,
+      url: "https://staging-preview.alook.page/_att/abc.def",
+      origin: "https://staging-preview.alook.page",
+    })
+    expect(verifyHtmlPreviewUrl("http://preview.alook.page.localhost:3000/_att/abc.def", "http://localhost:3000")).toEqual({
+      ok: true,
+      url: "http://preview.alook.page.localhost:3000/_att/abc.def",
+      origin: "http://preview.alook.page.localhost:3000",
+    })
+    for (const bad of [
+      "https://alook.ai/c/preview/channels/c1/attachments/a1?preview=html",
+      "https://alook.page/_att/abc.def",
+      "https://preview.alook.page./_att/abc.def",
+      "https://preview.alook.page/api/health",
+      "http://preview.alook.page.localhost:3000/_att/abc.def",
+      "http://preview.alook.page.localhost:4000/_att/abc.def",
+    ]) {
+      expect(verifyHtmlPreviewUrl(bad, "https://alook.ai"), bad).toEqual({ ok: false })
+    }
   })
 })

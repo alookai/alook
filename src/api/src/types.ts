@@ -20,6 +20,7 @@ export interface ApiEnv {
   RUNTIME_MODEL_OPTIONS?: string
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
+  ALOOK_HTML_PREVIEW_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
   ENABLE_SERVER_TIMING?: string
   AUTH_OTP_RATE_LIMIT_MAX?: string

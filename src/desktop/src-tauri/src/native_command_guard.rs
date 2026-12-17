@@ -116,15 +116,19 @@ fn has_encoded_separator_or_dot(lower: &str) -> bool {
         || lower.contains('#')
 }
 
-fn is_denied_normalized_path(path: &str) -> bool {
+fn is_denied_normalized_content_path(path: &str) -> bool {
     matches_path_segment(path, "/c/preview")
         || matches_path_segment(path, "/p")
         || matches_path_segment(path, "/api")
 }
 
+fn is_denied_normalized_navigation_path(path: &str) -> bool {
+    matches_path_segment(path, "/c/preview") || matches_path_segment(path, "/p")
+}
+
 const MAX_PERCENT_DECODE_PASSES: usize = 4;
 
-pub(crate) fn is_denied_content_path(raw_path: &str) -> bool {
+fn has_denied_path(raw_path: &str, predicate: fn(&str) -> bool) -> bool {
     let mut current = raw_path.to_owned();
     for _ in 0..=MAX_PERCENT_DECODE_PASSES {
         let normalized = collapse_slashes_and_lower(&current);
@@ -132,7 +136,7 @@ pub(crate) fn is_denied_content_path(raw_path: &str) -> bool {
             || normalized.contains("/..")
             || normalized.contains("/./")
             || normalized.ends_with("/.")
-            || is_denied_normalized_path(&normalized)
+            || predicate(&normalized)
         {
             return true;
         }
@@ -145,6 +149,14 @@ pub(crate) fn is_denied_content_path(raw_path: &str) -> bool {
         current = decoded;
     }
     true
+}
+
+pub(crate) fn is_denied_content_path(raw_path: &str) -> bool {
+    has_denied_path(raw_path, is_denied_normalized_content_path)
+}
+
+pub(crate) fn is_denied_navigation_path(raw_path: &str) -> bool {
+    has_denied_path(raw_path, is_denied_normalized_navigation_path)
 }
 
 pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {

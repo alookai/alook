@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent } from "@/test/react-dom-harness"
+import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
 import { attachmentUrl } from "@/lib/community/storage"
+import { verifyHtmlPreviewUrl } from "@/lib/community/media/html-preview-policy"
 import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
 import { ThreadOpener } from "../thread-opener"
@@ -24,9 +26,35 @@ const theme = vi.hoisted(() => ({ resolvedTheme: "light" }))
 vi.mock("next-themes", () => ({ useTheme: () => theme }))
 const file = { id: "a1", name: "demo.html", contentType: "text/html", kind: "file" as const, url: "/api/community/channels/c1/attachments/a1", size: "100 B" }
 const owners: ReturnType<typeof createApplicationOwner>[] = []
-function setup(body = <HtmlAttachmentPreview attachment={file} />) {
+function seedPreviewToken(
+  owner: ReturnType<typeof createApplicationOwner>,
+  target: { id: string; url: string },
+  appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? "",
+  tokenAttempt = 0,
+  previewUrl?: string,
+) {
+  const versionSuffix = appVersion ? `?v=${encodeURIComponent(appVersion)}` : ""
+  const resolvedUrl = previewUrl ?? `https://preview.alook.page/_att/tok_${target.id}.sig${versionSuffix}`
+  owner.queryClient.setQueryData(
+    applicationKey(owner, "html-preview-token", target.id, target.url, appVersion, tokenAttempt),
+    {
+      previewUrl: resolvedUrl,
+      origin: new URL(resolvedUrl).origin,
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    },
+  )
+  return resolvedUrl
+}
+function setup(
+  body = <HtmlAttachmentPreview attachment={file} />,
+  options: { seedTokens?: Array<{ id: string; url: string; previewUrl?: string }> } = {},
+) {
   const owner = createApplicationOwner("viewer")
   owners.push(owner)
+  const seedTargets: Array<{ id: string; url: string; previewUrl?: string }> = options.seedTokens ?? [file]
+  for (const target of seedTargets) {
+    seedPreviewToken(owner, target, process.env.NEXT_PUBLIC_APP_VERSION ?? "", 0, target.previewUrl)
+  }
   const tree = (node = body) => (
     <ApplicationOwnerProvider owner={owner}>
       <MessageBlockActionsContext value={true}>{node}</MessageBlockActionsContext>
@@ -61,7 +89,7 @@ describe("HTML attachment frame", () => {
     try {
       const view = setup()
       const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
-      expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.3")
+      expect(frame).toHaveAttribute("src", "https://preview.alook.page/_att/tok_a1.sig?v=1.2.3")
       expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-forms")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin")
@@ -87,18 +115,73 @@ describe("HTML attachment frame", () => {
       Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight })
     }
   })
-  it("changes only the preview URL with the existing application version", () => {
+  it("mints scoped preview tokens via POST preview-token, updates on app version change, and recovers from untrusted/failed token fetches via Retry", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.2.3")
-    const view = setup()
-    const frame = view.getByTestId(tid.htmlPreviewFrame("a1"))
-    expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.3")
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "https://alook.ai")
+      const version = url.searchParams.get("v") ?? ""
+      return new Response(
+        JSON.stringify({
+          previewUrl: `https://preview.alook.page/_att/live_tok.sig?v=${encodeURIComponent(version)}`,
+          origin: "https://preview.alook.page",
+          expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+          },
+        },
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const view = setup(<HtmlAttachmentPreview attachment={file} />, { seedTokens: [] })
+    const frame = await view.findByTestId(tid.htmlPreviewFrame("a1"))
+    expect(frame).toHaveAttribute("src", "https://preview.alook.page/_att/live_tok.sig?v=1.2.3")
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/c1/attachments/a1/preview-token?v=1.2.3",
+      expect.objectContaining({ method: "POST" }),
+    )
     const download = view.owner.queryClient.getQueryCache().find({ queryKey: fileDownloadKey(view.owner, file), exact: true })
     expect(download).toBeUndefined()
+
     vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.2.4+build &next=2")
     view.rerender(view.tree(<HtmlAttachmentPreview attachment={file} />))
-    expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.4%2Bbuild%20%26next%3D2")
+    await waitFor(() => {
+      expect(view.getByTestId(tid.htmlPreviewFrame("a1"))).toHaveAttribute(
+        "src",
+        "https://preview.alook.page/_att/live_tok.sig?v=1.2.4%2Bbuild%20%26next%3D2",
+      )
+    })
     expect(view.owner.queryClient.getQueryCache().find({ queryKey: fileDownloadKey(view.owner, file), exact: true })).toBeUndefined()
     expect(file.url).toBe("/api/community/channels/c1/attachments/a1")
+
+    // Untrusted origin from server must fail closed into Retry UI and recover on Retry
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          previewUrl: "https://alook.ai/c/preview/channels/c1/attachments/a2?preview=html",
+          origin: "https://alook.ai",
+          expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+          },
+        },
+      ),
+    )
+    const untrustedFile = { ...file, id: "a2", url: "/api/community/channels/c1/attachments/a2" }
+    const untrustedView = setup(<HtmlAttachmentPreview attachment={untrustedFile} />, { seedTokens: [] })
+    await waitFor(() => expect(untrustedView.getByRole("alert")).toHaveTextContent("Preview didn't finish loading."))
+    expect(untrustedView.queryByTestId(tid.htmlPreviewFrame("a2"))).toBeNull()
+    fireEvent.click(untrustedView.getByRole("button", { name: "Retry" }))
+    const recoveredFrame = await untrustedView.findByTestId(tid.htmlPreviewFrame("a2"))
+    expect(recoveredFrame).toHaveAttribute("src", expect.stringMatching(/^https:\/\/preview\.alook\.page\/_att\//))
   })
   it("posts updated Alook theme without replacing the document", () => {
     const view = setup(), frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
@@ -188,9 +271,10 @@ describe("HTML attachment frame", () => {
     expect(disconnect).toHaveBeenCalled()
   })
   it("rejects a late message from a replaced attachment frame", () => {
-    const view = setup()
+    const second = { ...file, id: "a2", url: "/api/community/channels/c1/attachments/a2" }
+    const view = setup(<HtmlAttachmentPreview attachment={file} />, { seedTokens: [file, second] })
     const previous = (view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement).contentWindow
-    view.rerender(view.tree(<HtmlAttachmentPreview attachment={{ ...file, id: "a2", url: "/api/community/channels/c1/attachments/a2" }} />))
+    view.rerender(view.tree(<HtmlAttachmentPreview attachment={second} />))
     const current = view.getByTestId(tid.htmlPreviewFrame("a2")) as HTMLIFrameElement
     fireEvent(window, new MessageEvent("message", { origin: "null", source: previous, data: { type: "alook-html-ready" } }))
     fireEvent(window, new MessageEvent("message", { origin: "null", source: previous, data: { type: "alook-html-height", height: 999 } }))
@@ -204,6 +288,7 @@ describe("HTML attachment frame", () => {
     let intersect: IntersectionObserverCallback | undefined
     vi.stubGlobal("IntersectionObserver", class { constructor(callback: IntersectionObserverCallback) { intersect = callback } observe() {} unobserve() {} disconnect() {} })
     const view = setup(<MessageBodyView plugins={{}} text={"before\n\n[alook-html-preview](a1)\n\nafter"} attachments={[file]} />)
+    seedPreviewToken(view.owner, file, "", 1)
     const root = view.getByTestId(tid.htmlPreview("a1"))
     act(() => intersect!([{ target: root, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
     act(() => vi.advanceTimersByTime(15_000))
@@ -504,6 +589,7 @@ describe("HTML preview full message compositions", () => {
         <HtmlAttachmentPreview attachment={file} />
         <HtmlAttachmentPreview attachment={secondFile} />
       </>,
+      { seedTokens: [file, secondFile] },
     )
 
     expect(ioInstances).toHaveLength(1)
@@ -539,7 +625,7 @@ describe("HTML preview full message compositions", () => {
     expect(view.getByTestId(tid.htmlPreviewFrame("a2"))).toBeInTheDocument()
   })
 
-  it("renders inline and fullscreen iframe src matching the shared native WebView navigation contract", () => {
+  it("renders inline and fullscreen iframe src matching the isolated preview.alook.page WebView contract", () => {
     const contract = JSON.parse(
       readFileSync(
         resolve(import.meta.dirname, "../../../../../../desktop/src-tauri/native-webview-iframe-contract.json"),
@@ -550,23 +636,25 @@ describe("HTML preview full message compositions", () => {
         channelId: string
         attachmentId: string
         appVersion: string
-        expectedRelativeUrl: string
         allowedProduction: string[]
       }
     }
-    const { channelId, attachmentId, appVersion, expectedRelativeUrl, allowedProduction } = contract.inlineHtmlPreview
+    const { channelId, attachmentId, appVersion, allowedProduction } = contract.inlineHtmlPreview
     vi.stubEnv("NEXT_PUBLIC_APP_VERSION", appVersion)
 
     const rawUrl = attachmentUrl(channelId, attachmentId)
     expect(isNativeAllowedAppPath(new URL(rawUrl, "https://alook.ai").pathname)).toBe(false)
 
+    const expectedProdUrl = allowedProduction[0]!
     const contractFile = { ...file, id: attachmentId, url: rawUrl }
-    const view = setup(<HtmlAttachmentPreview attachment={contractFile} />)
+    const view = setup(<HtmlAttachmentPreview attachment={contractFile} />, {
+      seedTokens: [{ id: attachmentId, url: rawUrl, previewUrl: expectedProdUrl }],
+    })
     const inlineFrame = view.getByTestId(tid.htmlPreviewFrame(attachmentId)) as HTMLIFrameElement
     const inlineSrc = inlineFrame.getAttribute("src")
-    expect(inlineSrc).toBe(expectedRelativeUrl)
-    expect(allowedProduction).toContain(new URL(inlineSrc!, "https://alook.ai").href)
-    expect(isNativeAllowedAppPath(new URL(inlineSrc!, "https://alook.ai").pathname)).toBe(true)
+    expect(inlineSrc).toBe(expectedProdUrl)
+    expect(verifyHtmlPreviewUrl(inlineSrc!, "https://alook.ai").ok).toBe(true)
+    expect(isNativeAllowedAppPath(new URL(inlineSrc!).pathname)).toBe(false)
 
     frameMessage(inlineFrame, { type: "alook-html-ready" })
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
@@ -574,7 +662,7 @@ describe("HTML preview full message compositions", () => {
     const fullscreenFrame = allFrames.find((candidate) => candidate !== inlineFrame)
     expect(fullscreenFrame).toBeDefined()
     const fullscreenSrc = fullscreenFrame!.getAttribute("src")
-    expect(fullscreenSrc).toBe(expectedRelativeUrl)
-    expect(isNativeAllowedAppPath(new URL(fullscreenSrc!, "https://alook.ai").pathname)).toBe(true)
+    expect(fullscreenSrc).toBe(expectedProdUrl)
+    expect(verifyHtmlPreviewUrl(fullscreenSrc!, "https://alook.ai").ok).toBe(true)
   })
 })

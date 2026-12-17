@@ -2268,6 +2268,7 @@ describe("alook-api Wrangler route contract", () => {
       { pattern: '"alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
       { pattern: '"alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
       { pattern: '"alook.page/*"', zone_name: '"alook.page"' },
+      { pattern: '"preview.alook.page/*"', zone_name: '"alook.page"' },
     ])
     expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
     expect(readTomlTableEntries(prod, "[triggers]")).toEqual([
@@ -2286,6 +2287,7 @@ describe("alook-api Wrangler route contract", () => {
       { pattern: '"staging.alook.ai/p/*"', zone_name: '"alook.ai"' },
       { pattern: '"staging.alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
       { pattern: '"staging.alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
+      { pattern: '"staging-preview.alook.page/*"', zone_name: '"alook.page"' },
     ])
     expect(readTomlTableEntries(staging, "[env.staging.triggers]")).toEqual([
       { crons: "[]" },

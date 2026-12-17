@@ -60,6 +60,7 @@ function normalizeDocPathname(pathWithQuery: string): string | null {
 
 function isBlockedPreviewDocTarget(rawUrl: string, pathname: string): boolean {
   if (pathname === "/c/preview" || pathname.startsWith("/c/preview/")) return true
+  if (pathname === "/p" || pathname.startsWith("/p/")) return true
   if (pathname.startsWith("/api/community/")) {
     try {
       const parsed = new URL(rawUrl, "https://alook.invalid")

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useMemo, useRef, useState } from "react"
+import { preconnect } from "react-dom"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
 import { useThemeScope } from "@/lib/theme/theme-scope"
@@ -10,7 +11,15 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
-import { HTML_PREVIEW_SANDBOX, htmlAttachmentPreviewUrl } from "@/lib/community/media/html-preview-policy"
+import {
+  fetchHtmlPreviewToken,
+  HTML_PREVIEW_SANDBOX,
+  HTML_PREVIEW_TOKEN_GC_TIME_MS,
+  HTML_PREVIEW_TOKEN_STALE_TIME_MS,
+  isStaticFixtureHtmlPreviewUrl,
+  resolveHtmlPreviewPreconnectOrigin,
+  staticFixtureHtmlPreviewUrl,
+} from "@/lib/community/media/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
 import { useMessageSelectionQuoteHost } from "@/hooks/community/use-message-selection-quote"
@@ -133,6 +142,32 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     handleThumbPointerDown,
   } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
   const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
+  const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? ""
+  const isStaticFixture = isStaticFixtureHtmlPreviewUrl(attachment.url)
+  const staticUrl = isStaticFixture ? staticFixtureHtmlPreviewUrl(attachment.url, appVersion) : null
+  const [tokenAttempt, setTokenAttempt] = useState(0)
+  const preconnectOrigin = useMemo(
+    () => (isStaticFixture ? null : resolveHtmlPreviewPreconnectOrigin()),
+    [isStaticFixture],
+  )
+  if (mounted && preconnectOrigin) {
+    preconnect(preconnectOrigin)
+  }
+  const tokenQuery = useQuery({
+    queryKey: applicationKey(owner, "html-preview-token", id, attachment.url, appVersion, tokenAttempt),
+    enabled: mounted && !isStaticFixture,
+    staleTime: HTML_PREVIEW_TOKEN_STALE_TIME_MS,
+    gcTime: HTML_PREVIEW_TOKEN_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const token = captureApplicationOwner(owner)
+      assertApplicationOwner(token, signal)
+      const result = await fetchHtmlPreviewToken(attachment.url, { appVersion, signal })
+      assertApplicationOwner(token, signal)
+      return result
+    },
+  }, owner.queryClient)
+  const url = staticUrl ?? tokenQuery.data?.previewUrl ?? null
   const fontSheet = useQuery({
     queryKey: applicationKey(owner, "html-preview-fonts", fonts), enabled: mounted && fonts.length > 0,
     staleTime: Infinity, retry: false,
@@ -144,8 +179,9 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       return css
     },
   }, owner.queryClient).data
-  const { attempt, status, themeApplied, frameColorScheme, handleFrameLoad, error, retry } = useHtmlPreviewBridge({
+  const { attempt, status: bridgeStatus, themeApplied, frameColorScheme, handleFrameLoad, error: bridgeError, retry: retryBridge } = useHtmlPreviewBridge({
     mounted,
+    frameUrl: url,
     frameRef: frame,
     resolvedTheme,
     themeRevisionKey,
@@ -155,7 +191,13 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     onSelectionChange: selectionQuoteHost?.reportIframeSelection,
     onSelectionClear: selectionQuoteHost?.clearIframeSelection,
   })
-  const url = htmlAttachmentPreviewUrl(attachment.url, process.env.NEXT_PUBLIC_APP_VERSION ?? "")
+  const tokenError = !isStaticFixture && mounted && tokenQuery.isError
+  const error = bridgeError || tokenError
+  const status = error ? "error" : bridgeStatus
+  const retry = () => {
+    if (!isStaticFixture) setTokenAttempt((prev) => prev + 1)
+    retryBridge()
+  }
 
   const isDarkTheme = resolvedTheme !== undefined
     ? resolvedTheme === "dark"
@@ -179,7 +221,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       onPointerMove={handleRootPointerMove}
       onPointerLeave={handleRootPointerLeave}
       className="group/block relative m-0 block w-full min-w-0 max-w-full overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground"
-      style={!mounted ? { height: renderedHeight } : undefined}
+      style={!mounted || (!url && !error) ? { height: renderedHeight } : undefined}
     >
       {status === "ready" && (
         <MessageBlockActionBar
@@ -232,7 +274,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           </Button>
         </div>
       )}
-      {mounted && !error && <iframe
+      {mounted && !error && url && <iframe
         key={attempt}
         ref={frame}
         title={attachment.name}
@@ -284,13 +326,15 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         title={attachment.name}
         blockKind="html"
       >
-        <HtmlPreviewFullscreenFrame
-          name={attachment.name}
-          url={url}
-          resolvedTheme={resolvedTheme}
-          themeRevisionKey={themeRevisionKey}
-          fontSheet={fontSheet}
-        />
+        {url && (
+          <HtmlPreviewFullscreenFrame
+            name={attachment.name}
+            url={url}
+            resolvedTheme={resolvedTheme}
+            themeRevisionKey={themeRevisionKey}
+            fontSheet={fontSheet}
+          />
+        )}
       </MessageBlockFullscreenModal>
     </div>
   )
