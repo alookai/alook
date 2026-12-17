@@ -20,6 +20,8 @@ function writeFakeAgy(file: string, options: {
   clientInfoFile?: string;
   sessionNewError?: string;
   sessionNewResult?: Record<string, unknown>;
+  sessionNewResults?: Array<Record<string, unknown>>;
+  sessionCounterFile?: string;
   supportClose?: boolean;
 }) {
   const script = `#!${process.execPath}
@@ -29,6 +31,8 @@ const callsFile = ${JSON.stringify(options.callsFile ?? "")};
 const envFile = ${JSON.stringify(options.envFile ?? "")};
 const geminiDirFile = ${JSON.stringify(options.geminiDirFile ?? "")};
 const clientInfoFile = ${JSON.stringify(options.clientInfoFile ?? "")};
+const sessionCounterFile = ${JSON.stringify(options.sessionCounterFile ?? "")};
+const sessionNewResults = ${JSON.stringify(options.sessionNewResults ?? null)};
 if (callsFile) fs.appendFileSync(callsFile, process.argv.slice(2).join(' ') + '\\n');
 if (envFile) fs.appendFileSync(envFile, String(process.env.AGY_CLI_DISABLE_AUTO_UPDATE) + '\\n');
 if (process.argv.includes('--version')) {
@@ -40,7 +44,7 @@ if (process.argv.includes('--help')) {
   ${options.hangHelp ? "setInterval(() => {}, 1000);" : ""}
 } else if (process.argv[2] === 'acp') {
   const dirIndex = process.argv.indexOf('--gemini-dir');
-  if (geminiDirFile && dirIndex !== -1) fs.writeFileSync(geminiDirFile, process.argv[dirIndex + 1] || '');
+  if (geminiDirFile && dirIndex !== -1) fs.appendFileSync(geminiDirFile, (process.argv[dirIndex + 1] || '') + '\\n');
   const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\\n');
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (!line.trim()) return;
@@ -60,7 +64,13 @@ if (process.argv.includes('--help')) {
       if (err) {
         send({ id: msg.id, error: { code: -32000, message: err } });
       } else {
-        send({ id: msg.id, result: ${JSON.stringify(options.sessionNewResult ?? {
+        let sequencedResult = null;
+        if (Array.isArray(sessionNewResults) && sessionCounterFile) {
+          const prev = fs.existsSync(sessionCounterFile) ? Number(fs.readFileSync(sessionCounterFile, 'utf8').trim() || '0') : 0;
+          fs.writeFileSync(sessionCounterFile, String(prev + 1));
+          sequencedResult = sessionNewResults[Math.min(prev, sessionNewResults.length - 1)] ?? null;
+        }
+        send({ id: msg.id, result: sequencedResult ?? ${JSON.stringify(options.sessionNewResult ?? {
           sessionId: "probe-session",
           models: {
             currentModelId: "gemini-4-neon-high",
@@ -306,5 +316,46 @@ describe("AGY pure ACP model catalog", () => {
 
     writeFakeAgy(command, { version: "1.5.17", serverVersion: "1.5.0" });
     expect(await sdk.probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_version_unsupported" } });
+  });
+
+  it.skipIf(process.platform === "win32")("retries ACP model catalog probe once on transient empty catalog and cleans up both isolated temp dirs", async () => {
+    const root = directory();
+    const command = join(root, "agy");
+    const geminiDirFile = join(root, "gemini-dirs");
+    const sessionCounterFile = join(root, "session-count");
+    writeFakeAgy(command, {
+      version: "1.5.32",
+      geminiDirFile,
+      sessionCounterFile,
+      sessionNewResults: [
+        {
+          sessionId: "probe-empty",
+          modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+          configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }] }],
+        },
+        {
+          sessionId: "probe-ok",
+          configOptions: [{
+            id: "model",
+            category: "model",
+            type: "select",
+            currentValue: "gemini-4-neon",
+            options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+          }],
+        },
+      ],
+    });
+    const result = await probeAgy(command, true);
+    expect(result).toMatchObject({
+      status: "healthy",
+      version: "1.5.32",
+      reasoning: {
+        defaultModelId: "gemini-4-neon",
+        models: [{ id: "gemini-4-neon", displayName: "Gemini 4 Neon" }],
+      },
+    });
+    const usedDirs = readFileSync(geminiDirFile, "utf8").trim().split("\n").filter(Boolean);
+    expect(usedDirs).toHaveLength(2);
+    for (const dir of usedDirs) expect(existsSync(dir)).toBe(false);
   });
 });

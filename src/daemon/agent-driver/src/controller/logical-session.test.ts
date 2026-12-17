@@ -68,6 +68,7 @@ class FakeDriver implements BackendAdapter {
   spawnGate?: Promise<void>;
   sdkOpenGate?: Promise<void>;
   laneOverride?: RuntimeLane;
+  laneFactory?: (ctx: AdapterLaunchContext) => RuntimeLane;
   promptAdmissionTimeoutMs?: number;
   beginTurn: (() => string) | undefined = () => {
     this.currentTerminalOwner = `${this.id}:test:${++this.terminalSequence}`;
@@ -82,6 +83,7 @@ class FakeDriver implements BackendAdapter {
     return { sessionFiles: { capability: "unavailable" as const, items: [] }, recentProjects: [] };
   }
   async openLane(ctx: AdapterLaunchContext, options?: RuntimeLaneOpenOptions): Promise<RuntimeLane> {
+    if (this.laneFactory) return this.laneFactory(ctx);
     if (this.laneOverride) return this.laneOverride;
     if (this.execution.transport.kind === "in_process_sdk") return this.createSdkLane(ctx);
     return createProcessLane(this, ctx, {
@@ -142,6 +144,7 @@ class ControlledRuntimeLane implements RuntimeLane {
   startAdmission: LaneAdmission = { ok: true, acceptedAs: "prompt", receipt: "claude:test:1" };
   sendAdmission: LaneAdmission = { ok: true, acceptedAs: "prompt", receipt: "claude:test:2" };
   startPromise?: Promise<LaneAdmission>;
+  startImpl?: (input: LaneStartInput) => Promise<LaneAdmission>;
   sendPromise?: Promise<LaneAdmission>;
   sendImpl?: (input: LaneSendInput) => Promise<LaneAdmission>;
   onStart?: (input: LaneStartInput) => void;
@@ -160,6 +163,7 @@ class ControlledRuntimeLane implements RuntimeLane {
   }
   start(input: LaneStartInput): Promise<LaneAdmission> {
     this.onStart?.(input);
+    if (this.startImpl) return this.startImpl(input);
     return this.startPromise ?? Promise.resolve(this.startAdmission);
   }
   send(input: LaneSendInput): Promise<LaneAdmission> {
@@ -413,6 +417,8 @@ function makeSession<Id extends BuiltinBackendId>(
     instructions?: string;
     execution?: BackendExecution;
     lane?: RuntimeLane;
+    laneFactory?: (ctx: AdapterLaunchContext) => RuntimeLane;
+    transientStartRetryDelaysMs?: readonly number[];
     authoritativeOwner?: boolean;
     capabilities?: BackendCapabilities;
     promptAdmissionTimeoutMs?: number;
@@ -422,6 +428,7 @@ function makeSession<Id extends BuiltinBackendId>(
 ) {
   const driver = new FakeDriver(backend, options.execution ?? executionFor(backend));
   driver.laneOverride = options.lane;
+  driver.laneFactory = options.laneFactory;
   driver.promptAdmissionTimeoutMs = options.promptAdmissionTimeoutMs;
   if (options.authoritativeOwner) driver.beginTurn = undefined;
   const baseHost = createFakeAgentDriverHost(options.prepared);
@@ -453,6 +460,7 @@ function makeSession<Id extends BuiltinBackendId>(
     host,
     prepared,
     options.timeout ?? 100,
+    options.transientStartRetryDelaysMs,
   );
   return { session, driver, host };
 }
@@ -3127,5 +3135,150 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
     } finally {
       await session.stop({ reason: "shutdown", forceAfterMs: 0 });
     }
+  });
+});
+
+describe("LogicalAgentSession generic transient cold-start retry", () => {
+  it("retries transient_start_failure and pre-session_init transport errors with a fresh lane while preserving resumeSessionId", async () => {
+    const openedLanes: ControlledRuntimeLane[] = [];
+    const seenSessionIds: Array<string | undefined> = [];
+    const { session } = makeSession("cursor", {
+      resumeSessionId: "saved-session-1",
+      transientStartRetryDelaysMs: [0, 0],
+      laneFactory: (ctx) => {
+        seenSessionIds.push(ctx.config.sessionId);
+        const lane = new ControlledRuntimeLane();
+        const attempt = openedLanes.length;
+        openedLanes.push(lane);
+        if (attempt === 0) {
+          lane.startAdmission = { ok: false, reason: "transient_start_failure", error: "model catalog temporarily unavailable" };
+        } else if (attempt === 1) {
+          lane.startImpl = async () => {
+            throw new Error("Post https://api.example.com/v1: unexpected EOF");
+          };
+        } else {
+          lane.startImpl = async () => {
+            lane.emit({ kind: "session_init", sessionId: "saved-session-1", acquisition: { status: "resumed", evidence: "native_api" } });
+            return { ok: true, acceptedAs: "prompt", receipt: "cursor:test:1" };
+          };
+        }
+        return lane;
+      },
+    });
+    const events: AgentEvent<BuiltinBackendSpecs, "cursor">[] = [];
+    const collecting = (async () => { for await (const event of session.events) events.push(event); })();
+    try {
+      const receipt = await session.start({ id: "m1", kind: "user", text: "hello" });
+      expect(receipt).toMatchObject({ status: "accepted", commandId: "m1" });
+      expect(openedLanes).toHaveLength(3);
+      expect(seenSessionIds).toEqual(["saved-session-1", "saved-session-1", "saved-session-1"]);
+      expect(openedLanes[0]!.stop).toHaveBeenCalledTimes(1);
+      expect(openedLanes[1]!.stop).toHaveBeenCalledTimes(1);
+      expect(openedLanes[2]!.stop).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(events.filter((event) => event.type === "session_started")).toEqual([
+        expect.objectContaining({ type: "session_started", backendSessionId: "saved-session-1" }),
+      ]));
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await collecting;
+    }
+  });
+
+  it("does not retry after session_init has been emitted or on non-transient/OS errors", async () => {
+    const postInitLanes: ControlledRuntimeLane[] = [];
+    const { session: postInitSession } = makeSession("cursor", {
+      transientStartRetryDelaysMs: [0, 0],
+      laneFactory: () => {
+        const lane = new ControlledRuntimeLane();
+        postInitLanes.push(lane);
+        lane.startImpl = async () => {
+          lane.emit({ kind: "session_init", sessionId: "already-open" });
+          throw new Error("socket hang up");
+        };
+        return lane;
+      },
+    });
+    const postInitReceipt = await postInitSession.start({ id: "m1", kind: "user", text: "hello" });
+    expect(postInitReceipt).toMatchObject({ status: "rejected", reason: "runtime_unavailable", error: { code: "failed_to_start" } });
+    expect(postInitLanes).toHaveLength(1);
+
+    for (const reason of ["incompatible_configuration", "authentication", "reset_required"] as const) {
+      const lanes: ControlledRuntimeLane[] = [];
+      const { session } = makeSession("cursor", {
+        transientStartRetryDelaysMs: [0, 0],
+        laneFactory: () => {
+          const lane = new ControlledRuntimeLane();
+          lanes.push(lane);
+          lane.startAdmission = { ok: false, reason, error: `structured ${reason}` };
+          return lane;
+        },
+      });
+      const receipt = await session.start({ id: `m-${reason}`, kind: "user", text: "hello" });
+      expect(receipt).toMatchObject({ status: "rejected", reason: "runtime_unavailable" });
+      expect(lanes).toHaveLength(1);
+    }
+
+    const enoentLanes: ControlledRuntimeLane[] = [];
+    const { session: enoentSession } = makeSession("cursor", {
+      transientStartRetryDelaysMs: [0, 0],
+      laneFactory: () => {
+        const lane = new ControlledRuntimeLane();
+        enoentLanes.push(lane);
+        lane.startImpl = async () => {
+          throw Object.assign(new Error("spawn cursor-agent ENOENT"), { code: "ENOENT" });
+        };
+        return lane;
+      },
+    });
+    const enoentReceipt = await enoentSession.start({ id: "m-enoent", kind: "user", text: "hello" });
+    expect(enoentReceipt).toMatchObject({ status: "rejected", reason: "runtime_unavailable", error: { code: "failed_to_start" } });
+    expect(enoentLanes).toHaveLength(1);
+  });
+
+  it("surfaces retryable failed_to_start on retry exhaustion and cancels backoff immediately on stop()", async () => {
+    const exhaustedLanes: ControlledRuntimeLane[] = [];
+    const { session: exhausted } = makeSession("cursor", {
+      transientStartRetryDelaysMs: [0, 0],
+      laneFactory: () => {
+        const lane = new ControlledRuntimeLane();
+        exhaustedLanes.push(lane);
+        lane.startAdmission = { ok: false, reason: "transient_start_failure", error: "catalog temporarily unavailable" };
+        return lane;
+      },
+    });
+    const exhaustedReceipt = await exhausted.start({ id: "m1", kind: "user", text: "hello" });
+    expect(exhaustedReceipt).toMatchObject({
+      status: "rejected",
+      reason: "runtime_unavailable",
+      error: {
+        category: "process",
+        code: "failed_to_start",
+        retryable: true,
+        message: "catalog temporarily unavailable",
+      },
+    });
+    expect(exhaustedLanes).toHaveLength(3);
+    for (const lane of exhaustedLanes) expect(lane.stop).toHaveBeenCalledTimes(1);
+
+    let firstStopped!: () => void;
+    const firstStoppedPromise = new Promise<void>((resolve) => { firstStopped = resolve; });
+    const cancelledLanes: ControlledRuntimeLane[] = [];
+    const { session: cancelled } = makeSession("cursor", {
+      transientStartRetryDelaysMs: [10_000, 10_000],
+      laneFactory: () => {
+        const lane = new ControlledRuntimeLane();
+        cancelledLanes.push(lane);
+        lane.stop.mockImplementationOnce(async () => { firstStopped(); });
+        lane.startAdmission = { ok: false, reason: "transient_start_failure", error: "catalog temporarily unavailable" };
+        return lane;
+      },
+    });
+    const startedAt = Date.now();
+    const starting = cancelled.start({ id: "m-cancel", kind: "user", text: "hello" });
+    await firstStoppedPromise;
+    await cancelled.stop({ reason: "owner_request", forceAfterMs: 0 });
+    expect(await starting).toEqual({ status: "rejected", reason: "closed" });
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(cancelledLanes).toHaveLength(1);
   });
 });

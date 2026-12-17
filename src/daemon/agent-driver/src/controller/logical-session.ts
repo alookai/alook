@@ -87,6 +87,7 @@ implements AgentSession<Specs, Id> {
     host: AgentDriverHost,
     prepared: PreparedExecutionResource,
     hostReleaseTimeoutMs: number,
+    transientStartRetryDelaysMs?: readonly number[],
   ) {
     this.capabilities = capabilities;
     const behavior = this.capabilities as BackendCapabilities;
@@ -109,6 +110,7 @@ implements AgentSession<Specs, Id> {
       host,
       prepared,
       hostReleaseTimeoutMs,
+      ...(transientStartRetryDelaysMs ? { transientStartRetryDelaysMs } : {}),
       sessionInstanceId: this.sessionInstanceId,
       turnSilence,
       eventQueue: this.eventQueue,

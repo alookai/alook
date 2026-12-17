@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAgentDriverSdk } from "@alook/agent-driver";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import type { DaemonAgentSession } from "../manager/index.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
@@ -2641,5 +2642,107 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(runtime.listCloneSnapshots("bot-1").map((c) => c.handle)).toEqual([c2.handle]);
 
     await runtime.closeAll();
+  });
+
+  it.skipIf(process.platform === "win32")("brand-new clone backed by real LogicalAgentSession survives transient empty-catalog cold start without deleting the clone", async () => {
+    const stateDir = makeTmpDir("alook-clones-transient-start-state-");
+    const mainDir = makeTmpDir("alook-clones-transient-start-main-");
+    const fakeBinDir = makeTmpDir("alook-clones-transient-start-bin-");
+    const counterFile = path.join(fakeBinDir, "attempt-count");
+    const fakeCursor = path.join(fakeBinDir, "cursor-agent");
+    fs.writeFileSync(fakeCursor, `#!${process.execPath}
+const fs = require("node:fs");
+const readline = require("node:readline");
+const counterFile = ${JSON.stringify(counterFile)};
+const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\\n");
+const modelOption = { value: "gpt-5.6-sol", name: "GPT 5.6" };
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [{ id: "cursor_login" }] } });
+  } else if (msg.method === "authenticate") {
+    send({ id: msg.id, result: {} });
+  } else if (msg.method === "session/new") {
+    const attempt = fs.existsSync(counterFile) ? Number(fs.readFileSync(counterFile, "utf8").trim() || "0") : 0;
+    fs.writeFileSync(counterFile, String(attempt + 1));
+    send({
+      id: msg.id,
+      result: {
+        sessionId: "cursor-clone-sess-" + attempt,
+        configOptions: [{
+          id: "model",
+          type: "select",
+          currentValue: attempt === 0 ? "" : "gpt-5.6-sol",
+          options: attempt === 0 ? [] : [modelOption],
+        }],
+      },
+    });
+  } else if (msg.method === "session/set_config_option") {
+    send({ id: msg.id, result: { configOptions: [{ id: "model", type: "select", currentValue: String(msg.params?.value), options: [modelOption] }] } });
+  } else if (msg.method === "session/prompt") {
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`, { mode: 0o755 });
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const errors: unknown[] = [];
+    const mainDeliveries: string[] = [];
+    const sdk = createAgentDriverSdk();
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Alli#6011",
+        name: "Alli",
+        runnerKey: "rk_alli",
+        online: true,
+        backendId: "cursor",
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ workingDirectory, standingPrompt, clone }) => {
+        const opened = await sdk.open({
+          backend: "cursor",
+          config: { command: fakeCursor, model: { kind: "named", name: "gpt-5.6-sol" } },
+          launch: {
+            workingDirectory,
+            instructions: { format: "markdown", content: standingPrompt },
+            launchId: `clone-${clone.handle}`,
+          },
+        });
+        if (!opened.ok) throw new Error(opened.error.message);
+        return adaptDaemonSessionForClone(opened.session as unknown as DaemonAgentSession, {
+          backendId: "cursor",
+          configuredModel: "gpt-5.6-sol",
+        });
+      },
+      deliverToMain: (_agentId, msg) => {
+        mainDeliveries.push(msg.text);
+        return true;
+      },
+      onError: (_agentId, _handle, err) => errors.push(err),
+    });
+
+    try {
+      runtime.sendMessage("bot-alli", { isMain: true }, { threadSeq: null, text: "Root task" });
+      const created = await runtime.createClone("bot-alli", "Transient cold start survival");
+      runtime.sendMessage("bot-alli", { isMain: true }, { threadSeq: 1, text: `@${created.handle} run task` });
+
+      await vi.waitFor(() => {
+        const snap = runtime.listCloneSnapshots("bot-alli");
+        expect(snap).toHaveLength(1);
+        expect(snap[0]!.status).toBe("idle");
+        expect(runtime.store.getClone("bot-alli", created.handle)?.externalSessionId).toBe("cursor-clone-sess-1");
+      }, { timeout: 5_000 });
+
+      expect(Number(fs.readFileSync(counterFile, "utf8").trim())).toBe(2);
+      expect(errors).toEqual([]);
+      expect(mainDeliveries).toEqual([]);
+    } finally {
+      await runtime.closeAll();
+    }
   });
 });

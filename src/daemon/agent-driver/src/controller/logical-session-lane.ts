@@ -18,13 +18,49 @@ import {
   driverError,
   inputReferences,
   StructuredLaneAdmissionError,
+  TransientStartFailureError,
 } from "./logical-session-types.js";
 import type { LaneStopSettlement, LogicalSessionContext } from "./logical-session-types.js";
 import { emitSessionEvent } from "./logical-session-events.js";
 
+const DEFAULT_TRANSIENT_START_RETRY_DELAYS_MS: readonly number[] = [500, 1_500];
+const DEFINITIVE_OS_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "EISDIR", "ENOTDIR"]);
+const TRANSIENT_START_ERROR_RE = /\b(?:EOF|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND)\b|socket hang up|fetch failed|connection reset|unexpected eof/i;
+
+function isTransientStartError(error: unknown): boolean {
+  if (error instanceof TransientStartFailureError) return true;
+  if (error instanceof StructuredLaneAdmissionError) return false;
+  if (!(error instanceof Error)) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  if (typeof code === "string" && DEFINITIVE_OS_ERROR_CODES.has(code)) return false;
+  if (typeof code === "string" && TRANSIENT_START_ERROR_RE.test(code)) return true;
+  return TRANSIENT_START_ERROR_RE.test(error.message);
+}
+
+function waitStartRetryDelay<Specs, Id extends BackendId<Specs>>(
+  ctx: LogicalSessionContext<Specs, Id>,
+  delayMs: number,
+  generation: number,
+): Promise<void> {
+  if (delayMs <= 0 || !isOpenCurrent(ctx, generation)) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      if (ctx.cancelStartRetry === finish) ctx.cancelStartRetry = undefined;
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    timer.unref?.();
+    ctx.cancelStartRetry = finish;
+  });
+}
+
 export function enterStopping<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
 ): string {
+  const cancelStartRetry = ctx.cancelStartRetry;
+  ctx.cancelStartRetry = undefined;
+  cancelStartRetry?.();
   if (ctx.state !== "stopping") {
     ctx.state = "stopping";
     ctx.lifecycleGeneration += 1;
@@ -97,6 +133,34 @@ export async function openPhysicalLane<Specs, Id extends BackendId<Specs>>(
     && !(ctx.backendSessionId ?? ctx.launch.resumeSessionId)
       ? `<alook_context>\n${ctx.launch.instructions.trim()}\n</alook_context>\n\n${prompt}`
       : prompt;
+  const retryDelays = ctx.transientStartRetryDelaysMs ?? DEFAULT_TRANSIENT_START_RETRY_DELAYS_MS;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await openPhysicalLaneOnce(ctx, effectivePrompt, generation);
+    } catch (error) {
+      const sawSessionInit = ctx.turnAdmission?.pendingEvents.some((entry) => entry.event.kind === "session_init") ?? false;
+      if (!isOpenCurrent(ctx, generation) || sawSessionInit || attempt >= retryDelays.length || !isTransientStartError(error)) {
+        throw error;
+      }
+      const failedLane = ctx.lane;
+      if (failedLane) {
+        ctx.lane = null;
+        await settleLaneStop(ctx, failedLane, "failed_start", 0);
+      }
+      if (ctx.turnAdmission) ctx.turnAdmission.pendingEvents.length = 0;
+      ctx.turnError = undefined;
+      if (!isOpenCurrent(ctx, generation)) return null;
+      await waitStartRetryDelay(ctx, retryDelays[attempt]!, generation);
+      if (!isOpenCurrent(ctx, generation)) return null;
+    }
+  }
+}
+
+async function openPhysicalLaneOnce<Specs, Id extends BackendId<Specs>>(
+  ctx: LogicalSessionContext<Specs, Id>,
+  effectivePrompt: string,
+  generation: number,
+): Promise<LaneAdmission | null> {
   const launchCtx = buildInternalContext(ctx, effectivePrompt);
   const lane = await ctx.adapter.openLane(launchCtx, {
     onRawStdoutLine: (text) => ctx.host.onRawOutput({
@@ -139,6 +203,9 @@ export async function openPhysicalLane<Specs, Id extends BackendId<Specs>>(
     }
     if (admission.reason === "authentication") {
       throw new StructuredLaneAdmissionError("authentication_required", admission.error ?? admission.reason);
+    }
+    if (admission.reason === "transient_start_failure") {
+      throw new TransientStartFailureError(admission.error ?? admission.reason);
     }
     throw new Error(admission.error ?? admission.reason);
   }

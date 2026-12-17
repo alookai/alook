@@ -26,7 +26,11 @@ export async function cursorSdkWorker(init: SdkWorkerInit, emit: (event: Adapter
   if (!init.sessionId && !init.config.model) throw Object.assign(new Error("Cursor SDK requires an explicit local model selection"), { code: "incompatible_configuration" });
   let model = init.config.model ? { id: init.config.model } as { id: string; params?: { id: string; value: string }[] } : undefined;
   if (init.config.reasoningEffort) {
-    const native = (await sdk.Cursor.models.list()).find((entry: any) => entry.id === init.config.model);
+    const availableModels = await sdk.Cursor.models.list();
+    if (!Array.isArray(availableModels) || availableModels.length === 0) {
+      throw Object.assign(new Error("Cursor SDK model catalog is temporarily unavailable"), { code: "transient_start_failure" });
+    }
+    const native = availableModels.find((entry: any) => entry.id === init.config.model);
     const parameter = native?.parameters?.find((item: any) => /reason|effort|thinking/i.test(item.id));
     if (!model || !parameter?.values?.some((item: any) => item.value === init.config.reasoningEffort)) {
       throw Object.assign(new Error("Cursor SDK did not advertise the selected reasoning effort"), { code: "incompatible_configuration" });

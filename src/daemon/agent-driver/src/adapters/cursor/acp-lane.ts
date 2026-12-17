@@ -9,6 +9,7 @@ import {
   ACP_PROMPT_STOP_REASONS,
   AcpIncompatibleError,
   AcpLaneBase,
+  AcpTransientStartError,
   type AcpBasePromptRequest,
   type AcpLaneBaseOptions,
   type AcpProcessFactory,
@@ -109,6 +110,9 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
       throw new AcpIncompatibleError("Installed Cursor ACP does not support model configuration");
     }
     const options = flattenCursorAcpSelectOptions(modelConfig.options);
+    if (options.length === 0) {
+      throw new AcpTransientStartError("Cursor ACP model catalog is temporarily unavailable");
+    }
     const match = options.find((option) => option.value === requestedModel);
     if (!match) {
       throw new AcpIncompatibleError(`Configured Cursor model is unavailable through ACP: ${requestedModel}`);
