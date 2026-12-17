@@ -1,7 +1,5 @@
 import { createHmac } from "node:crypto"
-import { readdirSync, readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { DatabaseSync, type SQLInputValue } from "node:sqlite"
+import type { DatabaseSync } from "node:sqlite"
 import { Hono } from "hono"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
@@ -14,120 +12,14 @@ import {
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
   verifyCompactSessionDataCookie,
 } from "./services/session-auth"
+import {
+  createBudgetedD1,
+  createMigratedBudgetSqlite,
+  signBetterAuthSessionCookie,
+} from "../../shared/test/helpers/budget-d1"
 import type { ApiEnv, AppEnv } from "./types"
 
 const TEST_SECRET = "wave1-budget-gate-secret-364"
-const MIGRATIONS_DIR = resolve(import.meta.dirname, "../../web/migrations")
-
-interface BudgetCounters {
-  d1Waves: number
-  d1Queries: number
-  sqlLog: string[]
-  withSessionModes: string[]
-  wsDoRpcs: Array<{ path: string; method: string; body: unknown }>
-}
-
-function createBudgetedD1(sqlite: DatabaseSync) {
-  const counters: BudgetCounters = {
-    d1Waves: 0,
-    d1Queries: 0,
-    sqlLog: [],
-    withSessionModes: [],
-    wsDoRpcs: [],
-  }
-  let inFlight = 0
-  let waveOpen = false
-
-  const enterWave = async <T>(fn: () => T): Promise<T> => {
-    if (!waveOpen) {
-      counters.d1Waves += 1
-      waveOpen = true
-    }
-    inFlight += 1
-    await Promise.resolve()
-    try {
-      return fn()
-    } finally {
-      inFlight -= 1
-      if (inFlight === 0) waveOpen = false
-    }
-  }
-
-  const normalizeBindings = (args: unknown[]): SQLInputValue[] =>
-    args.map((v) => (typeof v === "boolean" ? Number(v) : (v as SQLInputValue)))
-
-  const d1 = {
-    withSession(mode?: string) {
-      counters.withSessionModes.push(mode ?? "default")
-      return d1
-    },
-    prepare(sqlText: string) {
-      let params: SQLInputValue[] = []
-      const stmt = {
-        bind(...args: unknown[]) {
-          params = normalizeBindings(args)
-          return stmt
-        },
-        all() {
-          return enterWave(() => {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            const results = sqlite.prepare(sqlText).all(...params)
-            return { success: true, results, meta: { changes: 0, last_row_id: 0 } }
-          })
-        },
-        first() {
-          return enterWave(() => {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            return sqlite.prepare(sqlText).get(...params) ?? null
-          })
-        },
-        run() {
-          return enterWave(() => {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            const r = sqlite.prepare(sqlText).run(...params)
-            return { success: true, results: [], meta: { changes: r.changes, last_row_id: r.lastInsertRowid } }
-          })
-        },
-        raw() {
-          return enterWave(() => {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            const s = sqlite.prepare(sqlText)
-            s.setReturnArrays(true)
-            return s.all(...params)
-          })
-        },
-      }
-      return stmt
-    },
-    async batch(stmts: Array<{ all: () => Promise<unknown> }>) {
-      return enterWave(() => Promise.all(stmts.map((s) => s.all())))
-    },
-    async exec(sqlText: string) {
-      return enterWave(() => {
-        counters.d1Queries += 1
-        counters.sqlLog.push(sqlText)
-        sqlite.exec(sqlText)
-        return { count: 1, duration: 0 }
-      })
-    },
-  } as unknown as D1Database
-
-  const reset = () => {
-    counters.d1Waves = 0
-    counters.d1Queries = 0
-    counters.sqlLog.length = 0
-    counters.withSessionModes.length = 0
-    counters.wsDoRpcs.length = 0
-    inFlight = 0
-    waveOpen = false
-  }
-
-  return { d1, counters, reset }
-}
 
 describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates (alook-api)", () => {
   let sqlite: DatabaseSync
@@ -137,8 +29,7 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates (alook
   const nowIso = new Date().toISOString()
   const futureIso = new Date(Date.now() + 30 * 86_400_000).toISOString()
 
-  const signCookie = (token: string) =>
-    `__Secure-better-auth.session_token=${encodeURIComponent(token + "." + createHmac("sha256", TEST_SECRET).update(token).digest("base64"))}`
+  const signCookie = (token: string) => signBetterAuthSessionCookie(token, TEST_SECRET, true)
 
   const makeSignedSessionDataCookie = (token: string, userId: string, email: string) => {
     const expiresAt = Date.now() + 300_000
@@ -159,11 +50,7 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates (alook
   }
 
   beforeAll(async () => {
-    sqlite = new DatabaseSync(":memory:")
-    sqlite.exec("PRAGMA foreign_keys = ON;")
-    for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {
-      sqlite.exec(readFileSync(resolve(MIGRATIONS_DIR, file), "utf8"))
-    }
+    sqlite = createMigratedBudgetSqlite()
 
     const insertUser = sqlite.prepare(
       `INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt)

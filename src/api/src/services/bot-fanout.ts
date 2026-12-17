@@ -1,49 +1,14 @@
 import { createLogger, WS_EVENTS } from "@alook/shared"
-import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { broadcastToUsers, type ApiBroadcastDeps } from "./broadcast"
-import { broadcastSplitBotProfileUpdate, type ApiFanoutDeps } from "./fanout"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { broadcastToUsers } from "./broadcast"
+import {
+  broadcastSplitBotProfileUpdate,
+  getProfileAudience,
+  trackLifetime,
+  type ApiFanoutDeps,
+} from "./fanout"
 
 const log = createLogger({ service: "api-community-bot-fanout" })
-
-function trackLifetime(deps: ApiBroadcastDeps, work: Promise<unknown>): void {
-  if (!deps.executionCtx) return
-  try {
-    deps.executionCtx.waitUntil(work)
-  } catch {
-    // Non-CF test context
-  }
-}
-
-async function getProfileAudience(
-  db: Database,
-  userId: string,
-  ownerUserId?: string | null,
-): Promise<string[]> {
-  const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
-    withD1Retry(() => queries.communityMember.getCoMemberUserIds(db, userId), {
-      route: "bot-fanout:co-members",
-    }),
-    withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, userId), {
-      route: "bot-fanout:friends",
-    }),
-    withD1Retry(() => queries.communityDm.listDmPeerUserIds(db, userId), {
-      route: "bot-fanout:dm-peers",
-    }),
-    withD1Retry(() => queries.communityDm.listGroupDmPeerUserIds(db, userId), {
-      route: "bot-fanout:group-dm-peers",
-    }),
-  ])
-  return [
-    ...new Set([
-      userId,
-      ...coMembers,
-      ...friends,
-      ...dmPeers,
-      ...groupDmPeers,
-      ...(ownerUserId ? [ownerUserId] : []),
-    ]),
-  ]
-}
 
 export function fanOutBotIdentityUpdate(
   deps: ApiFanoutDeps,
@@ -54,7 +19,7 @@ export function fanOutBotIdentityUpdate(
 ): Promise<void> {
   const work = (async () => {
     try {
-      const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+      const audience = await getProfileAudience(deps.db, userId, ownerUserId, "bot-fanout")
       if (audience.length === 0) return
       await broadcastToUsers(deps, audience, {
         type: WS_EVENTS.IDENTITY_UPDATE,
@@ -130,9 +95,6 @@ export async function fanOutServerBotVisibilityToggle(
           })
           return
         }
-        // R2-P1-1: Only send `kind: "human"` / `ownerUserId: null` to server members who do NOT
-        // have global bot visibility (owner, accepted friends, or co-members of another visible server)
-        // so toggling `hideMyBots: true` in one server never clobbers Home/DM global bot caches.
         const [friends, visibleCoMembers] = await Promise.all([
           withD1Retry(() => queries.communityFriendship.getFriendUserIds(deps.db, bot.id), {
             route: "bot-fanout:server-toggle-friends",
@@ -149,10 +111,7 @@ export async function fanOutServerBotVisibilityToggle(
         ])
         const hiddenOnly = memberUserIds.filter((uid) => !keepGlobalVisible.has(uid))
         if (hiddenOnly.length === 0) return
-        await broadcastSplitBotProfileUpdate(deps, bot, {
-          visible: [],
-          hiddenOnly,
-        })
+        await broadcastSplitBotProfileUpdate(deps, bot, { visible: [], hiddenOnly })
       }),
     )
   } catch (error) {
@@ -171,7 +130,7 @@ export async function fanOutBotPresenceUpdate(
   ownerUserId?: string | null,
 ): Promise<void> {
   try {
-    const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+    const audience = await getProfileAudience(deps.db, userId, ownerUserId, "bot-fanout")
     if (audience.length === 0) return
     await broadcastToUsers(deps, audience, {
       type: WS_EVENTS.PRESENCE_UPDATE,

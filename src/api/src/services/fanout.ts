@@ -1,4 +1,10 @@
-import { createLogger, projectSplitBotProfileEvents, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import {
+  createLogger,
+  projectSplitBotProfileEvents,
+  runBoundedTasks,
+  WS_EVENTS,
+  type CommunityWsEvent,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import {
   broadcastCommunityDeliveries,
@@ -22,7 +28,7 @@ export interface ApiFanoutDeps extends ApiBroadcastDeps {
 
 type BroadcastableEvent = CommunityWsEvent & { type: string }
 
-function trackLifetime(deps: ApiBroadcastDeps, work: Promise<unknown>): void {
+export function trackLifetime(deps: ApiBroadcastDeps, work: Promise<unknown>): void {
   if (!deps.executionCtx) return
   try {
     deps.executionCtx.waitUntil(work)
@@ -241,38 +247,30 @@ export function publishServerMemberLeaves(
           )
         : []),
     ]
-    const concurrency = Math.min(MEMBER_LEAVE_FANOUT_MAX_ACTIVE, tasks.length)
-    let next = 0
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        while (next < tasks.length) {
-          const index = next++
-          await tasks[index]!()
-        }
-      }),
-    )
+    await runBoundedTasks(tasks, MEMBER_LEAVE_FANOUT_MAX_ACTIVE)
   })()
   trackLifetime(deps, work)
   return work
 }
 
-async function getProfileAudience(
+export async function getProfileAudience(
   db: Database,
   userId: string,
   ownerUserId?: string | null,
+  routePrefix = "fanout",
 ): Promise<string[]> {
   const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
     withD1Retry(() => queries.communityMember.getCoMemberUserIds(db, userId), {
-      route: "fanout:co-members",
+      route: `${routePrefix}:co-members`,
     }),
     withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, userId), {
-      route: "fanout:friends",
+      route: `${routePrefix}:friends`,
     }),
     withD1Retry(() => queries.communityDm.listDmPeerUserIds(db, userId), {
-      route: "fanout:dm-peers",
+      route: `${routePrefix}:dm-peers`,
     }),
     withD1Retry(() => queries.communityDm.listGroupDmPeerUserIds(db, userId), {
-      route: "fanout:group-dm-peers",
+      route: `${routePrefix}:group-dm-peers`,
     }),
   ])
   return [

@@ -1,5 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
-import Sqlite from "better-sqlite3";
+import { readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import * as threadQueries from "../../src/db/queries/community/thread";
@@ -7,8 +6,10 @@ import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../src/constants/c
 import { communityChannel, communityChannelMember, communityMessage, communityMessageTag, communityServer } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import type { Database } from "../../src/db";
+import { createMigratedDb } from "../helpers/migrated-db";
 
-const openedDatabases = new Set<Sqlite.Database>();
+type MigratedSqlite = ReturnType<typeof createMigratedDb>["sqlite"];
+const openedDatabases = new Set<MigratedSqlite>();
 const createdAt = "2026-01-01T00:00:00.000Z";
 
 afterEach(() => {
@@ -17,15 +18,11 @@ afterEach(() => {
 });
 
 function createForumFixture() {
-  const sqlite = new Sqlite(":memory:");
-  openedDatabases.add(sqlite);
-  sqlite.pragma("foreign_keys = ON");
-  const migrations = new URL("../../../web/migrations/", import.meta.url);
-  for (const file of readdirSync(migrations).filter(file => file.endsWith(".sql")).sort()) {
-    sqlite.exec(readFileSync(new URL(file, migrations), "utf8"));
-  }
   const queries: Array<{ sql: string; params: unknown[] }> = [];
-  const orm = drizzle(sqlite, { logger: { logQuery(sql, params) { queries.push({ sql, params: [...params] }); } } });
+  const { sqlite, db } = createMigratedDb({
+    logQuery(sql, params) { queries.push({ sql, params: [...params] }); },
+  });
+  openedDatabases.add(sqlite);
   const seed = drizzle(sqlite);
   let userSequence = 0;
   const forums = new Set<string>();
@@ -71,7 +68,7 @@ function createForumFixture() {
     tag("tag_archive", "m_tag_archived", FORUM_ARCHIVE_TAG); tag("tag_archive_bug", "m_tag_archived", "bug"); tag("tag_foreign", "m_foreign", "bug");
   };
   const members = () => sqlite.prepare("SELECT id, channel_id, user_id, relation, source, added_at FROM community_channel_member ORDER BY channel_id, user_id, relation").all() as Array<{ id: string; channel_id: string; user_id: string; relation: string; source: string; added_at: string }>;
-  return { sqlite, orm, db: orm as unknown as Database, queries, user: addUser, forum, thread, member, tag, baseline, members };
+  return { sqlite, db, queries, user: addUser, forum, thread, member, tag, baseline, members };
 }
 
 it("joins profiles for the exact thread notification roster", async () => {
@@ -100,23 +97,23 @@ function expectD1Budget(queries: Array<{ sql: string; params: unknown[] }>) {
 }
 
 describe("listForumThreadsByCreatedAt against real SQLite", () => {
-  let sqlite: Sqlite.Database;
-  let db: ReturnType<typeof drizzle>;
+  let sqlite: MigratedSqlite;
+  let db: Database;
 
   let fixture: ReturnType<typeof createForumFixture>;
   beforeEach(() => {
     fixture = createForumFixture();
     sqlite = fixture.sqlite;
-    db = fixture.orm;
+    db = fixture.db;
     fixture.baseline();
   });
 
   it("keeps creation order when an older post has newer activity and pages ties without overlap", async () => {
-    const first = await threadQueries.listForumThreadsByCreatedAt(db as never, {
+    const first = await threadQueries.listForumThreadsByCreatedAt(db, {
       parentChannelId: "forum_1",
       limit: 2,
     });
-    const second = await threadQueries.listForumThreadsByCreatedAt(db as never, {
+    const second = await threadQueries.listForumThreadsByCreatedAt(db, {
       parentChannelId: "forum_1",
       cursor: { createdAt: first[1]!.createdAt, id: first[1]!.id },
       limit: 3,
@@ -129,13 +126,13 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
 
   it("applies the tag and forum scope before the creation limit", async () => {
     fixture.thread({ id: "t_untagged_front", createdAt: "2026-08-11T00:00:00.000Z" });
-    const rows = await threadQueries.listForumThreadsByCreatedAt(db as never, {
+    const rows = await threadQueries.listForumThreadsByCreatedAt(db, {
       parentChannelId: "forum_1",
       tag: "bug",
       limit: 5,
     });
     expect(rows.map((row) => row.id)).toEqual(["t_created", "t_tie_a"]);
-    const first = await threadQueries.listForumThreadsByCreatedAt(db as never, {
+    const first = await threadQueries.listForumThreadsByCreatedAt(db, {
       parentChannelId: "forum_1", tag: "bug", limit: 1,
     });
     expect(first.map(row => row.id)).toEqual(["t_created"]);
@@ -213,7 +210,7 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
     const expected = ["t_created", "t_tie_b", "t_tie_a", "t_new"];
     const plans = async () => {
       fixture.queries.length = 0;
-      const rows = await threadQueries.listForumThreadsByCreatedAt(db as never, { parentChannelId: "forum_1", limit: 50 });
+      const rows = await threadQueries.listForumThreadsByCreatedAt(db, { parentChannelId: "forum_1", limit: 50 });
       expect(rows.map(row => row.id)).toEqual(expected);
       expect(fixture.queries.length).toBeGreaterThan(0);
       return fixture.queries.flatMap(query => sqlite.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...query.params) as Array<{ detail: string }>);
@@ -230,35 +227,24 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
   it("preserves SQLite BINARY participant tie ordering for case-sensitive ids", async () => {
     fixture.user("A", "upper");
     fixture.user("a", "lower");
-    const insertMember = sqlite.prepare(`
-      INSERT INTO community_channel_member
-        (id, channel_id, user_id, relation, source, added_at)
-      VALUES (?, ?, ?, 'notify', 'added', ?)
-    `);
     const tiedAt = "2026-08-08T06:00:00.000Z";
-    insertMember.run("member_a", "t_new", "a", tiedAt);
-    insertMember.run("member_A", "t_new", "A", tiedAt);
+    fixture.member("t_new", "a", "notify", "added", tiedAt);
+    fixture.member("t_new", "A", "notify", "added", tiedAt);
 
-    const rows = await threadQueries.listParticipantsForChannels(
-      db as never,
-      ["t_new"],
-      5,
-    );
-
+    const rows = await threadQueries.listParticipantsForChannels(db, ["t_new"], 5);
     expect(rows.map((row) => row.userId)).toEqual(["A", "a"]);
   });
 
   it.each([undefined, 1])("retains real participant numbers across chunks and duplicate channel ids (limit %s)", async (limit) => {
     fixture.user("numbered", "Numbered", "123456");
     fixture.user("later", "Later", "0042");
-    const insert = sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES (?, ?, ?, 'notify', 'added', ?)");
     const channelIds = Array.from({ length: 100 }, (_, index) => `numbered_thread_${index}`);
     for (const channelId of channelIds) {
       fixture.thread({ id: channelId });
-      insert.run(`${channelId}:first`, channelId, "numbered", "2026-10-11T01:00:00Z");
-      insert.run(`${channelId}:second`, channelId, "later", "2026-10-11T02:00:00Z");
+      fixture.member(channelId, "numbered", "notify", "added", "2026-10-11T01:00:00Z");
+      fixture.member(channelId, "later", "notify", "added", "2026-10-11T02:00:00Z");
     }
-    const rows = await threadQueries.listParticipantsForChannels(db as never, [...channelIds, ...channelIds], limit);
+    const rows = await threadQueries.listParticipantsForChannels(db, [...channelIds, ...channelIds], limit);
     expect(rows).toHaveLength(limit === undefined ? 200 : 100);
     expect(rows.filter((row) => row.userId === "numbered")).toHaveLength(100);
     expect(rows.filter((row) => row.userId === "numbered").every((row) => row.discriminator === "123456")).toBe(true);
@@ -272,7 +258,7 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
       { parentChannelIds: [] as string[], limitPerParent: 5 },
       { parentChannelIds: ["forum_1"], limitPerParent: 0 },
     ]) {
-      const result = await threadQueries.listParticipatingForumThreads(db as never, {
+      const result = await threadQueries.listParticipatingForumThreads(db, {
         ...params,
         userId: "viewer",
         activeAfter: "2026-08-08T03:00:00.000Z",
@@ -289,77 +275,43 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
 
   it("returns per-forum recent notify rows and retains an older open post", async () => {
     fixture.user("viewer", "Viewer");
-    const insertMember = sqlite.prepare(`
-      INSERT INTO community_channel_member
-        (id, channel_id, user_id, relation, source, added_at)
-      VALUES (?, ?, 'viewer', 'notify', 'spoke', '2026-08-08T00:00:00.000Z')
-    `);
+    fixture.user("outsider", "Outsider");
     for (const id of ["t_new", "t_tie_b", "t_tie_a", "t_created", "t_tag_archived", "t_archived", "foreign"]) {
-      insertMember.run(`member_${id}`, id);
+      fixture.member(id, "viewer");
     }
-    sqlite.prepare(
-      "INSERT INTO community_message_tag (id, message_id, tag) VALUES (?, ?, ?)",
-    ).run("tag_channel_archive", "m_archived", FORUM_ARCHIVE_TAG);
+    fixture.tag("tag_channel_archive", "m_archived", FORUM_ARCHIVE_TAG);
+    const query = (overrides: { parentChannelIds?: string[]; userId?: string; retainId?: string } = {}) =>
+      threadQueries.listParticipatingForumThreads(db, {
+        parentChannelIds: overrides.parentChannelIds ?? ["forum_1"],
+        userId: overrides.userId ?? "viewer",
+        activeAfter: "2026-08-08T03:00:00.000Z",
+        limitPerParent: 2,
+        ...(overrides.retainId ? { retainId: overrides.retainId } : {}),
+      });
 
-    const recent = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1", "forum_2"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T03:00:00.000Z",
-      limitPerParent: 2,
-    });
+    const recent = await query({ parentChannelIds: ["forum_1", "forum_2"] });
     expect(recent.canonical.map((row) => row.id)).toEqual(["t_new", "t_tie_b", "foreign"]);
     expect(recent.retained).toBeNull();
     expect(recent.retainedDisposition).toBeNull();
 
-    const retained = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1", "forum_2"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T03:00:00.000Z",
-      limitPerParent: 2,
-      retainId: "t_created",
-    });
+    const retained = await query({ parentChannelIds: ["forum_1", "forum_2"], retainId: "t_created" });
     expect(retained.canonical.map((row) => row.id)).toEqual(["t_new", "t_tie_b", "foreign"]);
     expect(retained.retained?.id).toBe("t_created");
     expect(retained.retainedDisposition).toBe("eligible");
 
-    const openerArchived = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T03:00:00.000Z",
-      limitPerParent: 2,
-      retainId: "t_tag_archived",
-    });
+    const openerArchived = await query({ retainId: "t_tag_archived" });
     expect(openerArchived.retained).toBeNull();
     expect(openerArchived.retainedDisposition).toBe("opener-archived");
 
-    const channelArchived = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T03:00:00.000Z",
-      limitPerParent: 2,
-      retainId: "t_archived",
-    });
+    const channelArchived = await query({ retainId: "t_archived" });
     expect(channelArchived.retained).toBeNull();
     expect(channelArchived.retainedDisposition).toBe("genuine-negative");
 
-    fixture.user("outsider", "Outsider");
-    const nonparticipantArchived = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1"],
-      userId: "outsider",
-      activeAfter: "2026-08-08T03:00:00.000Z",
-      limitPerParent: 2,
-      retainId: "t_tag_archived",
-    });
+    const nonparticipantArchived = await query({ userId: "outsider", retainId: "t_tag_archived" });
     expect(nonparticipantArchived.retained).toBeNull();
     expect(nonparticipantArchived.retainedDisposition).toBe("genuine-negative");
 
-    const outOfScopeRetained = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T03:00:00.000Z",
-      limitPerParent: 2,
-      retainId: "foreign",
-    });
+    const outOfScopeRetained = await query({ retainId: "foreign" });
     expect(outOfScopeRetained.canonical.map((row) => row.id)).toEqual(["t_new", "t_tie_b"]);
     expect(outOfScopeRetained.retained).toBeNull();
     expect(outOfScopeRetained.retainedDisposition).toBe("genuine-negative");
@@ -369,62 +321,26 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
     fixture.user("viewer", "Viewer");
     fixture.thread({ id: "t_fifth", name: "fifth", parentMessageId: "m_fifth", lastMessageAt: "2026-08-08T03:30:00.000Z" });
     fixture.thread({ id: "t_sixth", name: "sixth", parentMessageId: "m_sixth", lastMessageAt: "2026-08-08T03:00:00.000Z" });
-    const insertMember = sqlite.prepare(`
-      INSERT INTO community_channel_member
-        (id, channel_id, user_id, relation, source, added_at)
-      VALUES (?, ?, 'viewer', 'notify', 'spoke', '2026-08-08T00:00:00.000Z')
-    `);
-    for (const id of [
-      "t_tag_archived",
-      "t_new",
-      "t_tie_b",
-      "t_tie_a",
-      "t_fifth",
-      "t_sixth",
-      "t_created",
-    ]) {
-      insertMember.run(`member_${id}`, id);
+    for (const id of ["t_tag_archived", "t_new", "t_tie_b", "t_tie_a", "t_fifth", "t_sixth", "t_created"]) {
+      fixture.member(id, "viewer");
     }
     sqlite.prepare("DELETE FROM community_message_tag WHERE id = 'tag_archive'").run();
-
-    const before = await threadQueries.listParticipatingForumThreads(db as never, {
+    const listTop5 = () => threadQueries.listParticipatingForumThreads(db, {
       parentChannelIds: ["forum_1"],
       userId: "viewer",
       activeAfter: "2026-08-08T00:00:00.000Z",
       limitPerParent: 5,
     });
-    expect(before.canonical.map((row) => row.id)).toEqual([
-      "t_tag_archived",
-      "t_new",
-      "t_tie_b",
-      "t_tie_a",
-      "t_fifth",
-    ]);
 
-    sqlite.prepare(
-      "INSERT INTO community_message_tag (id, message_id, tag) VALUES (?, ?, ?)",
-    ).run("tag_archive_again", "m_tag_archived", FORUM_ARCHIVE_TAG);
-    const archived = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T00:00:00.000Z",
-      limitPerParent: 5,
-    });
-    expect(archived.canonical.map((row) => row.id)).toEqual([
-      "t_new",
-      "t_tie_b",
-      "t_tie_a",
-      "t_fifth",
-      "t_sixth",
-    ]);
+    const before = await listTop5();
+    expect(before.canonical.map((row) => row.id)).toEqual(["t_tag_archived", "t_new", "t_tie_b", "t_tie_a", "t_fifth"]);
+
+    fixture.tag("tag_archive_again", "m_tag_archived", FORUM_ARCHIVE_TAG);
+    const archived = await listTop5();
+    expect(archived.canonical.map((row) => row.id)).toEqual(["t_new", "t_tie_b", "t_tie_a", "t_fifth", "t_sixth"]);
 
     sqlite.prepare("DELETE FROM community_message_tag WHERE id = 'tag_archive_again'").run();
-    const unarchived = await threadQueries.listParticipatingForumThreads(db as never, {
-      parentChannelIds: ["forum_1"],
-      userId: "viewer",
-      activeAfter: "2026-08-08T00:00:00.000Z",
-      limitPerParent: 5,
-    });
+    const unarchived = await listTop5();
     expect(unarchived.canonical.map((row) => row.id)).toEqual(before.canonical.map((row) => row.id));
   });
 });

@@ -3,86 +3,33 @@
 import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
 import { COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { queries, schema } from "@alook/shared/db"
-import { getPrimaryDb } from "../src/services/db"
+import { createRuntimeHuman, getRuntimeWorker, insertRuntimeMachine } from "./helpers"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
   BETTER_AUTH_SECRET: string
 }
-const worker = (exports as unknown as {
-  default: {
-    fetch(request: Request): Promise<Response>
-  }
-}).default
-
-async function signSessionCookie(token: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  )
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token))
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${b64}`)}`
-}
+const worker = getRuntimeWorker(exports)
 
 describe("alook-api /api/work/* workerd runtime", () => {
   it("executes all 12 /api/work/* routes end-to-end against migrated D1 and WS_DO_WORKER with fail-closed auth", async () => {
-    const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const nowIso = new Date().toISOString()
-
-    const owner = await queries.user.createUser(primaryDb, {
+    const owner = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
       name: "WorkRuntimeOwner",
-      email: `${crypto.randomUUID()}@runtime.test`,
+      tokenPrefix: "rt_work_owner",
     })
-    const otherUser = await queries.user.createUser(primaryDb, {
+    const otherUser = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
       name: "WorkRuntimeOther",
-      email: `${crypto.randomUUID()}@runtime.test`,
+      tokenPrefix: "rt_work_other",
+    })
+    const machineId = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: owner.user.id,
+      displayName: "Work Runtime Host",
+      hostname: "work-runtime.local",
+      availableRuntimes: [{ id: "claude", status: "healthy" }],
     })
 
-    const ownerToken = `rt_work_owner_${crypto.randomUUID()}`
-    const otherToken = `rt_work_other_${crypto.randomUUID()}`
-    await primaryDb.insert(schema.session).values([
-      {
-        id: `rt_sess_${crypto.randomUUID()}`,
-        userId: owner.id,
-        token: ownerToken,
-        expiresAt: "2099-01-01T00:00:00.000Z",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      {
-        id: `rt_sess_${crypto.randomUUID()}`,
-        userId: otherUser.id,
-        token: otherToken,
-        expiresAt: "2099-01-01T00:00:00.000Z",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-    ])
-
-    const machineId = `mach_${crypto.randomUUID()}`
-    await runtimeEnv.DB.prepare(
-      `INSERT INTO community_machine (id, user_id, display_name, hostname, status, available_runtimes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        machineId,
-        owner.id,
-        "Work Runtime Host",
-        "work-runtime.local",
-        "online",
-        JSON.stringify([{ id: "claude", status: "healthy" }]),
-        nowIso,
-        nowIso,
-      )
-      .run()
-
-    const ownerHeaders = { Cookie: await signSessionCookie(ownerToken, runtimeEnv.BETTER_AUTH_SECRET) }
-    const otherHeaders = { Cookie: await signSessionCookie(otherToken, runtimeEnv.BETTER_AUTH_SECRET) }
+    const ownerHeaders = { Cookie: owner.cookie }
+    const otherHeaders = { Cookie: otherUser.cookie }
 
     // 1. Fail-closed auth: cmk_ + cookie -> 403 before body parse, bot header -> 403, unauth -> 401
     const cmkDenied = await worker.fetch(

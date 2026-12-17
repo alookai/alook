@@ -1,5 +1,6 @@
-import { communityBotAvatarUrl, communityUserAvatarUrl, createLogger } from "@alook/shared"
+import { CACHE_REVALIDATE, communityBotAvatarUrl, communityUserAvatarUrl, createLogger } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "./attachment-media"
 import type { ApiExecutionContextLike } from "./broadcast"
 import {
   buildBotAvatarKey,
@@ -27,7 +28,7 @@ type AvatarState = {
 
 type AvatarBucket = Pick<R2Bucket, "delete" | "get" | "head" | "put">
 
-export type ApiBotAvatarPersistenceOutcome =
+type ApiBotAvatarPersistenceOutcome =
   | {
       kind: "persisted"
       avatarVersion: number
@@ -85,7 +86,7 @@ export function handleUserAvatarUpload(
   })
 }
 
-export function handleBotAvatarUpload(
+function handleBotAvatarUpload(
   req: Request,
   bucket: Pick<R2Bucket, "put">,
   botId: string,
@@ -276,4 +277,95 @@ export function scheduleAvatarMediaReconciliation(
     }
   }
   return work
+}
+
+const PRIVATE_NO_STORE = "private, no-store"
+
+export function resolveAvatarMediaDelivery(
+  req: Request,
+  subject: ApiAvatarSubject,
+  state: AvatarState,
+  onInvalid: () => void,
+): { kind: "response"; response: Response } | { kind: "media"; key: string; cacheControl: string } {
+  const resolved = resolveAvatarMediaKey(subject, state)
+  if (resolved.kind === "invalid") {
+    onInvalid()
+    return { kind: "response", response: Response.json({ error: "not found" }, { status: 404 }) }
+  }
+
+  const searchParams = new URL(req.url).searchParams
+  if (resolved.kind === "versioned") {
+    if (searchParams.get("v") !== String(resolved.version)) {
+      return {
+        kind: "response",
+        response: new Response(null, {
+          status: 307,
+          headers: {
+            Location: communityUserAvatarUrl(subject.id, resolved.version),
+            "Cache-Control": PRIVATE_NO_STORE,
+          },
+        }),
+      }
+    }
+  } else if (searchParams.has("v")) {
+    return {
+      kind: "response",
+      response: new Response(null, {
+        status: 307,
+        headers: {
+          Location: communityUserAvatarUrl(subject.id),
+          "Cache-Control": PRIVATE_NO_STORE,
+        },
+      }),
+    }
+  }
+
+  return {
+    kind: "media",
+    key: resolved.key,
+    cacheControl:
+      resolved.kind === "versioned" ? API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE : CACHE_REVALIDATE,
+  }
+}
+
+export async function uploadAndPublishBotAvatar(
+  req: Request,
+  db: Database,
+  bucket: AvatarBucket,
+  executionCtx: ApiExecutionContextLike | undefined,
+  input: {
+    botId: string
+    ownerId: string
+    onAliasUnavailable: () => void
+    onPublished: (url: string, avatarVersion: number) => void
+  },
+): Promise<Response> {
+  if (!(await queries.communityBot.getBotOwnedBy(db, input.botId, input.ownerId))) {
+    return Response.json({ error: "bot not found" }, { status: 404 })
+  }
+
+  const upload = await handleBotAvatarUpload(req, bucket, input.botId)
+  if (!upload.ok) return Response.json({ error: upload.error }, { status: upload.status })
+
+  const persisted = await persistUploadedBotAvatar(db, bucket, {
+    botId: input.botId,
+    ownerId: input.ownerId,
+    objectKey: upload.key,
+  })
+  if (persisted.kind === "not_found") return Response.json({ error: "bot not found" }, { status: 404 })
+  if (persisted.kind === "failed") return Response.json({ error: "internal error" }, { status: 500 })
+
+  const subject: ApiAvatarSubject = { kind: "bot", id: input.botId }
+  if (!(await ensureAvatarAliasPresent(db, bucket, subject))) {
+    input.onAliasUnavailable()
+    return Response.json({ error: "internal error" }, { status: 500 })
+  }
+  void scheduleAvatarMediaReconciliation(db, bucket, executionCtx, {
+    subject,
+    candidates: [persisted.previousObjectKey, persisted.avatarObjectKey],
+  })
+
+  const url = communityUserAvatarUrl(input.botId, persisted.avatarVersion)
+  input.onPublished(url, persisted.avatarVersion)
+  return Response.json({ url, avatarVersion: persisted.avatarVersion }, { status: 200 })
 }

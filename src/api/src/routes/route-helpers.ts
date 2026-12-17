@@ -207,20 +207,7 @@ export async function resolveChannelRenameTarget(
   return [resolved.channelId, null]
 }
 
-export async function runBoundedTasks(
-  tasks: ReadonlyArray<() => Promise<unknown>>,
-  maxConcurrency = 6,
-): Promise<void> {
-  if (tasks.length === 0) return
-  let next = 0
-  const workers = Array.from({ length: Math.min(maxConcurrency, tasks.length) }, async () => {
-    while (next < tasks.length) {
-      const index = next++
-      await tasks[index]!()
-    }
-  })
-  await Promise.all(workers)
-}
+export { runBoundedTasks } from "@alook/shared"
 
 export type ApiFollowingBotChannelRow =
   queries.communityBotFollow.FollowingBotPublicProfileRow & {

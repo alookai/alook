@@ -2,11 +2,11 @@
 
 import { env, exports } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { queries, schema } from "@alook/shared/db"
+import { queries } from "@alook/shared/db"
 import { executeAccountDeletion, type ApiAccountDeletionEnv } from "../src/services/account-deletion"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../src/services/attachment-media"
 import { getPrimaryDb } from "../src/services/db"
+import { cleanupR2Keys, createRuntimeHuman, getRuntimeWorker } from "./helpers"
 
 const runtimeEnv = env as unknown as ApiAccountDeletionEnv & {
   DB: D1Database
@@ -14,60 +14,20 @@ const runtimeEnv = env as unknown as ApiAccountDeletionEnv & {
   BUG_REPORTS: R2Bucket
   BETTER_AUTH_SECRET: string
 }
-const worker = (exports as unknown as {
-  default: {
-    fetch(request: Request): Promise<Response>
-  }
-}).default
+const worker = getRuntimeWorker(exports)
 
 const r2KeysToClean: string[] = []
 
 afterEach(async () => {
-  for (const key of r2KeysToClean.splice(0)) {
-    await runtimeEnv.COMMUNITY_MEDIA.delete(key)
-  }
+  await cleanupR2Keys(runtimeEnv.COMMUNITY_MEDIA, r2KeysToClean)
 })
 
-async function signSessionCookie(token: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  )
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token))
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${b64}`)}`
-}
-
-async function createAuthedHuman(name: string) {
-  const primaryDb = getPrimaryDb(runtimeEnv.DB)
-  const user = await queries.user.createUser(primaryDb, {
+const createAuthedHuman = (name: string) =>
+  createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
     name,
     email: `${crypto.randomUUID()}@memes-runtime.test`,
+    tokenPrefix: "rt_meme",
   })
-  const token = `rt_meme_${crypto.randomUUID()}`
-  const nowIso = new Date().toISOString()
-  await primaryDb.insert(schema.session).values({
-    id: `rt_sess_${crypto.randomUUID()}`,
-    userId: user.id,
-    token,
-    expiresAt: "2099-01-01T00:00:00.000Z",
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  })
-  const cookie = await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET)
-  return {
-    user,
-    cookie,
-    headers: (extra: Record<string, string> = {}) => ({
-      Cookie: cookie,
-      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-      ...extra,
-    }),
-  }
-}
 
 function makeAnimatedWebp(width: number, height: number, seed = 1): Uint8Array {
   const bytes = new Uint8Array(34)

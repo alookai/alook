@@ -21,7 +21,11 @@ export type ApiBotTokenUsage = {
   days: ApiBotUsageDay[]
 }
 
-function tokenUsageDayWindow(now: Date, timeZone: string | null | undefined): string[] {
+export function rollingDayWindow(
+  now: Date,
+  timeZone: string | null | undefined,
+  days: number = DAILY_TOKEN_USAGE_WINDOW_DAYS,
+): string[] {
   let today = utcDayKey(now)
   if (timeZone) {
     try {
@@ -30,10 +34,7 @@ function tokenUsageDayWindow(now: Date, timeZone: string | null | undefined): st
       // Fall back to UTC day key on unrecognized timezone strings.
     }
   }
-  return Array.from(
-    { length: DAILY_TOKEN_USAGE_WINDOW_DAYS },
-    (_, index) => calendarDayKeyDaysAgo(today, DAILY_TOKEN_USAGE_WINDOW_DAYS - 1 - index),
-  )
+  return Array.from({ length: days }, (_, index) => calendarDayKeyDaysAgo(today, days - 1 - index))
 }
 
 export async function readCommunityBots(db: Database, userId: string) {
@@ -91,7 +92,7 @@ export async function readCommunityBotUsage(
   ])
   const usageByBotId: Record<string, ApiBotTokenUsage> = {}
   for (const bot of bots) {
-    const usageDays = tokenUsageDayWindow(now, bot.tokenUsageTimeZone)
+    const usageDays = rollingDayWindow(now, bot.tokenUsageTimeZone)
     usageByBotId[bot.id] = {
       capability: tokenUsageCapability(bot.runtime),
       days: usageDays.map((day, index) => {
@@ -213,50 +214,37 @@ export async function completeBotCreation(
   return { dmIds }
 }
 
-export async function createBotForUser(
+function botLimitReachedResponse(
+  capacity: Awaited<ReturnType<typeof queries.productPlan.getBotCapacitySummary>>,
+): Response {
+  return Response.json(
+    {
+      error: "BOT_LIMIT_REACHED",
+      plan: capacity.plan.id,
+      planDisplayName: capacity.plan.displayName,
+      limit: capacity.limit,
+      ownedCount: capacity.ownedCount,
+      activeCount: capacity.activeCount,
+    },
+    { status: 409 },
+  )
+}
+
+export async function createBotFromValidatedBody(
   env: ApiWsDoEnv,
   db: Database,
   userId: string,
-  rawBody: unknown,
+  body: ReturnType<typeof CommunityBotCreateRequestSchema.parse>,
 ): Promise<Response> {
-  const parsed = CommunityBotCreateRequestSchema.safeParse(rawBody)
-  if (!parsed.success) {
-    return Response.json(
-      {
-        error: "validation error",
-        details: parsed.error.issues.map(
-          (issue) => `${issue.path.map(String).join(".")}: ${issue.message}`,
-        ),
-      },
-      { status: 400 },
-    )
-  }
-  const body = parsed.data
-  if (requiresExplicitModel(body.runtime) && !body.model?.trim()) {
-    return Response.json({ error: "Choose a model before saving" }, { status: 400 })
-  }
-
-  let capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
-  if (capacity.ownedCount >= capacity.limit) {
-    return Response.json(
-      {
-        error: "BOT_LIMIT_REACHED",
-        plan: capacity.plan.id,
-        planDisplayName: capacity.plan.displayName,
-        limit: capacity.limit,
-        ownedCount: capacity.ownedCount,
-        activeCount: capacity.activeCount,
-      },
-      { status: 409 },
-    )
-  }
+  const capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
+  if (capacity.ownedCount >= capacity.limit) return botLimitReachedResponse(capacity)
 
   const machine = await queries.communityBot.getMachineForOwner(db, body.machineId, userId)
   if (!machine) return Response.json({ error: "machine not found" }, { status: 404 })
 
   const runtime = machine.availableRuntimes.find((r) => r.id === body.runtime)
   const modelName = body.model ?? null
-  let effortResolution
+  let effortResolution: ReturnType<typeof resolveBotCreationConfiguration>
   try {
     effortResolution = resolveBotCreationConfiguration(machine, runtime, {
       backendId: body.runtime,
@@ -287,18 +275,7 @@ export async function createBotForUser(
     })
   } catch (error) {
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
-    capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
-    return Response.json(
-      {
-        error: "BOT_LIMIT_REACHED",
-        plan: capacity.plan.id,
-        planDisplayName: capacity.plan.displayName,
-        limit: capacity.limit,
-        ownedCount: capacity.ownedCount,
-        activeCount: capacity.activeCount,
-      },
-      { status: 409 },
-    )
+    return botLimitReachedResponse(await queries.productPlan.getBotCapacitySummary(db, userId))
   }
 
   const owner = await queries.user.getUserPublic(db, userId)
@@ -346,6 +323,31 @@ export async function createBotForUser(
     },
     { status: 201 },
   )
+}
+
+export async function createBotForUser(
+  env: ApiWsDoEnv,
+  db: Database,
+  userId: string,
+  rawBody: unknown,
+): Promise<Response> {
+  const parsed = CommunityBotCreateRequestSchema.safeParse(rawBody)
+  if (!parsed.success) {
+    return Response.json(
+      {
+        error: "validation error",
+        details: parsed.error.issues.map(
+          (issue) => `${issue.path.map(String).join(".")}: ${issue.message}`,
+        ),
+      },
+      { status: 400 },
+    )
+  }
+  const body = parsed.data
+  if (requiresExplicitModel(body.runtime) && !body.model?.trim()) {
+    return Response.json({ error: "Choose a model before saving" }, { status: 400 })
+  }
+  return createBotFromValidatedBody(env, db, userId, body)
 }
 
 export function botCreationFailure(
@@ -431,59 +433,31 @@ export function botTriggerRequestFailure(
   throw error
 }
 
+const AUDIT_LOG_PAYLOAD_SCHEMAS: Readonly<
+  Record<string, { safeParse(input: unknown): { success: true; data: unknown } | { success: false } }>
+> = {
+  cli_invocation: AuditLogCliInvocationPayloadSchema,
+  tool_call: AuditLogToolCallPayloadSchema,
+  text: AuditLogTextPayloadSchema,
+  thinking: AuditLogThinkingPayloadSchema,
+  turn_interrupt: AuditLogTurnInterruptPayloadSchema,
+  wake_trigger: AuditLogWakeTriggerPayloadSchema,
+  model_changed: AuditLogModelChangedPayloadSchema,
+  provider_changed: AuditLogProviderChangedPayloadSchema,
+  session_reset: AuditLogSessionResetPayloadSchema,
+  nap: AuditLogNapPayloadSchema,
+  error: AuditLogErrorPayloadSchema,
+}
+
 export function parseAuditLogPayload(kind: string, raw: string): unknown {
+  const schema = AUDIT_LOG_PAYLOAD_SCHEMAS[kind]
+  if (!schema) return null
   let json: unknown
   try {
     json = JSON.parse(raw)
   } catch {
     return null
   }
-  switch (kind) {
-    case "cli_invocation": {
-      const r = AuditLogCliInvocationPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "tool_call": {
-      const r = AuditLogToolCallPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "text": {
-      const r = AuditLogTextPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "thinking": {
-      const r = AuditLogThinkingPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "turn_interrupt": {
-      const r = AuditLogTurnInterruptPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "wake_trigger": {
-      const r = AuditLogWakeTriggerPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "model_changed": {
-      const r = AuditLogModelChangedPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "provider_changed": {
-      const r = AuditLogProviderChangedPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "session_reset": {
-      const r = AuditLogSessionResetPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "nap": {
-      const r = AuditLogNapPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    case "error": {
-      const r = AuditLogErrorPayloadSchema.safeParse(json)
-      return r.success ? r.data : null
-    }
-    default:
-      return null
-  }
+  const parsed = schema.safeParse(json)
+  return parsed.success ? parsed.data : null
 }

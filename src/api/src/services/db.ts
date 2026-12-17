@@ -1,7 +1,5 @@
 import { createDb, type Database } from "@alook/shared/db"
 
-export { withD1Retry } from "@alook/shared/db"
-
 export function getDb(d1: D1Database): Database {
   const session = d1.withSession("first-unconstrained")
   return createDb(session as unknown as Parameters<typeof createDb>[0])

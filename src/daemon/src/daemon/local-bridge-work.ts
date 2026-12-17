@@ -255,118 +255,90 @@ export async function handleLocalBridgeWorkRequest(
 
   if (method !== "POST") return false;
 
-  if (pathname === "/v1/work/send") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkSendRequestSchema);
+  const dispatchWorkPost = async <T extends { machineId: string }>(
+    schema: z.ZodType<T>,
+    handler: (
+      body: T,
+      workThreads: NonNullable<ReturnType<NonNullable<LocalBridgeWorkRouteContext["localServices"]["getWorkThreads"]>>>,
+    ) => Promise<void> | void,
+  ): Promise<true> => {
+    const body = await parseWorkPostBody(req, res, ctx, schema);
     if (!body) return true;
     const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
     if (!workThreads) {
       ctx.writeJson(res, 503, { error: "work threads unavailable" });
       return true;
     }
-    let clientClosed = false;
-    const onResClose = () => {
-      if (!res.writableFinished) clientClosed = true;
-    };
-    res.once("close", onResClose);
-    let authz: Awaited<ReturnType<typeof workThreads.authorizeLocalSend>>;
-    try {
-      authz = await workThreads.authorizeLocalSend(body.channelId, body.cwd);
-    } finally {
-      res.off("close", onResClose);
-    }
-    if (clientClosed || req.socket.destroyed || res.destroyed || res.writableEnded) {
-      return true;
-    }
-    if (!authz.ok) {
-      ctx.writeJson(res, authz.status, authz);
-      return true;
-    }
-    const result = workThreads.handleLocalSend(body);
-    ctx.writeJson(res, result.ok ? 200 : result.status, result);
+    await handler(body, workThreads);
     return true;
+  };
+
+  if (pathname === "/v1/work/send") {
+    return dispatchWorkPost(LocalBridgeWorkSendRequestSchema, async (body, workThreads) => {
+      let clientClosed = false;
+      const onResClose = () => {
+        if (!res.writableFinished) clientClosed = true;
+      };
+      res.once("close", onResClose);
+      let authz: Awaited<ReturnType<typeof workThreads.authorizeLocalSend>>;
+      try {
+        authz = await workThreads.authorizeLocalSend(body.channelId, body.cwd);
+      } finally {
+        res.off("close", onResClose);
+      }
+      if (clientClosed || req.socket.destroyed || res.destroyed || res.writableEnded) return;
+      if (!authz.ok) {
+        ctx.writeJson(res, authz.status, authz);
+        return;
+      }
+      const result = workThreads.handleLocalSend(body);
+      ctx.writeJson(res, result.ok ? 200 : result.status, result);
+    });
   }
 
   if (pathname === "/v1/work/steer") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkSteerRequestSchema);
-    if (!body) return true;
-    const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
-    if (!workThreads) {
-      ctx.writeJson(res, 503, { error: "work threads unavailable" });
-      return true;
-    }
-    const result = workThreads.handleLocalSteer(body);
-    ctx.writeJson(res, result.ok ? 200 : result.status, result);
-    return true;
+    return dispatchWorkPost(LocalBridgeWorkSteerRequestSchema, (body, workThreads) => {
+      const result = workThreads.handleLocalSteer(body);
+      ctx.writeJson(res, result.ok ? 200 : result.status, result);
+    });
   }
 
   if (pathname === "/v1/work/respond") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkRespondRequestSchema);
-    if (!body) return true;
-    const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
-    if (!workThreads) {
-      ctx.writeJson(res, 503, { error: "work threads unavailable" });
-      return true;
-    }
-    const result = workThreads.handleLocalRespond(body);
-    ctx.writeJson(res, result.ok ? 200 : result.status, result);
-    return true;
+    return dispatchWorkPost(LocalBridgeWorkRespondRequestSchema, (body, workThreads) => {
+      const result = workThreads.handleLocalRespond(body);
+      ctx.writeJson(res, result.ok ? 200 : result.status, result);
+    });
   }
 
   if (pathname === "/v1/work/stop") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkStopRequestSchema);
-    if (!body) return true;
-    const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
-    if (!workThreads) {
-      ctx.writeJson(res, 503, { error: "work threads unavailable" });
-      return true;
-    }
-    ctx.writeJson(res, 200, workThreads.handleLocalStop(body));
-    return true;
+    return dispatchWorkPost(LocalBridgeWorkStopRequestSchema, (body, workThreads) => {
+      ctx.writeJson(res, 200, workThreads.handleLocalStop(body));
+    });
   }
 
   if (pathname === "/v1/work/check-cwd") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkCheckCwdRequestSchema);
-    if (!body) return true;
-    const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
-    if (!workThreads) {
-      ctx.writeJson(res, 503, { error: "work threads unavailable" });
-      return true;
-    }
-    const r = await workThreads.checkCwd(body.cwd);
-    ctx.writeJson(res, 200, {
-      ok: r.ok,
-      exists: r.exists,
-      isGitRepo: r.isGitRepo,
-      gitBranch: r.gitBranch,
-      ...(r.error ? { error: r.error } : {}),
+    return dispatchWorkPost(LocalBridgeWorkCheckCwdRequestSchema, async (body, workThreads) => {
+      const r = await workThreads.checkCwd(body.cwd);
+      ctx.writeJson(res, 200, {
+        ok: r.ok,
+        exists: r.exists,
+        isGitRepo: r.isGitRepo,
+        gitBranch: r.gitBranch,
+        ...(r.error ? { error: r.error } : {}),
+      });
     });
-    return true;
   }
 
   if (pathname === "/v1/work/ack-sync") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkAckSyncRequestSchema);
-    if (!body) return true;
-    const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
-    if (!workThreads) {
-      ctx.writeJson(res, 503, { error: "work threads unavailable" });
-      return true;
-    }
-    const acked = workThreads.ackLocalTurnSync(body.channelId, body.turnId);
-    ctx.writeJson(res, 200, { ok: true, acked });
-    return true;
+    return dispatchWorkPost(LocalBridgeWorkAckSyncRequestSchema, (body, workThreads) => {
+      ctx.writeJson(res, 200, { ok: true, acked: workThreads.ackLocalTurnSync(body.channelId, body.turnId) });
+    });
   }
 
   if (pathname === "/v1/work/cancel-unsynced") {
-    const body = await parseWorkPostBody(req, res, ctx, LocalBridgeWorkCancelUnsyncedRequestSchema);
-    if (!body) return true;
-    const workThreads = ctx.localServices.getWorkThreads?.() ?? null;
-    if (!workThreads) {
-      ctx.writeJson(res, 503, { error: "work threads unavailable" });
-      return true;
-    }
-    const cancelled = workThreads.cancelUnsyncedLocalTurn(body.channelId, body.turnId);
-    ctx.writeJson(res, 200, { ok: true, cancelled });
-    return true;
+    return dispatchWorkPost(LocalBridgeWorkCancelUnsyncedRequestSchema, (body, workThreads) => {
+      ctx.writeJson(res, 200, { ok: true, cancelled: workThreads.cancelUnsyncedLocalTurn(body.channelId, body.turnId) });
+    });
   }
 
   return false;

@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  makeRuntimeConfig,
-  resolveModelConfig,
-  type DaemonImTriggerConfig,
-} from "@alook/shared";
-import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { DaemonImTriggerConfig } from "@alook/shared";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
@@ -17,8 +12,9 @@ import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DaemonRecoveryController } from "./daemon-recovery.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
-import type {
-  CreateDaemonOptions,
+import {
+  buildBotRuntimeConfig,
+  type CreateDaemonOptions,
 } from "./daemon-types.js";
 import type { RuntimeUpdater } from "./runtime-updater.js";
 import { createDiagnosticsCommandListener } from "./diagnostics-command.js";
@@ -66,14 +62,7 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
           throw new Error(`Bot ${botId} runtime unavailable for external IM delivery`);
         }
         manager.register(botId, {
-          runtimeConfig: makeRuntimeConfig({
-            runtime: botMeta.runtime,
-            model: resolveModelConfig(botMeta.modelName ?? null),
-            reasoningEffort: botMeta.reasoningEffort ?? undefined,
-            runtimeConfigRevision: botMeta.runtimeConfigRevision,
-            agentName: botMeta.name,
-            agentHandle: `@${formatHandle(botMeta.name, botMeta.discriminator)}`,
-          }),
+          runtimeConfig: buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime }),
           launchId: `im_${randomUUID()}`,
         });
         deps.getRouter()?.markLocallyStarted(botId);

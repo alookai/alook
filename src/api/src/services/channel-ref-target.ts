@@ -7,12 +7,12 @@ import { resolveTargetForMember } from "./resolve-ref"
 const MAX_BATCH_CHANNEL_REFS = 100
 const MAX_BATCH_CONCURRENCY = 6
 
-export interface ApiChannelRefResources {
+interface ApiChannelRefResources {
   servers: CommunityServerResource[]
   channels: CommunityChannelResource[]
 }
 
-export interface ApiChannelRefTarget {
+interface ApiChannelRefTarget {
   server: { id: string; name: string } | null
   channel: { id: string; name: string; parentChannelId: string | null }
 }
@@ -44,7 +44,7 @@ async function mapBounded<T, R>(
   return results
 }
 
-export function parseChannelRefDestination(ref: string) {
+function parseChannelRefDestination(ref: string) {
   try {
     const parsed = parseRef(ref)
     if (parsed.server === DM_SERVER || parsed.server === WORK_SERVER) return null
@@ -104,7 +104,7 @@ function serverResourceFromRow(
   })
 }
 
-export async function resolveChannelRefTargetsBatch(
+async function resolveChannelRefTargetsBatch(
   db: Database,
   viewerId: string,
   rawRefs: readonly string[],

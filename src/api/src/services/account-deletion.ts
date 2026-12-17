@@ -1,4 +1,4 @@
-import { createLogger, WS_EVENTS } from "@alook/shared"
+import { createLogger, runBoundedSettled, runBoundedTasks, WS_EVENTS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { closeAccountBilling, type ApiStripeEnv } from "./account-deletion-billing"
 import {
@@ -43,42 +43,11 @@ export type ApiExecuteAccountDeletionResult =
   | { kind: "failed" }
   | { kind: "pending" }
 
-async function runBoundedSettled(
-  tasks: ReadonlyArray<() => Promise<unknown>>,
-  maxConcurrency: number,
-): Promise<number> {
-  if (tasks.length === 0) return 0
-  let failures = 0
-  let next = 0
-  await Promise.all(
-    Array.from({ length: Math.min(maxConcurrency, tasks.length) }, async () => {
-      while (next < tasks.length) {
-        const index = next++
-        try {
-          await tasks[index]!()
-        } catch {
-          failures += 1
-        }
-      }
-    }),
-  )
-  return failures
-}
-
 async function runBoundedStrict(
   tasks: ReadonlyArray<() => Promise<unknown>>,
   maxConcurrency: number,
 ): Promise<void> {
-  if (tasks.length === 0) return
-  let next = 0
-  await Promise.all(
-    Array.from({ length: Math.min(maxConcurrency, tasks.length) }, async () => {
-      while (next < tasks.length) {
-        const index = next++
-        await tasks[index]!()
-      }
-    }),
-  )
+  await runBoundedTasks(tasks, maxConcurrency)
 }
 
 async function listAccountDeletionPrefix(
@@ -112,7 +81,7 @@ async function deleteBucketSnapshot(
   await deleteCommunityMediaObjects(bucket, [...exactKeys, ...listed])
 }
 
-export async function deleteAccountStorage(
+async function deleteAccountStorage(
   env: Pick<ApiAccountDeletionEnv, "COMMUNITY_MEDIA" | "BUG_REPORTS">,
   snapshot: queries.accountDeletion.AccountDeletionSnapshot,
 ): Promise<void> {

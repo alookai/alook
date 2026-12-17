@@ -13,6 +13,7 @@ import {
 } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
+import { setBoundedMapEntry } from "./bounded-map"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
   broadcastAssistantWorkMessage,
@@ -104,16 +105,6 @@ export function createWorkMachineState(): WorkMachineState {
 const RECENTLY_FINISHED_TURN_TTL_MS = 60_000
 const MAX_RECENTLY_FINISHED_TURNS = 64
 
-function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number, refreshOrder = false): void {
-  if (refreshOrder) map.delete(key)
-  while (!map.has(key) && map.size >= maxSize) {
-    const oldestKey = map.keys().next().value
-    if (oldestKey === undefined) break
-    map.delete(oldestKey)
-  }
-  map.set(key, value)
-}
-
 function recordRecentlyFinishedTurn(state: WorkMachineState, turnId: string, now = Date.now()): void {
   setBoundedMapEntry(state.recentlyFinishedTurns, turnId, now, MAX_RECENTLY_FINISHED_TURNS, true)
 }
@@ -134,7 +125,7 @@ function getChannelLifecycleEpoch(state: WorkMachineState, channelId: string): n
 
 function bumpChannelLifecycleEpoch(state: WorkMachineState, channelId: string): number {
   const next = (state.channelLifecycleEpoch.get(channelId) ?? 0) + 1
-  setBoundedMapEntry(state.channelLifecycleEpoch, channelId, next, MAX_LIVE_TURNS_PER_MACHINE * 2)
+  setBoundedMapEntry(state.channelLifecycleEpoch, channelId, next, MAX_LIVE_TURNS_PER_MACHINE * 2, false)
   return next
 }
 
@@ -143,7 +134,7 @@ function getWorkState(context: WsDurableContext): WorkMachineState | null {
 }
 
 function setLiveTurn(state: WorkMachineState, snapshot: WorkLiveTurnSnapshot): void {
-  setBoundedMapEntry(state.liveTurns, snapshot.channelId, snapshot, MAX_LIVE_TURNS_PER_MACHINE)
+  setBoundedMapEntry(state.liveTurns, snapshot.channelId, snapshot, MAX_LIVE_TURNS_PER_MACHINE, false)
 }
 
 function ensureLiveTurnFromThread(
@@ -170,7 +161,7 @@ function ensureLiveTurnFromThread(
 }
 
 function setDispatchedTurn(state: WorkMachineState, channelId: string, entry: WorkDispatchedTurn): void {
-  setBoundedMapEntry(state.dispatchedTurns, channelId, entry, MAX_LIVE_TURNS_PER_MACHINE)
+  setBoundedMapEntry(state.dispatchedTurns, channelId, entry, MAX_LIVE_TURNS_PER_MACHINE, false)
 }
 
 function getLiveMachineSockets(context: WsDurableContext): ReadonlySet<WebSocket> | null {
@@ -343,7 +334,7 @@ export async function handleMachineWorkFetch(
       state.lifecycleEpoch += 1
       bumpChannelLifecycleEpoch(state, cmd.channelId)
       const nextCloseEpoch = (state.channelCloseEpoch.get(cmd.channelId) ?? 0) + 1
-      setBoundedMapEntry(state.channelCloseEpoch, cmd.channelId, nextCloseEpoch, MAX_LIVE_TURNS_PER_MACHINE * 2)
+      setBoundedMapEntry(state.channelCloseEpoch, cmd.channelId, nextCloseEpoch, MAX_LIVE_TURNS_PER_MACHINE * 2, false)
       state.liveTurns.delete(cmd.channelId)
       state.dispatchedTurns.delete(cmd.channelId)
     }

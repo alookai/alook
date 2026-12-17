@@ -113,6 +113,77 @@ function rawMsg(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+const STUDIO_SERVER = { id: "srv_1", name: "studio", discriminator: "0042" };
+const ALICE_AUTHOR = { id: "u_1", name: "Alice", discriminator: "1234" };
+
+function textChannelRow(overrides: Record<string, unknown> = {}) {
+  return { id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null, ...overrides };
+}
+
+function dmChannelRow(id = "dm_ch_1") {
+  return { id, name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null };
+}
+
+function visibleTopLevelChannel(id = "ch_1", overrides: Record<string, unknown> = {}) {
+  return { id, type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0, ...overrides };
+}
+
+function createMessageHydrationDb(options: {
+  channels?: unknown[];
+  authors?: unknown[];
+  replies?: unknown[];
+  servers?: unknown[];
+} = {}) {
+  const responses: unknown[][] = [
+    options.channels ?? [textChannelRow()],
+    options.authors ?? [ALICE_AUTHOR],
+  ];
+  if (options.replies !== undefined) responses.push(options.replies);
+  responses.push(options.servers ?? [STUDIO_SERVER]);
+  return createSequentialDb(responses);
+}
+
+function createUnreadScopeDb(options: {
+  topLevel?: unknown[];
+  candidates?: unknown[];
+  threads?: unknown[];
+  tail?: unknown[][];
+} = {}) {
+  return createSequentialDb([
+    options.topLevel ?? [visibleTopLevelChannel()],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    options.candidates ?? [{ channelId: "ch_1" }],
+    options.threads ?? [],
+    ...(options.tail ?? [[]]),
+  ]);
+}
+
+function createScopeDeliverableDb(channel: Record<string, unknown>, ...tail: unknown[][]) {
+  return createSequentialDb([[channel], [], [], [], ...tail]);
+}
+
+function findQueryChain(db: any, terminal: "limit" | "groupBy") {
+  return db.select.mock.results
+    .map((r: { value: any }) => r.value)
+    .find((value: any) => value?.[terminal]?.mock?.calls?.length > 0);
+}
+
+function expectPreNarrowedJoins(chainResult: any) {
+  expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
+  expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
+  expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
+    chainResult.crossJoin.mock.invocationCallOrder[0],
+  );
+  expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
+    chainResult.where.mock.invocationCallOrder[0],
+  );
+}
+
 describe("toAgentMessages", () => {
   it("returns [] and never touches the db for an empty row list", async () => {
     const db = createSequentialDb([]);
@@ -122,22 +193,14 @@ describe("toAgentMessages", () => {
   });
 
   it("returns validated Page identifiers for agent reads and update commands", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb();
     const page = { kind: "alook_page", id: "page_1", type: "page", title: "Review" };
     const [message] = await agentInbox.toAgentMessages(db, [rawMsg({ embeds: JSON.stringify([page, { ...page, id: "forged/path" }]) })], "viewer_1");
     expect(message.content.pages).toEqual([page]);
   });
 
   it("surfaces deduplicated Alook Pages from forwarded card items in content.pages", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb();
     const doc = { kind: "alook_page", id: "page_doc_1", type: "docs", title: "Spec", excerpt: "Key summary" };
     const slides = { kind: "alook_page", id: "page_slides_1", type: "slides", title: "Deck" };
     const forwardEmbed = {
@@ -166,11 +229,7 @@ describe("toAgentMessages", () => {
     //  3. resolveScopeRefs' `servers` query (serverIds=[srv_1]; parentChannelIds/
     //     parentMessageIds/dmIds are all empty here, so those selects — including
     //     the DM-peer lookup — are skipped)
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb();
     const [msg] = await agentInbox.toAgentMessages(db, [rawMsg()], "viewer_1");
     expect(msg).toEqual({
       seq: formatSeq(1),
@@ -186,10 +245,10 @@ describe("toAgentMessages", () => {
     // 3. parentChannels, 4. servers, 5. parentMessages (root seq lookup).
     // dmIds empty throughout → dm query + dmPeer users query both skipped.
     const db = createSequentialDb([
-      [{ id: "thread_1", name: "thread-x", serverId: "srv_1", parentChannelId: "ch_parent", parentMessageId: "m_root" }],
+      [textChannelRow({ id: "thread_1", name: "thread-x", parentChannelId: "ch_parent", parentMessageId: "m_root" })],
       [{ id: "u_1", name: "Alice" }],
       [{ id: "ch_parent", name: "general", type: "text" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [STUDIO_SERVER],
       [{ id: "m_root", seq: 7 }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
@@ -202,11 +261,9 @@ describe("toAgentMessages", () => {
   });
 
   it("marks each top-level forum message with its lazy-created thread reply target", async () => {
-    const db = createSequentialDb([
-      [{ id: "forum_1", name: "ideas", type: "forum", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({
+      channels: [textChannelRow({ id: "forum_1", name: "ideas", type: "forum" })],
+    });
     const [first, second] = await agentInbox.toAgentMessages(
       db,
       [
@@ -228,10 +285,10 @@ describe("toAgentMessages", () => {
 
   it("treats a forum post thread as an ordinary thread with no extra hint", async () => {
     const db = createSequentialDb([
-      [{ id: "post_1", name: "post-x", type: "thread", serverId: "srv_1", parentChannelId: "forum_1", parentMessageId: "m_root" }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
+      [textChannelRow({ id: "post_1", name: "post-x", type: "thread", parentChannelId: "forum_1", parentMessageId: "m_root" })],
+      [ALICE_AUTHOR],
       [{ id: "forum_1", name: "ideas", type: "forum" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [STUDIO_SERVER],
       [{ id: "m_root", seq: 12 }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(db, [rawMsg({ channelId: "post_1" })], "viewer_1");
@@ -243,8 +300,8 @@ describe("toAgentMessages", () => {
     // Call order: 1. channels query (returns the type=dm channel), 2. author
     // names, 3. single-query DM-peer access-member INNER JOIN user lookup.
     const db = createSequentialDb([
-      [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
+      [dmChannelRow()],
+      [ALICE_AUTHOR],
       [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
@@ -257,19 +314,15 @@ describe("toAgentMessages", () => {
   });
 
   it("fails the whole delivery without leaking an id when the scope can't be resolved", async () => {
-    const db = createSequentialDb([
-      [], // channels query returns nothing for a stale/deleted channelId
-      [{ id: "u_1", name: "Alice" }],
-      [], // serverIds ends up empty since no channel row was found
-    ]);
+    const db = createMessageHydrationDb({ channels: [], authors: [{ id: "u_1", name: "Alice" }], servers: [] });
     await expect(agentInbox.toAgentMessages(db, [rawMsg({ channelId: "ch_gone" })], "viewer_1"))
       .rejects.toThrow("Channel identity unavailable");
   });
 
   it("fails the whole batch when a DM peer identity cannot hydrate", async () => {
     const db = createSequentialDb([
-      [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
+      [dmChannelRow()],
+      [ALICE_AUTHOR],
       [], // DM peer INNER JOIN user lookup misses
     ]);
     const delivery = agentInbox.toAgentMessages(db, [rawMsg({ channelId: "dm_ch_1" })], "viewer_1");
@@ -280,13 +333,10 @@ describe("toAgentMessages", () => {
   it("fails a mixed valid+orphan DM batch atomically", async () => {
     const rows = [rawMsg({ id: "m_valid", channelId: "ch_valid" }), rawMsg({ id: "m_orphan", channelId: "dm_orphan", seq: 2 })];
     const db = createSequentialDb([
-      [
-        { id: "ch_valid", name: "general", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-        { id: "dm_orphan", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
-      ],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
+      [textChannelRow({ id: "ch_valid", type: "text" }), dmChannelRow("dm_orphan")],
+      [ALICE_AUTHOR],
       [], // DM peer INNER JOIN user misses for dm_orphan
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [STUDIO_SERVER],
     ]);
     await expect(agentInbox.toAgentMessages(db, rows, "viewer_1"))
       .rejects.toThrow("DM peer identity unavailable");
@@ -299,10 +349,10 @@ describe("toAgentMessages", () => {
     // 3. parentChannels (EMPTY — parent didn't resolve), 4. servers,
     // 5. parentMessages (EMPTY — root seq didn't resolve).
     const db = createSequentialDb([
-      [{ id: "thread_1", name: "thread-x", type: "thread", serverId: "srv_1", parentChannelId: "ch_gone_parent", parentMessageId: "m_gone_root" }],
+      [textChannelRow({ id: "thread_1", name: "thread-x", type: "thread", parentChannelId: "ch_gone_parent", parentMessageId: "m_gone_root" })],
       [{ id: "u_1", name: "Alice" }],
       [], // parentChannels: parent didn't hydrate
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [STUDIO_SERVER],
       [], // parentMessages: root seq didn't hydrate
     ]);
     await expect(agentInbox.toAgentMessages(db, [rawMsg({ channelId: "thread_1" })], "viewer_1"))
@@ -310,11 +360,7 @@ describe("toAgentMessages", () => {
   });
 
   it("uses a non-routable sentinel when the author identity is missing", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [], // author lookup misses
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({ authors: [] });
     const [msg] = await agentInbox.toAgentMessages(db, [rawMsg({ authorId: "u_ghost" })], "viewer_1");
     expect(msg!.sender).toBe("Deleted user");
     expect(JSON.stringify(msg)).not.toContain("u_ghost");
@@ -334,10 +380,10 @@ describe("toAgentMessages", () => {
     }));
     const attachments = new Map([["m_100", [{ id: "att_1", filename: "proof.txt", contentType: "text/plain", size: 5 }]]]);
     const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
+      [textChannelRow({ type: "text" })],
       users0to99,
       [], // second (>100) author chunk: u_100 is deleted
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [STUDIO_SERVER],
     ]);
     const out = await agentInbox.toAgentMessages(db, rows, "viewer_1", attachments);
     expect(out).toHaveLength(101);
@@ -353,12 +399,9 @@ describe("toAgentMessages", () => {
   it("read/resolvable: a channel reply gets content.replyTo = { seq, sender } from the in-scope target", async () => {
     // Call order (synchronous phase): 0 channels, 1 author names, 2 batched
     // reply-scope query; then (post-await) 3 servers.
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_target", channelId: "ch_1", seq: 37, authorName: "Ana", discriminator: "0012" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({
+      replies: [{ id: "m_target", channelId: "ch_1", seq: 37, authorName: "Ana", discriminator: "0012" }],
+    });
     const [msg] = await agentInbox.toAgentMessages(
       db,
       [rawMsg({ replyToId: "m_target" })],
@@ -371,8 +414,8 @@ describe("toAgentMessages", () => {
     // Call order: 0 channels, 1 author names, 2 batched reply-scope query,
     // 3 single-query DM-peer INNER JOIN user lookup.
     const db = createSequentialDb([
-      [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
+      [dmChannelRow()],
+      [ALICE_AUTHOR],
       [{ id: "m_target", channelId: "dm_ch_1", seq: 8, authorName: "Bob", discriminator: "9999" }],
       [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
@@ -385,12 +428,7 @@ describe("toAgentMessages", () => {
   });
 
   it("read/deleted target: replyToId with no in-scope target → replyTo absent (no sentinel)", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [], // target row deleted / not returned
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({ replies: [] });
     const [msg] = await agentInbox.toAgentMessages(
       db,
       [rawMsg({ replyToId: "m_gone" })],
@@ -402,12 +440,7 @@ describe("toAgentMessages", () => {
   it("read/out-of-scope target: scope-first query returns nothing → replyTo absent", async () => {
     // getMessagesByIdsInScope scopes on the ROW's own channel; a target that
     // lives in another channel simply doesn't come back in the batch.
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [], // target is in a different channel → not returned by the scoped query
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({ replies: [] });
     const [msg] = await agentInbox.toAgentMessages(
       db,
       [rawMsg({ replyToId: "m_elsewhere" })],
@@ -417,12 +450,9 @@ describe("toAgentMessages", () => {
   });
 
   it("read/seq-0 target: replyToId → a legacy seq 0 row → replyTo absent", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_legacy", seq: 0, authorName: "Ana", discriminator: "0012" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({
+      replies: [{ id: "m_legacy", seq: 0, authorName: "Ana", discriminator: "0012" }],
+    });
     const [msg] = await agentInbox.toAgentMessages(
       db,
       [rawMsg({ replyToId: "m_legacy" })],
@@ -434,11 +464,7 @@ describe("toAgentMessages", () => {
   it("read/non-reply: replyToId null → no replyTo key and no extra reply query", async () => {
     // Only 3 selects (channels, authors, servers) — resolveReplyRefs returns
     // early with no db call when no row carries a replyToId.
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb();
     const [msg] = await agentInbox.toAgentMessages(db, [rawMsg()], "viewer_1");
     expect(msg!.content).not.toHaveProperty("replyTo");
     expect(db.select).toHaveBeenCalledTimes(3);
@@ -449,12 +475,9 @@ describe("toAgentMessages", () => {
     // who authored no row in this batch. replyTo.sender must still resolve to
     // Ana's handle — proving it's read off getMessagesByIdsInChannels, not the
     // `users` batch lookup.
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_target", channelId: "ch_1", seq: 4, authorName: "Ana", discriminator: "0012" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({
+      replies: [{ id: "m_target", channelId: "ch_1", seq: 4, authorName: "Ana", discriminator: "0012" }],
+    });
     const [msg] = await agentInbox.toAgentMessages(
       db,
       [rawMsg({ replyToId: "m_target" })],
@@ -467,18 +490,13 @@ describe("toAgentMessages", () => {
     // Two rows in two channels, each replying to a target in its OWN channel.
     // resolveReplyRefs issues a single multi-channel query keyed by (channelId, id).
     // Sync call phase: 0 channels, 1 authors, 2 batched reply targets; then 3 servers.
-    const db = createSequentialDb([
-      [
-        { id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-        { id: "ch_2", name: "random", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-      ],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [
+    const db = createMessageHydrationDb({
+      channels: [textChannelRow(), textChannelRow({ id: "ch_2", name: "random" })],
+      replies: [
         { id: "t_1", channelId: "ch_1", seq: 11, authorName: "Ana", discriminator: "0012" },
         { id: "t_2", channelId: "ch_2", seq: 22, authorName: "Ben", discriminator: "3456" },
       ],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    });
     const msgs = await agentInbox.toAgentMessages(
       db,
       [
@@ -513,12 +531,9 @@ describe("toAgentMessages", () => {
       [{ userId: "u_internal_gus", handle: "gus#1813" }],
     );
 
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_prev", channelId: "ch_1", seq: 4, authorName: "Gus", discriminator: "1813" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb({
+      replies: [{ id: "m_prev", channelId: "ch_1", seq: 4, authorName: "Gus", discriminator: "1813" }],
+    });
 
     const [fromJsonString, fromParsedArray, malformedFallback] = await agentInbox.toAgentMessages(
       db,
@@ -583,11 +598,7 @@ describe("toAgentMessages", () => {
 
 describe("toAgentMessage", () => {
   it("returns the single hydrated message (convenience wrapper)", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
-      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-    ]);
+    const db = createMessageHydrationDb();
     const msg = await agentInbox.toAgentMessage(db, rawMsg(), "viewer_1");
     expect(msg.sender).toBe("@Alice#1234");
   });
@@ -607,84 +618,30 @@ describe("listUnreadMessagesForAgent", () => {
   //  9. `listParticipatingUnreadCandidateThreads` → participating unread thread metadata
   // 10. The messages SQL itself
   it("strips the internal lastReadSeq column before returning rows", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [{ ...rawMsg(), lastReadSeq: 0 }],
-    ]);
+    const db = createUnreadScopeDb({ tail: [[{ ...rawMsg(), lastReadSeq: 0 }]] });
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result).toEqual([rawMsg()]);
     expect(result[0]).not.toHaveProperty("lastReadSeq");
   });
 
   it("passes opts.max through to .limit()", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb();
     await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 17 });
-    const messageChain = db.select.mock.results
-      .map((r: { value: any }) => r.value)
-      .find((value: any) => value?.limit?.mock?.calls?.length > 0);
-    expect(messageChain.limit).toHaveBeenCalledWith(17);
+    expect(findQueryChain(db, "limit").limit).toHaveBeenCalledWith(17);
   });
 
   it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb();
     await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
-
-    const chainResult = db.select.mock.results
-      .map((r: { value: any }) => r.value)
-      .find((value: any) => value?.limit?.mock?.calls?.length > 0);
-    expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
-    expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
-    expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
-      chainResult.crossJoin.mock.invocationCallOrder[0]
-    );
-    expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
-      chainResult.where.mock.invocationCallOrder[0]
-    );
+    expectPreNarrowedJoins(findQueryChain(db, "limit"));
   });
 
   it("excludes thread channels the bot isn't a participant of from the allowed set", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_a", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_a" }],
-      [], // bot is not a participant of any thread
-      [{ ...rawMsg({ id: "m_a", channelId: "ch_a" }), lastReadSeq: 0 }],
-    ]);
+    const db = createUnreadScopeDb({
+      topLevel: [visibleTopLevelChannel("ch_a")],
+      candidates: [{ channelId: "ch_a" }],
+      tail: [[{ ...rawMsg({ id: "m_a", channelId: "ch_a" }), lastReadSeq: 0 }]],
+    });
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result.map((r) => r.id)).toEqual(["m_a"]);
   });
@@ -695,13 +652,10 @@ describe("listUnreadMessagesForAgent", () => {
     await expect(marks.countMarksForUser(markDb, "bot_1", { visibleChannelIds }))
       .resolves.toBe(1);
 
-    const unreadDb = createSequentialDb([
-      [{ id: "thread_visible_unnotified", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent" }],
-      [], // preloaded notification settings
-      [], // server default notification levels
-      [], // channel default notification levels
+    const unreadDb = createScopeDeliverableDb(
+      { id: "thread_visible_unnotified", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent" },
       [], // listParticipatingThreadIds: not participating → returns early without querying messages
-    ]);
+    );
     await expect(agentInbox.listUnreadMessagesForAgent(unreadDb, "bot_1", {
       max: 50,
       visibleChannelIds,
@@ -711,32 +665,18 @@ describe("listUnreadMessagesForAgent", () => {
   });
 
   it("keeps thread channels when the bot IS a participant", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_a", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_a" }],
-      [{ id: "ch_b_thread", type: "thread", serverId: "srv_1", parentChannelId: "ch_a", archived: 0 }],
-      [{ ...rawMsg({ id: "m_b", channelId: "ch_b_thread" }), lastReadSeq: 0 }],
-    ]);
+    const db = createUnreadScopeDb({
+      topLevel: [visibleTopLevelChannel("ch_a")],
+      candidates: [{ channelId: "ch_a" }],
+      threads: [{ id: "ch_b_thread", type: "thread", serverId: "srv_1", parentChannelId: "ch_a", archived: 0 }],
+      tail: [[{ ...rawMsg({ id: "m_b", channelId: "ch_b_thread" }), lastReadSeq: 0 }]],
+    });
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result.map((r) => r.id)).toEqual(["m_b"]);
   });
 
   it("returns [] without hitting the channel messages SQL when the bot has no server memberships or DM channels", async () => {
-    const db = createSequentialDb([
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-    ]);
+    const db = createSequentialDb([[], [], [], [], [], [], []]);
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result).toEqual([]);
   });
@@ -744,102 +684,41 @@ describe("listUnreadMessagesForAgent", () => {
 
 describe("getLatestUnreadMessageForAgent", () => {
   it("returns null when there's no unread anywhere", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb();
     const result = await agentInbox.getLatestUnreadMessageForAgent(db, "bot_1");
     expect(result).toBeNull();
   });
 
   it("returns the single most-recent unread message id", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [{ id: "m_latest", createdAt: "2026-07-01T00:00:00.000Z" }],
-    ]);
+    const db = createUnreadScopeDb({
+      tail: [[{ id: "m_latest", createdAt: "2026-07-01T00:00:00.000Z" }]],
+    });
     const result = await agentInbox.getLatestUnreadMessageForAgent(db, "bot_1");
     expect(result).toEqual({ messageId: "m_latest" });
   });
 
   it("excludes thread channels the bot isn't a participant of from the messages SQL entirely", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_text", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_text" }],
-      [], // bot isn't a participant of ch_thread
-      [{ id: "m_text", createdAt: "2026-07-01T00:00:00.000Z" }],
-    ]);
+    const db = createUnreadScopeDb({
+      topLevel: [visibleTopLevelChannel("ch_text")],
+      candidates: [{ channelId: "ch_text" }],
+      tail: [[{ id: "m_text", createdAt: "2026-07-01T00:00:00.000Z" }]],
+    });
     const result = await agentInbox.getLatestUnreadMessageForAgent(db, "bot_1");
     expect(result).toEqual({ messageId: "m_text" });
   });
 
   it("orders by createdAt desc and asks for a single row (allowed-set is pre-narrowed, no post-filter window needed)", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb();
     await agentInbox.getLatestUnreadMessageForAgent(db, "bot_1");
-    const chainResult = db.select.mock.results
-      .map((r: { value: any }) => r.value)
-      .find((value: any) => value?.limit?.mock?.calls?.length > 0);
+    const chainResult = findQueryChain(db, "limit");
     expect(chainResult.orderBy).toHaveBeenCalledTimes(1);
     expect(chainResult.limit).toHaveBeenCalledWith(1);
   });
 
   it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb();
     await agentInbox.getLatestUnreadMessageForAgent(db, "bot_1");
-    const chainResult = db.select.mock.results
-      .map((r: { value: any }) => r.value)
-      .find((value: any) => value?.limit?.mock?.calls?.length > 0);
-    expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
-    expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
-    expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
-      chainResult.crossJoin.mock.invocationCallOrder[0]
-    );
-    expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
-      chainResult.where.mock.invocationCallOrder[0]
-    );
+    expectPreNarrowedJoins(findQueryChain(db, "limit"));
   });
 });
 
@@ -848,7 +727,7 @@ describe("resolveUnreadNoticeChannel", () => {
     // A DM is a type=dm channel. Call order: 1. the channel row (type=dm),
     // 2. the OTHER relation='access' member joined to `user` for name+discriminator.
     const db = createSequentialDb([
-      [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
+      [dmChannelRow()],
       [{ name: "Bob", discriminator: "9999" }],
     ]);
     const result = await agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm_ch_1" }, "bot_1");
@@ -863,7 +742,7 @@ describe("resolveUnreadNoticeChannel", () => {
 
   it("DM scope: null (never a bare-peerId placeholder) when the peer no longer resolves to a name+discriminator", async () => {
     const db = createSequentialDb([
-      [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
+      [dmChannelRow()],
       [], // peer access-member row missing (e.g. hard-deleted)
     ]);
     const result = await agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm_ch_1" }, "bot_1");
@@ -875,14 +754,7 @@ describe("resolveUnreadNoticeChannel", () => {
     const textDb = createSequentialDb([[{ name: "Studio", discriminator: "0042" }]]);
     await expect(agentInbox.resolveUnreadNoticeChannel(textDb, {
       channelId: "ch_1",
-      channel: {
-        id: "ch_1",
-        name: "general",
-        type: "text",
-        serverId: "srv_1",
-        parentChannelId: null,
-        parentMessageId: null,
-      },
+      channel: textChannelRow({ type: "text" }) as any,
     })).resolves.toBe("/Studio#0042/general");
 
     // Thread with preloaded hint: parent channel, parent message, and server handle resolved in parallel
@@ -893,46 +765,21 @@ describe("resolveUnreadNoticeChannel", () => {
     ]);
     await expect(agentInbox.resolveUnreadNoticeChannel(threadDb, {
       channelId: "th_1",
-      channel: {
-        id: "th_1",
-        name: "post",
-        type: "thread",
-        serverId: "srv_1",
-        parentChannelId: "ch_1",
-        parentMessageId: "msg_root",
-      },
+      channel: textChannelRow({ id: "th_1", name: "post", type: "thread", parentChannelId: "ch_1", parentMessageId: "msg_root" }) as any,
     })).resolves.toBe("/Studio#0042/general/#7");
 
     // DM with preloaded hint: only 1 query (peer access member join user)
     const dmDb = createSequentialDb([[{ name: "Bob", discriminator: "9999" }]]);
     await expect(agentInbox.resolveUnreadNoticeChannel(dmDb, {
       channelId: "dm_ch_1",
-      channel: {
-        id: "dm_ch_1",
-        name: null,
-        type: "dm",
-        serverId: null,
-        parentChannelId: null,
-        parentMessageId: null,
-      },
+      channel: dmChannelRow() as any,
     }, "bot_1")).resolves.toBe(formatRef({ server: DM_SERVER, channel: "Bob#9999" }));
   });
 });
 
 describe("getInboxSnapshotForAgent", () => {
   it("returns [] when the joined snapshot has no pending unread", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb();
     const result = await agentInbox.getInboxSnapshotForAgent(db, "bot_1");
     expect(result).toEqual([]);
   });
@@ -971,7 +818,7 @@ describe("getInboxSnapshotForAgent", () => {
       [], // grouped subquery slot
       [
         { channelId: "ch_1", pendingCount: 3, firstPendingSeq: 5, latestSeq: 7,
-          mentionCount: 1, sender: { id: "u_1", name: "Alice", discriminator: "1234" } },
+          mentionCount: 1, sender: ALICE_AUTHOR },
         { channelId: "ch_2", pendingCount: 1, firstPendingSeq: 9, latestSeq: 9,
           mentionCount: 0, sender: null },
       ],
@@ -988,48 +835,20 @@ describe("getInboxSnapshotForAgent", () => {
   });
 
   it("excludes thread channels the bot isn't a participant of from the allowed set", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_thread", type: "thread", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [], // no non-thread candidates
-      [], // no participating thread candidates
-    ]);
+    const db = createUnreadScopeDb({
+      topLevel: [visibleTopLevelChannel("ch_thread", { type: "thread" })],
+      candidates: [],
+      threads: [],
+      tail: [],
+    });
     const result = await agentInbox.getInboxSnapshotForAgent(db, "bot_1");
     expect(result).toEqual([]);
   });
 
   it("joins read-state + channel + channel-member + server-member on the aggregation SQL (visibility & participation are pre-narrowed)", async () => {
-    const db = createSequentialDb([
-      [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ channelId: "ch_1" }],
-      [],
-      [],
-      [],
-    ]);
+    const db = createUnreadScopeDb({ tail: [[], []] });
     await agentInbox.getInboxSnapshotForAgent(db, "bot_1");
-
-    const chainResult = db.select.mock.results
-      .map((r: { value: any }) => r.value)
-      .find((value: any) => value?.groupBy?.mock?.calls?.length > 0);
-    expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
-    expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
-    expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
-      chainResult.crossJoin.mock.invocationCallOrder[0]
-    );
-    expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
-      chainResult.where.mock.invocationCallOrder[0]
-    );
+    expectPreNarrowedJoins(findQueryChain(db, "groupBy"));
   });
 });
 
@@ -1066,12 +885,12 @@ describe("toInboxRows", () => {
     ];
     const db = createSequentialDb([
       [
-        { id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
-        { id: "thread_1", name: "thread-x", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent", parentMessageId: "m_root" },
+        dmChannelRow(),
+        textChannelRow({ id: "thread_1", name: "thread-x", type: "thread", parentChannelId: "ch_parent", parentMessageId: "m_root" }),
       ],
       [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
       [{ id: "ch_parent", name: "general" }],
-      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [STUDIO_SERVER],
       [{ id: "m_root", seq: 3 }],
     ]);
     const result = await agentInbox.toInboxRows(db, rows, "viewer_1");
@@ -1204,38 +1023,23 @@ describe("listMessagesBySeq", () => {
 });
 
 describe("hasDeliverableUnreadForAgentScope", () => {
+  const TEXT_SCOPE = { id: "c1", type: "text", serverId: "srv_1", parentChannelId: null };
+  const THREAD_SCOPE = { id: "thread_x", type: "thread", serverId: "srv_1", parentChannelId: "c1" };
+
   it("returns true when a deliverable message beyond `seen` exists", async () => {
-    const db = createSequentialDb([
-      [{ id: "c1", type: "text", serverId: "srv_1", parentChannelId: null }],
-      [], // preloaded notification settings
-      [], // server default notification levels
-      [], // channel default notification levels
-      [{ seq: 7 }],
-    ]);
+    const db = createScopeDeliverableDb(TEXT_SCOPE, [{ seq: 7 }]);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "c1", 3);
     expect(result).toBe(true);
   });
 
   it("returns false when nothing is deliverable beyond `seen` (pre-join backlog / own / already read)", async () => {
-    const db = createSequentialDb([
-      [{ id: "c1", type: "text", serverId: "srv_1", parentChannelId: null }],
-      [], // preloaded notification settings
-      [], // server default notification levels
-      [], // channel default notification levels
-      [],
-    ]);
+    const db = createScopeDeliverableDb(TEXT_SCOPE, []);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "c1", 0);
     expect(result).toBe(false);
   });
 
   it("probes with limit(1) — existence check, not a full scan", async () => {
-    const db = createSequentialDb([
-      [{ id: "c1", type: "text", serverId: "srv_1", parentChannelId: null }],
-      [], // preloaded notification settings
-      [], // server default notification levels
-      [], // channel default notification levels
-      [],
-    ]);
+    const db = createScopeDeliverableDb(TEXT_SCOPE, []);
     await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "c1", 0);
     // The existence scan is the 5th select (metadata, settings, server defaults, channel defaults, scan).
     const chainResult = db.select.mock.results[4]!.value;
@@ -1243,27 +1047,14 @@ describe("hasDeliverableUnreadForAgentScope", () => {
   });
 
   it("returns false for a non-participated thread even with unread beyond `seen` (never-drop deadlock fix)", async () => {
-    const db = createSequentialDb([
-      [{ id: "thread_x", type: "thread", serverId: "srv_1", parentChannelId: "c1" }],
-      [], // preloaded notification settings
-      [], // server default notification levels
-      [], // channel default notification levels
-      [], // listParticipatingThreadIds returns [] (not a participant)
-    ]);
+    const db = createScopeDeliverableDb(THREAD_SCOPE, []);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "thread_x", 0);
     expect(result).toBe(false);
     expect(db.select).toHaveBeenCalledTimes(5);
   });
 
   it("returns true for a participated thread with a deliverable message (mention isn't dropped)", async () => {
-    const db = createSequentialDb([
-      [{ id: "thread_x", type: "thread", serverId: "srv_1", parentChannelId: "c1" }],
-      [], // preloaded notification settings
-      [], // server default notification levels
-      [], // channel default notification levels
-      [{ channelId: "thread_x" }], // participation row exists
-      [{ seq: 4 }],
-    ]);
+    const db = createScopeDeliverableDb(THREAD_SCOPE, [{ channelId: "thread_x" }], [{ seq: 4 }]);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "thread_x", 0);
     expect(result).toBe(true);
     expect(db.select).toHaveBeenCalledTimes(6);

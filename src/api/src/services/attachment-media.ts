@@ -3,7 +3,7 @@ import type { ApiCommunityActor } from "../types"
 
 export const API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 export const API_BUFFERED_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
-export const API_MEDIA_RANGE_MAX_BYTES = 4 * 1024 * 1024
+const API_MEDIA_RANGE_MAX_BYTES = 4 * 1024 * 1024
 
 const INLINE_ATTACHMENT_CONTENT_TYPES = new Set([
   "image/png",

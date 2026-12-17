@@ -1,34 +1,18 @@
 import { parseLoadtestFlags } from '../loadtest/cli-args.mjs'
-import { assertBoundedInt } from '../route-bench/cli-args.mjs'
+import {
+  ROUTE_BENCH_SEED_FLAG_SPEC,
+  ROUTE_BENCH_TEARDOWN_FLAG_SPEC,
+  assertBoundedInt,
+} from '../route-bench/cli-args.mjs'
 import {
   SCROLL_BENCH_BOUNDS,
   SCROLL_BENCH_DEFAULTS,
 } from './constants.mjs'
 
-export const SCROLL_BENCH_SEED_FLAG_SPEC = {
-  target: { key: 'target', type: 'string' },
-  'base-url': { key: 'baseUrl', type: 'string' },
-  'persist-to': { key: 'persistTo', type: 'string' },
-  'wrangler-config': { key: 'wranglerConfig', type: 'string' },
-  'd1-database-name': { key: 'd1DatabaseName', type: 'string' },
-  'd1-database-id': { key: 'd1DatabaseId', type: 'string' },
-  remote: { key: 'remote', type: 'boolean' },
-  'session-seed': { key: 'sessionSeed', type: 'string' },
-  'auth-secret': { key: 'authSecret', type: 'string' },
-  'timeout-ms': { key: 'timeoutMs', type: 'int' },
-  'dry-run': { key: 'dryRun', type: 'boolean' },
-}
+const { scale: _unusedScale, ...SHARED_D1_SEED_FLAG_SPEC } = ROUTE_BENCH_SEED_FLAG_SPEC
+export const SCROLL_BENCH_SEED_FLAG_SPEC = SHARED_D1_SEED_FLAG_SPEC
 
-export const SCROLL_BENCH_TEARDOWN_FLAG_SPEC = {
-  target: { key: 'target', type: 'string' },
-  'persist-to': { key: 'persistTo', type: 'string' },
-  'wrangler-config': { key: 'wranglerConfig', type: 'string' },
-  'd1-database-name': { key: 'd1DatabaseName', type: 'string' },
-  'd1-database-id': { key: 'd1DatabaseId', type: 'string' },
-  remote: { key: 'remote', type: 'boolean' },
-  'timeout-ms': { key: 'timeoutMs', type: 'int' },
-  'dry-run': { key: 'dryRun', type: 'boolean' },
-}
+export const SCROLL_BENCH_TEARDOWN_FLAG_SPEC = { ...ROUTE_BENCH_TEARDOWN_FLAG_SPEC }
 
 export const SCROLL_BENCH_RUN_FLAG_SPEC = {
   'base-url': { key: 'baseUrl', type: 'string' },

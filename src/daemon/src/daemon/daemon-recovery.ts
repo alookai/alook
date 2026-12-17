@@ -2,12 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import {
-  makeRuntimeConfig,
-  resolveModelConfig,
-  type DaemonFollowedChannelEntry,
-} from "@alook/shared";
-import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { DaemonFollowedChannelEntry } from "@alook/shared";
 import { writePrivateJsonAtomic } from "../cli/private-json-file.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { Logger } from "../logger.js";
@@ -18,7 +13,7 @@ import {
   type AgentMsg,
 } from "../manager/manager-policy.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
-import { isAgentBusy } from "./daemon-types.js";
+import { buildBotRuntimeConfig, isAgentBusy } from "./daemon-types.js";
 
 const RECOVERY_TTL_MS = 15 * 60_000;
 
@@ -133,14 +128,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       if (!existing) {
         if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
         manager.register(agentId, {
-          runtimeConfig: makeRuntimeConfig({
-            runtime: bot.runtime,
-            model: resolveModelConfig(bot.modelName ?? null),
-            reasoningEffort: bot.reasoningEffort ?? undefined,
-            runtimeConfigRevision: bot.runtimeConfigRevision,
-            agentName: bot.name,
-            agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
-          }),
+          runtimeConfig: buildBotRuntimeConfig({ ...bot, runtime: bot.runtime }),
           launchId: randomUUID(),
         });
       }

@@ -1,4 +1,4 @@
-import { createLogger, parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "@alook/shared"
+import { createLogger, mapWithConcurrency, parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
@@ -97,25 +97,6 @@ async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): P
     })
     msg.ack()
   }
-}
-
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let nextIndex = 0
-  const workerCount = Math.min(concurrency, items.length)
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextIndex < items.length) {
-        const current = nextIndex++
-        results[current] = await worker(items[current]!, current)
-      }
-    }),
-  )
-  return results
 }
 
 function dedupeQueueTasks(tasks: AlookQueueTask[]): AlookQueueTask[] {

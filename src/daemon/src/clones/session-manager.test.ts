@@ -14,6 +14,9 @@ import {
   type CloneManagedSession,
   type CloneSessionEvent,
   type CloneTokenUsageEvent,
+  type LocalCloneRuntimeOptions,
+  type MainAgentCloneContext,
+  type OpenCloneSessionInput,
 } from "./runtime.js";
 import {
   cleanupCloneWorkspace,
@@ -67,6 +70,144 @@ class FakeCloneSession implements CloneManagedSession {
   }
 }
 
+function createGate(): { promise: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+function finishTurn(session: FakeCloneSession, externalSessionId?: string): void {
+  if (externalSessionId !== undefined) {
+    session.emit({ type: "session_started", externalSessionId });
+  }
+  session.emit({ type: "turn_started" });
+  session.emit({ type: "turn_completed" });
+}
+
+function makeFakeDaemonSession(opts: {
+  start?: (push: (event: Record<string, unknown>) => void) => Promise<unknown>;
+  send?: (push: (event: Record<string, unknown>) => void) => Promise<unknown>;
+  stop?: (push: (event: Record<string, unknown>) => void, end: () => void) => Promise<unknown>;
+} = {}) {
+  const queue: Array<Record<string, unknown>> = [];
+  let notify: (() => void) | null = null;
+  let done = false;
+  const pushEvent = (event: Record<string, unknown>) => {
+    queue.push(event);
+    notify?.();
+    notify = null;
+  };
+  const end = () => {
+    done = true;
+    notify?.();
+    notify = null;
+  };
+  const session = {
+    events: {
+      async *[Symbol.asyncIterator]() {
+        while (!done || queue.length > 0) {
+          if (queue.length === 0) {
+            await new Promise<void>((r) => { notify = r; });
+            continue;
+          }
+          yield queue.shift()!;
+        }
+      },
+    },
+    start: vi.fn(async () => (opts.start ? opts.start(pushEvent) : { status: "accepted" })),
+    send: vi.fn(async () => (opts.send ? opts.send(pushEvent) : { status: "accepted" })),
+    stop: vi.fn(async () => (opts.stop ? opts.stop(pushEvent, end) : { status: "stopped" })),
+  } as unknown as DaemonAgentSession;
+  return { session, pushEvent, end };
+}
+
+interface TestCloneRuntimeOptions {
+  stateDir?: string;
+  mainDir?: string;
+  broker?: CredentialBroker;
+  voucherDir?: string;
+  storeOptions?: LocalCloneRuntimeOptions["storeOptions"];
+  sendRetryBaseMs?: number;
+  maxConsecutiveSendFailures?: number;
+  idleTimeoutMs?: number;
+  inactivityDeleteMs?: number;
+  maxLifetimeMs?: number;
+  stuckTurnTimeoutMs?: number;
+  mainAgent?: Partial<MainAgentCloneContext>;
+  resolveMainAgent?: LocalCloneRuntimeOptions["resolveMainAgent"];
+  backendId?: CloneManagedSession["backendId"];
+  configuredModel?: string | null;
+  onSession?: (session: FakeCloneSession, input: OpenCloneSessionInput) => void | Promise<void>;
+  openSession?: LocalCloneRuntimeOptions["openSession"];
+  deliverToMain?: LocalCloneRuntimeOptions["deliverToMain"];
+  onError?: LocalCloneRuntimeOptions["onError"];
+}
+
+function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
+  const stateDir = opts.stateDir ?? makeTmpDir("alook-clones-state-");
+  const mainDir = opts.mainDir ?? makeTmpDir("alook-clones-main-");
+  const broker = opts.broker ?? new CredentialBroker({
+    upstreamBaseUrl: "http://127.0.0.1:1",
+    ...(opts.voucherDir ? { voucherDir: opts.voucherDir } : {}),
+  });
+  const sessions: FakeCloneSession[] = [];
+  const openedInputs: OpenCloneSessionInput[] = [];
+  const mainWakes: string[] = [];
+  const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
+  const usageEvents: CloneTokenUsageEvent[] = [];
+  const changedAgents: string[] = [];
+
+  const runtime = new LocalCloneRuntime({
+    stateDir,
+    broker,
+    storeOptions: opts.storeOptions,
+    sendRetryBaseMs: opts.sendRetryBaseMs,
+    maxConsecutiveSendFailures: opts.maxConsecutiveSendFailures,
+    idleTimeoutMs: opts.idleTimeoutMs,
+    inactivityDeleteMs: opts.inactivityDeleteMs,
+    maxLifetimeMs: opts.maxLifetimeMs,
+    stuckTurnTimeoutMs: opts.stuckTurnTimeoutMs,
+    onError: opts.onError,
+    resolveMainAgent: opts.resolveMainAgent ?? (() => ({
+      handle: "Elwira#8700",
+      name: "Elwira",
+      runnerKey: "rk_test",
+      online: true,
+      workingDirectory: mainDir,
+      ...opts.mainAgent,
+    })),
+    openSession: opts.openSession ?? (async (input) => {
+      openedInputs.push(input);
+      const session = new FakeCloneSession();
+      if (opts.backendId !== undefined) session.backendId = opts.backendId;
+      if (opts.configuredModel !== undefined) session.configuredModel = opts.configuredModel;
+      if (opts.onSession) await opts.onSession(session, input);
+      sessions.push(session);
+      return session;
+    }),
+    deliverToMain: opts.deliverToMain ?? ((_agentId, msg) => {
+      mainWakes.push(msg.text);
+      return true;
+    }),
+    onCloneActivityChange: (clone, working) => { activityEvents.push({ clone, working }); },
+    onCloneTokenUsage: (info) => { usageEvents.push(info); },
+    onClonesChanged: (agentId) => { changedAgents.push(agentId); },
+  });
+
+  return {
+    runtime,
+    stateDir,
+    mainDir,
+    broker,
+    sessions,
+    openedInputs,
+    mainWakes,
+    activityEvents,
+    usageEvents,
+    changedAgents,
+  };
+}
+
 describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   it("copies memory.md/experiences/.commits.jsonl as read-only snapshots (0o444/0o555) and symlinks .context_timeline (P0-3)", () => {
     const mainDir = makeTmpDir("alook-main-wd-");
@@ -98,30 +239,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("adaptDaemonSessionForClone maps command_returned and session_failed to turn_failed (P1-3)", async () => {
-    const queue: Array<Record<string, unknown>> = [];
-    let notify: (() => void) | null = null;
-    let done = false;
-    const pushEvent = (e: Record<string, unknown>) => {
-      queue.push(e);
-      notify?.();
-      notify = null;
-    };
-    const fakeDaemonSession = {
-      events: {
-        async *[Symbol.asyncIterator]() {
-          while (!done || queue.length > 0) {
-            if (queue.length === 0) {
-              await new Promise<void>((r) => { notify = r; });
-              continue;
-            }
-            yield queue.shift()!;
-          }
-        },
-      },
-      start: vi.fn(async () => ({ status: "accepted" })),
-      send: vi.fn(async () => ({ status: "accepted" })),
-      stop: vi.fn(async () => ({ status: "stopped" })),
-    } as unknown as DaemonAgentSession;
+    const { session: fakeDaemonSession, pushEvent, end } = makeFakeDaemonSession();
 
     const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
     const seen: CloneSessionEvent[] = [];
@@ -130,8 +248,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await adapted.send({ text: "hello" });
     pushEvent({ type: "command_returned", reason: "turn_boundary_steering_cancelled" });
     pushEvent({ type: "session_failed", error: { code: "boom", message: "driver crashed" } });
-    done = true;
-    notify?.();
+    end();
 
     await vi.waitFor(() => {
       expect(seen.some((e) => e.type === "turn_failed" && e.reason === "turn_boundary_steering_cancelled")).toBe(true);
@@ -140,28 +257,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("retries pre-turn_started command_returned without losing unread messages, and stops+notifies main when retries exhaust (P1-3 & P1-10)", async () => {
-    const stateDir = makeTmpDir("alook-rt-retry-");
-    const mainDir = makeTmpDir("alook-rt-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-") });
     const fakeSession = new FakeCloneSession();
-    const mainWakes: string[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, mainWakes } = createTestCloneRuntime({
+      voucherDir: makeTmpDir("alook-vch-"),
       sendRetryBaseMs: 10,
       maxConsecutiveSendFailures: 2,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
       openSession: async () => fakeSession,
-      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
     });
 
     const created = await runtime.createClone("bot-1", "Test retry");
@@ -186,30 +289,10 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("hibernates silently on idle timeout (keeping handle/member/slot) while stuck-turn watchdog still stops and notifies main bot", async () => {
-    const stateDir = makeTmpDir("alook-rt-timers-");
-    const mainDir = makeTmpDir("alook-rt-main2-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch2-") });
-    const sessions: FakeCloneSession[] = [];
-    const mainWakes: string[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, mainWakes } = createTestCloneRuntime({
+      voucherDir: makeTmpDir("alook-vch2-"),
       idleTimeoutMs: 40,
       stuckTurnTimeoutMs: 50,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
     });
 
     // 1. Idle timeout hibernates process silently without deleting handle or notifying main
@@ -275,35 +358,21 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("deleteClone cancelling an in-flight createClone returns deleted:true instead of 404", async () => {
-    const stateDir = makeTmpDir("alook-clones-cancel-state-");
-    const mainDir = makeTmpDir("alook-clones-cancel-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    let releaseOpen!: () => void;
-    const openGate = new Promise<void>((r) => { releaseOpen = r; });
+    const openGate = createGate();
     let pendingHandle = "";
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
+    const { runtime } = createTestCloneRuntime({
       openSession: async ({ clone }) => {
         pendingHandle = clone.handle;
-        await openGate;
+        await openGate.promise;
         return new FakeCloneSession();
       },
-      deliverToMain: () => {},
     });
 
     const createPromise = runtime.createClone("bot-1", "Slow start");
     await vi.waitFor(() => expect(pendingHandle).not.toBe(""));
     const deletePromise = runtime.deleteClone("bot-1", pendingHandle);
-    releaseOpen();
+    openGate.release();
 
     await expect(createPromise).rejects.toMatchObject({ code: "clone_cancelled" });
     await expect(deletePromise).resolves.toEqual({ deleted: true, handle: pendingHandle });
@@ -311,67 +380,43 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("P0-1: hibernateAgentClones never kills or revokes a newly created post-stop clone during slow close, and cancels in-flight starts/wakes", async () => {
-    const stateDir = makeTmpDir("alook-clones-p0-state-");
-    const mainDir = makeTmpDir("alook-clones-p0-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    let releaseSlowClose!: () => void;
-    const slowCloseGate = new Promise<void>((r) => { releaseSlowClose = r; });
+    const slowCloseGate = createGate();
     let closeCalls = 0;
-    const mintedVouchers: string[] = [];
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ voucher }) => {
-        mintedVouchers.push(voucher.voucher);
-        const isFirst = mintedVouchers.length === 1;
-        const s = new FakeCloneSession();
-        const origClose = s.close.bind(s);
-        s.close = async () => {
+    const { runtime, broker, openedInputs } = createTestCloneRuntime({
+      onSession: (s) => {
+        const isFirst = openedInputs.length === 1;
+        s.closeImpl = async () => {
           closeCalls += 1;
-          if (isFirst) await slowCloseGate;
-          await origClose();
+          if (isFirst) await slowCloseGate.promise;
         };
-        return s;
       },
-      deliverToMain: () => {},
     });
 
     const preStop = await runtime.createClone("bot-1", "Pre-stop clone");
     const hibernatePromise = runtime.hibernateAgentClones("bot-1");
     // While pre-stop clone's close() is suspended, bot restarts and creates a fresh clone
     const postStop = await runtime.createClone("bot-1", "Post-stop clone");
-    releaseSlowClose();
+    slowCloseGate.release();
     await hibernatePromise;
 
     // Pre-stop clone stays persisted (hibernated) with old voucher revoked; post-stop clone and its voucher stay live!
     expect(closeCalls).toBe(1);
     expect(runtime.store.getClone("bot-1", preStop.handle)).not.toBeNull();
     expect(runtime.store.getClone("bot-1", postStop.handle)).not.toBeNull();
-    expect(broker.check(`Bearer ${mintedVouchers[0]}`).ok).toBe(false);
-    expect(broker.check(`Bearer ${mintedVouchers[1]}`).ok).toBe(true);
+    expect(broker.check(`Bearer ${openedInputs[0]!.voucher.voucher}`).ok).toBe(false);
+    expect(broker.check(`Bearer ${openedInputs[1]!.voucher.voucher}`).ok).toBe(true);
     await runtime.closeAll();
   });
 
   it("P1-1/P1-2/P1-3/P1-4/P2-4: guards wipe race, catches sync deliverToMain throw, resets silence watchdog on activity, notifies mid-turn failure, and formats replyTo.msg_ref", async () => {
-    const stateDir = makeTmpDir("alook-clones-p1-state-");
     const mainDir = makeTmpDir("alook-clones-p1-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
     const mainWakes: string[] = [];
     let throwOnMainDeliver = false;
     let mainAvailable = true;
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, stateDir, sessions } = createTestCloneRuntime({
+      mainDir,
       stuckTurnTimeoutMs: 80,
       idleTimeoutMs: 60_000,
       resolveMainAgent: () =>
@@ -384,11 +429,6 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
               workingDirectory: mainDir,
             }
           : null,
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        sessions.push(s);
-        return s;
-      },
       deliverToMain: (_agentId, msg) => {
         if (throwOnMainDeliver) throw new Error("sync manager.deliver failure");
         mainWakes.push(msg.text);
@@ -441,13 +481,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     // P1-1: session_closed racing with wipeAgent must NOT re-create deleted JSONL file
     const jsonlPath = path.join(stateDir, "bot-1.jsonl");
     expect(fs.existsSync(jsonlPath)).toBe(true);
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((r) => { releaseClose = r; });
-    sessions[0]!.close = async () => { await closeGate; };
+    const closeGate = createGate();
+    sessions[0]!.close = async () => { await closeGate.promise; };
     sessions[0]!.emit({ type: "session_closed", reason: "crash" });
     const wipePromise = runtime.wipeAgent("bot-1");
     mainAvailable = false;
-    releaseClose();
+    closeGate.release();
     await wipePromise;
     await new Promise((r) => setTimeout(r, 20));
     expect(fs.existsSync(jsonlPath)).toBe(false);
@@ -456,39 +495,17 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("adaptDaemonSessionForClone forwards token_usage with model_observed/configuredModel fallback, rate_limits, and drains terminal usage on close", async () => {
-    const queue: Array<Record<string, unknown>> = [];
-    let notify: (() => void) | null = null;
-    let done = false;
-    const pushEvent = (e: Record<string, unknown>) => {
-      queue.push(e);
-      notify?.();
-      notify = null;
-    };
-    const fakeDaemonSession = {
-      events: {
-        async *[Symbol.asyncIterator]() {
-          while (!done || queue.length > 0) {
-            if (queue.length === 0) {
-              await new Promise<void>((r) => { notify = r; });
-              continue;
-            }
-            yield queue.shift()!;
-          }
-        },
-      },
-      start: vi.fn(async () => ({ status: "accepted" })),
-      send: vi.fn(async () => ({ status: "accepted" })),
-      stop: vi.fn(async () => {
-        pushEvent({
+    const { session: fakeDaemonSession, pushEvent } = makeFakeDaemonSession({
+      stop: async (push, end) => {
+        push({
           type: "token_usage",
           source: "terminal",
           usage: { input: 9, output: 4, cache: 1 },
         });
-        done = true;
-        notify?.();
+        end();
         return { status: "stopped" };
-      }),
-    } as unknown as DaemonAgentSession;
+      },
+    });
 
     const adapted = adaptDaemonSessionForClone(fakeDaemonSession, {
       backendId: "codex-cli",
@@ -551,39 +568,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("LocalCloneRuntime avoids dirty-queue idle flicker, tracks multi-clone working state, and preserves terminal usage on delete", async () => {
-    const stateDir = makeTmpDir("alook-clones-usage-state-");
-    const mainDir = makeTmpDir("alook-clones-usage-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-    const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
-    const usageEvents: CloneTokenUsageEvent[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, activityEvents, usageEvents } = createTestCloneRuntime({
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "HelperBot#0001",
-        name: "HelperBot",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.backendId = "codex-cli";
-        s.configuredModel = "gpt-5";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-      onCloneActivityChange: (clone, working) => {
-        activityEvents.push({ clone, working });
-      },
-      onCloneTokenUsage: (info) => {
-        usageEvents.push(info);
-      },
+      mainAgent: { handle: "HelperBot#0001", name: "HelperBot" },
+      backendId: "codex-cli",
+      configuredModel: "gpt-5",
     });
 
     const root1 = runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread 1" });
@@ -663,35 +653,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("propagates clone model_observed events into live activity attribution and activeModel when configuredModel is null", async () => {
-    const stateDir = makeTmpDir("alook-clones-model-obs-state-");
-    const mainDir = makeTmpDir("alook-clones-model-obs-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-    const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, activityEvents } = createTestCloneRuntime({
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "HelperBot#0001",
-        name: "HelperBot",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.backendId = "claude";
-        s.configuredModel = null;
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-      onCloneActivityChange: (clone, working) => {
-        activityEvents.push({ clone, working });
-      },
+      mainAgent: { handle: "HelperBot#0001", name: "HelperBot" },
+      backendId: "claude",
+      configuredModel: null,
     });
 
     const root = runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread 1" });
@@ -743,35 +710,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("LocalCloneRuntime handles token_usage identity edge cases (undefined, empty/whitespace source, and source length > 256)", async () => {
-    const stateDir = makeTmpDir("alook-clones-id-state-");
-    const mainDir = makeTmpDir("alook-clones-id-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-    const usageEvents: CloneTokenUsageEvent[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, usageEvents } = createTestCloneRuntime({
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "HelperBot#0001",
-        name: "HelperBot",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.backendId = "codex-cli";
-        s.configuredModel = "gpt-5";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-      onCloneTokenUsage: (info) => {
-        usageEvents.push(info);
-      },
+      mainAgent: { handle: "HelperBot#0001", name: "HelperBot" },
+      backendId: "codex-cli",
+      configuredModel: "gpt-5",
     });
 
     const clone = await runtime.createClone("bot-1", "Identity edge cases");
@@ -818,36 +762,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("hibernates on idle while holding maxClones slot, lazily --resumes on @handle, and frees slot on explicit delete", async () => {
-    const stateDir = makeTmpDir("alook-clones-hib-state-");
-    const mainDir = makeTmpDir("alook-clones-hib-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const openedInputs: Array<{ resumeSessionId?: string; voucher: string }> = [];
-    const sessions: FakeCloneSession[] = [];
-    const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, broker, sessions, openedInputs, activityEvents } = createTestCloneRuntime({
       storeOptions: { maxClonesPerAgent: 1 },
       idleTimeoutMs: 40,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ resumeSessionId, voucher }) => {
-        openedInputs.push({ resumeSessionId, voucher: voucher.voucher });
-        const s = new FakeCloneSession();
-        s.backendId = "codex-cli";
-        s.configuredModel = "gpt-5";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-      onCloneActivityChange: (clone, working) => activityEvents.push({ clone, working }),
+      backendId: "codex-cli",
+      configuredModel: "gpt-5",
     });
 
     const c1 = await runtime.createClone("bot-1", "Hibernation test");
@@ -856,9 +776,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     // Run turn 1 and record observed externalSessionId
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} task 1` });
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", externalSessionId: "ext-sess-1" });
-    sessions[0]!.emit({ type: "turn_started" });
-    sessions[0]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[0]!, "ext-sess-1");
     expect(runtime.store.getClone("bot-1", c1.handle)?.externalSessionId).toBe("ext-sess-1");
 
     // Idle timeout hibernates the live session: RAM freed, voucher revoked, working=false,
@@ -866,7 +784,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
     expect(runtime.activeCloneCount()).toBe(0);
     expect(runtime.hasWorkingClones("bot-1")).toBe(false);
-    expect(broker.check(`Bearer ${openedInputs[0]!.voucher}`).ok).toBe(false);
+    expect(broker.check(`Bearer ${openedInputs[0]!.voucher.voucher}`).ok).toBe(false);
     expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle && m.online === true)).toBe(true);
     await expect(runtime.createClone("bot-1", "Blocked by slot")).rejects.toMatchObject({ code: "clone_limit_reached" });
 
@@ -874,14 +792,13 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} task 2` });
     await vi.waitFor(() => expect(sessions).toHaveLength(2));
     expect(openedInputs[1]?.resumeSessionId).toBe("ext-sess-1");
-    expect(broker.check(`Bearer ${openedInputs[1]!.voucher}`).ok).toBe(true);
+    expect(broker.check(`Bearer ${openedInputs[1]!.voucher.voucher}`).ok).toBe(true);
     await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
     expect(sessions[1]!.sent[0]).toContain("task 2");
     expect(sessions[1]!.sent[0]).not.toContain("task 1");
     expect(runtime.hasWorkingClones("bot-1")).toBe(true);
 
-    sessions[1]!.emit({ type: "turn_started" });
-    sessions[1]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[1]!);
     expect(runtime.hasWorkingClones("bot-1")).toBe(false);
 
     // Wait for second hibernation, then explicitly delete the hibernated clone
@@ -902,32 +819,16 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("falls back cleanly to a fresh session on reset_required during openSession or session.send/session_closed without losing unread messages", async () => {
-    const stateDir = makeTmpDir("alook-clones-reset-state-");
-    const mainDir = makeTmpDir("alook-clones-reset-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const resumeAttempts: Array<string | undefined> = [];
-    const sessions: FakeCloneSession[] = [];
     let failMode: "none" | "open_reset" | "send_reset" = "none";
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, openedInputs } = createTestCloneRuntime({
       idleTimeoutMs: 35,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ resumeSessionId }) => {
-        resumeAttempts.push(resumeSessionId);
+      onSession: (s, { resumeSessionId }) => {
         if (failMode === "open_reset" && resumeSessionId) {
           failMode = "none";
           throw Object.assign(new Error("stale backend session"), { code: "reset_required" });
         }
-        const s = new FakeCloneSession();
         if (failMode === "send_reset" && resumeSessionId) {
           failMode = "none";
           s.sendImpl = async () => {
@@ -935,18 +836,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
             throw Object.assign(new Error("session missing"), { code: "reset_required", fatal: true });
           };
         }
-        sessions.push(s);
-        return s;
       },
-      deliverToMain: () => true,
     });
+    const resumeAttempts = () => openedInputs.map((i) => i.resumeSessionId);
 
     const c1 = await runtime.createClone("bot-1", "Fallback test");
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} init` });
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", externalSessionId: "stale-open-1" });
-    sessions[0]!.emit({ type: "turn_started" });
-    sessions[0]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[0]!, "stale-open-1");
     await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
 
     // Case A: openSession rejects with reset_required -> clears stale ID and retries fresh
@@ -954,11 +851,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after open reset` });
     await vi.waitFor(() => expect(sessions).toHaveLength(2));
     await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
-    expect(resumeAttempts.slice(-2)).toEqual(["stale-open-1", undefined]);
+    expect(resumeAttempts().slice(-2)).toEqual(["stale-open-1", undefined]);
     expect(sessions[1]!.sent[0]).toContain("after open reset");
-    sessions[1]!.emit({ type: "session_started", externalSessionId: "stale-send-2" });
-    sessions[1]!.emit({ type: "turn_started" });
-    sessions[1]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[1]!, "stale-send-2");
     await vi.waitFor(() => expect(sessions[1]!.closed).toBe(true));
 
     // Case B: session.send + session_closed fail with reset_required -> single clean fallback, message preserved
@@ -966,12 +861,10 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after send reset` });
     await vi.waitFor(() => expect(sessions).toHaveLength(4));
     await vi.waitFor(() => expect(sessions[3]!.sent).toHaveLength(1));
-    expect(resumeAttempts.slice(-2)).toEqual(["stale-send-2", undefined]);
+    expect(resumeAttempts().slice(-2)).toEqual(["stale-send-2", undefined]);
     expect(sessions[2]!.closed).toBe(true);
     expect(sessions[3]!.sent[0]).toContain("after send reset");
-    sessions[3]!.emit({ type: "session_started", externalSessionId: "fresh-3" });
-    sessions[3]!.emit({ type: "turn_started" });
-    sessions[3]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[3]!, "fresh-3");
     expect(runtime.store.getClone("bot-1", c1.handle)?.externalSessionId).toBe("fresh-3");
     expect(runtime.hasWorkingClones("bot-1")).toBe(false);
 
@@ -979,44 +872,19 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("serializes concurrent @handle wakes and deleteClone while idle hibernation session.close() is in flight and drains terminal usage", async () => {
-    const stateDir = makeTmpDir("alook-clones-race-state-");
-    const mainDir = makeTmpDir("alook-clones-race-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-    const resumeIds: Array<string | undefined> = [];
-    const usageEvents: CloneTokenUsageEvent[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, openedInputs, usageEvents } = createTestCloneRuntime({
       idleTimeoutMs: 35,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ resumeSessionId }) => {
-        resumeIds.push(resumeSessionId);
-        const s = new FakeCloneSession();
-        s.backendId = "codex-cli";
-        s.configuredModel = "gpt-5";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-      onCloneTokenUsage: (u) => usageEvents.push(u),
+      backendId: "codex-cli",
+      configuredModel: "gpt-5",
     });
 
     const c1 = await runtime.createClone("bot-1", "Race worker");
-    let releaseFirstClose!: () => void;
     let firstCloseStarted = false;
-    const firstCloseGate = new Promise<void>((r) => { releaseFirstClose = r; });
+    const firstCloseGate = createGate();
     sessions[0]!.closeImpl = async () => {
       firstCloseStarted = true;
-      await firstCloseGate;
+      await firstCloseGate.promise;
       sessions[0]!.emit({
         type: "token_usage",
         usage: { input: 17, output: 3, cache: 1 },
@@ -1026,9 +894,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} first` });
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", externalSessionId: "race-sess-1" });
-    sessions[0]!.emit({ type: "turn_started" });
-    sessions[0]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[0]!, "race-sess-1");
 
     // Wait until idle hibernation enters session.close()
     await vi.waitFor(() => expect(firstCloseStarted).toBe(true));
@@ -1040,29 +906,27 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     // Must wait for old session close before opening replacement (no workspace/double-session race)
     expect(sessions).toHaveLength(1);
 
-    releaseFirstClose();
+    firstCloseGate.release();
     await vi.waitFor(() => expect(sessions).toHaveLength(2));
     await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
-    expect(resumeIds).toEqual([undefined, "race-sess-1"]);
+    expect(openedInputs.map((i) => i.resumeSessionId)).toEqual([undefined, "race-sess-1"]);
     expect(sessions[1]!.sent[0]).toContain("burst A");
     expect(sessions[1]!.sent[0]).toContain("burst B");
     expect(usageEvents).toHaveLength(1);
     expect(usageEvents[0]!.identity?.source).toBe(`clone:${c1.handle}:hib-close`);
 
     // Finish turn, trigger second hibernation, and deleteClone while second close() is in flight
-    let releaseSecondClose!: () => void;
     let secondCloseStarted = false;
-    const secondCloseGate = new Promise<void>((r) => { releaseSecondClose = r; });
+    const secondCloseGate = createGate();
     sessions[1]!.closeImpl = async () => {
       secondCloseStarted = true;
-      await secondCloseGate;
+      await secondCloseGate.promise;
     };
-    sessions[1]!.emit({ type: "turn_started" });
-    sessions[1]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[1]!);
     await vi.waitFor(() => expect(secondCloseStarted).toBe(true));
 
     const deletePromise = runtime.deleteClone("bot-1", c1.handle);
-    releaseSecondClose();
+    secondCloseGate.release();
     await expect(deletePromise).resolves.toEqual({ deleted: true, handle: c1.handle });
     expect(sessions[1]!.closed).toBe(true);
     expect(runtime.hasWorkingClones("bot-1")).toBe(false);
@@ -1071,118 +935,54 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("preserves persisted clones across closeAll() restart as hibernated, resumes on @handle, preserves across hibernateAgentClones, and wipeAgent deletes hibernated clones", async () => {
-    const stateDir = makeTmpDir("alook-clones-restart-state-");
-    const mainDir = makeTmpDir("alook-clones-restart-main-");
-    const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions1: FakeCloneSession[] = [];
+    const r1 = createTestCloneRuntime({ idleTimeoutMs: 0, stuckTurnTimeoutMs: 0 });
 
-    const runtime1 = new LocalCloneRuntime({
-      stateDir,
-      broker: broker1,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        sessions1.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-    });
-
-    const c1 = await runtime1.createClone("bot-1", "Survives restart");
-    runtime1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} before restart` });
-    await vi.waitFor(() => expect(sessions1[0]!.sent).toHaveLength(1));
-    sessions1[0]!.emit({ type: "session_started", externalSessionId: "restart-sess-1" });
-    sessions1[0]!.emit({ type: "turn_started" });
-    sessions1[0]!.emit({ type: "turn_completed" });
-    await runtime1.closeAll();
-    expect(sessions1[0]!.closed).toBe(true);
+    const c1 = await r1.runtime.createClone("bot-1", "Survives restart");
+    r1.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} before restart` });
+    await vi.waitFor(() => expect(r1.sessions[0]!.sent).toHaveLength(1));
+    finishTurn(r1.sessions[0]!, "restart-sess-1");
+    await r1.runtime.closeAll();
+    expect(r1.sessions[0]!.closed).toBe(true);
 
     // Second runtime (daemon restart): 0 processes spawned at boot, clone is hibernated & resumable
-    const broker2 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions2: FakeCloneSession[] = [];
-    const resumeIds2: Array<string | undefined> = [];
-    const runtime2 = new LocalCloneRuntime({
-      stateDir,
-      broker: broker2,
+    const r2 = createTestCloneRuntime({
+      stateDir: r1.stateDir,
+      mainDir: r1.mainDir,
       idleTimeoutMs: 35,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ resumeSessionId }) => {
-        resumeIds2.push(resumeSessionId);
-        const s = new FakeCloneSession();
-        sessions2.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
     });
 
-    expect(runtime2.activeCloneCount()).toBe(0);
-    expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
-    runtime2.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after restart` });
-    await vi.waitFor(() => expect(sessions2).toHaveLength(1));
-    await vi.waitFor(() => expect(sessions2[0]!.sent).toHaveLength(1));
-    expect(resumeIds2).toEqual(["restart-sess-1"]);
-    expect(sessions2[0]!.sent[0]).toContain("after restart");
-    expect(sessions2[0]!.sent[0]).not.toContain("before restart");
-    sessions2[0]!.emit({ type: "turn_started" });
-    sessions2[0]!.emit({ type: "turn_completed" });
-    await vi.waitFor(() => expect(sessions2[0]!.closed).toBe(true));
+    expect(r2.runtime.activeCloneCount()).toBe(0);
+    expect(r2.runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
+    r2.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after restart` });
+    await vi.waitFor(() => expect(r2.sessions).toHaveLength(1));
+    await vi.waitFor(() => expect(r2.sessions[0]!.sent).toHaveLength(1));
+    expect(r2.openedInputs.map((i) => i.resumeSessionId)).toEqual(["restart-sess-1"]);
+    expect(r2.sessions[0]!.sent[0]).toContain("after restart");
+    expect(r2.sessions[0]!.sent[0]).not.toContain("before restart");
+    finishTurn(r2.sessions[0]!);
+    await vi.waitFor(() => expect(r2.sessions[0]!.closed).toBe(true));
 
     // agent:stop (hibernateAgentClones) preserves hibernated clones intact
-    await runtime2.hibernateAgentClones("bot-1");
-    expect(runtime2.store.listClones("bot-1")).toHaveLength(1);
-    expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
+    await r2.runtime.hibernateAgentClones("bot-1");
+    expect(r2.runtime.store.listClones("bot-1")).toHaveLength(1);
+    expect(r2.runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
 
     // bot:removed (wipeAgent) permanently deletes hibernated clones cleanly
-    await runtime2.wipeAgent("bot-1");
-    expect(runtime2.store.listClones("bot-1")).toHaveLength(0);
-    expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
-    await runtime2.closeAll();
+    await r2.runtime.wipeAgent("bot-1");
+    expect(r2.runtime.store.listClones("bot-1")).toHaveLength(0);
+    expect(r2.runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
+    await r2.runtime.closeAll();
   });
 
   it("adaptDaemonSessionForClone forwards session_started externalSessionId and reset_required error code", async () => {
-    const queue: Array<Record<string, unknown>> = [];
-    let notify: (() => void) | null = null;
-    let done = false;
-    const pushEvent = (e: Record<string, unknown>) => {
-      queue.push(e);
-      notify?.();
-      notify = null;
-    };
-    const fakeDaemonSession = {
-      events: {
-        async *[Symbol.asyncIterator]() {
-          while (!done || queue.length > 0) {
-            if (queue.length === 0) {
-              await new Promise<void>((r) => { notify = r; });
-              continue;
-            }
-            yield queue.shift()!;
-          }
-        },
-      },
-      start: vi.fn(async () => ({
+    const { session: fakeDaemonSession, pushEvent, end } = makeFakeDaemonSession({
+      start: async () => ({
         status: "rejected",
         reason: "runtime_unavailable",
         error: { code: "reset_required", message: "missing thread" },
-      })),
-      send: vi.fn(async () => ({ status: "accepted" })),
-      stop: vi.fn(async () => ({ status: "stopped" })),
-    } as unknown as DaemonAgentSession;
+      }),
+    });
 
     const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
     const seen: CloneSessionEvent[] = [];
@@ -1194,8 +994,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     });
     pushEvent({ type: "session_started", backendSessionId: "backend-sid-42" });
     pushEvent({ type: "session_failed", error: { code: "reset_required", message: "missing thread" } });
-    done = true;
-    notify?.();
+    end();
 
     await vi.waitFor(() => {
       expect(seen).toContainEqual({ type: "session_started", externalSessionId: "backend-sid-42" });
@@ -1209,39 +1008,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     fs.writeFileSync(path.join(mainDir, "memory.md"), "memory-v1\n", "utf8");
     const workspaceRoot = path.join(stateDir, "workspaces");
 
-    const makeRuntime = (idleTimeoutMs: number) => {
-      const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-      const sessions: FakeCloneSession[] = [];
-      const workdirs: string[] = [];
-      const runtime = new LocalCloneRuntime({
-        stateDir,
-        broker,
-        idleTimeoutMs,
-        stuckTurnTimeoutMs: 0,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_test",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async ({ workingDirectory }) => {
-          workdirs.push(workingDirectory);
-          const s = new FakeCloneSession();
-          s.backendId = "claude";
-          sessions.push(s);
-          return s;
-        },
-        deliverToMain: () => true,
-      });
-      return { runtime, sessions, workdirs };
-    };
+    const makeRuntime = (idleTimeoutMs: number) =>
+      createTestCloneRuntime({ stateDir, mainDir, idleTimeoutMs, stuckTurnTimeoutMs: 0, backendId: "claude" });
 
     // 1. Create clone, populate `.alook/` state (claude custom provider + pi-durable)
     const r1 = makeRuntime(35);
     const c1 = await r1.runtime.createClone("bot-1", "Preserve .alook");
     const c1Dir = cloneWorkspaceDir(workspaceRoot, "bot-1", c1.handle);
-    expect(r1.workdirs[0]).toBe(c1Dir);
+    expect(r1.openedInputs[0]!.workingDirectory).toBe(c1Dir);
 
     const claudeSessionFile = path.join(c1Dir, ".alook", "claude-provider", "home", ".claude", "session.jsonl");
     const piSqliteFile = path.join(c1Dir, ".alook", "pi-durable", "state.sqlite");
@@ -1252,9 +1026,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
     r1.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} turn 1` });
     await vi.waitFor(() => expect(r1.sessions[0]!.sent).toHaveLength(1));
-    r1.sessions[0]!.emit({ type: "session_started", externalSessionId: "claude-sess-1" });
-    r1.sessions[0]!.emit({ type: "turn_started" });
-    r1.sessions[0]!.emit({ type: "turn_completed" });
+    finishTurn(r1.sessions[0]!, "claude-sess-1");
 
     // 2. Hibernate via idle timeout -> `.alook/` files MUST survive
     await vi.waitFor(() => expect(r1.sessions[0]!.closed).toBe(true));
@@ -1269,9 +1041,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(fs.readFileSync(claudeSessionFile, "utf8")).toBe('{"turn":1}\n');
     expect(fs.readFileSync(piSqliteFile, "utf8")).toBe("sqlite-bytes-v1");
     expect(fs.readFileSync(path.join(c1Dir, "memory.md"), "utf8")).toBe("memory-v2\n");
-    r1.sessions[1]!.emit({ type: "session_started", externalSessionId: "claude-sess-1" });
-    r1.sessions[1]!.emit({ type: "turn_started" });
-    r1.sessions[1]!.emit({ type: "turn_completed" });
+    finishTurn(r1.sessions[1]!, "claude-sess-1");
 
     // 4. Restart via closeAll() -> new LocalCloneRuntime -> `.alook/` survives AND 0-boot-IO (orphan untouched at boot)
     const orphanDir = cloneWorkspaceDir(workspaceRoot, "bot-1", "Elwira#8700#9999");
@@ -1335,30 +1105,13 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("P0-2 & P2-1: handles ClaudeDriver stale --resume crash (turn_started -> session_closed without session_started) with single fallback and zero dropped messages, stops looping on fresh crash, and skips fallback on auth/config errors", async () => {
-    const stateDir = makeTmpDir("alook-clones-p0-2-state-");
-    const mainDir = makeTmpDir("alook-clones-p0-2-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const resumeAttempts: Array<string | undefined> = [];
-    const sessions: FakeCloneSession[] = [];
-    const mainDeliveries: string[] = [];
     let behavior: "normal" | "claude_stale_resume" | "always_crash" | "auth_error" | "turn_failed_reason_reset" = "normal";
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions, openedInputs, mainWakes: mainDeliveries } = createTestCloneRuntime({
       idleTimeoutMs: 35,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ resumeSessionId }) => {
-        resumeAttempts.push(resumeSessionId);
-        const s = new FakeCloneSession();
-        s.backendId = "claude";
+      backendId: "claude",
+      onSession: (s, { resumeSessionId }) => {
         if (behavior === "claude_stale_resume" && resumeSessionId) {
           behavior = "normal";
           // Exact ClaudeDriver sequence: send() resolves -> emits turn_started (NO session_started) -> session_closed("crashed")
@@ -1392,22 +1145,15 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
             });
           };
         }
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: (_agentId, msg) => {
-        mainDeliveries.push(msg.text);
-        return true;
       },
     });
+    const resumeAttempts = () => openedInputs.map((i) => i.resumeSessionId);
 
     // Establish c1 with externalSessionId and hibernate it
     const c1 = await runtime.createClone("bot-1", "Claude stale resume");
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} warm up` });
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", externalSessionId: "claude-stale-1" });
-    sessions[0]!.emit({ type: "turn_started" });
-    sessions[0]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[0]!, "claude-stale-1");
     await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
 
     // Case 1 (P0-2): ClaudeDriver stale --resume -> falls back ONCE with resumeSessionId: undefined, delivers exact message
@@ -1415,12 +1161,10 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} critical waking payload` });
     await vi.waitFor(() => expect(sessions).toHaveLength(3));
     await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
-    expect(resumeAttempts.slice(-2)).toEqual(["claude-stale-1", undefined]);
+    expect(resumeAttempts().slice(-2)).toEqual(["claude-stale-1", undefined]);
     expect(runtime.store.getClone("bot-1", c1.handle)).not.toBeNull();
     expect(sessions[2]!.sent[0]).toContain("critical waking payload");
-    sessions[2]!.emit({ type: "session_started", externalSessionId: "claude-fresh-2" });
-    sessions[2]!.emit({ type: "turn_started" });
-    sessions[2]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[2]!, "claude-fresh-2");
     await vi.waitFor(() => expect(sessions[2]!.closed).toBe(true));
 
     // Case 2 (P2-1): turn_failed with code != reset_required but reason containing reset_required triggers fallback
@@ -1428,11 +1172,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} reason reset payload` });
     await vi.waitFor(() => expect(sessions).toHaveLength(5));
     await vi.waitFor(() => expect(sessions[4]!.sent).toHaveLength(1));
-    expect(resumeAttempts.slice(-2)).toEqual(["claude-fresh-2", undefined]);
+    expect(resumeAttempts().slice(-2)).toEqual(["claude-fresh-2", undefined]);
     expect(sessions[4]!.sent[0]).toContain("reason reset payload");
-    sessions[4]!.emit({ type: "session_started", externalSessionId: "claude-fresh-3" });
-    sessions[4]!.emit({ type: "turn_started" });
-    sessions[4]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[4]!, "claude-fresh-3");
     await vi.waitFor(() => expect(sessions[4]!.closed).toBe(true));
 
     // Case 3 (P0-2 boundedness): if fresh fallback ALSO crashes pre-handshake, terminates cleanly without looping
@@ -1442,7 +1184,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await vi.waitFor(() => expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull());
     // Exactly 2 attempts: 1 resumed + 1 fresh fallback, then stopped (no loop)
     expect(sessions.length - sessionsBeforeCrash).toBe(2);
-    expect(resumeAttempts.slice(-2)).toEqual(["claude-fresh-3", undefined]);
+    expect(resumeAttempts().slice(-2)).toEqual(["claude-fresh-3", undefined]);
     await vi.waitFor(() => expect(mainDeliveries.some((m) => m.includes("exited unexpectedly"))).toBe(true));
 
     // Case 4 (P0-2 non-resume error): authentication_required on resumed pre-handshake does NOT fallback
@@ -1452,9 +1194,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c2.handle} init c2` });
     await vi.waitFor(() => expect(sessions.at(-1)!.sent).toHaveLength(1));
     const c2First = sessions.at(-1)!;
-    c2First.emit({ type: "session_started", externalSessionId: "claude-auth-1" });
-    c2First.emit({ type: "turn_started" });
-    c2First.emit({ type: "turn_completed" });
+    finishTurn(c2First, "claude-auth-1");
     await vi.waitFor(() => expect(c2First.closed).toBe(true));
 
     behavior = "auth_error";
@@ -1467,43 +1207,22 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("P1-1: deleteClone removes clone from store synchronously before awaiting inFlightStarts so concurrent @mention cannot spawn a second session", async () => {
-    const stateDir = makeTmpDir("alook-clones-p1-1-state-");
-    const mainDir = makeTmpDir("alook-clones-p1-1-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     let openCalls = 0;
-    const sessions: FakeCloneSession[] = [];
-    const mintedVouchers: string[] = [];
     let pauseNextOpen = false;
-    let openEntered!: () => void;
-    const openEnteredPromise = new Promise<void>((r) => { openEntered = r; });
-    let releaseOpen!: () => void;
-    const openGate = new Promise<void>((r) => { releaseOpen = r; });
+    const openEntered = createGate();
+    const openGate = createGate();
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, stateDir, broker, sessions, openedInputs } = createTestCloneRuntime({
       idleTimeoutMs: 35,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ voucher }) => {
+      onSession: async () => {
         openCalls += 1;
-        mintedVouchers.push(voucher.voucher);
         if (pauseNextOpen) {
           pauseNextOpen = false;
-          openEntered();
-          await openGate;
+          openEntered.release();
+          await openGate.promise;
         }
-        const s = new FakeCloneSession();
-        sessions.push(s);
-        return s;
       },
-      deliverToMain: () => true,
     });
 
     const c1 = await runtime.createClone("bot-1", "Store race");
@@ -1514,14 +1233,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     openCalls = 0;
     pauseNextOpen = true;
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} wake 1` });
-    await openEnteredPromise;
+    await openEntered.promise;
     expect(openCalls).toBe(1);
 
     // Call deleteClone while inFlight1 is paused in openSession
     const deletePromise = runtime.deleteClone("bot-1", c1.handle);
 
     // Release inFlight1 and IMMEDIATELY fire sendMessage mentioning @c1 in the same turn
-    releaseOpen();
+    openGate.release();
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} racing mention` });
 
     await expect(deletePromise).resolves.toEqual({ deleted: true, handle: c1.handle });
@@ -1531,46 +1250,22 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(openCalls).toBe(1);
     expect(runtime.activeCloneCount()).toBe(0);
     expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull();
-    for (const v of mintedVouchers) {
-      expect(broker.check(`Bearer ${v}`).ok).toBe(false);
+    for (const input of openedInputs) {
+      expect(broker.check(`Bearer ${input.voucher.voucher}`).ok).toBe(false);
     }
     expect(fs.existsSync(cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c1.handle))).toBe(false);
     await runtime.closeAll();
   });
 
   it("P2-2: concurrent deleteClone during inFlightHibernations returns 404 clone_not_found to the second caller", async () => {
-    const stateDir = makeTmpDir("alook-clones-p2-2-state-");
-    const mainDir = makeTmpDir("alook-clones-p2-2-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 30,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-    });
+    const { runtime, sessions } = createTestCloneRuntime({ idleTimeoutMs: 30, stuckTurnTimeoutMs: 0 });
 
     const c1 = await runtime.createClone("bot-1", "Concurrent delete");
     let closeStarted = false;
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((r) => { releaseClose = r; });
+    const closeGate = createGate();
     sessions[0]!.closeImpl = async () => {
       closeStarted = true;
-      await closeGate;
+      await closeGate.promise;
     };
 
     await vi.waitFor(() => expect(closeStarted).toBe(true));
@@ -1578,7 +1273,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     // Fire TWO concurrent deleteClone calls while hibernation session.close() is in flight
     const p1 = runtime.deleteClone("bot-1", c1.handle);
     const p2 = runtime.deleteClone("bot-1", c1.handle);
-    releaseClose();
+    closeGate.release();
 
     const [r1, r2] = await Promise.allSettled([p1, p2]);
     expect(r1.status).toBe("fulfilled");
@@ -1595,49 +1290,29 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     let activeBotRuntime = "codex-cli";
     const openedSessions: Array<{ sessionId?: string; runtime: string }> = [];
 
-    const makeMockDaemonSession = (backendSessionId: string) => {
-      const queue: Array<Record<string, unknown>> = [];
-      let notify: (() => void) | null = null;
-      let closed = false;
-      const push = (ev: Record<string, unknown>) => {
-        queue.push(ev);
-        notify?.();
-        notify = null;
-      };
-      return {
-        events: {
-          async *[Symbol.asyncIterator]() {
-            while (!closed || queue.length > 0) {
-              if (queue.length === 0) {
-                await new Promise<void>((r) => { notify = r; });
-                continue;
-              }
-              yield queue.shift()!;
-            }
-          },
-        },
-        start: vi.fn(async () => {
+    const makeMockDaemonSession = (backendSessionId: string) =>
+      makeFakeDaemonSession({
+        start: async (push) => {
           queueMicrotask(() => {
             push({ type: "session_started", backendSessionId });
             push({ type: "turn_started" });
             push({ type: "turn_completed", result: { outcome: "completed" } });
           });
           return { status: "accepted" };
-        }),
-        send: vi.fn(async () => {
+        },
+        send: async (push) => {
           queueMicrotask(() => {
             push({ type: "turn_started" });
             push({ type: "turn_completed", result: { outcome: "completed" } });
           });
           return { status: "accepted" };
-        }),
-        stop: vi.fn(async () => {
-          closed = true;
+        },
+        stop: async (push, end) => {
           push({ type: "session_closed", result: { outcome: "stopped" } });
+          end();
           return { status: "stopped" };
-        }),
-      } as unknown as DaemonAgentSession;
-    };
+        },
+      }).session;
 
     let seq = 0;
     const makeDaemonClones = () => createDaemonLocalCloneRuntime({
@@ -1707,27 +1382,21 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const opened: Array<{ handle: string; resumeSessionId?: string; workingDirectory: string }> = [];
 
     const makeRuntime = (inactivityDeleteMs: number, maxLifetimeMs: number, idleTimeoutMs = 30) =>
-      new LocalCloneRuntime({
+      createTestCloneRuntime({
         stateDir,
+        mainDir,
         broker,
         storeOptions: { maxClonesPerAgent: 1 },
         idleTimeoutMs,
         inactivityDeleteMs,
         maxLifetimeMs,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_gc",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async (input) => {
+        mainAgent: { runnerKey: "rk_gc" },
+        onSession: (s, input) => {
           opened.push({
             handle: input.clone.handle,
             resumeSessionId: input.resumeSessionId,
             workingDirectory: input.workingDirectory,
           });
-          const s = new FakeCloneSession();
           const idx = opened.length;
           s.sendImpl = async () => {
             s.emit({ type: "session_started", externalSessionId: `gc-sid-${idx}` });
@@ -1737,10 +1406,8 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
             }
             s.emit({ type: "turn_completed" });
           };
-          return s;
         },
-        deliverToMain: () => true,
-      });
+      }).runtime;
 
     vi.useFakeTimers();
     try {
@@ -1826,43 +1493,22 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("P1-1: sendMessage and wakeClone delete expired hibernated/idle clones instead of resurrecting them after clock jump (macOS sleep/wake)", async () => {
-    const stateDir = makeTmpDir("alook-clones-r3-p1-1-state-");
-    const mainDir = makeTmpDir("alook-clones-r3-p1-1-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-    let openCalls = 0;
-
     let fakeNow = Date.now();
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
     try {
       const SIX_HOURS_MS = 6 * 60 * 60_000;
-      const runtime = new LocalCloneRuntime({
-        stateDir,
-        broker,
+      const { runtime, stateDir, mainDir, broker, openedInputs } = createTestCloneRuntime({
         idleTimeoutMs: 30,
         inactivityDeleteMs: SIX_HOURS_MS,
         maxLifetimeMs: 72 * 60 * 60_000,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_p1_1",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async () => {
-          openCalls += 1;
-          const s = new FakeCloneSession();
-          sessions.push(s);
-          return s;
-        },
-        deliverToMain: () => true,
+        mainAgent: { runnerKey: "rk_p1_1" },
       });
 
       // 1. Hibernated clone past 6h without gcTimer firing -> sendMessage deletes it and never calls openSession
       const c1 = await runtime.createClone("bot-1", "Hibernated sleep-wake clone");
       const c1WorkDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c1.handle);
       await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
-      expect(openCalls).toBe(1);
+      expect(openedInputs).toHaveLength(1);
       expect(fs.existsSync(c1WorkDir)).toBe(true);
 
       // Jump wall clock past 6h without firing gcTimer (simulates macOS sleep/wake)
@@ -1870,7 +1516,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} wake after sleep` });
       await new Promise((r) => setTimeout(r, 30));
 
-      expect(openCalls).toBe(1);
+      expect(openedInputs).toHaveLength(1);
       expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull();
       expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
       expect(fs.existsSync(c1WorkDir)).toBe(false);
@@ -1878,60 +1524,45 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       // 2. Direct wakeClone on an expired hibernated clone deletes it without launching
       const c2 = await runtime.createClone("bot-1", "Direct wakeClone hibernated");
       await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
-      expect(openCalls).toBe(2);
+      expect(openedInputs).toHaveLength(2);
 
       fakeNow += SIX_HOURS_MS + 1_000;
       runtime.wakeClone("bot-1", c2.handle);
       await vi.waitFor(() => expect(runtime.store.getClone("bot-1", c2.handle)).toBeNull());
       await new Promise((r) => setTimeout(r, 30));
-      expect(openCalls).toBe(2);
+      expect(openedInputs).toHaveLength(2);
 
       // 3. Direct wakeClone on an expired LIVE idle clone deletes it without flushing a turn
-      const rtLive = new LocalCloneRuntime({
-        stateDir: makeTmpDir("alook-clones-r3-p1-1-live-"),
+      const live = createTestCloneRuntime({
+        mainDir,
         broker,
         idleTimeoutMs: 60_000,
         inactivityDeleteMs: SIX_HOURS_MS,
         maxLifetimeMs: 72 * 60 * 60_000,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_p1_1_live",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async () => {
-          const s = new FakeCloneSession();
-          sessions.push(s);
-          return s;
-        },
-        deliverToMain: () => true,
+        mainAgent: { runnerKey: "rk_p1_1_live" },
       });
-      const c3 = await rtLive.createClone("bot-1", "Live idle expired");
-      const c3Session = sessions.at(-1)!;
+      const c3 = await live.runtime.createClone("bot-1", "Live idle expired");
+      const c3Session = live.sessions.at(-1)!;
       fakeNow += SIX_HOURS_MS + 1_000;
-      rtLive.wakeClone("bot-1", c3.handle);
-      await vi.waitFor(() => expect(rtLive.store.getClone("bot-1", c3.handle)).toBeNull());
+      live.runtime.wakeClone("bot-1", c3.handle);
+      await vi.waitFor(() => expect(live.runtime.store.getClone("bot-1", c3.handle)).toBeNull());
       await vi.waitFor(() => expect(c3Session.closed).toBe(true));
       expect(c3Session.sent).toHaveLength(0);
 
       await runtime.closeAll();
-      await rtLive.closeAll();
+      await live.runtime.closeAll();
     } finally {
       nowSpy.mockRestore();
     }
   });
 
   it("P1-2: re-arms gcTimer in launchCloneSession finally after resume openSession failure or transient null main agent", async () => {
-    const stateDir = makeTmpDir("alook-clones-r3-p1-2-state-");
     const mainDir = makeTmpDir("alook-clones-r3-p1-2-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     let failNextOpen = false;
     let mainAvailable = true;
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime } = createTestCloneRuntime({
+      mainDir,
       idleTimeoutMs: 25,
       inactivityDeleteMs: 180,
       maxLifetimeMs: 60_000,
@@ -1942,14 +1573,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         online: true,
         workingDirectory: mainDir,
       } : null),
-      openSession: async () => {
+      onSession: () => {
         if (failNextOpen) {
           failNextOpen = false;
           throw new Error("transient spawn failure");
         }
-        return new FakeCloneSession();
       },
-      deliverToMain: () => true,
     });
 
     // Case A: lazy resume fails in openSession -> gcTimer must be re-armed and auto-delete after inactivityDeleteMs
@@ -1984,31 +1613,19 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     const opened: Array<{ handle: string; resumeSessionId?: string; session: FakeCloneSession }> = [];
 
-    const makeRuntime = () => new LocalCloneRuntime({
+    const makeRuntime = () => createTestCloneRuntime({
       stateDir,
+      mainDir,
       broker,
       idleTimeoutMs: 30,
       inactivityDeleteMs: 6 * 60 * 60_000,
       maxLifetimeMs: 72 * 60 * 60_000,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_p1_3",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async (input) => {
-        const s = new FakeCloneSession();
-        s.sendImpl = async () => {
-          s.emit({ type: "session_started", externalSessionId: "sid-thread-1" });
-          s.emit({ type: "turn_started" });
-          s.emit({ type: "turn_completed" });
-        };
+      mainAgent: { runnerKey: "rk_p1_3" },
+      onSession: (s, input) => {
+        s.sendImpl = async () => finishTurn(s, "sid-thread-1");
         opened.push({ handle: input.clone.handle, resumeSessionId: input.resumeSessionId, session: s });
-        return s;
       },
-      deliverToMain: () => true,
-    });
+    }).runtime;
 
     // 1. Pre-restart: open root #1, create clone, mention clone in side thread /#1, let it run and hibernate
     const rt1 = makeRuntime();
@@ -2046,47 +1663,32 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("P1-4: reserves deleting clone handle until async session.close() finishes so concurrent createClone never collides or gets wiped", async () => {
-    const stateDir = makeTmpDir("alook-clones-r3-p1-4-state-");
-    const mainDir = makeTmpDir("alook-clones-r3-p1-4-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     const mintedVouchers = new Map<string, string>();
-    const sessions = new Map<string, FakeCloneSession>();
+    const sessionsByHandle = new Map<string, FakeCloneSession>();
 
     let fakeNow = Date.now();
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
     try {
-      const runtime = new LocalCloneRuntime({
-        stateDir,
-        broker,
+      const { runtime, stateDir, broker } = createTestCloneRuntime({
         storeOptions: { maxClonesPerAgent: 1 },
         idleTimeoutMs: 60_000,
         inactivityDeleteMs: 1_000,
         maxLifetimeMs: 60_000,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_p1_4",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async (input) => {
+        mainAgent: { runnerKey: "rk_p1_4" },
+        onSession: (s, input) => {
           mintedVouchers.set(input.clone.handle, input.voucher.voucher);
-          const s = new FakeCloneSession();
-          sessions.set(input.clone.handle, s);
-          return s;
+          sessionsByHandle.set(input.clone.handle, s);
         },
-        deliverToMain: () => true,
       });
 
       // 1. Create unreferenced live idle clone c1 and pause its session.close()
       const c1 = await runtime.createClone("bot-1", "Expiring live clone");
-      const c1Session = sessions.get(c1.handle)!;
+      const c1Session = sessionsByHandle.get(c1.handle)!;
       let closeStarted = false;
-      let releaseClose!: () => void;
-      const closeGate = new Promise<void>((r) => { releaseClose = r; });
+      const closeGate = createGate();
       c1Session.closeImpl = async () => {
         closeStarted = true;
-        await closeGate;
+        await closeGate.promise;
       };
 
       // Force handle pressure: mark all OTHER 9,999 handles as used so only c1's handle would be free if not reserved
@@ -2112,7 +1714,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       expect(broker.check(`Bearer ${c2Voucher}`).ok).toBe(true);
 
       // Finish c1's async teardown -> c1 workspace gone, c2 completely untouched, and c1 handle released
-      releaseClose();
+      closeGate.release();
       await vi.waitFor(() => expect(c1Session.closed).toBe(true));
       await new Promise((r) => setTimeout(r, 25));
 
@@ -2123,13 +1725,12 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(false);
 
       // 2. Explicit deleteClone with paused session.close() ALSO reserves handle until teardown finishes
-      const c2Session = sessions.get(c2.handle)!;
+      const c2Session = sessionsByHandle.get(c2.handle)!;
       let close2Started = false;
-      let releaseClose2!: () => void;
-      const close2Gate = new Promise<void>((r) => { releaseClose2 = r; });
+      const close2Gate = createGate();
       c2Session.closeImpl = async () => {
         close2Started = true;
-        await close2Gate;
+        await close2Gate.promise;
       };
       const del2 = runtime.deleteClone("bot-1", c2.handle);
       await vi.waitFor(() => expect(close2Started).toBe(true));
@@ -2143,7 +1744,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       const c3WorkDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c3.handle);
       const c3Voucher = mintedVouchers.get(c3.handle)!;
 
-      releaseClose2();
+      close2Gate.release();
       await expect(del2).resolves.toEqual({ deleted: true, handle: c2.handle });
       expect(fs.existsSync(c2WorkDir)).toBe(false);
       expect(fs.existsSync(c3WorkDir)).toBe(true);
@@ -2160,27 +1761,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     vi.useFakeTimers();
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     try {
-      const stateDir = makeTmpDir("alook-clones-r3-p2-2-state-");
-      const mainDir = makeTmpDir("alook-clones-r3-p2-2-main-");
-      const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60_000;
       const MAX_32BIT_MS = 2_147_483_647;
 
-      const runtime = new LocalCloneRuntime({
-        stateDir,
-        broker,
+      const { runtime } = createTestCloneRuntime({
         idleTimeoutMs: 0,
         inactivityDeleteMs: THIRTY_DAYS_MS,
         maxLifetimeMs: 0,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_p2_2",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async () => new FakeCloneSession(),
-        deliverToMain: () => true,
+        mainAgent: { runnerKey: "rk_p2_2" },
       });
 
       const c1 = await runtime.createClone("bot-1", "Long lifetime clone");
@@ -2206,42 +1794,24 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   it("hibernateAgentClones cancels in-flight wakes/starts, closes live CLI sessions, preserves handles/.clones.json/.alook/threads/maxClones/gcTimer, and lazy-resumes later", async () => {
     vi.useFakeTimers();
     try {
-      const stateDir = makeTmpDir("alook-clones-hib-agent-state-");
-      const mainDir = makeTmpDir("alook-clones-hib-agent-main-");
-      const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-      const sessions: FakeCloneSession[] = [];
-      const resumeIds: Array<string | undefined> = [];
       let pauseNextOpen = false;
-      let releaseOpen!: () => void;
-      const openGate = new Promise<void>((r) => { releaseOpen = r; });
+      const openGate = createGate();
 
-      const runtime = new LocalCloneRuntime({
-        stateDir,
-        broker,
+      const { runtime, stateDir, sessions, openedInputs } = createTestCloneRuntime({
         storeOptions: { maxClonesPerAgent: 2 },
         idleTimeoutMs: 0,
         inactivityDeleteMs: 10_000,
         maxLifetimeMs: 60_000,
         stuckTurnTimeoutMs: 0,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_hib_agent",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async ({ resumeSessionId }) => {
-          resumeIds.push(resumeSessionId);
+        mainAgent: { runnerKey: "rk_hib_agent" },
+        onSession: async () => {
           if (pauseNextOpen) {
             pauseNextOpen = false;
-            await openGate;
+            await openGate.promise;
           }
-          const s = new FakeCloneSession();
-          sessions.push(s);
-          return s;
         },
-        deliverToMain: () => true,
       });
+      const resumeIds = () => openedInputs.map((i) => i.resumeSessionId);
 
       // Open root threads #1 and #2, then create 2 clones filling maxClones = 2
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread #1 root" });
@@ -2263,9 +1833,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
       sessions[0]!.emit({ type: "session_started", externalSessionId: "sid-live" });
       sessions[0]!.emit({ type: "turn_started" });
-      sessions[1]!.emit({ type: "session_started", externalSessionId: "sid-wake" });
-      sessions[1]!.emit({ type: "turn_started" });
-      sessions[1]!.emit({ type: "turn_completed" });
+      finishTurn(sessions[1]!, "sid-wake");
 
       await runtime.hibernateAgentClones("bot-1");
       expect(sessions[0]!.closed).toBe(true);
@@ -2276,7 +1844,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       // Re-wake cLive in thread #1 (completes open) and start an in-flight wake on cWake (paused in openSession)
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${cLive.handle} resume live` });
       await vi.waitFor(() => expect(sessions).toHaveLength(3));
-      expect(resumeIds.at(-1)).toBe("sid-live");
+      expect(resumeIds().at(-1)).toBe("sid-live");
       await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
       sessions[2]!.emit({ type: "turn_started" });
 
@@ -2286,7 +1854,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
       // Now call hibernateAgentClones while cLive is busy and cWake has an in-flight wake
       const hibPromise = runtime.hibernateAgentClones("bot-1");
-      releaseOpen();
+      openGate.release();
       await hibPromise;
 
       // Both CLI sessions closed, in-flight wake cancelled without deleting cWake
@@ -2306,11 +1874,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: "Follow-up in thread #1" });
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 2, text: "Follow-up in thread #2" });
       await vi.waitFor(() => expect(sessions).toHaveLength(6));
-      expect(resumeIds.slice(-2).sort()).toEqual(["sid-live", "sid-wake"]);
-      sessions[4]!.emit({ type: "turn_started" });
-      sessions[4]!.emit({ type: "turn_completed" });
-      sessions[5]!.emit({ type: "turn_started" });
-      sessions[5]!.emit({ type: "turn_completed" });
+      expect(resumeIds().slice(-2).sort()).toEqual(["sid-live", "sid-wake"]);
+      finishTurn(sessions[4]!);
+      finishTurn(sessions[5]!);
 
       // Hibernate again via agent:stop and verify gcTimer STILL fires after inactivityDeleteMs!
       await runtime.hibernateAgentClones("bot-1");
@@ -2327,166 +1893,95 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   it("P2 nit: cold-agent deleteClone clears gcTimer armed by onAgentLoaded so no stale timer remains", async () => {
     vi.useFakeTimers();
     try {
-      const stateDir = makeTmpDir("alook-clones-cold-del-gc-state-");
-      const mainDir = makeTmpDir("alook-clones-cold-del-gc-main-");
-      const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-
-      const runtime1 = new LocalCloneRuntime({
-        stateDir,
-        broker: broker1,
+      const r1 = createTestCloneRuntime({
         idleTimeoutMs: 0,
         inactivityDeleteMs: 60_000,
         maxLifetimeMs: 0,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_cold_gc",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async () => new FakeCloneSession(),
-        deliverToMain: () => true,
+        mainAgent: { runnerKey: "rk_cold_gc" },
       });
 
-      const c1 = await runtime1.createClone("bot-1", "Cold delete GC nit");
-      await runtime1.closeAll();
+      const c1 = await r1.runtime.createClone("bot-1", "Cold delete GC nit");
+      await r1.runtime.closeAll();
 
       // Fresh cold runtime: agent is NOT loaded in memory yet, 0 timers armed
-      const broker2 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-      const runtime2 = new LocalCloneRuntime({
-        stateDir,
-        broker: broker2,
+      const r2 = createTestCloneRuntime({
+        stateDir: r1.stateDir,
+        mainDir: r1.mainDir,
         idleTimeoutMs: 0,
         inactivityDeleteMs: 60_000,
         maxLifetimeMs: 0,
-        resolveMainAgent: () => ({
-          handle: "Elwira#8700",
-          name: "Elwira",
-          runnerKey: "rk_cold_gc",
-          online: true,
-          workingDirectory: mainDir,
-        }),
-        openSession: async () => new FakeCloneSession(),
-        deliverToMain: () => true,
+        mainAgent: { runnerKey: "rk_cold_gc" },
       });
 
       expect(vi.getTimerCount()).toBe(0);
-      await expect(runtime2.deleteClone("bot-1", c1.handle)).resolves.toEqual({ deleted: true, handle: c1.handle });
+      await expect(r2.runtime.deleteClone("bot-1", c1.handle)).resolves.toEqual({ deleted: true, handle: c1.handle });
       // onAgentLoaded armed a gcTimer during store.deleteClone; post-delete clearGcTimer MUST have cleared it!
       expect(vi.getTimerCount()).toBe(0);
-      const gcTimers = (runtime2 as unknown as { gcTimers: Map<string, unknown> }).gcTimers;
+      const gcTimers = (r2.runtime as unknown as { gcTimers: Map<string, unknown> }).gcTimers;
       expect(gcTimers.size).toBe(0);
 
-      await runtime2.closeAll();
+      await r2.runtime.closeAll();
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("supports spaced mainHandle (Evan You#6524) end-to-end: wake on @Evan You#6524#XXXX in side thread, reply to @Evan You#6524, hibernate/restart lazy-resume, and delete", async () => {
-    const stateDir = makeTmpDir("alook-clones-spaced-state-");
-    const mainDir = makeTmpDir("alook-clones-spaced-main-");
     const mainHandle = "Evan You#6524";
-    const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions1: FakeCloneSession[] = [];
-    const mainWakes1: string[] = [];
+    const evanMain = { handle: mainHandle, name: "Evan You", runnerKey: "rk_evan" };
+    const r1 = createTestCloneRuntime({ idleTimeoutMs: 0, stuckTurnTimeoutMs: 0, mainAgent: evanMain });
 
-    const runtime1 = new LocalCloneRuntime({
-      stateDir,
-      broker: broker1,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: mainHandle,
-        name: "Evan You",
-        runnerKey: "rk_evan",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        sessions1.push(s);
-        return s;
-      },
-      deliverToMain: (_agentId, msg) => {
-        mainWakes1.push(msg.text);
-        return true;
-      },
-    });
-
-    runtime1.sendMessage("bot-evan", { isMain: true }, { threadSeq: null, text: "Task root #1" });
-    const c1 = await runtime1.createClone("bot-evan", "Work on spaced-name fix");
+    r1.runtime.sendMessage("bot-evan", { isMain: true }, { threadSeq: null, text: "Task root #1" });
+    const c1 = await r1.runtime.createClone("bot-evan", "Work on spaced-name fix");
     expect(c1.handle).toMatch(/^Evan You#6524#\d{4}$/);
 
     // Mention spaced clone in side thread #1 -> wakes clone session
-    runtime1.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} run check` });
-    await vi.waitFor(() => expect(sessions1[0]!.sent).toHaveLength(1));
-    expect(sessions1[0]!.sent[0]).toContain("run check");
-    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(sessions1[0]!.sent[0]!)![1]!;
-    sessions1[0]!.emit({ type: "session_started", externalSessionId: "evan-sess-1" });
-    sessions1[0]!.emit({ type: "turn_started" });
+    r1.runtime.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} run check` });
+    await vi.waitFor(() => expect(r1.sessions[0]!.sent).toHaveLength(1));
+    expect(r1.sessions[0]!.sent[0]).toContain("run check");
+    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(r1.sessions[0]!.sent[0]!)![1]!;
+    r1.sessions[0]!.emit({ type: "session_started", externalSessionId: "evan-sess-1" });
+    r1.sessions[0]!.emit({ type: "turn_started" });
 
     // Clone replies mentioning spaced mainHandle -> wakes main bot
-    runtime1.sendMessage("bot-evan", { isMain: false, cloneHandle: c1.handle }, {
+    r1.runtime.sendMessage("bot-evan", { isMain: false, cloneHandle: c1.handle }, {
       threadSeq: 1,
       text: `@${mainHandle} all green`,
       ack: cloneBeacon,
     });
-    expect(mainWakes1.some((w) => w.includes("all green"))).toBe(true);
-    sessions1[0]!.emit({ type: "turn_completed" });
-    await runtime1.closeAll();
+    expect(r1.mainWakes.some((w) => w.includes("all green"))).toBe(true);
+    r1.sessions[0]!.emit({ type: "turn_completed" });
+    await r1.runtime.closeAll();
 
     // Restart: follow-up in side thread #1 without @mention still lazy-resumes Evan You#6524#XXXX
-    const broker2 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions2: FakeCloneSession[] = [];
-    const resumeIds2: Array<string | undefined> = [];
-    const runtime2 = new LocalCloneRuntime({
-      stateDir,
-      broker: broker2,
+    const r2 = createTestCloneRuntime({
+      stateDir: r1.stateDir,
+      mainDir: r1.mainDir,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: mainHandle,
-        name: "Evan You",
-        runnerKey: "rk_evan",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async ({ resumeSessionId }) => {
-        resumeIds2.push(resumeSessionId);
-        const s = new FakeCloneSession();
-        sessions2.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
+      mainAgent: evanMain,
     });
 
-    runtime2.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: "Follow-up after restart" });
-    await vi.waitFor(() => expect(sessions2).toHaveLength(1));
-    expect(resumeIds2).toEqual(["evan-sess-1"]);
-    await vi.waitFor(() => expect(sessions2[0]!.sent).toHaveLength(1));
-    expect(sessions2[0]!.sent[0]).toContain("Follow-up after restart");
+    r2.runtime.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: "Follow-up after restart" });
+    await vi.waitFor(() => expect(r2.sessions).toHaveLength(1));
+    expect(r2.openedInputs.map((i) => i.resumeSessionId)).toEqual(["evan-sess-1"]);
+    await vi.waitFor(() => expect(r2.sessions[0]!.sent).toHaveLength(1));
+    expect(r2.sessions[0]!.sent[0]).toContain("Follow-up after restart");
 
-    await expect(runtime2.deleteClone("bot-evan", c1.handle)).resolves.toEqual({ deleted: true, handle: c1.handle });
-    expect(runtime2.store.listClones("bot-evan")).toEqual([]);
-    await runtime2.closeAll();
+    await expect(r2.runtime.deleteClone("bot-evan", c1.handle)).resolves.toEqual({ deleted: true, handle: c1.handle });
+    expect(r2.runtime.store.listClones("bot-evan")).toEqual([]);
+    await r2.runtime.closeAll();
   });
 
   it("R5 P1-1: wake arriving while hibernateAgentClones is cancelling an in-flight openSession re-wakes on new config once cancelled start winds down (and never resurrects deleted clones)", async () => {
-    const stateDir = makeTmpDir("alook-clones-r5-p1-1-state-");
     const mainDir = makeTmpDir("alook-clones-r5-p1-1-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     let currentBackend: "codex-cli" | "claude" = "codex-cli";
     const openCalls: Array<{ backendId: "codex-cli" | "claude"; resumeSessionId: string | undefined }> = [];
-    const sessions: FakeCloneSession[] = [];
-    let openGate: Promise<void> | null = null;
-    let releaseOpen: (() => void) | null = null;
-    let openEntered!: () => void;
-    let openEnteredPromise = new Promise<void>((r) => { openEntered = r; });
+    let openGate: ReturnType<typeof createGate> | null = null;
+    let openEntered = createGate();
 
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, sessions } = createTestCloneRuntime({
+      mainDir,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
       resolveMainAgent: () => ({
@@ -2497,21 +1992,17 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         backendId: currentBackend,
         workingDirectory: mainDir,
       }),
-      openSession: async ({ resumeSessionId }) => {
+      onSession: async (s, { resumeSessionId }) => {
         const snapBackend = currentBackend;
         openCalls.push({ backendId: snapBackend, resumeSessionId });
         if (openGate) {
           const gate = openGate;
           openGate = null;
-          openEntered();
-          await gate;
+          openEntered.release();
+          await gate.promise;
         }
-        const s = new FakeCloneSession();
         s.backendId = snapBackend;
-        sessions.push(s);
-        return s;
       },
-      deliverToMain: () => true,
     });
 
     // 1. Create clone on codex-cli, establish externalSessionId, then hibernate it
@@ -2519,16 +2010,15 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const c1 = await runtime.createClone("bot-1", "In-flight cancel rewake test");
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} turn 1` });
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", externalSessionId: "codex-sid-1" });
-    sessions[0]!.emit({ type: "turn_started" });
-    sessions[0]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[0]!, "codex-sid-1");
     await runtime.hibernateAgentClones("bot-1");
     expect(sessions[0]!.closed).toBe(true);
 
     // 2. Wake c1 on codex-cli, pausing openSession on a gate
-    openGate = new Promise<void>((r) => { releaseOpen = r; });
+    const firstGate = createGate();
+    openGate = firstGate;
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} msg before switch` });
-    await openEnteredPromise;
+    await openEntered.promise;
 
     // 3. model_switch flips backend -> claude and calls hibernateAgentClones while openSession is still suspended
     currentBackend = "claude";
@@ -2538,7 +2028,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} msg during cancel` });
 
     // 5. Release cancelled openSession -> old session closes cleanly AND clone re-wakes on claude (fresh session) receiving BOTH messages!
-    releaseOpen!();
+    firstGate.release();
     await hibPromise;
     await vi.waitFor(() => expect(sessions).toHaveLength(3));
     expect(sessions[1]!.closed).toBe(true);
@@ -2547,20 +2037,20 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
     expect(sessions[2]!.sent[0]).toContain("msg before switch");
     expect(sessions[2]!.sent[0]).toContain("msg during cancel");
-    sessions[2]!.emit({ type: "turn_started" });
-    sessions[2]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[2]!);
 
     // 6. Negative guard: if deleteClone runs while a cancelled in-flight start is winding down, it must NOT re-wake!
     await runtime.hibernateAgentClones("bot-1");
-    openEnteredPromise = new Promise<void>((r) => { openEntered = r; });
-    openGate = new Promise<void>((r) => { releaseOpen = r; });
+    openEntered = createGate();
+    const secondGate = createGate();
+    openGate = secondGate;
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} before delete` });
-    await openEnteredPromise;
+    await openEntered.promise;
 
     const hib2 = runtime.hibernateAgentClones("bot-1");
     runtime.wakeClone("bot-1", c1.handle);
     const delPromise = runtime.deleteClone("bot-1", c1.handle);
-    releaseOpen!();
+    secondGate.release();
     await Promise.all([hib2, delPromise]);
     await new Promise((r) => setTimeout(r, 25));
 
@@ -2571,35 +2061,10 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("listCloneSnapshots tracks workingSince, sorts working clones before idle, and fires onClonesChanged on create/delete", async () => {
-    const dir = makeTmpDir("alook-clone-snapshots-");
-    const mainWorkDir = path.join(dir, "main-work");
-    fs.mkdirSync(mainWorkDir, { recursive: true });
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:0" });
-    const sessions: FakeCloneSession[] = [];
-    const changedAgents: string[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir: path.join(dir, "clones"),
-      broker,
-      resolveMainAgent: () => ({
-        handle: "Evan#6524",
-        name: "Evan",
-        runnerKey: "rk-snap",
-        online: true,
-        workingDirectory: mainWorkDir,
-        backendId: "codex-cli",
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.backendId = "codex-cli";
-        s.configuredModel = "gpt-5.4";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => true,
-      onClonesChanged: (agentId) => {
-        changedAgents.push(agentId);
-      },
+    const { runtime, sessions, changedAgents } = createTestCloneRuntime({
+      mainAgent: { handle: "Evan#6524", name: "Evan", runnerKey: "rk-snap", backendId: "codex-cli" },
+      backendId: "codex-cli",
+      configuredModel: "gpt-5.4",
     });
 
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Root #1" });
@@ -2628,8 +2093,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     });
 
     // Completing c2 clears workingSince
-    sessions[1]!.emit({ type: "turn_started" });
-    sessions[1]!.emit({ type: "turn_completed" });
+    finishTurn(sessions[1]!);
     await vi.waitFor(() => {
       const afterIdle = runtime.listCloneSnapshots("bot-1");
       expect(afterIdle.every((c) => c.status === "idle" && c.workingSince === null)).toBe(true);
@@ -2645,8 +2109,6 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it.skipIf(process.platform === "win32")("brand-new clone backed by real LogicalAgentSession survives transient empty-catalog cold start without deleting the clone", async () => {
-    const stateDir = makeTmpDir("alook-clones-transient-start-state-");
-    const mainDir = makeTmpDir("alook-clones-transient-start-main-");
     const fakeBinDir = makeTmpDir("alook-clones-transient-start-bin-");
     const counterFile = path.join(fakeBinDir, "attempt-count");
     const fakeCursor = path.join(fakeBinDir, "cursor-agent");
@@ -2686,23 +2148,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `, { mode: 0o755 });
 
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     const errors: unknown[] = [];
-    const mainDeliveries: string[] = [];
     const sdk = createAgentDriverSdk();
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
+    const { runtime, mainWakes: mainDeliveries } = createTestCloneRuntime({
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Alli#6011",
-        name: "Alli",
-        runnerKey: "rk_alli",
-        online: true,
-        backendId: "cursor",
-        workingDirectory: mainDir,
-      }),
+      mainAgent: { handle: "Alli#6011", name: "Alli", runnerKey: "rk_alli", backendId: "cursor" },
       openSession: async ({ workingDirectory, standingPrompt, clone }) => {
         const opened = await sdk.open({
           backend: "cursor",
@@ -2718,10 +2169,6 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           backendId: "cursor",
           configuredModel: "gpt-5.6-sol",
         });
-      },
-      deliverToMain: (_agentId, msg) => {
-        mainDeliveries.push(msg.text);
-        return true;
       },
       onError: (_agentId, _handle, err) => errors.push(err),
     });

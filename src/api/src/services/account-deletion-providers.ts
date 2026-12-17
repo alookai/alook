@@ -33,7 +33,7 @@ export interface ApiAppleAuthConfig {
   privateKey: string
 }
 
-export class ApiAppleAuthConfigurationError extends Error {
+class ApiAppleAuthConfigurationError extends Error {
   constructor() {
     super("Apple authentication configuration is incomplete")
     this.name = "AppleAuthConfigurationError"

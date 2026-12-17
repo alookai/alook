@@ -20,8 +20,6 @@ import {
 import { scrubAuditSecrets } from "./tool-audit-extractor.js";
 import type {
   AgentMessage,
-  AgentEvent,
-  BuiltinBackendSpecs,
   DeliveryReceipt,
 } from "@alook/agent-driver";
 import type { AdapterEvent } from "@alook/agent-driver/adapter-author";
@@ -33,6 +31,7 @@ import { createTimelineRecorder } from "../timeline/recorder.js";
 import {
   fakeDriver,
   fakeSession,
+  persistentFakeDriver,
   stubLogger,
   type FakeSession,
 } from "../test-utils/daemon-test-harness.js";
@@ -58,12 +57,16 @@ function controllableChildDriver(id: string): { driver: Driver; stdout: PassThro
   return { driver, stdout, parseLine };
 }
 
-function persistentFakeDriver(extra: Record<string, unknown> = {}): Driver {
-  return {
-    ...fakeDriver("codex"),
-    lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-    ...extra,
-  } as Driver;
+function persistentDriverWithStdin(stdin: "direct" | "gated"): Driver {
+  return persistentFakeDriver({
+    lifecycle: {
+      kind: "persistent",
+      start: "immediate",
+      exit: "natural",
+      inFlightWake: "queue",
+      stdin,
+    } as never,
+  });
 }
 
 function defaultBaseContext(overrides: Partial<LaunchContext> = {}): LaunchContext {
@@ -89,6 +92,108 @@ function createTestManager(
 
 function sessionFactoryFor(session: FakeSession): SessionFactory {
   return () => session;
+}
+
+function withDiagnosticsSnapshot(
+  session: FakeSession,
+  overrides: {
+    deliveryPhase?: string | (() => string);
+    turnSilence?: {
+      nativeIdleTimeoutMs: number;
+      daemonGraceMs: number;
+      recoveryGraceMs: number;
+      maxRecoveryExtensions: number;
+      normalBudgetMs: number;
+    };
+    metrics?: Record<string, unknown>;
+  } = {},
+): FakeSession {
+  const baseSnapshot = session.snapshot.bind(session);
+  session.snapshot = () => ({
+    ...baseSnapshot(),
+    diagnostics: {
+      deliveryPhase: typeof overrides.deliveryPhase === "function"
+        ? overrides.deliveryPhase()
+        : (overrides.deliveryPhase ?? "working"),
+      ...(overrides.turnSilence ? { turnSilence: overrides.turnSilence } : {}),
+      metrics: {
+        physicalOpenCount: 1,
+        turnCount: 1,
+        commandAdmissionCount: 1,
+        commandAdmissionLatencyTotalMs: 0,
+        queueDwellCount: 0,
+        queueDwellTotalMs: 0,
+        sseReconnectCount: 0,
+        resumeOutcome: "not_requested",
+        terminalOwnerKind: "transport_request",
+        ...overrides.metrics,
+      },
+    },
+  }) as ReturnType<FakeSession["snapshot"]>;
+  return session;
+}
+
+function emitInternalEvent(
+  mgr: AgentProcessManager,
+  event: Record<string, unknown>,
+  opts: {
+    agentId?: string;
+    runtimeId?: string;
+    sequence?: number;
+    sessionInstanceId?: string;
+    at?: number;
+    owner?: object;
+  } = {},
+): void {
+  const agentId = opts.agentId ?? "a1";
+  const internal = mgr as unknown as {
+    activeSpawnState: Map<string, object>;
+    onAgentEvent(agentId: string, ev: unknown, runtimeId: string, owner: object): void;
+  };
+  const owner = opts.owner ?? internal.activeSpawnState.get(agentId)!;
+  internal.onAgentEvent(agentId, {
+    sequence: opts.sequence ?? 1,
+    sessionInstanceId: opts.sessionInstanceId ?? "test-instance",
+    at: opts.at ?? Date.now(),
+    ...event,
+  }, opts.runtimeId ?? "codex", owner);
+}
+
+function timelineStub(
+  overrides: Record<string, unknown> = {},
+): NonNullable<ConstructorParameters<typeof AgentProcessManager>[0]["timeline"]> {
+  return {
+    barrierGeneration: () => 0,
+    resumeSessionId: () => null,
+    setSession: () => true,
+    beginTurn: vi.fn(),
+    recordAssistantMessage: vi.fn(),
+    finalizeTurn: vi.fn(),
+    fenceSession: vi.fn(),
+    ...overrides,
+  } as never;
+}
+
+async function withFakeTimers<T>(fn: () => Promise<T> | T): Promise<T> {
+  vi.useFakeTimers();
+  try {
+    return await fn();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T> | T): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
+  try {
+    return await fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function dispatchTick(mgr: AgentProcessManager, nowMs: number): unknown[] {
+  return (mgr as unknown as { dispatch(event: object): unknown[] }).dispatch({ type: "tick", nowMs });
 }
 
 describe("one-shot active exit recovery", () => {
@@ -154,43 +259,23 @@ function fireManagedError(
   message: string,
   superseded: boolean,
 ): void {
-  const internal = mgr as unknown as {
-    activeSpawnState: Map<string, { superseded: boolean }>;
-    onAgentEvent(
-      agentId: string,
-      event: AgentEvent<BuiltinBackendSpecs, "codex-cli">,
-      runtimeId: "codex",
-      owner: { superseded: boolean },
-    ): void;
-  };
+  const internal = mgr as unknown as { activeSpawnState: Map<string, { superseded: boolean }> };
   if (!internal.activeSpawnState.has("a1")) mgr.deliver("a1", { seq: 1, text: "hello" });
   const owner = internal.activeSpawnState.get("a1")!;
   owner.superseded = superseded;
-  internal.onAgentEvent("a1", {
+  emitInternalEvent(mgr, {
     type: "session_failed",
     error: { category: "process", code: "runtime_error", message, retryable: true },
-    sequence: 1,
-    sessionInstanceId: "test-instance",
-    at: Date.now(),
-  }, "codex", owner);
+  }, { owner });
 }
 
 function fireManagedTurnFailure(
   mgr: AgentProcessManager,
   message: string,
 ): void {
-  const internal = mgr as unknown as {
-    activeSpawnState: Map<string, { superseded: boolean }>;
-    onAgentEvent(
-      agentId: string,
-      event: AgentEvent<BuiltinBackendSpecs, "codex-cli">,
-      runtimeId: "codex",
-      owner: { superseded: boolean },
-    ): void;
-  };
+  const internal = mgr as unknown as { activeSpawnState: Map<string, object> };
   if (!internal.activeSpawnState.has("a1")) mgr.deliver("a1", { seq: 1, text: "hello" });
-  const owner = internal.activeSpawnState.get("a1")!;
-  internal.onAgentEvent("a1", {
+  emitInternalEvent(mgr, {
     type: "turn_completed",
     turnId: "test-turn",
     commandIds: ["test-start"],
@@ -198,33 +283,41 @@ function fireManagedTurnFailure(
       outcome: "failed",
       error: { category: "process", code: "runtime_error", message, retryable: true },
     },
-    sequence: 1,
-    sessionInstanceId: "test-instance",
-    at: Date.now(),
-  }, "codex", owner);
+  });
 }
 
-function bindFactorySession(
-  _args: Parameters<SessionFactory>[0],
-  session: FakeSession,
-): FakeSession {
-  return session;
-}
-
-function makeManager(opts: { sessionFactory?: SessionFactory; timeline?: ConstructorParameters<typeof AgentProcessManager>[0]["timeline"]; logger?: Logger; tickIntervalMs?: number; idleTimeoutMs?: number; idleResetTimeoutMs?: number; staleThresholdMs?: number; resetStuckThresholdMs?: number; handshakeTimeoutMs?: number; now?: () => number; onBotAuditEvent?: (agentId: string, event: unknown, context: { sessionId: string | null; launchId: string | null }) => void } = {}) {
-  const session = fakeSession();
-  const factory = sessionFactoryFor(session);
-  const onRuntimeSpawnFailed = vi.fn();
-  const onRuntimeSessionEstablished = vi.fn();
+function makeManager(
+  opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
+    driver?: Driver;
+    sessions?: FakeSession[];
+    autoCreateSessions?: boolean;
+    launchId?: string | null;
+  } = {},
+) {
+  const { driver, sessions: providedSessions, autoCreateSessions, launchId, ...managerOpts } = opts;
+  const sessions = providedSessions ?? [fakeSession()];
+  let sessionIndex = 0;
+  const defaultFactory: SessionFactory = () => {
+    if (!providedSessions && !autoCreateSessions) return sessions[0]!;
+    const next = sessions[sessionIndex] ?? fakeSession();
+    if (!sessions[sessionIndex]) sessions.push(next);
+    sessionIndex += 1;
+    return next;
+  };
+  const onRuntimeSpawnFailed = managerOpts.onRuntimeSpawnFailed ?? vi.fn();
+  const onRuntimeSessionEstablished = managerOpts.onRuntimeSessionEstablished ?? vi.fn();
+  const onTokenUsage = managerOpts.onTokenUsage ?? vi.fn();
   const mgr = createTestManager({
-    sessionFactory: factory,
+    ...(driver ? { driverFor: () => driver } : {}),
+    sessionFactory: managerOpts.sessionFactory ?? defaultFactory,
     onRuntimeSpawnFailed,
     onRuntimeSessionEstablished,
-    onBotAuditEvent: opts.onBotAuditEvent as never,
-    ...opts,
+    onTokenUsage,
+    ...managerOpts,
   });
-  mgr.register("a1");
-  return { mgr, session, onRuntimeSpawnFailed, onRuntimeSessionEstablished };
+  if (launchId === undefined || launchId === null) mgr.register("a1");
+  else mgr.register("a1", { launchId });
+  return { mgr, session: sessions[0]!, sessions, onRuntimeSpawnFailed, onRuntimeSessionEstablished, onTokenUsage };
 }
 
 describe("AgentProcessManager returned input responsibility", () => {
@@ -384,16 +477,6 @@ describe("AgentProcessManager — running-turn interrupt", () => {
   });
 });
 
-function exactTimelineLifecycleStub() {
-  return {
-    barrierGeneration: () => 0,
-    beginTurn: vi.fn(),
-    recordAssistantMessage: vi.fn(),
-    finalizeTurn: vi.fn(),
-    fenceSession: vi.fn(),
-  };
-}
-
 describe("AgentProcessManager — nap without handoff", () => {
   it.each([false, true])("waits for physical close and preserves real queued work (%s)", async (newWork) => {
     const old = fakeSession("nap-old");
@@ -403,7 +486,7 @@ describe("AgentProcessManager — nap without handoff", () => {
     const setSession = vi.fn(() => true);
     const mgr = createTestManager({
       sessionFactory: factory,
-      timeline: { ...exactTimelineLifecycleStub(), setSession, forgetSession, resumeSessionId: () => null } as never,
+      timeline: timelineStub({ setSession, forgetSession, resumeSessionId: () => null }),
     });
     mgr.register("a1");
     mgr.deliver("a1", { id: "first", text: "original work" });
@@ -439,7 +522,7 @@ describe("AgentProcessManager — nap without handoff", () => {
     } else {
       expect(mgr.snapshot().agents.a1).toMatchObject({ status: "idle", sessionId: null, resetting: false });
       for (const hours of [3, 6, 9, 24, 48, 72]) {
-        const effects = (mgr as unknown as { dispatch(event: object): unknown[] }).dispatch({ type: "tick", nowMs: Date.now() + hours * 60 * 60 * 1_000 });
+        const effects = dispatchTick(mgr, Date.now() + hours * 60 * 60 * 1_000);
         expect(effects).toEqual([]);
         expect(factory).toHaveBeenCalledTimes(1);
       }
@@ -452,7 +535,7 @@ describe("AgentProcessManager — nap without handoff", () => {
   it("leaves an empty session idle for three days and naps without a synthetic wake", async () => {
     const { mgr } = makeManager();
     for (const hours of [3, 6, 24, 48, 72]) {
-      const effects = (mgr as unknown as { dispatch(event: object): unknown[] }).dispatch({ type: "tick", nowMs: hours * 60 * 60 * 1_000 });
+      const effects = dispatchTick(mgr, hours * 60 * 60 * 1_000);
       expect(effects).toEqual([]);
       expect(mgr.snapshot().agents.a1).toMatchObject({ status: "idle", sessionId: null });
     }
@@ -471,7 +554,7 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     const send = vi.spyOn(first, "send");
     const mgr = createTestManager({
       sessionFactory: factory,
-      timeline: { ...exactTimelineLifecycleStub(), setSession: () => true, forgetSession, resumeSessionId: () => "saved-session" } as never,
+      timeline: timelineStub({ setSession: () => true, forgetSession, resumeSessionId: () => "saved-session" }),
       now: () => now,
       idleTimeoutMs: 0,
       idleResetTimeoutMs: 1_000,
@@ -485,7 +568,7 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     if (hibernated) await first.fire("exit", { reason: "requested", code: 0 });
     const tick = (time: number) => {
       now = time;
-      (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: now });
+      dispatchTick(mgr, now);
     };
     tick(1_000);
     tick(1_001);
@@ -905,15 +988,13 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
     const onRuntimeSessionEstablished = vi.fn();
     const onRuntimeSpawnFailed = vi.fn();
     const manager = createTestManager({
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
-      timeline: {
-        ...exactTimelineLifecycleStub(),
+      sessionFactory: () => session,
+      timeline: timelineStub({
         setSession: () => false,
-        resumeSessionId: () => null,
         recordSessionStall: () => true,
         clearSessionStall: () => true,
         forgetSession: () => true,
-      },
+      }),
       onAgentSession,
       onRuntimeSessionEstablished,
       onRuntimeSpawnFailed,
@@ -930,135 +1011,118 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
     expect(manager.snapshot().agents.a1.sessionId).toBeNull();
   });
 
-  it("defers a first stall termination when the durable attempt transition fails", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const session = fakeSession("attempt-control-failure");
-      session.stop = vi.fn(session.stop.bind(session));
-      const onBotAuditEvent = vi.fn();
-      let controlWritable = false;
-      const recordSessionStall = vi.fn(() => controlWritable);
-      const manager = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        timeline: {
-          ...exactTimelineLifecycleStub(),
-          setSession: () => true,
-          resumeSessionId: () => null,
-          recordSessionStall,
-          clearSessionStall: () => true,
-          forgetSession: () => true,
-        },
-        onBotAuditEvent,
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      manager.start();
-      manager.register("a1");
-      manager.deliver("a1", { id: "attempt-failure", text: "hello" });
-      session.startResolver?.();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+  it("defers a first stall termination when the durable attempt transition fails", () => withFakeTimers(async () => {
+    let now = 0;
+    const session = fakeSession("attempt-control-failure");
+    session.stop = vi.fn(session.stop.bind(session));
+    const onBotAuditEvent = vi.fn();
+    let controlWritable = false;
+    const recordSessionStall = vi.fn(() => controlWritable);
+    const manager = createTestManager({
+      sessionFactory: () => session,
+      timeline: timelineStub({
+        recordSessionStall,
+        clearSessionStall: () => true,
+        forgetSession: () => true,
+      }),
+      onBotAuditEvent,
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    manager.start();
+    manager.register("a1");
+    manager.deliver("a1", { id: "attempt-failure", text: "hello" });
+    session.startResolver?.();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
 
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(session.stop).not.toHaveBeenCalled();
-      expect(manager.snapshot().agents.a1).toMatchObject({
-        status: "running",
-        sessionId: "sess-poison",
-        stalledSessionId: null,
-        stoppingSince: null,
-      });
-      expect(onBotAuditEvent).toHaveBeenCalledWith(
-        "a1",
-        expect.objectContaining({
-          kind: "error",
-          payload: expect.objectContaining({ code: "resume_control_update_failed" }),
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      status: "running",
+      sessionId: "sess-poison",
+      stalledSessionId: null,
+      stoppingSince: null,
+    });
+    expect(onBotAuditEvent).toHaveBeenCalledWith(
+      "a1",
+      expect.objectContaining({
+        kind: "error",
+        payload: expect.objectContaining({ code: "resume_control_update_failed" }),
+      }),
+      expect.anything(),
+    );
+
+    controlWritable = true;
+    now = 105;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(recordSessionStall).toHaveBeenCalledTimes(2);
+    expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      status: "stopping",
+      stalledSessionId: "sess-poison",
+    });
+  }));
+
+  it("defers a repeated stall termination and restores the exact session when fencing fails", () => withFakeTimers(async () => {
+    let now = 0;
+    const session = fakeSession("fence-control-failure");
+    session.stop = vi.fn(session.stop.bind(session));
+    let controlWritable = false;
+    const forgetSession = vi.fn(() => controlWritable);
+    const manager = createTestManager({
+      sessionFactory: () => session,
+      timeline: timelineStub({
+        resumeSessionId: () => "sess-poison",
+        resolveResumeSession: () => ({
+          kind: "session",
+          sessionId: "sess-poison",
+          stalledSessionId: "sess-poison",
+          fencedSessionId: null,
         }),
-        expect.anything(),
-      );
+        recordSessionStall: () => true,
+        clearSessionStall: () => true,
+        forgetSession,
+      }),
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    manager.start();
+    manager.register("a1");
+    manager.deliver("a1", { id: "fence-failure", text: "hello" });
+    session.startResolver?.();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
 
-      controlWritable = true;
-      now = 105;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(recordSessionStall).toHaveBeenCalledTimes(2);
-      expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-      expect(manager.snapshot().agents.a1).toMatchObject({
-        status: "stopping",
-        stalledSessionId: "sess-poison",
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      status: "running",
+      sessionId: "sess-poison",
+      stalledSessionId: "sess-poison",
+      stoppingSince: null,
+    });
 
-  it("defers a repeated stall termination and restores the exact session when fencing fails", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const session = fakeSession("fence-control-failure");
-      session.stop = vi.fn(session.stop.bind(session));
-      let controlWritable = false;
-      const forgetSession = vi.fn(() => controlWritable);
-      const manager = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        timeline: {
-          ...exactTimelineLifecycleStub(),
-          setSession: () => true,
-          resumeSessionId: () => "sess-poison",
-          resolveResumeSession: () => ({
-            kind: "session",
-            sessionId: "sess-poison",
-            stalledSessionId: "sess-poison",
-            fencedSessionId: null,
-          }),
-          recordSessionStall: () => true,
-          clearSessionStall: () => true,
-          forgetSession,
-        },
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      manager.start();
-      manager.register("a1");
-      manager.deliver("a1", { id: "fence-failure", text: "hello" });
-      session.startResolver?.();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(session.stop).not.toHaveBeenCalled();
-      expect(manager.snapshot().agents.a1).toMatchObject({
-        status: "running",
-        sessionId: "sess-poison",
-        stalledSessionId: "sess-poison",
-        stoppingSince: null,
-      });
-
-      controlWritable = true;
-      now = 105;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(forgetSession).toHaveBeenCalledTimes(2);
-      expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-      expect(manager.snapshot().agents.a1).toMatchObject({
-        status: "stopping",
-        sessionId: null,
-        stalledSessionId: null,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    controlWritable = true;
+    now = 105;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(forgetSession).toHaveBeenCalledTimes(2);
+    expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      status: "stopping",
+      sessionId: null,
+      stalledSessionId: null,
+    });
+  }));
 
   it("keeps the allowance consumed when its durable clear transition fails", async () => {
     const session = fakeSession("clear-control-failure");
     const clearSessionStall = vi.fn(() => false);
     const manager = createTestManager({
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
-      timeline: {
-        ...exactTimelineLifecycleStub(),
-        setSession: () => true,
+      sessionFactory: () => session,
+      timeline: timelineStub({
         resumeSessionId: () => "sess-poison",
         resolveResumeSession: () => ({
           kind: "session",
@@ -1069,7 +1133,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
         recordSessionStall: () => true,
         clearSessionStall,
         forgetSession: () => true,
-      },
+      }),
     });
     manager.register("a1");
     manager.deliver("a1", { id: "clear-failure", text: "hello" });
@@ -1086,14 +1150,11 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       const sessionFactory = vi.fn(() => fakeSession());
       const manager = createTestManager({
         sessionFactory,
-        timeline: {
-          ...exactTimelineLifecycleStub(),
-          setSession: () => true,
-          resumeSessionId: () => null,
+        timeline: timelineStub({
           recordSessionStall: () => true,
           clearSessionStall: () => true,
           forgetSession: () => false,
-        },
+        }),
       });
       await expect(manager.resetSession("a1", {
         runtimeConfig: {
@@ -1111,374 +1172,262 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
     });
   }
 
-  it("allows a genuinely different server session after an exact-session fence", async () => {
-    const timelineDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "stall-new-session-"));
-    try {
-      const writer = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-      });
-      writer.forgetSession("a1", "stall_recovery", "sess-poison");
-      const reader = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-      });
-      let launch: LaunchContext | undefined;
-      const session = fakeSession("different-session");
-      const manager = createTestManager({
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        sessionFactory: (hooks) => {
-          launch = hooks.ctx;
-          return bindFactorySession(hooks, session);
-        },
-        timeline: reader,
-      });
-      manager.register("a1", { sessionId: "sess-fresh" });
-      manager.deliver("a1", { id: "fresh-candidate", seq: 1, text: "fresh" });
-      expect(launch?.config.sessionId).toBe("sess-fresh");
-      await manager.stopAll();
-    } finally {
-      fs.rmSync(timelineDir, { recursive: true, force: true });
-    }
-  });
+  it("allows a genuinely different server session after an exact-session fence", () => withTempDir("stall-new-session-", async (timelineDir) => {
+    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex" });
+    makeRecorder().forgetSession("a1", "stall_recovery", "sess-poison");
+    const reader = makeRecorder();
+    let launch: LaunchContext | undefined;
+    const session = fakeSession("different-session");
+    const manager = createTestManager({
+      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
+      sessionFactory: (hooks) => { launch = hooks.ctx; return session; },
+      timeline: reader,
+    });
+    manager.register("a1", { sessionId: "sess-fresh" });
+    manager.deliver("a1", { id: "fresh-candidate", seq: 1, text: "fresh" });
+    expect(launch?.config.sessionId).toBe("sess-fresh");
+    await manager.stopAll();
+  }));
 
-  it("rejects a stale fenced server candidate after a newer healthy timeline session", async () => {
-    const timelineDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "stall-stale-after-fresh-"));
-    try {
-      const writer = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-      });
-      writer.forgetSession("a1", "stall_recovery", "sess-poison");
-      writer.setSession("a1", "sess-healthy");
-      recordObservedTurn(writer, "a1", "healthy-after-fence", [{
-        seq: "#1",
-        channel: "/test/general",
-        sender: "@tester#0001",
-        content: { text: "healthy" },
-        time: new Date().toISOString(),
-      }]);
-      const reader = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-      });
-      expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-        kind: "session",
-        sessionId: "sess-healthy",
-        stalledSessionId: null,
-        fencedSessionId: "sess-poison",
-      });
+  it("rejects a stale fenced server candidate after a newer healthy timeline session", () => withTempDir("stall-stale-after-fresh-", async (timelineDir) => {
+    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex" });
+    const writer = makeRecorder();
+    writer.forgetSession("a1", "stall_recovery", "sess-poison");
+    writer.setSession("a1", "sess-healthy");
+    recordObservedTurn(writer, "a1", "healthy-after-fence", [{
+      seq: "#1", channel: "/test/general", sender: "@tester#0001", content: { text: "healthy" }, time: new Date().toISOString(),
+    }]);
+    const reader = makeRecorder();
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
+      kind: "session", sessionId: "sess-healthy", stalledSessionId: null, fencedSessionId: "sess-poison",
+    });
 
-      let launch: LaunchContext | undefined;
-      const session = fakeSession("fresh-after-stale");
-      const manager = createTestManager({
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        sessionFactory: (hooks) => {
-          launch = hooks.ctx;
-          return bindFactorySession(hooks, session);
-        },
-        timeline: reader,
-      });
-      manager.register("a1", { sessionId: "sess-poison" });
-      manager.deliver("a1", { id: "stale-candidate", seq: 2, text: "must fresh-start" });
-      expect(launch?.config.sessionId).toBeUndefined();
-      await manager.stopAll();
-    } finally {
-      fs.rmSync(timelineDir, { recursive: true, force: true });
-    }
-  });
+    let launch: LaunchContext | undefined;
+    const session = fakeSession("fresh-after-stale");
+    const manager = createTestManager({
+      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
+      sessionFactory: (hooks) => { launch = hooks.ctx; return session; },
+      timeline: reader,
+    });
+    manager.register("a1", { sessionId: "sess-poison" });
+    manager.deliver("a1", { id: "stale-candidate", seq: 2, text: "must fresh-start" });
+    expect(launch?.config.sessionId).toBeUndefined();
+    await manager.stopAll();
+  }));
 
-  it("a durable clean marker replenishes the allowance after manager reconstruction", async () => {
-    vi.useFakeTimers();
-    const timelineDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "stall-clean-restart-"));
-    try {
-      let now = 0;
-      const writer = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-        now: () => new Date(now),
-      });
-      writer.setSession("a1", "sess-healthy");
-      recordObservedTurn(writer, "a1", "healthy-clean-marker", [{
-        seq: "#1",
-        channel: "/test/general",
-        sender: "@tester#0001",
-        content: { text: "healthy" },
-        time: new Date(now).toISOString(),
-      }]);
-      writer.recordSessionStall("a1", "sess-healthy");
-      writer.clearSessionStall("a1", "sess-healthy");
+  it("a durable clean marker replenishes the allowance after manager reconstruction", () => withFakeTimers(() => withTempDir("stall-clean-restart-", async (timelineDir) => {
+    let now = 0;
+    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex", now: () => new Date(now) });
+    const writer = makeRecorder();
+    writer.setSession("a1", "sess-healthy");
+    recordObservedTurn(writer, "a1", "healthy-clean-marker", [{
+      seq: "#1", channel: "/test/general", sender: "@tester#0001", content: { text: "healthy" }, time: new Date(now).toISOString(),
+    }]);
+    writer.recordSessionStall("a1", "sess-healthy");
+    writer.clearSessionStall("a1", "sess-healthy");
 
-      const reader = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-        now: () => new Date(now),
-      });
-      const session = fakeSession("clean-restart");
-      session.stop = vi.fn(session.stop.bind(session));
-      const manager = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        timeline: reader,
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      manager.start();
-      manager.register("a1", { sessionId: "sess-healthy" });
-      manager.deliver("a1", { id: "healthy-retry", seq: 2, text: "next" });
-      session.startResolver?.();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-healthy" });
-      expect(manager.snapshot().agents.a1.stalledSessionId).toBeNull();
+    const reader = makeRecorder();
+    const session = fakeSession("clean-restart");
+    session.stop = vi.fn(session.stop.bind(session));
+    const manager = createTestManager({
+      sessionFactory: () => session,
+      timeline: reader,
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    manager.start();
+    manager.register("a1", { sessionId: "sess-healthy" });
+    manager.deliver("a1", { id: "healthy-retry", seq: 2, text: "next" });
+    session.startResolver?.();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-healthy" });
+    expect(manager.snapshot().agents.a1.stalledSessionId).toBeNull();
 
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(manager.snapshot().agents.a1.sessionId).toBe("sess-healthy");
-      expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-        kind: "session",
-        sessionId: "sess-healthy",
-        stalledSessionId: "sess-healthy",
-        fencedSessionId: null,
-      });
-      await manager.stopAll();
-    } finally {
-      fs.rmSync(timelineDir, { recursive: true, force: true });
-      vi.useRealTimers();
-    }
-  });
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(manager.snapshot().agents.a1.sessionId).toBe("sess-healthy");
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
+      kind: "session", sessionId: "sess-healthy", stalledSessionId: "sess-healthy", fencedSessionId: null,
+    });
+    await manager.stopAll();
+  })));
 
-  it("restores a marker-only allowance against a stale server/base session candidate", async () => {
-    vi.useFakeTimers();
-    const timelineDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "stall-marker-only-"));
-    try {
-      let now = 0;
-      const writer = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-        now: () => new Date(now),
-      });
-      writer.recordSessionStall("a1", "sess-poison");
+  it("restores a marker-only allowance against a stale server/base session candidate", () => withFakeTimers(() => withTempDir("stall-marker-only-", async (timelineDir) => {
+    let now = 0;
+    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex", now: () => new Date(now) });
+    makeRecorder().recordSessionStall("a1", "sess-poison");
 
-      // Rebuild the recorder with no in-memory map and no ordinary session row.
-      const reader = createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-        now: () => new Date(now),
-      });
-      expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-        kind: "none",
-        stalledSessionId: "sess-poison",
-        fencedSessionId: null,
-      });
-      const session = fakeSession("marker-only-restart");
-      session.stop = vi.fn(session.stop.bind(session));
-      const manager = createTestManager({
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        timeline: reader,
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      manager.start();
-      manager.register("a1", { sessionId: "sess-poison" });
-      manager.deliver("a1", { id: "marker-only-wake", seq: 1, text: "resume" });
-      session.startResolver?.();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-      expect(manager.snapshot().agents.a1.stalledSessionId).toBe("sess-poison");
+    // Rebuild the recorder with no in-memory map and no ordinary session row.
+    const reader = makeRecorder();
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
+      kind: "none", stalledSessionId: "sess-poison", fencedSessionId: null,
+    });
+    const session = fakeSession("marker-only-restart");
+    session.stop = vi.fn(session.stop.bind(session));
+    const manager = createTestManager({
+      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
+      sessionFactory: () => session,
+      timeline: reader,
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    manager.start();
+    manager.register("a1", { sessionId: "sess-poison" });
+    manager.deliver("a1", { id: "marker-only-wake", seq: 1, text: "resume" });
+    session.startResolver?.();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    expect(manager.snapshot().agents.a1.stalledSessionId).toBe("sess-poison");
 
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(manager.snapshot().agents.a1.sessionId).toBeNull();
-      expect(reader.resolveResumeSession("a1", "codex")).toEqual({
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(manager.snapshot().agents.a1.sessionId).toBeNull();
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
+      kind: "barrier", type: "stall_recovery", forgottenSessionId: "sess-poison", fencedSessionId: "sess-poison",
+    });
+    await manager.stopAll();
+  })));
+
+  it("restores the consumed allowance after rebuilding both manager and timeline recorder", () => withFakeTimers(() => withTempDir("stall-restart-", async (timelineDir) => {
+    let now = 0;
+    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex", now: () => new Date(now) });
+    const firstSession = fakeSession("before-daemon-restart");
+    firstSession.stop = vi.fn(firstSession.stop.bind(firstSession));
+    const firstRecorder = makeRecorder();
+    const firstManager = createTestManager({
+      sessionFactory: () => firstSession,
+      timeline: firstRecorder,
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    firstManager.start();
+    firstManager.register("a1", { sessionId: "sess-poison" });
+    firstManager.deliver("a1", { id: "wake-before-restart", seq: 1, text: "first" });
+    firstSession.startResolver?.();
+    await firstSession.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    recordObservedTurn(firstRecorder, "a1", "before-daemon-restart", [{
+      seq: "#1", channel: "/test/general", sender: "@tester#0001", content: { text: "first" }, time: new Date(now).toISOString(),
+    }]);
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(firstRecorder.resolveResumeSession("a1", "codex")).toEqual({
+      kind: "session", sessionId: "sess-poison", stalledSessionId: "sess-poison", fencedSessionId: null,
+    });
+    await firstManager.stopAll();
+
+    // New objects model a real daemon process restart: no AgentState or
+    // recorder map survives; only the local timeline directory is reused.
+    const secondSession = fakeSession("after-daemon-restart");
+    secondSession.stop = vi.fn(secondSession.stop.bind(secondSession));
+    const secondRecorder = makeRecorder();
+    const secondManager = createTestManager({
+      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
+      sessionFactory: () => secondSession,
+      timeline: secondRecorder,
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    secondManager.start();
+    secondManager.register("a1", { sessionId: "sess-poison" });
+    secondManager.deliver("a1", { id: "wake-after-restart", seq: 2, text: "second" });
+    secondSession.startResolver?.();
+    await secondSession.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    expect(secondManager.snapshot().agents.a1.stalledSessionId).toBe("sess-poison");
+
+    now = 200;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(secondSession.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(secondManager.snapshot().agents.a1.sessionId).toBeNull();
+    expect(secondRecorder.resolveResumeSession("a1", "codex")).toEqual({
+      kind: "barrier", type: "stall_recovery", forgottenSessionId: "sess-poison", fencedSessionId: "sess-poison",
+    });
+    await secondManager.stopAll();
+  })));
+
+  it("resumes once, then durably fences the poisoned session across every fallback source", () => withFakeTimers(async () => {
+    let now = 0;
+    const sessions: FakeSession[] = [];
+    const launches: LaunchContext[] = [];
+    let resolution:
+      | { kind: "session"; sessionId: string; stalledSessionId: string | null; fencedSessionId: string | null }
+      | { kind: "barrier"; type: "stall_recovery"; forgottenSessionId: string | null; fencedSessionId: string | null } = {
+      kind: "session",
+      sessionId: "sess-poison",
+      stalledSessionId: null,
+      fencedSessionId: null,
+    };
+    const setSession = vi.fn();
+    const recordSessionStall = vi.fn((_agentId: string, sessionId: string) => {
+      resolution = { kind: "session", sessionId, stalledSessionId: sessionId, fencedSessionId: null };
+    });
+    const forgetSession = vi.fn((_agentId: string, _type?: string, forgottenSessionId?: string) => {
+      resolution = {
         kind: "barrier",
         type: "stall_recovery",
-        forgottenSessionId: "sess-poison",
-        fencedSessionId: "sess-poison",
-      });
-      await manager.stopAll();
-    } finally {
-      fs.rmSync(timelineDir, { recursive: true, force: true });
-      vi.useRealTimers();
-    }
-  });
+        forgottenSessionId: forgottenSessionId ?? null,
+        fencedSessionId: forgottenSessionId ?? null,
+      };
+    });
+    const mgr = createTestManager({
+      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
+      sessionFactory: (hooks) => {
+        launches.push(hooks.ctx);
+        const session = fakeSession(`instance-${sessions.length + 1}`);
+        session.stop = vi.fn(session.stop.bind(session));
+        sessions.push(session);
+        return session;
+      },
+      timeline: timelineStub({
+        setSession,
+        resumeSessionId: () => resolution.kind === "session" ? resolution.sessionId : null,
+        resolveResumeSession: () => resolution,
+        recordSessionStall,
+        clearSessionStall: vi.fn(),
+        forgetSession,
+      }),
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    mgr.start();
+    mgr.register("a1", { sessionId: "sess-poison" });
+    mgr.deliver("a1", { id: "wake-1", seq: 1, text: "first" });
+    sessions[0]!.startResolver?.();
+    await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
 
-  it("restores the consumed allowance after rebuilding both manager and timeline recorder", async () => {
-    vi.useFakeTimers();
-    const timelineDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "stall-restart-"));
-    try {
-      let now = 0;
-      const makeRecorder = () => createTimelineRecorder({
-        timelineDirFor: () => timelineDir,
-        providerFor: () => "codex",
-        now: () => new Date(now),
-      });
-      const firstSession = fakeSession("before-daemon-restart");
-      firstSession.stop = vi.fn(firstSession.stop.bind(firstSession));
-      const firstRecorder = makeRecorder();
-      const firstManager = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, firstSession),
-        timeline: firstRecorder,
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      firstManager.start();
-      firstManager.register("a1", { sessionId: "sess-poison" });
-      firstManager.deliver("a1", { id: "wake-before-restart", seq: 1, text: "first" });
-      firstSession.startResolver?.();
-      await firstSession.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-      recordObservedTurn(firstRecorder, "a1", "before-daemon-restart", [{
-        seq: "#1",
-        channel: "/test/general",
-        sender: "@tester#0001",
-        content: { text: "first" },
-        time: new Date(now).toISOString(),
-      }]);
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(firstRecorder.resolveResumeSession("a1", "codex")).toEqual({
-        kind: "session",
-        sessionId: "sess-poison",
-        stalledSessionId: "sess-poison",
-        fencedSessionId: null,
-      });
-      await firstManager.stopAll();
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(sessions[0]!.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(recordSessionStall).toHaveBeenCalledWith("a1", "sess-poison");
+    expect(forgetSession).not.toHaveBeenCalled();
 
-      // New objects model a real daemon process restart: no AgentState or
-      // recorder map survives; only the local timeline directory is reused.
-      const secondSession = fakeSession("after-daemon-restart");
-      secondSession.stop = vi.fn(secondSession.stop.bind(secondSession));
-      const secondRecorder = makeRecorder();
-      const secondManager = createTestManager({
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        sessionFactory: (hooks) => bindFactorySession(hooks, secondSession),
-        timeline: secondRecorder,
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      secondManager.start();
-      secondManager.register("a1", { sessionId: "sess-poison" });
-      secondManager.deliver("a1", { id: "wake-after-restart", seq: 2, text: "second" });
-      secondSession.startResolver?.();
-      await secondSession.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-      expect(secondManager.snapshot().agents.a1.stalledSessionId).toBe("sess-poison");
+    await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
+    mgr.deliver("a1", { id: "wake-2", seq: 2, text: "second" });
+    await sessions[0]!.fire("exit", { code: 0, reason: "requested" });
+    expect(launches[1]!.config.sessionId).toBe("sess-poison");
+    sessions[1]!.startResolver?.();
+    await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
 
-      now = 200;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(secondSession.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-      expect(secondManager.snapshot().agents.a1.sessionId).toBeNull();
-      expect(secondRecorder.resolveResumeSession("a1", "codex")).toEqual({
-        kind: "barrier",
-        type: "stall_recovery",
-        forgottenSessionId: "sess-poison",
-        fencedSessionId: "sess-poison",
-      });
-      await secondManager.stopAll();
-    } finally {
-      fs.rmSync(timelineDir, { recursive: true, force: true });
-      vi.useRealTimers();
-    }
-  });
+    now = 200;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(forgetSession).toHaveBeenCalledWith("a1", "stall_recovery", "sess-poison");
+    expect(mgr.snapshot().agents.a1.sessionId).toBeNull();
 
-  it("resumes once, then durably fences the poisoned session across every fallback source", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const sessions: FakeSession[] = [];
-      const launches: LaunchContext[] = [];
-      let resolution = {
-        kind: "session" as const,
-        sessionId: "sess-poison",
-        stalledSessionId: null,
-        fencedSessionId: null,
-      } as
-        | {
-            kind: "session";
-            sessionId: string;
-            stalledSessionId: string | null;
-            fencedSessionId: string | null;
-          }
-        | {
-            kind: "barrier";
-            type: "stall_recovery";
-            forgottenSessionId: string | null;
-            fencedSessionId: string | null;
-          };
-      const setSession = vi.fn();
-      const recordSessionStall = vi.fn((_agentId: string, sessionId: string) => {
-        resolution = { kind: "session", sessionId, stalledSessionId: sessionId, fencedSessionId: null };
-      });
-      const forgetSession = vi.fn((_agentId: string, type?: string, forgottenSessionId?: string) => {
-        resolution = {
-          kind: "barrier",
-          type: "stall_recovery",
-          forgottenSessionId: forgottenSessionId ?? null,
-          fencedSessionId: forgottenSessionId ?? null,
-        };
-      });
-      const mgr = createTestManager({
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        sessionFactory: (hooks) => {
-          launches.push(hooks.ctx);
-          const session = fakeSession(`instance-${sessions.length + 1}`);
-          session.stop = vi.fn(session.stop.bind(session));
-          sessions.push(session);
-          return bindFactorySession(hooks, session);
-        },
-        timeline: {
-          ...exactTimelineLifecycleStub(),
-          setSession,
-          resumeSessionId: () => resolution.kind === "session" ? resolution.sessionId : null,
-          resolveResumeSession: () => resolution,
-          recordSessionStall,
-          clearSessionStall: vi.fn(),
-          forgetSession,
-        },
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-      });
-      mgr.start();
-      mgr.register("a1", { sessionId: "sess-poison" });
-      mgr.deliver("a1", { id: "wake-1", seq: 1, text: "first" });
-      sessions[0]!.startResolver?.();
-      await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    // A death-rattle session event from the fenced owner must not repopulate
+    // either the runtime cache or timeline after the barrier was written.
+    await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    expect(setSession).toHaveBeenCalledTimes(2);
 
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(sessions[0]!.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-      expect(recordSessionStall).toHaveBeenCalledWith("a1", "sess-poison");
-      expect(forgetSession).not.toHaveBeenCalled();
-
-      await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
-      mgr.deliver("a1", { id: "wake-2", seq: 2, text: "second" });
-      await sessions[0]!.fire("exit", { code: 0, reason: "requested" });
-      expect(launches[1]!.config.sessionId).toBe("sess-poison");
-      sessions[1]!.startResolver?.();
-      await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-
-      now = 200;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(forgetSession).toHaveBeenCalledWith("a1", "stall_recovery", "sess-poison");
-      expect(mgr.snapshot().agents.a1.sessionId).toBeNull();
-
-      // A death-rattle session event from the fenced owner must not repopulate
-      // either the runtime cache or timeline after the barrier was written.
-      await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-      expect(setSession).toHaveBeenCalledTimes(2);
-
-      // Model the next server wake still carrying its stale session id. The
-      // durable barrier must also beat register(), timeline, and base config.
-      mgr.register("a1", { sessionId: "sess-poison" });
-      mgr.deliver("a1", { id: "wake-3", seq: 3, text: "third" });
-      await sessions[1]!.fire("exit", { code: 0, reason: "requested" });
-      expect(launches[2]!.config.sessionId).toBeUndefined();
-      expect(sessions).toHaveLength(3);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // Model the next server wake still carrying its stale session id. The
+    // durable barrier must also beat register(), timeline, and base config.
+    mgr.register("a1", { sessionId: "sess-poison" });
+    mgr.deliver("a1", { id: "wake-3", seq: 3, text: "third" });
+    await sessions[1]!.fire("exit", { code: 0, reason: "requested" });
+    expect(launches[2]!.config.sessionId).toBeUndefined();
+    expect(sessions).toHaveLength(3);
+  }));
 });
 
 describe("AgentProcessManager — runtime health callbacks", () => {
@@ -1557,7 +1506,7 @@ describe("AgentProcessManager — raw runtime line tap (P0-1)", () => {
     const mgr = createTestManager({
       driverFor: () => driver,
       baseContextFor: () => defaultBaseContext({ agentId: "agent_a" }),
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       onRuntimeRawLine,
     });
     mgr.register("agent_a");
@@ -1625,7 +1574,7 @@ describe("AgentProcessManager — logging", () => {
     const session = fakeSession();
     const mgr = createTestManager({
       driverFor: () => persistentDriver,
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       logger,
     });
     mgr.register("a1");
@@ -1719,10 +1668,9 @@ describe("AgentProcessManager — launchId threading", () => {
   // fallback path, causing unrelated launches to share one credential proxy.
   it("passes the latest agent:wake's launchId into the spawned driver's LaunchContext", async () => {
     let capturedCtx: LaunchContext | undefined;
-    const factory: SessionFactory = (hooks) => {
-      const { ctx } = hooks;
+    const factory: SessionFactory = ({ ctx }) => {
       capturedCtx = ctx;
-      return bindFactorySession(hooks, fakeSession());
+      return fakeSession();
     };
     const mgr = createTestManager({
       sessionFactory: factory,
@@ -1737,10 +1685,9 @@ describe("AgentProcessManager — launchId threading", () => {
 
   it("falls back to baseContextFor's launchId when no wake launchId is tracked", async () => {
     let capturedCtx: LaunchContext | undefined;
-    const factory: SessionFactory = (hooks) => {
-      const { ctx } = hooks;
+    const factory: SessionFactory = ({ ctx }) => {
       capturedCtx = ctx;
-      return bindFactorySession(hooks, fakeSession());
+      return fakeSession();
     };
     const mgr = createTestManager({
       baseContextFor: () => ({
@@ -1775,10 +1722,10 @@ describe("AgentProcessManager — session race conditions", () => {
   it("a stop that races and wins against an in-flight start() does not let start()'s later resolution revive the FSM into 'running'", async () => {
     const logger = stubLogger();
     const sessions: FakeSession[] = [];
-    const factory: SessionFactory = (hooks) => {
+    const factory: SessionFactory = () => {
       const s = fakeSession();
       sessions.push(s);
-      return bindFactorySession(hooks, s);
+      return s;
     };
     const mgr = createTestManager({
       sessionFactory: factory,
@@ -1869,223 +1816,135 @@ describe("AgentProcessManager — session race conditions", () => {
     },
   );
 
-  it("does NOT double-log session-ended when the process exit follows an explicit stop/terminate_stalled", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const logger = stubLogger();
-      const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
-      mgr.start();
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+  it("does NOT double-log session-ended when the process exit follows an explicit stop/terminate_stalled", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const logger = stubLogger();
+    const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
 
-      currentTime = 200;
-      await vi.advanceTimersByTimeAsync(10);
-      // The stall watchdog issued session.stop() — simulate the underlying
-      // process actually exiting shortly after.
-      await session.fire("exit");
+    currentTime = 200;
+    await vi.advanceTimersByTimeAsync(10);
+    // The stall watchdog issued session.stop() — simulate the underlying
+    // process actually exiting shortly after.
+    await session.fire("exit");
 
-      const ended = logger.calls.info.filter(([m]) => m === "agent session ended");
-      expect(ended).toHaveLength(1);
-      expect((ended[0]![1][0] as any).reason).toBe("terminate_stalled");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const ended = logger.calls.info.filter(([m]) => m === "agent session ended");
+    expect(ended).toHaveLength(1);
+    expect((ended[0]![1][0] as any).reason).toBe("terminate_stalled");
+  }));
 
-  it("logs info on session ended with reason=terminate_stalled from the stall watchdog", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const logger = stubLogger();
-      const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
-      mgr.start();
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+  it("logs info on session ended with reason=terminate_stalled from the stall watchdog", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const logger = stubLogger();
+    const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
 
-      currentTime = 200;
-      await vi.advanceTimersByTimeAsync(10);
+    currentTime = 200;
+    await vi.advanceTimersByTimeAsync(10);
 
-      expect(
-        logger.calls.info.some(
-          ([m, d]) =>
-            m === "agent session ended" &&
-            (d[0] as any).reason === "terminate_stalled" &&
-            (d[0] as any).sessionId === "s1",
-        ),
-      ).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    expect(
+      logger.calls.info.some(
+        ([m, d]) =>
+          m === "agent session ended" &&
+          (d[0] as any).reason === "terminate_stalled" &&
+          (d[0] as any).sessionId === "s1",
+      ),
+    ).toBe(true);
+  }));
 
-  it("renews only the exact root lease from payload-free heartbeats and stalls when they stop", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
-      const baseSnapshot = session.snapshot.bind(session);
-      session.snapshot = () => ({
-        ...baseSnapshot(),
-        diagnostics: {
-          deliveryPhase: "working",
-          turnSilence: {
-            nativeIdleTimeoutMs: 80,
-            daemonGraceMs: 20,
-            recoveryGraceMs: 50,
-            maxRecoveryExtensions: 1,
-            normalBudgetMs: 100,
-          },
-          metrics: {
-            physicalOpenCount: 1,
-            turnCount: 1,
-            commandAdmissionCount: 1,
-            commandAdmissionLatencyTotalMs: 0,
-            queueDwellCount: 0,
-            queueDwellTotalMs: 0,
-            sseReconnectCount: 0,
-            resumeOutcome: "not_requested",
-            terminalOwnerKind: "transport_request",
-          },
-        },
-      });
-      const stop = vi.spyOn(session, "stop");
-      mgr.start();
-      mgr.deliver("a1", { id: "heartbeat-stall", seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await Promise.resolve();
+  it("renews only the exact root lease from payload-free heartbeats and stalls when they stop", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
+    withDiagnosticsSnapshot(session, {
+      turnSilence: { nativeIdleTimeoutMs: 80, daemonGraceMs: 20, recoveryGraceMs: 50, maxRecoveryExtensions: 1, normalBudgetMs: 100 },
+    });
+    const stop = vi.spyOn(session, "stop");
+    mgr.start();
+    mgr.deliver("a1", { id: "heartbeat-stall", seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await Promise.resolve();
 
-      currentTime = 90;
-      await session.pushAgentEvent({ type: "work_heartbeat", turnId: "test-turn" });
-      expect(mgr.snapshot().agents.a1).toMatchObject({
-        lastNativeActivityAt: 90,
-        lastNativeActivityKind: "internal_progress",
-        runtimePhase: "inference",
-      });
-      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 190 });
+    currentTime = 90;
+    await session.pushAgentEvent({ type: "work_heartbeat", turnId: "test-turn" });
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      lastNativeActivityAt: 90,
+      lastNativeActivityKind: "internal_progress",
+      runtimePhase: "inference",
+    });
+    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 190 });
 
-      currentTime = 189;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(stop).not.toHaveBeenCalled();
-      currentTime = 190;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    currentTime = 189;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(stop).not.toHaveBeenCalled();
+    currentTime = 190;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+  }));
 
-  it("extends the 360s silence budget while agy.native subagent_progress advances and terminates once progress stops", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
-      const baseSnapshot = session.snapshot.bind(session);
-      session.snapshot = () => ({
-        ...baseSnapshot(),
-        diagnostics: {
-          deliveryPhase: "working",
-          turnSilence: {
-            nativeIdleTimeoutMs: 300_000,
-            daemonGraceMs: 60_000,
-            recoveryGraceMs: 60_000,
-            maxRecoveryExtensions: 1,
-            normalBudgetMs: 360_000,
-          },
-          metrics: {
-            physicalOpenCount: 1,
-            turnCount: 1,
-            commandAdmissionCount: 1,
-            commandAdmissionLatencyTotalMs: 0,
-            queueDwellCount: 0,
-            queueDwellTotalMs: 0,
-            sseReconnectCount: 0,
-            resumeOutcome: "not_requested",
-            terminalOwnerKind: "transport_request",
-          },
-        },
-      });
-      const stop = vi.spyOn(session, "stop");
-      mgr.start();
-      mgr.deliver("a1", { id: "subagent-stall-guard", seq: 1, text: "launch subagents" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await Promise.resolve();
+  it("extends the 360s silence budget while agy.native subagent_progress advances and terminates once progress stops", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
+    withDiagnosticsSnapshot(session, {
+      turnSilence: { nativeIdleTimeoutMs: 300_000, daemonGraceMs: 60_000, recoveryGraceMs: 60_000, maxRecoveryExtensions: 1, normalBudgetMs: 360_000 },
+    });
+    const stop = vi.spyOn(session, "stop");
+    mgr.start();
+    mgr.deliver("a1", { id: "subagent-stall-guard", seq: 1, text: "launch subagents" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await Promise.resolve();
 
-      currentTime = 200_000;
-      await session.pushAgentEvent({
-        type: "internal_progress",
-        turnId: "test-turn",
-        source: "agy.native",
-        itemType: "subagent_progress",
-      });
-      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 560_000 });
+    currentTime = 200_000;
+    await session.pushAgentEvent({
+      type: "internal_progress",
+      turnId: "test-turn",
+      source: "agy.native",
+      itemType: "subagent_progress",
+    });
+    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 560_000 });
 
-      currentTime = 400_000;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(stop).not.toHaveBeenCalled();
+    currentTime = 400_000;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(stop).not.toHaveBeenCalled();
 
-      await session.pushAgentEvent({
-        type: "internal_progress",
-        turnId: "test-turn",
-        source: "agy.native",
-        itemType: "subagent_progress",
-      });
-      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
+    await session.pushAgentEvent({
+      type: "internal_progress",
+      turnId: "test-turn",
+      source: "agy.native",
+      itemType: "subagent_progress",
+    });
+    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
 
-      currentTime = 759_999;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(stop).not.toHaveBeenCalled();
+    currentTime = 759_999;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(stop).not.toHaveBeenCalled();
 
-      currentTime = 760_000;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    currentTime = 760_000;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+  }));
 
-  it("keeps an active session-scoped agy turn alive past 360s on agy.acp internal_progress and terminates once silent despite running session_activity", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const traces: Array<{ recordKind: string; event: string; effects: string[]; lastNativeActivityKind?: string | null }> = [];
-      const { mgr, session } = makeManager({
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        onFsmTransition: (rec) => traces.push(rec as never),
-      });
-      const baseSnapshot = session.snapshot.bind(session);
-      session.snapshot = () => ({
-        ...baseSnapshot(),
-        diagnostics: {
-          deliveryPhase: "working",
-          turnSilence: {
-            nativeIdleTimeoutMs: 300_000,
-            daemonGraceMs: 60_000,
-            recoveryGraceMs: 60_000,
-            maxRecoveryExtensions: 1,
-            normalBudgetMs: 360_000,
-          },
-          metrics: {
-            physicalOpenCount: 1,
-            turnCount: 2,
-            commandAdmissionCount: 2,
-            commandAdmissionLatencyTotalMs: 0,
-            queueDwellCount: 0,
-            queueDwellTotalMs: 0,
-            sseReconnectCount: 0,
-            outstandingToolUses: 0,
-            resumeOutcome: "not_requested",
-            terminalOwnerKind: "transport_request",
-          },
-        },
-      });
+  it("keeps an active session-scoped agy turn alive past 360s on agy.acp internal_progress and terminates once silent despite running session_activity", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const traces: Array<{ recordKind: string; event: string; effects: string[]; lastNativeActivityKind?: string | null }> = [];
+    const { mgr, session } = makeManager({
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      onFsmTransition: (rec) => traces.push(rec as never),
+    });
+    withDiagnosticsSnapshot(session, {
+      turnSilence: { nativeIdleTimeoutMs: 300_000, daemonGraceMs: 60_000, recoveryGraceMs: 60_000, maxRecoveryExtensions: 1, normalBudgetMs: 360_000 },
+      metrics: { turnCount: 2, commandAdmissionCount: 2, outstandingToolUses: 0 },
+    });
       const stop = vi.spyOn(session, "stop");
       mgr.start();
       mgr.deliver("a1", { id: "session-scoped-liveness", seq: 1, text: "long multi-step task" });
@@ -2143,10 +2002,7 @@ describe("AgentProcessManager — session race conditions", () => {
       await vi.advanceTimersByTimeAsync(5);
       expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
       expect(traces.some((rec) => rec.recordKind === "fsm" && rec.effects.includes("terminate_stalled"))).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  }));
 
   it("rejects stale heartbeat ownership and maps complete semantic events to typed native evidence", async () => {
     let currentTime = 0;
@@ -2155,20 +2011,13 @@ describe("AgentProcessManager — session race conditions", () => {
     session.startResolver?.();
     await Promise.resolve();
     await Promise.resolve();
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
 
     currentTime = 40;
-    internal.onAgentEvent("a1", {
-      type: "work_heartbeat",
-      turnId: "test-turn",
+    emitInternalEvent(mgr, { type: "work_heartbeat", turnId: "test-turn" }, {
       sequence: 100,
       sessionInstanceId: "stale-epoch",
       at: currentTime,
-    }, "codex", owner);
+    });
     await session.pushAgentEvent({ type: "work_heartbeat", turnId: "child-turn" });
     await session.pushAgentEvent({
       type: "diagnostic",
@@ -2206,105 +2055,56 @@ describe("AgentProcessManager — session race conditions", () => {
     await mgr.stopAll();
   });
 
-  it("does not let turn-scoped telemetry or diagnostics refresh the native silence deadline", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
-      const baseSnapshot = session.snapshot.bind(session);
-      session.snapshot = () => ({
-        ...baseSnapshot(),
-        diagnostics: {
-          deliveryPhase: "working",
-          turnSilence: {
-            nativeIdleTimeoutMs: 80,
-            daemonGraceMs: 20,
-            recoveryGraceMs: 50,
-            maxRecoveryExtensions: 1,
-            normalBudgetMs: 100,
-          },
-          metrics: {
-            physicalOpenCount: 1,
-            turnCount: 1,
-            commandAdmissionCount: 1,
-            commandAdmissionLatencyTotalMs: 0,
-            queueDwellCount: 0,
-            queueDwellTotalMs: 0,
-            sseReconnectCount: 0,
-            resumeOutcome: "not_requested",
-            terminalOwnerKind: "transport_request",
-          },
-        },
-      });
-      const stop = vi.spyOn(session, "stop");
-      mgr.start();
-      mgr.deliver("a1", { id: "telemetry-stall", seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await Promise.resolve();
+  it("does not let turn-scoped telemetry or diagnostics refresh the native silence deadline", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
+    withDiagnosticsSnapshot(session, {
+      turnSilence: { nativeIdleTimeoutMs: 80, daemonGraceMs: 20, recoveryGraceMs: 50, maxRecoveryExtensions: 1, normalBudgetMs: 100 },
+    });
+    const stop = vi.spyOn(session, "stop");
+    mgr.start();
+    mgr.deliver("a1", { id: "telemetry-stall", seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await Promise.resolve();
 
-      currentTime = 90;
-      await session.pushAgentEvent({
-        type: "diagnostic",
-        turnId: "test-turn",
-        severity: "info",
-        source: "heartbeat",
-        message: "still here",
-      } as never);
-      await session.pushAgentEvent({
-        type: "rate_limits",
-        turnId: "test-turn",
-        source: "account",
-        details: { remaining: 1 },
-      } as never);
-      await session.pushAgentEvent({
-        type: "token_usage",
-        turnId: "test-turn",
-        source: "account",
-        usage: {},
-        details: { sampled: true },
-      } as never);
+    currentTime = 90;
+    await session.pushAgentEvent({
+      type: "diagnostic",
+      turnId: "test-turn",
+      severity: "info",
+      source: "heartbeat",
+      message: "still here",
+    } as never);
+    await session.pushAgentEvent({
+      type: "rate_limits",
+      turnId: "test-turn",
+      source: "account",
+      details: { remaining: 1 },
+    } as never);
+    await session.pushAgentEvent({
+      type: "token_usage",
+      turnId: "test-turn",
+      source: "account",
+      usage: {},
+      details: { sampled: true },
+    } as never);
 
-      expect(mgr.snapshot().agents.a1).toMatchObject({
-        lastNativeActivityAt: 0,
-        lastNativeActivityKind: "turn_started",
-      });
-      currentTime = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-      expect(mgr.snapshot().agents.a1.status).toBe("stopping");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      lastNativeActivityAt: 0,
+      lastNativeActivityKind: "turn_started",
+    });
+    currentTime = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(mgr.snapshot().agents.a1.status).toBe("stopping");
+  }));
 
   it("maps backend retry activity to one bounded recovery extension", async () => {
     let currentTime = 0;
     const { mgr, session } = makeManager({ now: () => currentTime });
-    const baseSnapshot = session.snapshot.bind(session);
-    session.snapshot = () => ({
-      ...baseSnapshot(),
-      diagnostics: {
-        deliveryPhase: "working",
-        turnSilence: {
-          nativeIdleTimeoutMs: 80,
-          daemonGraceMs: 20,
-          recoveryGraceMs: 50,
-          maxRecoveryExtensions: 1,
-          normalBudgetMs: 100,
-        },
-        metrics: {
-          physicalOpenCount: 1,
-          turnCount: 1,
-          commandAdmissionCount: 1,
-          commandAdmissionLatencyTotalMs: 0,
-          queueDwellCount: 0,
-          queueDwellTotalMs: 0,
-          sseReconnectCount: 0,
-          resumeOutcome: "not_requested",
-          terminalOwnerKind: "transport_request",
-        },
-      },
+    withDiagnosticsSnapshot(session, {
+      turnSilence: { nativeIdleTimeoutMs: 80, daemonGraceMs: 20, recoveryGraceMs: 50, maxRecoveryExtensions: 1, normalBudgetMs: 100 },
     });
     mgr.deliver("a1", { id: "retry", seq: 1, text: "hello" });
     session.startResolver?.();
@@ -2359,191 +2159,147 @@ describe("AgentProcessManager — session race conditions", () => {
     await mgr.stopAll();
   });
 
-  it("turn-correlated internal progress renews the execution lease after a false terminal", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const logger = stubLogger();
-      const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
-      mgr.start();
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      currentTime = 10;
-      await session.fire("runtime_event", { kind: "turn_end" });
-      expect(mgr.snapshot().agents.a1).toMatchObject({ turnActive: false, idleSince: 10 });
+  it("turn-correlated internal progress renews the execution lease after a false terminal", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const logger = stubLogger();
+    const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    currentTime = 10;
+    await session.fire("runtime_event", { kind: "turn_end" });
+    expect(mgr.snapshot().agents.a1).toMatchObject({ turnActive: false, idleSince: 10 });
 
-      currentTime = 50;
-      await session.fire("runtime_event", { kind: "internal_progress", source: "claude_system", itemType: "stream_event" });
-      currentTime = 150;
-      await session.fire("runtime_event", { kind: "internal_progress", source: "claude_system", itemType: "stream_event" });
+    currentTime = 50;
+    await session.fire("runtime_event", { kind: "internal_progress", source: "claude_system", itemType: "stream_event" });
+    currentTime = 150;
+    await session.fire("runtime_event", { kind: "internal_progress", source: "claude_system", itemType: "stream_event" });
 
-      currentTime = 200;
-      await vi.advanceTimersByTimeAsync(10);
+    currentTime = 200;
+    await vi.advanceTimersByTimeAsync(10);
 
-      expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true, idleSince: null });
-      expect(logger.calls.info.some(([m, d]) => m === "agent session ended" && (d[0] as any).reason === "terminate_stalled")).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true, idleSince: null });
+    expect(logger.calls.info.some(([m, d]) => m === "agent session ended" && (d[0] as any).reason === "terminate_stalled")).toBe(false);
+  }));
 
-  it("logs info on session ended with reason=stopped from the idle-hibernation tick", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const logger = stubLogger();
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      const factory: SessionFactory = (hooks) => bindFactorySession(hooks, session);
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: factory,
-        logger,
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-      });
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" });
+  it("logs info on session ended with reason=stopped from the idle-hibernation tick", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const logger = stubLogger();
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      logger,
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+    });
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" });
 
-      mgr.start();
-      currentTime = 100;
-      await vi.advanceTimersByTimeAsync(10);
+    mgr.start();
+    currentTime = 100;
+    await vi.advanceTimersByTimeAsync(10);
 
-      expect(
-        logger.calls.info.some(
-          ([m, d]) =>
-            m === "agent session ended" && (d[0] as any).reason === "stopped" && (d[0] as any).sessionId === "s1",
-        ),
-      ).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    expect(
+      logger.calls.info.some(
+        ([m, d]) =>
+          m === "agent session ended" && (d[0] as any).reason === "stopped" && (d[0] as any).sessionId === "s1",
+      ),
+    ).toBe(true);
+  }));
 
-  it("force_exits an agent wedged in `stopping` when its stop produced no exit (batch L3 black-hole escape)", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const stopSpy = vi.fn();
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      session.stop = stopSpy; // spy: was the process asked to die?
-      // A live session handle is present → force_exit takes the kill path
-      // (session.stop), not the orphan-warn path.
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-        stoppingStuckThresholdMs: 100,
-      });
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" });
-      mgr.start();
+  it("force_exits an agent wedged in `stopping` when its stop produced no exit (batch L3 black-hole escape)", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const stopSpy = vi.fn();
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      stoppingStuckThresholdMs: 100,
+    });
+    session.stop = stopSpy; // spy: was the process asked to die?
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" });
+    mgr.start();
 
-      // Idle-timeout tick → status=stopping, issues a stop. Crucially we DO NOT
-      // fire the session's `exit` — the wedge: stop was requested, exit never came.
-      currentTime = 100;
-      await vi.advanceTimersByTimeAsync(10);
-      const stopCallsAfterIdle = stopSpy.mock.calls.length; // idle-timeout stop
+    // Idle-timeout tick → status=stopping, issues a stop. Crucially we DO NOT
+    // fire the session's `exit` — the wedge: stop was requested, exit never came.
+    currentTime = 100;
+    await vi.advanceTimersByTimeAsync(10);
+    const stopCallsAfterIdle = stopSpy.mock.calls.length; // idle-timeout stop
 
-      // Now sit in `stopping` past the stopping-stuck threshold with NO exit.
-      currentTime = 300; // 300 - 100(stoppingSince) = 200 >= 100
-      await vi.advanceTimersByTimeAsync(10);
+    // Now sit in `stopping` past the stopping-stuck threshold with NO exit.
+    currentTime = 300; // 300 - 100(stoppingSince) = 200 >= 100
+    await vi.advanceTimersByTimeAsync(10);
 
-      // force_exit fired: the handler force-killed (a 2nd stop) AND dispatched a
-      // synthetic exit that drove the FSM out of `stopping`.
-      expect(stopSpy.mock.calls.length).toBeGreaterThan(stopCallsAfterIdle);
-      expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // force_exit fired: the handler force-killed (a 2nd stop) AND dispatched a
+    // synthetic exit that drove the FSM out of `stopping`.
+    expect(stopSpy.mock.calls.length).toBeGreaterThan(stopCallsAfterIdle);
+    expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
+  }));
 
-  it("force_exit delegates bounded teardown to the logical session without reading a pid", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      const stopSpy = vi.fn().mockRejectedValue(new Error("stop rejected"));
-      session.stop = stopSpy;
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-        stoppingStuckThresholdMs: 100,
-      });
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" });
-      mgr.start();
-      currentTime = 100;
-      await vi.advanceTimersByTimeAsync(10); // → stopping
+  it("force_exit delegates bounded teardown to the logical session without reading a pid", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const stopSpy = vi.fn().mockRejectedValue(new Error("stop rejected"));
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      stoppingStuckThresholdMs: 100,
+    });
+    session.stop = stopSpy;
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" });
+    mgr.start();
+    currentTime = 100;
+    await vi.advanceTimersByTimeAsync(10); // → stopping
 
-      currentTime = 300;
-      await vi.advanceTimersByTimeAsync(10); // → force_exit through AgentSession.stop
+    currentTime = 300;
+    await vi.advanceTimersByTimeAsync(10); // → force_exit through AgentSession.stop
 
-      expect(stopSpy).toHaveBeenCalled();
-      expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping"); // escaped via synthetic exit
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    expect(stopSpy).toHaveBeenCalled();
+    expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping"); // escaped via synthetic exit
+  }));
 
-  it("force_exit with neither session handle nor recorded pid warns and does not crash (SDK-style)", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const logger = stubLogger();
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession(); // no pid set → getter returns undefined → recorded pid stays null
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        logger,
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-        stoppingStuckThresholdMs: 100,
-      });
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" });
-      mgr.start();
-      currentTime = 100;
-      await vi.advanceTimersByTimeAsync(10); // → stopping
-      (mgr as unknown as { sessions: Map<string, unknown> }).sessions.delete("a1"); // no handle
-      currentTime = 300;
-      await vi.advanceTimersByTimeAsync(10); // → force_exit: no session, no pid
+  it("force_exit with neither session handle nor recorded pid warns and does not crash (SDK-style)", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const logger = stubLogger();
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      logger,
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      stoppingStuckThresholdMs: 100,
+    });
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" });
+    mgr.start();
+    currentTime = 100;
+    await vi.advanceTimersByTimeAsync(10); // → stopping
+    (mgr as unknown as { sessions: Map<string, unknown> }).sessions.delete("a1"); // no handle
+    currentTime = 300;
+    await vi.advanceTimersByTimeAsync(10); // → force_exit: no session, no pid
 
-      // Warned about the unkillable orphan, and still escaped stopping (no crash).
-      expect(logger.calls.warn.some(([m]) => typeof m === "string" && m.includes("logical session handle is already absent"))).toBe(true);
-      expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // Warned about the unkillable orphan, and still escaped stopping (no crash).
+    expect(logger.calls.warn.some(([m]) => typeof m === "string" && m.includes("logical session handle is already absent"))).toBe(true);
+    expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
+  }));
 });
 
 describe("AgentProcessManager — onAgentActivity (derived activity reporting)", () => {
@@ -2553,7 +2309,7 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
       const session = fakeSession(`activity-${order}`);
       const onAgentActivity = vi.fn();
       const mgr = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
+        sessionFactory: () => session,
         onAgentActivity,
       });
       const dispatch = (event: Record<string, unknown>) => (
@@ -2596,59 +2352,44 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     },
   );
 
-  it("fires exactly once per real derived transition — the turn_end→idle transition fires once, not re-fired while the FSM stays running until hibernation", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
-      const session = fakeSession();
-      const factory: SessionFactory = (hooks) => bindFactorySession(hooks, session);
-      const onAgentActivity = vi.fn();
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: factory,
-        onAgentActivity,
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-      });
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hello" }); // idle -> starting
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" }); // spawned -> running
-      await session.fire("runtime_event", { kind: "turn_end" }); // running,turnActive=false -> derived idle
+  it("fires exactly once per real derived transition — the turn_end→idle transition fires once, not re-fired while the FSM stays running until hibernation", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const onAgentActivity = vi.fn();
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
+      onAgentActivity,
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+    });
+    mgr.deliver("a1", { seq: 1, text: "hello" }); // idle -> starting
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" }); // spawned -> running
+    await session.fire("runtime_event", { kind: "turn_end" }); // running,turnActive=false -> derived idle
 
-      mgr.start();
-      currentTime = 100; // past idleTimeoutMs — FSM flips running->stopping via hibernation
-      await vi.advanceTimersByTimeAsync(10);
+    mgr.start();
+    currentTime = 100; // past idleTimeoutMs — FSM flips running->stopping via hibernation
+    await vi.advanceTimersByTimeAsync(10);
 
-      // turn_end's derived "idle" already fired once; the later hibernation
-      // stop flips the raw FSM status to "stopping" — a real derived
-      // transition too — but must NOT re-fire a second "idle".
-      expect(onAgentActivity.mock.calls.map((c) => c[0])).toEqual([
-        { agentId: "a1", state: "starting" },
-        { agentId: "a1", state: "running" },
-        { agentId: "a1", state: "idle" },
-        { agentId: "a1", state: "stopping" },
-      ]);
-      expect(onAgentActivity.mock.calls.filter((c) => c[0].state === "idle")).toHaveLength(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // turn_end's derived "idle" already fired once; the later hibernation
+    // stop flips the raw FSM status to "stopping" — a real derived
+    // transition too — but must NOT re-fire a second "idle".
+    expect(onAgentActivity.mock.calls.map((c) => c[0])).toEqual([
+      { agentId: "a1", state: "starting" },
+      { agentId: "a1", state: "running" },
+      { agentId: "a1", state: "idle" },
+      { agentId: "a1", state: "stopping" },
+    ]);
+    expect(onAgentActivity.mock.calls.filter((c) => c[0].state === "idle")).toHaveLength(1);
+  }));
 
   it("full cycle on a persistent agent — wake, spawned, turn_end, re-wake, turn_end — fires the right derived state at each step", async () => {
-    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
-    const session = fakeSession();
-    const factory: SessionFactory = (hooks) => bindFactorySession(hooks, session);
     const onAgentActivity = vi.fn();
-    const mgr = createTestManager({
-      driverFor: () => persistentDriver,
-      sessionFactory: factory,
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
       onAgentActivity,
     });
-    mgr.register("a1");
     mgr.deliver("a1", { seq: 1, text: "hello" }); // idle -> starting
     session.startResolver?.();
     await Promise.resolve();
@@ -2668,13 +2409,9 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
   });
 
   it("liveAgentActivities / agentActivity report the DERIVED state (running while a turn is in flight, idle once it ends) — the level-triggered source for resync + heartbeat re-assert", async () => {
-    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
-    const session = fakeSession();
-    const mgr = createTestManager({
-      driverFor: () => persistentDriver,
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
     });
-    mgr.register("a1");
     // register alone: known but not running ⇒ idle.
     expect(mgr.agentActivity("a1")).toBe("idle");
 
@@ -2693,42 +2430,30 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     expect(mgr.agentActivity("nope")).toBeNull();
   });
 
-  it("a tick that stalls/hibernates two different agents at once fires onAgentActivity for both", async () => {
-    vi.useFakeTimers();
-    try {
-      let currentTime = 0;
-      const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
-      const sessionA = fakeSession();
-      const sessionB = fakeSession();
-      const factory: SessionFactory = (hooks) => bindFactorySession(
-        hooks,
-        hooks.agentId === "a1" ? sessionA : sessionB,
-      );
-      const onAgentActivity = vi.fn();
-      const mgr = new AgentProcessManager({
-        driverFor: () => persistentDriver,
-        baseContextFor: (agentId: string) => ({
-          workingDirectory: "/tmp",
-          agentId,
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
-        sessionFactory: factory,
-        onAgentActivity,
-        now: () => currentTime,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-      });
-      mgr.register("a1");
-      mgr.register("b1");
-      mgr.deliver("a1", { seq: 1, text: "hello" });
-      mgr.deliver("b1", { seq: 1, text: "hello" });
-      sessionA.startResolver?.();
-      sessionB.startResolver?.();
-      await Promise.resolve();
-      await sessionA.fire("runtime_event", { kind: "session_init", sessionId: "sa" });
-      await sessionA.fire("runtime_event", { kind: "turn_end" });
+  it("a tick that stalls/hibernates two different agents at once fires onAgentActivity for both", () => withFakeTimers(async () => {
+    let currentTime = 0;
+    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
+    const sessionA = fakeSession();
+    const sessionB = fakeSession();
+    const onAgentActivity = vi.fn();
+    const mgr = createTestManager({
+      driverFor: () => persistentDriver,
+      baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+      sessionFactory: (hooks) => (hooks.agentId === "a1" ? sessionA : sessionB),
+      onAgentActivity,
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+    });
+    mgr.register("a1");
+    mgr.register("b1");
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    mgr.deliver("b1", { seq: 1, text: "hello" });
+    sessionA.startResolver?.();
+    sessionB.startResolver?.();
+    await Promise.resolve();
+    await sessionA.fire("runtime_event", { kind: "session_init", sessionId: "sa" });
+    await sessionA.fire("runtime_event", { kind: "turn_end" });
       await sessionB.fire("runtime_event", { kind: "session_init", sessionId: "sb" });
       await sessionB.fire("runtime_event", { kind: "turn_end" });
       onAgentActivity.mockClear();
@@ -2746,16 +2471,13 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
           { agentId: "b1", state: "stopping" },
         ]),
       );
-      expect(onAgentActivity).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    expect(onAgentActivity).toHaveBeenCalledTimes(2);
+  }));
 
   it("register alone (no wake) never fires onAgentActivity", async () => {
     const onAgentActivity = vi.fn();
     const mgr = createTestManager({
-      sessionFactory: (hooks) => bindFactorySession(hooks, fakeSession()),
+      sessionFactory: () => fakeSession(),
       onAgentActivity,
     });
     mgr.register("a1");
@@ -3070,13 +2792,8 @@ describe("AgentProcessManager — error audit emission", () => {
   it("falls back to runtime_error when a driver error code is not audit-safe", () => {
     const onBotAuditEvent = vi.fn();
     const { mgr } = makeManager({ onBotAuditEvent });
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, { superseded: boolean }>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: { superseded: boolean }): void;
-    };
     mgr.deliver("a1", { seq: 1, text: "hello" });
-    const owner = internal.activeSpawnState.get("a1")!;
-    internal.onAgentEvent("a1", {
+    emitInternalEvent(mgr, {
       type: "session_failed",
       error: {
         category: "process",
@@ -3084,10 +2801,7 @@ describe("AgentProcessManager — error audit emission", () => {
         message: "failed",
         retryable: true,
       },
-      sequence: 1,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    }, "codex", owner);
+    });
 
     expect(onBotAuditEvent).toHaveBeenCalledWith(
       "a1",
@@ -3248,7 +2962,7 @@ describe("AgentProcessManager — handshake watchdog", () => {
     session.stop = stopSpy as never;
     const onRuntimeSpawnFailed = vi.fn();
     const mgr = createTestManager({
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       onRuntimeSpawnFailed,
       onBotAuditEvent: onBotAuditEvent as never,
       handshakeTimeoutMs: 1000,
@@ -3284,7 +2998,7 @@ describe("AgentProcessManager — handshake watchdog", () => {
     session.stop = stopSpy as never;
     const onRuntimeSpawnFailed = vi.fn();
     const mgr = createTestManager({
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       onRuntimeSpawnFailed,
       onBotAuditEvent: onBotAuditEvent as never,
       handshakeTimeoutMs: 1000,
@@ -3688,22 +3402,8 @@ describe("onBotAuditEvent — integration through onRuntimeEvent (T9/T10)", () =
 // it fires per dispatch with the fields the wedge-triage needs, and it does NOT
 // change behavior (effects identical whether or not the hook is wired).
 describe("AgentProcessManager — onFsmTransition trace (observability, zero behavior change)", () => {
-  function makeWithTrace(trace?: (rec: Record<string, unknown>) => void) {
-    const session = fakeSession();
-    const sessions = [session];
-    let sessionIndex = 0;
-    const mgr = createTestManager({
-      sessionFactory: () => {
-        const next = sessions[sessionIndex] ?? fakeSession();
-        if (!sessions[sessionIndex]) sessions.push(next);
-        sessionIndex += 1;
-        return next;
-      },
-      onFsmTransition: trace as never,
-    });
-    mgr.register("a1");
-    return { mgr, session, sessions };
-  }
+  const makeWithTrace = (trace?: (rec: Record<string, unknown>) => void) =>
+    makeManager({ onFsmTransition: trace as never, autoCreateSessions: true });
 
   it("fires once per agent-scoped dispatch with the wedge-triage fields", async () => {
     const recs: Record<string, unknown>[] = [];
@@ -3722,33 +3422,25 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
 
   it("uses manager pending mode only before admission reaches the driver, then projects authoritative snapshot diagnostics", async () => {
     const recs: Record<string, unknown>[] = [];
-    const session = fakeSession();
-    const baseSnapshot = session.snapshot.bind(session);
-    session.snapshot = () => ({
-      ...baseSnapshot(),
-      diagnostics: {
-        deliveryPhase: "compacting",
-        metrics: {
-          physicalOpenCount: 1,
-          turnCount: 2,
-          commandAdmissionCount: 3,
-          commandAdmissionLatencyTotalMs: 12.5,
-          queueDwellCount: 4,
-          queueDwellTotalMs: 8.5,
-          sseReconnectCount: 6,
-          outstandingToolUses: 2,
-          anonymousOutstandingToolUses: 0,
-          toolLifecycleMismatchCount: 1,
-          resumeOutcome: "resumed",
-          terminalOwnerKind: "transport_request",
-        },
+    const session = withDiagnosticsSnapshot(fakeSession(), {
+      deliveryPhase: "compacting",
+      metrics: {
+        turnCount: 2,
+        commandAdmissionCount: 3,
+        commandAdmissionLatencyTotalMs: 12.5,
+        queueDwellCount: 4,
+        queueDwellTotalMs: 8.5,
+        sseReconnectCount: 6,
+        outstandingToolUses: 2,
+        anonymousOutstandingToolUses: 0,
+        toolLifecycleMismatchCount: 1,
+        resumeOutcome: "resumed",
       },
     });
-    const mgr = createTestManager({
+    const { mgr } = makeManager({
       sessionFactory: sessionFactoryFor(session),
       onFsmTransition: ((row: Record<string, unknown>) => recs.push(row)) as never,
     });
-    mgr.register("a1");
     mgr.deliver("a1", { seq: 1, text: "hello" });
     await vi.waitFor(() => expect(session.startResolver).toBeTypeOf("function"));
 
@@ -3792,78 +3484,61 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     expect(seq.some((effs) => effs.includes("spawn"))).toBe(true);
   });
 
-  it("fans out a per-agent record on every TICK with derived watchdog inputs (so 'why no watchdog fired' is answerable)", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const session = fakeSession();
-      const mgr = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start(); // arm the tick timer
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      recs.length = 0;
-      now = 50;
-      await vi.advanceTimersByTimeAsync(10); // fires ticks
-      const tickRecs = recs.filter((r) => r.event === "tick" && r.agentId === "a1");
-      expect(tickRecs.length).toBeGreaterThan(0);
-      // The derived inputs that let triage judge WHY a watchdog didn't fire.
-      const t = tickRecs[0];
-      expect(t).toHaveProperty("sinceProgressMs");
-      expect(t).toHaveProperty("sinceDeliverMs");
-      expect(typeof t.sinceProgressMs).toBe("number");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it("fans out a per-agent record on every TICK with derived watchdog inputs (so 'why no watchdog fired' is answerable)", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const { mgr } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start(); // arm the tick timer
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    recs.length = 0;
+    now = 50;
+    await vi.advanceTimersByTimeAsync(10); // fires ticks
+    const tickRecs = recs.filter((r) => r.event === "tick" && r.agentId === "a1");
+    expect(tickRecs.length).toBeGreaterThan(0);
+    // The derived inputs that let triage judge WHY a watchdog didn't fire.
+    const t = tickRecs[0];
+    expect(t).toHaveProperty("sinceProgressMs");
+    expect(t).toHaveProperty("sinceDeliverMs");
+    expect(typeof t.sinceProgressMs).toBe("number");
+  }));
 
-  it("carries stoppingSince + sinceStoppingMs — null while not stopping, populated once in `stopping` (batch H)", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50, // drive into `stopping` via idle-timeout
-        stoppingStuckThresholdMs: 1_000_000, // huge so it does NOT force_exit during this test — we just want the stopping snapshot
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" });
+  it("carries stoppingSince + sinceStoppingMs — null while not stopping, populated once in `stopping` (batch H)", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      now: () => now,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50, // drive into `stopping` via idle-timeout
+      stoppingStuckThresholdMs: 1_000_000, // huge so it does NOT force_exit during this test — we just want the stopping snapshot
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" });
 
-      // While running/idle-not-stopping, the field is null.
-      const runningRec = recs.find((r) => r.status === "running");
-      expect(runningRec).toBeTruthy();
-      expect(runningRec!.stoppingSince).toBeNull();
-      expect(runningRec!.sinceStoppingMs).toBeNull();
+    // While running/idle-not-stopping, the field is null.
+    const runningRec = recs.find((r) => r.status === "running");
+    expect(runningRec).toBeTruthy();
+    expect(runningRec!.stoppingSince).toBeNull();
+    expect(runningRec!.sinceStoppingMs).toBeNull();
 
-      recs.length = 0;
-      now = 100; // past idleTimeout=50 → idle-hibernation tick sets status=stopping, stoppingSince=100
-      await vi.advanceTimersByTimeAsync(10);
-      const stoppingRec = recs.find((r) => r.status === "stopping" && r.agentId === "a1");
-      expect(stoppingRec).toBeTruthy();
-      expect(stoppingRec!.stoppingSince).toBe(100);
-      expect(typeof stoppingRec!.sinceStoppingMs).toBe("number"); // now - 100, populated
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    recs.length = 0;
+    now = 100; // past idleTimeout=50 → idle-hibernation tick sets status=stopping, stoppingSince=100
+    await vi.advanceTimersByTimeAsync(10);
+    const stoppingRec = recs.find((r) => r.status === "stopping" && r.agentId === "a1");
+    expect(stoppingRec).toBeTruthy();
+    expect(stoppingRec!.stoppingSince).toBe(100);
+    expect(typeof stoppingRec!.sinceStoppingMs).toBe("number"); // now - 100, populated
+  }));
 
   // ---- B1: crashed-turn tag -----------------------------------------------
   // The trailing turn_end after a mid-turn `error` carries `endReason:"errored"`
@@ -3944,150 +3619,122 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     expect(turnEnd!.terminationCause).toBeUndefined();
   });
 
-  it("red line 6 — a REAL stall (no progress past threshold → terminate_stalled) tags the turn_end killed_stalled, NOT injected error (Blair's actual case)", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      // Default fakeDriver (per_turn) satisfies the `stalled` predicate's first
-      // sub-clause — the same setup the proven "terminate_stalled from the stall
-      // watchdog" test uses. We only add the trace sink.
-      const session = fakeSession();
-      const mgr = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100, // wedge → terminate_stalled after 100ms of no progress
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      // Turn is in flight (turnActive) and makes NO progress. No error injected —
-      // this is a genuine hang, exactly Blair's case.
-      now = 200; // past staleThreshold=100 → stalled watchdog fires terminate_stalled
-      await vi.advanceTimersByTimeAsync(10);
-      const killTick = recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes("terminate_stalled"));
-      expect(killTick).toBeTruthy(); // the stall kill actually fired
+  it("red line 6 — a REAL stall (no progress past threshold → terminate_stalled) tags the turn_end killed_stalled, NOT injected error (Blair's actual case)", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    // Default fakeDriver (per_turn) satisfies the `stalled` predicate's first
+    // sub-clause — the same setup the proven "terminate_stalled from the stall
+    // watchdog" test uses. We only add the trace sink.
+    const { mgr, session } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100, // wedge → terminate_stalled after 100ms of no progress
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    // Turn is in flight (turnActive) and makes NO progress. No error injected —
+    // this is a genuine hang, exactly Blair's case.
+    now = 200; // past staleThreshold=100 → stalled watchdog fires terminate_stalled
+    await vi.advanceTimersByTimeAsync(10);
+    const killTick = recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes("terminate_stalled"));
+    expect(killTick).toBeTruthy(); // the stall kill actually fired
 
-      // The SIGKILL makes the process emit its trailing turn_end (no error
-      // rattle needed — that's the whole point of keying on cause, not rattle).
-      recs.length = 0;
-      await session.fire("runtime_event", { kind: "turn_end" });
-      const turnEnd = recs.find((r) => r.event === "turn_end" && r.agentId === "a1");
-      expect(turnEnd).toBeTruthy();
-      expect(turnEnd!.endReason).toBe("errored");
-      expect(turnEnd!.terminationCause).toBe("killed_stalled");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // The SIGKILL makes the process emit its trailing turn_end (no error
+    // rattle needed — that's the whole point of keying on cause, not rattle).
+    recs.length = 0;
+    await session.fire("runtime_event", { kind: "turn_end" });
+    const turnEnd = recs.find((r) => r.event === "turn_end" && r.agentId === "a1");
+    expect(turnEnd).toBeTruthy();
+    expect(turnEnd!.endReason).toBe("errored");
+    expect(turnEnd!.terminationCause).toBe("killed_stalled");
+  }));
 
-  it("force_exit clears the killed_stalled marker so it does NOT leak onto the next reborn turn's turn_end", async () => {
+  it("force_exit clears the killed_stalled marker so it does NOT leak onto the next reborn turn's turn_end", () => withFakeTimers(async () => {
     // Regression: terminate_stalled sets nonCleanEndMarker=killed_stalled. If the
     // kill's stop() produces no exit, stoppingStuck escalates force_exit — whose
     // teardown must clear the marker. Otherwise the leaked marker is consumed by
     // the NEXT (healthy, reborn) turn's turn_end and mislabels it killed_stalled
     // (a forensic lie that corrupted our codex-wedge trace read).
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      // stop() never drives an exit → the terminate_stalled kill wedges in
-      // `stopping` → stoppingStuck escalates force_exit (the path that leaks).
-      const stopSpy = vi.fn();
-      const session = fakeSession();
-      const rebornSession = fakeSession();
-      session.stop = stopSpy;
-      const mgr = createTestManager({ // per_turn — same stall setup as the killed_stalled test above
-        sessionFactory: (() => {
-          let index = 0;
-          const sessions = [session, rebornSession];
-          return (hooks: Parameters<SessionFactory>[0]) => bindFactorySession(hooks, sessions[index++]!);
-        })(),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-        stoppingStuckThresholdMs: 100,
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      // Turn is in flight (turnActive) and makes NO progress → terminate_stalled
-      // sets killed_stalled marker. (Same trigger as the killed_stalled test.)
-      now = 200;
-      await vi.advanceTimersByTimeAsync(10);
-      expect(recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes("terminate_stalled"))).toBeTruthy();
-      // stop() produced no exit → sit in stopping past stoppingStuck → force_exit.
-      now = 500;
-      await vi.advanceTimersByTimeAsync(10);
-      expect(recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes("force_exit"))).toBeTruthy();
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    // stop() never drives an exit → the terminate_stalled kill wedges in
+    // `stopping` → stoppingStuck escalates force_exit (the path that leaks).
+    const session = fakeSession();
+    const rebornSession = fakeSession();
+    session.stop = vi.fn();
+    const { mgr } = makeManager({ // per_turn — same stall setup as the killed_stalled test above
+      sessions: [session, rebornSession],
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+      stoppingStuckThresholdMs: 100,
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    // Turn is in flight (turnActive) and makes NO progress → terminate_stalled
+    // sets killed_stalled marker. (Same trigger as the killed_stalled test.)
+    now = 200;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes("terminate_stalled"))).toBeTruthy();
+    // stop() produced no exit → sit in stopping past stoppingStuck → force_exit.
+    now = 500;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes("force_exit"))).toBeTruthy();
 
-      // A later wake opens a fresh logical session. The reborn turn runs and
-      // ends CLEANLY. Its turn_end must NOT inherit the leaked marker.
-      mgr.deliver("a1", { seq: 2, text: "reborn" });
-      rebornSession.startResolver?.();
-      await Promise.resolve();
-      recs.length = 0;
-      await rebornSession.fire("runtime_event", { kind: "session_init", sessionId: "s2" });
-      await rebornSession.fire("runtime_event", { kind: "turn_end" });
-      const turnEnd = recs.find((r) => r.event === "turn_end" && r.agentId === "a1");
-      expect(turnEnd).toBeTruthy();
-      // The whole point: marker was cleared at force_exit, so this healthy turn
-      // is a CLEAN end — no leaked killed_stalled.
-      expect(turnEnd!.terminationCause).toBeUndefined();
-      expect(turnEnd!.endReason).not.toBe("errored");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // A later wake opens a fresh logical session. The reborn turn runs and
+    // ends CLEANLY. Its turn_end must NOT inherit the leaked marker.
+    mgr.deliver("a1", { seq: 2, text: "reborn" });
+    rebornSession.startResolver?.();
+    await Promise.resolve();
+    recs.length = 0;
+    await rebornSession.fire("runtime_event", { kind: "session_init", sessionId: "s2" });
+    await rebornSession.fire("runtime_event", { kind: "turn_end" });
+    const turnEnd = recs.find((r) => r.event === "turn_end" && r.agentId === "a1");
+    expect(turnEnd).toBeTruthy();
+    // The whole point: marker was cleared at force_exit, so this healthy turn
+    // is a CLEAN end — no leaked killed_stalled.
+    expect(turnEnd!.terminationCause).toBeUndefined();
+    expect(turnEnd!.endReason).not.toBe("errored");
+  }));
 
-  it("a VOLUNTARY idle-timeout stop (which also flips status→stopping) does NOT produce a tagged turn_end (red line 2 — cause, not bare status)", async () => {
+  it("a VOLUNTARY idle-timeout stop (which also flips status→stopping) does NOT produce a tagged turn_end (red line 2 — cause, not bare status)", () => withFakeTimers(async () => {
     // Cecilia's "don't treat 'not seen' as 'won't happen'": idle-hibernation's
     // `stop(idle_timeout)` flips status→stopping too, but it is a CLEAN end. We
     // key on the terminate_stalled EFFECT, not on status, so no marker is set →
     // any turn_end around a voluntary stop stays untagged.
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50, // idle → voluntary stop(idle_timeout), flips stopping
-        stoppingStuckThresholdMs: 1_000_000, // don't force_exit during the test
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" }); // clean end → idle
-      recs.length = 0;
-      now = 100; // past idleTimeout=50 → idle-hibernation issues a voluntary stop
-      await vi.advanceTimersByTimeAsync(10);
-      const stoppingRec = recs.find((r) => r.status === "stopping" && r.agentId === "a1");
-      expect(stoppingRec).toBeTruthy(); // it DID flip stopping (voluntary)
-      // No terminate_stalled marker was set, so no tagged turn_end can appear.
-      const tagged = recs.find((r) => r.event === "turn_end" && r.endReason === "errored");
-      expect(tagged).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      now: () => now,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50, // idle → voluntary stop(idle_timeout), flips stopping
+      stoppingStuckThresholdMs: 1_000_000, // don't force_exit during the test
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" }); // clean end → idle
+    recs.length = 0;
+    now = 100; // past idleTimeout=50 → idle-hibernation issues a voluntary stop
+    await vi.advanceTimersByTimeAsync(10);
+    const stoppingRec = recs.find((r) => r.status === "stopping" && r.agentId === "a1");
+    expect(stoppingRec).toBeTruthy(); // it DID flip stopping (voluntary)
+    // No terminate_stalled marker was set, so no tagged turn_end can appear.
+    const tagged = recs.find((r) => r.event === "turn_end" && r.endReason === "errored");
+    expect(tagged).toBeUndefined();
+  }));
 
   // ---- T1: hard-exit physical fact into trace (daemon-trace-completeness-charter) ----
   // A hard exit (segfault/OOM/external SIGKILL) bypasses the normalizer, emits no
@@ -4229,16 +3876,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     const recs: Record<string, unknown>[] = [];
     // Fresh session per spawn so the second (successful) launch is a real new
     // session, exercising a real second doSpawn with its own `state`.
-    const sessions: FakeSession[] = [];
-    const mgr = createTestManager({
-      sessionFactory: (hooks) => {
-        const s = fakeSession();
-        sessions.push(s);
-        return bindFactorySession(hooks, s);
-      },
-      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-    });
-    mgr.register("a1");
+    const { mgr, sessions } = makeWithTrace((r) => recs.push(r));
 
     // Spawn #1: fails pre-handshake.
     mgr.deliver("a1", { seq: 1, text: "hi" });
@@ -4262,118 +3900,92 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   // (killed_stalled / idle_stop / force_exit) ON TOP of the physical fact —
   // never overwriting it, and read by NO policy (kept out of B2's gate).
 
-  it("T3 — terminate_stalled then its real exit records terminationSemantics=killed_stalled", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const session = fakeSession();
-      const mgr = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      now = 200; // past staleThreshold → terminate_stalled (sets the semantic marker)
-      await vi.advanceTimersByTimeAsync(10);
-      // The killed process's real exit (via the exit listener, where state lives).
-      recs.length = 0;
-      await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
+  it("T3 — terminate_stalled then its real exit records terminationSemantics=killed_stalled", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const { mgr, session } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    now = 200; // past staleThreshold → terminate_stalled (sets the semantic marker)
+    await vi.advanceTimersByTimeAsync(10);
+    // The killed process's real exit (via the exit listener, where state lives).
+    recs.length = 0;
+    await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
 
-      const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
-      expect(exitRec).toBeTruthy();
-      expect(exitRec!.terminationSemantics).toBe("killed_stalled");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
+    expect(exitRec).toBeTruthy();
+    expect(exitRec!.terminationSemantics).toBe("killed_stalled");
+  }));
 
-  it("T3 — a VOLUNTARY idle-timeout stop's real exit records idle_stop, NOT killed_stalled (mis-label guard, Claudette #407)", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-        stoppingStuckThresholdMs: 1_000_000, // don't force_exit during the test
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" }); // clean end → idle
-      now = 100; // past idleTimeout → voluntary stop (sets idle_stop, NOT killed_stalled)
-      await vi.advanceTimersByTimeAsync(10);
-      recs.length = 0;
-      await session.fire("exit", { signal: "SIGTERM", reason: "requested" });
+  it("T3 — a VOLUNTARY idle-timeout stop's real exit records idle_stop, NOT killed_stalled (mis-label guard, Claudette #407)", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      now: () => now,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      stoppingStuckThresholdMs: 1_000_000, // don't force_exit during the test
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" }); // clean end → idle
+    now = 100; // past idleTimeout → voluntary stop (sets idle_stop, NOT killed_stalled)
+    await vi.advanceTimersByTimeAsync(10);
+    recs.length = 0;
+    await session.fire("exit", { signal: "SIGTERM", reason: "requested" });
 
-      const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
-      expect(exitRec).toBeTruthy();
-      expect(exitRec!.terminationSemantics).toBe("idle_stop");
-      expect(exitRec!.terminationSemantics).not.toBe("killed_stalled");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
+    expect(exitRec).toBeTruthy();
+    expect(exitRec!.terminationSemantics).toBe("idle_stop");
+    expect(exitRec!.terminationSemantics).not.toBe("killed_stalled");
+  }));
 
-  it("T3 — force_exit's synthetic exit records terminationSemantics=force_exit and does NOT pollute the physical fields (Claudette #407)", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const persistentDriver = persistentFakeDriver();
-      const session = fakeSession();
-      session.stop = vi.fn(); // swallow the stop so no real exit fires — force wedge
-      const mgr = createTestManager({
-        driverFor: () => persistentDriver,
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-        stoppingStuckThresholdMs: 100,
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "turn_end" });
-      now = 100; // idle-timeout → stopping (stop swallowed, no exit)
-      await vi.advanceTimersByTimeAsync(10);
-      recs.length = 0;
-      now = 300; // stopping-stuck past threshold → force_exit synthetic exit
-      await vi.advanceTimersByTimeAsync(10);
+  it("T3 — force_exit's synthetic exit records terminationSemantics=force_exit and does NOT pollute the physical fields (Claudette #407)", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      now: () => now,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      stoppingStuckThresholdMs: 100,
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+    });
+    session.stop = vi.fn(); // swallow the stop so no real exit fires — force wedge
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "turn_end" });
+    now = 100; // idle-timeout → stopping (stop swallowed, no exit)
+    await vi.advanceTimersByTimeAsync(10);
+    recs.length = 0;
+    now = 300; // stopping-stuck past threshold → force_exit synthetic exit
+    await vi.advanceTimersByTimeAsync(10);
 
-      const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
-      expect(exitRec).toBeTruthy();
-      expect(exitRec!.terminationSemantics).toBe("force_exit");
-      // Physical layer NOT polluted by the semantic label (synthetic exit has no
-      // real code/signal): abnormal false, code/signal null.
-      expect(exitRec!.abnormal).toBe(false);
-      expect(exitRec!.exitCode).toBeNull();
-      expect(exitRec!.exitSignal).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
+    expect(exitRec).toBeTruthy();
+    expect(exitRec!.terminationSemantics).toBe("force_exit");
+    // Physical layer NOT polluted by the semantic label (synthetic exit has no
+    // real code/signal): abnormal false, code/signal null.
+    expect(exitRec!.abnormal).toBe(false);
+    expect(exitRec!.exitCode).toBeNull();
+    expect(exitRec!.exitSignal).toBeNull();
+  }));
 
   it("T3 — a plain runtime exit (no recovery) carries NO terminationSemantics", async () => {
     const recs: Record<string, unknown>[] = [];
@@ -4389,47 +4001,39 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
 });
 
 describe("T1 — abnormal-exit user audit stays gated (no nap-noise on deliberate kill)", () => {
-  it("a deliberate stop (suppressExitLog) records the physical fact in trace but emits NO user-facing abnormal_exit audit", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const recs: Record<string, unknown>[] = [];
-      const onBotAuditEvent = vi.fn();
-      const session = fakeSession();
-      const mgr = createTestManager({
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 100,
-        onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
-        onBotAuditEvent: onBotAuditEvent as never,
-      });
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { seq: 1, text: "hi" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      // Stall → terminate_stalled sets suppressExitLog before the kill.
-      now = 200;
-      await vi.advanceTimersByTimeAsync(10);
-      // The killed process exits on a signal (a requested/deliberate stop path).
-      await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
+  it("a deliberate stop (suppressExitLog) records the physical fact in trace but emits NO user-facing abnormal_exit audit", () => withFakeTimers(async () => {
+    let now = 0;
+    const recs: Record<string, unknown>[] = [];
+    const onBotAuditEvent = vi.fn();
+    const { mgr, session } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+      onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
+      onBotAuditEvent: onBotAuditEvent as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    // Stall → terminate_stalled sets suppressExitLog before the kill.
+    now = 200;
+    await vi.advanceTimersByTimeAsync(10);
+    // The killed process exits on a signal (a requested/deliberate stop path).
+    await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
 
-      // Trace: the physical fact IS recorded (forensics needs it).
-      const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
-      expect(exitRec).toBeTruthy();
-      expect(exitRec!.exitSignal).toBe("SIGKILL");
-      // User audit: NO abnormal_exit row — a deliberate kill must not look like a
-      // fault in the user's activity (the nap-noise bug must not reappear here).
-      const abnormalAudits = onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "abnormal_exit",
-      );
-      expect(abnormalAudits).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    // Trace: the physical fact IS recorded (forensics needs it).
+    const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
+    expect(exitRec).toBeTruthy();
+    expect(exitRec!.exitSignal).toBe("SIGKILL");
+    // User audit: NO abnormal_exit row — a deliberate kill must not look like a
+    // fault in the user's activity (the nap-noise bug must not reappear here).
+    const abnormalAudits = onBotAuditEvent.mock.calls.filter(
+      ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "abnormal_exit",
+    );
+    expect(abnormalAudits).toHaveLength(0);
+  }));
 });
 
 type B1TraceRow = Record<string, unknown>;
@@ -4441,95 +4045,43 @@ const B1_RUNTIME_CONFIG: RuntimeConfig = {
   mode: { kind: "default" },
 };
 
-function b1PersistentDriver(): Driver {
-  return {
-    ...fakeDriver("codex"),
-    lifecycle: {
-      kind: "persistent",
-      start: "immediate",
-      exit: "natural",
-      inFlightWake: "queue",
-      stdin: "direct",
-    } as never,
-  } as Driver;
-}
-
-function b1GatedDriver(): Driver {
-  return {
-    ...fakeDriver("codex"),
-    lifecycle: {
-      kind: "persistent",
-      start: "immediate",
-      exit: "natural",
-      inFlightWake: "queue",
-      stdin: "gated",
-    } as never,
-  } as Driver;
-}
+const b1PersistentDriver = (): Driver => persistentDriverWithStdin("direct");
+const b1GatedDriver = (): Driver => persistentDriverWithStdin("gated");
 
 function b1Session(order: string[], name = "s", turnId = "test-turn", sessionInstanceId = "test-instance"): FakeSession {
-  const session = fakeSession(sessionInstanceId);
-  session.start = vi.fn(async (input: { id: string; text: string }) => {
-    order.push(`${name}:start:${input.text}`);
-    void session.pushAgentEvent({ type: "command_accepted", commandId: input.id, turnId, delivery: "prompt" });
-    void session.pushAgentEvent({ type: "turn_started", turnId, commandIds: [input.id] });
-    return { status: "accepted" as const, delivery: "prompt" as const, commandId: input.id, turnId };
+  const session = fakeSession({
+    sessionInstanceId,
+    turnId,
+    immediateStart: true,
+    emitOnImmediateStart: true,
+    onStart: (input) => order.push(`${name}:start:${input.text}`),
+    onSend: (input) => order.push(`${name}:send:${input.text}`),
+    onStop: (opts) => order.push(`${name}:stop:${opts.reason}`),
   });
-  session.send = vi.fn(async (input: { id: string; text: string }) => {
-    order.push(`${name}:send:${input.text}`);
-    void session.pushAgentEvent({ type: "command_accepted", commandId: input.id, turnId, delivery: "steer" });
-    void session.pushAgentEvent({ type: "turn_started", turnId, commandIds: [input.id] });
-    return { status: "accepted" as const, delivery: "steer" as const, commandId: input.id, turnId };
-  });
-  const stop = session.stop.bind(session);
-  session.stop = vi.fn(async (opts) => {
-    order.push(`${name}:stop:${opts.reason}`);
-    return stop(opts);
-  });
+  vi.spyOn(session, "start");
+  vi.spyOn(session, "send");
+  vi.spyOn(session, "stop");
   return session;
 }
 
-function b1Manager(opts: {
+function b1Manager(opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
   trace?: (row: B1TraceRow) => void;
   sessions?: FakeSession[];
   driver?: Driver;
   launchId?: string | null;
-  now?: () => number;
-  handshakeTimeoutMs?: number;
-  tickIntervalMs?: number;
-  staleThresholdMs?: number;
-  stoppingStuckThresholdMs?: number;
-  onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
-  wakePromptFooter?: string;
-  stampWakePromptTime?: boolean;
-  onBotAuditEvent?: (agentId: string, event: unknown) => void;
 } = {}) {
-  const sessions = opts.sessions ?? [b1Session([])];
-  let index = 0;
-  const mgr = createTestManager({
-    driverFor: () => opts.driver ?? b1PersistentDriver(),
-    sessionFactory: (hooks) => bindFactorySession(hooks, sessions[index++]!),
-    onFsmTransition: opts.trace as never,
-    now: opts.now,
-    ...(opts.handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs: opts.handshakeTimeoutMs } : {}),
-    ...(opts.tickIntervalMs !== undefined ? { tickIntervalMs: opts.tickIntervalMs } : {}),
-    ...(opts.staleThresholdMs !== undefined ? { staleThresholdMs: opts.staleThresholdMs } : {}),
-    ...(opts.stoppingStuckThresholdMs !== undefined
-      ? { stoppingStuckThresholdMs: opts.stoppingStuckThresholdMs }
-      : {}),
-    onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
-    wakePromptFooter: opts.wakePromptFooter,
-    stampWakePromptTime: opts.stampWakePromptTime,
-    onBotAuditEvent: opts.onBotAuditEvent,
+  const { trace, driver, launchId, sessions = [b1Session([])], ...rest } = opts;
+  return makeManager({
+    driverFor: () => driver ?? b1PersistentDriver(),
+    sessions,
+    onFsmTransition: trace as never,
+    launchId: launchId === undefined ? "launch-a" : launchId,
+    ...rest,
   });
-  if (opts.launchId === null) mgr.register("a1");
-  else mgr.register("a1", { launchId: opts.launchId ?? "launch-a" });
-  return { mgr, sessions };
 }
 
 describe("AgentProcessManager — stopped delivery and original inputs", () => {
-  it("replays the complete decorated input in a new session after failed admission and an old terminal", async () => {
-    vi.useFakeTimers();
+  it("replays the complete decorated input in a new session after failed admission and an old terminal", () => withFakeTimers(async () => {
     vi.setSystemTime(new Date("2026-10-13T07:00:00Z"));
     const first = b1Session([], "first", "test-turn", "epoch-first");
     const second = b1Session([], "second", "test-turn", "epoch-second");
@@ -4569,12 +4121,10 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
       await second.fire("exit", { reason: "requested" });
     } finally {
       await mgr.stopAll();
-      vi.useRealTimers();
     }
-  });
+  }));
 
-  it("appends wakePromptFooter only when includeWakeFooter is true while keeping timestamps on all deliveries", async () => {
-    vi.useFakeTimers();
+  it("appends wakePromptFooter only when includeWakeFooter is true while keeping timestamps on all deliveries", () => withFakeTimers(async () => {
     vi.setSystemTime(new Date("2026-10-13T07:00:00Z"));
     const session = b1Session([], "first", "test-turn", "epoch-footer");
     session.send = vi.fn(async (input: AgentMessage) => ({
@@ -4627,9 +4177,8 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
       await session.fire("exit", { reason: "requested" });
     } finally {
       await mgr.stopAll();
-      vi.useRealTimers();
     }
-  });
+  }));
 
   it("retains startup work until actual close when stop wins a late first receipt", async () => {
     const first = fakeSession("start-old");
@@ -4915,48 +4464,43 @@ describe("B1 red gate — daemon-owned turn span lifecycle", () => {
     expect(JSON.stringify(unknownRows)).not.toContain("HOSTILE_UNKNOWN_CAUSE_832a");
   });
 
-  it("annotates active tick/root_work/runtime_signal rows and leaves tail diagnostics observational", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 1_000;
-      const rows: B1TraceRow[] = [];
-      const session = b1Session([]);
-      const { mgr } = b1Manager({
-        sessions: [session],
-        trace: (row) => rows.push(row),
-        now: () => now,
-        tickIntervalMs: 5,
-      });
-      mgr.start();
-      mgr.deliver("a1", { seq: 1, text: "active" });
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      await session.fire("runtime_event", { kind: "text", text: "root work" });
-      now = 1_005;
-      await vi.advanceTimersByTimeAsync(5);
+  it("annotates active tick/root_work/runtime_signal rows and leaves tail diagnostics observational", () => withFakeTimers(async () => {
+    let now = 1_000;
+    const rows: B1TraceRow[] = [];
+    const session = b1Session([]);
+    const { mgr } = b1Manager({
+      sessions: [session],
+      trace: (row) => rows.push(row),
+      now: () => now,
+      tickIntervalMs: 5,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "active" });
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await session.fire("runtime_event", { kind: "text", text: "root work" });
+    now = 1_005;
+    await vi.advanceTimersByTimeAsync(5);
 
-      const begin = b1SpanRows(rows, "turn_begin")[0];
-      expect(begin).toBeTruthy();
-      const activeId = begin!.traceTurnId;
-      for (const event of ["root_work", "runtime_signal", "tick"]) {
-        expect(rows.some((row) => row.event === event && row.traceTurnId === activeId)).toBe(true);
-      }
-
-      await session.fire("runtime_event", { kind: "turn_end" });
-      const close = b1SpanRows(rows, "turn_end")[0];
-      expect(close!.traceTurnId).toBe(activeId);
-      rows.length = 0;
-
-      now = 1_010;
-      await vi.advanceTimersByTimeAsync(5);
-      await session.fire("stderr", "tail diagnostic");
-      await session.fire("exit", { code: 0, reason: "runtime_exit" });
-      expect(rows.some((row) => ["tick", "runtime_signal", "exit"].includes(String(row.event)))).toBe(true);
-      expect(rows.every((row) => row.traceTurnId === undefined)).toBe(true);
-    } finally {
-      vi.useRealTimers();
+    const begin = b1SpanRows(rows, "turn_begin")[0];
+    expect(begin).toBeTruthy();
+    const activeId = begin!.traceTurnId;
+    for (const event of ["root_work", "runtime_signal", "tick"]) {
+      expect(rows.some((row) => row.event === event && row.traceTurnId === activeId)).toBe(true);
     }
-  });
+
+    await session.fire("runtime_event", { kind: "turn_end" });
+    const close = b1SpanRows(rows, "turn_end")[0];
+    expect(close!.traceTurnId).toBe(activeId);
+    rows.length = 0;
+
+    now = 1_010;
+    await vi.advanceTimersByTimeAsync(5);
+    await session.fire("stderr", "tail diagnostic");
+    await session.fire("exit", { code: 0, reason: "runtime_exit" });
+    expect(rows.some((row) => ["tick", "runtime_signal", "exit"].includes(String(row.event)))).toBe(true);
+    expect(rows.every((row) => row.traceTurnId === undefined)).toBe(true);
+  }));
 });
 
 describe("B1 red gate — strict read-only trace sink", () => {
@@ -5010,17 +4554,8 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     return { promise, resolve };
   }
 
-  function managerFor(sessionFactory: SessionFactory, extra: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> = {}) {
-    const onTokenUsage = vi.fn();
-    const mgr = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory,
-      onTokenUsage,
-      ...extra,
-    });
-    mgr.register("a1");
-    return { mgr, onTokenUsage };
-  }
+  const managerFor = (sessionFactory: SessionFactory, extra: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> = {}) =>
+    makeManager({ driverFor: () => b1PersistentDriver(), sessionFactory, ...extra });
 
   function holdUsage(session: FakeSession) {
     const reached = gate<void>();
@@ -5130,99 +4665,84 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     expect(session.send).not.toHaveBeenCalled();
   });
 
-  it("joins a retired owner while its late closure leaves the replacement intact", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const first = b1Session([], "old", "old-turn", "old-instance");
-      const second = b1Session([], "new", "new-turn", "new-instance");
-      const held = holdUsage(first);
-      const sessions = [first, second];
-      const factory = vi.fn(() => sessions.shift()!);
-      const { mgr, onTokenUsage } = managerFor(factory, {
-        now: () => now, tickIntervalMs: 5, resetStuckThresholdMs: 50, stoppingStuckThresholdMs: 50,
-      });
-      mgr.start();
-      mgr.deliver("a1", { id: "first", text: "first" });
-      await first.fire("runtime_event", { kind: "session_init", sessionId: "old-backend" });
-      await first.pushAgentEvent(usage);
-      await held.reached;
-      await mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "replacement", rewakePrompt: "new work" });
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      now = 200;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(factory).toHaveBeenCalledTimes(2);
-      await second.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
-      await second.pushAgentEvent(usage);
-      expect(onTokenUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ usage: usage.usage }));
-      await first.fire("exit", { reason: "requested" });
-      held.release();
-      await drainEventTasks();
-      expect(mgr.snapshot().agents.a1.execution.sessionInstanceId).toBe("new-instance");
-      expect(mgr.liveSessionReports()[0]?.sessionId).toBe("new-backend");
-      expect(mgr.runningAgentCount()).toBe(1);
-      expect(onTokenUsage).toHaveBeenCalledOnce();
-      await mgr.stopAll();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it("joins a retired owner while its late closure leaves the replacement intact", () => withFakeTimers(async () => {
+    let now = 0;
+    const first = b1Session([], "old", "old-turn", "old-instance");
+    const second = b1Session([], "new", "new-turn", "new-instance");
+    const held = holdUsage(first);
+    const sessions = [first, second];
+    const factory = vi.fn(() => sessions.shift()!);
+    const { mgr, onTokenUsage } = managerFor(factory, {
+      now: () => now, tickIntervalMs: 5, resetStuckThresholdMs: 50, stoppingStuckThresholdMs: 50,
+    });
+    mgr.start();
+    mgr.deliver("a1", { id: "first", text: "first" });
+    await first.fire("runtime_event", { kind: "session_init", sessionId: "old-backend" });
+    await first.pushAgentEvent(usage);
+    await held.reached;
+    await mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "replacement", rewakePrompt: "new work" });
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    now = 200;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(factory).toHaveBeenCalledTimes(2);
+    await second.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
+    await second.pushAgentEvent(usage);
+    expect(onTokenUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ usage: usage.usage }));
+    await first.fire("exit", { reason: "requested" });
+    held.release();
+    await drainEventTasks();
+    expect(mgr.snapshot().agents.a1.execution.sessionInstanceId).toBe("new-instance");
+    expect(mgr.liveSessionReports()[0]?.sessionId).toBe("new-backend");
+    expect(mgr.runningAgentCount()).toBe(1);
+    expect(onTokenUsage).toHaveBeenCalledOnce();
+    await mgr.stopAll();
+  }));
 
-  it("does not rearm handshake work when a pre-stop start receipt resolves during drainage", async () => {
-    vi.useFakeTimers();
-    try {
-      const session = fakeSession();
-      const held = holdUsage(session);
-      const { mgr } = managerFor(() => session);
-      mgr.deliver("a1", { text: "first" });
-      await session.pushAgentEvent(usage);
-      await held.reached;
-      const shutdown = mgr.stopAll();
-      await session.closed;
-      session.startResolver!();
-      await drainEventTasks();
-      expect(vi.getTimerCount()).toBe(0);
-      held.release();
-      await shutdown;
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it("does not rearm handshake work when a pre-stop start receipt resolves during drainage", () => withFakeTimers(async () => {
+    const session = fakeSession();
+    const held = holdUsage(session);
+    const { mgr } = managerFor(() => session);
+    mgr.deliver("a1", { text: "first" });
+    await session.pushAgentEvent(usage);
+    await held.reached;
+    const shutdown = mgr.stopAll();
+    await session.closed;
+    session.startResolver!();
+    await drainEventTasks();
+    expect(vi.getTimerCount()).toBe(0);
+    held.release();
+    await shutdown;
+  }));
 
-  it("a late old factory rejection cannot exit or audit the replacement owner", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      let reject!: (error: unknown) => void;
-      const old = new Promise<FakeSession>((_resolve, fail) => { reject = fail; });
-      const replacement = b1Session([], "replacement", "new-turn", "new-instance");
-      const factory = vi.fn<SessionFactory>().mockReturnValueOnce(old).mockReturnValue(replacement);
-      const onRuntimeSpawnFailed = vi.fn();
-      const { mgr } = managerFor(factory, {
-        now: () => now, tickIntervalMs: 5, resetStuckThresholdMs: 50, stoppingStuckThresholdMs: 50,
-        onRuntimeSpawnFailed,
-      });
-      mgr.start();
-      mgr.deliver("a1", { text: "old factory" });
-      await mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "replacement", rewakePrompt: "new work" });
-      now = 100;
-      await vi.advanceTimersByTimeAsync(5);
-      now = 200;
-      await vi.advanceTimersByTimeAsync(5);
-      expect(factory).toHaveBeenCalledTimes(2);
-      await replacement.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
-      const before = mgr.snapshot().agents.a1;
-      reject(Object.assign(new Error("old factory rejected"), { code: "old_factory_failed" }));
-      await drainEventTasks();
-      expect(mgr.snapshot().agents.a1).toEqual(before);
-      expect(mgr.liveSessionReports()[0]?.sessionId).toBe("new-backend");
-      expect(onRuntimeSpawnFailed).not.toHaveBeenCalledWith("codex", "old_factory_failed");
-      await expect(mgr.stopAll()).rejects.toThrow("Agent shutdown did not complete cleanly");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it("a late old factory rejection cannot exit or audit the replacement owner", () => withFakeTimers(async () => {
+    let now = 0;
+    let reject!: (error: unknown) => void;
+    const old = new Promise<FakeSession>((_resolve, fail) => { reject = fail; });
+    const replacement = b1Session([], "replacement", "new-turn", "new-instance");
+    const factory = vi.fn<SessionFactory>().mockReturnValueOnce(old).mockReturnValue(replacement);
+    const onRuntimeSpawnFailed = vi.fn();
+    const { mgr } = managerFor(factory, {
+      now: () => now, tickIntervalMs: 5, resetStuckThresholdMs: 50, stoppingStuckThresholdMs: 50,
+      onRuntimeSpawnFailed,
+    });
+    mgr.start();
+    mgr.deliver("a1", { text: "old factory" });
+    await mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "replacement", rewakePrompt: "new work" });
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    now = 200;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(factory).toHaveBeenCalledTimes(2);
+    await replacement.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
+    const before = mgr.snapshot().agents.a1;
+    reject(Object.assign(new Error("old factory rejected"), { code: "old_factory_failed" }));
+    await drainEventTasks();
+    expect(mgr.snapshot().agents.a1).toEqual(before);
+    expect(mgr.liveSessionReports()[0]?.sessionId).toBe("new-backend");
+    expect(onRuntimeSpawnFailed).not.toHaveBeenCalledWith("codex", "old_factory_failed");
+    await expect(mgr.stopAll()).rejects.toThrow("Agent shutdown did not complete cleanly");
+  }));
 
   it("rejects mismatched instances in the public consumer before session or usage side effects", async () => {
     const session = b1Session([], "current", "test-turn", "current-instance");
@@ -5241,7 +4761,7 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     const onAgentSession = vi.fn();
     const onRuntimeSessionEstablished = vi.fn();
     const { mgr, onTokenUsage } = managerFor(() => session, {
-      timeline: { ...exactTimelineLifecycleStub(), setSession, resumeSessionId: () => null, forgetSession: () => true },
+      timeline: timelineStub({ setSession, forgetSession: () => true }),
       onAgentSession,
       onRuntimeSessionEstablished,
     });
@@ -5274,7 +4794,7 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     const setSession = vi.fn(() => true);
     const onAgentSession = vi.fn();
     const { mgr, onTokenUsage } = managerFor(() => sessions.shift()!, {
-      timeline: { ...exactTimelineLifecycleStub(), setSession, resumeSessionId: () => null, forgetSession: () => true },
+      timeline: timelineStub({ setSession, forgetSession: () => true }),
       onAgentSession,
     });
     mgr.deliver("a1", { text: "first" });
@@ -5606,19 +5126,9 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
     mgr.deliver("a1", { seq: 1, text: "active" });
     await Promise.resolve();
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
     const baselineSignals = rows.filter((row) => row.event === "runtime_signal").length;
     let sequence = 100;
-    const publish = (event: object) => internal.onAgentEvent("a1", {
-      ...event,
-      sequence: ++sequence,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    const publish = (event: Record<string, unknown>) => emitInternalEvent(mgr, event, { sequence: ++sequence });
     publish({ type: "tool_started", turnId: "test-turn", name: "Read", input: {} });
     publish({ type: "tool_finished", turnId: "test-turn", name: "Read" });
     publish({ type: "diagnostic", severity: "warning", source: "codex", message: "warning" });
@@ -5654,18 +5164,8 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     const { mgr } = b1Manager({ sessions: [session] });
     mgr.deliver("a1", { id: "root-command", seq: 1, text: "active" });
     await Promise.resolve();
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
     let sequence = 200;
-    const publish = (event: object) => internal.onAgentEvent("a1", {
-      ...event,
-      sequence: ++sequence,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    const publish = (event: Record<string, unknown>) => emitInternalEvent(mgr, event, { sequence: ++sequence });
 
     publish({ type: "turn_started", turnId: "root-turn", commandIds: ["root-command"] });
     publish({
@@ -5696,23 +5196,15 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     mgr.deliver("a1", { id: "later", seq: 2, text: "later" });
     await Promise.resolve();
 
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
     const failed = {
       type: "command_failed",
       scope: "turn",
       commandId: "later",
       turnId: "test-turn",
       error: { category: "process", code: "delivery_failed", message: "failed", retryable: true },
-      sequence: 300,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
     } as const;
-    internal.onAgentEvent("a1", failed as never, "codex", owner);
-    internal.onAgentEvent("a1", { ...failed, sequence: 301 } as never, "codex", owner);
+    emitInternalEvent(mgr, failed, { sequence: 300 });
+    emitInternalEvent(mgr, failed, { sequence: 301 });
 
     expect(mgr.snapshot().agents.a1.inbox).toEqual([{
       id: "later", seq: 2, text: "later",
@@ -5721,90 +5213,68 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     expect(session.stop).toHaveBeenCalledTimes(1);
   });
 
-  it("does not expire a driver-acknowledged queued admission while the active root keeps making progress", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const rows: B1TraceRow[] = [];
-      const session = b1Session([], "codex", "root-turn");
-      const { mgr } = b1Manager({
-        sessions: [session],
-        driver: fakeDriver("codex"),
-        trace: (row) => rows.push(row),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 50,
+  it("does not expire a driver-acknowledged queued admission while the active root keeps making progress", () => withFakeTimers(async () => {
+    let now = 0;
+    const rows: B1TraceRow[] = [];
+    const session = b1Session([], "codex", "root-turn");
+    const { mgr } = b1Manager({
+      sessions: [session],
+      driver: fakeDriver("codex"),
+      trace: (row) => rows.push(row),
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 50,
+    });
+    mgr.start();
+    mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    session.send = vi.fn(async (input: { id: string }) => {
+      void session.pushAgentEvent({
+        type: "command_queued",
+        commandId: input.id,
+        reason: "runtime_busy",
       });
-      mgr.start();
-      mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
-      await Promise.resolve();
-      await Promise.resolve();
+      return { status: "queued" as const, reason: "runtime_busy" as const, commandId: input.id };
+    });
 
-      session.send = vi.fn(async (input: { id: string }) => {
-        void session.pushAgentEvent({
-          type: "command_queued",
-          commandId: input.id,
-          reason: "runtime_busy",
-        });
-        return { status: "queued" as const, reason: "runtime_busy" as const, commandId: input.id };
-      });
+    now = 10;
+    mgr.deliver("a1", { id: "next", seq: 2, text: "next" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
 
-      now = 10;
-      mgr.deliver("a1", { id: "next", seq: 2, text: "next" });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
+    // The driver owns the queued command while the original root is
+    // demonstrably healthy. Queue dwell may exceed the generic admission
+    // watchdog without turning into a send stall.
+    now = 55;
+    await session.pushAgentEvent({
+      type: "internal_progress",
+      turnId: "root-turn",
+      source: "codex",
+    });
+    now = 70;
+    await vi.advanceTimersByTimeAsync(10);
 
-      // The driver owns the queued command while the original root is
-      // demonstrably healthy. Queue dwell may exceed the generic admission
-      // watchdog without turning into a send stall.
-      now = 55;
-      await session.pushAgentEvent({
-        type: "internal_progress",
-        turnId: "root-turn",
-        source: "codex",
-      });
-      now = 70;
-      await vi.advanceTimersByTimeAsync(10);
+    expect(mgr.snapshot().agents.a1.status).toBe("running");
+    expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(rows.some((row) =>
+      Array.isArray(row.effects) && (row.effects as string[]).includes("expire_admission")
+    )).toBe(false);
 
-      expect(mgr.snapshot().agents.a1.status).toBe("running");
-      expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
-      expect(session.stop).not.toHaveBeenCalled();
-      expect(rows.some((row) =>
-        Array.isArray(row.effects) && (row.effects as string[]).includes("expire_admission")
-      )).toBe(false);
+    await mgr.stopAll();
+  }));
 
-      await mgr.stopAll();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not terminate a long tool wait hidden by a next-turn queue, but resumes ordinary stall detection", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      let deliveryPhase: "working" | "tool_wait" | "next_turn_queued" = "working";
-      const rows: B1TraceRow[] = [];
-      const session = b1Session([], "codex", "root-turn");
-      const baseSnapshot = session.snapshot.bind(session);
-      session.snapshot = () => ({
-        ...baseSnapshot(),
-        diagnostics: {
-          deliveryPhase,
-          metrics: {
-            physicalOpenCount: 1,
-            turnCount: 1,
-            commandAdmissionCount: 1,
-            commandAdmissionLatencyTotalMs: 0,
-            queueDwellCount: 0,
-            queueDwellTotalMs: 0,
-            sseReconnectCount: 0,
-            resumeOutcome: "fresh",
-            terminalOwnerKind: "transport_request",
-          },
-        },
-      });
+  it("does not terminate a long tool wait hidden by a next-turn queue, but resumes ordinary stall detection", () => withFakeTimers(async () => {
+    let now = 0;
+    let deliveryPhase: "working" | "tool_wait" | "next_turn_queued" = "working";
+    const rows: B1TraceRow[] = [];
+    const session = withDiagnosticsSnapshot(b1Session([], "codex", "root-turn"), {
+      deliveryPhase: () => deliveryPhase,
+      metrics: { resumeOutcome: "fresh" },
+    });
       const { mgr } = b1Manager({
         sessions: [session],
         driver: fakeDriver("codex"),
@@ -5877,11 +5347,8 @@ describe("B1 red gate — exact-once terminal matrix", () => {
         Array.isArray(row.effects) && (row.effects as string[]).includes("terminate_stalled")
       )).toHaveLength(1);
 
-      await mgr.stopAll();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    await mgr.stopAll();
+  }));
 
   for (const mode of ["idle", "busy"] as const) {
     it(`${mode} send synchronous throw follows root ownership without another send`, async () => {
@@ -5907,64 +5374,54 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     });
   }
 
-  it("handshake timeout aborts once before the session's terminal close", async () => {
-    vi.useFakeTimers();
-    try {
-      const rows: B1TraceRow[] = [];
-      const session = b1Session([]);
-      const { mgr } = b1Manager({
-        sessions: [session],
-        trace: (row) => rows.push(row),
-        handshakeTimeoutMs: 100,
-      });
-      mgr.deliver("a1", { seq: 1, text: "active" });
-      await Promise.resolve();
-      await vi.advanceTimersByTimeAsync(101);
-      await session.fire("exit", { reason: "requested" });
+  it("handshake timeout aborts once before the session's terminal close", () => withFakeTimers(async () => {
+    const rows: B1TraceRow[] = [];
+    const session = b1Session([]);
+    const { mgr } = b1Manager({
+      sessions: [session],
+      trace: (row) => rows.push(row),
+      handshakeTimeoutMs: 100,
+    });
+    mgr.deliver("a1", { seq: 1, text: "active" });
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(101);
+    await session.fire("exit", { reason: "requested" });
 
-      const aborts = b1SpanRows(rows, "turn_abort");
-      expect(aborts).toHaveLength(1);
-      expect(aborts[0]!.abortCause).toBe("handshake_timeout");
-      const exit = rows.find((row) => row.recordKind === "fsm" && row.event === "exit");
-      expect(exit!.traceTurnId).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const aborts = b1SpanRows(rows, "turn_abort");
+    expect(aborts).toHaveLength(1);
+    expect(aborts[0]!.abortCause).toBe("handshake_timeout");
+    const exit = rows.find((row) => row.recordKind === "fsm" && row.event === "exit");
+    expect(exit!.traceTurnId).toBeUndefined();
+  }));
 
-  it("terminate_stalled then force_exit emits one abort total", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const rows: B1TraceRow[] = [];
-      const session = b1Session([]);
-      session.stop = vi.fn();
-      const { mgr } = b1Manager({
-        sessions: [session],
-        driver: fakeDriver("codex"),
-        trace: (row) => rows.push(row),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 50,
-        stoppingStuckThresholdMs: 50,
-      });
-      mgr.start();
-      mgr.deliver("a1", { seq: 1, text: "active" });
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      now = 100;
-      await vi.advanceTimersByTimeAsync(10);
-      now = 200;
-      await vi.advanceTimersByTimeAsync(60);
+  it("terminate_stalled then force_exit emits one abort total", () => withFakeTimers(async () => {
+    let now = 0;
+    const rows: B1TraceRow[] = [];
+    const session = b1Session([]);
+    session.stop = vi.fn();
+    const { mgr } = b1Manager({
+      sessions: [session],
+      driver: fakeDriver("codex"),
+      trace: (row) => rows.push(row),
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 50,
+      stoppingStuckThresholdMs: 50,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "active" });
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    now = 100;
+    await vi.advanceTimersByTimeAsync(10);
+    now = 200;
+    await vi.advanceTimersByTimeAsync(60);
 
-      const aborts = b1SpanRows(rows, "turn_abort");
-      expect(aborts).toHaveLength(1);
-      expect(aborts[0]!.abortCause).toBe("terminate_stalled");
-      expect(rows.some((row) => Array.isArray(row.effects) && (row.effects as string[]).includes("force_exit"))).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const aborts = b1SpanRows(rows, "turn_abort");
+    expect(aborts).toHaveLength(1);
+    expect(aborts[0]!.abortCause).toBe("terminate_stalled");
+    expect(rows.some((row) => Array.isArray(row.effects) && (row.effects as string[]).includes("force_exit"))).toBe(true);
+  }));
 });
 
 describe("B1 red gate — stale owner isolation", () => {
@@ -6011,21 +5468,18 @@ describe("AgentProcessManager — defensive owner fences", () => {
     mgr.deliver("a1", { seq: 1, text: "hello" });
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, { sessionInstanceId: string | null; superseded: boolean }>;
-      onAgentEvent(agentId: string, event: object, runtimeId: "codex", owner: object): void;
+      state: { agents: { a1: { execution: { sessionInstanceId: string } } } };
     };
     const owner = internal.activeSpawnState.get("a1")!;
     owner.sessionInstanceId = "test-instance";
-    internal.onAgentEvent("a1", {
-      type: "assistant_reasoning_completed", turnId: "turn", text: "stale", truncated: false, sequence: 1,
-      sessionInstanceId: "stale-instance", at: Date.now(),
-    }, "codex", owner);
+    emitInternalEvent(mgr, {
+      type: "assistant_reasoning_completed", turnId: "turn", text: "stale", truncated: false,
+    }, { sequence: 1, sessionInstanceId: "stale-instance", owner });
     owner.superseded = true;
-    (mgr as unknown as { state: { agents: { a1: { execution: { sessionInstanceId: string } } } } })
-      .state.agents.a1.execution.sessionInstanceId = "replacement-instance";
-    internal.onAgentEvent("a1", {
-      type: "assistant_reasoning_completed", turnId: "turn", text: "superseded", truncated: false, sequence: 2,
-      sessionInstanceId: "test-instance", at: Date.now(),
-    }, "codex", owner);
+    internal.state.agents.a1.execution.sessionInstanceId = "replacement-instance";
+    emitInternalEvent(mgr, {
+      type: "assistant_reasoning_completed", turnId: "turn", text: "superseded", truncated: false,
+    }, { sequence: 2, sessionInstanceId: "test-instance", owner });
     expect(logger.calls.warn.map(([message]) => message)).toEqual([
       "ignored event from stale session epoch",
       "ignored event from superseded session owner",
@@ -6083,12 +5537,8 @@ describe("AgentProcessManager — defensive owner fences", () => {
   });
 
   it("marks a previous spawn owner superseded before replacing it", () => {
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp", agentId: "a1", standingPrompt: "",
-        config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory: (() => new Promise<FakeSession>(() => {})) as SessionFactory,
     });
     mgr.register("a1");
@@ -6271,84 +5721,76 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
 });
 
 describe("Codex root event ownership — subagent completion isolation", () => {
-  it("ignores multiple child completions while the parent keeps working past idle timeout, then hibernates after the true root completion", async () => {
-    vi.useFakeTimers();
-    try {
-      let now = 0;
-      const session = fakeSession();
-      const adapter = createBuiltinAgentDriverRegistry().get("codex-cli").createAdapter();
-      const mgr = createTestManager({
-        sessionFactory: sessionFactoryFor(session),
-        now: () => now,
-        tickIntervalMs: 5,
-        idleTimeoutMs: 50,
-        staleThresholdMs: 1_000,
-      });
+  it("ignores multiple child completions while the parent keeps working past idle timeout, then hibernates after the true root completion", () => withFakeTimers(async () => {
+    let now = 0;
+    const adapter = createBuiltinAgentDriverRegistry().get("codex-cli").createAdapter();
+    const { mgr, session } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      staleThresholdMs: 1_000,
+    });
 
-      const publishNormalized = async (events: readonly AdapterEvent[]) => {
-        for (const event of events) {
-          if (event.attribution?.scope === "child" || event.attribution?.scope === "unknown") {
-            await session.pushAgentEvent({ type: "activity", attribution: event.attribution, kind: event.kind });
-          } else if (event.kind === "session_init") {
-            await session.pushAgentEvent({ type: "session_started", backendSessionId: event.sessionId });
-          } else if (event.kind === "assistant_reasoning_completed") {
-            await session.pushAgentEvent({ type: "assistant_reasoning_completed", turnId: "test-turn", text: event.text, truncated: false });
-          } else if (event.kind === "tool_call") {
-            await session.pushAgentEvent({ type: "tool_started", turnId: "test-turn", name: event.name, input: event.input as never });
-          } else if (event.kind === "tool_output") {
-            await session.pushAgentEvent({ type: "tool_finished", turnId: "test-turn", name: event.name });
-          } else if (event.kind === "turn_end") {
-            await session.pushAgentEvent({
-              type: "turn_completed",
-              turnId: "test-turn",
-              commandIds: ["root-command"],
-              result: { outcome: "success", backendSessionId: event.sessionId ?? "root-thread" },
-            });
-          }
+    const publishNormalized = async (events: readonly AdapterEvent[]) => {
+      for (const event of events) {
+        if (event.attribution?.scope === "child" || event.attribution?.scope === "unknown") {
+          await session.pushAgentEvent({ type: "activity", attribution: event.attribution, kind: event.kind });
+        } else if (event.kind === "session_init") {
+          await session.pushAgentEvent({ type: "session_started", backendSessionId: event.sessionId });
+        } else if (event.kind === "assistant_reasoning_completed") {
+          await session.pushAgentEvent({ type: "assistant_reasoning_completed", turnId: "test-turn", text: event.text, truncated: false });
+        } else if (event.kind === "tool_call") {
+          await session.pushAgentEvent({ type: "tool_started", turnId: "test-turn", name: event.name, input: event.input as never });
+        } else if (event.kind === "tool_output") {
+          await session.pushAgentEvent({ type: "tool_finished", turnId: "test-turn", name: event.name });
+        } else if (event.kind === "turn_end") {
+          await session.pushAgentEvent({
+            type: "turn_completed",
+            turnId: "test-turn",
+            commandIds: ["root-command"],
+            result: { outcome: "success", backendSessionId: event.sessionId ?? "root-thread" },
+          });
         }
-      };
-      const notify = (method: string, params: unknown) => JSON.stringify({ jsonrpc: "2.0", method, params });
-
-      mgr.start();
-      mgr.register("a1");
-      mgr.deliver("a1", { id: "root-command", text: "work" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await publishNormalized(adapter.normalizeLine(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { thread: { id: "root-thread" } } })));
-      await publishNormalized(adapter.normalizeLine(notify("turn/started", {
-        threadId: "root-thread",
-        turn: { id: "root-turn", status: "inProgress" },
-      })));
-
-      for (let child = 1; child <= 3; child += 1) {
-        const events = adapter.normalizeLine(notify("turn/completed", {
-          threadId: `child-thread-${child}`,
-          turn: { id: `child-turn-${child}`, status: "completed" },
-        }));
-        expect(events).toEqual([expect.objectContaining({ attribution: expect.objectContaining({ scope: "unknown", agentId: `child-thread-${child}` }) })]);
-        await publishNormalized(events);
-        now += 40;
-        await publishNormalized(adapter.normalizeLine(notify(child % 2 === 0 ? "item/completed" : "item/started", {
-          threadId: "root-thread",
-          turnId: "root-turn",
-          item: { type: "commandExecution" },
-        })));
-        await vi.advanceTimersByTimeAsync(40);
-        expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true });
       }
+    };
+    const notify = (method: string, params: unknown) => JSON.stringify({ jsonrpc: "2.0", method, params });
 
-      await publishNormalized(adapter.normalizeLine(notify("turn/completed", {
+    mgr.start();
+    mgr.deliver("a1", { id: "root-command", text: "work" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await publishNormalized(adapter.normalizeLine(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { thread: { id: "root-thread" } } })));
+    await publishNormalized(adapter.normalizeLine(notify("turn/started", {
+      threadId: "root-thread",
+      turn: { id: "root-turn", status: "inProgress" },
+    })));
+
+    for (let child = 1; child <= 3; child += 1) {
+      const events = adapter.normalizeLine(notify("turn/completed", {
+        threadId: `child-thread-${child}`,
+        turn: { id: `child-turn-${child}`, status: "completed" },
+      }));
+      expect(events).toEqual([expect.objectContaining({ attribution: expect.objectContaining({ scope: "unknown", agentId: `child-thread-${child}` }) })]);
+      await publishNormalized(events);
+      now += 40;
+      await publishNormalized(adapter.normalizeLine(notify(child % 2 === 0 ? "item/completed" : "item/started", {
         threadId: "root-thread",
-        turn: { id: "root-turn", status: "completed" },
+        turnId: "root-turn",
+        item: { type: "commandExecution" },
       })));
-      expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: false });
-      now += 60;
-      await vi.advanceTimersByTimeAsync(60);
-      expect(mgr.snapshot().agents.a1.status).toBe("stopping");
-    } finally {
-      vi.useRealTimers();
+      await vi.advanceTimersByTimeAsync(40);
+      expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true });
     }
-  });
+
+    await publishNormalized(adapter.normalizeLine(notify("turn/completed", {
+      threadId: "root-thread",
+      turn: { id: "root-turn", status: "completed" },
+    })));
+    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: false });
+    now += 60;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(mgr.snapshot().agents.a1.status).toBe("stopping");
+  }));
 });
 
 
@@ -6356,7 +5798,9 @@ describe("local commit reset authority", () => {
   const config = { version: 1 as const, runtime: "codex" as const, model: { kind: "default" as const }, mode: { kind: "default" as const } };
   it.each([false, true])("invalidates coverage only after reset persistence succeeds (persisted=%s)", async (persisted) => {
     const order: string[] = [];
-    const { mgr, session } = makeManager({ timeline: { ...exactTimelineLifecycleStub(), resumeSessionId: () => null, setSession: () => true, forgetSession: () => { order.push("persist"); return persisted; } } as never });
+    const { mgr, session } = makeManager({
+      timeline: timelineStub({ forgetSession: () => { order.push("persist"); return persisted; } }),
+    });
     mgr.register("a1", { runtimeConfig: config, launchId: "launch" });
     mgr.deliver("a1", { id: "first", text: "review" });
     session.startResolver?.(); await Promise.resolve();
@@ -6446,14 +5890,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const beginTurn = vi.fn();
     const recordInboxPull = vi.fn();
     const abortTurn = vi.fn();
-    const timeline = {
-      ...exactTimelineLifecycleStub(),
-      resumeSessionId: () => null,
-      setSession: () => true,
-      beginTurn,
-      recordInboxPull,
-      abortTurn,
-    };
+    const timeline = timelineStub({ beginTurn, recordInboxPull, abortTurn });
     const inlinedMessages = [
       { seq: "#12", channel: "/demo#1234/general", sender: "@alice#0001", content: { text: "hello jit" }, time: "2026-12-01T10:00:00Z" },
     ];
@@ -6477,7 +5914,7 @@ describe("JIT pre-delivery unread preparation", () => {
         capturedSession = s;
         return s;
       },
-      timeline: timeline as never,
+      timeline,
       wakePromptFooter: "Use `alook inbox pull` to read your messages.",
       prepareUnreadDelivery,
     });
@@ -6565,11 +6002,7 @@ describe("JIT pre-delivery unread preparation", () => {
         capturedSession = s;
         return s;
       },
-      timeline: {
-        ...exactTimelineLifecycleStub(),
-        resumeSessionId: () => null,
-        setSession: () => true,
-      } as never,
+      timeline: timelineStub(),
       wakePromptFooter: "Use `alook inbox pull` to read your messages.",
       prepareUnreadDelivery,
     });
@@ -6640,11 +6073,7 @@ describe("JIT pre-delivery unread preparation", () => {
         capturedSession = s;
         return s;
       },
-      timeline: {
-        ...exactTimelineLifecycleStub(),
-        resumeSessionId: () => null,
-        setSession: () => true,
-      } as never,
+      timeline: timelineStub(),
       wakePromptFooter: "Use `alook inbox pull` to read your messages.",
       prepareUnreadDelivery,
     });
@@ -6721,13 +6150,7 @@ describe("JIT pre-delivery unread preparation", () => {
         capturedSession = s;
         return s;
       },
-      timeline: {
-        ...exactTimelineLifecycleStub(),
-        resumeSessionId: () => null,
-        setSession: () => true,
-        beginTurn,
-        abortTurn,
-      } as never,
+      timeline: timelineStub({ beginTurn, abortTurn }),
       prepareUnreadDelivery,
     });
     mgr.start();
@@ -6773,13 +6196,7 @@ describe("JIT pre-delivery unread preparation", () => {
         stopSpy = vi.spyOn(s, "stop");
         return s;
       },
-      timeline: {
-        ...exactTimelineLifecycleStub(),
-        resumeSessionId: () => null,
-        setSession: () => true,
-        beginTurn,
-        abortTurn,
-      } as never,
+      timeline: timelineStub({ beginTurn, abortTurn }),
       prepareUnreadDelivery: vi.fn(async () => ({ kind: "skip" as const, onSkipped })),
     });
     mgr.start();
@@ -6842,7 +6259,7 @@ describe("JIT pre-delivery unread preparation", () => {
     let prepareCount = 0;
     const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       onBotAuditEvent,
       sessionSupportsBatchPreparation: false,
       prepareUnreadDelivery: vi.fn(async () => {
@@ -6882,10 +6299,9 @@ describe("JIT pre-delivery unread preparation", () => {
         pendingUnreadMessages: Map<string, unknown>;
         acceptedCallbacks: Map<string, unknown>;
       }>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
-    internal.onAgentEvent("a1", {
+    emitInternalEvent(mgr, {
       type: "command_failed",
       scope: "input",
       commandId: "steer-1",
@@ -6896,10 +6312,7 @@ describe("JIT pre-delivery unread preparation", () => {
         message: "Turn completed before command acceptance",
         retryable: false,
       },
-      sequence: 300,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    }, { sequence: 300, owner });
 
     expect(owner.pendingUnreadMessages.has("steer-1")).toBe(false);
     expect(owner.acceptedCallbacks.has("steer-1")).toBe(false);
@@ -6909,15 +6322,12 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(onBotAuditEvent).not.toHaveBeenCalled();
     expect(onAcceptedRetry).not.toHaveBeenCalled();
 
-    internal.onAgentEvent("a1", {
+    emitInternalEvent(mgr, {
       type: "turn_completed",
       turnId: "root-turn",
       commandIds: ["first"],
       result: { outcome: "success", backendSessionId: "s1" },
-      sequence: 301,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    }, { sequence: 301, owner });
     await new Promise((r) => setTimeout(r, 20));
     expect(sentInputs).toHaveLength(1);
     expect(onBotAuditEvent).not.toHaveBeenCalled();
@@ -6960,12 +6370,7 @@ describe("JIT pre-delivery unread preparation", () => {
     mgr.deliver("a1", { id: "steer-race", seq: 2, text: "follow-up" });
     await vi.waitFor(() => expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1));
 
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
-    internal.onAgentEvent("a1", {
+    emitInternalEvent(mgr, {
       type: "command_failed",
       scope: "input",
       commandId: "steer-race",
@@ -6976,24 +6381,18 @@ describe("JIT pre-delivery unread preparation", () => {
         message: "Turn completed before command acceptance",
         retryable: false,
       },
-      sequence: 300,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    }, { sequence: 300 });
 
     expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1);
     expect(session.stop).not.toHaveBeenCalled();
     expect(onBotAuditEvent).not.toHaveBeenCalled();
 
-    internal.onAgentEvent("a1", {
+    emitInternalEvent(mgr, {
       type: "turn_completed",
       turnId: "root-turn",
       commandIds: ["first"],
       result: { outcome: "success", backendSessionId: "s1" },
-      sequence: 301,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    }, { sequence: 301 });
 
     await vi.waitFor(() => expect(sentInputs).toHaveLength(2));
     expect(sentInputs[1]!.id).toBe("steer-race");
@@ -7016,12 +6415,7 @@ describe("JIT pre-delivery unread preparation", () => {
     mgr.deliver("a1", { id: "steer-err", seq: 2, text: "follow-up" });
     await Promise.resolve();
 
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
-    internal.onAgentEvent("a1", {
+    emitInternalEvent(mgr, {
       type: "command_failed",
       scope: "input",
       commandId: "steer-err",
@@ -7032,10 +6426,7 @@ describe("JIT pre-delivery unread preparation", () => {
         message: "pipe write failed",
         retryable: true,
       },
-      sequence: 300,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
+    }, { sequence: 300 });
 
     expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
     expect(session.stop).not.toHaveBeenCalled();
@@ -7073,7 +6464,7 @@ describe("JIT pre-delivery unread preparation", () => {
 
     // Tick at a1's daily slot inside [05:00, 08:00) -> fires shared MEMORY_MAINTENANCE_PROMPT even though idleSince is null.
     now = slot.slotMs;
-    (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: now });
+    dispatchTick(mgr, now);
     await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
     expect(sentTexts[1]).toContain("First, read `@alook-memory.md`");
     expect(sentTexts[1]).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
@@ -7117,7 +6508,7 @@ describe("JIT pre-delivery unread preparation", () => {
       session.send = vi.fn(() => new Promise(() => {})) as never;
       const mgr = createTestManager({
         driverFor: () => b1PersistentDriver(),
-        sessionFactory: (hooks) => bindFactorySession(hooks, session),
+        sessionFactory: () => session,
         now: () => now,
         staleThresholdMs: 5_000,
         stoppingStuckThresholdMs: 5_000,
@@ -7149,7 +6540,7 @@ describe("JIT pre-delivery unread preparation", () => {
 
       if (mode === "expire_admission") {
         now += 6_000;
-        (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: now });
+        dispatchTick(mgr, now);
       } else {
         // First expire admission -> stopping, then advance past stoppingStuckThresholdMs -> force_exit!
         const internal = mgr as unknown as {
@@ -7158,10 +6549,9 @@ describe("JIT pre-delivery unread preparation", () => {
             pendingUnreadMessages: Map<string, { id: string; text: string; includeWakeFooter?: boolean; unreadLaunchId?: string }>;
             unreadHooks: Map<string, { launchId?: string }>;
           }>;
-          dispatch(event: object): void;
         };
         now += 6_000;
-        internal.dispatch({ type: "tick", nowMs: now });
+        dispatchTick(mgr, now);
         // Re-seed pending + already-accepted unread entries to verify force_exit deduplicates and ignores already-accepted hooks!
         dropped.length = 0;
         boundaryResets.length = 0;
@@ -7179,7 +6569,7 @@ describe("JIT pre-delivery unread preparation", () => {
         st.pendingDeliverySpans.set("no-launch", { sessionInstanceId: "test-instance", span: null, mode: "busy", driverObserved: true });
         st.pendingUnreadMessages.set("no-launch", { id: "no-launch", text: "unread", includeWakeFooter: true });
         now += 6_000;
-        internal.dispatch({ type: "tick", nowMs: now });
+        dispatchTick(mgr, now);
       }
 
       expect(dropped).toEqual([
@@ -7194,7 +6584,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const stallSession = b1Session([], "codex");
     const stallMgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, stallSession),
+      sessionFactory: () => stallSession,
       now: () => nowStall,
       staleThresholdMs: 5_000,
       onSessionBoundaryReset: (agentId, opts) => {
@@ -7206,7 +6596,7 @@ describe("JIT pre-delivery unread preparation", () => {
     await vi.waitFor(() => expect(stallMgr.snapshot().agents.a1.turnActive).toBe(true));
     await stallSession.fire("runtime_event", { kind: "session_init", sessionId: "s-stall" });
     nowStall += 6_000;
-    (stallMgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: nowStall });
+    dispatchTick(stallMgr, nowStall);
     expect(stallResets).toEqual([{ agentId: "a1", preservePending: true }]);
 
     // Verify clean `agent:stop` (owner_request) receiving command_failed("session_stopping") emits ZERO runtime error audit and does not double-stop!
@@ -7215,7 +6605,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const stopSpy = vi.spyOn(stopSession, "stop");
     const stopMgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, stopSession),
+      sessionFactory: () => stopSession,
       onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
     });
     stopMgr.register("a1", { launchId: "launch-stop" });
@@ -7224,20 +6614,16 @@ describe("JIT pre-delivery unread preparation", () => {
     await stopSession.fire("runtime_event", { kind: "session_init", sessionId: "s-stop" });
     const stopInternal = stopMgr as unknown as {
       activeSpawnState: Map<string, { terminationSemantics: string | null }>;
-      onAgentEvent: (agentId: string, event: unknown, runtimeId: string, owner: unknown) => void;
     };
     const stopOwner = stopInternal.activeSpawnState.get("a1")!;
     stopOwner.terminationSemantics = "owner_request";
-    stopInternal.onAgentEvent("a1", {
+    emitInternalEvent(stopMgr, {
       type: "command_failed",
       scope: "turn",
       commandId: "stop-root",
       turnId: "test-turn",
       error: { category: "cancelled", code: "session_stopping", message: "stopping", retryable: false },
-      sequence: 99,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    }, "codex", stopOwner);
+    }, { sequence: 99, owner: stopOwner });
     expect(auditEvents).toEqual([]);
     expect(stopSpy).not.toHaveBeenCalled();
   });
@@ -7250,7 +6636,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const session = b1Session([], "codex");
     const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       sessionSupportsBatchPreparation: false,
       prepareUnreadDelivery: () => prepGate,
     });
@@ -7282,7 +6668,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const session2 = b1Session([], "codex");
     const mgr2 = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, session2),
+      sessionFactory: () => session2,
       sessionSupportsBatchPreparation: false,
       prepareUnreadDelivery: () => prepGate2,
     });
@@ -7318,7 +6704,7 @@ describe("JIT pre-delivery unread preparation", () => {
     });
     const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionFactory: () => session,
       onAgentActivity: ({ state }) => { activities.push(state); },
       onBotAuditEvent: (_id, event) => { auditEvents.push(event); },
     });
@@ -7358,7 +6744,7 @@ describe("JIT pre-delivery unread preparation", () => {
       sessionFactory: (hooks) => {
         const s = b1Session([], "codex");
         sessions.set(hooks.agentId, s);
-        return bindFactorySession(hooks, s);
+        return s;
       },
       onAgentActivity: () => {},
       onAgentIdleSettled: (agentId) => { idleSettled.push(agentId); },
@@ -7397,7 +6783,7 @@ describe("JIT pre-delivery unread preparation", () => {
         if (spawnCount >= 2 && throwOnSecondSpawn) throw new Error("runtime_unavailable");
         return b1PersistentDriver();
       },
-      sessionFactory: (hooks) => bindFactorySession(hooks, s1),
+      sessionFactory: () => s1,
       onUnreadDropped: (agentId, launchId) => { dropped.push({ agentId, launchId }); },
     });
     mgr1.register("bot-exit-throw", { launchId: "l1" });
@@ -7405,10 +6791,7 @@ describe("JIT pre-delivery unread preparation", () => {
     await vi.waitFor(() => expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("running"));
     await s1.fire("runtime_event", { kind: "turn_end", sessionId: "s1" });
     // Enter idle_stop so a queued wake stays in agent.inbox and spawns on exit!
-    (mgr1 as unknown as { dispatch(event: object): void }).dispatch({
-      type: "tick",
-      nowMs: Date.now() + 60 * 60_000,
-    });
+    dispatchTick(mgr1, Date.now() + 60 * 60_000);
     await vi.waitFor(() => expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("stopping"));
     throwOnSecondSpawn = true;
     mgr1.deliver("bot-exit-throw", { id: "m2", seq: 2, text: "queued", includeWakeFooter: true, unreadLaunchId: "l2_queued" });
@@ -7426,10 +6809,10 @@ describe("JIT pre-delivery unread preparation", () => {
     let s2Spawns = 0;
     const mgr2 = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => {
+      sessionFactory: () => {
         s2Spawns += 1;
-        const bound = bindFactorySession(hooks, s2Spawns === 1 ? s2 : b1Session([], "codex"));
-        return s2Spawns === 1 ? Object.assign({}, bound, { closed: rejectedClosed }) : bound;
+        const chosen = s2Spawns === 1 ? s2 : b1Session([], "codex");
+        return s2Spawns === 1 ? Object.assign({}, chosen, { closed: rejectedClosed }) : chosen;
       },
       onSessionBoundaryReset: (agentId, opts) => { resets.push({ agentId, ...opts }); },
     });
@@ -7446,12 +6829,9 @@ describe("JIT pre-delivery unread preparation", () => {
     const s3Dropped: string[] = [];
     const mgr3 = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => {
-        const bound = bindFactorySession(hooks, s3);
-        return Object.assign({}, bound, {
-          start: () => Promise.reject(Object.assign(new Error("start boom"), { code: "start_boom" })),
-        });
-      },
+      sessionFactory: () => Object.assign({}, s3, {
+        start: () => Promise.reject(Object.assign(new Error("start boom"), { code: "start_boom" })),
+      }),
       prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "hi", includeWakeFooter: false }),
       onUnreadDropped: (_id, launchId) => { if (launchId) s3Dropped.push(launchId); },
     });
@@ -7465,7 +6845,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const s4 = b1Session([], "codex");
     const mgr4 = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, s4),
+      sessionFactory: () => s4,
       onBotAuditEvent: (_id, ev) => { if (ev.kind === "error") audits.push({ scope: ev.payload.scope, code: ev.payload.code }); },
     });
     mgr4.register("bot-hs", { launchId: "l_hs" });
@@ -7502,7 +6882,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const s5 = b1Session([], "codex");
     const mgr5 = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, s5),
+      sessionFactory: () => s5,
       now: () => nowIdle,
       idleTimeoutMs: 50,
       onSessionBoundaryReset: (agentId, opts) => { idleResets.push({ agentId, ...opts }); },
@@ -7512,7 +6892,7 @@ describe("JIT pre-delivery unread preparation", () => {
     await vi.waitFor(() => expect(mgr5.snapshot().agents["bot-hib"]?.status).toBe("running"));
     await s5.fire("runtime_event", { kind: "turn_end", sessionId: "s_hib" });
     nowIdle += 100;
-    (mgr5 as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: nowIdle });
+    dispatchTick(mgr5, nowIdle);
     expect(idleResets).toEqual([{ agentId: "bot-hib", preservePending: true }]);
   });
 
@@ -7523,12 +6903,9 @@ describe("JIT pre-delivery unread preparation", () => {
     const mgrSync = createTestManager({
       driverFor: () => b1PersistentDriver(),
       sessionSupportsBatchPreparation: false,
-      sessionFactory: (hooks) => {
-        const bound = bindFactorySession(hooks, sSync);
-        return Object.assign({}, bound, {
-          start: () => { throw Object.assign(new Error("sync start boom"), { code: "sync_boom" }); },
-        });
-      },
+      sessionFactory: () => Object.assign({}, sSync, {
+        start: () => { throw Object.assign(new Error("sync start boom"), { code: "sync_boom" }); },
+      }),
       prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "hi", includeWakeFooter: false }),
     });
     mgrSync.register("bot-sync-throw", { launchId: "l_sync" });
@@ -7545,7 +6922,7 @@ describe("JIT pre-delivery unread preparation", () => {
         if (driverCalls >= 2) throw new Error("respawn driver unavailable");
         return b1PersistentDriver();
       },
-      sessionFactory: (hooks) => bindFactorySession(hooks, sExit),
+      sessionFactory: () => sExit,
       onUnreadDropped: (_id, launchId, retryable) => {
         if (launchId) droppedOnThrow.push({ launchId, retryable: Boolean(retryable) });
       },
@@ -7571,7 +6948,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const sRegStop = vi.spyOn(sReg, "stop");
     const mgrReg = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, sReg),
+      sessionFactory: () => sReg,
     });
     mgrReg.register("bot-reg-rc", {
       launchId: "l_r1",
@@ -7605,13 +6982,12 @@ describe("JIT pre-delivery unread preparation", () => {
     let openCount = 0;
     const mgrSpawn = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => {
+      sessionFactory: () => {
         openCount += 1;
         if (openCount === 1) {
-          const bound = bindFactorySession(hooks, sSpawn1);
-          return new Promise<typeof bound>((res) => { releaseOpen = () => res(bound); }) as never;
+          return new Promise<typeof sSpawn1>((res) => { releaseOpen = () => res(sSpawn1); }) as never;
         }
-        return bindFactorySession(hooks, b1Session([], "codex"));
+        return b1Session([], "codex");
       },
     });
     mgrSpawn.register("bot-open-rc", { launchId: "l_o1", runtimeConfig: cfg(1, "gpt-5.4") });
@@ -7630,9 +7006,9 @@ describe("JIT pre-delivery unread preparation", () => {
     let sIdx = 0;
     const mgrOwn = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => {
+      sessionFactory: () => {
         sIdx += 1;
-        return bindFactorySession(hooks, sIdx === 1 ? sOld : sNew);
+        return sIdx === 1 ? sOld : sNew;
       },
     });
     mgrOwn.register("bot-own-rc", { launchId: "l_w1", runtimeConfig: cfg(1, "gpt-5.4") });
@@ -7658,7 +7034,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const sActStop = vi.spyOn(sAct, "stop");
     const mgrAct = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, sAct),
+      sessionFactory: () => sAct,
     });
     mgrAct.register("bot-act-rc", { launchId: "l_a1", runtimeConfig: cfg(1, "gpt-5.4") });
     mgrAct.deliver("bot-act-rc", { id: "m_a1", seq: 1, text: "t1" });
@@ -7679,7 +7055,7 @@ describe("JIT pre-delivery unread preparation", () => {
     let nowOrd = 1_000;
     const mgrOrd = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, sOrd),
+      sessionFactory: () => sOrd,
       now: () => nowOrd,
       staleThresholdMs: 50,
       onSessionBoundaryReset: () => { order.push("boundary_reset"); },
@@ -7688,7 +7064,7 @@ describe("JIT pre-delivery unread preparation", () => {
     mgrOrd.deliver("bot-ord", { id: "m_ord", seq: 1, text: "hi" });
     await vi.waitFor(() => expect(mgrOrd.snapshot().agents["bot-ord"]?.status).toBe("running"));
     nowOrd += 100;
-    (mgrOrd as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: nowOrd });
+    dispatchTick(mgrOrd, nowOrd);
     expect(order).toEqual(["boundary_reset", "session.stop"]);
 
     // 5. Sync throw in batch/direct session.start() cleans up sessions map & stops leaked session (failedOpen).
@@ -7697,12 +7073,9 @@ describe("JIT pre-delivery unread preparation", () => {
     const mgrLeak = createTestManager({
       driverFor: () => b1PersistentDriver(),
       sessionSupportsBatchPreparation: true,
-      sessionFactory: (hooks) => {
-        const bound = bindFactorySession(hooks, sLeak);
-        return Object.assign({}, bound, {
-          start: () => { throw Object.assign(new Error("sync open throw"), { code: "sync_open_boom" }); },
-        });
-      },
+      sessionFactory: () => Object.assign({}, sLeak, {
+        start: () => { throw Object.assign(new Error("sync open throw"), { code: "sync_open_boom" }); },
+      }),
     });
     mgrLeak.register("bot-leak", { launchId: "l_lk" });
     mgrLeak.deliver("bot-leak", { id: "m_lk", seq: 1, text: "hi" });
@@ -7715,7 +7088,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const sEv = b1Session([], "codex");
     const mgrEv = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: (hooks) => bindFactorySession(hooks, sEv),
+      sessionFactory: () => sEv,
     });
     mgrEv.register("bot-ev-crash", { launchId: "l_ev1" });
     mgrEv.deliver("bot-ev-crash", { id: "m_ev_root", seq: 1, text: "root" });
@@ -7749,7 +7122,7 @@ describe("JIT pre-delivery unread preparation", () => {
       },
       sessionFactory: (hooks) => {
         capturedPrepareBatch = hooks.prepareDeliveryBatch as typeof capturedPrepareBatch;
-        return bindFactorySession(hooks, sBatch);
+        return sBatch;
       },
     });
     mgrBatch.register("bot-batch-launch", { launchId: "l_root" });

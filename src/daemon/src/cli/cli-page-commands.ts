@@ -87,19 +87,23 @@ async function resolveSlidesCover(
   return preview.captureLocalSlidesPreview(input);
 }
 
-async function uploadSlidesCoverWithRollback(
+async function uploadCoverWithRollback(
   api: ServerApi,
   pageId: string,
   cover: { data: Uint8Array; contentType: string },
+  opts: { kind: "Slides" | "Page"; isUpdate?: boolean },
 ) {
   try {
     await withTransientMutationRetry(() => api.pageCover({ id: pageId, data: cover.data, contentType: cover.contentType }));
   } catch (error) {
+    if (opts.isUpdate) {
+      throw new CliError(`${opts.kind} ${pageId} was updated; cover upload failed: ${(error as Error).message}. Retry with page upload --id ${pageId} --dir <dir> --cover <image>.`);
+    }
     const rolledBack = await api.pageDelete({ id: pageId }).then(() => true, () => false);
     if (rolledBack) {
-      throw new CliError(`page upload: cover upload failed (${(error as Error).message}); rolled back Slides creation. Retry page upload.`);
+      throw new CliError(`page upload: cover upload failed (${(error as Error).message}); rolled back ${opts.kind} creation. Retry page upload.`);
     }
-    throw new CliError(`Slides ${pageId} was created; cover upload failed: ${(error as Error).message}. Delete it with page delete --id ${pageId} and re-upload.`);
+    throw new CliError(`${opts.kind} ${pageId} was created; cover upload failed: ${(error as Error).message}. Delete it with page delete --id ${pageId} and re-upload.`);
   }
 }
 
@@ -124,7 +128,7 @@ async function uploadSlidesSource(
     const markdown = new TextDecoder("utf-8").decode(mdBytes);
     const cover = await resolveSlidesCover({ markdown, title }, options.coverFile);
     const page = await uploadMarkdownFile(api, agent, full, "slides", { title });
-    if (cover) await uploadSlidesCoverWithRollback(api, page.id, cover);
+    if (cover) await uploadCoverWithRollback(api, page.id, cover, { kind: "Slides" });
     return page;
   }
   if (!stat.isDirectory()) throw new CliError("page upload: --slides must be a Markdown file or directory");
@@ -185,7 +189,7 @@ async function uploadSlidesSource(
     type: "slides",
     ...(title ? { title } : {}),
   }));
-  if (cover) await uploadSlidesCoverWithRollback(api, page.id, cover);
+  if (cover) await uploadCoverWithRollback(api, page.id, cover, { kind: "Slides" });
   return page;
 }
 
@@ -248,20 +252,7 @@ async function uploadPageDirectory(
         archiveAttachmentId: uploaded.id,
         ...(title ? { title } : {}),
       }));
-  if (cover) {
-    try {
-      await withTransientMutationRetry(() => api.pageCover({ id: page.id, data: cover.data, contentType: cover.contentType }));
-    } catch (error) {
-      if (options.id) {
-        throw new CliError(`Page ${page.id} was updated; cover upload failed: ${(error as Error).message}. Retry with page upload --id ${page.id} --dir <dir> --cover <image>.`);
-      }
-      const rolledBack = await api.pageDelete({ id: page.id }).then(() => true, () => false);
-      if (rolledBack) {
-        throw new CliError(`page upload: cover upload failed (${(error as Error).message}); rolled back Page creation. Retry page upload.`);
-      }
-      throw new CliError(`Page ${page.id} was created; cover upload failed: ${(error as Error).message}. Delete it with page delete --id ${page.id} and re-upload.`);
-    }
-  }
+  if (cover) await uploadCoverWithRollback(api, page.id, cover, { kind: "Page", isUpdate: Boolean(options.id) });
   return page;
 }
 

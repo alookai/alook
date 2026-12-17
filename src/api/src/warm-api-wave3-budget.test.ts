@@ -1,146 +1,18 @@
-import { createHmac } from "node:crypto"
-import { readdirSync, readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { DatabaseSync, type SQLInputValue } from "node:sqlite"
+import type { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
-import { prepareNativeD1BatchStatement } from "../../shared/test/helpers/native-batch-prepare"
 import { app } from "./app"
 import { hashBotWebhookToken } from "./services/bot-webhook-crypto"
 import { requireMessageSurfaceAccess } from "./services/permissions"
+import {
+  createBudgetedD1,
+  createMigratedBudgetSqlite,
+  signBetterAuthSessionCookie,
+} from "../../shared/test/helpers/budget-d1"
 import type { ApiEnv } from "./types"
 
 const TEST_SECRET = "wave3-budget-gate-secret-364"
-const MIGRATIONS_DIR = resolve(import.meta.dirname, "../../web/migrations")
-
-interface Wave3Counters {
-  d1Waves: number
-  d1Rpcs: number
-  d1Batches: number
-  d1Queries: number
-  maxParallelD1Burst: number
-  sqlLog: string[]
-}
-
-function createBudgetedD1(sqlite: DatabaseSync) {
-  const counters: Wave3Counters = {
-    d1Waves: 0,
-    d1Rpcs: 0,
-    d1Batches: 0,
-    d1Queries: 0,
-    maxParallelD1Burst: 0,
-    sqlLog: [],
-  }
-  let inFlight = 0
-  let waveOpen = false
-
-  const enterRpc = async <T>(fn: () => T): Promise<T> => {
-    if (!waveOpen) {
-      counters.d1Waves += 1
-      waveOpen = true
-    }
-    inFlight += 1
-    if (inFlight > counters.maxParallelD1Burst) {
-      counters.maxParallelD1Burst = inFlight
-    }
-    counters.d1Rpcs += 1
-    await Promise.resolve()
-    try {
-      return fn()
-    } finally {
-      inFlight -= 1
-      if (inFlight === 0) waveOpen = false
-    }
-  }
-
-  const normalizeBindings = (args: unknown[]): SQLInputValue[] =>
-    args.map((v) => (typeof v === "boolean" ? Number(v) : (v as SQLInputValue)))
-
-  const d1 = {
-    withSession() {
-      return d1
-    },
-    prepare(sqlText: string) {
-      let params: SQLInputValue[] = []
-      const execSync = (arrays: boolean, batched: boolean) => {
-        counters.d1Queries += 1
-        counters.sqlLog.push(sqlText)
-        const compiled = batched ? prepareNativeD1BatchStatement(sqlite, stmt, sqlText) : sqlite.prepare(sqlText)
-        compiled.setReturnArrays(arrays)
-        return compiled.all(...params)
-      }
-      const stmt = {
-        bind(...args: unknown[]) {
-          params = normalizeBindings(args)
-          return stmt
-        },
-        all() {
-          return enterRpc(() => ({ success: true, results: execSync(false, false), meta: { changes: 0, last_row_id: 0 } }))
-        },
-        first() {
-          return enterRpc(() => {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            const compiled = sqlite.prepare(sqlText)
-            compiled.setReturnArrays(false)
-            return compiled.get(...params) ?? null
-          })
-        },
-        run() {
-          return enterRpc(() => {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            const r = sqlite.prepare(sqlText).run(...params)
-            return { success: true, results: [], meta: { changes: r.changes, last_row_id: r.lastInsertRowid } }
-          })
-        },
-        raw() {
-          return enterRpc(() => execSync(true, false))
-        },
-        _execBatchSync() {
-          const trimmed = sqlText.trimStart().toUpperCase()
-          if (
-            (trimmed.startsWith("INSERT") || trimmed.startsWith("UPDATE") || trimmed.startsWith("DELETE"))
-            && !trimmed.includes("RETURNING")
-          ) {
-            counters.d1Queries += 1
-            counters.sqlLog.push(sqlText)
-            const r = sqlite.prepare(sqlText).run(...params)
-            return { success: true, results: [], meta: { changes: r.changes, last_row_id: r.lastInsertRowid } }
-          }
-          return { success: true, results: execSync(false, true), meta: { changes: 0, last_row_id: 0 } }
-        },
-      }
-      return stmt
-    },
-    async batch(stmts: Array<{ _execBatchSync: () => unknown }>) {
-      counters.d1Batches += 1
-      return enterRpc(() => stmts.map((s) => s._execBatchSync()))
-    },
-    async exec(sqlText: string) {
-      return enterRpc(() => {
-        counters.d1Queries += 1
-        counters.sqlLog.push(sqlText)
-        sqlite.exec(sqlText)
-        return { count: 1, duration: 0 }
-      })
-    },
-  } as unknown as D1Database
-
-  const reset = () => {
-    counters.d1Waves = 0
-    counters.d1Rpcs = 0
-    counters.d1Batches = 0
-    counters.d1Queries = 0
-    counters.maxParallelD1Burst = 0
-    counters.sqlLog.length = 0
-    inFlight = 0
-    waveOpen = false
-  }
-
-  return { d1, counters, reset }
-}
 
 function createDeferred() {
   let resolveFn!: () => void
@@ -180,8 +52,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   const oldIso = new Date(nowMs - 3_600_000).toISOString()
   const futureIso = new Date(nowMs + 30 * 86_400_000).toISOString()
 
-  const signCookie = (token: string) =>
-    `better-auth.session_token=${encodeURIComponent(token + "." + createHmac("sha256", TEST_SECRET).update(token).digest("base64"))}`
+  const signCookie = (token: string) => signBetterAuthSessionCookie(token, TEST_SECRET)
 
   const humanHeaders = (token = "tok-alice", extra?: Record<string, string>) => ({
     cookie: signCookie(token),
@@ -215,11 +86,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   }
 
   beforeAll(async () => {
-    sqlite = new DatabaseSync(":memory:")
-    sqlite.exec("PRAGMA foreign_keys = ON;")
-    for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {
-      sqlite.exec(readFileSync(resolve(MIGRATIONS_DIR, file), "utf8"))
-    }
+    sqlite = createMigratedBudgetSqlite()
 
     const insertUser = sqlite.prepare(
       `INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt)

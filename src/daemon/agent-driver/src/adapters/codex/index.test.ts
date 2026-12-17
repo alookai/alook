@@ -70,6 +70,32 @@ function baseCtx(): AdapterLaunchContext {
   });
 }
 
+function rpcWrites(proc: unknown, method?: string): Array<Record<string, any>> {
+  const stdin = (proc as { stdin: { write: ReturnType<typeof vi.fn> } }).stdin;
+  const parsed = stdin.write.mock.calls.map((c) => JSON.parse((c[0] as string).trim()) as Record<string, any>);
+  return method ? parsed.filter((message) => message.method === method) : parsed;
+}
+
+async function spawnReadyCodex(
+  threadId?: string,
+  ctxOverrides: Partial<AdapterLaunchContext> = {},
+) {
+  const driver = new CodexDriver();
+  const { process: proc } = await driver.spawn({ ...baseCtx(), ...ctxOverrides });
+  await Promise.resolve();
+  if (threadId) driver.normalizeLine(threadStartResult(threadId));
+  return { driver, proc };
+}
+
+async function withFakeTimers(fn: () => Promise<void>): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    await fn();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function probingProcess(
   respond: (request: Record<string, any>) => Record<string, unknown>,
 ) {
@@ -202,9 +228,9 @@ describe("CodexDriver reasoning catalog probe", () => {
       },
     });
 
-    const requests = proc.stdin.write.mock.calls.map(([line]) => JSON.parse(line.trim()));
+    const requests = rpcWrites(proc);
     expect(requests.map((request) => request.method)).toEqual(["initialize", "model/list", "model/list"]);
-    expect(requests[2].params.cursor).toBe("next");
+    expect(requests[2]!.params.cursor).toBe("next");
     expect(proc.kill).toHaveBeenCalledWith("SIGTERM");
   });
 
@@ -379,44 +405,34 @@ describe("CodexDriver reasoning catalog probe", () => {
     });
   });
 
-  it.each(["codex-app", "codex-cli"] as const)("accepts a native catalog arriving after five seconds for %s", async (backend) => {
-    vi.useFakeTimers();
-    try {
-      runtimeMocks.resolveCodexCommand.mockReturnValueOnce("/selected/codex");
-      const proc = probingProcess(() => ({ id: -1 }));
-      proc.stdin.write = vi.fn((line: string) => {
-        const request = JSON.parse(line.trim()) as { id: number; method: string };
-        setTimeout(() => proc.stdout.emit("data", Buffer.from(JSON.stringify({ id: request.id,
-          result: request.method === "initialize" ? {} : { data: [{ id: "native-model", supportedReasoningEfforts: [] }], nextCursor: null },
-        }) + "\n")), request.method === "initialize" ? 0 : 5_200);
-        return true;
-      });
-      runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
-      const pending = new CodexDriver(backend).probe();
-      await vi.advanceTimersByTimeAsync(5_201);
-      await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: { models: [{ id: "native-model" }] } });
-      expect(proc.kill).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it.each(["codex-app", "codex-cli"] as const)("accepts a native catalog arriving after five seconds for %s", (backend) => withFakeTimers(async () => {
+    runtimeMocks.resolveCodexCommand.mockReturnValueOnce("/selected/codex");
+    const proc = probingProcess(() => ({ id: -1 }));
+    proc.stdin.write = vi.fn((line: string) => {
+      const request = JSON.parse(line.trim()) as { id: number; method: string };
+      setTimeout(() => proc.stdout.emit("data", Buffer.from(JSON.stringify({ id: request.id,
+        result: request.method === "initialize" ? {} : { data: [{ id: "native-model", supportedReasoningEfforts: [] }], nextCursor: null },
+      }) + "\n")), request.method === "initialize" ? 0 : 5_200);
+      return true;
+    });
+    runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
+    const pending = new CodexDriver(backend).probe();
+    await vi.advanceTimersByTimeAsync(5_201);
+    await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: { models: [{ id: "native-model" }] } });
+    expect(proc.kill).toHaveBeenCalledOnce();
+  }));
 
-  it("times out a silent catalog process", async () => {
-    vi.useFakeTimers();
-    try {
-      const proc = simpleProcess() as ReturnType<typeof simpleProcess> & { stdout: EventEmitter };
-      proc.stdout = new EventEmitter();
-      runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
+  it("times out a silent catalog process", () => withFakeTimers(async () => {
+    const proc = simpleProcess() as ReturnType<typeof simpleProcess> & { stdout: EventEmitter };
+    proc.stdout = new EventEmitter();
+    runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
 
-      const pending = new CodexDriver().probe();
-      await vi.advanceTimersByTimeAsync(10_000);
+    const pending = new CodexDriver().probe();
+    await vi.advanceTimersByTimeAsync(10_000);
 
-      await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: undefined });
-      expect(proc.kill).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: undefined });
+    expect(proc.kill).toHaveBeenCalledOnce();
+  }));
 
   it("settles only once when catalog process error and exit race", async () => {
     const proc = simpleProcess() as ReturnType<typeof simpleProcess> & { stdout: EventEmitter; pid: number };
@@ -437,15 +453,8 @@ describe("CodexDriver reasoning catalog probe", () => {
 
 describe("CodexDriver initialize payload", () => {
   it("sends alook-daemon identity via clientInfo (matches Codex's schema)", async () => {
-    const driver = new CodexDriver();
-    const ctx = baseCtx();
-    const { process: proc } = await driver.spawn(ctx);
-    // Codex writes on queueMicrotask — flush.
-    await Promise.resolve();
-
-    const stdin = (proc as unknown as { stdin: { write: ReturnType<typeof vi.fn> } }).stdin;
-    const firstCall = stdin.write.mock.calls[0][0] as string;
-    const initPayload = JSON.parse(firstCall.trim());
+    const { proc } = await spawnReadyCodex();
+    const initPayload = rpcWrites(proc)[0]!;
 
     expect(initPayload.jsonrpc).toBe("2.0");
     expect(initPayload.method).toBe("initialize");
@@ -453,52 +462,31 @@ describe("CodexDriver initialize payload", () => {
   });
 
   it("passes an explicit effort on fresh launch and omits Default", async () => {
-    const explicit = new CodexDriver();
-    const explicitCtx = baseCtx();
-    explicitCtx.config.runtimeConfig = {
-      model: { kind: "default" },
-      mode: "default",
-      reasoningEffort: "ultra",
-    };
-    const { process: explicitProc } = await explicit.spawn(explicitCtx);
-    await Promise.resolve();
-    const explicitStart = stdinWrites(explicitProc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "thread/start");
-    expect(explicitStart.params.config).toEqual({ model_reasoning_effort: "ultra" });
+    const { proc: explicitProc } = await spawnReadyCodex(undefined, {
+      config: { runtimeConfig: { model: { kind: "default" }, mode: "default", reasoningEffort: "ultra" } },
+    });
+    expect(rpcWrites(explicitProc, "thread/start")[0]!.params.config).toEqual({ model_reasoning_effort: "ultra" });
 
-    const defaults = new CodexDriver();
-    const defaultCtx = baseCtx();
-    defaultCtx.config.runtimeConfig = {
-      model: { kind: "default" },
-      mode: "default",
-    };
-    const { process: defaultProc } = await defaults.spawn(defaultCtx);
-    await Promise.resolve();
-    const defaultStart = stdinWrites(defaultProc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "thread/start");
-    expect(defaultStart.params.config).toBeUndefined();
+    const { proc: defaultProc } = await spawnReadyCodex(undefined, {
+      config: { runtimeConfig: { model: { kind: "default" }, mode: "default" } },
+    });
+    expect(rpcWrites(defaultProc, "thread/start")[0]!.params.config).toBeUndefined();
   });
 
   it("reads the account before requesting its quota snapshot", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
+    const { driver, proc } = await spawnReadyCodex();
 
-    const beforeAccount = stdinWrites(proc).map((line) => JSON.parse(line.trim()));
-    const accountRead = beforeAccount.find((message) => message.method === "account/read");
+    const accountRead = rpcWrites(proc, "account/read")[0];
     expect(accountRead).toBeDefined();
-    expect(beforeAccount.some((message) => message.method === "account/rateLimits/read")).toBe(false);
+    expect(rpcWrites(proc, "account/rateLimits/read")).toHaveLength(0);
 
     driver.normalizeLine(JSON.stringify({
       jsonrpc: "2.0",
-      id: accountRead.id,
+      id: accountRead!.id,
       result: { account: { type: "chatgpt", email: "user@example.com", planType: "pro" } },
     }));
 
-    const afterAccount = stdinWrites(proc).map((line) => JSON.parse(line.trim()));
-    expect(afterAccount.filter((message) => message.method === "account/rateLimits/read")).toHaveLength(1);
+    expect(rpcWrites(proc, "account/rateLimits/read")).toHaveLength(1);
   });
 });
 
@@ -514,79 +502,51 @@ function threadStartedNotif(threadId: string): string {
   return JSON.stringify({ jsonrpc: "2.0", method: "thread/started", params: { thread: { id: threadId } } });
 }
 
-function stdinWrites(proc: unknown): string[] {
-  const stdin = (proc as { stdin: { write: ReturnType<typeof vi.fn> } }).stdin;
-  return stdin.write.mock.calls.map((c) => c[0] as string);
-}
-function turnStarts(writes: string[]): any[] {
-  return writes
-    .map((w) => JSON.parse(w.trim()))
-    .filter((m) => m.method === "turn/start");
-}
-
 describe("CodexDriver initial-prompt delivery", () => {
   it("submits the initial prompt as a turn/start once the thread id is adopted", async () => {
-    const driver = new CodexDriver();
-    const ctx = baseCtx(); // prompt: "hi"
-    const { process: proc } = await driver.spawn(ctx);
-    await Promise.resolve(); // flush handshake microtask
+    const { driver, proc } = await spawnReadyCodex();
 
     // Before the thread is adopted, no turn/start yet — only the handshake.
-    expect(turnStarts(stdinWrites(proc))).toHaveLength(0);
+    expect(rpcWrites(proc, "turn/start")).toHaveLength(0);
 
     // Feed the thread/start result → thread adopted → prompt delivered.
     driver.normalizeLine(threadStartResult("th_abc"));
 
-    const turns = turnStarts(stdinWrites(proc));
+    const turns = rpcWrites(proc, "turn/start");
     expect(turns).toHaveLength(1);
-    expect(turns[0].params.threadId).toBe("th_abc");
-    expect(turns[0].params.input).toEqual([{ type: "text", text: "hi" }]);
+    expect(turns[0]!.params.threadId).toBe("th_abc");
+    expect(turns[0]!.params.input).toEqual([{ type: "text", text: "hi" }]);
   });
 
   it("delivers the prompt exactly once despite the double session_init (result + thread/started)", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-
-    driver.normalizeLine(threadStartResult("th_abc")); // session_init #1
+    const { driver, proc } = await spawnReadyCodex("th_abc");
     driver.normalizeLine(threadStartedNotif("th_abc")); // session_init #2 (same thread)
 
-    expect(turnStarts(stdinWrites(proc))).toHaveLength(1);
+    expect(rpcWrites(proc, "turn/start")).toHaveLength(1);
   });
 
   it("resumes without returning history and delivers the prompt once on the original thread", async () => {
-    const driver = new CodexDriver();
-    const ctx = baseCtx();
-    ctx.config = { sessionId: "th_prior" }; // resuming
-    const { process: proc } = await driver.spawn(ctx);
-    await Promise.resolve();
+    const { driver, proc } = await spawnReadyCodex(undefined, { config: { sessionId: "th_prior" } });
 
-    const requests = stdinWrites(proc).map((line) => JSON.parse(line.trim()));
-    expect(requests.filter((request) => request.method === "thread/resume")).toEqual([
+    expect(rpcWrites(proc, "thread/resume")).toEqual([
       expect.objectContaining({ params: expect.objectContaining({ threadId: "th_prior", excludeTurns: true }) }),
     ]);
-    expect(requests.some((request) => request.method === "thread/start")).toBe(false);
-    expect(turnStarts(stdinWrites(proc))).toEqual([]);
+    expect(rpcWrites(proc, "thread/start")).toHaveLength(0);
+    expect(rpcWrites(proc, "turn/start")).toEqual([]);
 
     driver.normalizeLine(threadStartResult("th_prior"));
     driver.normalizeLine(threadStartedNotif("th_prior"));
 
-    const turns = turnStarts(stdinWrites(proc));
+    const turns = rpcWrites(proc, "turn/start");
     expect(turns).toHaveLength(1);
-    expect(turns[0].params.threadId).toBe("th_prior");
-    expect(turns[0].params.input).toEqual([{ type: "text", text: "hi" }]);
+    expect(turns[0]!.params.threadId).toBe("th_prior");
+    expect(turns[0]!.params.input).toEqual([{ type: "text", text: "hi" }]);
   });
 
   it("does not start a turn when the prompt is empty (a bare wake)", async () => {
-    const driver = new CodexDriver();
-    const ctx = baseCtx();
-    ctx.prompt = "   "; // whitespace-only → treated as no prompt
-    const { process: proc } = await driver.spawn(ctx);
-    await Promise.resolve();
+    const { proc } = await spawnReadyCodex("th_abc", { prompt: "   " });
 
-    driver.normalizeLine(threadStartResult("th_abc"));
-
-    expect(turnStarts(stdinWrites(proc))).toHaveLength(0);
+    expect(rpcWrites(proc, "turn/start")).toHaveLength(0);
   });
 });
 
@@ -594,39 +554,25 @@ describe("CodexDriver initial-prompt delivery", () => {
 function missingRolloutError(message = "no rollout found for thread id th_prior"): string {
   return JSON.stringify({ jsonrpc: "2.0", id: 2, error: { message } });
 }
-function threadStarts(writes: string[]): any[] {
-  return writes.map((w) => JSON.parse(w.trim())).filter((m) => m.method === "thread/start");
-}
 
 describe("CodexDriver missing-rollout resume recovery", () => {
   it.each(["no rollout found for thread id th_prior", "not found for requested rollout"])("requires reset instead of replacing a missing rollout: %s", async (message) => {
-    const driver = new CodexDriver();
-    const ctx = baseCtx();
-    ctx.config = { sessionId: "th_prior" };
-    const { process: proc } = await driver.spawn(ctx);
-    await Promise.resolve();
+    const { driver, proc } = await spawnReadyCodex(undefined, { config: { sessionId: "th_prior" } });
     expect(driver.normalizeLine(missingRolloutError(message))).toEqual([
       expect.objectContaining({ kind: "error", code: "reset_required" }),
     ]);
-    expect(threadStarts(stdinWrites(proc))).toEqual([]);
+    expect(rpcWrites(proc, "thread/start")).toEqual([]);
     driver.normalizeLine(threadStartResult("th_fresh"));
-    expect(turnStarts(stdinWrites(proc))).toEqual([]);
+    expect(rpcWrites(proc, "turn/start")).toEqual([]);
   });
 
   it("a successful resume does NOT trigger the fallback (no spurious fresh thread/start)", async () => {
-    const driver = new CodexDriver();
-    const ctx = baseCtx();
-    ctx.config = { sessionId: "th_prior" };
-    const { process: proc } = await driver.spawn(ctx);
-    await Promise.resolve();
-
-    // Resume succeeds → session_init for the resumed thread.
-    driver.normalizeLine(threadStartResult("th_prior"));
+    const { proc } = await spawnReadyCodex("th_prior", { config: { sessionId: "th_prior" } });
 
     // No fallback thread/start — only the handshake's thread/resume happened.
-    expect(threadStarts(stdinWrites(proc))).toHaveLength(0);
+    expect(rpcWrites(proc, "thread/start")).toHaveLength(0);
     // And the prompt was delivered on the resumed thread.
-    expect(turnStarts(stdinWrites(proc))).toHaveLength(1);
+    expect(rpcWrites(proc, "turn/start")).toHaveLength(1);
   });
 });
 
@@ -682,36 +628,21 @@ describe("CodexDriver encodeMessage — turn/steer expectedTurnId", () => {
 
 describe("CodexDriver native turn interrupt", () => {
   it("interrupts the active turn over JSON-RPC without signaling the app-server", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_interrupt"));
+    const { driver, proc } = await spawnReadyCodex("th_interrupt");
     driver.normalizeLine(JSON.stringify({
       jsonrpc: "2.0",
       method: "turn/started",
       params: { threadId: "th_interrupt", turn: { id: "turn_active" } },
     }));
 
-    await expect(driver.interrupt(
-      { requestId: "owner-1", reason: "owner_request" },
-      proc,
-    )).resolves.toBe(true);
-    const request = stdinWrites(proc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "turn/interrupt");
-    expect(request.params).toEqual({ threadId: "th_interrupt", turnId: "turn_active" });
+    await expect(driver.interrupt({ requestId: "owner-1", reason: "owner_request" }, proc)).resolves.toBe(true);
+    expect(rpcWrites(proc, "turn/interrupt")[0]!.params).toEqual({ threadId: "th_interrupt", turnId: "turn_active" });
     expect((proc as unknown as ReturnType<typeof simpleProcess>).kill).not.toHaveBeenCalled();
   });
 
   it("does not send an interrupt without an active turn or after its terminal event", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_interrupt"));
-    await expect(driver.interrupt(
-      { requestId: "before", reason: "owner_request" },
-      proc,
-    )).resolves.toBe(false);
+    const { driver, proc } = await spawnReadyCodex("th_interrupt");
+    await expect(driver.interrupt({ requestId: "before", reason: "owner_request" }, proc)).resolves.toBe(false);
 
     driver.normalizeLine(JSON.stringify({
       jsonrpc: "2.0",
@@ -723,15 +654,9 @@ describe("CodexDriver native turn interrupt", () => {
       method: "turn/completed",
       params: { threadId: "th_interrupt", turn: { id: "turn_done", status: "completed" } },
     }));
-    await expect(driver.interrupt(
-      { requestId: "after", reason: "owner_request" },
-      proc,
-    )).resolves.toBe(false);
+    await expect(driver.interrupt({ requestId: "after", reason: "owner_request" }, proc)).resolves.toBe(false);
 
-    const interrupts = stdinWrites(proc)
-      .map((write) => JSON.parse(write.trim()))
-      .filter((message) => message.method === "turn/interrupt");
-    expect(interrupts).toHaveLength(0);
+    expect(rpcWrites(proc, "turn/interrupt")).toHaveLength(0);
   });
 });
 
@@ -744,30 +669,20 @@ describe("CodexDriver live reasoning settings", () => {
   });
 
   it("correlates an explicit effort update by JSON-RPC id", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_settings"));
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
     const pending = driver.updateSettings({ reasoningEffort: "xhigh" });
-    const request = stdinWrites(proc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "thread/settings/update");
+    const request = rpcWrites(proc, "thread/settings/update")[0]!;
     expect(request.params).toEqual({ threadId: "th_settings", effort: "xhigh" });
     expect(driver.normalizeLine(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }))).toEqual([]);
     await expect(pending).resolves.toEqual({ status: "acknowledged", effective: "next_turn" });
   });
 
   it("sends null to restore Default and classifies method-not-found as unsupported", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_settings"));
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
     const pending = driver.updateSettings({ reasoningEffort: null });
-    const request = stdinWrites(proc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "thread/settings/update");
+    const request = rpcWrites(proc, "thread/settings/update")[0]!;
     expect(request.params).toEqual({ threadId: "th_settings", effort: null });
     driver.normalizeLine(JSON.stringify({
       jsonrpc: "2.0",
@@ -781,15 +696,10 @@ describe("CodexDriver live reasoning settings", () => {
   });
 
   it("maps a non-method RPC rejection to a sanitized retryable failure", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_settings"));
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
     const pending = driver.updateSettings({ reasoningEffort: "high" });
-    const request = stdinWrites(proc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "thread/settings/update");
+    const request = rpcWrites(proc, "thread/settings/update")[0]!;
     driver.normalizeLine(JSON.stringify({
       jsonrpc: "2.0",
       id: request.id,
@@ -808,15 +718,10 @@ describe("CodexDriver live reasoning settings", () => {
   });
 
   it("uses the fallback rejection message when the RPC error has no string message", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_settings"));
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
     const pending = driver.updateSettings({ reasoningEffort: "high" });
-    const request = stdinWrites(proc)
-      .map((write) => JSON.parse(write.trim()))
-      .find((message) => message.method === "thread/settings/update");
+    const request = rpcWrites(proc, "thread/settings/update")[0]!;
     driver.normalizeLine(JSON.stringify({
       jsonrpc: "2.0",
       id: request.id,
@@ -830,10 +735,7 @@ describe("CodexDriver live reasoning settings", () => {
   });
 
   it("maps a synchronous settings write failure to a retryable result", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_settings"));
+    const { driver, proc } = await spawnReadyCodex("th_settings");
     const stdin = (proc as unknown as { stdin: { write: ReturnType<typeof vi.fn> } }).stdin;
     stdin.write.mockImplementationOnce(() => {
       throw new Error("write exploded");
@@ -852,10 +754,7 @@ describe("CodexDriver live reasoning settings", () => {
   });
 
   it("fails an in-flight update immediately when the Codex process exits", async () => {
-    const driver = new CodexDriver();
-    const { process: proc } = await driver.spawn(baseCtx());
-    await Promise.resolve();
-    driver.normalizeLine(threadStartResult("th_settings"));
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
     const pending = driver.updateSettings({ reasoningEffort: "minimal" });
     (proc as unknown as EventEmitter).emit("exit", 1, null);
@@ -866,47 +765,29 @@ describe("CodexDriver live reasoning settings", () => {
     });
   });
 
-  it("times out an unacknowledged update", async () => {
-    vi.useFakeTimers();
-    try {
-      const driver = new CodexDriver();
-      const { process: proc } = await driver.spawn(baseCtx());
-      await Promise.resolve();
-      driver.normalizeLine(threadStartResult("th_settings"));
+  it("times out an unacknowledged update", () => withFakeTimers(async () => {
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
-      const pending = driver.updateSettings({ reasoningEffort: "minimal" });
-      await vi.advanceTimersByTimeAsync(5_000);
+    const pending = driver.updateSettings({ reasoningEffort: "minimal" });
+    await vi.advanceTimersByTimeAsync(5_000);
 
-      await expect(pending).resolves.toMatchObject({
-        status: "failed",
-        error: { category: "timeout", code: "settings_update_timeout", retryable: true },
-      });
-      expect(proc).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    await expect(pending).resolves.toMatchObject({
+      status: "failed",
+      error: { category: "timeout", code: "settings_update_timeout", retryable: true },
+    });
+    expect(proc).toBeTruthy();
+  }));
 
-  it("ignores a timeout after its pending correlation was already removed", async () => {
-    vi.useFakeTimers();
-    try {
-      const driver = new CodexDriver();
-      const { process: proc } = await driver.spawn(baseCtx());
-      await Promise.resolve();
-      driver.normalizeLine(threadStartResult("th_settings"));
+  it("ignores a timeout after its pending correlation was already removed", () => withFakeTimers(async () => {
+    const { driver, proc } = await spawnReadyCodex("th_settings");
 
-      void driver.updateSettings({ reasoningEffort: "minimal" });
-      const request = stdinWrites(proc)
-        .map((write) => JSON.parse(write.trim()))
-        .find((message) => message.method === "thread/settings/update");
-      (driver as unknown as { pendingSettingsUpdates: Map<number, unknown> })
-        .pendingSettingsUpdates.delete(request.id);
+    void driver.updateSettings({ reasoningEffort: "minimal" });
+    const request = rpcWrites(proc, "thread/settings/update")[0]!;
+    (driver as unknown as { pendingSettingsUpdates: Map<number, unknown> })
+      .pendingSettingsUpdates.delete(request.id);
 
-      await vi.advanceTimersByTimeAsync(5_000);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    await vi.advanceTimersByTimeAsync(5_000);
+  }));
 });
 
 it("keeps CLI installation healthy but discards a successful catalog after cleanup rejection", async () => {

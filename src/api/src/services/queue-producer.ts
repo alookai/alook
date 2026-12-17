@@ -12,7 +12,7 @@ const log = createLogger({ service: "api-queue-producer" })
 const QUEUE_BATCH_SIZE = 100
 const QUEUE_MAX_CONCURRENCY = 6
 
-export interface ApiQueueTransport {
+interface ApiQueueTransport {
   send(tasks: AlookQueueTask[]): Promise<void>
 }
 
@@ -37,7 +37,7 @@ function parsePartialFailure(value: unknown, tasks: AlookQueueTask[]): AlookQueu
   })
 }
 
-export function createQueueTransport(queue: Queue<AlookQueueTask>): ApiQueueTransport {
+function createQueueTransport(queue: Queue<AlookQueueTask>): ApiQueueTransport {
   return {
     async send(tasks) {
       await queue.sendBatch(tasks.map((body) => ({ body, contentType: "json" })))
@@ -45,7 +45,7 @@ export function createQueueTransport(queue: Queue<AlookQueueTask>): ApiQueueTran
   }
 }
 
-export function createDevHttpQueueTransport(env: ApiQueueEnv): ApiQueueTransport {
+function createDevHttpQueueTransport(env: ApiQueueEnv): ApiQueueTransport {
   return {
     async send(tasks) {
       const res = await fetchViaBindingOrDevFallback(

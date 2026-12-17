@@ -12,22 +12,22 @@ import {
 } from "../src/middleware/server-timing"
 import { getDb, getPrimaryDb } from "../src/services/db"
 import type { ApiEnv } from "../src/types"
+import {
+  cleanupR2Keys,
+  createRuntimeHuman,
+  getRuntimeWorker,
+  signSessionCookie,
+} from "./helpers"
 
 type WorkerRequest = Parameters<NonNullable<ExportedHandler<ApiEnv>["fetch"]>>[0]
 
 const runtimeEnv = env as unknown as ApiEnv
-const defaultWorker = (exports as unknown as {
-  default: {
-    fetch(request: Request): Promise<Response>
-  }
-}).default
+const defaultWorker = getRuntimeWorker(exports)
 
 const r2KeysToClean: string[] = []
 
 afterEach(async () => {
-  for (const key of r2KeysToClean.splice(0)) {
-    await runtimeEnv.COMMUNITY_MEDIA.delete(key)
-  }
+  await cleanupR2Keys(runtimeEnv.COMMUNITY_MEDIA, r2KeysToClean)
 })
 
 function buildRuntimeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
@@ -58,43 +58,12 @@ function createRuntimeCtx(): { ctx: ExecutionContext; flush: () => Promise<void>
   }
 }
 
-async function signSessionCookie(
-  token: string,
-  secret: string,
-  cookieName = "__Secure-better-auth.session_token",
-): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  )
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token))
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
-  return `${cookieName}=${encodeURIComponent(`${token}.${b64}`)}`
-}
-
-async function seedAuthenticatedHuman() {
-  const primaryDb = getPrimaryDb(runtimeEnv.DB)
-  const email = `st-${crypto.randomUUID()}@runtime.test`
-  const user = await queries.user.createUser(primaryDb, {
+const seedAuthenticatedHuman = () =>
+  createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET!, {
     name: "ServerTimingRuntimeHuman",
-    email,
+    email: `st-${crypto.randomUUID()}@runtime.test`,
+    tokenPrefix: "rt_st_tok",
   })
-  const token = `rt_st_tok_${crypto.randomUUID()}`
-  const nowIso = new Date().toISOString()
-  await primaryDb.insert(schema.session).values({
-    id: `rt_st_sess_${crypto.randomUUID()}`,
-    userId: user.id,
-    token,
-    expiresAt: "2099-01-01T00:00:00.000Z",
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  })
-  const cookie = await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET!)
-  return { user, email, token, cookie }
-}
 
 describe("alook-api Server-Timing workerd runtime", () => {
   it("wraps real workerd D1Database, D1DatabaseSession (withSession), batch statement unwrapping, and Fetcher with zero Illegal invocation", async () => {
@@ -271,25 +240,18 @@ describe("alook-api Server-Timing workerd runtime", () => {
     const { ctx, flush } = createRuntimeCtx()
 
     // 401 with soft-deleted user's session must clear cookies via multiple Set-Cookie headers AND emit Server-Timing
-    const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const deletedUser = await queries.user.createUser(primaryDb, {
-      name: "DeletedServerTimingUser",
-      email: `st-del-${crypto.randomUUID()}@runtime.test`,
-    })
-    const deletedToken = `rt_st_deleted_${crypto.randomUUID()}`
-    const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.session).values({
-      id: `rt_st_del_sess_${crypto.randomUUID()}`,
-      userId: deletedUser.id,
-      token: deletedToken,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
+    const { user: deletedUser, cookie: invalidCookie } = await createRuntimeHuman(
+      runtimeEnv.DB,
+      runtimeEnv.BETTER_AUTH_SECRET!,
+      {
+        name: "DeletedServerTimingUser",
+        email: `st-del-${crypto.randomUUID()}@runtime.test`,
+        tokenPrefix: "rt_st_deleted",
+      },
+    )
     await runtimeEnv.DB.prepare('UPDATE "user" SET "deletedAt" = ? WHERE "id" = ?')
-      .bind(nowIso, deletedUser.id)
+      .bind(new Date().toISOString(), deletedUser.id)
       .run()
-    const invalidCookie = await signSessionCookie(deletedToken, runtimeEnv.BETTER_AUTH_SECRET!)
     const invalidRes = await workerEntry.fetch!(
       new Request("https://staging.alook.ai/api/community/users/me/read-state", {
         headers: {
@@ -341,7 +303,7 @@ describe("alook-api Server-Timing workerd runtime", () => {
     const stored = await runtimeEnv.COMMUNITY_MEDIA.put(imgKey, imgBytes, {
       httpMetadata: { contentType: "image/png" },
     })
-    const attachment = await queries.communityAttachment.createAttachment(primaryDb, {
+    const attachment = await queries.communityAttachment.createAttachment(getPrimaryDb(runtimeEnv.DB), {
       uploaderId: user.id,
       r2Key: imgKey,
       thumbnailR2Key: null,

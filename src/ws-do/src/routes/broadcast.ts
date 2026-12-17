@@ -300,47 +300,39 @@ export async function handleUsersBroadcast({ request, env, url, traceId, log }: 
   })
 }
 
+function rejectStrictBulk(
+  log: RouterContext["log"],
+  failure: Parameters<typeof invalidCommunityBrowserEventResponse>[0],
+  targetCount?: number,
+): Response {
+  logCommunityBrowserEventRejected(log, "strict-bulk", failure, targetCount)
+  return invalidCommunityBrowserEventResponse(failure)
+}
+
 export async function handleCommunityUsersBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
   if (url.pathname !== "/broadcast/community/users" || request.method !== "POST") return null
   const parsed = await readBoundedJsonRequest(request, COMMUNITY_BULK_BODY_MAX_BYTES)
-  if (!parsed.ok) {
-    logCommunityBrowserEventRejected(log, "strict-bulk", parsed)
-    return invalidCommunityBrowserEventResponse(parsed)
-  }
-  if (!isRecord(parsed.value)) {
-    const failure = strictFailure("non-object", parsed.byteCount)
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure)
-    return invalidCommunityBrowserEventResponse(failure)
-  }
+  if (!parsed.ok) return rejectStrictBulk(log, parsed)
+  if (!isRecord(parsed.value)) return rejectStrictBulk(log, strictFailure("non-object", parsed.byteCount))
   const body = parsed.value
-  if (!Array.isArray(body.userIds)) {
-    const failure = strictFailure("invalid-payload", parsed.byteCount)
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure)
-    return invalidCommunityBrowserEventResponse(failure)
-  }
+  if (!Array.isArray(body.userIds)) return rejectStrictBulk(log, strictFailure("invalid-payload", parsed.byteCount))
   if (body.userIds.length > maxBulkUserIds) {
-    const failure = strictFailure("too-many-targets", parsed.byteCount)
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure, body.userIds.length)
-    return invalidCommunityBrowserEventResponse(failure)
+    return rejectStrictBulk(log, strictFailure("too-many-targets", parsed.byteCount), body.userIds.length)
   }
   if (!isStrictBulkBroadcastBody(body)) {
-    const failure = strictFailure(
+    const reason =
       body.userIds.some((target) => !isValidCommunityUserTarget(target))
-        || (Object.prototype.hasOwnProperty.call(body, "excludeUserId") && !isValidCommunityUserTarget(body.excludeUserId))
+      || (Object.prototype.hasOwnProperty.call(body, "excludeUserId") && !isValidCommunityUserTarget(body.excludeUserId))
         ? "invalid-target"
-        : "invalid-payload",
-      parsed.byteCount,
-    )
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure, body.userIds.length)
-    return invalidCommunityBrowserEventResponse(failure)
+        : "invalid-payload"
+    return rejectStrictBulk(log, strictFailure(reason, parsed.byteCount), body.userIds.length)
   }
   const version = request.headers.get(COMMUNITY_CONTRACT_HEADER)
-  if (version !== String(BUSINESS_SCHEMA_VERSION)) return invalidCommunityBrowserEventResponse(strictFailure("invalid-payload", parsed.byteCount))
-  const event = normalizeCommunityBrowserEvent(body.message, undefined, BUSINESS_SCHEMA_VERSION)
-  if (!event.ok) {
-    logCommunityBrowserEventRejected(log, "strict-bulk", event, body.userIds.length)
-    return invalidCommunityBrowserEventResponse(event)
+  if (version !== String(BUSINESS_SCHEMA_VERSION)) {
+    return invalidCommunityBrowserEventResponse(strictFailure("invalid-payload", parsed.byteCount))
   }
+  const event = normalizeCommunityBrowserEvent(body.message, undefined, BUSINESS_SCHEMA_VERSION)
+  if (!event.ok) return rejectStrictBulk(log, event, body.userIds.length)
 
   const uniqueUserIds = [...new Set(body.userIds)]
   const targetUserIds = body.excludeUserId === undefined
@@ -372,26 +364,15 @@ export async function handleCommunityUsersBroadcast({ request, env, url, traceId
 export async function handleCommunityDeliveriesBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
   if (url.pathname !== "/broadcast/community/deliveries" || request.method !== "POST") return null
   const parsed = await readBoundedJsonRequest(request, COMMUNITY_BULK_BODY_MAX_BYTES)
-  if (!parsed.ok) {
-    logCommunityBrowserEventRejected(log, "strict-bulk", parsed)
-    return invalidCommunityBrowserEventResponse(parsed)
-  }
-  if (!isRecord(parsed.value)) {
-    const failure = strictFailure("non-object", parsed.byteCount)
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure)
-    return invalidCommunityBrowserEventResponse(failure)
-  }
+  if (!parsed.ok) return rejectStrictBulk(log, parsed)
+  if (!isRecord(parsed.value)) return rejectStrictBulk(log, strictFailure("non-object", parsed.byteCount))
   const body = parsed.value
   const keys = Object.keys(body)
   if (keys.some((key) => key !== "deliveries") || !Array.isArray(body.deliveries)) {
-    const failure = strictFailure("invalid-payload", parsed.byteCount)
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure)
-    return invalidCommunityBrowserEventResponse(failure)
+    return rejectStrictBulk(log, strictFailure("invalid-payload", parsed.byteCount))
   }
   if (body.deliveries.length > maxBulkUserIds) {
-    const failure = strictFailure("too-many-targets", parsed.byteCount)
-    logCommunityBrowserEventRejected(log, "strict-bulk", failure, body.deliveries.length)
-    return invalidCommunityBrowserEventResponse(failure)
+    return rejectStrictBulk(log, strictFailure("too-many-targets", parsed.byteCount), body.deliveries.length)
   }
   const version = request.headers.get(COMMUNITY_CONTRACT_HEADER)
   if (version !== String(BUSINESS_SCHEMA_VERSION)) {
@@ -400,27 +381,14 @@ export async function handleCommunityDeliveriesBroadcast({ request, env, url, tr
 
   const normalizedDeliveries: Array<{ userId: string; body: string; contract: CommunityContract }> = []
   for (const item of body.deliveries) {
-    if (!isRecord(item)) {
-      const failure = strictFailure("invalid-payload", parsed.byteCount)
-      logCommunityBrowserEventRejected(log, "strict-bulk", failure, body.deliveries.length)
-      return invalidCommunityBrowserEventResponse(failure)
-    }
-    const itemKeys = Object.keys(item)
-    if (itemKeys.some((key) => key !== "userId" && key !== "event")) {
-      const failure = strictFailure("invalid-payload", parsed.byteCount)
-      logCommunityBrowserEventRejected(log, "strict-bulk", failure, body.deliveries.length)
-      return invalidCommunityBrowserEventResponse(failure)
+    if (!isRecord(item) || Object.keys(item).some((key) => key !== "userId" && key !== "event")) {
+      return rejectStrictBulk(log, strictFailure("invalid-payload", parsed.byteCount), body.deliveries.length)
     }
     if (!isValidCommunityUserTarget(item.userId)) {
-      const failure = strictFailure("invalid-target", parsed.byteCount)
-      logCommunityBrowserEventRejected(log, "strict-bulk", failure, body.deliveries.length)
-      return invalidCommunityBrowserEventResponse(failure)
+      return rejectStrictBulk(log, strictFailure("invalid-target", parsed.byteCount), body.deliveries.length)
     }
     const event = normalizeCommunityBrowserEvent(item.event, undefined, BUSINESS_SCHEMA_VERSION)
-    if (!event.ok) {
-      logCommunityBrowserEventRejected(log, "strict-bulk", event, body.deliveries.length)
-      return invalidCommunityBrowserEventResponse(event)
-    }
+    if (!event.ok) return rejectStrictBulk(log, event, body.deliveries.length)
     normalizedDeliveries.push({
       userId: item.userId,
       body: event.body,

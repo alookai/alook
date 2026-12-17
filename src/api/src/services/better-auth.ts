@@ -232,7 +232,7 @@ function throwInvalidEmailError(): never {
   })
 }
 
-export async function sendOtpEmail(
+async function sendOtpEmail(
   env: Pick<ApiBetterAuthEnv, "EMAIL_WORKER" | "NODE_ENV">,
   input: { email: string; otp: string; type: ApiOtpType },
   deps?: ApiAuthRuntimeDeps,

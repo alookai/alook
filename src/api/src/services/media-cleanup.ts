@@ -4,7 +4,7 @@ import type { ApiExecutionContextLike } from "./broadcast"
 
 const log = createLogger({ service: "api-community-media-cleanup" })
 
-export const API_COMMUNITY_MEDIA_DELETE_BATCH_SIZE = 1000
+const API_COMMUNITY_MEDIA_DELETE_BATCH_SIZE = 1000
 
 export type ApiMediaCleanupErrorCategory = "Error" | "TypeError" | "NonError"
 

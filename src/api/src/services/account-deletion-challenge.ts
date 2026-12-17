@@ -83,7 +83,7 @@ function renderAccountDeletionOtpEmail(otp: string): string {
 </html>`
 }
 
-export async function sendAccountDeletionOtpEmail(
+async function sendAccountDeletionOtpEmail(
   env: ApiDeletionChallengeEnv,
   input: { email: string; otp: string },
 ): Promise<void> {
@@ -121,16 +121,16 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 
-export function deletionChallengeIdentifier(userId: string, email: string): string {
+function deletionChallengeIdentifier(userId: string, email: string): string {
   return `account-deletion-otp:${userId}:${normalizeEmail(email)}`
 }
 
-export async function deletionChallengeId(identifier: string): Promise<string> {
+async function deletionChallengeId(identifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identifier))
   return `account-deletion:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
-export function generateDeletionOtp(
+function generateDeletionOtp(
   getRandomValues: RandomValues = crypto.getRandomValues.bind(crypto),
 ): string {
   const sample = new Uint32Array(1)
