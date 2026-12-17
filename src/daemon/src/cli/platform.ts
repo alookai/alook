@@ -59,8 +59,8 @@ export function registerPlatformCommands(
         : { action: "models", machineId: opts.id, backendId: opts.backend, ...(opts.model ? { model: opts.model } : {}), refresh: opts.refresh === true, requestId: randomUUID() })
     output({ success: result })
   })
-  const bot = silentCommand(platform, "bot", "read bots or request owner-approved creation")
-    .option("--list", "list your owner's bot summaries")
+  const bot = silentCommand(platform, "bot", "read bots (with live status & parallelCount) or request owner-approved creation")
+    .option("--list", "list your owner's bot summaries with live status (working|idle|offline) and parallelCount")
     .option("--create <bot-json>", 'request one bot (repeat up to 20; required: name, machineId, backendId, reason; optional: description, model, reasoningEffort), e.g. {"name":"Mireille","machineId":"m_123","backendId":"claude","reason":"Dedicated frontend reviewer","description":"Reviews UI PRs"}; sends one DM approval card and creates nothing until owner approves', (value: string, previous: string[]) => [...previous, value], [])
   bot.action(async () => {
     const opts = bot.opts()

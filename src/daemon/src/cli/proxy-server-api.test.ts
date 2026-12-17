@@ -424,55 +424,47 @@ describe("createProxyServerApi — listMembers (retargeted to servers/{id}/membe
 });
 
 describe("createProxyServerApi — listChannels (retargeted to servers/{id}/channels + servers/channels)", () => {
-  it("single server: GETs servers/{id}/channels with ?server=", async () => {
+  const runList = async (req: Parameters<ReturnType<typeof createProxyServerApi>["listChannels"]>[0], payload: unknown) => {
     const seen: Array<{ url: string; init?: RequestInit }> = [];
     const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
       seen.push({ url, init });
-      return jsonBody(JSON.stringify({ groups: [] }), { status: 200 });
+      return jsonBody(JSON.stringify(payload), { status: 200 });
     });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    await api.listChannels({ agentId: "a1", server: "studio" });
-    const u = new URL(seen[0].url);
-    expect(u.pathname).toBe("/api/community/servers/resolve/channels");
-    expect(u.searchParams.get("server")).toBe("studio");
-    expect(seen[0].init?.method).toBe("GET");
+    const result = await createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch }).listChannels(req);
+    return { result, url: new URL(seen[0].url), method: seen[0].init?.method };
+  };
+
+  it("single server: GETs servers/{id}/channels with ?server= and preserves enriched metadata", async () => {
+    const dm = {
+      ref: "/.dm/Alice#0001", name: "Alice#0001", type: "dm", visibility: "private", unread: 2,
+      last: { at: "2026-01-02T00:00:00.000Z", from: "@Alice#0001", text: "hi" },
+      unrepliedMention: true, unrepliedMentionRef: "/.dm/Alice#0001#4",
+    };
+    const { result, url, method } = await runList(
+      { agentId: "a1", server: ".dm" },
+      { groups: [{ category: { name: "Direct Messages", private: true }, channels: [{ id: "dm_1", ...dm }] }] },
+    );
+    expect([method, url.pathname, url.searchParams.get("server")]).toEqual(["GET", "/api/community/servers/resolve/channels", ".dm"]);
+    expect(result).toEqual({ groups: [{ category: { name: "Direct Messages", private: true }, channels: [dm] }] });
   });
 
-  it("all servers (server omitted): GETs the servers/channels collection, no query, and strips internal ids and servers metadata", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(
-        JSON.stringify({
-          groups: [
-            {
-              category: null,
-              channels: [
-                { id: "ab12cd34", ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 },
-              ],
-            },
-          ],
-          servers: [{ id: "srv_1", name: "studio", handle: "studio#0042", icon: null, canLeave: true }],
-        }),
-        { status: 200 },
-      );
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    const result = await api.listChannels({ agentId: "a1" });
-    const u = new URL(seen[0].url);
-    expect(u.pathname).toBe("/api/community/servers/channels");
-    expect(u.searchParams.get("server")).toBe(null);
-    expect(seen[0].init?.method).toBe("GET");
-    expect(result).toEqual({
-      groups: [
-        {
-          category: null,
-          channels: [
-            { ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 },
-          ],
-        },
-      ],
-    });
+  it("child threads (--channel) and global recent list strip internal ids and pass query params", async () => {
+    const thread = { ref: "/Alook#5620/issues/#397", name: "Channel list", type: "thread", visibility: "public", unread: 1 };
+    const child = await runList(
+      { agentId: "a1", channel: "/Alook#5620/issues", limit: 15 },
+      { channels: [{ id: "th_1", ...thread }] },
+    );
+    expect([child.url.pathname, child.url.searchParams.get("channel"), child.url.searchParams.get("limit")]).toEqual([
+      "/api/community/servers/resolve/channels", "/Alook#5620/issues", "15",
+    ]);
+    expect(child.result).toEqual({ channels: [thread] });
+
+    const grp = { ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3, unread: 0 };
+    const global = await runList({ agentId: "a1", limit: 20 }, { channels: [{ id: "ab12cd34", ...grp }] });
+    expect([global.method, global.url.pathname, global.url.searchParams.get("view"), global.url.searchParams.get("limit")]).toEqual([
+      "GET", "/api/community/servers/channels", "recent", "20",
+    ]);
+    expect(global.result).toEqual({ channels: [grp] });
   });
 });
 

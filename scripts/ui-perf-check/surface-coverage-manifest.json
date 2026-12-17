@@ -135,7 +135,7 @@
     "overlay:src/web/src/components/community/bots/bot-memberships-sheet.tsx": "Pre-existing bot memberships sheet",
     "overlay:src/web/src/components/community/bots/bot-pii-panel.tsx": "Pre-existing bot PII help popover",
     "overlay:src/web/src/components/community/bots/bot-quota-summary.tsx": "Pre-existing bot quota popover",
-    "overlay:src/web/src/components/community/bots/bot-token-usage-chart.tsx": "Pre-existing bot token usage dialog",
+    "overlay:src/web/src/components/community/bots/bot-token-usage-dialogs.tsx": "Pre-existing bot token usage dialog",
     "overlay:src/web/src/components/community/bots/bot-webhooks-sheet.tsx": "Pre-existing bot webhooks sheet",
     "overlay:src/web/src/components/community/bots/bug-report-dialog.tsx": "Pre-existing bug report alert dialog",
     "overlay:src/web/src/components/community/bots/create-bot-sheet.tsx": "Pre-existing create bot sheet",

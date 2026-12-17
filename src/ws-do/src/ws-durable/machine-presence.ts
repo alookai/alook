@@ -4,6 +4,7 @@ import { logCommunityBrowserEventRejected } from "../community-browser-event-ing
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import { broadcastPresence, notifyUserDO } from "./presence-typing"
+import { clearOwnedBotActivityInUserDo } from "./owned-bot-clones"
 import { serverRoomDoName } from "./scope-room"
 
 export const BOT_PRESENCE_RENEW_INTERVAL_MS = 10 * 60 * 1000
@@ -32,11 +33,15 @@ export async function publishMachinePresence(
     await Promise.allSettled(bots.map((bot) => broadcastPresence(context, bot.id, status.online)))
     if (!status.online) {
       context.telemetryCache?.clearClonesForMachine(status.machineId)
-      await Promise.allSettled(bots.map((bot) => notifyUserDO(context, userId, {
-        type: WS_EVENTS.BOT_CLONES_UPDATE,
-        botId: bot.id,
-        clones: [],
-      })))
+      context.telemetryCache?.clearActivityForMachine(status.machineId)
+      await Promise.allSettled([
+        ...bots.map((bot) => notifyUserDO(context, userId, {
+          type: WS_EVENTS.BOT_CLONES_UPDATE,
+          botId: bot.id,
+          clones: [],
+        })),
+        clearOwnedBotActivityInUserDo(context, userId, bots.map((bot) => bot.id)),
+      ])
     }
   } catch (err) {
     context.log.error("machine presence fan-out failed", { err: String(err), userId })

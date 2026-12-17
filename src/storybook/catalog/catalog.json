@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 445,
+    "composition": 448,
     "environment": 24,
     "direct": 202,
     "nonvisual": 32
@@ -2481,18 +2481,7 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
-        "BotTokenUsagePanel",
-        "BotUsageDetailDialog",
-        "DetailMetricTabs",
-        "LeaderboardRowButton",
-        "MachineUsageDetailDialog",
-        "ProviderBadgeIcon",
-        "RankBadge",
-        "RetroStepMeter",
-        "TokenSeriesDetailDialog",
-        "UsageDetailDialogShell",
-        "UsageDetailRankedRows",
-        "UsageMetricCell"
+        "BotTokenUsagePanel"
       ],
       "kind": "composition",
       "examples": [
@@ -2502,6 +2491,26 @@
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-token-usage-dialogs.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotUsageDetailDialog",
+        "BotUsageDetailDialogs",
+        "MachineUsageDetailDialog",
+        "TokenSeriesDetailDialog",
+        "UsageDetailDialogShell",
+        "UsageDetailRankedRows"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Detail dialogs for bot, machine, agent, and model token usage"
+        }
+      ],
+      "reason": "Extracted detail dialog components mounted directly inside BotTokenUsagePanel when a leaderboard row is selected."
     },
     {
       "source": "src/web/src/components/community/bots/bot-token-usage-panel-lazy.tsx",
@@ -2522,12 +2531,7 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-series-chart.tsx",
       "application": "Web",
       "candidates": [
-        "ActiveTimeFooterBar",
-        "DayTooltipBody",
-        "EstimatedCostPill",
-        "InteractiveUsageChart",
-        "MetricTooltipPill",
-        "TokenMixShareBar"
+        "InteractiveUsageChart"
       ],
       "kind": "composition",
       "examples": [
@@ -2537,6 +2541,26 @@
         }
       ],
       "reason": "Extracted interactive daily usage chart subcomponent composed directly inside BotTokenUsagePanel and its detail dialogs."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-token-usage-series-primitives.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActiveTimeFooterBar",
+        "DayTooltipBody",
+        "EstimatedCostPill",
+        "MetricTooltipPill",
+        "TokenMixShareBar",
+        "TooltipMetricItem"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Token mix share bar, tooltips, and summary pills inside InteractiveUsageChart"
+        }
+      ],
+      "reason": "Extracted presentation primitives composed directly inside InteractiveUsageChart."
     },
     {
       "source": "src/web/src/components/community/bots/bot-token-usage-skeleton.tsx",
@@ -2552,6 +2576,26 @@
         }
       ],
       "reason": "Extracted synchronous loading skeleton for BotTokenUsagePanel with identical layout geometry."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-token-usage-ui.tsx",
+      "application": "Web",
+      "candidates": [
+        "DetailMetricTabs",
+        "LeaderboardRowButton",
+        "ProviderBadgeIcon",
+        "RankBadge",
+        "RetroStepMeter",
+        "UsageMetricCell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Shared leaderboard row, rank badge, step meter, and metric cell primitives"
+        }
+      ],
+      "reason": "Extracted shared UI primitives composed directly inside BotTokenUsagePanel and BotUsageDetailDialogs."
     },
     {
       "source": "src/web/src/components/community/bots/bot-trigger-provider-chooser.tsx",
@@ -4100,8 +4144,10 @@
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
+        "ComposerTrayExitOverlay",
         "ComposerView",
-        "PendingAttachmentChip"
+        "PendingAttachmentChip",
+        "ReplyPreviewContent"
       ],
       "kind": "composition",
       "examples": [
@@ -12043,6 +12089,12 @@
       "id": "web-business-composer-attachments--mixed-aspect-ratios",
       "title": "Web/Business/Composer attachments",
       "name": "Mixed Aspect Ratios",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--reply-and-attachments",
+      "title": "Web/Business/Composer attachments",
+      "name": "Reply And Attachments",
       "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
     },
     {

@@ -218,6 +218,8 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       ["GET", "/api/community/servers/resolve/channels?server=.local"],
       ["GET", "/api/community/servers/resolve/channels?server=.local/clones"],
       ["GET", "/api/community/servers/resolve/channels?server=.local%231"],
+      ["GET", `/api/community/servers/resolve/channels?channel=${encodeURIComponent("/.local/clones")}`],
+      ["GET", `/api/community/servers/resolve/channels?channel=${encodeURIComponent("/.LOCAL/clones")}`],
       ["GET", "/api/community/servers/resolve/members?server=.LOCAL"],
       ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.local/other", content: { text: "secret" } })],
       ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.local#1", content: { text: "secret" } })],

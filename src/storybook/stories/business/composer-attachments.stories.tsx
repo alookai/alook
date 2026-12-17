@@ -151,3 +151,108 @@ export const MixedAspectRatios: Story = {
     variant: "ratios",
   },
 }
+
+function ComposerReplyAndAttachmentsPlayground() {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [replyOpen, setReplyOpen] = useState(false)
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
+  const [draft, setDraft] = useState("")
+  const [multiline, setMultiline] = useState(false)
+  const canSend = draft.trim().length > 0 || pendingFiles.length > 0
+
+  return (
+    <BusinessFixtures>
+      <div className="mx-auto flex min-h-96 max-w-2xl flex-col justify-between gap-4 py-4">
+        <div className="flex flex-wrap items-center gap-2 px-3">
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-reply"
+            onClick={() => setReplyOpen((open) => !open)}
+          >
+            {replyOpen ? "Close reply" : "Open reply"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-attachments"
+            onClick={() => setPendingFiles((files) => (files.length > 0 ? [] : createSamplePendingFiles("ratios").slice(0, 2)))}
+          >
+            {pendingFiles.length > 0 ? "Clear files" : "Add files"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-draft"
+            onClick={() => setDraft((text) => (text ? "" : "Ready to ship the updated composer layout"))}
+          >
+            {draft ? "Clear draft" : "Fill draft"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-multiline"
+            onClick={() => {
+              setMultiline((multi) => !multi)
+              setDraft((text) => text || "First line of draft text")
+            }}
+          >
+            {multiline ? "Single line" : "Multiline"}
+          </Button>
+        </div>
+
+        <ComposerView
+          isForumThreadBody={false}
+          dragging={false}
+          onDragEnter={fn()}
+          onDragLeave={fn()}
+          onDragOver={fn()}
+          onDrop={fn()}
+          mentionPopup={EMPTY_MENTION_STATE}
+          mentionPresentation={{ status: "ready" }}
+          channelRefPopup={EMPTY_CHANNEL_REF_STATE}
+          replyingTo={replyOpen ? {
+            authorName: "Gus",
+            text: "Walk through the composer spacing, concentric send button corners, and reply preview truncation",
+          } : undefined}
+          onCancelReply={() => setReplyOpen(false)}
+          pendingFiles={pendingFiles}
+          removePendingFile={(index) => {
+            setPendingFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))
+          }}
+          fileInputRef={fileInputRef}
+          onFileSelect={fn()}
+          editor={null}
+          editorContent={
+            <div className="min-h-6 text-base chat-input-line-height">
+              {draft ? (
+                multiline ? (
+                  <>
+                    <p>{draft}</p>
+                    <p>Second line verifying button alignment on multiline input</p>
+                    <p>Third line keeping the bottom concentric pill curve clean</p>
+                  </>
+                ) : (
+                  <span>{draft}</span>
+                )
+              ) : (
+                <span className="text-muted-foreground">Message /general</span>
+              )}
+            </div>
+          }
+          hideAttach={false}
+          showSend={true}
+          sendDisabled={!canSend}
+          memesTriggerVisible={true}
+          onSelectMeme={fn()}
+          onSend={fn()}
+          onUploadFile={fn()}
+        />
+      </div>
+    </BusinessFixtures>
+  )
+}
+
+export const ReplyAndAttachments: Story = {
+  render: () => <ComposerReplyAndAttachmentsPlayground />,
+}

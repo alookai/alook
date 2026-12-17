@@ -211,6 +211,7 @@ export type {
   MessagePropertyValue,
   MessagePropertyListResult,
   ChannelListItem,
+  ChannelListLastMessage,
   ChannelGroup as CommunityCliChannelGroup,
   ServerMember as CommunityCliServerMember,
   MemberStatus as CommunityCliMemberStatus,
