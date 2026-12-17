@@ -1,5 +1,6 @@
 "use client"
 
+import { useMemo } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -71,6 +72,16 @@ import {
   WeChatQrStage,
 } from "./bot-trigger-shared"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
+import {
+  BotWebhookFilterBadges,
+  BotWebhookFilterFields,
+  createWebhookFilterDraft,
+  isCoalesceDraftDirty,
+  isPayloadFilterDraftDirty,
+  isWebhookFilterDraftDirty,
+  parseEventFilterInput,
+  serializeWebhookFilterDraft,
+} from "./bot-webhook-filter-fields"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
 const control = TRIGGER_CONTROL_CLASS
@@ -112,6 +123,8 @@ function formatDeliveryError(error: string | null): string | null {
     case "bot_unbound":
       return "Bot has no machine assigned"
     case "event_filtered":
+    case "payload_filtered":
+    case "coalesced":
       return null
     case "sender_not_allowed":
       return null
@@ -149,6 +162,8 @@ function triggerStateNote(
       return "Blocked · not allowed"
     case "ignored":
       if (delivery.lastError === "mention_required") return "Ignored · no @mention"
+      if (delivery.lastError === "payload_filtered") return "Filtered · payload"
+      if (delivery.lastError === "coalesced") return "Coalesced"
       return delivery.lastError === "event_filtered" ? "Filtered" : "Skipped"
     case "failed":
       return "Failed"
@@ -215,56 +230,6 @@ function parseAllowedSendersInput(raw: string): string[] {
         .filter((entry) => entry.length > 0),
     ),
   ]
-}
-
-function parseEventFilterInput(raw: string): string[] | null {
-  const entries = [
-    ...new Set(
-      raw
-        .split(/[\n,]+/)
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0),
-    ),
-  ]
-  return entries.length > 0 ? entries : null
-}
-
-function eventFilterPlaceholder(provider: BotWebhookProvider): string {
-  switch (provider) {
-    case "github":
-      return "workflow_run.completed, pull_request.opened"
-    case "linear":
-      return "issue.create, comment.create"
-    case "sentry":
-      return "issue.created, event_alert"
-    case "stripe":
-      return "invoice.payment_failed, customer.subscription"
-    case "vercel":
-      return "deployment.error, deployment.created"
-    case "gitlab":
-      return "pipeline.failed, merge_request.open"
-    case "openai":
-      return "batch.completed, response.failed"
-    case "resend":
-      return "email.bounced, email.complained"
-    case "clerk":
-      return "user.created, organization.created"
-    case "polar":
-      return "order.created, subscription.canceled"
-    default:
-      return "deploy.failed, alert"
-  }
-}
-
-function eventFilterHint(provider: BotWebhookProvider): string {
-  switch (provider) {
-    case "github":
-      return "Comma or newline separated. Match exact events (workflow_run.completed) or a parent prefix (workflow_run). Leave empty to allow all."
-    case "stripe":
-      return "Comma or newline separated. Match exact events (invoice.payment_failed) or a parent prefix (invoice). Leave empty to allow all."
-    default:
-      return "Comma or newline separated. Match an exact event (event.action) or a parent prefix (event). Leave empty to allow all."
-  }
 }
 
 function StatusDotLabel({
@@ -678,6 +643,11 @@ function TriggerForm({
   const initialAllowedSendersText = (webhook?.allowedSenders ?? []).join("\n")
   const initialRequireMentionInGroups = webhook?.requireMentionInGroups ?? true
   const initialEventFilterText = (webhook?.eventFilter ?? []).join(", ")
+  const initialFilterDraft = useMemo(() => createWebhookFilterDraft(webhook), [webhook])
+  const hasInitialFilterConfig =
+    initialEventFilterText.length > 0 ||
+    initialFilterDraft.payloadRules.length > 0 ||
+    initialFilterDraft.coalesceWindowSec.length > 0
 
   const [name, setName] = useAtom(useCreateAtom(defaultName))
   const [requireSecret, setRequireSecret] = useAtom(useCreateAtom(initialRequireSecret))
@@ -696,13 +666,16 @@ function TriggerForm({
   const [eventFilterText, setEventFilterText] = useAtom(
     useCreateAtom(initialEventFilterText),
   )
+  const [filterDraft, setFilterDraft] = useAtom(
+    useCreateAtom(initialFilterDraft),
+  )
   const [setupStepsOpen, setSetupStepsOpen] = useAtom(useCreateAtom(false))
   const [feishuSecurityOpen, setFeishuSecurityOpen] = useAtom(useCreateAtom(false))
   const [allowedSendersOpen, setAllowedSendersOpen] = useAtom(
     useCreateAtom(Boolean(initialAllowedSendersText.trim())),
   )
   const [eventFilterOpen, setEventFilterOpen] = useAtom(
-    useCreateAtom(!isIm && (Boolean(webhook) || initialEventFilterText.length > 0)),
+    useCreateAtom(!isIm && hasInitialFilterConfig),
   )
   const [requireMentionInGroups, setRequireMentionInGroups] = useAtom(
     useCreateAtom(initialRequireMentionInGroups),
@@ -724,6 +697,7 @@ function TriggerForm({
     accessPolicy !== initialAccessPolicy ||
     allowedSendersText !== initialAllowedSendersText ||
     (!isIm && eventFilterText !== initialEventFilterText) ||
+    (!isIm && isWebhookFilterDraftDirty(filterDraft, initialFilterDraft)) ||
     requireMentionInGroups !== initialRequireMentionInGroups
 
   useSyncUnsavedDirty(dirty && !pending, onDirtyChange)
@@ -775,6 +749,13 @@ function TriggerForm({
         const trimmedEncryptKey = feishuEncryptKey.trim()
         const allowedSenders = isIm ? parseAllowedSendersInput(allowedSendersText) : undefined
         const eventFilter = !isIm ? parseEventFilterInput(eventFilterText) : null
+        const serializedFilters = !isIm
+          ? serializeWebhookFilterDraft(filterDraft)
+          : ({ ok: true as const, payloadFilter: null, coalesce: null })
+        if (!serializedFilters.ok) {
+          setError(serializedFilters.error)
+          return
+        }
 
         if (!webhook && isIm) {
           if (provider === "telegram" && !trimmedBotToken) {
@@ -819,6 +800,12 @@ function TriggerForm({
           const updatePayload: BotWebhookUpdateInput = {
             ...commonFields,
             ...(!isIm && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
+            ...(!isIm && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
+              ? { payloadFilter: serializedFilters.payloadFilter }
+              : {}),
+            ...(!isIm && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
+              ? { coalesce: serializedFilters.coalesce }
+              : {}),
             ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0
               ? { signingSecret: trimmedSecret }
               : {}),
@@ -852,6 +839,12 @@ function TriggerForm({
           provider,
           instruction: "",
           eventFilter,
+          ...(!isIm && serializedFilters.payloadFilter
+            ? { payloadFilter: serializedFilters.payloadFilter }
+            : {}),
+          ...(!isIm && serializedFilters.coalesce
+            ? { coalesce: serializedFilters.coalesce }
+            : {}),
           ...(provider === "slack" ? { signingSecret: trimmedSecret, botToken: trimmedBotToken } : {}),
           ...(provider === "telegram" ? { botToken: trimmedBotToken } : {}),
           ...(isFeishuFamily ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
@@ -1117,30 +1110,18 @@ function TriggerForm({
           <DisclosureToggle
             open={eventFilterOpen}
             onToggle={() => setEventFilterOpen((open) => !open)}
-            label="Filter events (optional)"
+            label="Filters & storm coalescing (optional)"
             testId={tid.botWebhookEventFilterToggle}
           />
           {eventFilterOpen ? (
-            <div className="space-y-1.5 pt-1">
-              <Label htmlFor="bot-webhook-event-filter" className="text-xs text-muted-foreground">
-                Events to allow
-              </Label>
-              <Textarea
-                id="bot-webhook-event-filter"
-                data-testid={tid.botWebhookEventFilterInput}
-                rows={2}
-                value={eventFilterText}
-                onChange={(event) => setEventFilterText(event.target.value)}
-                placeholder={eventFilterPlaceholder(provider)}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={pending}
-                className="font-mono text-xs"
-              />
-              <p className="text-xs leading-5 text-muted-foreground">
-                {eventFilterHint(provider)}
-              </p>
-            </div>
+            <BotWebhookFilterFields
+              provider={provider}
+              eventFilterText={eventFilterText}
+              onEventFilterChange={setEventFilterText}
+              draft={filterDraft}
+              onChange={setFilterDraft}
+              disabled={pending}
+            />
           ) : null}
         </div>
       ) : null}
@@ -1884,27 +1865,7 @@ function BotWebhooksSheetContent({
                                   <p className="text-xs leading-5 text-muted-foreground">
                                     {triggerSubtitle(webhook)}
                                   </p>
-                                  {!isIm && webhook.eventFilter && webhook.eventFilter.length > 0 ? (
-                                    <div
-                                      data-testid={tid.botWebhookEventFilters(webhook.id)}
-                                      className="flex flex-wrap items-center gap-1 pt-0.5"
-                                    >
-                                      {webhook.eventFilter.slice(0, 3).map((eventName) => (
-                                        <Badge
-                                          key={eventName}
-                                          variant="secondary"
-                                          className="max-w-full truncate font-mono font-normal"
-                                        >
-                                          {eventName}
-                                        </Badge>
-                                      ))}
-                                      {webhook.eventFilter.length > 3 ? (
-                                        <span className="text-xs text-muted-foreground">
-                                          +{webhook.eventFilter.length - 3} more
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  ) : null}
+                                  <BotWebhookFilterBadges webhook={webhook} />
                                   {webhook.connectionStatus === "error" && webhook.daemonLastError ? (
                                     <p className="text-xs leading-5 text-destructive">
                                       {webhook.daemonLastError}

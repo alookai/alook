@@ -918,4 +918,147 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
     expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeDisabled()
   })
+
+  it("creates, displays badges/history, auto-expands edit, and clears payloadFilter and coalesce on app webhooks", async () => {
+    const created = webhookItem({
+      id: "wh_pf_1",
+      name: "GitHub CI",
+      provider: "github",
+      payloadFilter: {
+        match: "all",
+        rules: [
+          { path: "workflow_run.name", op: "eq", value: "CI" },
+          { path: "workflow_run.conclusion", op: "eq", value: "failure" },
+        ],
+      },
+      coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
+    })
+    mocks.createWebhook.mockResolvedValue({
+      webhook: created,
+      webhookUrl: "https://alook.ai/api/webhooks/bot/tok_pf_1",
+      signingSecret: "whsec_pf_123",
+    })
+    mocks.updateWebhook.mockResolvedValue({
+      webhook: { ...created, payloadFilter: null, coalesce: null },
+    })
+    mocks.deliveries = [
+      {
+        id: "del_pf",
+        webhookId: "wh_pf_1",
+        direction: "inbound",
+        senderId: null,
+        senderLabel: null,
+        chatLabel: null,
+        eventType: "workflow_run.completed",
+        status: "ignored",
+        lastError: "payload_filtered",
+        summary: "alookai/alook: Cache Cleanup completed",
+        externalDeliveryId: "ext_pf",
+        createdAt: "2026-12-17T10:00:00.000Z",
+        dispatchedAt: null,
+      },
+      {
+        id: "del_coal",
+        webhookId: "wh_pf_1",
+        direction: "inbound",
+        senderId: null,
+        senderLabel: null,
+        chatLabel: null,
+        eventType: "workflow_run.completed",
+        status: "ignored",
+        lastError: "coalesced",
+        summary: "alookai/alook: CI failure (duplicate)",
+        externalDeliveryId: "ext_coal",
+        createdAt: "2026-12-17T09:59:00.000Z",
+        dispatchedAt: null,
+      },
+    ]
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
+    fireEvent.change(view.getByTestId(tid.botWebhookPayloadFilterPath(0)), {
+      target: { value: "workflow_run.name" },
+    })
+    fireEvent.change(view.getByTestId(tid.botWebhookPayloadFilterValue(0)), {
+      target: { value: "CI" },
+    })
+    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceWindow), { target: { value: "60" } })
+    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceKeyPath), {
+      target: { value: "workflow_run.name" },
+    })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+
+    await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
+    expect(mocks.createWebhook).toHaveBeenCalledWith({
+      name: "GitHub",
+      provider: "github",
+      instruction: "",
+      eventFilter: null,
+      payloadFilter: {
+        match: "all",
+        rules: [{ path: "workflow_run.name", op: "eq", value: "CI" }],
+      },
+      coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
+    })
+
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
+
+    mocks.webhooks = [created]
+    view.rerender(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    const badges = view.getByTestId(tid.botWebhookEventFilters("wh_pf_1"))
+    expect(badges).toHaveTextContent("2 payload rules")
+    expect(badges).toHaveTextContent("60s cooldown")
+
+    fireEvent.click(view.getByTestId(tid.botWebhookDeliveriesToggle("wh_pf_1")))
+    const pfRow = view.getByTestId(tid.botWebhookDeliveryRow("del_pf"))
+    expect(pfRow).toHaveTextContent("Filtered · payload")
+    expect(pfRow).not.toHaveTextContent("payload_filtered")
+    const coalRow = view.getByTestId(tid.botWebhookDeliveryRow("del_coal"))
+    expect(coalRow).toHaveTextContent("Coalesced")
+    expect(coalRow).not.toHaveTextContent("coalesced")
+
+    // Edit auto-expands filter section when payloadFilter/coalesce is set
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_pf_1")))
+    expect(view.getByTestId(tid.botWebhookPayloadFilterPath(0))).toHaveValue("workflow_run.name")
+    expect(view.getByTestId(tid.botWebhookCoalesceWindow)).toHaveValue(60)
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+
+    // Clearing all rules + cooldown marks dirty and submits explicit nulls
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(1)))
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
+    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceWindow), { target: { value: "" } })
+    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceKeyPath), { target: { value: "" } })
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_pf_1", {
+        name: "GitHub CI",
+        payloadFilter: null,
+        coalesce: null,
+      }),
+    )
+  })
+
+  it("keeps filter section collapsed in edit mode when eventFilter, payloadFilter, and coalesce are all empty", () => {
+    mocks.webhooks = [webhookItem({ id: "wh_empty", name: "Plain Hook", provider: "github" })]
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_empty")))
+    expect(view.getByTestId(tid.botWebhookEventFilterToggle)).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByTestId(tid.botWebhookPayloadFilterAdd)).toBeNull()
+  })
 })
