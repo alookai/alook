@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 448,
+    "composition": 449,
     "environment": 24,
     "direct": 202,
     "nonvisual": 32
@@ -11290,6 +11290,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/ui/rubber-stamp.tsx",
+      "application": "Web",
+      "candidates": [
+        "RubberStamp"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-privacy--playground-states-comparison",
+          "region": "BLOCKED and ALLOWED rubber-stamp verdicts in Light & Dark"
+        },
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "APPROVED and DECLINED rubber stamps on resolved Create Bot proposal cards"
+        }
+      ],
+      "reason": "Shared distressed-ink rubber-stamp primitive mounted directly inside BotPiiPlayground and BotCreationRequestCard."
     },
     {
       "source": "src/web/src/components/ui/scroll-area.tsx",

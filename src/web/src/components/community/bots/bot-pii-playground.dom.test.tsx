@@ -45,11 +45,12 @@ it("handles idle/empty, running, error, and HTML-escaped filter names", () => {
     error: "Filter “Custom” must return true or false. Disable or update it and try again.",
   }))
   expect(view.container.querySelector('[data-phase="error"]')).not.toBeNull()
+  expect(screen.getByRole("alert")).toHaveTextContent("Check failed")
   expect(screen.getByRole("alert")).toHaveTextContent("must return true or false")
   expect(screen.queryByTestId("pii-verdict")).toBeNull()
 })
 
-it("shows Blocked locally with matched filter pills and never echoes draft text or redacted markers", () => {
+it("shows BLOCKED rubber stamp with matched filter pills and never echoes draft text or redacted markers", () => {
   const value = `Contact Alex at ${EMAIL} or 415-555-0199. Demo token: DEMO_API_TOKEN_PLACEHOLDER_0000.`
   const view = render(pg({
     value,
@@ -62,8 +63,10 @@ it("shows Blocked locally with matched filter pills and never echoes draft text 
   }))
   const verdict = screen.getByTestId("pii-verdict")
   expect(verdict).toHaveAttribute("data-verdict", "blocked")
-  expect(verdict).toHaveTextContent("Blocked locally")
-  expect(verdict).toHaveTextContent("won’t send")
+  const stamp = screen.getByRole("img", { name: "Blocked" })
+  expect(stamp).toHaveTextContent("BLOCKED")
+  expect(stamp.querySelector("svg")).not.toBeNull()
+  expect(verdict).toHaveTextContent("Won’t leave your computer")
   expect(verdict.textContent).not.toContain(EMAIL)
   expect(verdict.textContent).not.toContain("415-555-0199")
   expect(verdict.textContent).not.toContain("[REDACTED_")
@@ -77,15 +80,17 @@ it("shows Blocked locally with matched filter pills and never echoes draft text 
   expect(screen.getByTestId("pii-triggered-filters")).toHaveTextContent("Email addresses")
 })
 
-it("shows Allowed, 0-enabled idle hint, legacy daemon fallback, byte limit, and sample draft", () => {
+it("shows ALLOWED rubber stamp, 0-enabled idle hint, legacy daemon fallback, byte limit, and sample draft", () => {
   const onRun = vi.fn(), onValueChange = vi.fn()
   const view = render(pg({ enabledFilterCount: 0 }))
   expect(screen.getByText("Turn on a filter to start blocking sensitive info.")).toBeVisible()
 
   view.rerender(pg({ value: "Release notes are ready.", result: "Release notes are ready.", triggeredFilters: [], enabledFilterCount: 3 }))
   expect(screen.getByTestId("pii-verdict")).toHaveAttribute("data-verdict", "allowed")
-  expect(screen.getByTestId("pii-verdict")).toHaveTextContent("Allowed")
-  expect(screen.getByTestId("pii-verdict")).toHaveTextContent("no filters matched")
+  const allowedStamp = screen.getByRole("img", { name: "Allowed" })
+  expect(allowedStamp).toHaveTextContent("ALLOWED")
+  expect(allowedStamp.querySelector("svg")).not.toBeNull()
+  expect(screen.getByTestId("pii-verdict")).toHaveTextContent("No filters matched · ready to send")
   expect(screen.queryByTestId("pii-triggered-filters")).toBeNull()
 
   view.rerender(pg({ value: `contact ${EMAIL}`, result: "contact [REDACTED_EMAIL]" }))

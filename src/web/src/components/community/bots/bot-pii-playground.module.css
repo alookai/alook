@@ -13,9 +13,40 @@
 
 .list > li + li { border-top: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent); }
 .surface[data-phase="running"] { border-color: var(--ring); }
+.surface[data-phase="blocked"],
+.surface[data-phase="error"] { border-color: color-mix(in oklab, var(--destructive) 24%, transparent); }
+.surface[data-phase="allowed"] { border-color: color-mix(in oklab, var(--approval-pass) 26%, transparent); }
+
+:global(.dark) .surface[data-phase="blocked"],
+:global([data-tn-mode="dark"]) .surface[data-phase="blocked"],
+:global(.dark) .surface[data-phase="error"],
+:global([data-tn-mode="dark"]) .surface[data-phase="error"] { border-color: color-mix(in oklab, var(--destructive) 28%, transparent); }
+:global(.dark) .surface[data-phase="allowed"],
+:global([data-tn-mode="dark"]) .surface[data-phase="allowed"] { border-color: color-mix(in oklab, var(--approval-pass) 28%, transparent); }
+
 .verdict { animation: verdict-in 180ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
-.verdictBlocked { background: color-mix(in oklab, var(--destructive) 4.5%, transparent); }
-.verdictAllowed { background: color-mix(in oklab, var(--approval-pass) 5%, transparent); }
+
+.verdictBlocked {
+  border-top-color: color-mix(in oklab, var(--destructive) 20%, transparent);
+  background: color-mix(in oklab, var(--destructive) 7.5%, transparent);
+}
+
+.verdictAllowed {
+  border-top-color: color-mix(in oklab, var(--approval-pass) 20%, transparent);
+  background: color-mix(in oklab, var(--approval-pass) 8%, transparent);
+}
+
+:global(.dark) .verdictBlocked,
+:global([data-tn-mode="dark"]) .verdictBlocked {
+  border-top-color: color-mix(in oklab, var(--destructive) 22%, transparent);
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+}
+
+:global(.dark) .verdictAllowed,
+:global([data-tn-mode="dark"]) .verdictAllowed {
+  border-top-color: color-mix(in oklab, var(--approval-pass) 22%, transparent);
+  background: color-mix(in oklab, var(--approval-pass) 12%, transparent);
+}
 
 @keyframes verdict-in {
   from { opacity: 0; transform: translateY(4px); }

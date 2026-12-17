@@ -269,6 +269,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/rubber-stamp.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--playground-states-comparison",
+        "region": "BLOCKED and ALLOWED rubber-stamp verdicts in Light & Dark"
+      },
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "APPROVED and DECLINED rubber stamps on resolved Create Bot proposal cards"
+      }
+    ],
+    "reason": "Shared distressed-ink rubber-stamp primitive mounted directly inside BotPiiPlayground and BotCreationRequestCard."
+  },
   "src/web/src/components/ui/separator.tsx": {
     "kind": "composition",
     "examples": [

@@ -161,7 +161,7 @@ describe("human account read-state writer contract", () => {
     const botSender = source("src/api/src/services/message-send-bot.ts")
     expect(botSender).toContain('const authorKind = options.authorKind ?? "bot"')
     expect(botSender.match(/authorId: botUserId,\s+authorKind,/g)).toHaveLength(2)
-    expect(botSender.match(/\.\.\.\(workThreadActor \? \{ skipAuthorWatermark: true \} : \{\}\),/g)).toHaveLength(2)
+    expect(botSender.match(/\.\.\.\(workThreadActor \|\| skipOwnerDmAlignment \? \{ skipAuthorWatermark: true \} : \{\}\),/g)).toHaveLength(2)
 
     const workThreadSystemEvent = source("src/api/src/services/work-thread-system-event.ts")
     expect(workThreadSystemEvent).toContain('authorKind: "human"')
