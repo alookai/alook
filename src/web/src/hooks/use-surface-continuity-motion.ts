@@ -336,22 +336,26 @@ export function useComposerTrayExit<T>({
   active,
   snapshotKey,
   snapshot,
+  scopeKey,
   durationMs = 140,
 }: {
   active: boolean
   snapshotKey: string
   snapshot: T | null
+  scopeKey?: string
   durationMs?: number
 }): {
   exiting: T | null
   exitingRef: RefObject<HTMLDivElement | null>
 } {
   const [trayState, setTrayState] = useState<{
+    scopeKey: string | undefined
     active: boolean
     key: string
     lastSnapshot: T | null
     exiting: T | null
   }>({
+    scopeKey,
     active,
     key: snapshotKey,
     lastSnapshot: active ? snapshot : null,
@@ -360,9 +364,18 @@ export function useComposerTrayExit<T>({
   const exitingRef = useRef<HTMLDivElement | null>(null)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  if (trayState.active !== active || (active && trayState.key !== snapshotKey)) {
+  if (trayState.scopeKey !== scopeKey) {
+    setTrayState({
+      scopeKey,
+      active,
+      key: snapshotKey,
+      lastSnapshot: active ? snapshot : null,
+      exiting: null,
+    })
+  } else if (trayState.active !== active || (active && trayState.key !== snapshotKey)) {
     const canAnimate = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function"
     setTrayState({
+      scopeKey,
       active,
       key: snapshotKey,
       lastSnapshot: active ? snapshot : null,
@@ -370,7 +383,7 @@ export function useComposerTrayExit<T>({
     })
   }
 
-  const exiting = active ? null : trayState.exiting
+  const exiting = active || trayState.scopeKey !== scopeKey ? null : trayState.exiting
 
   useLayoutEffect(() => {
     if (active || !exiting) {

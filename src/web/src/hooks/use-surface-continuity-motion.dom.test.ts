@@ -524,4 +524,42 @@ describe("useComposerTrayExit", () => {
       Object.defineProperty(Element.prototype, "animate", { configurable: true, value: originalAnimate })
     }
   })
+
+  it("suppresses exit ghost and cancels mid-flight animation when scopeKey changes", () => {
+    const env = stubMotionEnvironment(false)
+    try {
+      function Probe({ active, scopeKey, label }: { active: boolean; scopeKey: string; label: string }) {
+        const { exiting, exitingRef } = useComposerTrayExit({
+          scopeKey,
+          active,
+          snapshotKey: active ? label : "",
+          snapshot: active ? label : null,
+        })
+        return exiting
+          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting)
+          : null
+      }
+
+      // Closing while switching scopeKey must not flash a ghost from the previous scope
+      const view = render(createElement(Probe, { active: true, scopeKey: "ch-a", label: "channel-a-reply" }))
+      view.rerender(createElement(Probe, { active: false, scopeKey: "ch-b", label: "" }))
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      expect(env.animate).not.toHaveBeenCalled()
+
+      // Switching scopeKey mid-exit must cancel the running animation and detach all listeners
+      view.rerender(createElement(Probe, { active: true, scopeKey: "ch-b", label: "channel-b-reply" }))
+      view.rerender(createElement(Probe, { active: false, scopeKey: "ch-b", label: "" }))
+      expect(view.getByTestId("tray-exit")).toHaveTextContent("channel-b-reply")
+      expect(env.animate).toHaveBeenCalledTimes(1)
+
+      view.rerender(createElement(Probe, { active: false, scopeKey: "ch-c", label: "" }))
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+      view.unmount()
+    } finally {
+      env.restore()
+    }
+  })
 })

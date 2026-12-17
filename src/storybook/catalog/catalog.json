@@ -4070,8 +4070,10 @@
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
+        "ComposerTrayExitOverlay",
         "ComposerView",
-        "PendingAttachmentChip"
+        "PendingAttachmentChip",
+        "ReplyPreviewContent"
       ],
       "kind": "composition",
       "examples": [

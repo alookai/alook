@@ -1277,7 +1277,7 @@ describe("ComposerView", () => {
     expect(view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')).toHaveClass("mb-1.5", "rounded-(--community-composer-top-radius)")
   })
 
-  it("renders non-colliding aria-hidden exit ghost on close in WAAPI runtimes and cancels immediately on rapid reopen", () => {
+  it("renders non-colliding aria-hidden exit ghost on close in WAAPI runtimes, skips revoked blob imgs, isolates ComposerView renders, and suppresses ghost across trayScopeKey switches", () => {
     const cancel = vi.fn()
     const listeners = new Map<string, Set<() => void>>()
     const animate = vi.fn(() => ({
@@ -1296,18 +1296,51 @@ describe("ComposerView", () => {
     try {
       const reply = { authorName: "Ada", text: "Close smoothly" }
       const pending: PendingFile[] = [
-        { draftId: "p1", file: new File(["a"], "clip.png", { type: "image/png" }), thumbnailUrl: null, thumbnailBlob: null },
+        {
+          draftId: "p1",
+          file: new File(["a"], "clip.png", { type: "image/png" }),
+          thumbnailUrl: "blob:https://example.test/revoked-preview",
+          thumbnailBlob: null,
+        },
+        {
+          draftId: "p2",
+          file: new File(["b"], "prep.png", { type: "image/png" }),
+          thumbnailUrl: null,
+          thumbnailBlob: null,
+          preparing: true,
+        },
+        {
+          draftId: "p3",
+          file: new File(["c"], "broken.pdf", { type: "application/pdf" }),
+          thumbnailUrl: null,
+          thumbnailBlob: null,
+          preparationFailed: true,
+        },
       ]
+      let editorProbeRenders = 0
+      function EditorProbe() {
+        editorProbeRenders += 1
+        return createElement("div", { "data-testid": "editor-probe" }, "editor")
+      }
       const view = render(createElement(ComposerView, baseProps({
+        trayScopeKey: "s1/c1",
         replyingTo: reply,
         pendingFiles: pending,
         onCancelReply: vi.fn(),
         showSend: true,
         sendDisabled: false,
+        editorContent: createElement(EditorProbe),
       })))
+      expect(editorProbeRenders).toBe(1)
 
-      // Close full tray -> live slots unmount immediately; exit ghost uses distinct -exit slots inside aria-hidden clip
-      view.rerender(createElement(ComposerView, baseProps({ showSend: true, sendDisabled: true })))
+      // Close full tray -> live slots unmount immediately; exit ghost uses distinct -exit slots inside aria-hidden clip with horizontal shadow padding (-mx-2 px-2) and zero <img> tags
+      view.rerender(createElement(ComposerView, baseProps({
+        trayScopeKey: "s1/c1",
+        showSend: true,
+        sendDisabled: true,
+        editorContent: createElement(EditorProbe),
+      })))
+      expect(editorProbeRenders).toBe(2)
       expect(view.container.querySelector('[data-slot="composer-reply-bar"]')).toBeNull()
       expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toBeNull()
       expect(view.container.querySelector('[data-slot="composer-pending-attachments"]')).toBeNull()
@@ -1316,27 +1349,68 @@ describe("ComposerView", () => {
       const attachExit = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments-exit"]')
       expect(replyExit).not.toBeNull()
       expect(attachExit).not.toBeNull()
-      expect(replyExit?.closest('[aria-hidden="true"]')).toHaveClass("pointer-events-none", "overflow-hidden", "bottom-full")
+      expect(attachExit?.querySelectorAll("img")).toHaveLength(0)
+      expect(attachExit?.querySelector('[role="alert"]')).toBeNull()
+      expect(attachExit).toHaveTextContent("Could not prepare. Remove this file and try again.")
+      expect(replyExit?.closest('[aria-hidden="true"]')).toHaveClass(
+        "pointer-events-none",
+        "-mx-2",
+        "overflow-hidden",
+        "px-2",
+        "bottom-full",
+      )
       expect(animate).toHaveBeenCalledTimes(1)
 
       // Rapid reopen cancels in-flight exit ghost cleanly
       view.rerender(createElement(ComposerView, baseProps({
+        trayScopeKey: "s1/c1",
         replyingTo: reply,
         onCancelReply: vi.fn(),
         showSend: true,
         sendDisabled: true,
+        editorContent: createElement(EditorProbe),
       })))
+      expect(editorProbeRenders).toBe(3)
       expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).toBeNull()
       expect(view.container.querySelector('[data-slot="composer-reply-bar"]')).not.toBeNull()
       expect(cancel).toHaveBeenCalledTimes(1)
 
-      // Close again and let WAAPI finish -> exit ghost removes itself
-      view.rerender(createElement(ComposerView, baseProps({ showSend: true, sendDisabled: true })))
+      // Close again and let WAAPI finish -> exit ghost removes itself WITHOUT re-rendering ComposerView / EditorContent
+      view.rerender(createElement(ComposerView, baseProps({
+        trayScopeKey: "s1/c1",
+        showSend: true,
+        sendDisabled: true,
+        editorContent: createElement(EditorProbe),
+      })))
+      expect(editorProbeRenders).toBe(4)
       expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).not.toBeNull()
       act(() => {
         for (const cb of [...(listeners.get("finish") ?? [])]) cb()
       })
       expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).toBeNull()
+      expect(editorProbeRenders).toBe(4)
+
+      // Open tray in Channel A then switch trayScopeKey to Channel B -> zero cross-channel exit ghost flash
+      view.rerender(createElement(ComposerView, baseProps({
+        trayScopeKey: "s1/c1",
+        replyingTo: reply,
+        pendingFiles: pending,
+        onCancelReply: vi.fn(),
+        showSend: true,
+        sendDisabled: false,
+        editorContent: createElement(EditorProbe),
+      })))
+      const animateCallsBeforeSwitch = animate.mock.calls.length
+      view.rerender(createElement(ComposerView, baseProps({
+        trayScopeKey: "s1/c2",
+        showSend: true,
+        sendDisabled: true,
+        editorContent: createElement(EditorProbe),
+      })))
+      expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="composer-pending-attachments-exit"]')).toBeNull()
+      expect(animate).toHaveBeenCalledTimes(animateCallsBeforeSwitch)
+
       view.unmount()
     } finally {
       Object.defineProperty(Element.prototype, "animate", { configurable: true, value: originalAnimate })
