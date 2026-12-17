@@ -324,6 +324,11 @@ fn embedded_page_navigation_allowed(url: &Url, development: bool) -> bool {
             if host == "page.alook.ai" {
                 return true;
             }
+            if host == "challenges.cloudflare.com" {
+                let path = url.path();
+                return path.starts_with("/cdn-cgi/challenge-platform/")
+                    || path.starts_with("/turnstile/");
+            }
             if let Some(label) = host.strip_suffix(".alook.page") {
                 return is_valid_single_dns_label(label);
             }
@@ -2853,6 +2858,56 @@ for(const state of ['loading','complete']) {
             assert!(
                 !main_webview_navigation_allowed(&url, true),
                 "dev main webview accepted {bad_dev_target}"
+            );
+        }
+    }
+
+    #[test]
+    fn turnstile_iframe_navigation_is_strictly_scoped_to_embedded_allowlist() {
+        for allowed in [
+            "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/rcv/abc/1x00000000000000000000AA/auto/fbE/new/normal/auto/",
+            "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+            "https://challenges.cloudflare.com:443/turnstile/v0/widget",
+        ] {
+            let url = Url::parse(allowed).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, false),
+                "main webview rejected Turnstile embedded URL {allowed}"
+            );
+            assert!(
+                main_webview_navigation_allowed(&url, true),
+                "dev main webview rejected Turnstile embedded URL {allowed}"
+            );
+            assert!(
+                !navigation_allowed(&url, false),
+                "top-level navigation_allowed must reject Turnstile URL {allowed}"
+            );
+            assert!(
+                !navigation_allowed(&url, true),
+                "dev top-level navigation_allowed must reject Turnstile URL {allowed}"
+            );
+        }
+
+        for rejected in [
+            "http://challenges.cloudflare.com/cdn-cgi/challenge-platform/test",
+            "http://challenges.cloudflare.com/turnstile/v0/",
+            "https://challenges.cloudflare.com:8443/cdn-cgi/challenge-platform/test",
+            "https://user@challenges.cloudflare.com/cdn-cgi/challenge-platform/test",
+            "https://user:pass@challenges.cloudflare.com/turnstile/v0/",
+            "https://challenges.cloudflare.com/other",
+            "https://challenges.cloudflare.com/turnstile",
+            "https://challenges.cloudflare.com/cdn-cgi/challenge-platform",
+            "https://challenges.cloudflare.com.evil.com/cdn-cgi/challenge-platform/test",
+            "https://evilchallenges.cloudflare.com/turnstile/v0/",
+        ] {
+            let url = Url::parse(rejected).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "production main webview accepted disallowed Turnstile URL {rejected}"
+            );
+            assert!(
+                !main_webview_navigation_allowed(&url, true),
+                "dev main webview accepted disallowed Turnstile URL {rejected}"
             );
         }
     }

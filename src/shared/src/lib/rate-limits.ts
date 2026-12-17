@@ -28,17 +28,22 @@ export const RATE_LIMITS = {
    * cost/abuse from someone spamming another user's inbox. Window/max are
    * overridable via `AUTH_OTP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
    */
-  "auth:otpSend": { windowMs: 60_000, max: 5 },
+  "auth:otpSend": { windowMs: 60_000, max: 5, failClosed: true },
   /**
    * IP-scoped OTP send limit (`/email-otp/send-verification-otp` and
    * password-reset OTP routes). Prevents rotated-email OTP flooding from one
    * network while allowing shared NAT bursts. Window/max are overridable via
    * `AUTH_OTP_IP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
    */
-  "auth:otpSendIp": { windowMs: 600_000, max: 20 },
+  "auth:otpSendIp": { windowMs: 600_000, max: 20, failClosed: true },
+  "auth:otpSendDomain": { windowMs: 3_600_000, max: 3, failClosed: true },
+  "auth:otpVerifyIp": { windowMs: 900_000, max: 15, failClosed: true },
   "auth:accountDeletionOtp": { windowMs: 60_000, max: 5 },
   "auth:nativeAttempt": { windowMs: 60_000, max: 10 },
   "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true },
+  "community:inviteJoinUser": { windowMs: 600_000, max: 10, failClosed: true },
+  "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true },
+  "community:serverCreate": { windowMs: 3_600_000, max: 5, failClosed: true },
   "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true },
   "community:upload": { windowMs: 60_000, max: 30, failClosed: true },
   "community:pageOpen": { windowMs: 60_000, max: 60, failClosed: true },

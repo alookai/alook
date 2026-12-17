@@ -166,6 +166,7 @@ describe("development zone Worker processes", () => {
       webDir: resolve(import.meta.dirname, ".."),
       apiDir: resolve(import.meta.dirname, "../../api"),
       portOffset: 100,
+      apiEnvOverrides: { RATE_LIMIT_MAX_MULTIPLIER: "100" },
     })
     try {
       expect(existsSync(configs.webConfigPath)).toBe(true)
@@ -180,6 +181,7 @@ describe("development zone Worker processes", () => {
       expect(webVars).toContain("DEV_WS_DO_URL=http://localhost:3100")
       expect(apiVars).toContain("BETTER_AUTH_URL=http://localhost:3100")
       expect(apiVars).toContain("DEV_WS_DO_URL=http://localhost:3100")
+      expect(apiVars).toContain("RATE_LIMIT_MAX_MULTIPLIER=100")
     } finally {
       configs.cleanup()
     }
@@ -187,6 +189,7 @@ describe("development zone Worker processes", () => {
 
     const localApi = createLocalApiWorkerConfig({
       apiDir: resolve(import.meta.dirname, "../../api"),
+      envOverrides: { RATE_LIMIT_MAX_MULTIPLIER: "100" },
     })
     try {
       expect(existsSync(localApi.configPath)).toBe(true)
@@ -194,6 +197,9 @@ describe("development zone Worker processes", () => {
       expect(localApiText).not.toContain("[[routes]]")
       expect(localApiText).not.toContain('pattern = "alook.ai/api/*"')
       expect(localApiText).toContain('name = "alook-api"')
+      expect(readFileSync(resolve(localApi.dir, ".dev.vars"), "utf8")).toContain(
+        "RATE_LIMIT_MAX_MULTIPLIER=100",
+      )
     } finally {
       localApi.cleanup()
     }

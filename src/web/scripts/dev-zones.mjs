@@ -179,6 +179,10 @@ async function waitForHttpOk(url, timeoutMs = 60_000, headers = undefined, attem
   throw new Error(`Timed out waiting for ${url} (${lastResult})`)
 }
 
+const apiRateLimitMultiplier = process.env.RATE_LIMIT_MAX_MULTIPLIER?.trim()
+const apiEnvOverrides = apiRateLimitMultiplier
+  ? { RATE_LIMIT_MAX_MULTIPLIER: apiRateLimitMultiplier }
+  : undefined
 const devZoneRouter = workerMode && withApi && !manifest
   ? createDevZoneRouterConfig()
   : undefined
@@ -187,10 +191,14 @@ const offsetWorkerConfigs = workerMode && !manifest && portOffset > 0
       webDir: process.cwd(),
       apiDir: devZoneRouter ? resolve(process.cwd(), "../api") : undefined,
       portOffset,
+      apiEnvOverrides,
     })
   : undefined
 const localApiWorkerConfig = devZoneRouter && !offsetWorkerConfigs
-  ? createLocalApiWorkerConfig({ apiDir: resolve(process.cwd(), "../api") })
+  ? createLocalApiWorkerConfig({
+      apiDir: resolve(process.cwd(), "../api"),
+      envOverrides: apiEnvOverrides,
+    })
   : undefined
 if (devZoneRouter) {
   process.once("exit", () => devZoneRouter.cleanup())

@@ -3,6 +3,7 @@ import {
   canonicalCommunityUserImage,
   communityBotAvatarUrl,
   communityUserAvatarUrl,
+  createLogger,
   isUniqueConstraintError,
   ROLES,
   WS_EVENTS,
@@ -23,9 +24,15 @@ import { avatarInitial } from "../services/misc-domain"
 import { requireServerCapability } from "../services/permissions"
 import { getConditionalMediaResponse } from "../services/r2-conditional-media"
 import { checkRateLimit } from "../services/rate-limit"
-import { resolveClientIp } from "../services/request-security"
+import {
+  extractRequestSecurityContext,
+  isProductionMode,
+  resolveClientIp,
+} from "../services/request-security"
 import type { AppEnv } from "../types"
 import { makeFanoutDeps } from "./route-helpers"
+
+const inviteLog = createLogger({ service: "community/invites" })
 
 const MEMBER_PREVIEW_LIMIT = 5
 const INVITE_MEDIA_CACHE_CONTROL = "private, no-cache"
@@ -212,6 +219,30 @@ export const invitesRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const actor = c.get("actor")!
+
+    const secCtx = await extractRequestSecurityContext(c.req.raw, isProductionMode(c.env))
+    const [userRate, ipRate] = await Promise.all([
+      checkRateLimit(c.env, "community:inviteJoinUser", actor.userId),
+      checkRateLimit(c.env, "community:inviteJoinIp", secCtx.ipHash),
+    ])
+    if (!userRate.allowed || !ipRate.allowed) {
+      const retryAfterSec = Math.max(
+        !userRate.allowed ? userRate.retryAfterSec : 0,
+        !ipRate.allowed ? ipRate.retryAfterSec : 0,
+      )
+      inviteLog.warn("community_rate_limited", {
+        action: "invite_join",
+        reason: !userRate.allowed ? "user" : "ip",
+        userId: actor.userId,
+        retryAfterSec,
+        ...secCtx,
+      })
+      return c.json(
+        { error: "Too many invite join attempts. Please try again later." },
+        429,
+        { "Retry-After": String(retryAfterSec) },
+      )
+    }
 
     const invite = await queries.communityInvite.getInviteByToken(db, token)
     if (!invite) {

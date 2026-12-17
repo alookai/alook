@@ -46,6 +46,28 @@ export const ALLOWLISTED_DOMAINS: ReadonlySet<string> = new Set([
   "example.org",
   "alook.ai",
   "privaterelay.appleid.com",
+  "duck.com",
+  "proton.me",
+  "protonmail.com",
+  "pm.me",
+  "icloud.com",
+  "simplelogin.co",
+  "simplelogin.com",
+  "anonaddy.com",
+  "addy.io",
+  "fastmail.com",
+  "tuta.com",
+  "tutanota.com",
+])
+
+const PLUS_TAG_RATE_LIMIT_PROVIDERS: ReadonlySet<string> = new Set([
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "proton.me",
+  "protonmail.com",
+  "fastmail.com",
+  "icloud.com",
 ])
 
 const EXTRA_ALLOWLIST_DOMAINS: ReadonlySet<string> = new Set()
@@ -147,4 +169,26 @@ export function isDisposableEmail(
   if (!domain) return false
   if (isAllowlistedEmailDomain(domain)) return false
   return matchesDomainSet(domain, getDisposableDomainSet())
+}
+
+export function canonicalizeEmailForRateLimit(email: string): string {
+  const trimmed = email.trim().toLowerCase()
+  const at = trimmed.indexOf("@")
+  if (at <= 0 || at !== trimmed.lastIndexOf("@")) return trimmed
+
+  let local = trimmed.slice(0, at)
+  let domain = trimmed.slice(at + 1).replace(/\.+$/u, "")
+  if (!domain) return trimmed
+
+  if (domain === "gmail.com" || domain === "googlemail.com") {
+    domain = "gmail.com"
+    const plus = local.indexOf("+")
+    if (plus !== -1) local = local.slice(0, plus)
+    local = local.replaceAll(".", "")
+  } else if (PLUS_TAG_RATE_LIMIT_PROVIDERS.has(domain)) {
+    const plus = local.indexOf("+")
+    if (plus !== -1) local = local.slice(0, plus)
+  }
+
+  return `${local}@${domain}`
 }

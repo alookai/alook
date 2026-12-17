@@ -3,6 +3,7 @@ import { COMMUNITY_BOT_EMAIL_DOMAIN } from "@alook/shared"
 import {
   ALLOWLISTED_DOMAINS,
   ALLOWLISTED_TLDS,
+  canonicalizeEmailForRateLimit,
   extractNormalizedEmailDomain,
   getDisposableDomainSet,
   isAllowlistedEmailDomain,
@@ -129,5 +130,33 @@ describe("Layer 1 disposable-email normalization and static blocklist", () => {
     expect(isReservedBotEmailDomain(`BOT@SUB.${COMMUNITY_BOT_EMAIL_DOMAIN}.`)).toBe(true)
     expect(isReservedBotEmailDomain("human@alook.local")).toBe(false)
     expect(isReservedBotEmailDomain("human@notbots.alook.local")).toBe(false)
+  })
+
+  it("blocks euploading.com and subdomains while explicitly protecting privacy-relay domains", () => {
+    expect(isDisposableEmail("qa123@euploading.com")).toBe(true)
+    expect(isDisposableEmail("qa123@sub.euploading.com")).toBe(true)
+    for (const protectedRelay of [
+      "user@privaterelay.appleid.com",
+      "user@duck.com",
+      "user@simplelogin.co",
+      "user@simplelogin.com",
+      "user@anonaddy.com",
+      "user@addy.io",
+      "user@fastmail.com",
+      "user@tuta.com",
+      "user@tutanota.com",
+    ]) {
+      expect(isDisposableEmail(protectedRelay), protectedRelay).toBe(false)
+    }
+  })
+
+  it("canonicalizes Gmail/Googlemail dots+tags and Outlook/Proton/Fastmail/iCloud plus-tags for rate limiting only", () => {
+    expect(canonicalizeEmailForRateLimit("  A.B+1@Gmail.com  ")).toBe("ab@gmail.com")
+    expect(canonicalizeEmailForRateLimit("a.b+promo@googlemail.com.")).toBe("ab@gmail.com")
+    expect(canonicalizeEmailForRateLimit("Alice.Bob+1@Outlook.com")).toBe("alice.bob@outlook.com")
+    expect(canonicalizeEmailForRateLimit("Alice.Bob+1@Proton.me")).toBe("alice.bob@proton.me")
+    expect(canonicalizeEmailForRateLimit("Alice.Bob+1@Fastmail.com")).toBe("alice.bob@fastmail.com")
+    expect(canonicalizeEmailForRateLimit("Alice.Bob+1@iCloud.com")).toBe("alice.bob@icloud.com")
+    expect(canonicalizeEmailForRateLimit("Alice.Bob+1@Custom-Org.io")).toBe("alice.bob+1@custom-org.io")
   })
 })

@@ -6,7 +6,7 @@ function oversized(byteCount: number): BoundedHttpJsonFailure {
 }
 
 export async function readBoundedJsonRequest(
-  request: Request,
+  request: Pick<Request, "headers" | "body">,
   maxBytes: number,
 ): Promise<BoundedHttpJsonResult> {
   const contentLength = request.headers.get("content-length")
@@ -24,9 +24,9 @@ export async function readBoundedJsonRequest(
       if (done) break
       byteCount += value.byteLength
       if (byteCount > maxBytes) {
-        try {
-          await reader.cancel()
-        } catch {}
+        // Do not await cancel(): on a teed `request.clone()` stream, WHATWG
+        // Streams waits for both branches to cancel before resolving cancel().
+        void reader.cancel().catch(() => {})
         return oversized(byteCount)
       }
       chunks.push(value)

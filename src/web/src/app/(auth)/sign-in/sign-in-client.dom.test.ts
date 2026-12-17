@@ -370,17 +370,18 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     [true, "Continue"],
     [false, "Sign in"],
   ] as const)(
-    "uses the outline secondary style and 44px touch target for the email action when isProd=%s",
+    "uses the primary default style and 44px touch target for the email action when isProd=%s",
     (isProd, label) => {
       render(createElement(SignInPageClient, { isProd, appleEnabled: true }))
 
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
       const button = screen.getByRole("button", { name: label, exact: true })
+      expect(button).toHaveAttribute("data-variant", "default")
       expect(button).toHaveClass(
         "h-11",
         "justify-center",
-        "border-control-outline-border",
-        "bg-control-outline",
+        "bg-primary",
+        "text-primary-foreground",
         "w-full",
       )
       expect(button.className).not.toMatch(/\bdark:(?:border|bg|hover):/)
@@ -952,6 +953,269 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(window.location.search).toBe("")
     } finally {
       dom.reconfigure({ url: originalUrl })
+    }
+  })
+
+  it("gates Email OTP submit on Turnstile token, sends X-Turnstile-Token, resets after send, and keeps OAuth untouched", async () => {
+    let capturedCallbacks: {
+      callback?: (token: string) => void
+      "error-callback"?: () => void
+    } = {}
+    const renderWidget = vi.fn((_container: HTMLElement, options: typeof capturedCallbacks & { sitekey: string }) => {
+      capturedCallbacks = options
+      return "widget-1"
+    })
+    const resetWidget = vi.fn()
+    const removeWidget = vi.fn()
+    window.turnstile = { render: renderWidget, reset: resetWidget, remove: removeWidget }
+
+    try {
+      const user = setupUser()
+      render(
+        createElement(SignInPageClient, {
+          isProd: true,
+          appleEnabled: true,
+          turnstileSiteKey: "1x00000000000000000000AA",
+        }),
+      )
+      expect(screen.getByTestId("social-sign-in-props")).toBeVisible()
+      expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
+
+      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      expect(screen.getByTestId("sign-in-turnstile")).toBeVisible()
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(renderWidget).toHaveBeenCalledWith(
+        expect.any(HTMLElement),
+        expect.objectContaining({ sitekey: "1x00000000000000000000AA", size: "flexible" }),
+      )
+
+      const submitBtn = screen.getByRole("button", { name: "Continue", exact: true })
+      expect(submitBtn).toBeDisabled()
+      await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@gmail.com")
+      expect(mocks.send).not.toHaveBeenCalled()
+
+      await act(async () => {
+        capturedCallbacks.callback?.("ts-tok-fail")
+      })
+      mocks.send.mockResolvedValueOnce({
+        error: { status: 403, message: "Verification check failed. Please try again." },
+      })
+      await user.click(submitBtn)
+      expect(resetWidget).toHaveBeenCalledTimes(1)
+      expect(resetWidget).toHaveBeenCalledWith("widget-1")
+
+      resetWidget.mockClear()
+      await act(async () => {
+        capturedCallbacks.callback?.("ts-tok-abc")
+      })
+      expect(submitBtn).toBeEnabled()
+      await user.click(submitBtn)
+
+      expect(mocks.send).toHaveBeenLastCalledWith({
+        email: "alice@gmail.com",
+        type: "sign-in",
+        fetchOptions: expect.objectContaining({
+          headers: { "X-Turnstile-Token": "ts-tok-abc" },
+        }),
+      })
+      // Successful initial email-pane send transitions to code pane without redundantly resetting exiting widget.
+      expect(resetWidget).not.toHaveBeenCalled()
+    } finally {
+      delete window.turnstile
+    }
+  })
+
+  it("shows inline Retry on Turnstile failure and re-renders on click, while skipping Turnstile when unconfigured", async () => {
+    let callbacks: {
+      callback?: (token: string) => void
+      "error-callback"?: () => void
+    } = {}
+    const renderWidget = vi.fn((_container: HTMLElement, options: typeof callbacks) => {
+      callbacks = options
+      return `widget-${renderWidget.mock.calls.length}`
+    })
+    const resetWidget = vi.fn()
+    const removeWidget = vi.fn()
+    window.turnstile = { render: renderWidget, reset: resetWidget, remove: removeWidget }
+
+    try {
+      const user = setupUser()
+      const { unmount } = render(
+        createElement(SignInPageClient, {
+          isProd: true,
+          appleEnabled: false,
+          turnstileSiteKey: "1x00000000000000000000AA",
+        }),
+      )
+      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(renderWidget).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        callbacks["error-callback"]?.()
+      })
+      expect(screen.getByText("Verification check failed to load.")).toBeVisible()
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
+
+      await user.click(screen.getByRole("button", { name: "Retry", exact: true }))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(renderWidget).toHaveBeenCalledTimes(2)
+
+      await act(async () => {
+        callbacks.callback?.("ts-tok-recovered")
+      })
+      expect(screen.queryByText("Verification check failed to load.")).toBeNull()
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+      unmount()
+
+      render(
+        createElement(SignInPageClient, {
+          isProd: true,
+          appleEnabled: false,
+          turnstileSiteKey: "",
+        }),
+      )
+      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+    } finally {
+      delete window.turnstile
+    }
+  })
+
+  it("mounts Turnstile from runtime GET /api/auth/config turnstileSiteKey even when NEXT_PUBLIC_TURNSTILE_SITE_KEY is unset", async () => {
+    const renderWidget = vi.fn(() => "widget-runtime-1")
+    const removeWidget = vi.fn()
+    const originalEnv = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+    delete process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+    window.turnstile = { render: renderWidget, reset: vi.fn(), remove: removeWidget }
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          isProd: true,
+          appleEnabled: false,
+          turnstileSiteKey: "1x00000000000000000000AA",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const user = setupUser()
+      render(createElement(SignInPageClient))
+      const emailMethodButton = await screen.findByRole("button", {
+        name: "Continue with email",
+        exact: true,
+      })
+      await user.click(emailMethodButton)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/auth/config",
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      )
+      expect(screen.getByTestId("sign-in-turnstile")).toBeInTheDocument()
+      expect(renderWidget).toHaveBeenCalledWith(
+        expect.any(HTMLElement),
+        expect.objectContaining({ sitekey: "1x00000000000000000000AA" }),
+      )
+    } finally {
+      vi.unstubAllGlobals()
+      delete window.turnstile
+      if (originalEnv !== undefined) process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY = originalEnv
+    }
+  })
+
+  it("recovers via inline Retry when Turnstile script hangs (12s timeout), render returns undefined, or timeout-callback fires", async () => {
+    // 1) Hanging script load times out after 12s, removes stuck <script>, shows Retry, and Retry loads a fresh script.
+    vi.useFakeTimers()
+    delete window.turnstile
+    const scriptSelector =
+      'script[src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"]'
+    document.querySelectorAll(scriptSelector).forEach((el) => el.remove())
+
+    try {
+      const { unmount } = render(
+        createElement(SignInPageClient, {
+          isProd: true,
+          appleEnabled: false,
+          turnstileSiteKey: "1x00000000000000000000AA",
+        }),
+      )
+      fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      const firstScript = document.querySelector<HTMLScriptElement>(scriptSelector)
+      expect(firstScript).not.toBeNull()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000)
+      })
+      expect(document.querySelector(scriptSelector)).toBeNull()
+      expect(screen.getByText("Verification check failed to load.")).toBeVisible()
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }))
+      const secondScript = document.querySelector<HTMLScriptElement>(scriptSelector)
+      expect(secondScript).not.toBeNull()
+      expect(secondScript).not.toBe(firstScript)
+
+      let callbacks: {
+        callback?: (token: string) => void
+        "timeout-callback"?: () => void
+      } = {}
+      const renderWidget = vi.fn((_container: HTMLElement, options: typeof callbacks) => {
+        callbacks = options
+        return "widget-after-timeout"
+      })
+      window.turnstile = { render: renderWidget, reset: vi.fn(), remove: vi.fn() }
+      await act(async () => {
+        secondScript!.dispatchEvent(new Event("load"))
+        await Promise.resolve()
+      })
+      expect(renderWidget).toHaveBeenCalledTimes(1)
+
+      // 2) timeout-callback clears token, disables submit, and surfaces inline Retry.
+      await act(async () => {
+        callbacks.callback?.("ts-tok-before-timeout")
+      })
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+      await act(async () => {
+        callbacks["timeout-callback"]?.()
+      })
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
+      expect(screen.getByText("Verification check failed to load.")).toBeVisible()
+      unmount()
+
+      // 3) api.render() returning undefined treats widget as failed and surfaces inline Retry.
+      window.turnstile = {
+        render: vi.fn(() => undefined),
+        reset: vi.fn(),
+        remove: vi.fn(),
+      }
+      render(
+        createElement(SignInPageClient, {
+          isProd: true,
+          appleEnabled: false,
+          turnstileSiteKey: "1x00000000000000000000AA",
+        }),
+      )
+      fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(screen.getByText("Verification check failed to load.")).toBeVisible()
+      expect(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
+    } finally {
+      vi.useRealTimers()
+      delete window.turnstile
+      document.querySelectorAll(scriptSelector).forEach((el) => el.remove())
     }
   })
 })

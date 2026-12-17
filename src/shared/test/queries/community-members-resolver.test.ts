@@ -46,7 +46,7 @@ import {
   resolveScopeMembers,
 } from "../../src/db/queries/community/members-resolver";
 import { createMigratedDb } from "../helpers/migrated-db";
-import { communityServer, communityServerMember } from "../../src/db/community-schema";
+import { communityChannel, communityServer, communityServerMember } from "../../src/db/community-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
 import type { Database } from "../../src";
@@ -63,6 +63,7 @@ function makeDb(rowQueues: Record<string, unknown[][]>): Database {
     const b: Record<string, unknown> = {};
     b.select = () => b;
     b.from = () => b;
+    b.innerJoin = () => b;
     b.leftJoin = () => b;
     b.where = () => b;
     b.orderBy = () => b;
@@ -300,6 +301,7 @@ describe("getServerPresenceRoster on migrated SQLite", () => {
         { id: "h1", name: "H1", email: "h1@t.test" },
         { id: "h2", name: "H2", email: "h2@t.test" },
         { id: "h3", name: "H3", email: "h3@t.test" },
+        { id: "h-deleted", name: "HDel", email: "hdel@t.test", deletedAt: "2026-12-01T00:00:00.000Z" },
         { id: "outsider", name: "Out", email: "out@t.test" },
         { id: "bot-on", name: "BotOn", email: "bon@bot.test", isBot: true, ownerUserId: "h1" },
         { id: "bot-off", name: "BotOff", email: "boff@bot.test", isBot: true, ownerUserId: "h2" },
@@ -327,6 +329,7 @@ describe("getServerPresenceRoster on migrated SQLite", () => {
         { id: "m5", serverId: "srv-1", userId: "bot-off", role: "member" },
         { id: "m6", serverId: "srv-1", userId: "bot-inactive", role: "member" },
         { id: "m7", serverId: "srv-1", userId: "bot-deleted", role: "member" },
+        { id: "m8", serverId: "srv-1", userId: "h-deleted", role: "member" },
       ]).run();
 
       await expect(getServerPresenceRoster(db, "srv-1", "outsider")).resolves.toBeNull();
@@ -337,7 +340,7 @@ describe("getServerPresenceRoster on migrated SQLite", () => {
       expect(full!.truncated).toBe(false);
       expect(full!.humanUserIds.sort()).toEqual(["h1", "h2", "h3"]);
       expect(full!.onlineBotUserIds).toEqual(["bot-on"]);
-      expect(full!.offlineBotUserIds.sort()).toEqual(["bot-deleted", "bot-inactive", "bot-off"]);
+      expect(full!.offlineBotUserIds.sort()).toEqual(["bot-inactive", "bot-off"]);
 
       // Member beyond the cap is still authorized and sees truncated=true with exact cap size.
       const capped = await getServerPresenceRoster(db, "srv-1", "h3", 3);
@@ -408,6 +411,94 @@ describe("getServerPresenceRoster on migrated SQLite", () => {
       expect(memberRoster).not.toBeNull();
       expect(memberRoster!.truncated).toBe(true);
       expect(memberRoster!.humanUserIds).toHaveLength(1000);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("resolveScopeMembers excludes soft-deleted users on private-channel non-search branch", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "creator-live", name: "Creator", email: "creator@t.test" },
+        { id: "member-live", name: "Live", email: "live@t.test" },
+        { id: "member-deleted", name: "Deleted", email: "del@t.test", deletedAt: "2026-12-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv-priv", name: "Priv", ownerId: "creator-live" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "pm1", serverId: "srv-priv", userId: "creator-live", role: "owner" },
+        { id: "pm2", serverId: "srv-priv", userId: "member-live", role: "member" },
+        { id: "pm3", serverId: "srv-priv", userId: "member-deleted", role: "member" },
+      ]).run();
+      await db.insert(communityChannel).values({
+        id: "ch-priv",
+        serverId: "srv-priv",
+        name: "secret",
+        type: "text",
+        creatorId: "creator-live",
+      }).run();
+
+      mockIsChannelPrivate.mockResolvedValue(true);
+      mockListChannelMemberUserIds.mockResolvedValue(["member-live", "member-deleted"]);
+
+      const members = await resolveScopeMembers(db, "ch-priv");
+      expect(members).toEqual([
+        { userId: "creator-live", role: "owner", source: "explicit" },
+        { userId: "member-live", role: "member", source: "explicit" },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("resolveScopeMembers paginates private channels without truncating around soft-deleted members", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "u1", name: "U1", email: "u1@t.test" },
+        { id: "u2", name: "U2", email: "u2@t.test", deletedAt: "2026-12-01T00:00:00.000Z" },
+        { id: "u3", name: "U3", email: "u3@t.test" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv-page", name: "Page", ownerId: "u1" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sp1", serverId: "srv-page", userId: "u1", role: "owner" },
+        { id: "sp2", serverId: "srv-page", userId: "u2", role: "member" },
+        { id: "sp3", serverId: "srv-page", userId: "u3", role: "member" },
+      ]).run();
+      await db.insert(communityChannel).values({
+        id: "ch-priv-page",
+        serverId: "srv-page",
+        name: "priv-page",
+        type: "text",
+        creatorId: "u1",
+      }).run();
+
+      mockIsChannelPrivate.mockResolvedValue(true);
+      mockListChannelMemberUserIds.mockResolvedValue(["u1", "u2", "u3"]);
+
+      // API pagination requests limit = pageSize + 1 (here pageSize = 1 -> limit = 2).
+      const page1WithLookahead = await resolveScopeMembers(db, "ch-priv-page", { limit: 2 });
+      expect(page1WithLookahead.map((m) => m.userId)).toEqual(["u1", "u3"]);
+      const page1 = page1WithLookahead.slice(0, 1);
+      const hasMore1 = page1WithLookahead.length > 1;
+      expect(page1.map((m) => m.userId)).toEqual(["u1"]);
+      expect(hasMore1).toBe(true);
+
+      const page2WithLookahead = await resolveScopeMembers(db, "ch-priv-page", {
+        limit: 2,
+        cursor: page1[0]!.userId,
+      });
+      expect(page2WithLookahead.map((m) => m.userId)).toEqual(["u3"]);
+      expect(page2WithLookahead.length > 1).toBe(false);
+
+      // Direct limit: 1 pagination also skips soft-deleted u2 cleanly without returning empty page.
+      const exactPage1 = await resolveScopeMembers(db, "ch-priv-page", { limit: 1 });
+      expect(exactPage1.map((m) => m.userId)).toEqual(["u1"]);
+      const exactPage2 = await resolveScopeMembers(db, "ch-priv-page", {
+        limit: 1,
+        cursor: exactPage1[0]!.userId,
+      });
+      expect(exactPage2.map((m) => m.userId)).toEqual(["u3"]);
     } finally {
       sqlite.close();
     }

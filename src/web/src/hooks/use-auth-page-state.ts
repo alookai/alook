@@ -6,6 +6,7 @@ import { useSession } from "@/lib/auth-client"
 type AuthPageConfig = {
   isProd: boolean
   appleEnabled: boolean
+  turnstileSiteKey: string | null
 }
 
 type UseAuthPageStateOptions = {
@@ -13,17 +14,26 @@ type UseAuthPageStateOptions = {
   bypassRedirect: boolean
   initialIsProd?: boolean
   initialAppleEnabled?: boolean
+  initialTurnstileSiteKey?: string | null
 }
 
 type AuthPageState = {
   ready: boolean
   isProd: boolean
   appleEnabled: boolean
+  turnstileSiteKey: string | null
 }
 
 const FALLBACK_AUTH_PAGE_CONFIG: AuthPageConfig = {
   isProd: true,
   appleEnabled: false,
+  turnstileSiteKey: null,
+}
+
+function normalizeSiteKey(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const trimmed = value.trim()
+  return trimmed || null
 }
 
 function parseAuthPageConfig(value: unknown): AuthPageConfig | null {
@@ -32,7 +42,18 @@ function parseAuthPageConfig(value: unknown): AuthPageConfig | null {
   if (typeof record.isProd !== "boolean" || typeof record.appleEnabled !== "boolean") {
     return null
   }
-  return { isProd: record.isProd, appleEnabled: record.appleEnabled }
+  if (
+    record.turnstileSiteKey !== undefined
+    && record.turnstileSiteKey !== null
+    && typeof record.turnstileSiteKey !== "string"
+  ) {
+    return null
+  }
+  return {
+    isProd: record.isProd,
+    appleEnabled: record.appleEnabled,
+    turnstileSiteKey: normalizeSiteKey(record.turnstileSiteKey),
+  }
 }
 
 export function useAuthPageState({
@@ -40,6 +61,7 @@ export function useAuthPageState({
   bypassRedirect,
   initialIsProd,
   initialAppleEnabled,
+  initialTurnstileSiteKey,
 }: UseAuthPageStateOptions): AuthPageState {
   const session = useSession()
   const hasInitialConfig = initialIsProd !== undefined && initialAppleEnabled !== undefined
@@ -92,7 +114,11 @@ export function useAuthPageState({
   }, [postLoginUrl, signedIn, unlocked])
 
   const resolvedConfig = hasInitialConfig
-    ? { isProd: initialIsProd, appleEnabled: initialAppleEnabled }
+    ? {
+        isProd: initialIsProd,
+        appleEnabled: initialAppleEnabled,
+        turnstileSiteKey: normalizeSiteKey(initialTurnstileSiteKey),
+      }
     : fetchedConfig
 
   const ready = resolvedConfig !== null && unlocked
@@ -101,5 +127,6 @@ export function useAuthPageState({
     ready,
     isProd: resolvedConfig?.isProd ?? FALLBACK_AUTH_PAGE_CONFIG.isProd,
     appleEnabled: resolvedConfig?.appleEnabled ?? FALLBACK_AUTH_PAGE_CONFIG.appleEnabled,
+    turnstileSiteKey: resolvedConfig?.turnstileSiteKey ?? FALLBACK_AUTH_PAGE_CONFIG.turnstileSiteKey,
   }
 }

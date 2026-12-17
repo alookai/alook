@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { createSelectMock } from "../helpers/mock-db";
 import * as memberQueries from "../../src/db/queries/community/member";
+import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import {
   communityCategory,
   communityChannel,
@@ -264,6 +265,46 @@ describe("countMembers", () => {
   it("returns 0 on unknown serverId via ?? 0 fallback", async () => {
     const db = createTerminalWhereMock([]);
     expect(await memberQueries.countMembers(db, "srv_missing")).toBe(0);
+  });
+
+  it("excludes soft-deleted humans and bots consistently across countMembers, listMembers, listMembersPaginated, resolveScopeMembers, and presence roster", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "active_owner", name: "Owner", email: "owner@example.test" },
+        { id: "active_member", name: "Member", email: "member@example.test" },
+        { id: "soft_deleted_human", name: "GhostHuman", email: "ghost@example.test", deletedAt: "2026-12-01T00:00:00.000Z" },
+        { id: "soft_deleted_bot", name: "GhostBot", email: "ghost-bot@example.test", isBot: true, ownerUserId: "active_owner", deletedAt: "2026-12-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv_hygiene", name: "Support", ownerId: "active_owner" }).run();
+      await db.insert(communityChannel).values({ id: "ch_pub", serverId: "srv_hygiene", name: "general", type: "text" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "m1", serverId: "srv_hygiene", userId: "active_owner", role: "owner" },
+        { id: "m2", serverId: "srv_hygiene", userId: "active_member", role: "member" },
+        { id: "m3", serverId: "srv_hygiene", userId: "soft_deleted_human", role: "member" },
+        { id: "m4", serverId: "srv_hygiene", userId: "soft_deleted_bot", role: "member" },
+      ]).run();
+
+      const total = await memberQueries.countMembers(db, "srv_hygiene");
+      const listed = await memberQueries.listMembers(db, "srv_hygiene");
+      const paginated = await memberQueries.listMembersPaginated(db, "srv_hygiene", { limit: 10 });
+      const resolved = await membersResolver.resolveScopeMembers(db, "ch_pub", { limit: 10 });
+      const roster = await membersResolver.getServerPresenceRoster(db, "srv_hygiene", "active_owner");
+
+      expect(total).toBe(2);
+      expect(listed.map((r) => r.userId).sort()).toEqual(["active_member", "active_owner"]);
+      expect(paginated.members.map((r) => r.userId).sort()).toEqual(["active_member", "active_owner"]);
+      expect(resolved.map((r) => r.userId).sort()).toEqual(["active_member", "active_owner"]);
+      expect(roster).toEqual({
+        humanUserIds: expect.arrayContaining(["active_owner", "active_member"]),
+        onlineBotUserIds: [],
+        offlineBotUserIds: [],
+        truncated: false,
+      });
+      expect(roster?.humanUserIds).toHaveLength(2);
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

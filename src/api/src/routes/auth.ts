@@ -1,10 +1,15 @@
-import { createLogger, isUniqueConstraintError } from "@alook/shared"
+import {
+  createLogger,
+  isUniqueConstraintError,
+  readBoundedJsonRequest,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
-import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
+import { getAuth, isAppReviewEmail, runWithAuthExecutionContext } from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
+import { extractNormalizedEmailDomain } from "../services/disposable-email"
 import {
   copySetCookieHeaders,
   nativeOauthExchangeSchema,
@@ -20,23 +25,70 @@ import {
   sha256Hex,
 } from "../services/native-oauth"
 import { checkRateLimit } from "../services/rate-limit"
-import type { AppEnv } from "../types"
+import {
+  extractRequestSecurityContext,
+  isProductionMode,
+  resolveTrustedClientIp,
+} from "../services/request-security"
+import type { ApiEnv, AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
 const SERVER_ONLY_AUTH_PREFIX = "/api/auth/one-time-token"
+const MAX_OTP_REQUEST_BODY_BYTES = 4096
+const MAX_TURNSTILE_TOKEN_LENGTH = 2048
+const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+const TURNSTILE_VERIFY_TIMEOUT_MS = 5000
+const TURNSTILE_TOKEN_HEADER = "X-Turnstile-Token"
+const OTP_SEND_PRIMARY_PATH = "/api/auth/email-otp/send-verification-otp"
+const PROD_DISABLED_AUTH_PATHS = new Set([
+  "/api/auth/email-otp/request-password-reset",
+  "/api/auth/forget-password/email-otp",
+])
+const OTP_SEND_PATHS = new Set([
+  OTP_SEND_PRIMARY_PATH,
+  ...PROD_DISABLED_AUTH_PATHS,
+])
+const OTP_VERIFY_PATHS = new Set([
+  "/api/auth/sign-in/email-otp",
+  "/api/auth/email-otp/sign-in-email",
+  "/api/auth/email-otp/verify-email",
+  "/api/auth/email-otp/reset-password",
+])
 
 const attemptLog = createLogger({ service: "native-oauth/attempt" })
 const cancelLog = createLogger({ service: "native-oauth/cancel" })
 const exchangeLog = createLogger({ service: "native-oauth/exchange" })
 const statusLog = createLogger({ service: "native-oauth/status" })
+const authAbuseLog = createLogger({ service: "auth/anti-abuse" })
 
-function isServerOnlyAuthRequest(request: Request): boolean {
-  const pathname = new URL(request.url).pathname.replace(/\/+$/, "")
+function normalizeAuthPathname(request: Request): string {
+  return new URL(request.url).pathname.replace(/\/+$/, "")
+}
+
+function isServerOnlyAuthRequest(request: Request, isProd: boolean): boolean {
+  const pathname = normalizeAuthPathname(request)
   if (pathname === "/api/auth/email-otp/check-verification-otp") return true
+  if (isProd && PROD_DISABLED_AUTH_PATHS.has(pathname)) return true
   return (
     pathname === SERVER_ONLY_AUTH_PREFIX
     || pathname.startsWith(`${SERVER_ONLY_AUTH_PREFIX}/`)
   )
+}
+
+function resolveTurnstileConfig(env: ApiEnv): { siteKey: string; secretKey: string } | null {
+  const siteKey = env.TURNSTILE_SITE_KEY?.trim() ?? ""
+  const secretKey = env.TURNSTILE_SECRET_KEY?.trim() ?? ""
+  return siteKey && secretKey ? { siteKey, secretKey } : null
+}
+
+function resolveExpectedTurnstileHostname(env: ApiEnv): string | null {
+  const raw = env.BETTER_AUTH_URL?.trim()
+  if (!raw) return null
+  try {
+    return new URL(raw).hostname.toLowerCase() || null
+  } catch {
+    return null
+  }
 }
 
 function serverOnlyNotFound(): Response {
@@ -44,6 +96,191 @@ function serverOnlyNotFound(): Response {
     status: 404,
     headers: nativeOauthSecurityHeaders,
   })
+}
+
+async function verifyTurnstileToken(input: {
+  secretKey: string
+  token: string
+  clientIp: string
+  isProd: boolean
+  expectedHostname: string | null
+}): Promise<{ ok: true } | { ok: false; reason: string; errorCodes?: string[] }> {
+  const form = new URLSearchParams({
+    secret: input.secretKey,
+    response: input.token,
+  })
+  if (input.clientIp && input.clientIp !== "unknown" && input.clientIp !== "local") {
+    form.set("remoteip", input.clientIp)
+  }
+  try {
+    const res = await fetch(TURNSTILE_VERIFY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+      signal: AbortSignal.timeout(TURNSTILE_VERIFY_TIMEOUT_MS),
+    })
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {})
+      return { ok: false, reason: `http_${res.status}` }
+    }
+    const rawPayload: unknown = await res.json().catch(() => null)
+    if (rawPayload === null || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+      return { ok: false, reason: "invalid_response" }
+    }
+    const payload = rawPayload as {
+      success?: unknown
+      hostname?: unknown
+      "error-codes"?: unknown
+    }
+    if (payload.success === true) {
+      if (input.isProd) {
+        const returnedHost = typeof payload.hostname === "string"
+          ? payload.hostname.trim().toLowerCase()
+          : ""
+        if (!input.expectedHostname || !returnedHost || returnedHost !== input.expectedHostname) {
+          return { ok: false, reason: "hostname_mismatch" }
+        }
+      }
+      return { ok: true }
+    }
+    const errorCodes = Array.isArray(payload["error-codes"])
+      ? payload["error-codes"].filter((code): code is string => typeof code === "string")
+      : undefined
+    return {
+      ok: false,
+      reason: "verification_rejected",
+      ...(errorCodes && errorCodes.length > 0 ? { errorCodes } : {}),
+    }
+  } catch (error) {
+    const reason = error instanceof Error && error.name === "TimeoutError"
+      ? "timeout"
+      : "network_error"
+    return { ok: false, reason }
+  }
+}
+
+async function gateAuthPostRequest(
+  request: Request,
+  env: ApiEnv,
+): Promise<Response | null> {
+  const pathname = normalizeAuthPathname(request)
+  if (OTP_SEND_PATHS.has(pathname)) {
+    const parsed = await readBoundedJsonRequest(request.clone(), MAX_OTP_REQUEST_BODY_BYTES)
+    if (!parsed.ok && parsed.reason === "oversized") {
+      void request.body?.cancel().catch(() => {})
+      return nativeOauthJson(
+        { code: "PAYLOAD_TOO_LARGE", message: "Request body is too large." },
+        { status: 413 },
+      )
+    }
+
+    const turnstile = resolveTurnstileConfig(env)
+    if (!turnstile) return null
+
+    const bodyRecord = parsed.ok && parsed.value && typeof parsed.value === "object"
+      ? (parsed.value as { email?: unknown; type?: unknown })
+      : undefined
+    const email = typeof bodyRecord?.email === "string" ? bodyRecord.email.trim() : ""
+    const bodyType = typeof bodyRecord?.type === "string" ? bodyRecord.type : ""
+    if (
+      pathname === OTP_SEND_PRIMARY_PATH
+      && bodyType === "sign-in"
+      && email
+      && isAppReviewEmail(env, email)
+    ) {
+      return null
+    }
+
+    const isProd = isProductionMode(env)
+    const secCtx = await extractRequestSecurityContext(request, isProd)
+    const emailDomain = email ? extractNormalizedEmailDomain(email) : null
+    const turnstileToken = request.headers.get(TURNSTILE_TOKEN_HEADER)?.trim() ?? ""
+    if (!turnstileToken) {
+      void request.body?.cancel().catch(() => {})
+      authAbuseLog.warn("auth_turnstile_failed", {
+        reason: "missing_token",
+        path: pathname,
+        emailDomain: emailDomain ?? undefined,
+        ...secCtx,
+      })
+      return nativeOauthJson(
+        {
+          code: "TURNSTILE_REQUIRED",
+          message: "Please complete the verification check and try again.",
+        },
+        { status: 400 },
+      )
+    }
+    if (turnstileToken.length > MAX_TURNSTILE_TOKEN_LENGTH) {
+      void request.body?.cancel().catch(() => {})
+      authAbuseLog.warn("auth_turnstile_failed", {
+        reason: "token_too_long",
+        path: pathname,
+        emailDomain: emailDomain ?? undefined,
+        ...secCtx,
+      })
+      return nativeOauthJson(
+        {
+          code: "TURNSTILE_FAILED",
+          message: "Verification check failed. Please try again.",
+        },
+        { status: 403 },
+      )
+    }
+
+    const verified = await verifyTurnstileToken({
+      secretKey: turnstile.secretKey,
+      token: turnstileToken,
+      clientIp: resolveTrustedClientIp(request, isProd),
+      isProd,
+      expectedHostname: resolveExpectedTurnstileHostname(env),
+    })
+    if (!verified.ok) {
+      void request.body?.cancel().catch(() => {})
+      authAbuseLog.warn("auth_turnstile_failed", {
+        reason: verified.reason,
+        ...(verified.errorCodes ? { errorCodes: verified.errorCodes } : {}),
+        path: pathname,
+        emailDomain: emailDomain ?? undefined,
+        ...secCtx,
+      })
+      return nativeOauthJson(
+        {
+          code: "TURNSTILE_FAILED",
+          message: "Verification check failed. Please try again.",
+        },
+        { status: 403 },
+      )
+    }
+    return null
+  }
+
+  if (OTP_VERIFY_PATHS.has(pathname)) {
+    const isProd = isProductionMode(env)
+    const secCtx = await extractRequestSecurityContext(request, isProd)
+    const rate = await checkRateLimit(env, "auth:otpVerifyIp", secCtx.ipHash)
+    if (!rate.allowed) {
+      void request.body?.cancel().catch(() => {})
+      authAbuseLog.warn("auth_rate_limited", {
+        reason: "otp_verify_ip",
+        path: pathname,
+        retryAfterSec: rate.retryAfterSec,
+        ...secCtx,
+      })
+      return nativeOauthJson(
+        {
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many sign-in attempts. Please try again later.",
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSec) },
+        },
+      )
+    }
+  }
+
+  return null
 }
 
 export const authRoutes = new Hono<AppEnv>()
@@ -250,8 +487,9 @@ export const authRoutes = new Hono<AppEnv>()
     const mode = resolveMode({ nodeEnv: c.env.NODE_ENV ?? process.env.NODE_ENV })
     const isProd = mode === "production" || (mode === "dev" && c.env.DEV_AUTH_OTP === "1")
     const appleEnabled = resolveAppleAuthConfig(c.env).enabled
+    const turnstileSiteKey = resolveTurnstileConfig(c.env)?.siteKey ?? null
     return Response.json(
-      { isProd, appleEnabled },
+      { isProd, appleEnabled, turnstileSiteKey },
       {
         headers: {
           "Cache-Control": mode === "production" ? "public, max-age=300" : "no-store",
@@ -260,13 +498,15 @@ export const authRoutes = new Hono<AppEnv>()
     )
   })
   .get("/*", async (c) => {
-    if (isServerOnlyAuthRequest(c.req.raw)) return serverOnlyNotFound()
+    if (isServerOnlyAuthRequest(c.req.raw, isProductionMode(c.env))) return serverOnlyNotFound()
     return await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
       getAuth(c.env).handler(c.req.raw),
     )
   })
   .post("/*", async (c) => {
-    if (isServerOnlyAuthRequest(c.req.raw)) return serverOnlyNotFound()
+    if (isServerOnlyAuthRequest(c.req.raw, isProductionMode(c.env))) return serverOnlyNotFound()
+    const gated = await gateAuthPostRequest(c.req.raw, c.env)
+    if (gated) return gated
     return await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
       getAuth(c.env).handler(c.req.raw),
     )

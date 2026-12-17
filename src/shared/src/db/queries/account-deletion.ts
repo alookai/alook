@@ -465,11 +465,20 @@ export async function deleteAccountRows(
 }
 
 export async function beginAccountDeletion(db: Database, userId: string) {
+  const now = new Date().toISOString()
+  const identitiesQuery = db
+    .select({ id: user.id })
+    .from(user)
+    .where(or(
+      eq(user.id, userId),
+      and(eq(user.ownerUserId, userId), eq(user.isBot, true)),
+    ))
   await db.batch([
-    db.update(user).set({ deletedAt: new Date().toISOString() })
+    db.update(user).set({ deletedAt: now })
       .where(and(isNull(user.deletedAt), or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true))))),
     db.delete(session).where(eq(session.userId, userId)),
-    db.update(user).set({ updatedAt: new Date().toISOString() }).where(eq(user.id, userId)),
+    db.delete(communityServerMember).where(inArray(communityServerMember.userId, identitiesQuery)),
+    db.update(user).set({ updatedAt: now }).where(eq(user.id, userId)),
   ])
 }
 
