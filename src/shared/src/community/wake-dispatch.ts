@@ -285,6 +285,7 @@ async function prepareUnreadWakeCommand(
     ),
   ]);
   if (!msg) return { state: "skip", reason: "message_missing" };
+  if (msg.type === "system") return { state: "skip", reason: "invalid_message_scope" };
   if (msg.authorId === input.botUserId) return { state: "skip", reason: "self_authored" };
   if (botCtx.state !== "ready") return { state: "skip", reason: botCtx.state };
 

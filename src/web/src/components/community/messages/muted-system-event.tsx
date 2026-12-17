@@ -1,9 +1,12 @@
 "use client"
 
 import { memo, useMemo, type ReactNode } from "react"
+import type React from "react"
 import { CalendarDays, Check, ChevronRight, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
+import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
+import { MentionPill } from "@/components/community/messages/markdown/inline-marks"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import type { PrivateEventItem, PrivateEventKind, SystemEventIconKind } from "@/lib/community/private-events"
@@ -67,6 +70,16 @@ function PrivateEventIcon({
   if (eventKind === "im") {
     return <MessageSquare className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
+  if (systemIcon === "alook-dm") {
+    return (
+      <span
+        data-private-event-provider="alook"
+        className="inline-flex shrink-0"
+      >
+        <AlookLogoMark characterOnly className="size-3.5 shrink-0" />
+      </span>
+    )
+  }
   if (systemIcon === "thread") {
     return <MessagesSquare className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
@@ -102,13 +115,16 @@ function gutterStyle(avatarSize: number): { width: number } | undefined {
 export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   event,
   avatarSize = 40,
+  onOpenProfile,
 }: {
   event: PrivateEventItem
   avatarSize?: number
+  onOpenProfile?: (name: string, e: React.MouseEvent, discriminator?: string) => void
 }) {
   const source = event.source.trim()
   const summary = event.summary.trim()
-  const showSource = Boolean(source && source.toLowerCase() !== summary.toLowerCase())
+  const dmPeer = event.dmPeer
+  const showSource = Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
   const repeatCount = event.repeatCount && event.repeatCount > 1 ? event.repeatCount : null
   const timeLabel = useMemo(
     () => (event.createdAt ? formatMessageTime(event.createdAt) : ""),
@@ -132,9 +148,34 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
         {showSource ? (
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{source}</span>
         ) : null}
-        <span className="min-w-0 truncate text-muted-foreground" title={event.summaryTitle ?? summary}>
-          {event.eventKind === "system" ? renderSystemSummaryWithRefs(summary) : summary}
-        </span>
+        {dmPeer ? (
+          <span
+            className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-muted-foreground"
+            title={event.summaryTitle ?? summary}
+          >
+            <span className="shrink-0">{dmPeer.direction}</span>
+            <span className="inline-flex shrink-0 items-center">
+              <MentionPill
+                label={dmPeer.fullHandle}
+                canonicalText={dmPeer.fullHandle}
+                onClick={
+                  onOpenProfile
+                    ? (e) => onOpenProfile(dmPeer.name, e, dmPeer.discriminator)
+                    : undefined
+                }
+              >
+                @{dmPeer.name}
+              </MentionPill>
+            </span>
+            {summary ? (
+              <span className="min-w-0 flex-1 truncate">{summary}</span>
+            ) : null}
+          </span>
+        ) : (
+          <span className="min-w-0 truncate text-muted-foreground" title={event.summaryTitle ?? summary}>
+            {event.eventKind === "system" ? renderSystemSummaryWithRefs(summary) : summary}
+          </span>
+        )}
         {repeatCount ? (
           <span
             data-private-event-repeat-count={repeatCount}

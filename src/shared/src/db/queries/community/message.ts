@@ -932,19 +932,9 @@ export async function getMessageIdentityByChannelAndSeq(
 export async function getWakeMessageScopeById(
   db: Database,
   messageId: string
-): Promise<{
-  id: string;
-  seq: number;
-  authorId: string;
-  channelId: string;
-} | null> {
+): Promise<{ id: string; seq: number; authorId: string; channelId: string; type: string } | null> {
   const rows = await db
-    .select({
-      id: communityMessage.id,
-      seq: communityMessage.seq,
-      authorId: communityMessage.authorId,
-      channelId: communityMessage.channelId,
-    })
+    .select({ id: communityMessage.id, seq: communityMessage.seq, authorId: communityMessage.authorId, channelId: communityMessage.channelId, type: communityMessage.type })
     .from(communityMessage)
     .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt)))
     .limit(1);

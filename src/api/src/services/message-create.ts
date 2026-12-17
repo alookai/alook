@@ -2,6 +2,7 @@ import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, C
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
+import { emitBotDmSystemEvents } from "./bot-dm-system-event"
 import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
 import { attachmentThumbnailUrl, attachmentUrl, generateApiId } from "./member-dto"
 import { dispatchCommittedMessage, type ApiDispatchDeps } from "./message-dispatcher"
@@ -791,6 +792,22 @@ export async function createCommunityMessage(
         })
       })
     deps.executionCtx?.waitUntil(touchWork)
+  }
+
+  if (target.kind === "dm" && type !== "system" && target.otherUserId !== authorId) {
+    const mirrorWork = emitBotDmSystemEvents(deps, {
+      authorId,
+      otherUserId: target.otherUserId,
+      content: row.content,
+      embeds: row.embeds,
+      attachments,
+    }).catch((error) => {
+      log.warn("bot_dm_system_event_unhandled", {
+        messageId: created.id,
+        error: String(error),
+      })
+    })
+    deps.executionCtx?.waitUntil(mirrorWork)
   }
 
   const postedRow = { ...row, clientNonce: created.clientNonce }

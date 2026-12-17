@@ -1146,6 +1146,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
                 ('cm-dm-b2', 'ch-dm-bots', 'b-peer', 'access', 'added', ?, 0)`,
       )
       .run(oldIso, oldIso)
+    const existingDmIds = new Set(
+      (sqlite.prepare(`SELECT id FROM community_channel WHERE type = 'dm'`).all() as Array<{ id: string }>).map((r) => r.id),
+    )
     sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-dm-bots', 0)`).run()
     try {
       const res = await callApi("/api/community/channels/resolve/messages", {
@@ -1174,6 +1177,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(peerWake?.unreadNotice?.channel).toBe("/.dm/mainbot#2001")
       await flushWaitUntil()
     } finally {
+      const currentDmIds = (sqlite.prepare(`SELECT id FROM community_channel WHERE type = 'dm'`).all() as Array<{ id: string }>).map((r) => r.id)
+      for (const dmId of currentDmIds) {
+        if (!existingDmIds.has(dmId)) {
+          sqlite.prepare(`DELETE FROM community_channel WHERE id = ?`).run(dmId)
+        }
+      }
       sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-dm-bots'`).run()
       sqlite.prepare(`DELETE FROM community_bot_binding WHERE user_id = 'b-peer'`).run()
       sqlite.prepare(`DELETE FROM community_friendship WHERE id = 'fr-bots-dm'`).run()

@@ -12619,6 +12619,18 @@
       "source": "src/storybook/stories/business/message.stories.tsx"
     },
     {
+      "id": "web-business-message--bot-dm-system-events",
+      "title": "Web/Business/Message",
+      "name": "Bot Dm System Events",
+      "source": "src/storybook/stories/business/message.stories.tsx"
+    },
+    {
+      "id": "web-business-message--bot-dm-system-events-dark",
+      "title": "Web/Business/Message",
+      "name": "Bot Dm System Events Dark",
+      "source": "src/storybook/stories/business/message.stories.tsx"
+    },
+    {
       "id": "web-business-navigation--admin",
       "title": "Web/Business/Navigation",
       "name": "Admin",
