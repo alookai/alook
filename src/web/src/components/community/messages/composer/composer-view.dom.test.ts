@@ -1220,7 +1220,7 @@ describe("ComposerView", () => {
       thumbnailBlob: null,
       preparationFailed: index === 5,
     }))
-    const longReply = { authorName: "Gus", text: "专注 GSEO 增长、外链与 gefei ".repeat(20) }
+    const longReply = { authorName: "Gus", text: "Long reply preview text for truncation checks ".repeat(20) }
 
     const view = render(createElement(ComposerView, baseProps({
       replyingTo: longReply,

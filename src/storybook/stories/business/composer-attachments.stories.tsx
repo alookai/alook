@@ -184,7 +184,7 @@ function ComposerReplyAndAttachmentsPlayground() {
             variant="outline"
             size="sm"
             data-testid="toggle-draft"
-            onClick={() => setDraft((text) => (text ? "" : "专注 GSEO 增长，马上安排"))}
+            onClick={() => setDraft((text) => (text ? "" : "Ready to ship the updated composer layout"))}
           >
             {draft ? "Clear draft" : "Fill draft"}
           </Button>
@@ -194,7 +194,7 @@ function ComposerReplyAndAttachmentsPlayground() {
             data-testid="toggle-multiline"
             onClick={() => {
               setMultiline((multi) => !multi)
-              setDraft((text) => text || "第一行输入内容")
+              setDraft((text) => text || "First line of draft text")
             }}
           >
             {multiline ? "Single line" : "Multiline"}
@@ -213,7 +213,7 @@ function ComposerReplyAndAttachmentsPlayground() {
           channelRefPopup={EMPTY_CHANNEL_REF_STATE}
           replyingTo={replyOpen ? {
             authorName: "Gus",
-            text: "专注 GSEO 增长、外链与 gefei 增长策略，把这段细节补全一下",
+            text: "Walk through the composer spacing, concentric send button corners, and reply preview truncation",
           } : undefined}
           onCancelReply={() => setReplyOpen(false)}
           pendingFiles={pendingFiles}
@@ -229,8 +229,8 @@ function ComposerReplyAndAttachmentsPlayground() {
                 multiline ? (
                   <>
                     <p>{draft}</p>
-                    <p>第二行验证多行输入时按钮与圆角对齐</p>
-                    <p>第三行保持底部同心圆角无多余空隙</p>
+                    <p>Second line verifying button alignment on multiline input</p>
+                    <p>Third line keeping the bottom concentric pill curve clean</p>
                   </>
                 ) : (
                   <span>{draft}</span>
