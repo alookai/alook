@@ -31,7 +31,11 @@ const post: ForumThread = {
   openerMessageId: "opener", tags: [], preview: "Card body", participants: [], participantCount: 1,
 }
 
-function fixture({ empty = false, kind = "page" as "page" | "overlay" } = {}) {
+function fixture({ empty = false, kind = "page" as "page" | "overlay", onTogglePinPost }: {
+  empty?: boolean
+  kind?: "page" | "overlay"
+  onTogglePinPost?: (post: ForumThread) => void
+} = {}) {
   const opened = vi.fn(), changed = vi.fn(), archive = vi.fn()
   const view = render(<SwipeRoot kind={kind} open onOpenChange={changed}>
     <SwipePortal><SwipeViewport data-testid="page-viewport"><SwipePopup data-testid="page-popup">
@@ -39,6 +43,7 @@ function fixture({ empty = false, kind = "page" as "page" | "overlay" } = {}) {
       <ForumView forumChannelId="forum" members={[]} posts={empty ? [] : [post]}
         tag="All" tagsKnown availableTags={[]} onTagChange={() => {}} onOpenPost={opened}
         onEditPostTags={archive} canEditPostTags={() => true}
+        onTogglePinPost={onTogglePinPost}
         onScrollRoot={node => { if (node) mockElementGeometry(node, { clientHeight: 600, clientWidth: 390, width: 390, height: 600 }) }} />
     </SwipePopup></SwipeViewport></SwipePortal>
   </SwipeRoot>)
@@ -61,7 +66,7 @@ function touch(target: Element, type: "touchstart" | "touchmove" | "touchend" | 
 
 describe("Forum navigation row inside the real shared Drawer", () => {
   it.each([false, true])("admits populated and empty content through the same page policy (empty=%s)", async empty => {
-    const f = fixture({ empty })
+    const f = fixture({ empty, onTogglePinPost: vi.fn() })
     try {
       expect(canStartSwipe({ target: f.target, root: f.root, x: 40, y: 100, kind: "page", enabled: true, pointerType: "touch" })).toBe(true)
       touch(f.target, "touchstart", 40, 100)
@@ -72,6 +77,31 @@ describe("Forum navigation row inside the real shared Drawer", () => {
       expect(f.changed.mock.calls[0][0]).toBe(false)
       expect(f.opened).not.toHaveBeenCalled()
     } finally { f.restore() }
+  })
+
+  it("cancels pending ForumPostItem long-press context menu during a slow right-swipe back", async () => {
+    vi.useFakeTimers()
+    const onTogglePinPost = vi.fn()
+    const f = fixture({ onTogglePinPost })
+    try {
+      touch(f.target, "touchstart", 30, 100)
+      // First move crosses DrawerViewport's 6px AXIS_LOCK_SLOP so DrawerViewport
+      // calls stopPropagation() on document-capture touchmove before 10px.
+      touch(f.target, "touchmove", 38, 150)
+      touch(f.target, "touchmove", 110, 250)
+      expect(f.popup).toHaveAttribute("data-swiping")
+      await vi.advanceTimersByTimeAsync(650)
+      expect(f.queryByRole("menuitem", { name: "Pin to top" })).toBeNull()
+      touch(f.target, "touchmove", 350, 900)
+      touch(f.target, "touchend", 350, 950)
+      expect(f.changed).toHaveBeenCalledOnce()
+      expect(f.changed.mock.calls[0][0]).toBe(false)
+      expect(f.opened).not.toHaveBeenCalled()
+      expect(onTogglePinPost).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      f.restore()
+    }
   })
 
   it.each(["touchend", "touchcancel"] as const)("restores a short or cancelled gesture without opening a post (%s)", async end => {

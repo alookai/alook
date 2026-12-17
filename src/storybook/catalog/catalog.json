@@ -10961,6 +10961,7 @@
         "ContextMenuSubContent",
         "ContextMenuSubTrigger",
         "ContextMenuTrigger",
+        "ContextMenuTriggerElement",
         "NativeContextGestureContext"
       ],
       "kind": "direct",

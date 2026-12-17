@@ -23,8 +23,11 @@ vi.mock("@base-ui/react/context-menu", async () => {
         captures.root({ ...props, __id: child?.props.render?.props.id ?? "trigger" })
         return ReactModule.createElement("div", { "data-context-root": "" }, children)
       },
-      Trigger: ({ render, children, ...props }: { render?: ReactElement; children?: ReactNode }) => {
-        captures.trigger({ ...props, __id: render?.props.id ?? "trigger" })
+      Trigger: ({ render, children, ...props }: {
+        render?: ReactElement<{ id?: string; renderProp?: ReactElement<{ id?: string }> }>
+        children?: ReactNode
+      }) => {
+        captures.trigger({ ...props, __id: render?.props.renderProp?.props.id ?? render?.props.id ?? "trigger" })
         return ReactModule.cloneElement(render ?? ReactModule.createElement("div"), props, children)
       },
       Portal: ({ children }: { children?: ReactNode }) =>
