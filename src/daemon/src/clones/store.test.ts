@@ -1237,9 +1237,11 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(store.pullInbox("bot-r2", cloneB.handle, { isMain: false }).messages).toEqual([]);
 
     // 2. Claudette P2-1: revertDelivery() restores BOTH cursors and deliveredSeqs when autoAck: true
+    //    (covering uncommitted no-op, revert back to 0, revert back to prevCur > 0, and partial beacon pruning).
     const autoBatch = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true });
     expect(autoBatch.ackBeaconId).toBeNull();
     expect(autoBatch.messages).toHaveLength(3);
+    autoBatch.revertDelivery(); // no-op before commit
     autoBatch.commitDelivery();
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
     expect(store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true }).messages).toHaveLength(0);
@@ -1256,6 +1258,33 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       `ping (@${cloneA.handle}) parens boundary`,
       `ping @${cloneA.handle.toLowerCase()} lowercase`,
     ]);
+
+    // Now cursor on root is > 0; add a new root msg + side-thread msg so we test:
+    // (a) autoAck revert back to prevCur > 0, and
+    // (b) pruneSatisfiedBeacons retaining a beacon whose side-thread cursor is still unsatisfied.
+    const rootAfter = store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
+      text: `@${cloneA.handle} root-after`,
+    });
+    const autoFromPositive = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true });
+    autoFromPositive.commitDelivery();
+    expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
+    autoFromPositive.revertDelivery();
+    expect(store.checkAlignment("bot-r2", cloneA.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 1 });
+
+    // Add side-thread msg -> issue non-autoAck beacon covering root + side-thread, then commit an autoAck batch
+    // that only satisfies root (max: 1) -> multi-thread beacon must remain partially unsatisfied!
+    const rootAfterSeq = Number(rootAfter.message.seq.slice(1));
+    store.appendMessage("bot-r2", {
+      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: rootAfterSeq,
+      text: `@${cloneA.handle} side-thread-msg`,
+    });
+    const multiBeacon = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: false });
+    expect(multiBeacon.ackBeaconId).toMatch(/^l[0-9a-f]{3}$/);
+    const rootOnlyAuto = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, max: 1, autoAck: true });
+    rootOnlyAuto.commitDelivery();
+    expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
+    expect(store.checkAlignment("bot-r2", cloneA.handle, rootAfterSeq, false)).toMatchObject({ blocked: true, unreadCount: 1 });
     store.closeAll();
   });
 });

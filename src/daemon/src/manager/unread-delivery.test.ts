@@ -245,7 +245,10 @@ describe("unreadDelivery", () => {
       useProxyUpstreamPool: true,
       stopSignal: new AbortController().signal,
       proxy: {
-        fetchUpstream: vi.fn(async () => new Response(JSON.stringify(nextBody), { status: 200 })),
+        fetchUpstream: vi.fn(async () =>
+          nextBody === null
+            ? new Response("boom", { status: 500 })
+            : new Response(JSON.stringify(nextBody), { status: 200 })),
       },
       inboxAckBeacons: beacons,
       log: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as never,
@@ -307,15 +310,34 @@ describe("unreadDelivery", () => {
     expect(acceptedCalls.at(-1)?.truncated).toBe(false);
     expect(returnedCalls.at(-1)).toMatchObject({ retryable: true, launchId: "l2" });
 
-    // Next turn drains the remaining 15 stashed messages with read-only pull.
-    nextBody = { messages: [], hasMore: false, markedCount: 0 };
+    // Re-stash duplicate key to verify dedup inside stashServerAcked before draining via HTTP 500 fallback.
+    p1.onReturned?.(true);
+    nextBody = null;
     const p3 = await prepare("a1", { id: "m3", text: "w3", includeWakeFooter: true, unreadLaunchId: "l3" }, { delivery: "prompt" });
     expect(p3.kind).toBe("deliver");
     if (p3.kind !== "deliver") return;
     expect(p3.text).toContain("b1-1");
     expect(p3.text).toContain("b1-15");
+    // Clearing stash before onAccepted exercises the defensive !prev early return in clearStashedMessages.
+    prepare.clearAgent("a1");
     p3.onAccepted?.();
     expect(prepare.hasStashed("a1")).toBe(false);
+
+    // 3. Non-positive/malformed seq message alongside valid acked message is safely ignored without crashing.
+    const badSeqMsg = { ...msg(1, "bad-seq", "/Alook#5620/ch-ov"), seq: "not-a-seq" };
+    nextBody = {
+      messages: [badSeqMsg, msg(31, "good-31", "/Alook#5620/ch-ov")],
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 31 }],
+      ackApplied: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 31 }],
+    };
+    const p4 = await prepare("a1", { id: "m4", text: "w4", includeWakeFooter: true, unreadLaunchId: "l4" }, { delivery: "prompt" });
+    expect(p4.kind).toBe("deliver");
+    if (p4.kind === "deliver") {
+      expect(p4.text).toContain("good-31");
+      p4.onAccepted?.();
+    }
     prepare.clearAgent("a1");
   });
 });
