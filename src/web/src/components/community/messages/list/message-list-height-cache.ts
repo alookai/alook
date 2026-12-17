@@ -17,10 +17,15 @@ export const MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE = 1200
 export const HEIGHT_CACHE_WIDTH_BUCKET_PX = 16
 
 const DEFAULT_VIEWPORT_WIDTH_PX = 640
-const LINE_HEIGHT_PX = 22
+const LINE_HEIGHT_PX = 24
+const BLOCKQUOTE_LINE_HEIGHT_PX = 19
+const BLOCKQUOTE_OVERHEAD_PX = 16
+const BLOCK_GAP_PX = 8
+const LIST_OVERHEAD_PX = 24
+const LIST_ITEM_GAP_PX = 8
 const CODE_LINE_HEIGHT_PX = 20
-const CODE_BLOCK_OVERHEAD_PX = 36
-const HEADER_HEIGHT_PX = 22
+const CODE_BLOCK_OVERHEAD_PX = 64
+const HEADER_HEIGHT_PX = 25
 const REPLY_PREVIEW_HEIGHT_PX = 24
 const IMAGE_STACK_HEIGHT_PX = 260
 const DEFAULT_SINGLE_IMAGE_HEIGHT_PX = 220
@@ -211,25 +216,73 @@ function estimateTextHeight(content: string, textColumnWidth: number, fontScale:
   if (!content) return 0
   const scaledLineHeight = LINE_HEIGHT_PX * fontScale
   const scaledCodeLineHeight = CODE_LINE_HEIGHT_PX * fontScale
+  const scaledQuoteLineHeight = BLOCKQUOTE_LINE_HEIGHT_PX * fontScale
   const charsPerLine = Math.max(20, Math.floor(textColumnWidth / (7.5 * fontScale)))
-  const codeCharsPerLine = Math.max(18, Math.floor(charsPerLine * 0.9))
+  const listCharsPerLine = Math.max(18, Math.floor(Math.max(160, textColumnWidth - 24) / (7.5 * fontScale)))
+  const quoteCharsPerLine = Math.max(20, Math.floor(Math.max(160, textColumnWidth - 24) / (6.8 * fontScale)))
   const lines = content.split("\n")
   let height = 0
   let inCodeBlock = false
+  let inList = false
+  let inBlockquote = false
+  let listItemsInRun = 0
+  let hasPriorBlock = false
   for (const line of lines) {
     const trimmed = line.trimStart()
     if (trimmed.startsWith("```")) {
-      if (!inCodeBlock) height += CODE_BLOCK_OVERHEAD_PX
+      if (!inCodeBlock) {
+        inList = false
+        inBlockquote = false
+        height += CODE_BLOCK_OVERHEAD_PX
+        hasPriorBlock = true
+      }
       inCodeBlock = !inCodeBlock
       continue
     }
     if (inCodeBlock) {
-      height += Math.max(1, Math.ceil(line.length / codeCharsPerLine)) * scaledCodeLineHeight
-    } else if (line.length === 0) {
-      height += Math.round(scaledLineHeight * 0.5)
-    } else {
-      height += Math.max(1, Math.ceil(line.length / charsPerLine)) * scaledLineHeight
+      // Streamdown code blocks scroll horizontally (`overflow-x: auto; width: max-content`).
+      height += scaledCodeLineHeight
+      continue
     }
+    if (line.length === 0) {
+      inList = false
+      inBlockquote = false
+      height += BLOCK_GAP_PX
+      continue
+    }
+    const listMatch = /^(?:[-*+]|\d+\.)\s+(.*)$/.exec(trimmed)
+    if (listMatch) {
+      inBlockquote = false
+      if (!inList) {
+        if (hasPriorBlock) height += BLOCK_GAP_PX
+        height += LIST_OVERHEAD_PX
+        inList = true
+        listItemsInRun = 0
+      } else if (listItemsInRun > 0) {
+        height += LIST_ITEM_GAP_PX
+      }
+      listItemsInRun += 1
+      const itemText = listMatch[1] ?? ""
+      height += Math.max(1, Math.ceil(itemText.length / listCharsPerLine)) * scaledLineHeight
+      hasPriorBlock = true
+      continue
+    }
+    if (trimmed.startsWith(">")) {
+      inList = false
+      if (!inBlockquote) {
+        if (hasPriorBlock) height += BLOCK_GAP_PX
+        height += BLOCKQUOTE_OVERHEAD_PX
+        inBlockquote = true
+      }
+      const quoteText = trimmed.slice(1).trimStart()
+      height += Math.max(1, Math.ceil(quoteText.length / quoteCharsPerLine)) * scaledQuoteLineHeight
+      hasPriorBlock = true
+      continue
+    }
+    inList = false
+    inBlockquote = false
+    height += Math.max(1, Math.ceil(line.length / charsPerLine)) * scaledLineHeight
+    hasPriorBlock = true
   }
   return height
 }
@@ -368,7 +421,7 @@ export function estimateFlatItemSize(
   if (m.thread) bodyHeight += THREAD_PILL_HEIGHT_PX
   if (m.failed) bodyHeight += FAILED_BAR_HEIGHT_PX
 
-  const minBodyHeight = m.grouped ? 44 : 56
+  const minBodyHeight = m.grouped ? 24 : 49
   return Math.ceil(padTop + padBottom + Math.max(minBodyHeight, bodyHeight))
 }
 

@@ -1262,7 +1262,7 @@ function createScrollEngine(
       const onBlur = () => { activeTouch = null; activePointers.clear() }
 
       activePreScroll = () => {
-        if (!alive || !root.isConnected) return
+        if (!alive || !root.isConnected || state.mode !== "detached") return
         scrollHandledInPrePass = false; onScroll(); scrollHandledInPrePass = true
         queueMicrotask(() => { scrollHandledInPrePass = false })
       }
