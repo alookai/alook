@@ -152,13 +152,10 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
                 <span>Explore more tools &amp; guides:</span>
                 <Link href="/tools" prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>All free tools</Link>
                 {getOtherTools(props.slug).map((tool) => (
-                  <span key={tool.slug} className="inline-flex items-center gap-x-4"><span aria-hidden="true">·</span><Link href={tool.href} prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>{tool.shortName}</Link></span>
+                  <Link key={tool.slug} href={tool.href} prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>{tool.shortName}</Link>
                 ))}
                 {editorial.extraLinks.map((link) => (
-                  <span key={link.href} className="inline-flex items-center gap-x-4">
-                    <span aria-hidden="true">·</span>
-                    {link.isBlog ? <ZoneLink href={link.href} zone="main" className={TOOL_GUIDE_LINK_CLASS}>{link.label}</ZoneLink> : <Link href={link.href} className={TOOL_GUIDE_LINK_CLASS}>{link.label}</Link>}
-                  </span>
+                  link.isBlog ? <ZoneLink key={link.href} href={link.href} zone="main" className={TOOL_GUIDE_LINK_CLASS}>{link.label}</ZoneLink> : <Link key={link.href} href={link.href} className={TOOL_GUIDE_LINK_CLASS}>{link.label}</Link>
                 ))}
               </div>
             </GuideBand>
