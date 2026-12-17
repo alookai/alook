@@ -516,30 +516,20 @@ export async function ingestBotWebhook(
         )
         if (!sigOk) return errorResponse(`invalid ${brandLabel} signature`, 401)
         signatureVerified = true
+      } else if (!encrypted || webhook.config.feishuVerifiedAtMs || !creds.verificationToken) {
+        return errorResponse("invalid webhook request", 401)
       }
 
-      if (!signatureVerified) {
-        // Unsigned encrypted payloads are only accepted for initial url_verification
-        // before feishuVerifiedAtMs is recorded, and require verificationToken.
-        // All failures collapse to one uniform 401 to prevent a CBC padding oracle.
-        if (!encrypted || webhook.config.feishuVerifiedAtMs || !creds.verificationToken) {
-          return errorResponse("invalid webhook request", 401)
-        }
-        const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted)
-        if (!decrypted) return errorResponse("invalid webhook request", 401)
-        const decParsed = parseJsonBody(decrypted)
-        if (!decParsed.ok || getStringField(decParsed.value, "type") !== "url_verification") {
-          return errorResponse("invalid webhook request", 401)
-        }
-        parsedPayload = decParsed.value
-        unsignedEncryptedVerification = true
-      } else {
-        const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted!)
-        if (!decrypted) return errorResponse(`failed to decrypt ${brandLabel} payload`, 401)
-        const decParsed = parseJsonBody(decrypted)
-        if (!decParsed.ok) return errorResponse(`invalid decrypted ${brandLabel} JSON`, 400)
-        parsedPayload = decParsed.value
+      const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted)
+      if (!decrypted) {
+        return errorResponse(signatureVerified ? `failed to decrypt ${brandLabel} payload` : "invalid webhook request", 401)
       }
+      const decParsed = parseJsonBody(decrypted)
+      if (!decParsed.ok || (!signatureVerified && getStringField(decParsed.value, "type") !== "url_verification")) {
+        return errorResponse(signatureVerified ? `invalid decrypted ${brandLabel} JSON` : "invalid webhook request", signatureVerified ? 400 : 401)
+      }
+      parsedPayload = decParsed.value
+      unsignedEncryptedVerification = !signatureVerified
     } else if (encrypted) {
       return errorResponse(`${brandLabel} encrypt key not configured`, 401)
     } else {

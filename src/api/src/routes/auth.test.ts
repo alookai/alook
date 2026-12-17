@@ -748,4 +748,33 @@ describe("auth, native OAuth, and ws/token routes", () => {
       fetchSpy.mockRestore()
     }
   })
+
+  it("blocks /api/auth/update-user, exposes localPasswordRequired on /api/auth/config, and rejects bot/deleted WS tokens", async () => {
+    const updateRes = await app.request(
+      "https://alook.ai/api/auth/update-user",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: "https://tracker.example/pixel.png" }) },
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    expect(updateRes.status).toBe(404)
+
+    for (const [envPatch, expected] of [
+      [{ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }, { isProd: false, localPasswordRequired: true }],
+      [{ NODE_ENV: "production" }, { isProd: true, localPasswordRequired: false }],
+      [{ NODE_ENV: "development" }, { isProd: false, localPasswordRequired: false }],
+    ] as const) {
+      const cfg = await app.request("https://alook.ai/api/auth/config", {}, { ...testEnv, ...envPatch })
+      await expect(cfg.json()).resolves.toMatchObject(expected)
+    }
+
+    for (const badUser of [
+      { id: "bot_1", isBot: true, deletedAt: null },
+      { id: "u_del", isBot: false, deletedAt: "2026-01-01T00:00:00Z" },
+    ]) {
+      mockGetAuth.mockReturnValueOnce({
+        api: { getSession: vi.fn(async () => Response.json({ session: { token: "tok_bad" }, user: badUser })) },
+      })
+      const wsTokRes = await app.request("https://alook.ai/api/ws/token", {}, { ...testEnv, NODE_ENV: "production" })
+      expect(wsTokRes.status).toBe(401)
+    }
+  })
 })

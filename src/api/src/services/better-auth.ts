@@ -42,6 +42,7 @@ import {
   API_LAST_LOGIN_METHOD_MAX_AGE,
   resolveAuthPathLoginMethod,
 } from "./last-login-method"
+import { allowedExternalAvatarUrl } from "./misc-domain"
 import { sha256Hex } from "./native-oauth"
 import { checkRateLimit } from "./rate-limit"
 import { extractRequestSecurityContext } from "./request-security"
@@ -226,8 +227,6 @@ function throwInvalidEmailDomainError(): never {
   })
 }
 
-const ALLOWED_GOOGLE_AVATAR_HOST = /^lh[3-6]\.googleusercontent\.com$/
-
 function isAllowedUserImageValue(value: unknown): boolean {
   if (value === undefined || value === null) return true
   if (typeof value !== "string") return false
@@ -239,17 +238,7 @@ function isAllowedUserImageValue(value: unknown): boolean {
   ) {
     return true
   }
-  if (raw.length > 512) return false
-  try {
-    const parsed = new URL(raw)
-    return (
-      parsed.protocol === "https:"
-      && (parsed.hostname === "avatars.githubusercontent.com"
-        || ALLOWED_GOOGLE_AVATAR_HOST.test(parsed.hostname))
-    )
-  } catch {
-    return false
-  }
+  return raw.length <= 512 && allowedExternalAvatarUrl(raw) !== null
 }
 
 function throwInvalidEmailError(): never {

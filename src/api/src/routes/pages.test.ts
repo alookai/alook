@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { OPEN_ARTIFACT_FRAME_ALLOW } from "@alook/shared/public-share-constants"
 import type { Database } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
@@ -932,5 +933,40 @@ describe("pages & public-pages routes", () => {
       type: "page",
       title: "Refreshed Title",
     })
+  })
+
+  it("clears D1 first, forwards tokenHash, rolls back D1 on 503 invalidation failure, and omits clipboard-read", async () => {
+    expect(OPEN_ARTIFACT_FRAME_ALLOW).not.toContain("clipboard-read")
+
+    const callOrder: string[] = []
+    const capturedBodies: Array<{ tokenHash?: string }> = []
+    env.ALOOK_PAGE_HOST = {
+      fetch: vi.fn(async (req: Request) => {
+        callOrder.push("invalidate")
+        capturedBodies.push((await req.json()) as { tokenHash?: string })
+        return new Response("storage error", { status: 503 })
+      }),
+    } as unknown as ApiEnv["ALOOK_PAGE_HOST"]
+    const prevToken = "existing_secret_token_0123456789abcdef"
+    mockGetOwnedPage.mockResolvedValueOnce({ id: "page_1", artifactId: "art_html12345678", type: "page", publicShareToken: prevToken })
+    mockSetPagePublicShareToken.mockImplementation(async (_db, _pageId, _owner, token: string | null) => {
+      callOrder.push(`d1:${token === null ? "clear" : "restore"}`)
+      return { id: "page_1", artifactId: "art_html12345678", publicShareToken: token }
+    })
+
+    const res = await app.request(
+      "https://alook.ai/api/community/pages/page_1/share",
+      {
+        method: "PATCH",
+        headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), "Content-Type": "application/json" },
+        body: JSON.stringify({ publicAccess: false }),
+      },
+      env,
+    )
+
+    expect(res.status).toBe(503)
+    expect(callOrder).toEqual(["d1:clear", "invalidate", "d1:restore"])
+    expect(capturedBodies[0]?.tokenHash).toMatch(/^[0-9a-f]{24}$/)
+    expect(mockSetPagePublicShareToken).toHaveBeenLastCalledWith(expect.anything(), "page_1", "owner_1", prevToken)
   })
 })

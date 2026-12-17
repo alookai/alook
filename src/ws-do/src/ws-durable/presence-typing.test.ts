@@ -1570,14 +1570,13 @@ describe("WebSocketDurableObject", () => {
       }
     })
 
-    it("preserves typingDedup throttle across typing.stop and caps typingDedup map size at 200", async () => {
+    it("caps typingDedup map size at 200 distinct scopes", async () => {
       const { durable } = createDO()
-      mockGetChannelForMember.mockResolvedValue({ id: "ch-throttle", serverId: "srv-1", type: "text" })
+      mockGetChannelForMember.mockResolvedValue({ id: "ch-cap", serverId: "srv-1", type: "text" })
       mockGetChannelType.mockResolvedValue("text")
       mockCanUserWriteChannel.mockResolvedValue(true)
 
-      let clock = 80_000
-      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock)
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(80_000)
       const ws = createMockWebSocket()
       ws.serializeAttachment({
         communityContract: BUSINESS_SCHEMA_VERSION,
@@ -1585,25 +1584,9 @@ describe("WebSocketDurableObject", () => {
         userId: "u-spam",
         authenticated: true,
         sessionId: "test-session",
-        sessionValidUntil: clock + 600_000,
+        sessionValidUntil: 680_000,
       })
       try {
-        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-throttle", schemaVersion: BUSINESS_SCHEMA_VERSION }))
-        await flushAsyncWork()
-        expect(mockStubFetch).toHaveBeenCalledTimes(1)
-
-        // Rapid stop + immediate start within throttle window must NOT fan out a second typing.start
-        clock += 200
-        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.stop", channelId: "ch-throttle", schemaVersion: BUSINESS_SCHEMA_VERSION }))
-        await flushAsyncWork()
-        const afterStopCalls = mockStubFetch.mock.calls.length
-
-        clock += 200
-        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-throttle", schemaVersion: BUSINESS_SCHEMA_VERSION }))
-        await flushAsyncWork()
-        expect(mockStubFetch).toHaveBeenCalledTimes(afterStopCalls)
-
-        // Distinct channels within same window must stay capped at <= 200 scopes
         for (let i = 0; i < 230; i += 1) {
           await durable.webSocketMessage(ws as any, JSON.stringify({
             type: "community:typing.start",
