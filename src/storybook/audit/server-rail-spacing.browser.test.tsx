@@ -301,17 +301,24 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     })
 
     await settleFrames()
+    const root = host.querySelector<HTMLElement>('[data-slot="community-server-rail-viewport"]')!
+    const fadeLayer = host.querySelector<HTMLElement>('[data-slot="community-server-rail-fade-layer"]')!
     const viewport = host.querySelector<HTMLElement>(`[data-testid="${tid.serverRailScroll}"]`)!
     expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight)
-    expect(getComputedStyle(viewport).getPropertyValue("--scroll-fade-t").trim()).toBe("0px")
+    viewport.scrollTop = 0
+    viewport.dispatchEvent(new Event("scroll"))
+    await settleFrames()
+    expect(root.hasAttribute("data-overflow-y-start")).toBe(false)
+    expect(root.hasAttribute("data-overflow-y-end")).toBe(true)
+    expect(getComputedStyle(fadeLayer).getPropertyValue("--rail-fade-start").trim()).not.toBe("transparent")
+    expect(getComputedStyle(fadeLayer).getPropertyValue("--rail-fade-end").trim()).toBe("transparent")
 
     viewport.scrollTop = 28
     viewport.dispatchEvent(new Event("scroll"))
     await settleFrames()
-    const scrolledFadeTop = Number.parseFloat(
-      getComputedStyle(viewport).getPropertyValue("--scroll-fade-t").trim(),
-    )
-    expect(scrolledFadeTop).toBeGreaterThan(0)
+    expect(root.hasAttribute("data-overflow-y-start")).toBe(true)
+    expect(getComputedStyle(fadeLayer).getPropertyValue("--rail-fade-start").trim()).toBe("transparent")
+    expect(getComputedStyle(fadeLayer).maskImage).toContain("linear-gradient")
   })
 
   it("keeps open folder drawer padding and end-drop alignment at 8px in Technostalgia", async () => {

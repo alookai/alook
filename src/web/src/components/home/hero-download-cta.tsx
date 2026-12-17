@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { ArrowDown } from "lucide-react"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
@@ -71,13 +72,21 @@ export function HeroDownloadCta({
   onMouseLeave?: () => void
 }) {
   const environment = useDownloadEnvironment()
-  const { catalog } = useDownloadCatalog(needsDirectInstallerCatalog(environment))
+  const [catalogRequested, setCatalogRequested] = useState(false)
+  const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
   const { label, href } = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
   const variant = highlight ? "default" : "secondary"
+  const requestCatalog = () => {
+    if (!catalogRequested && needsDirectInstallerCatalog(environment)) {
+      setCatalogRequested(true)
+    }
+  }
 
   return (
     <a
       href={href}
+      onPointerEnter={requestCatalog}
+      onFocus={requestCatalog}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       data-variant={variant}

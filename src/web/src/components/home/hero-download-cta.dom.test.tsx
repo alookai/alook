@@ -124,7 +124,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(html).toContain('href="/sign-in"')
   })
 
-  it("wires platform-detected primary Download CTA, Web secondary CTA, and typewriter hover", () => {
+  it("wires platform-detected primary Download CTA, Web secondary CTA, lazy catalog prefetch, and typewriter hover", () => {
     mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
     mocks.catalogInstallers = SAMPLE_INSTALLERS
 
@@ -148,7 +148,10 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(web).toHaveTextContent("Use Web")
     expect(web).toHaveAttribute("href", "/sign-in")
     expect(web).toHaveAttribute("data-variant", "outline")
-    expect(mocks.useDownloadCatalogArgs).toContain(true)
+    expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(false)
+
+    fireEvent.pointerEnter(primary)
+    expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(true)
 
     fireEvent.mouseEnter(primary)
     expect(typewriter).toHaveAttribute("data-front-facing", "true")
@@ -156,16 +159,20 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(typewriter).toHaveAttribute("data-front-facing", "false")
   })
 
-  it("skips catalog fetch on mobile and unknown-architecture macOS", () => {
+  it("skips catalog fetch on mobile and unknown-architecture macOS even on hover or focus", () => {
     mocks.downloadEnvironment = { platform: "ios", architecture: "unknown" }
     const { rerender } = render(
       <HeroSection isLoggedIn={false} primaryCtaMode="download" showCommunityLinks={false} />,
     )
+    fireEvent.pointerEnter(screen.getByTestId("hero-download-cta"))
+    fireEvent.focus(screen.getByTestId("hero-download-cta"))
     expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(false)
     expect(screen.getByTestId("hero-download-cta")).toHaveAttribute("href", "/download")
 
     mocks.downloadEnvironment = { platform: "macos", architecture: "unknown" }
     rerender(<HeroSection isLoggedIn={false} primaryCtaMode="download" showCommunityLinks={false} />)
+    fireEvent.pointerEnter(screen.getByTestId("hero-download-cta"))
+    fireEvent.focus(screen.getByTestId("hero-download-cta"))
     expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(false)
     expect(screen.getByTestId("hero-download-cta")).toHaveTextContent("Download for Mac")
     expect(screen.getByTestId("hero-download-cta")).toHaveAttribute("href", "/download#macos")
