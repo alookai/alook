@@ -5,6 +5,11 @@ import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
+import {
+  ALL_LANGUAGES,
+  ALL_LANGUAGES_JSON,
+  buildCanonicalSubsetMap,
+} from "../runners/select-codeql-languages.mjs"
 import { parseBumpArgs } from "../../bump-version-lib.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
@@ -2317,12 +2322,22 @@ describe("CodeQL Advanced Setup contract", () => {
       permissions: Record<string, string>
       concurrency: { group: string; "cancel-in-progress": string }
       jobs: {
-        analyze: {
+        changes: {
           name: string
           "runs-on": string
           "timeout-minutes": number
           permissions: Record<string, string>
-          strategy: { "fail-fast": boolean; matrix: { language: string[] } }
+          outputs: Record<string, string>
+          steps: Array<{ id?: string; if?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string>; run?: string }>
+        }
+        analyze: {
+          name: string
+          needs: string[]
+          if: string
+          "runs-on": string
+          "timeout-minutes": number
+          permissions: Record<string, string>
+          strategy: { "fail-fast": boolean; matrix: Record<string, unknown> }
           steps: Array<{ uses?: string; with?: Record<string, unknown> }>
         }
       }
@@ -2351,8 +2366,32 @@ describe("CodeQL Advanced Setup contract", () => {
       "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     })
 
-    const { analyze } = parsedWorkflow.jobs
+    expect(Object.keys(parsedWorkflow.jobs).sort()).toEqual(["analyze", "changes"])
+    const { changes, analyze } = parsedWorkflow.jobs
+
+    expect(changes.name).toBe("Select CodeQL Languages")
+    expect(changes["runs-on"]).toBe("ubuntu-latest")
+    expect(changes["timeout-minutes"]).toBe(5)
+    expect(changes.permissions).toEqual({ contents: "read" })
+    expect(changes.outputs).toEqual({ languages: "${{ steps.select.outputs.languages }}" })
+    const changesCheckout = changes.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
+    expect(changesCheckout?.if).toBe("${{ github.event_name == 'pull_request' }}")
+    expect(changesCheckout?.with).toEqual({
+      "persist-credentials": false,
+      "fetch-depth": 2,
+    })
+    const selectStep = changes.steps.find((step) => step.id === "select")
+    expect(selectStep?.env).toEqual({
+      PR_CHANGED_FILES: "${{ github.event.pull_request.changed_files }}",
+    })
+    expect(selectStep?.run).toContain("node scripts/ci/runners/select-codeql-languages.mjs")
+    expect(selectStep?.run).not.toContain("${{")
+
     expect(analyze.name).toBe("Analyze (${{ matrix.language }})")
+    expect(analyze.needs).toEqual(["changes"])
+    expect(analyze.if).toBe(
+      "${{ always() && !cancelled() && !(github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.languages == '[]') }}",
+    )
     expect(analyze["runs-on"]).toBe("ubuntu-latest")
     expect(analyze.permissions).toEqual({
       actions: "read",
@@ -2360,13 +2399,112 @@ describe("CodeQL Advanced Setup contract", () => {
       "security-events": "write",
     })
     expect(analyze.strategy["fail-fast"]).toBe(false)
-    expect(analyze.strategy.matrix.language).toEqual([
-      "actions",
-      "c-cpp",
-      "javascript-typescript",
-      "python",
-      "rust",
-    ])
+    expect(Object.keys(analyze.strategy.matrix)).toEqual(["language"])
+
+    const matrixExpr = analyze.strategy.matrix.language
+    expect(typeof matrixExpr).toBe("string")
+    const canonicalMap = buildCanonicalSubsetMap()
+    const canonicalMapJson = JSON.stringify(canonicalMap)
+    expect(matrixExpr).toBe(
+      `\${{ (github.event_name == 'pull_request' && needs.changes.result == 'success' && fromJSON('${canonicalMapJson}')[needs.changes.outputs.languages]) || fromJSON('${ALL_LANGUAGES_JSON}') }}`,
+    )
+    expect(matrixExpr).not.toContain("fromJSON(needs.")
+
+    const mapMatch = (matrixExpr as string).match(/fromJSON\('([^']+)'\)\[needs\.changes\.outputs\.languages\]/)
+    const fallbackMatch = (matrixExpr as string).match(/\|\| fromJSON\('([^']+)'\)/)
+    expect(mapMatch).not.toBeNull()
+    expect(fallbackMatch).not.toBeNull()
+    const parsedMap = JSON.parse(mapMatch![1]) as Record<string, string[]>
+    const parsedFallback = JSON.parse(fallbackMatch![1]) as string[]
+    expect(Object.keys(parsedMap)).toHaveLength(31)
+    expect(parsedMap).toEqual(canonicalMap)
+    expect(parsedFallback).toEqual([...ALL_LANGUAGES])
+
+    const lowerMap = new Map(Object.entries(parsedMap).map(([key, value]) => [key.toLowerCase(), value]))
+    const evaluateBoundary = (input: {
+      eventName: string
+      cancelled?: boolean
+      changesResult: string
+      languagesOutput: string | undefined | null
+    }) => {
+      const output = input.languagesOutput ?? ""
+      const isSkipEmpty =
+        input.eventName.toLowerCase() === "pull_request" &&
+        input.changesResult.toLowerCase() === "success" &&
+        output.toLowerCase() === "[]"
+      const shouldRun = !input.cancelled && !isSkipEmpty
+      if (!shouldRun) return { shouldRun: false, languages: null }
+      const lookedUp =
+        input.eventName.toLowerCase() === "pull_request" &&
+        input.changesResult.toLowerCase() === "success"
+          ? lowerMap.get(output.toLowerCase()) ?? null
+          : null
+      return { shouldRun: true, languages: lookedUp ?? parsedFallback }
+    }
+
+    for (const [key, expected] of Object.entries(canonicalMap)) {
+      expect(
+        evaluateBoundary({ eventName: "pull_request", changesResult: "success", languagesOutput: key }),
+        key,
+      ).toEqual({ shouldRun: true, languages: expected })
+    }
+    expect(
+      evaluateBoundary({ eventName: "pull_request", changesResult: "success", languagesOutput: "[]" }),
+    ).toEqual({ shouldRun: false, languages: null })
+    expect(
+      evaluateBoundary({ eventName: "pull_request", changesResult: "success", languagesOutput: '["ACTIONS"]' }),
+    ).toEqual({ shouldRun: true, languages: ["actions"] })
+    expect(
+      evaluateBoundary({ eventName: "pull_request", cancelled: true, changesResult: "failure", languagesOutput: undefined }),
+    ).toEqual({ shouldRun: false, languages: null })
+
+    for (const eventName of ["push", "schedule", "workflow_dispatch"]) {
+      for (const languagesOutput of ["[]", '["rust"]', undefined]) {
+        expect(
+          evaluateBoundary({ eventName, changesResult: "success", languagesOutput }),
+          `${eventName}:${String(languagesOutput)}`,
+        ).toEqual({ shouldRun: true, languages: [...ALL_LANGUAGES] })
+      }
+    }
+
+    for (const changesResult of ["failure", "skipped", "cancelled"]) {
+      for (const languagesOutput of [undefined, "[]", '["rust"]', "[bad"]) {
+        expect(
+          evaluateBoundary({ eventName: "pull_request", changesResult, languagesOutput }),
+          `${changesResult}:${String(languagesOutput)}`,
+        ).toEqual({ shouldRun: true, languages: [...ALL_LANGUAGES] })
+      }
+    }
+
+    for (const badOutput of [
+      undefined,
+      null,
+      "",
+      "[ ]",
+      "[] ",
+      "{}",
+      "123",
+      "true",
+      "null",
+      '"rust"',
+      '["unknown"]',
+      "[1]",
+      '["rust","actions"]',
+      '["actions","actions"]',
+      '{"languages":["rust"]}',
+      "[bad",
+      "|[]",
+      '["actions"]|["rust"]',
+      "not-json",
+      "__proto__",
+      "constructor",
+      "toString",
+    ]) {
+      expect(
+        evaluateBoundary({ eventName: "pull_request", changesResult: "success", languagesOutput: badOutput }),
+        `bad:${String(badOutput)}`,
+      ).toEqual({ shouldRun: true, languages: [...ALL_LANGUAGES] })
+    }
 
     const initStep = analyze.steps.find((step) => step.uses?.startsWith("github/codeql-action/init@"))
     const analyzeStep = analyze.steps.find((step) => step.uses?.startsWith("github/codeql-action/analyze@"))

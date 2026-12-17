@@ -17,8 +17,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Select CodeQL Languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      languages: ${{ steps.select.outputs.languages }}
+    steps:
+      - name: Checkout repository
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Select CodeQL languages
+        id: select
+        env:
+          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]]; then
+            echo 'languages=["actions","c-cpp","javascript-typescript","python","rust"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/ci/runners/select-codeql-languages.mjs
+
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: [changes]
+    if: ${{ always() && !cancelled() && !(github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.languages == '[]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -28,12 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language:
-          - actions
-          - c-cpp
-          - javascript-typescript
-          - python
-          - rust
+        language: ${{ (github.event_name == 'pull_request' && needs.changes.result == 'success' && fromJSON('{"[\"actions\"]":["actions"],"[\"c-cpp\"]":["c-cpp"],"[\"actions\",\"c-cpp\"]":["actions","c-cpp"],"[\"javascript-typescript\"]":["javascript-typescript"],"[\"actions\",\"javascript-typescript\"]":["actions","javascript-typescript"],"[\"c-cpp\",\"javascript-typescript\"]":["c-cpp","javascript-typescript"],"[\"actions\",\"c-cpp\",\"javascript-typescript\"]":["actions","c-cpp","javascript-typescript"],"[\"python\"]":["python"],"[\"actions\",\"python\"]":["actions","python"],"[\"c-cpp\",\"python\"]":["c-cpp","python"],"[\"actions\",\"c-cpp\",\"python\"]":["actions","c-cpp","python"],"[\"javascript-typescript\",\"python\"]":["javascript-typescript","python"],"[\"actions\",\"javascript-typescript\",\"python\"]":["actions","javascript-typescript","python"],"[\"c-cpp\",\"javascript-typescript\",\"python\"]":["c-cpp","javascript-typescript","python"],"[\"actions\",\"c-cpp\",\"javascript-typescript\",\"python\"]":["actions","c-cpp","javascript-typescript","python"],"[\"rust\"]":["rust"],"[\"actions\",\"rust\"]":["actions","rust"],"[\"c-cpp\",\"rust\"]":["c-cpp","rust"],"[\"actions\",\"c-cpp\",\"rust\"]":["actions","c-cpp","rust"],"[\"javascript-typescript\",\"rust\"]":["javascript-typescript","rust"],"[\"actions\",\"javascript-typescript\",\"rust\"]":["actions","javascript-typescript","rust"],"[\"c-cpp\",\"javascript-typescript\",\"rust\"]":["c-cpp","javascript-typescript","rust"],"[\"actions\",\"c-cpp\",\"javascript-typescript\",\"rust\"]":["actions","c-cpp","javascript-typescript","rust"],"[\"python\",\"rust\"]":["python","rust"],"[\"actions\",\"python\",\"rust\"]":["actions","python","rust"],"[\"c-cpp\",\"python\",\"rust\"]":["c-cpp","python","rust"],"[\"actions\",\"c-cpp\",\"python\",\"rust\"]":["actions","c-cpp","python","rust"],"[\"javascript-typescript\",\"python\",\"rust\"]":["javascript-typescript","python","rust"],"[\"actions\",\"javascript-typescript\",\"python\",\"rust\"]":["actions","javascript-typescript","python","rust"],"[\"c-cpp\",\"javascript-typescript\",\"python\",\"rust\"]":["c-cpp","javascript-typescript","python","rust"],"[\"actions\",\"c-cpp\",\"javascript-typescript\",\"python\",\"rust\"]":["actions","c-cpp","javascript-typescript","python","rust"]}')[needs.changes.outputs.languages]) || fromJSON('["actions","c-cpp","javascript-typescript","python","rust"]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
