@@ -9,6 +9,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { act, fireEvent, render as renderDom, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
+import { clearFailedForumTitleDraftWrites, hasFailedForumTitleDraftWrite } from "@/lib/community/forum-title-draft"
 
 const uploadMock = vi.hoisted(() => vi.fn())
 const composerResetMock = vi.hoisted(() => vi.fn())
@@ -46,6 +48,7 @@ beforeEach(async () => {
   uploadMock.mockReset()
   composerResetMock.mockReset()
   sessionStorage.clear()
+  clearFailedForumTitleDraftWrites()
   owner = await createCommunityQueryOwner()
 })
 
@@ -265,5 +268,78 @@ describe("CreateForumThread — copy + structure", () => {
     expect(renderer.queryByRole("region", { name: "Create post" })).toBeNull()
     expect(document.activeElement).toBe(renderer.getByTestId("community-forum-new-post"))
     renderer.unmount()
+  })
+
+  it("vetoes auto-reload on title-only draft with failed sessionStorage write and clears veto on discard", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => !hasFailedForumTitleDraftWrite("cha_forum_veto"))
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    const renderer = renderDom(createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, retainOwner: true },
+      createElement(ForumView, {
+        forumChannelId: "cha_forum_veto",
+        members: [],
+        posts: [],
+        tag: "All",
+        onTagChange: () => {},
+        onOpenPost: () => {},
+        onCreatePost: async () => {},
+      }),
+    ))
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      fireEvent.click(renderer.getByTestId("community-forum-new-post"))
+      fireEvent.change(renderer.getByPlaceholderText("New post"), { target: { value: "Title only draft" } })
+      expect(hasFailedForumTitleDraftWrite("cha_forum_veto")).toBe(true)
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      fireEvent.click(renderer.getByRole("button", { name: "Cancel post" }))
+      fireEvent.click(renderer.getByRole("button", { name: /discard/i }))
+      await waitFor(() => expect(renderer.queryByRole("region", { name: "Create post" })).toBeNull())
+      expect(hasFailedForumTitleDraftWrite("cha_forum_veto")).toBe(false)
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      setItemSpy.mockRestore()
+      renderer.unmount()
+      unregisterProbe()
+    }
+  })
+
+  it("vetoes auto-reload while a forum post submission is in flight", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => !hasFailedForumTitleDraftWrite("cha_forum_submit"))
+    let resolveSubmit!: () => void
+    const renderer = renderDom(createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, retainOwner: true },
+      createElement(ForumView, {
+        forumChannelId: "cha_forum_submit",
+        members: [],
+        posts: [],
+        tag: "All",
+        onTagChange: () => {},
+        onOpenPost: () => {},
+        onCreatePost: () => new Promise<void>((resolve) => { resolveSubmit = resolve }),
+      }),
+    ))
+    try {
+      fireEvent.click(renderer.getByTestId("community-forum-new-post"))
+      fireEvent.change(renderer.getByPlaceholderText("New post"), { target: { value: "Submitting post" } })
+      act(() => (composerCapture.current?.onDirty as (dirty: boolean) => void)(true))
+      const submit = composerCapture.current?.onDeferredSubmit as (text: string, attachments: unknown[], reply: undefined) => void
+      act(() => { submit("Body text", [], undefined) })
+      await waitFor(() => expect(resolveSubmit).toBeTypeOf("function"))
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      await act(async () => {
+        resolveSubmit()
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(isDocumentCleanForAutoUpdate()).toBe(true))
+    } finally {
+      renderer.unmount()
+      unregisterProbe()
+    }
   })
 })

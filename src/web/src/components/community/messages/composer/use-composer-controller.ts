@@ -12,7 +12,9 @@ import {
 } from "react"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
 import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
+import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { tid } from "@/lib/community/testids"
 import { emitThemeInteraction } from "@/lib/theme/pack-registry-runtime"
@@ -211,6 +213,7 @@ export function useComposerController(
     const current = docStateAtom.get()
     if (current.bareEmpty === next.bareEmpty && current.sendable === next.sendable) return
     docStateAtom.set(next)
+    if (!next.bareEmpty || next.sendable) notifyAutoReloadBlockerChanged()
   }, [docStateAtom])
 
   const sendRef = useRef<() => void>(() => {})
@@ -444,6 +447,15 @@ export function useComposerController(
       bindEditor?.(null)
     }
   }, [bindEditor, editor])
+  useAutoReloadBlocker(() => {
+    const currentEditor = editorRef.current
+    if (!currentEditor || currentEditor.isDestroyed) return true
+    if (hasSendableContent(currentEditor.state.doc) || !isVisuallyBareEmpty(currentEditor.state.doc)) return true
+    if (latestRef.current.replyingTo) return true
+    if (latestRef.current.readPendingFiles().length > 0) return true
+    if (sendInFlightRef.current || isComposingAtom.get()) return true
+    return false
+  })
   useLayoutEffect(() => {
     const dom = editor?.view?.dom
     if (dom && dom.getAttribute?.("aria-label") !== resolvedPlaceholder) {

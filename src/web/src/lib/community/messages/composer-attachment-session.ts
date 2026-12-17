@@ -1,4 +1,5 @@
 import { createStore } from "@tanstack/store"
+import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 
 export const COMPOSER_ATTACHMENT_SESSION_TTL_MS = 24 * 60 * 60 * 1_000
 const COMPOSER_ATTACHMENT_SESSION_MAX_SCOPES = 50
@@ -51,6 +52,7 @@ function touchScope(
     if (touched.length > 0) next.set(scope, touched)
     return next
   })
+  if (touched.length > 0) notifyAutoReloadBlockerChanged()
   return touched
 }
 
@@ -187,6 +189,13 @@ export function transferComposerAttachmentSession(
   const entries = attachmentSessions.get().get(scope) ?? []
   removeScope(scope)
   return entries.map(({ draftId, file }) => ({ draftId, file }))
+}
+
+export function hasAnyComposerAttachmentSession(now = Date.now()): boolean {
+  for (const entries of attachmentSessions.get().values()) {
+    if (!isExpired(entries, now)) return true
+  }
+  return false
 }
 
 export function getComposerAttachmentSessionStats() {

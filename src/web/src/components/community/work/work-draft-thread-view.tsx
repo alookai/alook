@@ -17,6 +17,7 @@ import { Composer, type ComposerHandle, type SendAttachment } from "@/components
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
@@ -104,6 +105,7 @@ export function WorkDraftThreadView({
   })
   const [pendingSend, setPendingSend] = useState<PendingDraftSend | null>(null)
   const [runtimePickerOpen, setRuntimePickerOpen] = useState(false)
+  useAutoReloadBlocker(() => submittingRevisionRef.current !== null || pendingSend !== null)
 
   const defaultMachine = useMemo(
     () => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0],

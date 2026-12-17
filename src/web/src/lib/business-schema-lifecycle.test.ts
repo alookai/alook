@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateMarker } from "./service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "./web-build"
-import { businessSchemaLifecycle, isChunkLoadError, recoverBusinessSchemaUpdate, recoverChunkLoadErrorFromServiceWorker, registerBusinessSchemaOwner, reloadBusinessDocumentForLatestBuild, reloadBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
+import { businessSchemaLifecycle, discoverDocumentUpdate, isChunkLoadError, recoverBusinessSchemaUpdate, registerBusinessSchemaOwner, reloadBusinessSchemaUpdate, reloadForLatestDocument, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
 
 beforeEach(() => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -1037,6 +1037,8 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
     expect(isChunkLoadError(namedChunk)).toBe(true)
     expect(isChunkLoadError(new Error("ChunkLoadError: Failed to load chunk /_next/static/chunks/1qm0vhunugxtv.js from module 533567"))).toBe(true)
     expect(isChunkLoadError(new Error("Loading chunk 42 failed."))).toBe(true)
+    expect(isChunkLoadError(new Error("Loading CSS chunk 12 failed."))).toBe(true)
+    expect(isChunkLoadError(new Error("Unable to preload CSS for /_next/static/css/app.css"))).toBe(true)
     expect(isChunkLoadError(new TypeError("Failed to fetch dynamically imported module: https://alook.test/_next/static/chunks/a.js"))).toBe(true)
     expect(isChunkLoadError(new TypeError("Importing a module script failed."))).toBe(true)
     expect(isChunkLoadError(new Error("Module evaluation failed", { cause: new Error("ChunkLoadError: Failed to load chunk x.js") }))).toBe(true)
@@ -1046,7 +1048,7 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
     expect(isChunkLoadError(null)).toBe(false)
   })
 
-  it("activates a waiting same-schema SW on chunk load error via SKIP_WAITING and CURRENT_DOCUMENT_REQUEST", async () => {
+  it("records a waiting same-schema SW on chunk load error without auto-activating or retiring owners", async () => {
     const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
     const waitingMessages: string[] = []
     const waitingWorker = {
@@ -1054,10 +1056,6 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
         waitingMessages.push(message.type)
         if (message.type === WORKER_VERSION_PROBE) {
           ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
-        } else if (message.type === "SKIP_WAITING") {
-          h.setBuild("next-build")
-          ;(h.registration as { waiting: unknown }).waiting = null
-          h.serviceWorker.dispatchEvent(new Event("controllerchange"))
         }
       },
     }
@@ -1065,22 +1063,19 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
     const retire = vi.fn(async () => {})
     const unregister = registerBusinessSchemaOwner(retire)
     try {
-      const recovered = await recoverChunkLoadErrorFromServiceWorker()
-      expect(recovered).toBe(true)
+      await discoverDocumentUpdate()
       await vi.advanceTimersByTimeAsync(0)
-      expect(waitingMessages).toContain("SKIP_WAITING")
-      expect(retire).toHaveBeenCalledExactlyOnceWith(false)
-      expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
-        { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build", explicitRetry: false },
-      ])
-      h.windowEvents.dispatchEvent(new Event("pagehide"))
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "next-build" })
+      expect(waitingMessages).not.toContain("SKIP_WAITING")
+      expect(retire).not.toHaveBeenCalled()
+      expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       unregister()
     }
   })
 
-  it("prevents auto-recovery loops when the target build was already attempted, while explicit Reload still forces activation", async () => {
+  it("prevents auto-activation when the target build was already attempted, while explicit Reload still forces activation", async () => {
     const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
     const stored = new Map<string, string>([
       ["alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "next-build")],
@@ -1088,6 +1083,7 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
     vi.stubGlobal("sessionStorage", {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value) },
+      removeItem: (key: string) => { stored.delete(key) },
     })
     const reload = vi.fn()
     Object.assign(window.location, { reload })
@@ -1106,11 +1102,11 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
     }
     ;(h.registration as { waiting: unknown }).waiting = waitingWorker
 
-    expect(await recoverChunkLoadErrorFromServiceWorker()).toBe(false)
+    await discoverDocumentUpdate()
     expect(waitingMessages).not.toContain("SKIP_WAITING")
-    expect(businessSchemaLifecycle.get().phase).toBe("current")
+    expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "next-build" })
 
-    await reloadBusinessDocumentForLatestBuild()
+    await reloadForLatestDocument()
     await vi.advanceTimersByTimeAsync(0)
     expect(waitingMessages).toContain("SKIP_WAITING")
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
@@ -1121,23 +1117,27 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("falls back to location.reload when no newer SW exists or outside business documents", async () => {
+  it("falls back to location.reload when canonical /c confirms current build or outside business documents", async () => {
     const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
     const reload = vi.fn()
-    Object.assign(window.location, { reload })
+    Object.assign(window.location, { reload, origin: "https://alook.test" })
     vi.stubGlobal("location", window.location)
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`<head><meta name="alook-web-build" content="${WEB_BUILD_ID}"></head>`, {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    })))
 
-    await reloadBusinessDocumentForLatestBuild()
+    await reloadForLatestDocument()
     expect(h.registration.update).toHaveBeenCalledOnce()
     expect(reload).toHaveBeenCalledOnce()
 
     reload.mockClear()
     window.location.href = "https://alook.test/blog"
-    await reloadBusinessDocumentForLatestBuild()
+    await reloadForLatestDocument()
     expect(reload).toHaveBeenCalledOnce()
   })
 
-  it("waits for an installing worker discovered by registration.update and upgrades cross-schema builds on chunk error", async () => {
+  it("watches an installing worker discovered by registration.update and upgrades cross-schema builds on chunk error", async () => {
     const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
     const installing = Object.assign(new EventTarget(), { state: "installing" })
     const waitingWorker = {
@@ -1162,9 +1162,9 @@ describe("chunk load stale-build recovery and SW-aware reload", () => {
       }, 50)
     })
 
-    const recovery = recoverChunkLoadErrorFromServiceWorker()
+    const discovery = discoverDocumentUpdate()
     await vi.advanceTimersByTimeAsync(100)
-    expect(await recovery).toBe(true)
+    await discovery
     expect(businessSchemaLifecycle.get()).toMatchObject({
       phase: "updating",
       expectedVersion: BUSINESS_SCHEMA_VERSION + 1,

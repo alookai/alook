@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Code2Icon, ImagePlus, ListFilter, Pencil, Plus, Trash2, XIcon } from "@/components/icons/lucide"
 import { ArtifactConflictBanner, ArtifactCornerActions, ArtifactErrorState, ArtifactWindowButtons, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
@@ -48,6 +49,7 @@ export function AlookSlidesSheetSurface({
   const [showMd, setShowMd] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingImg, setUploadingImg] = useState(false)
+  useAutoReloadBlocker(() => editing || saving || uploadingImg)
   const [conflict, setConflict] = useState<AlookDocConflictSnapshot | null>(null)
   const [customHex, setCustomHex] = useState("")
   const fileInputRef = useRef<HTMLInputElement>(null)

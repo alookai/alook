@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { FileText, Pencil } from "@/components/icons/lucide"
 import {
   ArtifactConflictBanner,
@@ -70,6 +71,7 @@ export function AlookDocSheetSurface({
   const [editorInitialDoc, setEditorInitialDoc] = useState<DocNode | null>(null)
   const [bodyDirty, setBodyDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  useAutoReloadBlocker(() => editing || saving)
   const [conflict, setConflict] = useState<AlookDocConflictSnapshot | null>(null)
   const getMarkdownRef = useRef<(() => string) | null>(null)
 

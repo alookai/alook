@@ -1,5 +1,6 @@
 import { Store, useSelector } from "@tanstack/react-store"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { notifyAutoReloadBlockerChanged, registerAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import { clearWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 
 export const WORK_DRAFT_CHANNEL_ID = "new"
@@ -42,6 +43,17 @@ const workDraftStore = new Store<WorkDraftTarget>(INITIAL_WORK_DRAFT)
 
 let cachedOwner: string | null = null
 let optionsCache: { key: string; raw: string | null; map: Record<string, WorkDraftScopeOptions> } | null = null
+let unregisterDraftOptionsFailureBlocker: (() => void) | null = null
+
+function setDraftOptionsWriteFailed(failed: boolean): void {
+  if (failed) {
+    unregisterDraftOptionsFailureBlocker ??= registerAutoReloadBlocker(() => true)
+    notifyAutoReloadBlockerChanged()
+    return
+  }
+  unregisterDraftOptionsFailureBlocker?.()
+  unregisterDraftOptionsFailureBlocker = null
+}
 
 function workDraftScopeKey(projectId: string | null | undefined): string {
   return projectId ? `project:${projectId}` : "scratch"
@@ -62,6 +74,7 @@ function invalidateDraftOptionsMemoryCache(): void {
 
 function resetDraftStateForAccountSwitch(): void {
   invalidateDraftOptionsMemoryCache()
+  setDraftOptionsWriteFailed(false)
   clearWorkThreadPromptRestores()
   workDraftStore.setState((prev) => ({
     ...INITIAL_WORK_DRAFT,
@@ -148,7 +161,9 @@ function writeDraftScopeEntries(entries: ReadonlyArray<readonly [string, WorkDra
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(key, serialized)
+      setDraftOptionsWriteFailed(false)
     } catch {
+      setDraftOptionsWriteFailed(true)
       return
     }
   }
