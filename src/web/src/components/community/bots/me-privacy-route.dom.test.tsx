@@ -47,8 +47,8 @@ vi.mock("@/hooks/community/use-bot-pii", () => ({
       snapshot: {
         revision: 0,
         plugins: [
-          { id: "builtin.emails", name: "Email addresses", description: "Masks emails", enabled: true },
-          { id: "custom.secret", name: "Project X Secret", description: "Masks secret", enabled: true },
+          { id: "builtin.emails", name: "Email addresses", description: "Blocks email addresses", enabled: true },
+          { id: "custom.secret", name: "Project X Secret", description: "Blocks secret", enabled: true },
         ],
       },
       pending: false,

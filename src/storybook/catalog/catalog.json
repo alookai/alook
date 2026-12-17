@@ -2358,14 +2358,13 @@
       "source": "src/web/src/components/community/bots/bot-pii-playground.tsx",
       "application": "Web",
       "candidates": [
-        "BlockedPreview",
         "BotPiiPlayground"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-business-bot-privacy--playground-states-comparison",
-          "region": "Blocked, Allowed, and Empty/Idle local privacy verdict states in Light & Dark"
+          "region": "Blocked, Allowed, Empty/Idle, and Error local privacy verdict states in Light & Dark"
         },
         {
           "story": "web-business-product-compositions--bots-models-and-privacy",

@@ -1,83 +1,15 @@
 "use client"
 
-import { useId, useMemo } from "react"
+import { useId } from "react"
 import { PII_TEXT_MAX_BYTES, utf8ByteLength } from "@alook/shared"
 import { CircleCheck, Loader2, Play, ShieldAlert } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import styles from "./bot-pii-playground.module.css"
 
 const SAMPLE_PII_EMAIL = ["alex", "example.com"].join("@")
 const SAMPLE_PII_MESSAGE = `Contact Alex at ${SAMPLE_PII_EMAIL} or 415-555-0199. Demo token: DEMO_API_TOKEN_PLACEHOLDER_0000.`
-const TOKEN_RE = /\[REDACTED(?:_[A-Z0-9]+)*\]|[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/gu
-const TRAILING_PUNCT_RE = /^[.,;:!?)]/
-const MAX_LCS_CELLS = 65_536
-
-type HighlightSegment = { text: string; flagged: boolean }
-
-function pushSegment(segments: HighlightSegment[], text: string, flagged: boolean) {
-  if (!text) return
-  const prev = segments[segments.length - 1]
-  if (prev && prev.flagged === flagged) prev.text += text
-  else segments.push({ text, flagged })
-}
-
-function extractBlockedSpans(original: string, filtered: string): HighlightSegment[] {
-  if (!original || original === filtered) return []
-  const orig = original.match(TOKEN_RE) ?? [original], filt = filtered.match(TOKEN_RE) ?? []
-  let prefix = 0, suffix = 0
-  while (prefix < orig.length && prefix < filt.length && orig[prefix] === filt[prefix]) prefix += 1
-  while (suffix < orig.length - prefix && suffix < filt.length - prefix && orig[orig.length - 1 - suffix] === filt[filt.length - 1 - suffix]) suffix += 1
-
-  const a = orig.slice(prefix, orig.length - suffix), b = filt.slice(prefix, filt.length - suffix)
-  const segments: HighlightSegment[] = []
-  if (prefix > 0) pushSegment(segments, orig.slice(0, prefix).join(""), false)
-  if (a.length > 0) {
-    if (b.length === 0) pushSegment(segments, a.join(""), true)
-    else if (a.length * b.length > MAX_LCS_CELLS) return []
-    else {
-      const n = a.length, m = b.length, cols = m + 1
-      const dp = new Uint16Array((n + 1) * cols)
-      for (let i = n - 1; i >= 0; i -= 1)
-        for (let j = m - 1; j >= 0; j -= 1)
-          dp[i * cols + j] = a[i] === b[j] ? dp[(i + 1) * cols + j + 1]! + 1 : Math.max(dp[(i + 1) * cols + j]!, dp[i * cols + j + 1]!)
-      let i = 0, j = 0, inMatch = false
-      while (i < n && j < m) {
-        const canMatch = a[i] === b[j] && dp[i * cols + j] === dp[(i + 1) * cols + j + 1]! + 1
-        const canSkipA = dp[(i + 1) * cols + j] === dp[i * cols + j]
-        if (canMatch && (inMatch || !canSkipA)) { pushSegment(segments, a[i++]!, false); j += 1; inMatch = true }
-        else if (canSkipA) { pushSegment(segments, a[i++]!, true); inMatch = false }
-        else { j += 1; inMatch = false }
-      }
-      while (i < n) pushSegment(segments, a[i++]!, true)
-    }
-  }
-  if (suffix > 0) pushSegment(segments, orig.slice(orig.length - suffix).join(""), false)
-  return segments.some(segment => segment.flagged) ? segments : []
-}
-
-const canGluePunct = (segment?: HighlightSegment) => Boolean(segment?.flagged && !segment.text.includes("\n") && segment.text.length <= 32)
-
-function BlockedPreview({ spans }: { spans: readonly HighlightSegment[] }) {
-  return (
-    <ScrollArea viewportClassName="max-h-40">
-      <p data-testid="pii-blocked-preview" className="whitespace-pre-wrap wrap-anywhere text-sm leading-7 text-foreground/90">
-        {spans.map((segment, index) => {
-          const next = spans[index + 1]
-          if (segment.flagged) {
-            const glue = canGluePunct(segment) && next && !next.flagged ? TRAILING_PUNCT_RE.exec(next.text)?.[0] : undefined
-            const mark = <mark key={index} data-flagged="" className={styles.flaggedSpan}>{segment.text}</mark>
-            return glue ? <span key={index} className="whitespace-nowrap">{mark}{glue}</span> : mark
-          }
-          const trimmed = canGluePunct(spans[index - 1]) && TRAILING_PUNCT_RE.test(segment.text) ? segment.text.slice(1) : segment.text
-          return trimmed ? <span key={index}>{trimmed}</span> : null
-        })}
-      </p>
-    </ScrollArea>
-  )
-}
 
 export function BotPiiPlayground({
   value, onValueChange, result, triggeredFilters, enabledFilterCount, pending, error, disabled, onRun,
@@ -88,10 +20,9 @@ export function BotPiiPlayground({
 }) {
   const fieldId = useId(), inputId = `${fieldId}-input`, noticeId = `${fieldId}-notice`
   const tooLong = utf8ByteLength(value) > PII_TEXT_MAX_BYTES
-  const hasResult = result !== undefined
+  const hasResult = result !== undefined || triggeredFilters !== undefined
   const isBlocked = hasResult && (triggeredFilters !== undefined ? triggeredFilters.length > 0 : result !== value)
   const phase = pending ? "running" : error ? "error" : hasResult ? (isBlocked ? "blocked" : "allowed") : "idle"
-  const blockedSpans = useMemo(() => (phase === "blocked" && result !== undefined ? extractBlockedSpans(value, result) : []), [phase, value, result])
 
   return (
     <div className="flex min-w-0 flex-col gap-2" data-slot="pii-playground">
@@ -112,23 +43,22 @@ export function BotPiiPlayground({
             </Button>
           </div>
         </form>
-        <div className={cn("border-t border-border/70 px-4 py-3", phase === "blocked" && styles.verdictBlocked, phase === "allowed" && styles.verdictAllowed)} aria-live="polite" aria-busy={pending}>
+        <div className={cn("border-t border-border/70 px-4 py-3", (phase === "blocked" || phase === "error") && styles.verdictBlocked, phase === "allowed" && styles.verdictAllowed)} aria-live="polite" aria-busy={pending}>
           {pending ? (
             <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" /><span>Checking on your computer…</span>
             </div>
           ) : error ? (
-            <p role="alert" className="flex items-start gap-2 text-xs leading-relaxed text-destructive">
+            <p role="alert" className={`${styles.verdict} flex items-start gap-2 text-xs leading-relaxed text-destructive`}>
               <ShieldAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><span>{error}</span>
             </p>
           ) : phase === "blocked" ? (
-            <output data-testid="pii-verdict" data-verdict="blocked" className={`${styles.verdict} flex flex-col gap-3`}>
+            <output data-testid="pii-verdict" data-verdict="blocked" className={`${styles.verdict} flex flex-col gap-2.5`}>
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
                 <ShieldAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" />
                 <span className="font-medium text-destructive">Blocked locally</span>
                 <span className="text-muted-foreground">· won’t send</span>
               </div>
-              {blockedSpans.length > 0 ? <BlockedPreview spans={blockedSpans} /> : null}
               {triggeredFilters && triggeredFilters.length > 0 ? (
                 <div data-testid="pii-triggered-filters" className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs text-muted-foreground">Matched</span>

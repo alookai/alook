@@ -467,12 +467,15 @@ const WEBHOOKS = {
 }
 
 const PII_PLUGINS: PiiPlugin[] = [
-  { id: "email", name: "Email addresses", description: "Replaces email addresses with a redaction mark.", enabled: true },
-  { id: "phone", name: "Phone numbers", description: "Masks phone numbers in common international formats.", enabled: true },
-  { id: "api-keys", name: "API keys", description: "Hides strings that look like provider secret keys (sk-…, ghp_…).", enabled: false },
+  { id: "email", name: "Email addresses", description: "Blocks personal and work email addresses.", enabled: true },
+  { id: "phone", name: "Phone numbers", description: "Blocks phone numbers in common international formats.", enabled: true },
+  { id: "api-keys", name: "API keys", description: "Blocks strings that look like provider secret keys (sk-…, ghp_…).", enabled: false },
 ]
 const PII_INPUT = "Ping me at gus@example.com or +1 415 555 0134 when the poster is ready."
-const PII_OUTPUT = "Ping me at ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇ or ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇ when the poster is ready."
+const PII_TRIGGERED = [
+  { id: "email", name: "Email addresses" },
+  { id: "phone", name: "Phone numbers" },
+]
 
 function seedBoardCache(client: QueryClient) {
   client.setQueryData(communityKeys.machines(), { machines: MACHINES, complete: true, observed: true, source: "network" }, FRESH)
@@ -840,7 +843,7 @@ function PiiSpecimen() {
   const [selected, setSelected] = useState("demo-alli")
   const [plugins, setPlugins] = useState(PII_PLUGINS)
   const [input, setInput] = useState(PII_INPUT)
-  const [result, setResult] = useState<string | undefined>(PII_OUTPUT)
+  const [triggered, setTriggered] = useState<{ id: string; name: string }[] | undefined>(PII_TRIGGERED)
   const name = bots.find((b) => b.id === selected)?.name ?? ""
   const empty = selected === "demo-claudette"
   return (
@@ -849,9 +852,9 @@ function PiiSpecimen() {
         <BotPiiPanel bots={bots} selectedId={selected} onSelect={setSelected}>
           <BotPiiWorkspace action={<Button>Add filter with bot</Button>}
             reload={<Button variant="outline">Reload filters</Button>}
-            playground={<BotPiiPlayground value={input} onValueChange={(v) => { setInput(v); setResult(undefined) }} result={result}
-              triggeredFilters={result ? [{ id: "email", name: "Email addresses" }, { id: "phone", name: "Phone numbers" }] : undefined}
-              pending={false} disabled={empty || selected === "demo-cecilia"} onRun={() => setResult(PII_OUTPUT)} />}
+            playground={<BotPiiPlayground value={input} onValueChange={(v) => { setInput(v); setTriggered(undefined) }}
+              triggeredFilters={triggered} enabledFilterCount={plugins.filter((p) => p.enabled).length}
+              pending={false} disabled={empty || selected === "demo-cecilia"} onRun={() => setTriggered(plugins.filter((p) => p.enabled && ((p.id === "email" && /@/.test(input)) || (p.id === "phone" && /\d{3}[ -]\d{3}[ -]\d{4}/.test(input)))).map(({ id, name: pluginName }) => ({ id, name: pluginName })))} />}
           >
             <BotPiiList botName={name} plugins={empty ? [] : plugins} pending={false}
               unavailable={selected === "demo-cecilia" ? "Cecilia's machine is offline. Filters load when it reconnects." : undefined}

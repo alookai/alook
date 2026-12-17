@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { BotPiiList } from "./bot-pii-list"
 
 const plugins = [
-  { id: "secrets", name: "Secrets", description: "Masks access tokens", enabled: true },
-  { id: "email", name: "Email addresses", description: "Masks email addresses", enabled: false },
+  { id: "secrets", name: "Secrets", description: "Blocks access tokens", enabled: true },
+  { id: "email", name: "Email addresses", description: "Blocks email addresses", enabled: false },
 ]
 const props = () => ({ botName: "Alli", plugins, pending: false, onSetEnabled: vi.fn(), onDelete: vi.fn().mockResolvedValue(true) })
 
