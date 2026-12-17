@@ -21,8 +21,10 @@ export interface DocHeading {
 
 const DOC_HEADING_ID_PREFIX = "alook-doc-h-"
 const MAX_PERCENT_DECODE_PASSES = 4
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 
 function normalizeDocPathname(pathWithQuery: string): string | null {
+  if (CONTROL_CHARACTERS.test(pathWithQuery) || pathWithQuery.includes("\\")) return null
   try {
     const base = new URL("https://alook.invalid")
     const initial = new URL(pathWithQuery, base)
@@ -35,7 +37,15 @@ function normalizeDocPathname(pathWithQuery: string): string | null {
       } catch {
         return null
       }
-      if (decoded.includes("\\")) return null
+      if (
+        CONTROL_CHARACTERS.test(decoded)
+        || decoded.includes("\\")
+        || decoded.includes("?")
+        || decoded.includes("#")
+        || decoded.startsWith("//")
+      ) {
+        return null
+      }
       const resolved = new URL(decoded, base)
       if (resolved.origin !== base.origin) return null
       const next = resolved.pathname.replace(/\/{2,}/g, "/")

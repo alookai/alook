@@ -11,6 +11,8 @@ import {
 interface AdversarialUrlFixture {
   maxDecodePasses: number;
   previewBypassPaths: string[];
+  apiPreviewBypassPaths: string[];
+  publicShareBypassPaths: string[];
   malformedPercentPaths: string[];
   encodedBackslashPaths: string[];
   encodedSlashOpenRedirectPaths: string[];
@@ -33,6 +35,8 @@ describe("safe redirect paths", () => {
   it.each([
     "/c/me",
     "/c/me/machines?tab=active",
+    "/c/channels/s1/c1?seq=42",
+    "/c/invite/abcdef",
     "/sign-in?redirect=%2Fc%2Fme",
     "/search?q=100%25",
   ])("accepts a local path: %s", (path) => {
@@ -46,6 +50,9 @@ describe("safe redirect paths", () => {
     ...adversarialFixture.encodedBackslashPaths,
     ...adversarialFixture.encodedSlashOpenRedirectPaths,
     ...adversarialFixture.malformedPercentPaths,
+    ...adversarialFixture.previewBypassPaths,
+    ...adversarialFixture.apiPreviewBypassPaths,
+    ...adversarialFixture.publicShareBypassPaths,
     "/c/me#secret",
     "/c/\nme",
     "/c/%0ame",
@@ -54,6 +61,14 @@ describe("safe redirect paths", () => {
     "/c/%252e%252e/pricing%25ZZ",
     "/%252f%25ZZ",
     "/c/me?x=%250a%25ZZ",
+    "/c/./preview/channels/c1/attachments/att_1?preview=html",
+    "/c/foo%3f/%2e%2e/preview/channels/c1/attachments/att_1?preview=html",
+    "/c/foo%3F/%2e%2e/preview",
+    "/%63/preview/channels/c1/attachments/att_1?preview=html",
+    "/api",
+    "/api/auth/signout",
+    "/auth/native",
+    "/auth/native/start?attempt=1",
   ])("rejects an unsafe path: %s", (path) => {
     expect(isSafeRedirectPath(path)).toBe(false);
     expect(safeRedirectPath(path)).toBe("/c/me");

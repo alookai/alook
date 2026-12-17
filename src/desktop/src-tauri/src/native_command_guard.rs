@@ -59,7 +59,11 @@ fn has_encoded_separator_or_dot(lower: &str) -> bool {
     lower.contains("%2f")
         || lower.contains("%5c")
         || lower.contains("%2e")
+        || lower.contains("%3f")
+        || lower.contains("%23")
         || lower.contains('\\')
+        || lower.contains('?')
+        || lower.contains('#')
 }
 
 fn is_denied_normalized_path(path: &str) -> bool {
@@ -70,12 +74,14 @@ fn is_denied_normalized_path(path: &str) -> bool {
 
 const MAX_PERCENT_DECODE_PASSES: usize = 4;
 
-fn normalized_untrusted_path_denied(raw_path: &str) -> bool {
+pub(crate) fn is_denied_content_path(raw_path: &str) -> bool {
     let mut current = raw_path.to_owned();
     for _ in 0..=MAX_PERCENT_DECODE_PASSES {
         let normalized = collapse_slashes_and_lower(&current);
         if has_encoded_separator_or_dot(&normalized)
             || normalized.contains("/..")
+            || normalized.contains("/./")
+            || normalized.ends_with("/.")
             || is_denied_normalized_path(&normalized)
         {
             return true;
@@ -101,7 +107,7 @@ pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
         && url.origin().ascii_serialization() == expected
         && url.username().is_empty()
         && url.password().is_none()
-        && !normalized_untrusted_path_denied(url.path())
+        && !is_denied_content_path(url.path())
 }
 
 pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -117,7 +123,7 @@ pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
 mod tests {
     use serde::Deserialize;
 
-    use super::{caller_allowed, MAX_PERCENT_DECODE_PASSES};
+    use super::{caller_allowed, is_denied_content_path, MAX_PERCENT_DECODE_PASSES};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -274,5 +280,20 @@ mod tests {
                 "rejected valid control path {target}"
             );
         }
+
+        for extra in [
+            "https://alook.ai/c/./preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/foo/../preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/foo%3f/%2e%2e/preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/foo%23/%2e%2e/preview",
+        ] {
+            let url = url::Url::parse(extra).unwrap();
+            assert!(!caller_allowed("main", &url, false), "accepted {extra}");
+        }
+        assert!(is_denied_content_path("/c/./preview/channels/c1"));
+        assert!(is_denied_content_path("/c/."));
+        assert!(is_denied_content_path("/c/foo%3f/%2e%2e/preview"));
+        assert!(!is_denied_content_path("/c/me"));
+        assert!(!is_denied_content_path("/bootstrap"));
     }
 }

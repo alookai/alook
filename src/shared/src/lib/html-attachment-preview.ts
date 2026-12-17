@@ -536,16 +536,16 @@ export function prepareHtmlPreview(html: string): string {
     : `<!doctype html>${prefix}${html}`
 }
 
+const HTML_PREVIEW_VARY = "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site"
+
 export function isBlockedHtmlPreviewFetchMetadata(
   headers: Pick<Headers, "get"> | undefined,
 ): boolean {
-  if (!headers) return false
+  if (!headers) return true
   const dest = headers.get("sec-fetch-dest")?.trim().toLowerCase()
-  if (dest) return dest !== "iframe"
-  if (headers.get("sec-fetch-user")?.trim() === "?1") return true
   const mode = headers.get("sec-fetch-mode")?.trim().toLowerCase()
-  if (mode && mode !== "navigate") return true
-  return false
+  const site = headers.get("sec-fetch-site")?.trim().toLowerCase()
+  return dest !== "iframe" || mode !== "navigate" || site !== "same-origin"
 }
 
 export function htmlPreviewIframeRequiredResponse(): Response {
@@ -555,7 +555,8 @@ export function htmlPreviewIframeRequiredResponse(): Response {
       status: 403,
       headers: {
         "Cache-Control": "private, no-store",
-        Vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
+        "Vary": HTML_PREVIEW_VARY,
+        "X-Content-Type-Options": "nosniff",
       },
     },
   )
@@ -594,7 +595,7 @@ export async function serveSandboxedHtmlPreview(
         "Content-Disposition": contentDisposition("inline", row.filename),
         "Content-Security-Policy": HTML_PREVIEW_CSP,
         "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
-        "Vary": "Sec-Fetch-Dest, Sec-Fetch-Mode",
+        "Vary": HTML_PREVIEW_VARY,
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
       },

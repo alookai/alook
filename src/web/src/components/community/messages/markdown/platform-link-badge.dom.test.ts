@@ -106,4 +106,25 @@ describe("PlatformLinkBadge", () => {
     expect(link.querySelectorAll("svg")).toHaveLength(1)
     expect(link.querySelector("span")).toHaveTextContent("Example story")
   })
+
+  it.each([
+    "/c/preview/channels/c1/attachments/att_1?preview=html",
+    "//alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+    "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+    "/sign-in?redirect=%2Fc%2Fpreview%2Fchannels%2Fc1",
+    "/p/share-token",
+    "/api/community/channels/c1/attachments/att_1?preview=html",
+  ])("neutralizes blocked preview or non-community relative link %s without rendering an anchor", (href) => {
+    const { container, unmount } = render(React.createElement(
+      PlatformLinkBadge,
+      { href },
+      "Click here",
+    ))
+
+    expect(container.querySelector("a")).toBeNull()
+    const blocked = container.querySelector('[data-message-blocked-link="true"]')
+    expect(blocked).not.toBeNull()
+    expect(blocked).toHaveTextContent("Click here")
+    unmount()
+  })
 })

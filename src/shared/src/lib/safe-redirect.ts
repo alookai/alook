@@ -2,12 +2,23 @@ const MAX_REDIRECT_BYTES = 2048;
 const MAX_PERCENT_DECODE_PASSES = 4;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
+function matchesPathSegment(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
 function isSafeCandidate(value: string): boolean {
   return value.startsWith("/")
     && !value.startsWith("//")
     && !value.includes("\\")
     && !value.includes("#")
     && !CONTROL_CHARACTERS.test(value);
+}
+
+function isDisallowedRedirectPathname(pathname: string): boolean {
+  return isPreviewRoutePath(pathname)
+    || matchesPathSegment(pathname, "/p")
+    || matchesPathSegment(pathname, "/api")
+    || matchesPathSegment(pathname, "/auth/native");
 }
 
 export function isSafeRedirectPath(value: string): boolean {
@@ -46,16 +57,12 @@ export function isSafeRedirectPath(value: string): boolean {
     if (depth === MAX_PERCENT_DECODE_PASSES) return false;
   }
 
-  try {
-    const base = new URL("https://alook.invalid");
-    const resolved = new URL(value, base);
-    return resolved.origin === base.origin;
-  } catch {
-    return false;
-  }
+  const normalizedPathname = normalizeRedirectPathname(value);
+  return normalizedPathname !== null && !isDisallowedRedirectPathname(normalizedPathname);
 }
 
 export function normalizeRedirectPathname(pathWithQuery: string): string | null {
+  if (CONTROL_CHARACTERS.test(pathWithQuery) || pathWithQuery.includes("\\")) return null;
   try {
     const base = new URL("https://alook.invalid");
     const initial = new URL(pathWithQuery, base);
@@ -68,7 +75,15 @@ export function normalizeRedirectPathname(pathWithQuery: string): string | null 
       } catch {
         return null;
       }
-      if (decoded.includes("\\")) return null;
+      if (
+        CONTROL_CHARACTERS.test(decoded)
+        || decoded.includes("\\")
+        || decoded.includes("?")
+        || decoded.includes("#")
+        || decoded.startsWith("//")
+      ) {
+        return null;
+      }
       const resolved = new URL(decoded, base);
       if (resolved.origin !== base.origin) return null;
       const next = resolved.pathname.replace(/\/{2,}/g, "/");
@@ -83,7 +98,7 @@ export function normalizeRedirectPathname(pathWithQuery: string): string | null 
 
 export function isPreviewRoutePath(pathname: string): boolean {
   const normalized = pathname.replace(/\/{2,}/g, "/").toLowerCase();
-  return normalized === "/c/preview" || normalized.startsWith("/c/preview/");
+  return matchesPathSegment(normalized, "/c/preview");
 }
 
 export function safeRedirectPath(

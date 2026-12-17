@@ -193,7 +193,9 @@ pub fn changed(window: &WebviewWindow) {
 
 #[cfg(desktop)]
 fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
-    label == "main" && crate::webview_recovery::navigation_allowed(url, development)
+    label == "main"
+        && crate::webview_recovery::navigation_allowed(url, development)
+        && !crate::native_command_guard::is_denied_content_path(url.path())
 }
 
 #[cfg(all(test, desktop))]
@@ -423,6 +425,12 @@ function createEnv({ desktop, responses }) {
             "alook-recovery://localhost/unknown",
             "alook-recovery://localhost/bootstrap?unowned=1",
             "https://alook-recovery.localhost/network-error",
+            "https://alook.ai/c/preview",
+            "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/%70review/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/./preview/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/c/foo%3f/%2e%2e/preview",
+            "http://localhost:3000/c/preview/channels/c1/attachments/att_1?preview=html",
         ] {
             let url = Url::parse(target).unwrap();
             assert!(!caller_allowed("main", &url, false), "accepted {target}");

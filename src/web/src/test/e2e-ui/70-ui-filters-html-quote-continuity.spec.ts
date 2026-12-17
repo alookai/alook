@@ -868,4 +868,131 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     const editBox = await page.getByTestId(tid.docEditButton).boundingBox()
     expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(44)
   })
+
+  test("inline HTML preview works across initial render, retry, and warm remount while blocking top-level navigation and unsafe chat links", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel, seedMessage } = actors.seed
+
+    const serverId = await seedServer("alice", `PreviewIso ${Date.now().toString(36)}`)
+    const channelId = await seedChannel("alice", serverId, "preview-isolation")
+    const secondChannelId = await seedChannel("alice", serverId, "preview-switch-target")
+    await seedMessage("alice", secondChannelId, "Switch target anchor")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    const channelUrl = `/c/channels/${serverId}/${channelId}`
+    const secondChannelUrl = `/c/channels/${serverId}/${secondChannelId}`
+
+    await gotoAfterUserWsAuth(page, channelUrl)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const previewHtml = [
+      "<!doctype html>",
+      "<html><body style='margin:0;padding:16px;font-family:sans-serif'>",
+      "<p id='probe'>Inline Preview Probe Ready</p>",
+      "</body></html>",
+    ].join("")
+
+    const uploadRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      multipart: {
+        file: {
+          name: "isolation-probe.html",
+          mimeType: "text/html",
+          buffer: Buffer.from(previewHtml),
+        },
+      },
+    }))
+    expect(uploadRes.status()).toBe(200)
+    const { id: attachmentId } = (await uploadRes.json()) as { id: string }
+
+    const previewPath = `/c/preview/channels/${channelId}/attachments/${attachmentId}`
+    const initialPreviewResPromise = page.waitForResponse(
+      (res) => new URL(res.url()).pathname === previewPath,
+      { timeout: 20_000 },
+    )
+
+    const postRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: {
+        content: [
+          `[alook-html-preview](${attachmentId})`,
+          "",
+          `[Blocked preview link](/c/preview/channels/${channelId}/attachments/${attachmentId}?preview=html)`,
+          `[Blocked sign-in link](/sign-in?redirect=%2Fc%2Fpreview%2Fchannels%2F${channelId})`,
+        ].join("\n"),
+        attachments: [attachmentId],
+      },
+    }))
+    expect(postRes.status()).toBe(201)
+
+    const initialPreviewRes = await initialPreviewResPromise
+    expect(initialPreviewRes.status()).toBe(200)
+    const initialWireHeaders = await initialPreviewRes.request().allHeaders()
+    expect(initialWireHeaders["sec-fetch-dest"]).toBe("iframe")
+    expect(initialWireHeaders["sec-fetch-mode"]).toBe("navigate")
+    expect(initialWireHeaders["sec-fetch-site"]).toBe("same-origin")
+    const initialVary = initialPreviewRes.headers()["vary"] ?? ""
+    expect(initialVary).toContain("Sec-Fetch-Dest")
+    expect(initialVary).toContain("Sec-Fetch-Mode")
+    expect(initialVary).toContain("Sec-Fetch-Site")
+
+    const previewRoot = page.getByTestId(tid.htmlPreview(attachmentId))
+    await expect(previewRoot).toBeVisible({ timeout: 20_000 })
+    await expect(previewRoot).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+    const iframeEl = page.getByTestId(tid.htmlPreviewFrame(attachmentId))
+    const previewSrc = await iframeEl.getAttribute("src")
+    expect(previewSrc).toContain(`${previewPath}?preview=html`)
+    await expect(iframeEl.contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+
+    const blockedPreviewLink = page.locator('[data-message-blocked-link="true"]', { hasText: "Blocked preview link" })
+    const blockedSignInLink = page.locator('[data-message-blocked-link="true"]', { hasText: "Blocked sign-in link" })
+    await expect(blockedPreviewLink).toBeVisible()
+    await expect(blockedSignInLink).toBeVisible()
+    expect(await page.locator(`a[href*="/c/preview/"]`).count()).toBe(0)
+    expect(await page.locator(`a[href*="/sign-in"]`).count()).toBe(0)
+    await blockedPreviewLink.click()
+    expect(new URL(page.url()).pathname).toBe(channelUrl)
+
+    // Retry path: fail one preview response after warm switch, then click Retry and confirm recovery
+    await gotoAfterUserWsAuth(page, secondChannelUrl)
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Switch target anchor", { timeout: 15_000 })
+    let failOnce = true
+    await page.route(`**/c/preview/channels/${channelId}/attachments/${attachmentId}*`, async (route) => {
+      if (failOnce) {
+        failOnce = false
+        await route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "storage unavailable" }) })
+        return
+      }
+      await route.continue()
+    })
+    await gotoAfterUserWsAuth(page, channelUrl)
+    const retryButton = page.getByTestId(tid.htmlPreview(attachmentId)).getByRole("button", { name: "Retry", exact: true })
+    await expect(retryButton).toBeVisible({ timeout: 20_000 })
+    await retryButton.click()
+    await expect(page.getByTestId(tid.htmlPreview(attachmentId))).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+    await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+    await page.unroute(`**/c/preview/channels/${channelId}/attachments/${attachmentId}*`)
+
+    // Warm remount path: switch away and back cleanly
+    await gotoAfterUserWsAuth(page, secondChannelUrl)
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Switch target anchor", { timeout: 15_000 })
+    await gotoAfterUserWsAuth(page, channelUrl)
+    await expect(page.getByTestId(tid.htmlPreview(attachmentId))).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+    await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+
+    // Immediate post-warm top-level navigation must return 403 JSON and never reuse cached iframe HTML
+    const topLevelRes = await page.goto(previewSrc!, { waitUntil: "domcontentloaded" })
+    expect(topLevelRes).not.toBeNull()
+    expect(topLevelRes!.status()).toBe(403)
+    expect(topLevelRes!.headers()["cache-control"]).toBe("private, no-store")
+    expect(topLevelRes!.headers()["content-type"]).toContain("application/json")
+    const varyHeader = topLevelRes!.headers()["vary"] ?? ""
+    expect(varyHeader).toContain("Sec-Fetch-Dest")
+    expect(varyHeader).toContain("Sec-Fetch-Mode")
+    expect(varyHeader).toContain("Sec-Fetch-Site")
+    await expect(page.locator("#probe")).toHaveCount(0)
+    expect(await page.textContent("body")).toContain("HTML preview must be loaded inside an iframe")
+  })
 })

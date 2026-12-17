@@ -13,7 +13,11 @@ import {
 } from "../services/attachment-media"
 import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 import { getPrimaryDb } from "../services/db"
-import { serveSandboxedHtmlPreview } from "../services/html-attachment-preview"
+import {
+  htmlPreviewIframeRequiredResponse,
+  isBlockedHtmlPreviewFetchMetadata,
+  serveSandboxedHtmlPreview,
+} from "../services/html-attachment-preview"
 import { getConditionalR2Object } from "../services/r2-conditional-media"
 import { withR2Retry } from "../services/r2-retry"
 import type { AppEnv } from "../types"
@@ -47,6 +51,10 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     const isHead = c.req.method === "HEAD"
     const actor = c.get("actor")!
     const signal = c.req.raw.signal
+    const wantsHtmlPreview = actor.kind === "human" && c.req.query("preview") === "html"
+    if (wantsHtmlPreview && isBlockedHtmlPreviewFetchMetadata(c.req.raw.headers)) {
+      return htmlPreviewIframeRequiredResponse()
+    }
     try {
       const db = getPrimaryDb(c.env.DB)
       const authz = await authorizeAttachment(actor, db, attachmentId)
@@ -58,7 +66,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 499 })
       }
 
-      if (actor.kind === "human" && c.req.query("preview") === "html") {
+      if (wantsHtmlPreview) {
         return await serveSandboxedHtmlPreview(c.req.raw, c.env, row)
       }
 
