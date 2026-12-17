@@ -432,18 +432,24 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               (not `mt-4`) so the gap reads unambiguously as a group boundary
               (a step past DESIGN.md's 16px between-groups token) rather than
               just tighter line spacing off the bio above it. */}
-          <div
-            key={canPreviewHidden && cloakGeneration > 0 ? `body-${cloakGeneration}` : undefined}
-            className={cloakPhase !== "idle" ? styles.cloakBodyMorph : undefined}
-          >
           <p
+            key={canPreviewHidden && cloakGeneration > 0 ? `bio-${cloakGeneration}` : undefined}
             title={displayAbout || undefined}
-            className="mt-2 line-clamp-4 wrap-break-word text-base text-muted-foreground"
+            className={cn(
+              "mt-2 line-clamp-4 wrap-break-word text-base text-muted-foreground",
+              cloakPhase !== "idle" && styles.cloakBodyMorph,
+            )}
           >
             {displayAbout || "No bio yet."}
           </p>
           {(displayBotIdentity || data.contextLabel || mutual > 0) && (
-            <div className="mt-6 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <div
+              key={canPreviewHidden && cloakGeneration > 0 ? `meta-${cloakGeneration}` : undefined}
+              className={cn(
+                "mt-6 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground",
+                cloakPhase !== "idle" && styles.cloakBodyMorph,
+              )}
+            >
               {displayBotIdentity && (
                 <>
                   <Badge
@@ -491,7 +497,13 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
           )}
           {canSendMessage && (
             <TooltipProvider>
-              <div className="mt-4 flex items-center gap-1.5">
+              <div
+                key={canPreviewHidden && cloakGeneration > 0 ? `dm-${cloakGeneration}` : undefined}
+                className={cn(
+                  "mt-4 flex items-center gap-1.5",
+                  cloakPhase !== "idle" && styles.cloakBodyMorph,
+                )}
+              >
                 <div className="relative flex-1">
                   <Input
                     value={msg}
@@ -535,7 +547,6 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               </div>
             </TooltipProvider>
           )}
-          </div>
           {canShowFriendAction && (
             <div className="mt-4">
               {friendAction.status === "none" ? (

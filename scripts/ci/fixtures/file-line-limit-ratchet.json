@@ -15,7 +15,7 @@
     "src/web/src/components/community/bots/bot-token-usage-model.ts": 1117,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 2203,
     "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": 1001,
-    "src/web/src/components/community/settings/server-settings.tsx": 1011,
+    "src/web/src/components/community/settings/server-settings.tsx": 1006,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1836,
     "src/web/src/components/community/social/bot-trigger-request-card.tsx": 1057,
     "src/web/src/components/home/landing-shell-motion.tsx": 1885,

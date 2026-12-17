@@ -15,6 +15,7 @@ const HIDDEN_BOT_STALE_TIME_MS = 60_000
 export function useHiddenOwnBotIds(
   serverId: string | null | undefined,
   enabled = true,
+  ownedBotIds?: readonly string[],
 ): ReadonlySet<string> {
   const queryClient = useContext(QueryClientContext)
   const registry = useOptionalCommunityDbRegistry()
@@ -24,13 +25,16 @@ export function useHiddenOwnBotIds(
   const botsQuery = useQuery(
     {
       ...botsOptions(),
-      enabled: active,
+      enabled: active && ownedBotIds === undefined,
       staleTime: HIDDEN_BOT_STALE_TIME_MS,
     },
     effectiveClient,
   )
-  const ownBots = botsQuery.data?.bots
-  const hasOwnedBots = Boolean(ownBots && ownBots.length > 0)
+  const resolvedBotIds = useMemo(
+    () => ownedBotIds ?? botsQuery.data?.bots.map((bot) => bot.id),
+    [ownedBotIds, botsQuery.data?.bots],
+  )
+  const hasOwnedBots = Boolean(resolvedBotIds && resolvedBotIds.length > 0)
   const prefsQuery = useServerMyPreferences(serverId, active && hasOwnedBots, {
     staleTime: HIDDEN_BOT_STALE_TIME_MS,
     queryClient: effectiveClient,
@@ -38,9 +42,9 @@ export function useHiddenOwnBotIds(
   const hideMyBots = prefsQuery?.data?.hideMyBots === true
 
   return useMemo(() => {
-    if (!active || !hideMyBots || !ownBots || ownBots.length === 0) {
+    if (!active || !hideMyBots || !resolvedBotIds || resolvedBotIds.length === 0) {
       return EMPTY_HIDDEN_BOT_IDS
     }
-    return new Set(ownBots.map((bot) => bot.id))
-  }, [active, hideMyBots, ownBots])
+    return new Set(resolvedBotIds)
+  }, [active, hideMyBots, resolvedBotIds])
 }

@@ -147,7 +147,6 @@ export function useShellProfileController({
   const { friends, pending, blocked } = friendsQuery
   const profileServerId = resolveProfileServerId(view, activeServerId)
   const { members } = useServerMembers(profileTarget ? profileServerId : null)
-  const hiddenOwnBotIds = useHiddenOwnBotIds(profileTarget ? profileServerId : null)
   const createOrGetDm = useCreateOrGetDm()
   const sendFriendRequest = useSendFriendRequest()
   const acceptFriendRequest = useAcceptFriendRequest()
@@ -276,13 +275,23 @@ export function useShellProfileController({
       },
     }
   }, [profileTarget, profileServerId, members, profileUserId, profileQuery.data, canonicalProfile, currentUser.id])
-  const profileHiddenInServer = Boolean(
+  const isOwnedBotInServer = Boolean(
     profileServerId
     && profileUserId
+    && profileUserId !== currentUser.id
     && profile?.data.identity?.kind === "bot"
-    && profile.data.identity.ownedByViewer
-    && hiddenOwnBotIds.has(profileUserId),
+    && profile.data.identity.ownedByViewer,
   )
+  const ownedProfileBotIds = useMemo(
+    () => (isOwnedBotInServer && profileUserId ? [profileUserId] : undefined),
+    [isOwnedBotInServer, profileUserId],
+  )
+  const hiddenOwnBotIds = useHiddenOwnBotIds(
+    isOwnedBotInServer ? profileServerId : null,
+    isOwnedBotInServer,
+    ownedProfileBotIds,
+  )
+  const profileHiddenInServer = Boolean(isOwnedBotInServer && profileUserId && hiddenOwnBotIds.has(profileUserId))
   const profileMaskedStatus = useMemo(() => {
     if (!profileHiddenInServer || !profileUserId) return null
     const member = members.find((candidate) => candidate.userId === profileUserId)
