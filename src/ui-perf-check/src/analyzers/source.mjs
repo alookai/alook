@@ -192,28 +192,89 @@ function isValidVariantPrefix(prefix) {
       depth -= 1
       continue
     }
-    if (depth === 0 && !/[a-zA-Z0-9_:/-]/.test(ch)) return false
+    if (depth === 0) {
+      const code = ch.charCodeAt(0)
+      const isAlnum =
+        (code >= 97 && code <= 122) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 48 && code <= 57)
+      if (!isAlnum && ch !== '_' && ch !== ':' && ch !== '/' && ch !== '-' && ch !== '*' && ch !== '@') {
+        return false
+      }
+    }
   }
   return true
+}
+
+function stripImportantModifier(utility) {
+  let core = utility
+  if (core.startsWith('!')) core = core.slice(1)
+  if (core.endsWith('!')) core = core.slice(0, -1)
+  return core
 }
 
 function isReducedMotionPrefix(prefix) {
   return prefix.length > 0 && prefix.toLowerCase().split(':').includes('motion-reduce')
 }
 
+function unwrapExpression(expr) {
+  let cur = expr
+  while (
+    cur &&
+    (ts.isParenthesizedExpression(cur) ||
+      ts.isAsExpression(cur) ||
+      ts.isSatisfiesExpression(cur) ||
+      ts.isNonNullExpression(cur))
+  ) {
+    cur = cur.expression
+  }
+  return cur
+}
+
 function collectStaticStringValues(expr, out) {
-  if (!expr) return
-  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
-    out.push({ node: expr, text: expr.text })
+  const cur = unwrapExpression(expr)
+  if (!cur) return
+  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) {
+    out.push({ node: cur, text: cur.text })
     return
   }
-  if (ts.isParenthesizedExpression(expr)) {
-    collectStaticStringValues(expr.expression, out)
+  if (ts.isTemplateExpression(cur)) {
+    let variants = [cur.head.text]
+    for (const span of cur.templateSpans) {
+      const literalText = span.literal.text
+      const subValues = []
+      collectStaticStringValues(span.expression, subValues)
+      if (subValues.length > 0 && variants.length * subValues.length <= 8) {
+        const next = []
+        for (const base of variants) {
+          for (const sub of subValues) {
+            next.push(`${base}${sub.text}${literalText}`)
+          }
+        }
+        variants = next
+      } else {
+        const placeholder = /^m?s(?:\s|,|$)/i.test(literalText) ? '0' : '0ms'
+        variants = variants.map(base => `${base}${placeholder}${literalText}`)
+      }
+    }
+    for (const text of variants) {
+      out.push({ node: cur, text })
+    }
     return
   }
-  if (ts.isConditionalExpression(expr)) {
-    collectStaticStringValues(expr.whenTrue, out)
-    collectStaticStringValues(expr.whenFalse, out)
+  if (ts.isConditionalExpression(cur)) {
+    collectStaticStringValues(cur.whenTrue, out)
+    collectStaticStringValues(cur.whenFalse, out)
+    return
+  }
+  if (ts.isBinaryExpression(cur)) {
+    const op = cur.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      collectStaticStringValues(cur.right, out)
+    } else if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      collectStaticStringValues(cur.left, out)
+      collectStaticStringValues(cur.right, out)
+    }
   }
 }
 
@@ -223,17 +284,25 @@ function collectInlineStyleTransitions(expr, out) {
     collectInlineStyleTransitions(expr.expression, out)
     return
   }
-  if (ts.isParenthesizedExpression(expr)) {
-    collectInlineStyleTransitions(expr.expression, out)
+  const cur = unwrapExpression(expr)
+  if (!cur) return
+  if (ts.isConditionalExpression(cur)) {
+    collectInlineStyleTransitions(cur.whenTrue, out)
+    collectInlineStyleTransitions(cur.whenFalse, out)
     return
   }
-  if (ts.isConditionalExpression(expr)) {
-    collectInlineStyleTransitions(expr.whenTrue, out)
-    collectInlineStyleTransitions(expr.whenFalse, out)
+  if (ts.isBinaryExpression(cur)) {
+    const op = cur.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      collectInlineStyleTransitions(cur.right, out)
+    } else if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      collectInlineStyleTransitions(cur.left, out)
+      collectInlineStyleTransitions(cur.right, out)
+    }
     return
   }
-  if (ts.isObjectLiteralExpression(expr)) {
-    for (const prop of expr.properties) {
+  if (ts.isObjectLiteralExpression(cur)) {
+    for (const prop of cur.properties) {
       if (ts.isSpreadAssignment(prop)) {
         collectInlineStyleTransitions(prop.expression, out)
         continue
@@ -309,7 +378,7 @@ function inspectTransitionTextLiteral(filePath, sf, node, text, hazards, seenAll
     if (!token || !token.toLowerCase().includes('transition')) continue
     const parts = splitTailwindVariantPrefix(token)
     if (!parts || isReducedMotionPrefix(parts.prefix)) continue
-    const { utility } = parts
+    const utility = stripImportantModifier(parts.utility)
     const lowerUtility = utility.toLowerCase()
 
     if (lowerUtility.startsWith('transition-[') && utility.endsWith(']') && utility.length > 13) {

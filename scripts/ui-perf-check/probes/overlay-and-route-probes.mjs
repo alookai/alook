@@ -222,24 +222,27 @@ export async function runMemberProfileCardProbe({
   const authorBtn = page.locator('[data-testid="community-message-scroller"] [data-message-author-line] button:visible').first()
   if ((await authorBtn.count()) === 0) return
 
+  const resolveAuthorPoint = async () => {
+    if (typeof page.evaluate !== 'function') return null
+    return page.evaluate(() => {
+      const scroller = document.querySelector('[data-testid="community-message-scroller"]')
+      if (!scroller) return null
+      const sr = scroller.getBoundingClientRect()
+      const buttons = Array.from(scroller.querySelectorAll('[data-message-author-line] button'))
+      for (const btn of buttons) {
+        const b = btn.getBoundingClientRect()
+        if (b.width > 4 && b.height > 4 && b.top >= sr.top + 8 && b.bottom <= sr.bottom - 8) {
+          return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }
+        }
+      }
+      return null
+    })
+  }
+
+  let cachedAuthorPoint = null
   const clickAuthor = async () => {
-    const point = typeof page.evaluate === 'function'
-      ? await page.evaluate(() => {
-          const scroller = document.querySelector('[data-testid="community-message-scroller"]')
-          if (!scroller) return null
-          const sr = scroller.getBoundingClientRect()
-          const buttons = Array.from(scroller.querySelectorAll('[data-message-author-line] button'))
-          for (const btn of buttons) {
-            const b = btn.getBoundingClientRect()
-            if (b.width > 4 && b.height > 4 && b.top >= sr.top + 8 && b.bottom <= sr.bottom - 8) {
-              return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }
-            }
-          }
-          return null
-        })
-      : null
-    if (point) {
-      await page.mouse.click(point.x, point.y)
+    if (cachedAuthorPoint) {
+      await page.mouse.click(cachedAuthorPoint.x, cachedAuthorPoint.y)
     } else {
       await authorBtn.click()
     }
@@ -265,11 +268,14 @@ export async function runMemberProfileCardProbe({
 
   try {
     await ensureCardClosed()
+    cachedAuthorPoint = await resolveAuthorPoint()
 
     await clickAuthor()
     await profileCard.waitFor({ state: 'visible', timeout: 8000 })
     await settleFramesFn(page, 2)
     await closeCard()
+
+    cachedAuthorPoint = (await resolveAuthorPoint()) ?? cachedAuthorPoint
 
     coveredSurfaces.add('member_profile_card')
     const { analysis } = await withCdpTraceFn(

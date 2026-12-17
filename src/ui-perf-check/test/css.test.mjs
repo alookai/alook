@@ -254,12 +254,51 @@ test('enforces shrinking multiset legacyNonCompositedTransitions allowlist and r
   )
 })
 
-test('extractTransitionProperties runs in linear time on pathological repeated spaces and !important suffixes', () => {
+test('extractTransitionProperties handles top-level functions, signed delays, ! important, vendor/flex properties, and linear-time stress inputs', () => {
+  assert.deepEqual(extractTransitionProperties('transition', '200ms cubic-bezier(0.32, 0.72, 0, 1) height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms cubic-bezier(0.32, 0.72, 0, 1)'), ['all'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms steps(4, end) width'), ['width'])
+  assert.deepEqual(extractTransitionProperties('transition', 'var(--dur, 200ms) height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms -50ms height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', 'calc(100ms * 2) height'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition-property', 'height ! important'), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', '200ms cubic-bezier(0.2, 0.8, 0.2, 1) height'), ['height'])
+
+  const css = `
+.bezier-height { transition: 200ms cubic-bezier(0.32, 0.72, 0, 1) height; }
+.bezier-implicit-all { transition: 200ms cubic-bezier(0.32, 0.72, 0, 1); }
+.steps-width { transition: 200ms steps(4, end) width; }
+.var-height { transition: var(--dur, 200ms) height; }
+.neg-delay { transition: 200ms -50ms height; }
+.calc-dur { transition: calc(100ms * 2) height; }
+.spaced-important { transition-property: height ! important; }
+.vendor-and-flex { transition: -webkit-backdrop-filter 150ms ease, -webkit-filter 150ms ease, flex 200ms ease, flex-grow 200ms ease, flex-shrink 200ms ease; }
+`
+  const res = analyzeCssContent('ui/components/edge-cases.module.css', css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-transition-property', '.bezier-height', ['height']],
+      ['css-transition-all', '.bezier-implicit-all', ['all']],
+      ['css-non-composited-transition-property', '.steps-width', ['width']],
+      ['css-non-composited-transition-property', '.var-height', ['height']],
+      ['css-non-composited-transition-property', '.neg-delay', ['height']],
+      ['css-non-composited-transition-property', '.calc-dur', ['height']],
+      ['css-non-composited-transition-property', '.spaced-important', ['height']],
+      [
+        'css-non-composited-transition-property',
+        '.vendor-and-flex',
+        ['-webkit-backdrop-filter', '-webkit-filter', 'flex', 'flex-grow', 'flex-shrink'],
+      ],
+    ],
+  )
+
   const spaces = ' '.repeat(20_000)
   const start = performance.now()
-  assert.deepEqual(extractTransitionProperties('transition', `height 200ms${spaces}!important${spaces}`), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', `height 200ms${spaces}!${spaces}important${spaces}`), ['height'])
   assert.deepEqual(extractTransitionProperties('transition', `opacity 150ms${spaces}`), ['opacity'])
-  assert.deepEqual(extractTransitionProperties('transition-property', `none${spaces}!IMPORTANT`), [])
+  assert.deepEqual(extractTransitionProperties('transition-property', `none${spaces}!${spaces}IMPORTANT`), [])
+  assert.deepEqual(extractTransitionProperties('transition', `200ms cubic-bezier(${spaces}0.2, 0.8, 0.2, 1) height`), ['height'])
   const elapsedMs = performance.now() - start
   assert.ok(elapsedMs < 200, `expected linear-time parsing (<200ms), got ${elapsedMs.toFixed(1)}ms`)
 })

@@ -406,7 +406,10 @@ export const NON_COMPOSITED_TRANSITION_PROPERTIES = new Set([
   'right',
   'bottom',
   'left',
+  'flex',
   'flex-basis',
+  'flex-grow',
+  'flex-shrink',
   'gap',
   'row-gap',
   'column-gap',
@@ -421,7 +424,9 @@ export const NON_COMPOSITED_TRANSITION_PROPERTIES = new Set([
   'line-height',
   'letter-spacing',
   'filter',
+  '-webkit-filter',
   'backdrop-filter',
+  '-webkit-backdrop-filter',
   'box-shadow',
   'background-position',
   'background-size',
@@ -538,12 +543,59 @@ export function buildAllowlistBudget(entries = []) {
   return budget
 }
 
+const SIGNED_TIME_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)m?s$/i
+const TIMING_KEYWORD_RE = /^(?:ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|normal|allow-discrete)$/i
+const NON_PROP_FUNC_RE = /^(?:cubic-bezier|steps|linear|calc|min|max|clamp)\(/i
+
 function stripImportantSuffix(rawValue) {
   const trimmed = String(rawValue ?? '').trim()
-  if (trimmed.length >= 10 && trimmed.slice(-10).toLowerCase() === '!important') {
-    return trimmed.slice(0, -10).trimEnd()
+  if (trimmed.length >= 10 && trimmed.slice(-9).toLowerCase() === 'important') {
+    const beforeImportant = trimmed.slice(0, -9).trimEnd()
+    if (beforeImportant.endsWith('!')) {
+      return beforeImportant.slice(0, -1).trimEnd()
+    }
   }
   return trimmed
+}
+
+function splitTopLevelWhitespace(str) {
+  const tokens = []
+  let depthParen = 0
+  let quote = null
+  let start = -1
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      if (start < 0) start = i
+      quote = ch
+      continue
+    }
+    if (ch === '(') {
+      if (start < 0) start = i
+      depthParen += 1
+      continue
+    }
+    if (ch === ')') {
+      depthParen = Math.max(0, depthParen - 1)
+      continue
+    }
+    const isWs = ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f'
+    if (isWs && depthParen === 0) {
+      if (start >= 0) {
+        tokens.push(str.slice(start, i))
+        start = -1
+      }
+    } else if (!isWs && start < 0) {
+      start = i
+    }
+  }
+  if (start >= 0) tokens.push(str.slice(start))
+  return tokens
 }
 
 export function extractTransitionProperties(property, value) {
@@ -560,13 +612,13 @@ export function extractTransitionProperties(property, value) {
   const items = splitTopLevel(cleanValue, ',').map(p => p.text.trim()).filter(Boolean)
   const props = []
   for (const item of items) {
-    const tokens = item.split(/\s+/).filter(Boolean)
+    const tokens = splitTopLevelWhitespace(item)
     let foundProp = null
     let varFallback = null
     for (const tok of tokens) {
-      if (/^[0-9.]+m?s$/i.test(tok)) continue
-      if (/^(?:ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|normal|allow-discrete)$/i.test(tok)) continue
-      if (/^(?:cubic-bezier|steps|linear)\(/i.test(tok)) continue
+      if (SIGNED_TIME_RE.test(tok)) continue
+      if (TIMING_KEYWORD_RE.test(tok)) continue
+      if (NON_PROP_FUNC_RE.test(tok)) continue
       if (/^var\(/i.test(tok)) {
         if (!varFallback) varFallback = tok
         continue

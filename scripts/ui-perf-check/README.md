@@ -13,7 +13,7 @@
   - `lib.mjs` / `config.mjs` / `run.mjs` / `surface-inventory.mjs`: Alook selectors, manifest rules, boot budgets, and CLI entrypoint
   - `runtime-probe.mjs` + `probes/{dataset-seeder,shell-and-channel-probes,overlay-and-route-probes,docs-sheet-probe,work-threads-probe,work-threads-stream-probe}.mjs`: Alook Playwright/CDP runtime probes across all **24** declared surfaces
   - `surface-coverage-manifest.json`: AST interactive surface coverage manifest (`runtimeMapped`, `primitiveWrappers`, shrinking `legacyBacklog` capped at `47`)
-  - `regressions/{alook-static-and-budgets,runtime-probe}.test.mjs`: Alook-specific config, budget, and runtime probe regression tests
+  - `regressions/{alook-static-and-budgets,folder-and-profile-probes,runtime-probe,seed-cache}.test.mjs`: Alook-specific config, budget, and runtime probe regression tests
 
 ## Usage
 

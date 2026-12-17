@@ -235,6 +235,48 @@ test('enforces shrinking multiset legacyNonCompositedTransitionClasses allowlist
   )
 })
 
+test('catches Tailwind ! modifiers, * / ** / @container variants, arbitrary bezier transition, and TS cast/template/logical inline styles', () => {
+  const tsx = `
+import type { CSSProperties } from "react"
+export function EdgeTransitions({ on, d }: { on: boolean; d: number }) {
+  return (
+    <div>
+      <span className="motion-reduce:!transition-[height] motion-reduce:transition-[height]!" />
+      <span className="!transition-[height] hover:!transition-[max-height] transition-[height]!" />
+      <span className="![transition:height_200ms] [transition:height_200ms]! [transition:200ms_cubic-bezier(0.2,_0.8,_0.2,_1)_height]" />
+      <span className="*:transition-[height] **:transition-[width] @md:transition-[padding]" />
+      <div style={{ "--x": 1, transition: "height 200ms ease" } as CSSProperties} />
+      <div style={{ transition: "width 150ms ease" } satisfies CSSProperties} />
+      <div style={{ transition: \`height \${d}ms ease\` }} />
+      <div style={{ transition: \`\${on ? "height" : "opacity"} 200ms ease\` }} />
+      <div style={{ transition: on && "filter 180ms ease" }} />
+      <div style={{ transition: \`opacity \${d}ms ease, transform \${d}ms ease\` }} />
+    </div>
+  )
+}
+`
+  const res = analyzeSourceContent('ui/components/edge-transitions.tsx', tsx)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [
+      ['ts-non-composited-transition-class', '!transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', 'hover:!transition-[max-height]', ['max-height']],
+      ['ts-non-composited-transition-class', 'transition-[height]!', ['height']],
+      ['ts-non-composited-transition-class', '![transition:height_200ms]', ['height']],
+      ['ts-non-composited-transition-class', '[transition:height_200ms]!', ['height']],
+      ['ts-non-composited-transition-class', '[transition:200ms_cubic-bezier(0.2,_0.8,_0.2,_1)_height]', ['height']],
+      ['ts-non-composited-transition-class', '*:transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', '**:transition-[width]', ['width']],
+      ['ts-non-composited-transition-class', '@md:transition-[padding]', ['padding']],
+      ['ts-non-composited-transition-class', 'style:transition=height 200ms ease', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=width 150ms ease', ['width']],
+      ['ts-non-composited-transition-class', 'style:transition=height 0ms ease', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=height 200ms ease', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=filter 180ms ease', ['filter']],
+    ],
+  )
+})
+
 test('parses pathological repeated spaces and variant colons in linear time without ReDoS backtracking', () => {
   const repeatedColons = 'a:'.repeat(10_000)
   const repeatedSpaces = ' '.repeat(20_000)
