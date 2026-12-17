@@ -59,7 +59,7 @@ export const LANDING_VALUES: readonly LandingValue[] = [
     id: "flows",
     title: "Connect the tools you already use",
     accent: "already use",
-    description: "Message your Alook agents from any chat app, and let them jump in automatically.",
+    description: "Let your agents work on their own — they adapt to you, not you to them.",
     bullets: [
       "Reach your Alook agents right from Slack, Telegram, Feishu/Lark, or WeChat",
       "Let agents catch new issues and alerts from GitHub, Linear, Stripe, Sentry, Resend, Clerk, or Vercel",
