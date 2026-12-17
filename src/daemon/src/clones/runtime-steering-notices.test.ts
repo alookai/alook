@@ -231,8 +231,8 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(exitMsg!.content.text).toContain("@Alex Rivera#6524");
       expect(history.some((m) => m.sender === "@system")).toBe(false);
 
-      await expect(runtime.deleteClone("bot-1", `@${c1.handle}`)).resolves.toEqual({ deleted: true, handle: c1.handle });
-      await expect(runtime.deleteClone("bot-1", c2.handle)).resolves.toEqual({ deleted: true, handle: c2.handle });
+      await expect(runtime.deleteClone("bot-1", `@${c1.handle}`)).resolves.toMatchObject({ deleted: true, handle: c1.handle, softDeleted: true });
+      await expect(runtime.deleteClone("bot-1", c2.handle)).resolves.toMatchObject({ deleted: true, handle: c2.handle, softDeleted: true });
     } finally {
       await runtime.closeAll();
     }

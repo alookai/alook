@@ -53,7 +53,7 @@ export interface CloneLifecycleHost {
   clearGcTimer: (key: string) => void;
   wakeMainBot: (agentId: string, mainHandle: string) => void;
   wakeClone: (agentId: string, cloneHandle: string) => void;
-  deleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
+  hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
 }
 
 export async function launchCloneSession(
@@ -173,7 +173,7 @@ export async function launchCloneSession(
         throw new LocalClonesError(409, "clone_cancelled", `local clone ${record.handle} was cancelled`);
       }
       if (voucher) { host.broker.revoke(voucher.voucher); voucher = null; }
-      if (!host.isClosing() && !host.store.getClone(agentId, record.handle)) {
+      if (!host.isClosing() && !host.store.hasAnyPersistedClone(agentId, record.handle)) {
         cleanupCloneWorkspace(ephemeralWorkDir);
       }
       ephemeralWorkDir = null;
@@ -222,11 +222,13 @@ export async function launchCloneSession(
     if (voucher && host.entries.get(key)?.voucher === voucher.voucher) host.entries.delete(key);
     if (voucher) host.broker.revoke(voucher.voucher);
     if (isCreate) {
-      host.store.deleteClone(agentId, record.handle);
-      cleanupCloneWorkspace(ephemeralWorkDir);
+      if (!(inFlight.cancelled && host.store.getDeletedClone(agentId, record.handle))) {
+        host.store.deleteClone(agentId, record.handle);
+        cleanupCloneWorkspace(ephemeralWorkDir);
+      }
       throw err;
     }
-    if (!host.isClosing() && !host.store.getClone(agentId, record.handle)) {
+    if (!host.isClosing() && !host.store.hasAnyPersistedClone(agentId, record.handle)) {
       cleanupCloneWorkspace(ephemeralWorkDir);
     }
     host.onError?.(agentId, record.handle, err);
@@ -274,10 +276,12 @@ export async function launchCloneSession(
 export function teardownCloneEntry(
   host: CloneLifecycleHost,
   entry: ActiveCloneEntry,
-  opts: { deleteFromStore: boolean },
+  opts: { mode: "hibernate" | "soft_delete" | "hard_delete" },
 ): Promise<void> {
   const key = host.entryKey(entry.agentId, entry.handle);
   const wasReportedWorking = entry.workingReported;
+  const isHardDelete = opts.mode === "hard_delete";
+  const isHibernate = opts.mode === "hibernate";
   entry.stopping = true;
   entry.busy = false;
   entry.steeringInFlight = false;
@@ -289,8 +293,10 @@ export function teardownCloneEntry(
   entry.pendingCommit = null;
   clearEntryTimers(entry);
   if (host.entries.get(key) === entry) host.entries.delete(key);
-  if (opts.deleteFromStore) {
+  if (isHardDelete) {
     host.store.deleteClone(entry.agentId, entry.handle);
+    host.broker.revokeClone(entry.agentId, entry.handle);
+  } else if (opts.mode === "soft_delete") {
     host.broker.revokeClone(entry.agentId, entry.handle);
   } else {
     host.store.setCloneStatus(entry.agentId, entry.handle, "idle");
@@ -306,7 +312,7 @@ export function teardownCloneEntry(
       },
       false,
     );
-  } else if (!opts.deleteFromStore && !host.isClosing()) {
+  } else if (isHibernate && !host.isClosing()) {
     host.onClonesChanged?.(entry.agentId);
   }
   const stopPromise: Promise<void> = Promise.resolve().then(async () => {
@@ -316,18 +322,18 @@ export function teardownCloneEntry(
       // ignore close errors
     } finally {
       try { entry.unsubscribe(); } catch { /* ignore */ }
-      if (opts.deleteFromStore) {
+      if (isHardDelete) {
         const live = host.entries.get(key);
         if (
           (!live || live === entry)
           && !host.inFlightStarts.has(key)
-          && !host.store.getClone(entry.agentId, entry.handle)
+          && !host.store.hasAnyPersistedClone(entry.agentId, entry.handle)
         ) {
           cleanupCloneWorkspace(entry.ephemeralWorkDir);
         }
       } else if (host.inFlightHibernations.get(key) === stopPromise) {
         host.inFlightHibernations.delete(key);
-        if (!host.isClosing()) armCloneGcTimer(host, entry.agentId, entry.handle);
+        if (isHibernate && !host.isClosing()) armCloneGcTimer(host, entry.agentId, entry.handle);
       }
       const set = host.inFlightStops.get(entry.agentId);
       if (set) {
@@ -336,7 +342,7 @@ export function teardownCloneEntry(
       }
     }
   });
-  if (!opts.deleteFromStore) {
+  if (!isHardDelete) {
     host.inFlightHibernations.set(key, stopPromise);
   }
   let agentStops = host.inFlightStops.get(entry.agentId);
@@ -374,7 +380,7 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
       armCloneGcTimer(host, agentId, latest.handle);
       return;
     }
-    void host.deleteClone(agentId, latest.handle).catch(() => {});
+    void host.hardDeleteClone(agentId, latest.handle).catch(() => {});
   }, safeDelayMs);
   timer.unref?.();
   host.gcTimers.set(key, timer);
@@ -394,7 +400,7 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     if (expiryAt === null || now < expiryAt) continue;
     host.clearGcTimer(key);
     if (entry) {
-      void host.deleteClone(agentId, clone.handle).catch(() => {});
+      void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     } else {
       host.store.deleteClone(agentId, clone.handle);
       host.broker.revokeClone(agentId, clone.handle);
@@ -403,7 +409,7 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     expiredAny = true;
   }
   if (expiredAny) {
-    if (host.store.listClones(agentId).length === 0) {
+    if (host.store.listPreservedCloneHandles(agentId).length === 0) {
       try { fs.rmdirSync(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId)); } catch { /* ignore */ }
     }
     host.onClonesChanged?.(agentId);

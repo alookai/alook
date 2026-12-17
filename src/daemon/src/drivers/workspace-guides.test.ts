@@ -69,6 +69,9 @@ describe("syncWorkspaceGuides", () => {
     expect(listIdx).toBeGreaterThan(briefIdx);
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("(up to 32 active)");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("no 1 KiB body cap");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("clone list --deleted");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("clone recover");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("72h");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("(up to 5 active)");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("Hand off the cloud ref, local paths, and gathered context");
   });

@@ -6,7 +6,7 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("list, create, or delete local clones of this bot in /.local/clones (list|create|delete; full local execution, cloud read-only, max 32 active)")
+    .description("manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, full local execution, cloud read-only, max 32 active)")
     .addHelpText(
       "after",
       [
@@ -14,11 +14,18 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         "Notes (see @alook-local-clones.md):",
         "  - Run `clone create --purpose \"...\"`, then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
-        "  - One clone per task: keep reusing it across milestones until the task is closed, then run `clone delete <handle>`.",
+        "  - One clone per task: prefer reusing an active clone with similar context — or `clone recover <handle>` one deleted within 72h — before `clone create`.",
+        "  - `clone delete <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
         "  - Inspect active clones with `alook clone list` (reuses `channel member --channel /.local/clones`).",
       ].join("\n"),
     )
     .exitOverride();
+
+  const parseHandleArg = (handleParts: string[], subcommand: string): string => {
+    const clean = handleParts.join(" ").trim().replace(/^@+/, "").trim();
+    if (!clean) throw new Error(`clone ${subcommand} requires a clone handle`);
+    return clean;
+  };
 
   const requestJson = async (endpointPath: string, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<unknown> => {
     const proxyEnv = resolveProxyEnv();
@@ -53,10 +60,17 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const list = clone
     .command("list")
-    .description("list active local clones in /.local/clones with handle, status, and purpose")
+    .description("list active local clones in /.local/clones (or soft-deleted recoverable clones with --deleted)")
+    .option("--deleted", "list soft-deleted clones recoverable within 72h")
     .exitOverride();
 
   list.action(async () => {
+    const opts = list.opts<{ deleted?: boolean }>();
+    if (opts.deleted) {
+      const parsed = (await requestJson(`${LOCAL_CLONES_PATH}/deleted`, "GET")) as { clones?: unknown[] } | undefined;
+      output({ success: { clones: parsed?.clones ?? [] } });
+      return;
+    }
     const parsed = (await requestJson(
       `${LOCAL_CLONES_PATH}/members?ref=${encodeURIComponent(LOCAL_CLONES_REF)}`,
       "GET",
@@ -91,13 +105,23 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const del = clone
     .command("delete <handle...>")
-    .description("stop a local clone and remove it from /.local/clones (optional leading @ and spaced handles supported)")
+    .description("soft-delete a local clone (stops it and removes it from /.local/clones; keeps handle and session context for 72h before automatic hard-delete; optional leading @ and spaced handles supported)")
     .exitOverride();
 
   del.action(async (handleParts: string[]) => {
-    const clean = handleParts.join(" ").trim().replace(/^@+/, "").trim();
-    if (!clean) throw new Error("clone delete requires a clone handle");
+    const clean = parseHandleArg(handleParts, "delete");
     const deleted = await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}`, "DELETE");
     output({ success: deleted });
+  });
+
+  const recover = clone
+    .command("recover <handle...>")
+    .description("recover a soft-deleted local clone within 72h with its prior session context intact (optional leading @ and spaced handles supported)")
+    .exitOverride();
+
+  recover.action(async (handleParts: string[]) => {
+    const clean = parseHandleArg(handleParts, "recover");
+    const recovered = await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}/recover`, "POST");
+    output({ success: recovered });
   });
 }

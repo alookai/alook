@@ -173,6 +173,8 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       ["POST", "/__alook/local/commit", JSON.stringify({ log: "x", reset: false })],
       ["POST", "/__alook/local/clones", JSON.stringify({ purpose: "nested" })],
       ["DELETE", `/__alook/local/clones/${encodeURIComponent(created.handle)}`],
+      ["POST", `/__alook/local/clones/${encodeURIComponent(created.handle)}/recover`],
+      ["GET", "/__alook/local/clones/deleted"],
       ["GET", "/api/community/bots/me/webhooks"],
       ["GET", "/api/community/bots/me/webhooks/wh1/deliveries"],
       ["GET", "/api/community/bots/me/webhooks/wh1/im-qr"],
@@ -456,5 +458,40 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     });
     expect(rSched.status).toBe(404);
     expect(h.upstreamRequests.some((r) => r.url.includes("/schedule/events") || r.url.includes("/properties"))).toBe(false);
+  });
+
+  it("exposes soft-delete, list-deleted, and recover to owning parent bot while isolating cross-bot access", async () => {
+    const h = await startHarness();
+    const otherVch = h.broker.mint("bot-2", "other-launch", ["read", "send"], "rk_other").voucher;
+    const req = (method: string, p: string, vch: string, body?: unknown) =>
+      fetch(`${h.proxy.url}${p}`, {
+        method,
+        headers: { authorization: `Bearer ${vch}`, ...(body ? { "content-type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+
+    const createRes = await req("POST", "/__alook/local/clones", h.mainVch.voucher, { purpose: "Recoverable task" });
+    expect(createRes.status).toBe(200);
+    const { handle } = (await createRes.json()) as { handle: string };
+    const enc = encodeURIComponent(handle);
+
+    expect((await req("DELETE", `/__alook/local/clones/${enc}`, otherVch)).status).toBe(404);
+    const delRes = await req("DELETE", `/__alook/local/clones/${enc}`, h.mainVch.voucher);
+    expect(delRes.status).toBe(200);
+    const delBody = (await delRes.json()) as { deleted: boolean; handle: string; softDeleted: boolean; expiresAt: string };
+    expect(delBody).toMatchObject({ deleted: true, handle, softDeleted: true });
+    expect(Number.isFinite(Date.parse(delBody.expiresAt))).toBe(true);
+
+    expect(((await (await req("GET", "/__alook/local/clones/deleted", h.mainVch.voucher)).json()) as { clones: Array<{ handle: string }> }).clones.map((c) => c.handle)).toEqual([handle]);
+    expect(((await (await req("GET", "/__alook/local/clones/deleted", otherVch)).json()) as { clones: unknown[] }).clones).toEqual([]);
+    expect((await req("POST", `/__alook/local/clones/${enc}/recover`, otherVch)).status).toBe(404);
+
+    const recRes = await req("POST", `/__alook/local/clones/${enc}/recover`, h.mainVch.voucher);
+    expect(recRes.status).toBe(200);
+    expect(await recRes.json()).toMatchObject({ recovered: handle, handle, purpose: "Recoverable task", status: "idle" });
+
+    const dupRec = await req("POST", `/__alook/local/clones/${enc}/recover`, h.mainVch.voucher);
+    expect(dupRec.status).toBe(409);
+    expect(((await dupRec.json()) as { code: string }).code).toBe("clone_already_active");
   });
 });

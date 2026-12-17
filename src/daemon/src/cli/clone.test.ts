@@ -252,4 +252,59 @@ describe("alook clone CLI commands (black-box)", () => {
     expect(parsed.channel).toBe("/.local/clones");
     expect(parsed.content.text).toBe(largeText);
   });
+
+  it("supports clone list --deleted, clone recover (quoted + spaced handles), and documents 72h soft-delete/recover in CLI -h", async () => {
+    const requests: Array<{ method: string; url: string }> = [];
+    const deletedClone = {
+      handle: "Alex Rivera#6524#4829",
+      purpose: "Review PR",
+      createdAt: "2026-12-18T00:00:00.000Z",
+      deletedAt: "2026-12-18T01:00:00.000Z",
+      expiresAt: "2026-12-21T00:00:00.000Z",
+    };
+    const recoverUrl = `${LOCAL_CLONES_PATH}/${encodeURIComponent(deletedClone.handle)}/recover`;
+    await setupMockProxy((req, res) => {
+      req.resume();
+      requests.push({ method: req.method ?? "", url: req.url ?? "" });
+      res.setHeader("content-type", "application/json");
+      if (req.method === "GET" && req.url === `${LOCAL_CLONES_PATH}/deleted`) {
+        res.end(JSON.stringify({ clones: [deletedClone] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === recoverUrl) {
+        res.end(JSON.stringify({ recovered: deletedClone.handle, handle: deletedClone.handle, purpose: "Review PR", channel: "/.local/clones", status: "idle", createdAt: deletedClone.createdAt }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: "not_found" }));
+    });
+
+    const outputs: unknown[] = [];
+    const program = new Command().exitOverride();
+    registerCloneCommands(program, (val) => outputs.push(val));
+    await program.parseAsync(["node", "alook", "clone", "list", "--deleted"]);
+    await program.parseAsync(["node", "alook", "clone", "recover", "@Alex Rivera#6524#4829"]);
+    await program.parseAsync(["node", "alook", "clone", "recover", "@Alex", "Rivera#6524#4829"]);
+    expect(outputs[0]).toEqual({ success: { clones: [deletedClone] } });
+    expect(outputs[1]).toMatchObject({ success: { recovered: deletedClone.handle, status: "idle" } });
+    expect(outputs[2]).toMatchObject({ success: { recovered: deletedClone.handle, status: "idle" } });
+    expect(requests).toEqual([
+      { method: "GET", url: `${LOCAL_CLONES_PATH}/deleted` },
+      { method: "POST", url: recoverUrl },
+      { method: "POST", url: recoverUrl },
+    ]);
+
+    for (const [args, expected] of [
+      [["clone", "-h"], "72h"],
+      [["clone", "delete", "-h"], "soft-delete"],
+      [["clone", "recover", "-h"], "prior session context"],
+      [["clone", "list", "-h"], "--deleted"],
+    ] as const) {
+      let helpOut = "";
+      const helpProg = new Command().exitOverride().configureOutput({ writeOut: (s) => { helpOut += s; }, writeErr: () => {} });
+      registerCloneCommands(helpProg, () => {});
+      await expect(helpProg.parseAsync(["node", "alook", ...args])).rejects.toThrow();
+      expect(helpOut).toContain(expected);
+    }
+  });
 });

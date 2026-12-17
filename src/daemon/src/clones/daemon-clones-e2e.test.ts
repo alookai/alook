@@ -597,13 +597,17 @@ async function setupManualCloneDaemon(options?: {
   statusFilePath?: string;
   runtime?: string;
   modelName?: string;
+  tmpDir?: string;
   cloneIdleTimeoutMs?: number;
+  cloneSoftDeleteTtlMs?: number;
+  cloneSoftDeleteGcIntervalMs?: number;
   getFollows?: () => Record<string, DaemonFollowedChannelEntry[]>;
   getMarkedBotIds?: () => string[];
   channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
   onCloneSessionCreated?: (session: ManualDaemonSession) => void;
 }) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-merged-"));
+  const tmpDir = options?.tmpDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-merged-"));
+  const ownTmpDir = options?.tmpDir === undefined;
   const statusFilePath = options?.statusFilePath ?? path.join(tmpDir, "status.json");
   const runtime = options?.runtime ?? "codex-cli";
   const modelName = options?.modelName ?? "gpt-5";
@@ -708,6 +712,8 @@ async function setupManualCloneDaemon(options?: {
     fsmTraceDir: path.join(tmpDir, "state"),
     statusFilePath,
     ...(options?.cloneIdleTimeoutMs !== undefined ? { cloneIdleTimeoutMs: options.cloneIdleTimeoutMs } : {}),
+    ...(options?.cloneSoftDeleteTtlMs !== undefined ? { cloneSoftDeleteTtlMs: options.cloneSoftDeleteTtlMs } : {}),
+    ...(options?.cloneSoftDeleteGcIntervalMs !== undefined ? { cloneSoftDeleteGcIntervalMs: options.cloneSoftDeleteGcIntervalMs } : {}),
     ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
     runtimeReport: [
@@ -726,8 +732,10 @@ async function setupManualCloneDaemon(options?: {
   cleanups.push(async () => {
     await daemon.stop();
     await new Promise<void>((r) => server.close(() => r()));
-    cleanupCloneWorkspace(tmpDir);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (ownTmpDir) {
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(1));
@@ -1677,5 +1685,67 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(parentSessions[0]!.sentPrompts[1]).toContain("warm-idle report");
     expect(/\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[0]!.sentPrompts[1]!)).toBeNull();
     expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true).blocked).toBe(false);
+  });
+
+  it("createDaemon E2E: soft-delete hides from telemetry & persists across daemon restart, recover resumes exact sessionId, startup GC purges expired clones, and bot:removed wipes active + soft-deleted", async () => {
+    const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-soft-e2e-"));
+    cleanups.push(() => { cleanupCloneWorkspace(sharedDir); fs.rmSync(sharedDir, { recursive: true, force: true }); });
+
+    const clonesStateDir = path.join(sharedDir, "state", "local-clones");
+    const expiredWorkspace = path.join(clonesStateDir, "workspaces", "bot-expired", "OldBot_0001_9999");
+    fs.mkdirSync(expiredWorkspace, { recursive: true });
+    fs.writeFileSync(
+      path.join(clonesStateDir, "bot-expired.clones.json"),
+      JSON.stringify([{ handle: "OldBot#0001#9999", purpose: "Expired", createdAt: "2026-12-01T00:00:00.000Z", deletedAt: Date.now() - 80 * 60 * 60 * 1000 }]),
+    );
+
+    const env1 = await setupManualCloneDaemon({ tmpDir: sharedDir, cloneSoftDeleteGcIntervalMs: 0 });
+    expect(fs.existsSync(expiredWorkspace)).toBe(false);
+    expect(fs.existsSync(path.join(clonesStateDir, "bot-expired.clones.json"))).toBe(false);
+
+    env1.parentSession.finishTurn();
+    await vi.waitFor(() => expect(env1.activityFrames().at(-1)?.state).toBe("idle"));
+    const c1 = await env1.createClone("Survive soft-delete");
+    await env1.parentApi.send({ channel: "/.local/clones", content: { text: `@${c1.handle} initial context` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(env1.activityFrames().at(-1)?.state).toBe("running"));
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(env1.activityFrames().at(-1)?.state).toBe("idle"));
+
+    const delRes = await fetch(`${env1.daemon.proxyUrl}/__alook/local/clones/${encodeURIComponent(c1.handle)}`, {
+      method: "DELETE", headers: { authorization: `Bearer ${env1.parentVoucher}` },
+    });
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toMatchObject({ deleted: true, handle: c1.handle, softDeleted: true });
+    await vi.waitFor(() => expect(c1.session.stopped).toBe(true));
+    const lastCloneFrame = [...(env1.currentWs().sent as Array<{ type?: string; clones?: unknown[] }>)].reverse().find((f) => f.type === "agent_clones" || Array.isArray(f.clones));
+    expect(lastCloneFrame?.clones ?? []).toEqual([]);
+
+    await env1.daemon.stop();
+    const env2 = await setupManualCloneDaemon({ tmpDir: sharedDir, cloneSoftDeleteGcIntervalMs: 0 });
+    env2.parentSession.finishTurn();
+    const h2 = { authorization: `Bearer ${env2.parentVoucher}` };
+    expect(((await (await fetch(`${env2.daemon.proxyUrl}/__alook/local/clones/deleted`, { headers: h2 })).json()) as { clones: Array<{ handle: string }> }).clones.map((c) => c.handle)).toEqual([c1.handle]);
+
+    const recRes = await fetch(`${env2.daemon.proxyUrl}/__alook/local/clones/${encodeURIComponent(c1.handle)}/recover`, { method: "POST", headers: h2 });
+    expect(recRes.status).toBe(200);
+    expect(await recRes.json()).toMatchObject({ recovered: c1.handle, status: "idle" });
+
+    const beforeSessions = env2.sessions.length;
+    await env2.parentApi.send({ channel: "/.local/clones", content: { text: `@${c1.handle} continue with context` } });
+    await vi.waitFor(() => expect(env2.sessions.length).toBe(beforeSessions + 1));
+    expect(env2.sessions.at(-1)!.requestedResumeSessionId).toBe(`bs-${c1.session.id}`);
+    env2.sessions.at(-1)!.finishTurn();
+
+    await env2.deleteClone(c1.handle);
+    const c2 = await env2.createClone("Active at removal");
+    const c1Workdir = path.join(clonesStateDir, "workspaces", "bot-parent", c1.handle.replace(/[^A-Za-z0-9._-]/g, "_"));
+    const c2Workdir = path.join(clonesStateDir, "workspaces", "bot-parent", c2.handle.replace(/[^A-Za-z0-9._-]/g, "_"));
+    expect(fs.existsSync(c1Workdir)).toBe(true);
+    expect(fs.existsSync(c2Workdir)).toBe(true);
+    env2.currentWs().pushFrame({ type: "bot:removed", botId: "bot-parent" });
+    await vi.waitFor(() => expect(fs.existsSync(c1Workdir)).toBe(false));
+    expect(fs.existsSync(c2Workdir)).toBe(false);
+    expect(fs.existsSync(path.join(clonesStateDir, "bot-parent.clones.json"))).toBe(false);
   });
 });

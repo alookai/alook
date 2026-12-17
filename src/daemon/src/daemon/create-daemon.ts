@@ -266,9 +266,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       telemetry.handleProviderQuota({ agentId, backendId, quota });
     },
     ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
+    ...(opts.cloneSoftDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.cloneSoftDeleteTtlMs } : {}),
+    ...(opts.cloneSoftDeleteGcIntervalMs !== undefined ? { softDeleteGcIntervalMs: opts.cloneSoftDeleteGcIntervalMs } : {}),
     log,
   });
   localClonesRef = localClones;
+  try {
+    localClones.runtime.purgeExpiredDeletedClones();
+  } catch {
+    log.warn("local clones soft-delete startup sweep failed");
+  }
 
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,

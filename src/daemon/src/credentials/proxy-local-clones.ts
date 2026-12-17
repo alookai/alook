@@ -233,7 +233,22 @@ export async function handleClonesManageRoute(params: {
     return;
   }
   try {
-    if (method === "POST") {
+    if (matched.spec.id === "local.clones.deleted" && method === "GET") {
+      req.resume();
+      const clones = clonesService.listDeletedClones(agentId);
+      if (res.destroyed || res.writableEnded) return;
+      writeJson(res, 200, { clones });
+      return;
+    }
+    if (matched.spec.id === "local.clones.recover" && method === "POST") {
+      req.resume();
+      const handle = matched.params.handle ?? "";
+      const recovered = clonesService.recoverClone(agentId, handle);
+      if (res.destroyed || res.writableEnded) return;
+      writeJson(res, 200, recovered);
+      return;
+    }
+    if (matched.spec.id === "local.clones.create" && method === "POST") {
       const body = await readStrictJsonObject(req, res);
       if (!body) return;
       const purpose = typeof body.purpose === "string" ? body.purpose : "";
@@ -242,7 +257,7 @@ export async function handleClonesManageRoute(params: {
       writeJson(res, 200, created);
       return;
     }
-    if (method === "DELETE") {
+    if (matched.spec.id === "local.clones.delete" && method === "DELETE") {
       req.resume();
       const handle = matched.params.handle ?? "";
       const deleted = await clonesService.deleteClone(agentId, handle);

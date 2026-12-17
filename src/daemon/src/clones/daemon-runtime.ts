@@ -19,6 +19,7 @@ import {
   type CloneProviderQuotaEvent,
   type CloneTokenUsageEvent,
 } from "./runtime.js";
+import { DEFAULT_SOFT_DELETE_GC_INTERVAL_MS } from "./soft-delete.js";
 import { adaptDaemonSessionForClone, buildBotHostConfig } from "./workspace.js";
 
 export interface CreateDaemonLocalClonesRuntimeDeps {
@@ -39,6 +40,8 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   idleTimeoutMs?: number;
   inactivityDeleteMs?: number;
   maxLifetimeMs?: number;
+  softDeleteTtlMs?: number;
+  softDeleteGcIntervalMs?: number;
   log: Logger;
 }
 
@@ -59,6 +62,8 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
     ...(deps.idleTimeoutMs !== undefined ? { idleTimeoutMs: deps.idleTimeoutMs } : {}),
     ...(deps.inactivityDeleteMs !== undefined ? { inactivityDeleteMs: deps.inactivityDeleteMs } : {}),
     ...(deps.maxLifetimeMs !== undefined ? { maxLifetimeMs: deps.maxLifetimeMs } : {}),
+    ...(deps.softDeleteTtlMs !== undefined ? { softDeleteTtlMs: deps.softDeleteTtlMs } : {}),
+    softDeleteGcIntervalMs: deps.softDeleteGcIntervalMs ?? DEFAULT_SOFT_DELETE_GC_INTERVAL_MS,
     resolveMainAgent: (agentId) => {
       const botMeta = deps.getBot(agentId);
       const runnerKey = deps.getEnrolledKey(agentId);
