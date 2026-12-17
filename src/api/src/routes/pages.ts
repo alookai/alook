@@ -717,20 +717,39 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!existing) {
       return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
     }
+    const revokingStaticShare = !parsed.data.publicAccess && !isMarkdownBackedPageType(existing.type)
+    const prevTokenHash =
+      revokingStaticShare && existing.publicShareToken
+        ? await queries.communityPage.publicShareTokenHash(existing.publicShareToken)
+        : undefined
     const nextToken = parsed.data.publicAccess ? randomBytes(32).toString("base64url") : null
     const updated = await queries.communityPage.setPagePublicShareToken(db, pageId, human.userId, nextToken)
     if (!updated) {
       return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
     }
-    if (isMarkdownBackedPageType(existing.type)) {
+    if (revokingStaticShare) {
+      const invalidated = await invalidatePageHostAccess(c.env, updated.artifactId, prevTokenHash)
+      if (!invalidated) {
+        if (existing.publicShareToken) {
+          await queries.communityPage.setPagePublicShareToken(
+            db,
+            pageId,
+            human.userId,
+            existing.publicShareToken,
+          )
+        }
+        return Response.json(
+          { error: "Failed to revoke public share" },
+          { status: 503, headers: PRIVATE_NO_STORE_HEADERS },
+        )
+      }
+    } else if (isMarkdownBackedPageType(existing.type)) {
       if (!parsed.data.publicAccess && existing.publicShareToken) {
         await purgePublicDocEdgeCache(existing.publicShareToken)
       }
     } else if (parsed.data.publicAccess && updated.publicShareToken) {
       const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)
       await syncPageHostPublicShare(c.env, updated.artifactId, tokenHash)
-    } else if (!parsed.data.publicAccess) {
-      await invalidatePageHostAccess(c.env, updated.artifactId)
     }
     return Response.json(
       sharePayload(c.env.ALOOK_PUBLIC_SHARE_ORIGIN, c.req.url, updated.publicShareToken),

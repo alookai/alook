@@ -189,6 +189,9 @@ describe("services", () => {
       expect(childMocks.wranglerProcess).toHaveBeenLastCalledWith(
         expect.arrayContaining(["dev", "--port", "8790"]),
       );
+      for (const call of childMocks.wranglerProcess.mock.calls) {
+        expect(call[0]).not.toContain("--inspector-port");
+      }
       expect(childMocks.spawn).toHaveBeenNthCalledWith(
         5,
         "wrangler",

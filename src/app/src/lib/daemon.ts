@@ -30,10 +30,15 @@ function errorEnvelope(output: string): string | null {
   }
 }
 
-export function runEmbeddedDaemon(args: string[], showOutput = true): DaemonProcessResult {
+export function runEmbeddedDaemon(
+  args: string[],
+  showOutput = true,
+  extraEnv?: NodeJS.ProcessEnv,
+): DaemonProcessResult {
+  const env = extraEnv ? { ...process.env, ...extraEnv } : process.env;
   const result = spawnSync("node", [daemonEntry(), "daemon", ...args, "--base-dir", DAEMON_BASE_DIR], {
     encoding: "utf8",
-    env: process.env,
+    env,
   });
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";
@@ -73,12 +78,15 @@ export function listRunningDaemonIds(): string[] {
 }
 
 export function pairAndStartDaemon(machineKey: string, ports: DaemonPorts): boolean {
-  return runEmbeddedDaemon([
-    "start",
-    "--machine-key", machineKey,
-    "--server-url", WEB_URL(ports.web),
-    "--ws-url", WS_URL(ports.wsDo),
-  ]).ok;
+  return runEmbeddedDaemon(
+    [
+      "start",
+      "--server-url", WEB_URL(ports.web),
+      "--ws-url", WS_URL(ports.wsDo),
+    ],
+    true,
+    { ALOOK_MACHINE_KEY: machineKey },
+  ).ok;
 }
 
 export function startSavedDaemons(): { started: string[]; failed: string[] } {

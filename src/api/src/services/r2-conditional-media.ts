@@ -94,6 +94,8 @@ export async function getConditionalMediaResponse(
     "Content-Type":
       result.object.httpMetadata?.contentType ?? options.defaultContentType ?? "image/png",
     "Cache-Control": options.cacheControl,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox; default-src 'none'",
     ...(result.etag ? { ETag: result.etag } : {}),
   }
   if (req.method === "HEAD") {

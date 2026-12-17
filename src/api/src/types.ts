@@ -32,6 +32,7 @@ export interface ApiEnv {
   DEV_QUEUE_WORKER_URL?: string
   DEV_EMAIL_WORKER_URL?: string
   NODE_ENV?: string
+  ALOOK_SELF_HOSTED?: string
   RESEND_API_KEY?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string

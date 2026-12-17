@@ -21,10 +21,13 @@ import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
+  Field,
   FieldError,
   FieldGroup,
+  FieldLabel,
   FieldSeparator,
 } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
@@ -156,6 +159,7 @@ function TurnstileSlot({
 function SignInForm({
   postLoginUrl,
   isProd,
+  localPasswordRequired,
   accountDeleted,
   accountDeletionPending,
   appleEnabled,
@@ -166,6 +170,7 @@ function SignInForm({
 }: {
   postLoginUrl: string
   isProd: boolean
+  localPasswordRequired: boolean
   accountDeleted: boolean
   accountDeletionPending: boolean
   appleEnabled: boolean
@@ -202,6 +207,7 @@ function SignInForm({
   })
   const [oauthCallbackError, setOauthCallbackError] = useAtom(useCreateAtom(""))
   const [email, setEmail] = useAtom(useCreateAtom(""))
+  const [password, setPassword] = useAtom(useCreateAtom(""))
   const [emailError, setEmailError] = useAtom(useCreateAtom(""))
   const [otpError, setOtpError] = useAtom(useCreateAtom(""))
   const [loading, setLoading] = useAtom(useCreateAtom(false))
@@ -351,6 +357,7 @@ function SignInForm({
     const emailInput = form.elements.namedItem("email")
     if (!(emailInput instanceof HTMLInputElement)) return
     if (isProd) void sendCode(emailInput.value)
+    else if (localPasswordRequired) void localPasswordSignIn(emailInput.value, password)
     else void devSignIn(emailInput.value)
   }
 
@@ -472,6 +479,23 @@ function SignInForm({
       setCode("")
     }
     setLoading(false)
+  }
+
+  async function localPasswordSignIn(targetEmail: string, targetPassword: string) {
+    setEmailError("")
+    setLoading(true)
+    const { error: signInErr } = await signIn.email(
+      { email: targetEmail, password: targetPassword },
+      { onError: () => {} },
+    )
+    if (signInErr) {
+      setEmailError(signInErr.message ?? "Invalid email or password")
+      setLoading(false)
+      return
+    }
+    rememberLastLoginMethod("email")
+    setLastUsedMethod("email")
+    window.location.href = postLoginUrl
   }
 
   async function devSignIn(targetEmail: string) {
@@ -692,7 +716,11 @@ function SignInForm({
                   Back
                 </Button>
                 <h1 className="text-2xl font-semibold tracking-tight">Continue with email</h1>
-                <p className="text-sm text-muted-foreground">We’ll send you a sign-in code.</p>
+                <p className="text-sm text-muted-foreground">
+                  {!isProd && localPasswordRequired
+                    ? "Sign in with your local account password."
+                    : "We’ll send you a sign-in code."}
+                </p>
                   <form noValidate onSubmit={handleEmailSubmit}>
                     <fieldset disabled={isTransitioning} className="flex flex-col gap-2">
                       <SignInEmailField
@@ -703,6 +731,28 @@ function SignInForm({
                           setEmailError("")
                         }}
                       />
+                      {!isProd && localPasswordRequired ? (
+                        <Field>
+                          <FieldLabel htmlFor="password" className="sr-only">
+                            Password
+                          </FieldLabel>
+                          <Input
+                            id="password"
+                            name="password"
+                            type="password"
+                            autoComplete="current-password"
+                            placeholder="Password"
+                            className="h-11 px-4"
+                            aria-invalid={Boolean(emailError) || undefined}
+                            value={password}
+                            onChange={(event) => {
+                              setPassword(event.target.value)
+                              setEmailError("")
+                            }}
+                            required
+                          />
+                        </Field>
+                      ) : null}
                       {turnstileEnabled ? (
                         <TurnstileSlot
                           containerRef={emailTurnstile.containerRef}
@@ -830,11 +880,13 @@ export default function SignInPageClient({
   appleEnabled: initialAppleEnabled,
   initialLastUsedMethod = null,
   turnstileSiteKey,
+  localPasswordRequired: initialLocalPasswordRequired,
 }: {
   isProd?: boolean
   appleEnabled?: boolean
   initialLastUsedMethod?: LoginMethod | null
   turnstileSiteKey?: string
+  localPasswordRequired?: boolean
 } = {}) {
   const searchParams = useSearchParams()
   const postLoginUrl = safeRedirectUrl(searchParams.get("redirect"))
@@ -848,12 +900,14 @@ export default function SignInPageClient({
     isProd,
     appleEnabled,
     turnstileSiteKey: configTurnstileSiteKey,
+    localPasswordRequired,
   } = useAuthPageState({
     postLoginUrl,
     bypassRedirect: logoutEntry || accountDeleted || accountDeletionPending,
     initialIsProd,
     initialAppleEnabled,
     initialTurnstileSiteKey: turnstileSiteKey,
+    initialLocalPasswordRequired,
   })
   const resolvedTurnstileSiteKey = (
     turnstileSiteKey ?? configTurnstileSiteKey ?? process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ""
@@ -872,6 +926,7 @@ export default function SignInPageClient({
               <SignInForm
                 postLoginUrl={postLoginUrl}
                 isProd={isProd}
+                localPasswordRequired={localPasswordRequired}
                 accountDeleted={accountDeleted}
                 accountDeletionPending={accountDeletionPending}
                 appleEnabled={appleEnabled}

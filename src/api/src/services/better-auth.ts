@@ -75,6 +75,7 @@ export type ApiBetterAuthEnv = Pick<
   | "RATE_LIMIT_MAX_MULTIPLIER"
   | "ENABLE_SERVER_TIMING"
   | "NODE_ENV"
+  | "ALOOK_SELF_HOSTED"
   | "BETTER_AUTH_URL"
   | "BETTER_AUTH_SECRET"
   | "GITHUB_CLIENT_ID"
@@ -223,6 +224,32 @@ function throwInvalidEmailDomainError(): never {
     code: API_AUTH_ERROR_CODES.INVALID_EMAIL_DOMAIN,
     message: API_AUTH_ERROR_MESSAGES.INVALID_EMAIL_DOMAIN,
   })
+}
+
+const ALLOWED_GOOGLE_AVATAR_HOST = /^lh[3-6]\.googleusercontent\.com$/
+
+function isAllowedUserImageValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  if (typeof value !== "string") return false
+  const raw = value.trim()
+  if (raw.length === 0) return false
+  if (
+    raw.length <= 256
+    && /^\/api\/community\/(?:users|bots)\/[A-Za-z0-9_-]+\/avatar(?:\?v=\d+)?$/.test(raw)
+  ) {
+    return true
+  }
+  if (raw.length > 512) return false
+  try {
+    const parsed = new URL(raw)
+    return (
+      parsed.protocol === "https:"
+      && (parsed.hostname === "avatars.githubusercontent.com"
+        || ALLOWED_GOOGLE_AVATAR_HOST.test(parsed.hostname))
+    )
+  } catch {
+    return false
+  }
 }
 
 function throwInvalidEmailError(): never {
@@ -406,7 +433,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         : {}),
     },
     rateLimit: {
-      enabled: false,
+      enabled: env.ALOOK_SELF_HOSTED === "1",
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
@@ -574,7 +601,11 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               id,
               name: name ?? "",
             })
-            return { data: { ...user, id, name, discriminator } }
+            const nextUser: Record<string, unknown> = { ...user, id, name, discriminator }
+            if ("image" in nextUser && !isAllowedUserImageValue(nextUser.image)) {
+              nextUser.image = null
+            }
+            return { data: nextUser as typeof user }
           },
           after: async (user, ctx) => {
             if (env.RESEND_API_KEY) {
@@ -609,9 +640,19 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         },
         update: {
           before: async (data) => {
-            const partial = data as { name?: unknown }
-            if (typeof partial.name !== "string") return
-            return { data: { ...data, name: sanitizeCommunityName(partial.name) } }
+            const partial = data as { name?: unknown; image?: unknown }
+            const next: Record<string, unknown> = { ...data }
+            let changed = false
+            if (typeof partial.name === "string") {
+              next.name = sanitizeCommunityName(partial.name)
+              changed = true
+            }
+            if ("image" in partial && !isAllowedUserImageValue(partial.image)) {
+              delete next.image
+              changed = true
+            }
+            if (!changed) return
+            return { data: next }
           },
         },
       },
@@ -623,7 +664,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               const db = primaryDbImpl(env.DB)
               target = await queries.user.getUserInternal(db, session.userId)
             } catch {
-              return { data: session }
+              return false as unknown as { data: typeof session }
             }
             if (!target || target.isBot === true) {
               return false as unknown as { data: typeof session }
@@ -730,6 +771,7 @@ const workerGlobal = globalThis as typeof globalThis & {
 function authConfiguration(env: ApiBetterAuthEnv): readonly (string | undefined)[] {
   return [
     env.NODE_ENV ?? process.env.NODE_ENV,
+    env.ALOOK_SELF_HOSTED,
     env.BETTER_AUTH_URL,
     env.BETTER_AUTH_SECRET,
     env.GITHUB_CLIENT_ID,

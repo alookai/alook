@@ -205,7 +205,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     scheduleFollowHydrationRetry: followSync.scheduleFollowHydrationRetry,
   });
 
-  const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
+  const voucherDir = join(opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase, "vouchers");
+  const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl, voucherDir });
   brokerRef = broker;
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
