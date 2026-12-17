@@ -212,4 +212,51 @@ describe("useSafeAreaBoundary singleton", () => {
     expect(h3.result.current).toMatchObject({ width: 1280, height: 800 })
     h3.unmount()
   })
+
+  it("invalidates cachedRect when geometry or keyboard shifts while 0 subscribers are mounted", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+
+    const bounds = document.createElement("div")
+    bounds.setAttribute("data-slot", "app-safe-bounds")
+    let currentRect = makeRect(10, 0, 390, 800)
+    const getRectSpy = vi.spyOn(bounds, "getBoundingClientRect").mockImplementation(() => ({ ...currentRect }))
+    document.body.appendChild(bounds)
+
+    const h1 = renderHook(() => useSafeAreaBoundary())
+    expect(h1.result.current).toMatchObject({ top: 10, left: 0, width: 390, height: 800 })
+    const readsAfterInitial = getRectSpy.mock.calls.length
+    h1.unmount()
+
+    // Pure x/y safe-area origin shift with identical width & height while 0 popovers are mounted.
+    currentRect = makeRect(44, 16, 390, 800)
+    window.dispatchEvent(new Event("alook:geometry-change"))
+    // Passive invalidator detaches immediately after invalidating — no layout read occurs while unmounted.
+    expect(getRectSpy.mock.calls.length).toBe(readsAfterInitial)
+
+    const h2 = renderHook(() => useSafeAreaBoundary())
+    expect(getRectSpy.mock.calls.length).toBe(readsAfterInitial + 1)
+    expect(h2.result.current).toMatchObject({ top: 44, left: 16, width: 390, height: 800 })
+    h2.unmount()
+
+    // Keyboard height change while unmounted also invalidates cachedRect.
+    currentRect = makeRect(44, 16, 390, 480)
+    window.dispatchEvent(new Event("alook:keyboard-change"))
+    const h3 = renderHook(() => useSafeAreaBoundary())
+    expect(h3.result.current).toMatchObject({ top: 44, left: 16, width: 390, height: 480 })
+    h3.unmount()
+
+    // Window resize while unmounted invalidates cachedRect too.
+    currentRect = makeRect(0, 0, 1024, 768)
+    window.dispatchEvent(new Event("resize"))
+    const h4 = renderHook(() => useSafeAreaBoundary())
+    expect(h4.result.current).toMatchObject({ top: 0, left: 0, width: 1024, height: 768 })
+    h4.unmount()
+  })
 })

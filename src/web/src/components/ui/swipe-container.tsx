@@ -22,11 +22,6 @@ const NON_INHERITED_DRAWER_CSS_VARS = [
   "--nested-drawers",
   "--drawer-height",
   "--drawer-frontmost-height",
-  "--drawer-swipe-movement-x",
-  "--drawer-swipe-movement-y",
-  "--drawer-snap-point-offset",
-  "--drawer-swipe-strength",
-  "--drawer-swipe-progress",
 ] as const
 
 let drawerCssPropsRegistered = false

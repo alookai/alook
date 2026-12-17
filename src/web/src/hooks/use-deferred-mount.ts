@@ -131,3 +131,57 @@ export function useOnScopeChange(scopeKey: string, onReset: () => void) {
     onResetRef.current()
   }, [scopeKey])
 }
+
+// Keep compact virtualizers (such as side thread panels) bounded to a small
+// anchor window on frame 0 and step upward across two animation frames (2 -> 6
+// -> full viewport + overscan) so neither frame 0 nor frame 1 spikes recalc.
+const COMPACT_INITIAL_STEPS = [2, 6] as const
+
+export function useCompactInitialWindow(enabled: boolean, scopeKey: string): number | null {
+  const [state, setState] = useState<{ scopeKey: string; step: number }>({
+    scopeKey,
+    step: enabled ? 0 : COMPACT_INITIAL_STEPS.length,
+  })
+  const step = !enabled ? COMPACT_INITIAL_STEPS.length : state.scopeKey === scopeKey ? state.step : 0
+  const limit = step < COMPACT_INITIAL_STEPS.length ? COMPACT_INITIAL_STEPS[step]! : null
+  useEffect(() => {
+    if (limit === null) return
+    const frameId = window.requestAnimationFrame(() => {
+      setState((current) => ({
+        scopeKey,
+        step: current.scopeKey === scopeKey ? current.step + 1 : 1,
+      }))
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [limit, scopeKey])
+  return limit
+}
+
+// Scroll a progressively materialized option into view on the next frame when
+// keyboard navigation wraps past the initially rendered window.
+export function useDeferredOptionScroll(
+  optionNodesRef: RefObject<Map<string, HTMLElement>>,
+) {
+  const frameRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (frameRef.current !== null) {
+      window.cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+  }, [])
+  return useCallback((id: string) => {
+    if (frameRef.current !== null) {
+      window.cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+    const immediate = optionNodesRef.current.get(id)
+    if (immediate) {
+      immediate.scrollIntoView?.({ block: "nearest" })
+      return
+    }
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = null
+      optionNodesRef.current.get(id)?.scrollIntoView?.({ block: "nearest" })
+    })
+  }, [optionNodesRef])
+}

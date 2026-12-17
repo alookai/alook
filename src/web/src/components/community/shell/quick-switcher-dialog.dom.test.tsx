@@ -593,4 +593,55 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     expect(screen.getByText("Friends")).toBeInTheDocument()
     expect(screen.queryByText(/Network offline/i)).toBeNull()
   })
+
+  it("scrolls the wrapped last option into view on the next frame when pressing ArrowUp past the initial render window", () => {
+    const manyItems: QuickSwitcherItem[] = Array.from({ length: 24 }, (_, idx) => ({
+      id: `ch:${String(idx).padStart(2, "0")}`,
+      kind: "channel" as const,
+      label: `channel-${String(idx).padStart(2, "0")}`,
+      subtitle: "Alook",
+      serverId: "s1",
+      serverInitial: "A",
+      href: `/c/channels/s1/ch-${idx}`,
+    }))
+    const expectedLastId = filterQuickSwitcherItems(manyItems, "channel").at(-1)!.id
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const view = render(<QuickSwitcherPalette items={manyItems} onSelect={vi.fn()} onClose={vi.fn()} />)
+      const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+
+      // Filter to 24 results so progressive initial render limit (4 rows) leaves the last option unmounted.
+      fireEvent.change(input, { target: { value: "channel" } })
+      expect(document.getElementById(`quick-switcher-opt-${expectedLastId}`)).toBeNull()
+
+      fireEvent.keyDown(input, { key: "ArrowUp" })
+
+      // Progressive render window expanded to materialize the wrapped last option.
+      const lastOption = document.getElementById(`quick-switcher-opt-${expectedLastId}`)
+      expect(lastOption).not.toBeNull()
+
+      // Deferred rAF scroll scrolls the newly materialized last option into view.
+      act(() => {
+        while (rafCallbacks.length > 0) {
+          rafCallbacks.shift()?.(16)
+        }
+      })
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" })
+      view.unmount()
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
 })

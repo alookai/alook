@@ -31,7 +31,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useWorkThreads } from "@/hooks/community/use-work-threads"
-import { useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
+import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
 import {
@@ -302,12 +302,12 @@ function QuickSwitcherPaletteBody({
     onClose()
   }, [onClose, onSelect])
 
+  const scrollOptionById = useDeferredOptionScroll(optionNodesRef)
   const scrollOptionIntoView = useCallback((index: number) => {
     const target = flatResults[index]
     if (!target) return
-    const node = optionNodesRef.current.get(target.id)
-    node?.scrollIntoView?.({ block: "nearest" })
-  }, [flatResults])
+    scrollOptionById(target.id)
+  }, [flatResults, scrollOptionById])
 
   const handleOptionPointerMove = useCallback((index: number, clientX: number, clientY: number) => {
     const previous = lastPointerPosRef.current

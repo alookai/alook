@@ -64,6 +64,7 @@ export function MessageBlockFullscreenModal({
       {mounted && (
         <DialogContent
           disableContentAnimation
+          overlayStyle={edgeStyle}
           overlayClassName={cn(
             closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay",
             isOpaque && "bg-(--app-edge-fade-color,var(--app-bg)) supports-backdrop-filter:backdrop-blur-none",

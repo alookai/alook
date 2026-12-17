@@ -88,6 +88,7 @@ function installControlledResizeObserver() {
 describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () => {
   afterEach(() => {
     window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    document.body.style.removeProperty("--app-edge-fade-color")
     clearMermaidSvgCache()
     resizeCallbacks.clear()
     vi.restoreAllMocks()
@@ -166,6 +167,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
   })
 
   it("renders MessageBlockFullscreenModal opaque by default (theme viewport color, no black tint) and supports translucent ImageLightbox-style backdrop", () => {
+    document.body.style.setProperty("--app-edge-fade-color", "rgb(18, 22, 28)")
     const onOpenChange = vi.fn()
     const opaqueView = renderCommunity(
       <MessageBlockFullscreenModal
@@ -195,8 +197,10 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(opaqueOverlay).not.toBeNull()
     expect(opaqueOverlay.className).toContain("bg-(--app-edge-fade-color,var(--app-bg))")
     expect(opaqueOverlay.className).not.toContain("bg-black/10")
+    expect(opaqueOverlay.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(18, 22, 28)")
 
     const canvas = modal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
+    expect(canvas.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(18, 22, 28)")
     expect(canvas.className).toContain("size-full")
     expect(canvas.className).toContain("bg-(--app-edge-fade-color,var(--app-bg))")
     expect(canvas.className).not.toContain("rounded-xl")
@@ -248,6 +252,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(translucentModal).toHaveAttribute("data-message-block-backdrop", "translucent")
     const translucentOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!
     expect(translucentOverlay.className).toContain("bg-black/10")
+    expect(translucentOverlay.style.getPropertyValue("--app-edge-fade-color")).toBe("")
     expect(translucentOverlay.className).toContain("backdrop-blur-xs")
     expect(translucentOverlay.className).not.toContain("bg-(--app-edge-fade-color,var(--app-bg))")
     const translucentCanvas = translucentModal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
@@ -293,6 +298,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
 describe("Per-block unified actions and fullscreen modals", () => {
   afterEach(() => {
     window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    document.body.style.removeProperty("--app-edge-fade-color")
     clearMermaidSvgCache()
     resizeCallbacks.clear()
     vi.restoreAllMocks()

@@ -148,6 +148,7 @@ const HAST_ATTR_TO_REACT: Record<string, string> = {
 const VOID_HTML_TAGS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
 ])
+const TABLE_STRUCTURAL_TAGS = new Set(["table", "thead", "tbody", "tfoot", "tr", "colgroup"])
 
 function toKebabAttr(prefix: "data" | "aria", prop: string): string {
   const rest = prop.slice(prefix.length)
@@ -184,11 +185,17 @@ function mapHastProps(element: HastElement): Record<string, unknown> {
   return props
 }
 
-function renderHastChildren(children: readonly HastContent[], components: Components | undefined): ReactNode[] | undefined {
+function renderHastChildren(
+  children: readonly HastContent[],
+  components: Components | undefined,
+  stripWhitespaceText = false,
+): ReactNode[] | undefined {
   if (children.length === 0) return undefined
   const out: ReactNode[] = []
   for (let i = 0; i < children.length; i += 1) {
-    const rendered = renderHastNode(children[i]!, components, i)
+    const child = children[i]!
+    if (stripWhitespaceText && child.type === "text" && child.value.trim().length === 0) continue
+    const rendered = renderHastNode(child, components, i)
     if (rendered !== null && rendered !== undefined) out.push(rendered)
   }
   return out.length > 0 ? out : undefined
@@ -208,7 +215,7 @@ function renderHastNode(node: HastContent, components: Components | undefined, k
   if (typeof target === "string" && VOID_HTML_TAGS.has(target)) {
     return createElement(target, props)
   }
-  const children = renderHastChildren(node.children, components)
+  const children = renderHastChildren(node.children, components, TABLE_STRUCTURAL_TAGS.has(tag))
   if (!children) return createElement(target as string, props)
   return createElement(target as string, props, ...children)
 }

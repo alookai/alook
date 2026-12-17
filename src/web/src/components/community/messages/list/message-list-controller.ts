@@ -798,6 +798,14 @@ export function useMessageListController({
   const [deletingPending, setDeletingPending] = useState(false)
   const [deletingError, setDeletingError] = useState<string | null>(null)
   useOnScopeChange(scopeKey, () => {
+    if (jumpClearTimerRef.current !== null) {
+      clearTimeout(jumpClearTimerRef.current)
+      jumpClearTimerRef.current = null
+    }
+    if (jumpVisibilityFrameRef.current !== null) {
+      window.cancelAnimationFrame(jumpVisibilityFrameRef.current)
+      jumpVisibilityFrameRef.current = null
+    }
     setSelectMode(false)
     setSelectedIds(new Set<string>())
     setShareOpen(false)

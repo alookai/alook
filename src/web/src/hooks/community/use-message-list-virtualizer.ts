@@ -16,6 +16,7 @@ import {
   observeCommunityVirtualizerRect,
   readCommunityVirtualizerElementSize,
 } from "./virtualizer-react-options"
+import { useCompactInitialWindow } from "@/hooks/use-deferred-mount"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
 import type { VirtualizerItemBounds, VirtualizerScrollBridge } from "./use-conversation-scroll-geometry"
 
@@ -164,6 +165,7 @@ export function useMessageListVirtualizer({
   const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(initialObserved.widthBucket)
   const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
+  const compactInitialRowLimit = useCompactInitialWindow(Boolean(compactOverscan), scopeKey)
   // On warm tail mounts with a verified viewport rect, defer attaching
   // scrollElement by one frame so `_willUpdate()` skips synchronous reads.
   const [scrollElementAttached, setScrollElementAttached] = useState(() => {
@@ -546,38 +548,35 @@ export function useMessageListVirtualizer({
 
   const rangeExtractor = useCallback(
     (range: Range) => {
-      const base = defaultRangeExtractor(range)
+      let base: number[]
+      if (compactInitialRowLimit !== null && range.count > compactInitialRowLimit) {
+        const visibleStart = Math.max(0, range.startIndex)
+        const visibleEnd = Math.min(range.count - 1, range.endIndex)
+        const topAnchored = hasInitialPositionTarget || (visibleStart === 0 && visibleEnd < range.count - 1)
+        const from = topAnchored ? visibleStart : Math.max(visibleStart, visibleEnd - compactInitialRowLimit + 1)
+        const to = topAnchored ? Math.min(visibleEnd, visibleStart + compactInitialRowLimit - 1) : visibleEnd
+        base = []
+        for (let idx = from; idx <= to; idx += 1) base.push(idx)
+      } else {
+        base = defaultRangeExtractor(range)
+      }
       if (pinnedIndexes.length === 0) return base
       const merged: number[] = []
-      let i = 0
-      let j = 0
+      let i = 0, j = 0
       while (i < base.length && j < pinnedIndexes.length) {
-        const a = base[i]!
-        const b = pinnedIndexes[j]!
-        if (a === b) {
-          merged.push(a)
-          i += 1
-          j += 1
-        } else if (a < b) {
-          merged.push(a)
-          i += 1
-        } else {
-          if (b >= 0 && b < range.count) merged.push(b)
-          j += 1
-        }
+        const a = base[i]!, b = pinnedIndexes[j]!
+        if (a === b) { merged.push(a); i += 1; j += 1 }
+        else if (a < b) { merged.push(a); i += 1 }
+        else { if (b >= 0 && b < range.count) merged.push(b); j += 1 }
       }
-      while (i < base.length) {
-        merged.push(base[i]!)
-        i += 1
-      }
+      while (i < base.length) merged.push(base[i++]!)
       while (j < pinnedIndexes.length) {
-        const b = pinnedIndexes[j]!
+        const b = pinnedIndexes[j++]!
         if (b >= 0 && b < range.count) merged.push(b)
-        j += 1
       }
       return merged
     },
-    [pinnedIndexes],
+    [compactInitialRowLimit, hasInitialPositionTarget, pinnedIndexes],
   )
 
   const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {

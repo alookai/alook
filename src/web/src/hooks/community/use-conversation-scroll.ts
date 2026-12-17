@@ -813,7 +813,7 @@ function createScrollEngine(
       jumpPassCount = 0
       finishNewOp("cancelled"); presentOp = null; hiddenResumeFollowing = null; manualOriginEpoch = null
       presentOriginEpoch = null; targetIntent = null; positionedTarget = null; lastReportedReading = null; lastReportedReadingRange = null
-      automaticReadingEpoch = null; writeFence = null; lastSyncedLayout = null
+      automaticReadingEpoch = null; writeFence = null; lastSyncedLayout = null; lastGeometry = null; previewAnchor = null; lastScrollInput = -Infinity; dividerVisibility = "pending"
       props.virtualizerBridge?.setTransientPinKeys([])
       consumedPresentVersion = props.presentVersion ?? 0
       consumedLocalSubmitVersion = props.localSubmitVersion ?? 0
