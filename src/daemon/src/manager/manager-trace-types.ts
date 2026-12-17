@@ -219,9 +219,11 @@ export function normalizeTerminationCause(value: unknown): TraceTerminationCause
   return value === "runtime_error" || value === "killed_stalled" ? value : "other";
 }
 
+export type UnreadDeliveryContext = { readonly delivery: "prompt" | "steer" };
+
 export type DeliveryBatchPreparer = (
   messages: readonly AgentMessage[],
-  context?: { readonly delivery: "prompt" | "steer" },
+  context?: UnreadDeliveryContext,
 ) => Promise<readonly AgentMessage[]>;
 
 export type SessionFactory = (args: {
@@ -299,6 +301,7 @@ export interface ManagerRuntimeOpts {
   prepareUnreadDelivery?: (
     agentId: string,
     message: AgentMsg,
+    context?: UnreadDeliveryContext,
   ) => Promise<PreparedUnreadDelivery>;
   onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   onSessionBoundaryReset?: (agentId: string, options: { preservePending: boolean; dropLaunchId?: string }) => void;

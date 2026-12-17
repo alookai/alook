@@ -19,6 +19,7 @@ import type {
   RuntimeConfigUpdateResult,
   TraceAbortCause,
   TraceTerminationCause,
+  UnreadDeliveryContext,
 } from "./manager-trace-types.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import type { Logger } from "../logger.js";
@@ -112,6 +113,7 @@ export interface ManagerRuntimeHost {
   runUnreadPreparation(
     agentId: string,
     message: AgentMsg,
+    context?: UnreadDeliveryContext,
   ): Promise<PreparedUnreadDelivery>;
   skipPendingDelivery(owner: ActiveSpawnState, commandId: string): void;
   registerPreparedUnreadHooks(

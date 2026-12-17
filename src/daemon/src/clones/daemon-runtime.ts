@@ -66,6 +66,13 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       const manager = deps.getManager();
       const agentState = manager?.snapshot().agents[agentId];
       const working = agentState ? isActivelyWorking(agentState) : false;
+      // Only auto-ack main wakes when a live warm-idle session is already running;
+      // cold spawns (status === "idle") and resetting/unregistered bots keep [ack:lxxx]
+      // so a failed cold spawn never advances LocalClonesStore read cursors prematurely.
+      const idle = Boolean(agentState)
+        && !agentState!.resetting
+        && agentState!.status === "running"
+        && !working;
       const activeBackend = manager?.agentRuntimeConfig(agentId)?.runtime
         ?? manager?.agentBackendId(agentId)
         ?? botMeta.runtime;
@@ -75,6 +82,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         runnerKey,
         capabilities: deps.capabilities,
         online: true,
+        idle,
         status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
         workingDirectory: deps.workdirFor(agentId),
         ...(activeBackend ? { backendId: activeBackend } : {}),

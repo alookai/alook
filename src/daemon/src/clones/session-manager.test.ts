@@ -339,7 +339,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(prompt).toContain("### Waking");
     expect(prompt).toContain("`memory.md`");
     expect(prompt).toContain(".context_timeline/YYYY-MM-DD.jsonl");
-    expect(prompt).toContain("[ack:a7f2]");
+    expect(prompt).toContain("[ack:l7f2]");
     // Omits contradictory main-bot-only write sections, human-social prose, and unused CLI commands
     expect(prompt).not.toContain("ADHD");
     expect(prompt).not.toContain("ASD-STE100");
@@ -1646,19 +1646,22 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await vi.waitFor(() => expect(opened[1]!.session.sent).toHaveLength(1));
     const wakePrompt = opened[1]!.session.sent[0]!;
     expect(wakePrompt).toContain("Any update on step 2?");
-    const ackMatch = /\[ack:(l[0-9a-f]{3})\]/i.exec(wakePrompt);
-    expect(ackMatch).not.toBeNull();
-
-    // Alignment enforced on /#1: sending without --ack throws 409; sending with --ack succeeds
-    expect(() =>
-      rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c1.handle }, { threadSeq: 1, text: "Blind reply" }),
-    ).toThrow(/channel not aligned/);
+    // Idle clone wake uses atomic autoAck (no [ack:lxxx] beacon), so reply succeeds directly!
+    expect(/\[ack:(l[0-9a-f]{3})\]/i.exec(wakePrompt)).toBeNull();
     const sent = rt2.sendMessage(
       "bot-1",
       { isMain: false, cloneHandle: c1.handle },
-      { threadSeq: 1, text: "Aligned reply", ack: ackMatch![1] },
+      { threadSeq: 1, text: "Aligned reply" },
     );
     expect(sent.state).toBe("sent");
+
+    // Main pulls the reply, then sends a new constraint while clone's session stalls before turn_started -> 409 enforced!
+    rt2.pullInbox("bot-1", { isMain: true });
+    opened[1]!.session.sendImpl = async () => {};
+    rt2.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: "Wait — new constraint!" });
+    expect(() =>
+      rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c1.handle }, { threadSeq: 1, text: "Stale blind reply" }),
+    ).toThrow(/channel not aligned/);
     await rt2.closeAll();
   });
 
@@ -1935,19 +1938,18 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const c1 = await r1.runtime.createClone("bot-evan", "Work on spaced-name fix");
     expect(c1.handle).toMatch(/^Evan You#6524#\d{4}$/);
 
-    // Mention spaced clone in side thread #1 -> wakes clone session
+    // Mention spaced clone in side thread #1 -> wakes idle clone with autoAck (no [ack:lxxx] beacon)
     r1.runtime.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} run check` });
     await vi.waitFor(() => expect(r1.sessions[0]!.sent).toHaveLength(1));
     expect(r1.sessions[0]!.sent[0]).toContain("run check");
-    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(r1.sessions[0]!.sent[0]!)![1]!;
+    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(r1.sessions[0]!.sent[0]!)).toBeNull();
     r1.sessions[0]!.emit({ type: "session_started", externalSessionId: "evan-sess-1" });
     r1.sessions[0]!.emit({ type: "turn_started" });
 
-    // Clone replies mentioning spaced mainHandle -> wakes main bot
+    // Clone replies mentioning spaced mainHandle -> wakes main bot without needing --ack
     r1.runtime.sendMessage("bot-evan", { isMain: false, cloneHandle: c1.handle }, {
       threadSeq: 1,
       text: `@${mainHandle} all green`,
-      ack: cloneBeacon,
     });
     expect(r1.mainWakes.some((w) => w.includes("all green"))).toBe(true);
     r1.sessions[0]!.emit({ type: "turn_completed" });
@@ -2188,6 +2190,173 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       expect(Number(fs.readFileSync(counterFile, "utf8").trim())).toBe(2);
       expect(errors).toEqual([]);
       expect(mainDeliveries).toEqual([]);
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  function createRuntimeFixture(opts: {
+    prefix: string;
+    runnerKey: string;
+    mainIdle?: () => boolean;
+    mainExists?: () => boolean;
+    deliverToMain?: (agentId: string, msg: { text: string }) => boolean | Promise<boolean>;
+  }) {
+    const stateDir = makeTmpDir(`${opts.prefix}-state-`);
+    const mainDir = makeTmpDir(`${opts.prefix}-main-`);
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
+    const sessionsByHandle = new Map<string, FakeCloneSession[]>();
+    const mainWakes: string[] = [];
+    const runtime = new LocalCloneRuntime({
+      stateDir, broker, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => (opts.mainExists && !opts.mainExists() ? null : {
+        handle: "Elwira#8700", name: "Elwira", runnerKey: opts.runnerKey,
+        online: true, idle: opts.mainIdle ? opts.mainIdle() : false, workingDirectory: mainDir,
+      }),
+      openSession: async ({ clone }) => {
+        const s = new FakeCloneSession();
+        (s as { midTurnDelivery?: "steer" }).midTurnDelivery = "steer";
+        sessions.push(s);
+        const list = sessionsByHandle.get(clone.handle) ?? [];
+        list.push(s);
+        sessionsByHandle.set(clone.handle, list);
+        return s;
+      },
+      deliverToMain: (agentId, msg) => { mainWakes.push(msg.text); return opts.deliverToMain ? opts.deliverToMain(agentId, msg) : true; },
+    });
+    const sendMain = (agentId: string, text: string) => runtime.sendMessage(agentId, { isMain: true }, { threadSeq: null, text });
+    const sendClone = (agentId: string, cloneHandle: string, text: string, ack?: string) =>
+      runtime.sendMessage(agentId, { isMain: false, cloneHandle }, { threadSeq: null, text, ...(ack ? { ack } : {}) });
+    return { runtime, sessions, sessionsByHandle, mainWakes, sendMain, sendClone };
+  }
+
+  it("#391: never wakes hibernated or active clones on unmentioned root messages, uses autoAck on idle wakes, and keeps [ack:lxxx] on mid-turn steers", async () => {
+    let mainIdle = true;
+    const { runtime, sessionsByHandle, mainWakes, sendMain, sendClone } = createRuntimeFixture({
+      prefix: "alook-clones-391", runnerKey: "rk_391", mainIdle: () => mainIdle,
+    });
+    try {
+      const cB = await runtime.createClone("bot-391", "Hibernated Worker B");
+      await runtime.hibernateAgentClones("bot-391");
+      expect(sessionsByHandle.get(cB.handle)?.[0]?.closed).toBe(true);
+      const cA = await runtime.createClone("bot-391", "Active Worker A");
+      expect(sessionsByHandle.get(cA.handle)?.[0]?.closed).toBe(false);
+
+      sendMain("bot-391", "Unmentioned root note");
+      sendMain("bot-391", "@Elwira#8700#9999 nonexistent");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(sessionsByHandle.get(cA.handle)![0]!.sent).toHaveLength(0);
+      expect(sessionsByHandle.get(cB.handle)).toHaveLength(1);
+      expect(sessionsByHandle.get(cB.handle)![0]!.sent).toHaveLength(0);
+
+      // Mention ONLY active Clone A on root -> idle autoAck (no [ack:lxxx]), never wakes hibernated Clone B
+      sendMain("bot-391", `@${cA.handle} start A`);
+      const sA = sessionsByHandle.get(cA.handle)![0]!;
+      await vi.waitFor(() => expect(sA.sent).toHaveLength(1));
+      expect(sA.sent[0]).toContain("start A");
+      expect(/\[ack:(l[0-9a-f]{3})\]/.exec(sA.sent[0]!)).toBeNull();
+      expect(sessionsByHandle.get(cB.handle)).toHaveLength(1);
+      sA.emit({ type: "session_started", externalSessionId: "sA-1" });
+      sA.emit({ type: "turn_started" });
+
+      // Mid-turn steer while Clone A is busy keeps [ack:lxxx] beacon and enforces 409
+      sendMain("bot-391", `@${cA.handle} mid-turn steer`);
+      await vi.waitFor(() => expect(sA.sent).toHaveLength(2));
+      expect(sA.sent[1]).toContain("mid-turn steer");
+      const steerBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(sA.sent[1]!);
+      expect(steerBeacon).not.toBeNull();
+      expect(() => sendClone("bot-391", cA.handle, "@Elwira#8700 blind")).toThrow(/channel not aligned/);
+
+      // Main idle -> autoAck (no beacon, cursor advanced); main busy -> keeps [ack:lxxx]
+      mainIdle = true;
+      sendClone("bot-391", cA.handle, "@Elwira#8700 idle report", steerBeacon![1]!);
+      expect(mainWakes[0]).toContain("idle report");
+      expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainWakes[0]!)).toBeNull();
+      expect(runtime.store.checkAlignment("bot-391", "Elwira#8700", null, true).blocked).toBe(false);
+
+      mainIdle = false;
+      sendClone("bot-391", cA.handle, "@Elwira#8700 busy report");
+      expect(mainWakes[1]).toContain("busy report");
+      expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainWakes[1]!)).not.toBeNull();
+      expect(runtime.store.checkAlignment("bot-391", "Elwira#8700", null, true).blocked).toBe(true);
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  it("P0-2 & P1-2 regressions: serializes async main wakes without duplication and blocks pre-handshake clone steer until session_started", async () => {
+    let releaseFirstDeliver!: () => void;
+    let deliverCount = 0;
+    const { runtime, sessions, mainWakes, sendMain, sendClone } = createRuntimeFixture({
+      prefix: "alook-clones-p02-p12", runnerKey: "rk_reg",
+      deliverToMain: async () => {
+        if (++deliverCount === 1) await new Promise<void>((r) => { releaseFirstDeliver = r; });
+        return true;
+      },
+    });
+    try {
+      const c1 = await runtime.createClone("bot-reg", "Resumed Worker");
+      sendMain("bot-reg", `@${c1.handle} init`);
+      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+      sessions[0]!.emit({ type: "session_started", externalSessionId: "res-sid-1" });
+      sessions[0]!.emit({ type: "turn_started" });
+      sessions[0]!.emit({ type: "turn_completed" });
+      await runtime.hibernateAgentClones("bot-reg");
+
+      // Resumed session emits turn_started BEFORE session_started -> msg #2 must wait for session_started
+      sendMain("bot-reg", `@${c1.handle} resumed-msg-1`);
+      await vi.waitFor(() => expect(sessions[1]?.sent).toHaveLength(1));
+      const resumed = sessions[1]!;
+      resumed.emit({ type: "turn_started" });
+      sendMain("bot-reg", `@${c1.handle} resumed-msg-2`);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(resumed.sent).toHaveLength(1);
+
+      resumed.emit({ type: "session_started", externalSessionId: "res-sid-1" });
+      await vi.waitFor(() => expect(resumed.sent).toHaveLength(2));
+      expect(resumed.sent[1]).toContain("resumed-msg-2");
+      expect(resumed.sent[1]).not.toContain("resumed-msg-1");
+      const steerBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(resumed.sent[1]!);
+      expect(steerBeacon).not.toBeNull();
+
+      // P0-2: rapid clone messages while async deliverToMain is in flight serialize without duplicating msg #1
+      sendClone("bot-reg", c1.handle, "@Elwira#8700 async-1", steerBeacon![1]!);
+      sendClone("bot-reg", c1.handle, "@Elwira#8700 async-2");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(mainWakes).toHaveLength(1);
+      expect(mainWakes[0]).toContain("async-1");
+      expect(mainWakes[0]).not.toContain("async-2");
+
+      releaseFirstDeliver();
+      await vi.waitFor(() => expect(mainWakes).toHaveLength(2));
+      expect(mainWakes[1]).toContain("async-2");
+      expect(mainWakes[1]).not.toContain("async-1");
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  it("Cecilia P2-1 regression: wipeAgent while async wakeMainBot is in-flight clears mainWakeDirty and never resurrects store state", async () => {
+    let releaseDeliver!: () => void;
+    let deliverCount = 0;
+    let mainExists = true;
+    const { runtime, sendClone } = createRuntimeFixture({
+      prefix: "alook-clones-r2-wipe", runnerKey: "rk-wipe", mainExists: () => mainExists,
+      deliverToMain: () => (++deliverCount === 1 ? new Promise<boolean>((r) => { releaseDeliver = () => r(true); }) : true),
+    });
+    try {
+      const c1 = await runtime.createClone("bot-wipe", "Wipe target");
+      sendClone("bot-wipe", c1.handle, "@Elwira#8700 m1");
+      sendClone("bot-wipe", c1.handle, "@Elwira#8700 m2");
+      expect(deliverCount).toBe(1);
+
+      mainExists = false;
+      await runtime.wipeAgent("bot-wipe");
+      releaseDeliver();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(deliverCount).toBe(1);
+      expect((runtime.store as unknown as { agents: Map<string, unknown> }).agents.has("bot-wipe")).toBe(false);
     } finally {
       await runtime.closeAll();
     }

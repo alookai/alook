@@ -40,6 +40,7 @@ import {
   createDaemonCredentialProxyOptions,
   createDaemonLocalServices,
   createPrepareUnreadDelivery,
+  type PrepareUnreadDeliveryController,
 } from "./daemon-unread-wiring.js";
 import { createDaemonImConnectorManager, registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
 import { startLocalBridgeServer, type RunningLocalBridge } from "./local-bridge-server.js";
@@ -80,6 +81,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let brokerRef: CredentialBroker | null = null;
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
   let workThreadsRef: WorkThreadManager | null = null;
+  let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
 
   const telemetry = createDaemonTelemetry({
     opts,
@@ -152,7 +154,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
   const localSelfUploadCache = new LocalSelfUploadCache();
   const invalidateAgentUnreadBoundary = (agentId: string, preservePending = false, dropLaunchId?: string): void => {
-    const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId);
+    const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId)
+      || (prepareUnreadDeliveryRef?.hasStashed(agentId) ?? false);
     inboxAckBeacons.clearAgent(agentId);
     channelRef?.invalidateAgentWakeCoverage(agentId, preservePending, hasUnackedWork, dropLaunchId);
   };
@@ -342,6 +345,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getChannel: () => channelRef,
     getFollowWatchdog: () => followSync.getWatchdog(),
   });
+  prepareUnreadDeliveryRef = prepareUnreadDelivery;
 
   const manager = new AgentProcessManager(createDaemonManagerOptions({
     opts,
@@ -472,6 +476,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getFollowWatchdog: () => followSync.getWatchdog(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
+    onBotRemoved: (agentId) => prepareUnreadDelivery.clearAgent(agentId),
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
     onWorkThreadUsageResync: () => {

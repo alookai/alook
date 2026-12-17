@@ -114,6 +114,7 @@ export interface RegisterDaemonWsHandlersDeps {
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
+  onBotRemoved?: (agentId: string) => void;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
   onWorkThreadUsageResync?: () => void;
@@ -261,6 +262,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     if (cmd.type === "agent:stop") {
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
+    } else {
+      deps.onBotRemoved?.(agentId);
     }
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);

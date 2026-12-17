@@ -126,17 +126,15 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
           const initialDeliveryMode = exactOwner.activeSpan != null ? "busy" : "idle";
           host.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null, !isUnread);
           host.enqueueDeliveryStep(effect.agentId, async () => {
-            const prepared = isUnread
-              ? await host.runUnreadPreparation(effect.agentId, effect.message)
-              : null;
-            if (
+            const isStaleOrClosed = () => (
               host.shuttingDown
               || exactOwner.torndown
               || exactOwner.superseded
               || host.sessions.get(effect.agentId) !== session
               || host.activeSpawnState.get(effect.agentId) !== exactOwner
               || !host.canSend(effect.agentId)
-            ) {
+            );
+            const dropStale = () => {
               if (exactOwner.pendingDeliverySpans.has(baseId)) {
                 host.settlePendingDelivery(exactOwner, baseId, isUnread ? "rejected" : "failed");
                 exactOwner.inputDeliveries.delete(baseId);
@@ -145,6 +143,18 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
                 const retryable = !host.shuttingDown && !exactOwner.superseded && exactOwner.terminationSemantics !== "owner_request";
                 host.notifyUnreadDropped(effect.agentId, effect.message.unreadLaunchId, retryable);
               }
+            };
+            if (isStaleOrClosed()) {
+              dropStale();
+              return;
+            }
+            const prepared = isUnread
+              ? await host.runUnreadPreparation(effect.agentId, effect.message, {
+                  delivery: exactOwner.activeSpan != null ? "steer" : "prompt",
+                })
+              : null;
+            if (isStaleOrClosed()) {
+              dropStale();
               return;
             }
             if (prepared?.kind === "skip") {

@@ -295,14 +295,20 @@ export function spawnAgentSession(
         return;
       }
       host.enqueueDeliveryStep(agentId, async () => {
-        const prepared = await host.runUnreadPreparation(agentId, first);
-        if (
+        const isStaleOrClosed = () => (
           state.torndown
           || state.superseded
           || host.activeSpawnState.get(agentId) !== state
           || host.sessions.get(agentId) !== session
           || host.shuttingDown
-        ) {
+        );
+        if (isStaleOrClosed()) {
+          host.notifyUnreadDropped(agentId, first.unreadLaunchId);
+          void host.stopManagedSession(lifecycle);
+          return;
+        }
+        const prepared = await host.runUnreadPreparation(agentId, first, { delivery: "prompt" });
+        if (isStaleOrClosed()) {
           host.notifyUnreadDropped(agentId, first.unreadLaunchId);
           void host.stopManagedSession(lifecycle);
           return;

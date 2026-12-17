@@ -49,7 +49,10 @@ export function formatLocalUnreadPrompt(
   } else if (hasMore) {
     parts.push("", `${priorityDirective} More unread remain. Run \`inbox pull\` to read the rest.`);
   } else {
-    parts.push("", priorityDirective);
+    parts.push(
+      "",
+      `${priorityDirective} Otherwise stay silent or continue your work (already marked read, no ack needed).`,
+    );
   }
   return parts.join("\n");
 }

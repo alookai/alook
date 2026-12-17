@@ -63,6 +63,7 @@ export interface CloneEventHost {
 export function canSteerEntry(entry: ActiveCloneEntry): boolean {
   return entry.busy
     && entry.turnStartedForCurrentSend
+    && entry.pendingCommit === null
     && !entry.stopping
     && entry.session.midTurnDelivery === "steer";
 }
@@ -184,6 +185,9 @@ export function handleCloneSessionEvent(
       );
       if (entry.busy && entry.turnStartedForCurrentSend) {
         commitPendingDelivery(entry);
+        if (entry.dirty && canSteerEntry(entry) && !entry.steeringInFlight) {
+          void flushCloneEntry(host, entry);
+        }
       }
       return;
     }
@@ -356,7 +360,11 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
   if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
 
-  const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, { isMain: false, max: 20 });
+  const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, {
+    isMain: false,
+    max: 20,
+    autoAck: true,
+  });
   if (pulled.messages.length === 0) {
     entry.dirty = false;
     armEntryIdleTimer(host, entry);

@@ -7151,4 +7151,75 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(prepared).toHaveLength(1);
     expect(preparedLaunchIds).toEqual(["launch-cloud-1"]);
   });
+
+  it("Cecilia P1-2 regression: pre-pull liveness guards skip prepareUnreadDelivery across spawner, batch teardown, and non-batch queued non-unread follow-up", async () => {
+    const neverPrep = () => vi.fn(async () => ({ kind: "deliver" as const, text: "never", includeWakeFooter: false }));
+
+    // 1. manager-session-spawner.ts: stopped before queued cold-spawn prep runs -> 0 prepareUnreadDelivery calls.
+    const sSpawn = b1Session([], "codex");
+    const spawnStop = vi.spyOn(sSpawn, "stop");
+    const spawnPrep = neverPrep();
+    const spawnDropped: string[] = [];
+    const mgrSpawn = createTestManager({
+      driverFor: () => b1PersistentDriver(), sessionSupportsBatchPreparation: false, sessionFactory: () => sSpawn,
+      prepareUnreadDelivery: spawnPrep, onUnreadDropped: (_id, l) => { if (l) spawnDropped.push(l); },
+    });
+    mgrSpawn.register("bot-pre-spawn", { launchId: "l_ps1" });
+    mgrSpawn.deliver("bot-pre-spawn", { id: "m_ps1", seq: 1, text: "cold wake", includeWakeFooter: true, unreadLaunchId: "l_ps1" });
+    void mgrSpawn.stopAll();
+    await vi.waitFor(() => expect(spawnStop).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(spawnPrep).toHaveBeenCalledTimes(0);
+    expect(spawnDropped).toContain("l_ps1");
+
+    // 2. manager-session-teardown.ts: prepareDeliveryBatch invoked while shuttingDown -> 0 prepareUnreadDelivery calls.
+    const sBatch = b1Session([], "codex");
+    let capturedPrepareBatch: ((batch: Array<{ id: string; kind: "user"; text: string }>) => Promise<Array<{ id: string; kind: "user"; text: string }>>) | undefined;
+    const batchPrep = neverPrep();
+    const batchDropped: string[] = [];
+    const mgrBatch = createTestManager({
+      driverFor: () => b1PersistentDriver(), sessionSupportsBatchPreparation: true, prepareUnreadDelivery: batchPrep,
+      onUnreadDropped: (_id, l) => { if (l) batchDropped.push(l); },
+      sessionFactory: (hooks) => { capturedPrepareBatch = hooks.prepareDeliveryBatch as typeof capturedPrepareBatch; return sBatch; },
+    });
+    mgrBatch.register("bot-pre-batch", { launchId: "l_pb_root" });
+    mgrBatch.deliver("bot-pre-batch", { id: "m_pb_root", seq: 1, text: "root" });
+    await vi.waitFor(() => expect(capturedPrepareBatch).toBeDefined());
+    await sBatch.fire("runtime_event", { kind: "session_init", sessionId: "s_pb" });
+    sBatch.send = vi.fn(async (input: { id: string }) => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: input.id }));
+    mgrBatch.deliver("bot-pre-batch", { id: "m_pb_unread", seq: 2, text: "unread wake", includeWakeFooter: true, unreadLaunchId: "l_pb_unread" });
+    (mgrBatch as unknown as { shuttingDown: boolean }).shuttingDown = true;
+    expect(await capturedPrepareBatch!([{ id: "m_pb_unread", kind: "user", text: "unread wake" }])).toEqual([]);
+    expect(batchPrep).toHaveBeenCalledTimes(0);
+    expect(batchDropped).toEqual(["l_pb_unread"]);
+
+    // 3. manager-effects.ts: non-unread message queued behind in-flight unread prep delivers cleanly without extra prepareUnreadDelivery.
+    const sEff = b1Session([], "codex");
+    let releaseEffPrep!: () => void;
+    const effPrep = vi.fn(() => new Promise<{ kind: "deliver"; text: string; includeWakeFooter: false }>((r) => {
+      releaseEffPrep = () => r({ kind: "deliver", text: "inlined-unread", includeWakeFooter: false });
+    }));
+    const effSent: string[] = [];
+    const mgrEff = createTestManager({
+      driverFor: () => b1PersistentDriver(), sessionSupportsBatchPreparation: false, prepareUnreadDelivery: effPrep,
+      sessionFactory: () => {
+        const origSend = sEff.send.bind(sEff);
+        sEff.send = vi.fn(async (input: { id: string; text: string }) => { effSent.push(input.text); return origSend(input as never); });
+        return sEff;
+      },
+    });
+    mgrEff.register("bot-eff", { launchId: "l_eff" });
+    mgrEff.deliver("bot-eff", { id: "m_eff_0", seq: 1, text: "boot" });
+    await vi.waitFor(() => expect(mgrEff.snapshot().agents["bot-eff"]?.status).toBe("running"));
+    await sEff.fire("runtime_event", { kind: "session_init", sessionId: "s_eff" });
+    await sEff.fire("runtime_event", { kind: "turn_end", sessionId: "s_eff" });
+
+    mgrEff.deliver("bot-eff", { id: "m_eff_1", seq: 2, text: "wake", includeWakeFooter: true, unreadLaunchId: "l_eff_1" });
+    await vi.waitFor(() => expect(effPrep).toHaveBeenCalledTimes(1));
+    mgrEff.deliver("bot-eff", { id: "m_eff_2", seq: 3, text: "plain-local-msg", includeWakeFooter: false });
+    releaseEffPrep();
+    await vi.waitFor(() => expect(effSent).toContain("plain-local-msg"));
+    expect(effPrep).toHaveBeenCalledTimes(1);
+    await mgrEff.stopAll();
+  });
 });
