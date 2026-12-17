@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { createRequire } from "node:module"
-import { resolve } from "node:path"
+import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
@@ -2297,5 +2297,122 @@ describe("alook-api Wrangler route contract", () => {
     expect(readTomlTableEntries(prod, "[[routes]]").length).toBeGreaterThan(0)
     expect(apiModule!.packageJson.scripts.dev).toContain("--infer-origin-from-routes=false")
     expect(apiModule!.packageJson.scripts.dev).toContain("--var NODE_ENV:development")
+  })
+})
+
+describe("CodeQL Advanced Setup contract", () => {
+  it("parses codeql.yml and codeql-config.yml to lock 5 languages, triggers, overlay parity, and non-script exclusions", () => {
+    const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+    const yaml = knipRequire("yaml") as {
+      parse: (source: string, options?: { uniqueKeys?: boolean }) => unknown
+    }
+    const codeqlWorkflowPath = resolve(workflowRoot, "codeql.yml")
+    const codeqlConfigPath = resolve(repositoryRoot, ".github/codeql/codeql-config.yml")
+    expect(existsSync(codeqlWorkflowPath)).toBe(true)
+    expect(existsSync(codeqlConfigPath)).toBe(true)
+
+    const parsedWorkflow = yaml.parse(readFileSync(codeqlWorkflowPath, "utf8"), { uniqueKeys: true }) as {
+      name: string
+      on: Record<string, unknown>
+      permissions: Record<string, string>
+      concurrency: { group: string; "cancel-in-progress": boolean }
+      jobs: {
+        analyze: {
+          name: string
+          "runs-on": string
+          "timeout-minutes": number
+          permissions: Record<string, string>
+          strategy: { "fail-fast": boolean; matrix: { language: string[] } }
+          steps: Array<{ uses?: string; with?: Record<string, unknown> }>
+        }
+      }
+    }
+
+    expect(parsedWorkflow.name).toBe("CodeQL")
+    expect(Object.keys(parsedWorkflow.on).sort()).toEqual([
+      "pull_request",
+      "push",
+      "schedule",
+      "workflow_dispatch",
+    ])
+    const pushTrigger = parsedWorkflow.on.push as Record<string, unknown>
+    const prTrigger = parsedWorkflow.on.pull_request as Record<string, unknown>
+    expect(pushTrigger.branches).toEqual(["main"])
+    expect(prTrigger.branches).toEqual(["main"])
+    expect(pushTrigger.paths).toBeUndefined()
+    expect(pushTrigger["paths-ignore"]).toBeUndefined()
+    expect(prTrigger.paths).toBeUndefined()
+    expect(prTrigger["paths-ignore"]).toBeUndefined()
+    expect(parsedWorkflow.on.schedule).toEqual([{ cron: "0 3 * * 1" }])
+
+    expect(parsedWorkflow.permissions).toEqual({ contents: "read" })
+    expect(parsedWorkflow.concurrency["cancel-in-progress"]).toBe(true)
+
+    const { analyze } = parsedWorkflow.jobs
+    expect(analyze.name).toBe("Analyze (${{ matrix.language }})")
+    expect(analyze["runs-on"]).toBe("ubuntu-latest")
+    expect(analyze.permissions).toEqual({
+      actions: "read",
+      contents: "read",
+      "security-events": "write",
+    })
+    expect(analyze.strategy["fail-fast"]).toBe(false)
+    expect(analyze.strategy.matrix.language).toEqual([
+      "actions",
+      "c-cpp",
+      "javascript-typescript",
+      "python",
+      "rust",
+    ])
+
+    const initStep = analyze.steps.find((step) => step.uses?.startsWith("github/codeql-action/init@"))
+    const analyzeStep = analyze.steps.find((step) => step.uses?.startsWith("github/codeql-action/analyze@"))
+    expect(initStep?.with).toEqual({
+      languages: "${{ matrix.language }}",
+      "build-mode": "none",
+      "config-file": "./.github/codeql/codeql-config.yml",
+    })
+    expect(analyzeStep?.with).toEqual({
+      category: "/language:${{ matrix.language }}",
+    })
+
+    const parsedConfig = yaml.parse(readFileSync(codeqlConfigPath, "utf8"), { uniqueKeys: true }) as Record<string, unknown>
+    expect(parsedConfig["disable-default-queries"]).toBeUndefined()
+    expect(parsedConfig.paths).toBeUndefined()
+    expect(parsedConfig.queries).toBeUndefined()
+    expect(parsedConfig.packs).toBeUndefined()
+    expect(parsedConfig["query-filters"]).toBeUndefined()
+    const pathsIgnore = parsedConfig["paths-ignore"] as string[]
+    expect(pathsIgnore).toEqual([
+      "src/**/*.test.*",
+      "tests/**",
+      "src/web/test-runtime/**",
+      "src/storybook/**",
+      "src/videos/**",
+      "assets/**",
+    ])
+
+    const isIgnored = (filePath: string) => pathsIgnore.some((pattern) => matchesGlob(filePath, pattern))
+    for (const excluded of [
+      "src/daemon/agent-driver/src/internal/sdk-quota-worker.test.ts",
+      "src/web/src/components/ui/number-ticker.dom.test.tsx",
+      "tests/utils/package.json",
+      "src/web/test-runtime/setup.ts",
+      "src/storybook/stories/button.stories.tsx",
+      "src/videos/gtm/scripts/audio_tracks.py",
+      "assets/logo.png",
+    ]) {
+      expect(isIgnored(excluded), `expected excluded: ${excluded}`).toBe(true)
+    }
+    for (const retained of [
+      "scripts/ci/contracts/workflow-contract.test.ts",
+      "scripts/ci/release/verify-android-bundle.py",
+      "scripts/ci/runners/changed-scopes.mjs",
+      "src/daemon/agent-driver/src/internal/kill-tree.ts",
+      "src/web/src/lib/theme/text-scale.ts",
+      "src/desktop/src-tauri/src/startup_log_ios.c",
+    ]) {
+      expect(isIgnored(retained), `expected retained: ${retained}`).toBe(false)
+    }
   })
 })

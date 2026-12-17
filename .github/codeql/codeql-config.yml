@@ -1,0 +1,11 @@
+name: "Alook CodeQL Config"
+
+# Omit queries, packs, query-filters, and disable-default-queries so CodeQL
+# runs the default code-scanning suite and preserves overlay-base mode.
+paths-ignore:
+  - "src/**/*.test.*"
+  - "tests/**"
+  - "src/web/test-runtime/**"
+  - "src/storybook/**"
+  - "src/videos/**"
+  - "assets/**"
