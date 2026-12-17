@@ -3814,7 +3814,6 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
         let android_activity = include_str!("../gen/android/app/src/main/java/ai/alook/android/MainActivity.kt");
         assert!(android_activity.contains("webView.removeJavascriptInterface(\"ipc\")"));
         assert!(android_activity.contains("AndroidNativeBridge.shouldDispatchMainFrameIpc"));
-        assert!(android_activity.contains("Rust.ipc(rustWebView.id, currentUrl, payload)"));
 
         let android_gradle = include_str!("../gen/android/app/build.gradle.kts");
         assert!(android_gradle.contains("wireGeneratedWebViewSecurity(generatedWebView, generatedIpc)"));

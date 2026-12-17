@@ -56,6 +56,9 @@ class MainActivity : TauriActivity() {
     }
     private var startupAttachListener: View.OnAttachStateChangeListener? = null
     private val mobileShareImageDocumentOwner = MobileShareImageDocumentOwner(this)
+    private val ipcDispatcher = AndroidNativeBridge.IpcDispatcher { webViewId, currentUrl, payload ->
+        Rust.ipc(webViewId, currentUrl, payload)
+    }
 
     companion object {
         const val COLOR_LIGHT = "#FAF6EE"
@@ -164,6 +167,7 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onDestroy() {
+        ipcDispatcher.shutdown()
         clearStartupAttachListener()
         pendingCrashNavigationUrl = null
         activeReplyProxy = null
@@ -199,6 +203,7 @@ class MainActivity : TauriActivity() {
         activeReplyProxy = null
         mainWebView?.removeOnLayoutChangeListener(gestureLayoutListener)
         mainWebView = webView
+        val ipcGeneration = ipcDispatcher.invalidate()
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.addOnLayoutChangeListener(gestureLayoutListener)
         ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
@@ -255,7 +260,8 @@ class MainActivity : TauriActivity() {
                     ) {
                         return@addWebMessageListener
                     }
-                    Rust.ipc(rustWebView.id, currentUrl, payload)
+                    val webViewId = rustWebView.id
+                    ipcDispatcher.enqueue(ipcGeneration, webViewId, currentUrl, payload)
                 }
             }
             WebViewCompat.addWebMessageListener(
@@ -304,6 +310,7 @@ class MainActivity : TauriActivity() {
     internal fun handleWebViewRenderProcessGone(deadWebView: WebView) {
         runOnUiThread {
             if (isDestroyed || isFinishing || mainWebView !== deadWebView) return@runOnUiThread
+            ipcDispatcher.shutdown()
             clearStartupAttachListener()
             activeReplyProxy = null
             deadWebView.removeOnLayoutChangeListener(gestureLayoutListener)

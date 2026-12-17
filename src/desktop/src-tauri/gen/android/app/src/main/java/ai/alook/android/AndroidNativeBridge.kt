@@ -1,5 +1,10 @@
 package ai.alook.android
 
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicLong
+
 object AndroidNativeBridge {
     const val BRIDGE_NAME = "alookNativeBridge"
     const val DEFAULT_KEYBOARD_EASING = "cubic-bezier(0.2, 0, 0, 1)"
@@ -77,6 +82,41 @@ object AndroidNativeBridge {
         fun clear() {
             active.clear()
             preAnimationInsets.clear()
+        }
+    }
+
+    const val IPC_DISPATCH_THREAD_NAME = "alook-ipc-dispatch"
+
+    class IpcDispatcher(
+        private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, IPC_DISPATCH_THREAD_NAME).apply { isDaemon = true }
+        },
+        private val dispatch: (webViewId: String, currentUrl: String, payload: String) -> Unit,
+    ) {
+        @Volatile
+        private var isShutdown = false
+        private val generation = AtomicLong(0L)
+
+        fun invalidate(): Long = generation.incrementAndGet()
+
+        fun enqueue(expectedGeneration: Long, webViewId: String, currentUrl: String, payload: String): Boolean {
+            if (isShutdown || generation.get() != expectedGeneration) return false
+            return try {
+                executor.execute {
+                    if (isShutdown || generation.get() != expectedGeneration) return@execute
+                    dispatch(webViewId, currentUrl, payload)
+                }
+                true
+            } catch (_: RejectedExecutionException) {
+                false
+            }
+        }
+
+        fun shutdown() {
+            if (isShutdown) return
+            isShutdown = true
+            generation.incrementAndGet()
+            executor.shutdownNow()
         }
     }
 
