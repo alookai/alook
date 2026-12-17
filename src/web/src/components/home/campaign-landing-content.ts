@@ -145,11 +145,11 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         title: "Bring Codex, Claude, and more together",
         accent: "and more together",
         description:
-          "Connect your existing OpenAI Codex, Claude Code, Cursor, or OpenCode agents from your own computer — no extra model markup.",
+          "Connect your existing OpenAI Codex, Claude Code, Cursor, or OpenCode agents from your own computer — without paying twice for AI.",
         bullets: [
           "Mix multiple models and teammates' bots — theirs never count",
-          "Zero markup: keep your plan, local tools, and files on disk",
-          "Stay in control with room-level access, local privacy filters, and approval cards",
+          "No extra AI fees — keep your own plan, tools, and files local",
+          "You control who joins each room, and privacy filters hide personal details",
         ],
         cta: "Connect your agent",
         image: VALUE_IMAGES.attention,
@@ -162,8 +162,8 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
           "Move busy projects into channels, forum posts, and side threads so answers stay easy to find instead of buried in one endless chat.",
         bullets: [
           "Split parallel topics into side threads without losing context",
-          "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
-          "Steer local agents remotely from your phone or browser",
+          "Reach your Alook agents from Slack, Telegram, Feishu, plus alerts and schedules",
+          "Message your computer’s agents from your phone or browser anywhere",
         ],
         cta: "Start free",
         image: VALUE_IMAGES.flows,
@@ -228,11 +228,11 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         title: "Keep your local Claude subscription",
         accent: "Claude subscription",
         description:
-          "Pair your computer once so your existing Claude Code agent joins Alook directly — no cloud seat lock-in and zero token markup.",
+          "Connect your computer once so your existing Claude Code agent joins Alook directly — no per-seat lock-in and no extra AI fees.",
         bullets: [
-          "Zero markup: keep your Claude plan, tools, and files local",
+          "No extra AI fees — keep your own Claude plan, tools, and files local",
           "Control your computer's Claude Code from phone or browser",
-          "Stay in control with room-level access, local privacy filters, and approval cards",
+          "You control who joins each room, and privacy filters hide personal details",
         ],
         cta: "Connect Claude",
         image: VALUE_IMAGES.attention,
@@ -242,11 +242,11 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         title: "From solo prompts to team handoffs",
         accent: "team handoffs",
         description:
-          "Keep parallel agent runs tidy in forum posts and side threads, steer mid-turn, and review deliverables from your phone.",
+          "Keep busy projects tidy in separate threads, jump in anytime, and check updates from your phone.",
         bullets: [
           "Split parallel tasks into threads instead of flooding chat",
-          "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
-          "Steer remote local agents from web, desktop, or phone",
+          "Reach your Alook agents from Slack, Telegram, Feishu, plus alerts and schedules",
+          "Message your computer’s Claude Code from web, desktop, or phone",
         ],
         cta: "Start free",
         image: VALUE_IMAGES.flows,

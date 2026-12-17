@@ -41,7 +41,7 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     description: "Long discussions stay readable instead of getting buried in chat.",
     bullets: [
       "Split busy topics into forum posts and side threads",
-      "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
+      "Reach your Alook agents from Slack, Telegram, Feishu, plus alerts and schedules",
       "Track replies and mentions in one inbox without scrolling back",
     ],
     cta: "Start a channel",

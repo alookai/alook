@@ -112,7 +112,8 @@ describe("CampaignLandingPage render", () => {
       const bodyText = doc.body.textContent ?? ""
       expect(bodyText).not.toMatch(/folder sandbox/i)
       expect(bodyText).not.toMatch(/\b3 bots\b/i)
-      expect(bodyText).toContain("room-level access, local privacy filters, and approval cards")
+      expect(bodyText).toContain("You control who joins each room, and privacy filters hide personal details")
+      expect(bodyText).not.toMatch(/approval cards/i)
       expect(doc.querySelector(".uppercase")).toBeNull()
     } finally {
       dom.window.close()

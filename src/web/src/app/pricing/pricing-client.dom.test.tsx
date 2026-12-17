@@ -238,7 +238,7 @@ it("shows machine and bot allowances supplied by the catalog with plain-English 
   expect(ui.getByText("Unlimited servers & members")).toBeInTheDocument()
   expect(ui.getByText("Any human ↔ any bot")).toBeInTheDocument()
   expect(ui.getByText("Remote local agents")).toBeInTheDocument()
-  expect(ui.getByText("IM bridges, triggers & schedules")).toBeInTheDocument()
+  expect(ui.getByText("Reach agents in other apps, alerts & schedules")).toBeInTheDocument()
   expect(ui.getByText(/Free \(\$0\) gives 3 agents \/ 1 machine/)).toBeInTheDocument()
 })
 

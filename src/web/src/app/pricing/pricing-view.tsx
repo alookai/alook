@@ -156,7 +156,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
           <Check size={16} className={styles.includedIcon} aria-hidden="true" />
-          <strong>IM bridges, triggers &amp; schedules</strong>
+          <strong>Reach agents in other apps, alerts &amp; schedules</strong>
         </li>
       </ul>
     </section>

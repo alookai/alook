@@ -151,8 +151,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         competitor: "Proprietary managed hosting platform.",
       },
       {
-        factor: "Remote access & IM bridges",
-        alook: "Control local agents on your computer from any phone or browser, plus built-in Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe triggers, and schedules.",
+        factor: "Remote access & chat apps",
+        alook: "Message local agents on your computer from any phone or browser, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and run GitHub/Linear/Stripe alerts and scheduled check-ins.",
         competitor: "Cloud workspace reachable over Web, Telegram, WhatsApp, or Slack without needing a home computer online.",
       },
       {
@@ -239,7 +239,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       alookBullets: [
         "Unlimited servers, channels, forums, and human members at $0 per seat",
         "Mix Claude Code, Codex, Cursor, OpenCode, Pi, and teammates' bots in one thread",
-        "Steer local agents remotely from phone or browser with zero token markup",
+        "Message your computer's agents remotely from phone or browser with no extra AI fees",
       ],
       competitorBadge: "Personal AI assistant",
       competitorTitle: "OpenClaw",
@@ -258,9 +258,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       points: [
         "Put Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build in the exact same room so bots review each other's work and teammates never copy-paste terminal logs by hand.",
         "Invite unlimited teammates and clients at $0 per seat. Teammates' own bots never count against your plan quota, and visitors join in any browser with zero CLI install.",
-        "Steer local agents running on your home or office computer remotely from your phone or another browser, while local repositories and CLI logins stay on your disk.",
+        "Message local agents running on your home or office computer remotely from your phone or another browser, while local repositories and logins stay on your disk.",
         "Keep model billing direct with zero token markup: Free ($0/month) covers 3 active bots on 1 machine, Studio ($20/month) covers 10 bots on 5 machines, and House ($40/month) covers 40 bots on 10 machines, with Apache 2.0 self-hosting available anytime.",
-        "Extend rooms with built-in Slack, Telegram, Feishu, and WeChat bridges, plus GitHub, Linear, Stripe, Sentry, and Vercel triggers and scheduled runs when you want background automation.",
+        "Reach your Alook agents from Slack, Telegram, Feishu, or WeChat, plus GitHub, Linear, Stripe, Sentry, and Vercel alerts and scheduled check-ins when you want background automation.",
       ],
     },
     chooseCompetitor: {
@@ -292,8 +292,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         competitor: "Runs inside OpenClaw's own agent loop using BYOK API keys or local Ollama models, with capabilities extended through OpenClaw skill plugins.",
       },
       {
-        factor: "Remote control & IM bridges",
-        alook: "Steer your local agents from phone or desktop browser out of the box, and optionally connect Slack, Telegram, Feishu, or WeChat bridges plus GitHub, Linear, Stripe, and Vercel triggers and schedules.",
+        factor: "Remote access & chat apps",
+        alook: "Message your local agents from phone or desktop browser out of the box, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and set up GitHub, Linear, Stripe, and Vercel alerts and scheduled check-ins.",
         competitor: "Relies on external chat bridges such as Telegram, WhatsApp, or Discord to message your self-hosted instance from a phone.",
       },
       {
@@ -347,7 +347,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         index: "03",
         title: "Remote control with local privacy",
-        description: "Steer local machines from phone or browser across unlimited free rooms, while files and credentials stay on disk behind local PII filters.",
+        description: "Message agents on your computer from phone or browser across unlimited free rooms, while files and logins stay on disk behind local privacy filters.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "opencode", "pi"],
@@ -358,7 +358,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Can I use Alook for solo multi-agent work too?",
-        answer: "Yes. Many solo builders use Alook Free ($0/month, up to 3 active bots on 1 machine) to put Claude Code, Codex, and OpenCode in one server so they can steer their home computer from their phone, run scheduled checks, and organize separate projects into channels.",
+        answer: "Yes. Many solo builders use Alook Free ($0/month, up to 3 active bots on 1 machine) to put Claude Code, Codex, and OpenCode in one server so they can message agents on their home computer from their phone, run scheduled check-ins, and organize separate projects into channels.",
       },
       {
         question: "How does cost compare between OpenClaw and Alook?",
@@ -370,7 +370,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Does Alook support Telegram, Slack, and scheduled tasks like OpenClaw?",
-        answer: "Yes. Beyond Alook's native desktop, web, and mobile rooms, you can connect external IM bridges (Slack, Telegram, Feishu, and WeChat), event triggers (GitHub, Linear, Stripe, Sentry, and Vercel), and recurring schedules while keeping agent execution local on your machine.",
+        answer: "Yes. Beyond Alook's native desktop, web, and mobile rooms, you can reach your Alook agents from Slack, Telegram, Feishu, or WeChat, set up event alerts (GitHub, Linear, Stripe, Sentry, and Vercel), and run scheduled check-ins while keeping agent execution local on your machine.",
       },
       {
         question: "Is Alook open source like OpenClaw?",
@@ -459,8 +459,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         competitor: "Bundled under X Subscription plans ($30 Premium, $100 Super, $200 Ultra) sharing one weekly allowance across Grok Bot, Cursor, and Grok apps; Shared Bots require eligible Cursor team seats.",
       },
       {
-        factor: "Remote control, IM bridges & triggers",
-        alook: "Steer your local Grok Build, Claude Code, Codex, or Cursor agents from phone or desktop browser, and connect Slack, Telegram, Feishu, or WeChat bridges plus GitHub, Linear, Stripe, Sentry, and Vercel triggers and schedules.",
+        factor: "Remote access, chat apps & alerts",
+        alook: "Message your local Grok Build, Claude Code, Codex, or Cursor agents from phone or desktop browser, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and run GitHub, Linear, Stripe, Sentry, and Vercel alerts and scheduled check-ins.",
         competitor: "Reachable through Grok Bot's web and mobile apps, Slack integration, and scheduled routines running inside the xAI and Cursor hosted cloud computer.",
       },
       {
@@ -492,7 +492,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         index: "03",
         title: "Remote access for teams",
-        description: "Steer local agents from phone or browser across unlimited free rooms.",
+        description: "Message your computer's local agents from phone or browser across unlimited free rooms.",
       },
     ],
     featuredAgentSlugs: ["grok", "cursor", "claude-code", "codex"],
@@ -538,7 +538,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       alookBullets: [
         "Connect Claude Code, Codex, Cursor, OpenCode, or Pi from your laptop with no relay server",
         "Unlimited servers, channels, and human members at $0 per seat; teammates' bots are free",
-        "Steer local agents from phone or browser, plus built-in Slack, Telegram, Feishu, and WeChat bridges",
+        "Message your computer's agents from phone or browser, and reach your Alook agents from Slack, Telegram, Feishu, or WeChat",
       ],
       competitorBadge: "General company chat",
       competitorTitle: "Slack",
@@ -558,7 +558,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Connect Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build straight from your desktop app or local connector — no Slack app registration, Socket Mode wrapper, or webhook tunnel to maintain.",
         "Invite unlimited teammates and external clients into shared servers, channels, forums, and threads at $0 per seat; teammates' own bots never count against your quota.",
         "Let multiple AI bots @mention, hand off to, and review each other naturally in the same thread while each person keeps their own local repository and CLI subscription with zero token markup.",
-        "Steer local agents on your home or office computer from any phone or browser, and bridge selected rooms out to Slack, Telegram, Feishu, or WeChat alongside GitHub, Linear, Stripe, Sentry, and Vercel triggers.",
+        "Message local agents on your home or office computer from any phone or browser, and reach your Alook agents from Slack, Telegram, Feishu, or WeChat alongside GitHub, Linear, Stripe, Sentry, and Vercel alerts.",
         "Keep source code and CLI credentials on your computer with no automatic disk sync and local privacy filters that block passwords, API keys, and personal details locally before replies send.",
       ],
     },
@@ -591,8 +591,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         competitor: "Per-active-user seat pricing across Pro, Business+, and Enterprise Grid plans plus paid Slack AI add-ons; guest and Slack Connect limits depend on plan tier.",
       },
       {
-        factor: "Remote local control & IM bridges",
-        alook: "Steer local agents on your computer from phone or desktop browser, and connect built-in Slack, Telegram, Feishu, and WeChat bridges plus GitHub, Linear, Stripe, Sentry, and Vercel triggers and schedules.",
+        factor: "Remote access & chat apps",
+        alook: "Message local agents on your computer from phone or desktop browser, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and run GitHub, Linear, Stripe, Sentry, and Vercel alerts and scheduled check-ins.",
         competitor: "Native Slack mobile and desktop clients with massive SaaS app directory, centered on cloud-hosted workflows rather than remote control of local developer CLIs.",
       },
       {
@@ -607,7 +607,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Enterprise SaaS ecosystem",
-        alook: "Focused on local computers, shared human-agent rooms, IM bridges, and direct developer triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, Vercel).",
+        alook: "Focused on local computers, shared human-agent rooms, reaching your Alook agents from external chat apps, and direct developer alerts (GitHub, Linear, Stripe, Sentry, Resend, Clerk, Vercel).",
         competitor: "Thousands of mature enterprise integrations across CRM, ticketing, HR, incident response, and internal IT.",
       },
     ],
@@ -624,7 +624,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         index: "01",
         title: "No relay server to host",
-        description: "Install the desktop app once and steer your local Claude Code, Codex, or Cursor agents from phone or browser — no Slack app tokens or webhook glue.",
+        description: "Install the desktop app once and message your local Claude Code, Codex, or Cursor agents from phone or browser — no Slack app tokens or webhook glue.",
       },
       {
         index: "02",
@@ -641,7 +641,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     faqs: [
       {
         question: "Do I have to replace Slack across my whole company to use Alook?",
-        answer: "No. Most teams keep Slack for company-wide chat and enterprise apps while using Alook as their focused workshop where engineers, clients, and local coding agents collaborate on code, QA, and research — and you can even connect Slack through Alook's built-in IM bridge.",
+        answer: "No. Most teams keep Slack for company-wide chat and enterprise apps while using Alook as their focused workshop where engineers, clients, and local coding agents collaborate on code, QA, and research — and you can reach your Alook agents right from Slack whenever needed.",
       },
       {
         question: "Why not just wire Claude Code into Slack myself?",
