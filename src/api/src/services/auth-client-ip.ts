@@ -1,33 +1,17 @@
-import { clampRateLimitWindowMs, RATE_LIMITS } from "@alook/shared"
+import { resolveEnvRateLimitPolicy } from "@alook/shared"
 import { sha256Hex } from "./native-oauth"
-
-const DEFAULT_OTP_IP_RATE_LIMIT_MAX = RATE_LIMITS["auth:otpSendIp"].max
-const DEFAULT_OTP_IP_RATE_LIMIT_WINDOW_SEC = Math.round(
-  RATE_LIMITS["auth:otpSendIp"].windowMs / 1000,
-)
 
 const IPV4_OCTET_PATTERN = /^(?:0|[1-9]\d{0,2})$/
 const IPV6_GROUP_PATTERN = /^[0-9a-f]{1,4}$/i
-
-export function parseStrictPositiveInt(raw: string | undefined, fallback: number): number {
-  const trimmed = raw?.trim()
-  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback
-  const parsed = Number.parseInt(trimmed, 10)
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
-}
 
 export function getAuthOtpIpRateLimitPolicy(env: {
   AUTH_OTP_IP_RATE_LIMIT_MAX?: string
   AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC?: string
 }): { max: number; windowMs: number } {
-  const rawWindowSec = parseStrictPositiveInt(
-    env.AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC,
-    DEFAULT_OTP_IP_RATE_LIMIT_WINDOW_SEC,
-  )
-  return {
-    max: parseStrictPositiveInt(env.AUTH_OTP_IP_RATE_LIMIT_MAX, DEFAULT_OTP_IP_RATE_LIMIT_MAX),
-    windowMs: clampRateLimitWindowMs("auth:otpSendIp", rawWindowSec * 1000),
-  }
+  return resolveEnvRateLimitPolicy("auth:otpSendIp", {
+    max: env.AUTH_OTP_IP_RATE_LIMIT_MAX,
+    windowSec: env.AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC,
+  })
 }
 
 function parseIpv4Octets(value: string): [number, number, number, number] | null {

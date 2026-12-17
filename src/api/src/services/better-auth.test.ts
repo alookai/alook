@@ -42,6 +42,32 @@ function makeEnv(overrides: Partial<ApiBetterAuthEnv> = {}): ApiBetterAuthEnv {
   }
 }
 
+function createOtpBeforeHook(
+  envOverrides: Partial<ApiBetterAuthEnv>,
+  deps: { checkRateLimit?: unknown; dohFetch?: unknown },
+) {
+  const capture = vi.fn((options: unknown) => options)
+  createAuth(makeEnv({ NODE_ENV: "production", ...envOverrides }), {
+    betterAuth: capture as never,
+    getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+    ...deps,
+  } as never)
+  const { hooks } = capture.mock.calls[0]?.[0] as {
+    hooks: { before: (ctx: { path: string; body: Record<string, unknown>; headers: Headers; request: Request }) => Promise<void> }
+  }
+  return (email: string, ip = "198.51.100.42") => {
+    const request = new Request("https://alook.ai/api/auth/email-otp/send-verification-otp", {
+      headers: { "CF-Connecting-IP": ip },
+    })
+    return hooks.before({
+      path: "/email-otp/send-verification-otp",
+      body: { email, type: "sign-in" },
+      headers: request.headers,
+      request,
+    })
+  }
+}
+
 describe("createAuth anti-abuse & forensic hardening", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -74,73 +100,30 @@ describe("createAuth anti-abuse & forensic hardening", () => {
   })
 
   it("enforces non-major domain OTP rate limit while exempting major providers and folds Gmail/Googlemail aliases into one canonical auth:otpSend bucket", async () => {
-    const capture = vi.fn((options: unknown) => options)
     const rateCalls: Array<{ name: string; key: string }> = []
-    const mockRate = vi.fn(async (_env: unknown, name: string, key: string) => {
-      rateCalls.push({ name, key })
-      if (name === "auth:otpSendDomain" && rateCalls.filter((c) => c.name === "auth:otpSendDomain").length > 1) {
-        return { allowed: false as const, retryAfterSec: 1800 }
-      }
-      return { allowed: true as const }
-    })
-    const mockDoh = vi.fn(async () =>
-      Response.json({ Status: 0, Answer: [{ type: 15, data: "10 mx.custom-catchall.io." }] }),
-    )
-
-    createAuth(makeEnv({ NODE_ENV: "production" }), {
-      betterAuth: capture as never,
-      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
-      checkRateLimit: mockRate as never,
-      dohFetch: mockDoh as never,
+    const sendOtp = createOtpBeforeHook({}, {
+      checkRateLimit: vi.fn(async (_env: unknown, name: string, key: string) => {
+        rateCalls.push({ name, key })
+        if (name === "auth:otpSendDomain" && rateCalls.filter((c) => c.name === "auth:otpSendDomain").length > 1) {
+          return { allowed: false as const, retryAfterSec: 1800 }
+        }
+        return { allowed: true as const }
+      }),
+      dohFetch: vi.fn(async () =>
+        Response.json({ Status: 0, Answer: [{ type: 15, data: "10 mx.custom-catchall.io." }] }),
+      ),
     })
 
-    const options = capture.mock.calls[0]?.[0] as {
-      hooks: {
-        before: (ctx: {
-          path: string
-          body: Record<string, unknown>
-          headers: Headers
-          request: Request
-        }) => Promise<void>
-      }
-    }
-
-    const req = new Request("https://alook.ai/api/auth/email-otp/send-verification-otp", {
-      headers: { "CF-Connecting-IP": "198.51.100.42" },
-    })
-
-    await options.hooks.before({
-      path: "/email-otp/send-verification-otp",
-      body: { email: "a.b+1@gmail.com", type: "sign-in" },
-      headers: req.headers,
-      request: req,
-    })
-    await options.hooks.before({
-      path: "/email-otp/send-verification-otp",
-      body: { email: "AB@googlemail.com", type: "sign-in" },
-      headers: req.headers,
-      request: req,
-    })
+    await sendOtp("a.b+1@gmail.com")
+    await sendOtp("AB@googlemail.com")
 
     const emailKeys = rateCalls.filter((c) => c.name === "auth:otpSend").map((c) => c.key)
     expect(emailKeys).toHaveLength(2)
     expect(emailKeys[0]).toBe(emailKeys[1])
     expect(rateCalls.filter((c) => c.name === "auth:otpSendDomain")).toHaveLength(0)
 
-    await options.hooks.before({
-      path: "/email-otp/send-verification-otp",
-      body: { email: "u1@custom-catchall.io", type: "sign-in" },
-      headers: req.headers,
-      request: req,
-    })
-    await expect(
-      options.hooks.before({
-        path: "/email-otp/send-verification-otp",
-        body: { email: "u2@custom-catchall.io", type: "sign-in" },
-        headers: req.headers,
-        request: req,
-      }),
-    ).rejects.toMatchObject({ statusCode: 429 })
+    await sendOtp("u1@custom-catchall.io")
+    await expect(sendOtp("u2@custom-catchall.io")).rejects.toMatchObject({ statusCode: 429 })
     expect(rateCalls.filter((c) => c.name === "auth:otpSendDomain")).toHaveLength(2)
 
     // Existing registered user on a non-major custom domain bypasses auth:otpSendDomain
@@ -152,28 +135,14 @@ describe("createAuth anti-abuse & forensic hardening", () => {
       isBot: false,
       deletedAt: null,
     })
-    await expect(
-      options.hooks.before({
-        path: "/email-otp/send-verification-otp",
-        body: { email: "alice@acme.io", type: "sign-in" },
-        headers: req.headers,
-        request: req,
-      }),
-    ).resolves.toBeUndefined()
+    await expect(sendOtp("alice@acme.io")).resolves.toBeUndefined()
     expect(rateCalls.filter((c) => c.name === "auth:otpSendDomain")).toHaveLength(
       domainCallsBeforeExisting,
     )
 
     // New unknown address on the same custom domain still consumes and hits auth:otpSendDomain.
     mockGetUserByEmailInternal.mockResolvedValueOnce(null)
-    await expect(
-      options.hooks.before({
-        path: "/email-otp/send-verification-otp",
-        body: { email: "new@acme.io", type: "sign-in" },
-        headers: req.headers,
-        request: req,
-      }),
-    ).rejects.toMatchObject({ statusCode: 429 })
+    await expect(sendOtp("new@acme.io")).rejects.toMatchObject({ statusCode: 429 })
     expect(rateCalls.filter((c) => c.name === "auth:otpSendDomain")).toHaveLength(
       domainCallsBeforeExisting + 1,
     )
@@ -285,43 +254,21 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     expect(await opts.databaseHooks.session.create.before({ userId: "u_1" })).toBe(false)
   })
 
-  it("clamps oversized or invalid AUTH_OTP_RATE_LIMIT_WINDOW_SEC and AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC overrides before calling checkRateLimit", async () => {
-    const capture = vi.fn((options: unknown) => options)
-    const calls: Array<{ name: string; overrides?: { windowMs?: number; max?: number } }> = []
-    const mockRate = vi.fn(async (_env: unknown, name: string, _key: string, overrides?: { windowMs?: number; max?: number }) => {
-      calls.push({ name, overrides })
-      return { allowed: true as const }
-    })
-
-    createAuth(
-      makeEnv({
-        NODE_ENV: "production",
-        AUTH_OTP_RATE_LIMIT_WINDOW_SEC: "3600",
-        AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC: "86400",
-      }),
-      {
-        betterAuth: capture as never,
-        getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
-        checkRateLimit: mockRate as never,
-      },
-    )
-
-    const options = capture.mock.calls[0]?.[0] as {
-      hooks: {
-        before: (ctx: { path: string; body: Record<string, unknown>; headers: Headers; request: Request }) => Promise<void>
-      }
+  it("clamps oversized and invalid AUTH_OTP*_WINDOW_SEC overrides before calling checkRateLimit", async () => {
+    for (const [envOverrides, expectedEmail, expectedIp] of [
+      [{ AUTH_OTP_RATE_LIMIT_WINDOW_SEC: "3600", AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC: "86400" }, { windowMs: 60_000, max: 5 }, { windowMs: 3_600_000, max: 20 }],
+      [{ AUTH_OTP_RATE_LIMIT_WINDOW_SEC: "-5", AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC: "bad" }, { windowMs: 60_000, max: 5 }, { windowMs: 600_000, max: 20 }],
+    ] as const) {
+      const calls: Array<{ name: string; overrides?: unknown }> = []
+      const sendOtp = createOtpBeforeHook(envOverrides, {
+        checkRateLimit: async (_e: unknown, name: string, _k: string, overrides?: unknown) => {
+          calls.push({ name, overrides })
+          return { allowed: true as const }
+        },
+      })
+      await sendOtp("alice@gmail.com", "198.51.100.55")
+      expect(calls.find((c) => c.name === "auth:otpSend")?.overrides).toEqual(expectedEmail)
+      expect(calls.find((c) => c.name === "auth:otpSendIp")?.overrides).toEqual(expectedIp)
     }
-    const req = new Request("https://alook.ai/api/auth/email-otp/send-verification-otp", {
-      headers: { "CF-Connecting-IP": "198.51.100.55" },
-    })
-    await options.hooks.before({
-      path: "/email-otp/send-verification-otp",
-      body: { email: "alice@gmail.com", type: "sign-in" },
-      headers: req.headers,
-      request: req,
-    })
-
-    expect(calls.find((c) => c.name === "auth:otpSend")?.overrides).toEqual({ windowMs: 60_000, max: 5 })
-    expect(calls.find((c) => c.name === "auth:otpSendIp")?.overrides).toEqual({ windowMs: 3_600_000, max: 20 })
   })
 })

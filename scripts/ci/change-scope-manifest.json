@@ -877,6 +877,7 @@
         "src/shared/src/lib/rate-limits.ts",
         "src/shared/src/community/rate-limit.ts",
         "src/api/src/",
+        "src/ws-do/src/rate-limit-do.ts",
         "src/ws-do/src/rate-limit-sharding.ts",
         "src/ws-do/src/routes/rate-limit.ts"
       ]

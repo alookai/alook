@@ -507,7 +507,7 @@ export type { LogLevel, LoggerOptions } from "./logger";
 export {
   RATE_LIMITS,
   SHARDED_RATE_LIMIT_WINDOW_MAX_MS,
-  clampRateLimitWindowMs,
+  resolveEnvRateLimitPolicy,
   resolveRateLimitMaxWindowMs,
 } from "./lib/rate-limits";
 export type { RateLimitName, RateLimitPolicy, RateLimitResult } from "./lib/rate-limits";

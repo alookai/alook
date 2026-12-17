@@ -25,6 +25,7 @@ const MAX_POLICY_WINDOW_MS = 3_600_000
 
 type KeyAudit = { usesRawIp: boolean; usesHashedIp: boolean }
 type RateLimitViolation = { file: string; line: number; policy: string | null; reason: string }
+type ImportAliases = Map<string, string>
 const EMPTY_AUDIT: KeyAudit = { usesRawIp: false, usesHashedIp: false }
 
 function mergeAudits(items: Iterable<KeyAudit>): KeyAudit {
@@ -49,9 +50,24 @@ function collectTsFiles(dir: string, out: string[] = []): string[] {
   return out
 }
 
-function calleeName(expr: ts.Expression): string | null {
-  if (ts.isIdentifier(expr)) return expr.text
-  return ts.isPropertyAccessExpression(expr) ? expr.name.text : null
+function collectImportAliases(sourceFile: ts.SourceFile): ImportAliases {
+  const aliases: ImportAliases = new Map()
+  for (const stmt of sourceFile.statements) {
+    if (!ts.isImportDeclaration(stmt)) continue
+    const bindings = stmt.importClause?.namedBindings
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const el of bindings.elements) {
+        if (!el.isTypeOnly && el.propertyName) aliases.set(el.name.text, el.propertyName.text)
+      }
+    }
+  }
+  return aliases
+}
+
+function canonicalCalleeName(expr: ts.Expression, aliases: ImportAliases): string | null {
+  if (ts.isIdentifier(expr)) return aliases.get(expr.text) ?? expr.text
+  if (ts.isPropertyAccessExpression(expr)) return expr.name.text
+  return null
 }
 
 function collectFunctionReturns(sourceFile: ts.SourceFile): Map<string, ts.Expression[]> {
@@ -100,8 +116,8 @@ function collectEnclosingVars(callNode: ts.CallExpression): Map<string, ts.Expre
   return vars
 }
 
-function isRawIpHeaderRead(node: ts.CallExpression): boolean {
-  const name = calleeName(node.expression)
+function isRawIpHeaderRead(node: ts.CallExpression, aliases: ImportAliases): boolean {
+  const name = canonicalCalleeName(node.expression, aliases)
   const firstArg = node.arguments[0]
   return (name === "get" || name === "header")
     && Boolean(firstArg && ts.isStringLiteralLike(firstArg) && RAW_IP_HEADERS.has(firstArg.text.toLowerCase()))
@@ -111,10 +127,11 @@ function inspectKeyExpression(
   expr: ts.Expression,
   vars: Map<string, ts.Expression>,
   fnReturns: Map<string, ts.Expression[]>,
+  aliases: ImportAliases,
   depth = 0,
 ): KeyAudit {
   if (depth > 5) return EMPTY_AUDIT
-  const next = (sub: ts.Expression) => inspectKeyExpression(sub, vars, fnReturns, depth + 1)
+  const next = (sub: ts.Expression) => inspectKeyExpression(sub, vars, fnReturns, aliases, depth + 1)
   if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr) || ts.isAwaitExpression(expr)) {
     return next(expr.expression)
   }
@@ -129,9 +146,11 @@ function inspectKeyExpression(
   if (ts.isConditionalExpression(expr)) return mergeAudits([next(expr.whenTrue), next(expr.whenFalse)])
   if (ts.isBinaryExpression(expr)) return mergeAudits([next(expr.left), next(expr.right)])
   if (ts.isCallExpression(expr)) {
-    const name = calleeName(expr.expression)
+    const name = canonicalCalleeName(expr.expression, aliases)
     if (name && HASHED_IP_CALLEES.has(name)) return { usesRawIp: false, usesHashedIp: true }
-    if ((name && RAW_IP_CALLEES.has(name)) || isRawIpHeaderRead(expr)) return { usesRawIp: true, usesHashedIp: false }
+    if ((name && RAW_IP_CALLEES.has(name)) || isRawIpHeaderRead(expr, aliases)) {
+      return { usesRawIp: true, usesHashedIp: false }
+    }
     if (ts.isPropertyAccessExpression(expr.expression) && expr.expression.name.text === "slice") {
       return next(expr.expression.expression)
     }
@@ -157,9 +176,10 @@ function scanRateLimitCallSites(
 
   for (const { rel, text } of files) {
     const sourceFile = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    const aliases = collectImportAliases(sourceFile)
     const fnReturns = collectFunctionReturns(sourceFile)
     const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && RATE_LIMIT_CALLEES.has(calleeName(node.expression) ?? "")) {
+      if (ts.isCallExpression(node) && RATE_LIMIT_CALLEES.has(canonicalCalleeName(node.expression, aliases) ?? "")) {
         const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
         const [policyArg, keyArg] = [node.arguments[1], node.arguments[2]]
         if (!policyArg || !ts.isStringLiteralLike(policyArg)) {
@@ -173,7 +193,7 @@ function scanRateLimitCallSites(
           if (!keyArg) {
             violations.push({ file: rel, line, policy: policyName, reason: "missing rate-limit key argument" })
           } else {
-            const audit = inspectKeyExpression(keyArg, collectEnclosingVars(node), fnReturns)
+            const audit = inspectKeyExpression(keyArg, collectEnclosingVars(node), fnReturns, aliases)
             if (audit.usesRawIp) {
               violations.push({ file: rel, line, policy: policyName, reason: "raw/unhashed IP passed to checkRateLimit" })
             }
@@ -195,9 +215,9 @@ function scanRateLimitCallSites(
 }
 
 describe("rate-limit policy, sharding, and raw-IP contract", () => {
-  it("enforces bounded windows, sharded storage for every unauthenticated policy, and clamping across RATE_LIMITS", () => {
+  it("enforces bounded windows, sharded storage for all unauth & IP policies, and clamping across RATE_LIMITS", () => {
     const names = Object.keys(RATE_LIMITS) as RateLimitName[]
-    expect(names.length).toBeGreaterThanOrEqual(19)
+    expect(names.length).toBeGreaterThanOrEqual(20)
 
     for (const name of names) {
       const policy: RateLimitPolicy = RATE_LIMITS[name]
@@ -207,19 +227,19 @@ describe("rate-limit policy, sharding, and raw-IP contract", () => {
       expect(Number.isInteger(policy.max) && policy.max >= 1, `${name} max`).toBe(true)
       expect(maxWindowMs >= policy.windowMs && maxWindowMs <= MAX_POLICY_WINDOW_MS, `${name} maxWindowMs`).toBe(true)
 
-      if (policy.auth === "unauthenticated") {
-        expect(policy.storage, `${name} unauthenticated policy must use sharded storage`).toBe("sharded")
+      if (policy.auth === "unauthenticated" || policy.keyKind === "ip") {
+        expect(policy.storage, `${name} unauth/IP policy must use sharded storage`).toBe("sharded")
       }
       if (policy.storage === "sharded") {
         expect(isShardedOnlyPolicy(name), `${name} isShardedOnlyPolicy`).toBe(true)
         expect(isShardedFixedWindow(policy.windowMs, name), `${name} default window sharded`).toBe(true)
         expect(isShardedFixedWindow(maxWindowMs, name), `${name} maxWindowMs sharded`).toBe(true)
-        const overflow = Math.max(SHARDED_RATE_LIMIT_WINDOW_MAX_MS, maxWindowMs) + 1
-        expect(isShardedFixedWindow(overflow, name), `${name} overflow rejected from shard`).toBe(false)
+        expect(isShardedFixedWindow(maxWindowMs + 1, name), `${name} overflow rejected from shard`).toBe(false)
       } else {
         expect(policy.auth, `${name} durable policy must be authenticated`).toBe("authenticated")
         expect(policy.windowMs > SHARDED_RATE_LIMIT_WINDOW_MAX_MS, `${name} durable windowMs > 60s`).toBe(true)
         expect(isShardedFixedWindow(policy.windowMs, name), `${name} durable policy not sharded`).toBe(false)
+        expect(isShardedFixedWindow(10_000, name), `${name} durable policy never sharded even <= 60s`).toBe(false)
       }
 
       for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) {
@@ -237,16 +257,19 @@ describe("rate-limit policy, sharding, and raw-IP contract", () => {
     expect(unusedPolicies, "Every RATE_LIMITS entry must be referenced by at least one production caller").toEqual([])
   })
 
-  it("catches raw IP keys, user-domain IP mixing, unhashed IP-scoped callers, and unknown policy names", () => {
+  it("catches raw IP keys, user-domain IP mixing, aliased/namespace imports, and unknown policy names", () => {
     const { violations } = scanRateLimitCallSites(REPO_ROOT, {
       "src/api/src/routes/synthetic-bad.ts": `
+        import { checkRateLimit as rlCheck } from "../services/rate-limit"
+        import * as rateLimitNs from "../services/rate-limit"
+        import { resolveClientIp as rawClientIp, resolveRateLimitIpKey as hashedIp } from "../services/request-security"
         async function bad(c: any) {
-          await checkRateLimit(c.env, "newsletter:subscribe", resolveClientIp(c.req.raw))
-          await checkRateLimit(c.env, "community:pageOpen", \`invite:\${resolveClientIp(c.req.raw)}\`)
-          const hashed = await resolveRateLimitIpKey(c.req.raw, true)
-          await checkRateLimit(c.env, "community:pageOpen", hashed)
-          await checkRateLimit(c.env, "auth:nativeAttempt", c.req.raw.headers.get("cf-connecting-ip") ?? "x")
-          await checkRateLimit(c.env, "nonexistent:policy", "k")
+          await rlCheck(c.env, "newsletter:subscribe", rawClientIp(c.req.raw))
+          await rateLimitNs.checkRateLimit(c.env, "community:pageOpen", \`invite:\${rawClientIp(c.req.raw)}\`)
+          const key = await hashedIp(c.req.raw, true)
+          await rlCheck(c.env, "community:pageOpen", key)
+          await rlCheck(c.env, "auth:nativeAttempt", c.req.raw.headers.get("cf-connecting-ip") ?? "x")
+          await rateLimitNs.checkRateLimit(c.env, "nonexistent:policy", "k")
         }
       `,
     })

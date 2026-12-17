@@ -17,9 +17,11 @@
  * fails open on transport error — the DO is a strong-consistency
  * counter, not a security perimeter.
  */
+import { BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC } from "../community/bot-webhook-payload-filter"
+
 const RATE_LIMIT_MIN_WINDOW_MS = 1_000
 export const SHARDED_RATE_LIMIT_WINDOW_MAX_MS = 60_000
-const LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS = 3_600_000
+const LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS = BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC * 1_000
 
 export const RATE_LIMITS = {
   /**
@@ -46,7 +48,7 @@ export const RATE_LIMITS = {
   "auth:nativeAttempt": { windowMs: 60_000, max: 10, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:inviteJoinUser": { windowMs: 600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
-  "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true, auth: "authenticated", keyKind: "ip", storage: "durable" },
+  "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true, auth: "authenticated", keyKind: "ip", storage: "sharded" },
   "community:inviteMediaIp": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:serverCreate": { windowMs: 3_600_000, max: 5, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
   "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
@@ -77,6 +79,17 @@ export type RateLimitPolicy = {
   maxWindowMs?: number
 }
 
+export function parseStrictPositiveInt(
+  raw: string | undefined,
+  fallback: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
+  const trimmed = raw?.trim()
+  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : fallback
+}
+
 export function resolveRateLimitMaxWindowMs(name: RateLimitName): number {
   const policy: RateLimitPolicy = RATE_LIMITS[name]
   return policy.maxWindowMs ?? policy.windowMs
@@ -92,6 +105,21 @@ export function clampRateLimitWindowMs(
   }
   const maxWindowMs = resolveRateLimitMaxWindowMs(name)
   return Math.min(Math.max(Math.trunc(rawWindowMs), RATE_LIMIT_MIN_WINDOW_MS), maxWindowMs)
+}
+
+export function resolveEnvRateLimitPolicy(
+  name: RateLimitName,
+  overrides: { max?: string; windowSec?: string },
+): { max: number; windowMs: number } {
+  const policy: RateLimitPolicy = RATE_LIMITS[name]
+  const rawWindowSec = parseStrictPositiveInt(
+    overrides.windowSec,
+    Math.round(policy.windowMs / 1000),
+  )
+  return {
+    max: parseStrictPositiveInt(overrides.max, policy.max),
+    windowMs: clampRateLimitWindowMs(name, rawWindowSec * 1000),
+  }
 }
 
 export type RateLimitResult =

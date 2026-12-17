@@ -1,12 +1,10 @@
 import {
-  clampRateLimitWindowMs,
   createLogger,
   DEV_EMAIL_WORKER_URL,
-  RATE_LIMITS,
+  resolveEnvRateLimitPolicy,
   resolveMode,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import { parseStrictPositiveInt } from "./auth-client-ip"
 import { checkRateLimit, type ApiRateLimitEnv } from "./rate-limit"
 import type { ApiFetcherLike } from "./ws-do-client"
 
@@ -14,10 +12,6 @@ const log = createLogger({ service: "api-account-deletion-challenge" })
 
 const ACCOUNT_DELETION_OTP_EXPIRES_IN_SECONDS = 300
 const ACCOUNT_DELETION_OTP_MAX_ATTEMPTS = 3
-const DEFAULT_OTP_RATE_LIMIT_MAX = RATE_LIMITS["auth:accountDeletionOtp"].max
-const DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC = Math.round(
-  RATE_LIMITS["auth:accountDeletionOtp"].windowMs / 1000,
-)
 
 type RandomValues = (array: Uint32Array) => Uint32Array
 
@@ -41,20 +35,6 @@ export type ApiVerifyDeletionCodeResult =
   | { kind: "invalid" }
   | { kind: "expired" }
   | { kind: "too_many_attempts" }
-
-export function getAuthOtpRateLimitPolicy(env: {
-  AUTH_OTP_RATE_LIMIT_MAX?: string
-  AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
-}): { max: number; windowMs: number } {
-  const rawWindowSec = parseStrictPositiveInt(
-    env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
-    DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC,
-  )
-  return {
-    max: parseStrictPositiveInt(env.AUTH_OTP_RATE_LIMIT_MAX, DEFAULT_OTP_RATE_LIMIT_MAX),
-    windowMs: clampRateLimitWindowMs("auth:otpSend", rawWindowSec * 1000),
-  }
-}
 
 function renderAccountDeletionOtpEmail(otp: string): string {
   const heading = "Delete your Alook account"
@@ -178,7 +158,10 @@ export async function sendDeletionCode(
   input: { userId: string; email: string; now?: Date },
 ): Promise<ApiSendDeletionCodeResult> {
   const email = normalizeEmail(input.email)
-  const policy = getAuthOtpRateLimitPolicy(env)
+  const policy = resolveEnvRateLimitPolicy("auth:accountDeletionOtp", {
+    max: env.AUTH_OTP_RATE_LIMIT_MAX,
+    windowSec: env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
+  })
   const rate = await checkRateLimit(env, "auth:accountDeletionOtp", email, policy)
   if (!rate.allowed) return { kind: "rate_limited", retryAfter: rate.retryAfterSec }
 

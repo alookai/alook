@@ -4,9 +4,8 @@ import { APIError, createAuthMiddleware } from "better-auth/api"
 import { emailOTP, lastLoginMethod, oneTimeToken } from "better-auth/plugins"
 import { nanoid } from "nanoid"
 import { z } from "zod"
-import { clampRateLimitWindowMs, createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveMode, sanitizeCommunityName } from "@alook/shared"
+import { createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { getAuthOtpRateLimitPolicy } from "./account-deletion-challenge"
 import {
   generateAppleClientSecret,
   resolveAppleAuthConfig,
@@ -303,7 +302,10 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
 
   const mode = resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV })
   const isProd = mode === "production"
-  const otpPolicy = getAuthOtpRateLimitPolicy(env)
+  const otpPolicy = resolveEnvRateLimitPolicy("auth:otpSend", {
+    max: env.AUTH_OTP_RATE_LIMIT_MAX,
+    windowSec: env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
+  })
   const otpIpPolicy = getAuthOtpIpRateLimitPolicy(env)
   const appReviewEmailNormalized = normalizeAuthEmail(env.APP_REVIEW_EMAIL ?? "")
   const appReviewAllowEmails = isValidEmail(appReviewEmailNormalized)
@@ -453,10 +455,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
                 env,
                 "auth:otpSendIp",
                 ipKey,
-                {
-                  windowMs: clampRateLimitWindowMs("auth:otpSendIp", otpIpPolicy.windowMs),
-                  max: otpIpPolicy.max,
-                },
+                otpIpPolicy,
               )
               if (!ipRate.allowed) {
                 const secCtx = ctx.request
@@ -536,10 +535,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
             env,
             "auth:otpSend",
             emailRateKey,
-            {
-              windowMs: clampRateLimitWindowMs("auth:otpSend", otpPolicy.windowMs),
-              max: otpPolicy.max,
-            },
+            otpPolicy,
           )
           if (!rate.allowed) {
             const secCtx = ctx.request
