@@ -21,7 +21,7 @@ import {
 } from "./image-lightbox-layout"
 import { useRemoteImageAttempt } from "@/components/remote-image/remote-image-attempt"
 import { useImageLightboxZoom } from "./image-lightbox-zoom"
-import { useLightboxFlight, type LightboxCloseRunner, type LightboxTransitionKind } from "@/hooks/use-lightbox-flight"
+import { useLightboxFlight, useLightboxSession, type LightboxCloseRunner, type LightboxTransitionKind } from "@/hooks/use-lightbox-flight"
 
 function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseRunner, closing, transitionKind }: {
   image: ImagePreview
@@ -397,37 +397,12 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
 
 export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; onClose: () => void }) {
   const popupRef = useRef<HTMLDivElement>(null)
-  const closeRunnerRef = useRef<LightboxCloseRunner | null>(null)
-  const closingInFlightRef = useRef(false)
-  const [retained, setRetained] = useState(image)
-  const [closingFor, setClosingFor] = useState<ImagePreview | null>(null)
-  if (image && retained !== image) setRetained(image)
-  const displayed = image ?? retained
-  const closing = image === null || (closingFor !== null && closingFor === displayed)
-
-  const registerCloseRunner = useCallback((runner: LightboxCloseRunner | null) => {
-    closeRunnerRef.current = runner
-  }, [])
-
-  const requestClose = useCallback(() => {
-    if (closingInFlightRef.current) return
-    const result = closeRunnerRef.current?.()
-    if (!result) {
-      onClose()
-      return
-    }
-    closingInFlightRef.current = true
-    setClosingFor(displayed)
-    void result.finally(() => {
-      closingInFlightRef.current = false
-      onClose()
-    })
-  }, [displayed, onClose])
+  const { displayed, closing, generation, registerCloseRunner, requestClose, onOpenChangeComplete } = useLightboxSession(image, onClose)
 
   if (!displayed) return null
   return (
     <Dialog open={image !== null} onOpenChange={(open) => { if (!open) requestClose() }}
-      onOpenChangeComplete={(open) => { if (!open) { setRetained(null); setClosingFor(null) } }}>
+      onOpenChangeComplete={onOpenChangeComplete}>
       <DialogContent
         ref={popupRef}
         data-alook="lightbox-dialog"
@@ -439,7 +414,7 @@ export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; 
         showCloseButton={false}
       >
         <PreviewGallery
-          key={`${displayed.key ?? ""}\u0000${displayed.originalUrl}\u0000${displayed.thumbnailUrl ?? ""}\u0000${displayed.width ?? ""}\u0000${displayed.height ?? ""}`}
+          key={`${generation}\u0000${displayed.key ?? ""}\u0000${displayed.originalUrl}\u0000${displayed.thumbnailUrl ?? ""}\u0000${displayed.width ?? ""}\u0000${displayed.height ?? ""}`}
           image={displayed}
           onClose={requestClose}
           registerCloseRunner={registerCloseRunner}
