@@ -830,7 +830,7 @@ const FIND_MUTATING_FLAGS = new Set(["-delete", "-exec", "-execdir", "-ok", "-ok
 const READ_ONLY_CLI_PAIRS = new Set(["channel:list", "channel:history", "channel:member", "server:list", "server:member", "friend:list", "schedule:list", "clone:list", "page:read", "page:list", "page:preview"]);
 
 function isInvisibleOrWhitespace(code: number): boolean {
-  return code <= 0x20 || code === 0x00a0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200d) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x2060 || code === 0x3000 || code === 0xfeff;
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d) || code === 0x00a0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200d) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x2060 || code === 0x3000 || code === 0xfeff;
 }
 
 function stripInvisibleLeading(text: string): string {
