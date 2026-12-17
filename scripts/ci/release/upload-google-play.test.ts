@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -12,7 +13,7 @@ const previous = { name: "active", versionCodes: ["9"], status: "completed" }
 const oldDraft = { name: "old", versionCodes: ["8"], status: "draft" }
 const publishedDraft = { name: "0.1.63 (10)", versionCodes: ["10"], status: "draft" }
 
-function fixture(overrides: Record<number, unknown> = {}, failedAt = -1, failureResponse?: Response) {
+function fixture(overrides: Record<number, unknown> = {}, failedAt = -1, failureResponse?: Response | Error) {
   const payloads = [
     { id: "write-edit" }, { bundles: [{ versionCode: 9 }] }, { apks: [{ versionCode: 8 }] },
     { versionCode: 10, sha256: hash }, { track: "internal", releases: [previous, oldDraft] },
@@ -23,12 +24,101 @@ function fixture(overrides: Record<number, unknown> = {}, failedAt = -1, failure
   const request = async (url: string, options: RequestInit) => {
     const index = calls.length
     calls.push({ url, options })
+    if (index === failedAt) {
+      if (failureResponse instanceof Error) throw failureResponse
+      return failureResponse ?? new Response("untrusted server error", { status: 403 })
+    }
     if (options.method === "DELETE") return new Response(null, { status: 204 })
-    if (index === failedAt) return failureResponse ?? new Response("untrusted server error", { status: 403 })
     return Response.json(Object.hasOwn(overrides, index) ? overrides[index] : payloads[index])
   }
   return { calls, request }
 }
+
+async function runUploader(mode: string | undefined, { request, calls } = fixture(), failure?: string) {
+  const dir = mkdtempSync(join(tmpdir(), "alook-play-mode-"))
+  const bundle = join(dir, "bundle.aab"), input = join(dir, "bundle.json"), output = join(dir, "result.json")
+  try {
+    writeFileSync(bundle, bytes)
+    writeFileSync(input, JSON.stringify({ ...receipt, path: bundle }))
+    vi.stubGlobal("fetch", request)
+    vi.stubEnv("GOOGLE_PLAY_ACCESS_TOKEN", "offline-token")
+    vi.stubEnv("PLAY_REJECTED_RELEASE", mode)
+    const operation = main([input, output])
+    if (failure) await expect(operation).rejects.toThrow(failure)
+    else await operation
+    const raw = readFileSync(output, "utf8")
+    expect(raw).not.toMatch(/offline-token|excluded-metadata|Please set|must not be set|PRIVATE_CONTEXT/)
+    return { result: JSON.parse(raw), calls }
+  } finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const commitUrl = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/ai.alook.android/edits/write-edit:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+const recoveryUrl = commitUrl + "&changesNotSentForReview=true"
+
+describe("manual recovery of a rejected Play release", () => {
+  it("rejects a string passed directly to the uploader before any request", async () => {
+    const { request, calls } = fixture()
+    await expect(uploadDraft(receipt, bytes, "offline-token", request, {}, "false" as unknown as boolean))
+      .rejects.toThrow("Rejected release mode must be a boolean")
+    expect(calls).toHaveLength(0)
+  })
+
+  it.each(["", "TRUE", " false", "1", "PRIVATE_CONTEXT"])("rejects invalid input %j before any request", async mode => {
+    const { result, calls } = await runUploader(mode, fixture(), "PLAY_REJECTED_RELEASE must be true or false")
+    expect(calls).toHaveLength(0)
+    expect(result).toEqual({ stage: "input", committed: false, commitState: "not-attempted", readback: false, success: false })
+  })
+
+  it("records selection without claiming a commit when the upload hash differs", async () => {
+    const { result, calls } = await runUploader("true", fixture({ 3: { versionCode: 10, sha256: "0".repeat(64) } }), "upload version/hash")
+    expect(result).toEqual({ stage: "upload-bundle", editId: "write-edit", rejectedReleaseMode: true,
+      committed: false, commitState: "not-attempted", readback: false, success: false })
+    expect(calls.map(call => call.options.method)).toEqual(["POST", "GET", "GET", "POST", "DELETE"])
+    expect(calls.at(-1)?.url).toMatch(/\/write-edit$/)
+  })
+
+  const rejected = (message: string, status = "INVALID_ARGUMENT") => Response.json({
+    error: { code: 400, status, message, details: [{ metadata: "excluded-metadata" }] },
+  }, { status: 400 })
+  it.each([
+    ["exact retry instruction", rejected("Please set the query parameter changesNotSentForReview to true"), "HTTP 400"],
+    ["opposite instruction", rejected("The query parameter changesNotSentForReview must not be set"), "HTTP 400"],
+    ["existing review", rejected("PRIVATE_CONTEXT", "FAILED_PRECONDITION"), "FAILED_PRECONDITION"],
+    ["redirect", Response.redirect("https://example.invalid/", 307), "HTTP 307"],
+    ["timeout", new Error("timeout"), "timeout"],
+    ["different edit", undefined, "different committed edit"],
+  ] as const)("stops after the protected commit on %s", async (_case, response, failure) => {
+    const provider = response ? fixture({}, 6, response) : fixture({ 6: { id: "other" } })
+    const { result, calls } = await runUploader("true", provider, failure)
+    expect(result).toMatchObject({ rejectedReleaseMode: true, changesNotSentForReviewRequested: true,
+      stage: "commit-draft", commitState: "unknown", committed: false, readback: false, success: false })
+    expect(result).not.toHaveProperty("retriedWithChangesNotSentForReview")
+    if (response instanceof Response) {
+      expect(result.httpErrors).toMatchObject([{ stage: "commit-draft", method: "POST", httpStatus: response.status }])
+    }
+    expect(calls).toHaveLength(7)
+    expect(calls.filter(call => call.url.includes(":commit"))).toEqual([calls[6]])
+    expect(calls[6]).toMatchObject({ url: recoveryUrl, options: { method: "POST", redirect: "error", body: undefined } })
+  })
+
+  it.each([
+    ["missing draft", fixture({ 8: { track: "internal", releases: [] } }), "readback"],
+    ["different bundle", fixture({ 9: { bundles: [{ versionCode: 10, sha256: "0".repeat(64) }] } }), "readback"],
+    ["cleanup", fixture({}, 10), "cleanup failed"],
+  ] as const)("retains the confirmed commit on %s failure", async (_case, provider, failure) => {
+    const { result, calls } = await runUploader("true", provider, failure)
+    expect(result).toMatchObject({ rejectedReleaseMode: true, changesNotSentForReviewRequested: true,
+      committed: true, commitState: "confirmed", readback: failure === "cleanup failed", success: false })
+    if (failure === "cleanup failed") expect(result.cleanupFailed).toBe(true)
+    expect(result).not.toHaveProperty("retriedWithChangesNotSentForReview")
+    expect(calls.filter(call => call.url.includes(":commit")).map(call => call.url)).toEqual([recoveryUrl])
+    expect(calls.filter(call => call.options.method === "DELETE").map(call => call.url)).toEqual([expect.stringMatching(/\/read-edit$/)])
+  })
+})
 
 describe("verified bundle to Google Play internal draft", () => {
   it("uploads the bound bytes, preserves active releases and reads the committed draft/hash back", async () => {
@@ -372,6 +462,39 @@ describe("verified bundle to Google Play internal draft", () => {
 
 describe("actual Mobile Release job admission", () => {
   const workflow = readFileSync(resolve(import.meta.dirname, "../../../.github/workflows/mobile-release.yml"), "utf8")
+  const knipRequire = createRequire(realpathSync(resolve(import.meta.dirname, "../../../src/web/node_modules/knip/package.json")))
+  const mobile = knipRequire("yaml").parse(workflow)
+  const steps = mobile.jobs["build-android"].steps
+  const uploader = steps.find((step: { name: string }) => step.name === "Upload and confirm Google Play internal draft")
+
+  it("limits the default-off recovery input to the uploader step", () => {
+    expect(mobile.on.workflow_dispatch.inputs.play_rejected_release).toMatchObject({ type: "boolean", default: false })
+    expect(steps.filter((step: { env?: object }) => step.env && "PLAY_REJECTED_RELEASE" in step.env)).toEqual([uploader])
+  })
+
+  it.each([
+    ["push", {}, false],
+    ["push", { play_upload: true, play_rejected_release: true }, false],
+    ["workflow_dispatch", { play_upload: true }, false],
+    ["workflow_dispatch", { play_upload: true, play_rejected_release: false }, false],
+    ["workflow_dispatch", { play_upload: true, play_rejected_release: true }, true],
+    ["workflow_dispatch", { play_upload: true, play_rejected_release: true, publish_release: true }, true],
+  ] as const)("passes the selected commit mode to the uploader for %s %j", async (event_name, inputs, recovery) => {
+    const expression = uploader.env.PLAY_REJECTED_RELEASE.match(/^\$\{\{(.+)\}\}$/)[1]
+    const mode = new Function("github", "inputs", `return ${expression}`)({ event_name }, inputs)
+    expect(mode).toBe(recovery)
+    const { result, calls } = await runUploader(String(mode))
+    expect(result).toEqual({ package: receipt.package, track: "internal", status: "draft", versionCode: 10,
+      sha256: hash, editId: "write-edit", committed: true, readback: true,
+      ...(recovery && { rejectedReleaseMode: true, changesNotSentForReviewRequested: true }) })
+    expect(calls.map(call => call.options.method)).toEqual(["POST", "GET", "GET", "POST", "GET", "PUT", "POST", "POST", "GET", "GET", "DELETE"])
+    expect(calls.filter(call => call.url.includes("/upload/"))).toHaveLength(1)
+    expect(JSON.parse(calls[5].options.body as string)).toEqual({ track: "internal", releases: [previous, publishedDraft] })
+    expect(calls.filter(call => call.url.includes(":commit")).map(call => call.url)).toEqual([recovery ? recoveryUrl : commitUrl])
+    expect(calls[6].options.body).toBeUndefined()
+    expect(calls.filter(call => call.options.redirect).map(call => [call.url, call.options.redirect])).toEqual(recovery ? [[recoveryUrl, "error"]] : [])
+    expect(calls.slice(8).map(call => new URL(call.url).pathname.split("/edits/")[1])).toEqual(["read-edit/tracks/internal", "read-edit/bundles", "read-edit"])
+  })
   const condition = (job: string) => {
     const expression = workflow.split(`  ${job}:\n`)[1].match(/^    if: (.+)$/m)![1]
     return new Function("github", "inputs", `return ${expression}`) as (github: { event_name: string }, inputs: object) => boolean
@@ -382,6 +505,7 @@ describe("actual Mobile Release job admission", () => {
     ["workflow_dispatch", { ios: true, android: false, play_upload: false }, true, false],
     ["workflow_dispatch", { ios: false, android: false, play_upload: true }, false, true],
     ["workflow_dispatch", { ios: false, publish_release: true }, false, false],
+    ["workflow_dispatch", { ios: false, play_rejected_release: true }, false, false],
   ])("admits requested platforms for %s %j", (event_name, inputs, ios, android) => {
     expect(condition("build-ios")({ event_name }, inputs)).toBe(ios)
     expect(condition("build-android")({ event_name }, inputs)).toBe(android)
@@ -394,6 +518,9 @@ describe("actual Mobile Release job admission", () => {
     ["workflow_dispatch", { play_upload: true, publish_release: false }, false, true],
     ["workflow_dispatch", { android: true, publish_release: true }, true, false],
     ["workflow_dispatch", { play_upload: true, publish_release: true }, true, true],
+    ["workflow_dispatch", { android: true, play_rejected_release: true }, false, false],
+    ["workflow_dispatch", { play_upload: true, play_rejected_release: true }, false, true],
+    ["workflow_dispatch", { play_upload: true, play_rejected_release: true, publish_release: true }, true, true],
   ])("separates Release and Play admission for %s %j", (event_name, inputs, publish, play) => {
     expect(condition("build-android")({ event_name }, inputs)).toBe(true)
     expect(condition("sync-release-manifest")({ event_name }, inputs)).toBe(publish)

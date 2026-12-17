@@ -10,15 +10,17 @@ const withholdInstruction = "Please set the query parameter changesNotSentForRev
 const withholdPrefix = "Changes cannot be sent for review automatically. "
 class WithholdReviewError extends Error {}
 
-export async function uploadDraft(receipt, bytes, token, request = fetch, progress = {}) {
+export async function uploadDraft(receipt, bytes, token, request = fetch, progress = {}, rejectedReleaseMode = false) {
+  if (typeof rejectedReleaseMode !== "boolean") throw new Error("Rejected release mode must be a boolean")
   if (!token) throw new Error("Missing Google Play access token")
   if (receipt.package !== packageName || !Number.isSafeInteger(receipt.versionCode) || receipt.versionCode < 1 ||
       receipt.bytes !== bytes.length || createHash("sha256").update(bytes).digest("hex") !== receipt.sha256) {
     throw new Error("Google Play input differs from the verified bundle receipt")
   }
-  const api = async (method, url, body, media = false) => {
+  const api = async (method, url, body, { media = false, redirect } = {}) => {
     const response = await request(url, {
       method,
+      ...(redirect && { redirect }),
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": media ? "application/octet-stream" : "application/json" }) },
       body: body === undefined ? undefined : media ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(media ? 300_000 : 60_000),
@@ -76,7 +78,7 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
       throw new Error("Android versionCode must exceed existing Play bundles/APKs; start a new workflow run instead of rerunning an uploaded version")
     }
     progress.stage = "upload-bundle"
-    const uploaded = await api("POST", `${uploadUrl}/${encodeURIComponent(editId)}/bundles?uploadType=media`, bytes, true)
+    const uploaded = await api("POST", `${uploadUrl}/${encodeURIComponent(editId)}/bundles?uploadType=media`, bytes, { media: true })
     if (uploaded.versionCode !== receipt.versionCode || uploaded.sha256 !== receipt.sha256) {
       throw new Error("Google Play upload version/hash differs from the verified bundle")
     }
@@ -89,13 +91,19 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
     progress.stage = "commit-draft"
     progress.commitState = "unknown"
     const commitUrl = `${path(editId)}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW`
+    const withheldUrl = commitUrl + "&changesNotSentForReview=true"
     let committed
-    try {
-      committed = await api("POST", commitUrl)
-    } catch (error) {
-      if (!(error instanceof WithholdReviewError)) throw error
-      progress.retriedWithChangesNotSentForReview = true
-      committed = await api("POST", commitUrl + "&changesNotSentForReview=true")
+    if (rejectedReleaseMode) {
+      progress.changesNotSentForReviewRequested = true
+      committed = await api("POST", withheldUrl, undefined, { redirect: "error" })
+    } else {
+      try {
+        committed = await api("POST", commitUrl)
+      } catch (error) {
+        if (!(error instanceof WithholdReviewError)) throw error
+        progress.retriedWithChangesNotSentForReview = true
+        committed = await api("POST", withheldUrl)
+      }
     }
     if (committed.id !== editId) throw new Error("Google Play returned a different committed edit")
     progress.committed = true
@@ -112,7 +120,8 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
     progress.readback = true
     return { package: packageName, track: "internal", status: "draft", versionCode: receipt.versionCode,
       sha256: receipt.sha256, editId, committed: true, readback: true,
-      ...(progress.retriedWithChangesNotSentForReview && { retriedWithChangesNotSentForReview: true }) }
+      ...(rejectedReleaseMode && { rejectedReleaseMode: true, changesNotSentForReviewRequested: true }),
+      ...(!rejectedReleaseMode && progress.retriedWithChangesNotSentForReview && { retriedWithChangesNotSentForReview: true }) }
   } catch (error) {
     originalError = error
     throw error
@@ -132,10 +141,14 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
 
 export async function main(args = process.argv.slice(2)) {
   if (args.length !== 2) throw new Error("Expected verified bundle receipt and upload result paths")
-  const receipt = JSON.parse(readFileSync(args[0], "utf8"))
   const progress = { stage: "input", committed: false, commitState: "not-attempted", readback: false }
   try {
-    const result = await uploadDraft(receipt, readFileSync(receipt.path), process.env.GOOGLE_PLAY_ACCESS_TOKEN, fetch, progress)
+    const mode = process.env.PLAY_REJECTED_RELEASE ?? "false"
+    if (mode !== "true" && mode !== "false") throw new Error("PLAY_REJECTED_RELEASE must be true or false")
+    const rejectedReleaseMode = mode === "true"
+    if (rejectedReleaseMode) progress.rejectedReleaseMode = true
+    const receipt = JSON.parse(readFileSync(args[0], "utf8"))
+    const result = await uploadDraft(receipt, readFileSync(receipt.path), process.env.GOOGLE_PLAY_ACCESS_TOKEN, fetch, progress, rejectedReleaseMode)
     writeFileSync(args[1], JSON.stringify(result, null, 2) + "\n")
     process.stdout.write(JSON.stringify(result) + "\n")
   } catch (error) {
