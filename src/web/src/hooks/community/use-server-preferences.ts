@@ -1,6 +1,6 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { invalidateChannelAddableMembersForServer } from "./use-channel-members"
@@ -27,18 +27,25 @@ export type UpdateServerMyPreferencesResponse = {
   joinedChannels: UnattendedPrivateChannel[]
 }
 
-export function useServerMyPreferences(serverId: string | null | undefined, enabled = true) {
+export function useServerMyPreferences(
+  serverId: string | null | undefined,
+  enabled = true,
+  options?: { staleTime?: number; queryClient?: QueryClient },
+) {
   const active = Boolean(serverId && enabled)
-  return useQuery({
-    queryKey: communityKeys.serverMyPreferences(serverId ?? ""),
-    queryFn: async ({ signal }) =>
-      apiFetch<ServerMyPreferences>(
-        `/api/community/servers/${encodeURIComponent(serverId!)}/my-preferences`,
-        { signal },
-      ),
-    enabled: active,
-    staleTime: 0,
-  })
+  return useQuery(
+    {
+      queryKey: communityKeys.serverMyPreferences(serverId ?? ""),
+      queryFn: async ({ signal }) =>
+        apiFetch<ServerMyPreferences>(
+          `/api/community/servers/${encodeURIComponent(serverId!)}/my-preferences`,
+          { signal },
+        ),
+      enabled: active,
+      staleTime: options?.staleTime ?? 0,
+    },
+    options?.queryClient,
+  )
 }
 
 export function useUpdateServerMyPreferences() {

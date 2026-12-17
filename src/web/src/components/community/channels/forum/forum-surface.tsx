@@ -25,6 +25,7 @@ type ForumSurfaceProps = {
   onSelectTag?: (tag: string) => void
   members: Member[]
   mentionCandidates?: ComposerProps["mentionCandidates"]
+  hiddenBotIds?: ReadonlySet<string>
   onOpenPost: (id: string) => void
   readOnly?: boolean
   onCreatePost?: (post: NewForumThread) => Promise<void>

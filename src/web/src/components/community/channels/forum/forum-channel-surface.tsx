@@ -164,6 +164,7 @@ export function ForumChannelSurface({
             onSelectTag={onSelectTag}
             members={composerMembers}
             mentionCandidates={composerMentionCandidates}
+            hiddenBotIds={memberPanelProps.hiddenBotIds}
             onOpenPost={onOpenPost}
             readOnly={!canPost}
             onCreatePost={createForumThread}

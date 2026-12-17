@@ -1,0 +1,236 @@
+import { describe, expect, it, vi } from "vitest"
+import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { CurrentUserProvider } from "@/contexts/community/current-user"
+import type { Member } from "@/lib/community/models/people"
+
+vi.mock("@tanstack/react-virtual", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-virtual")>()
+  return {
+    ...actual,
+    useVirtualizer: ({
+      count,
+      estimateSize,
+    }: {
+      count: number
+      estimateSize: (index: number) => number
+    }) => ({
+      getTotalSize: () => count * estimateSize(0),
+      getVirtualItems: () =>
+        Array.from({ length: count }, (_, index) => ({
+          index,
+          key: index,
+          start: index * estimateSize(index),
+          size: estimateSize(index),
+        })),
+      measureElement: () => {},
+      containerRef: () => {},
+    }),
+  }
+})
+
+import { HiddenBotBadge } from "./hidden-bot-badge"
+import { MemberList } from "./member-list"
+import { AddMemberRow } from "./add-members-dialog"
+import { SettingsMembers } from "../settings/server-settings"
+import { MentionRow } from "../messages/composer/composer-suggestion-popups"
+
+const VIEWER_USER = {
+  id: "u-gus",
+  email: "gus@example.com",
+  name: "Gus",
+  discriminator: "1813",
+  avatar: "G",
+  avatarVersion: 1,
+}
+
+const SAMPLE_MEMBERS: Member[] = [
+  {
+    id: "m-gus",
+    userId: "u-gus",
+    name: "Gus",
+    discriminator: "1813",
+    avatar: "G",
+    avatarVersion: 0,
+    role: "owner",
+    status: "online",
+    sub: "",
+    kind: "human",
+  },
+  {
+    id: "m-maya",
+    userId: "u-maya",
+    name: "Maya",
+    discriminator: "4420",
+    avatar: "M",
+    avatarVersion: 0,
+    role: "member",
+    status: "online",
+    sub: "",
+    kind: "human",
+  },
+  {
+    id: "m-alli",
+    userId: "u-alli",
+    name: "Alli",
+    discriminator: "6011",
+    avatar: "A",
+    avatarVersion: 0,
+    role: "member",
+    status: "online",
+    sub: "",
+    statusEmoji: "🦥",
+    statusText: "Chillin'",
+    kind: "human",
+  },
+]
+
+describe("HiddenBotBadge & server member surfaces", () => {
+  it("renders a non-button Hidden badge with an Alook Tooltip and no native title attribute", async () => {
+    const view = render(<HiddenBotBadge userId="u-alli" />)
+    const badge = view.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)
+    expect(badge).not.toBeNull()
+    expect(badge?.tagName).toBe("SPAN")
+    expect(badge?.textContent).toContain("Hidden")
+    expect(badge?.getAttribute("title")).toBeNull()
+
+    fireEvent.pointerEnter(badge!)
+    fireEvent.mouseEnter(badge!)
+    fireEvent.focus(badge!)
+
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe("Hidden as human in this server. Only you see this.")
+    })
+  })
+
+  it("MemberList shows Hidden badge only for owner hidden bots and zero markers for non-owners", async () => {
+    const { client, registry } = await createCommunityQueryOwner("u-gus", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+
+    const ownerView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="hidden-owner-test"
+            members={SAMPLE_MEMBERS}
+            myRole="owner"
+            currentUserId="u-gus"
+            hiddenBotIds={new Set(["u-alli"])}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+
+    expect(ownerView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)).not.toBeNull()
+    expect(ownerView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-maya")}"]`)).toBeNull()
+    expect(ownerView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-gus")}"]`)).toBeNull()
+    ownerView.unmount()
+
+    const nonOwnerView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="hidden-non-owner-test"
+            members={SAMPLE_MEMBERS}
+            myRole="member"
+            currentUserId="u-maya"
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+
+    expect(nonOwnerView.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+  })
+
+  it("Server Settings Members renders Hidden badge strictly for hiddenBotIds", () => {
+    const ownerView = render(
+      <SettingsMembers
+        members={SAMPLE_MEMBERS}
+        known
+        myRole="owner"
+        currentUserId="u-gus"
+        hiddenBotIds={new Set(["u-alli"])}
+      />,
+    )
+    expect(ownerView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)).not.toBeNull()
+    expect(ownerView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-maya")}"]`)).toBeNull()
+    ownerView.unmount()
+
+    const nonOwnerView = render(
+      <SettingsMembers
+        members={SAMPLE_MEMBERS}
+        known
+        myRole="admin"
+        currentUserId="u-maya"
+      />,
+    )
+    expect(nonOwnerView.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+  })
+
+  it("AddMemberRow and MentionRow render Hidden badge only when isHiddenOwnBot is true", () => {
+    const addOwner = render(
+      <AddMemberRow
+        candidate={{ userId: "u-alli", name: "Alli", avatar: "A" }}
+        adding={false}
+        isHiddenOwnBot
+        onAdd={vi.fn()}
+      />,
+    )
+    expect(addOwner.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)).not.toBeNull()
+    addOwner.unmount()
+
+    const addOther = render(
+      <AddMemberRow
+        candidate={{ userId: "u-alli", name: "Alli", avatar: "A" }}
+        adding={false}
+        onAdd={vi.fn()}
+      />,
+    )
+    expect(addOther.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+    addOther.unmount()
+
+    const mentionOwner = render(
+      <MentionRow
+        item={{
+          kind: "member",
+          id: "m-alli",
+          userId: "u-alli",
+          label: "Alli#6011",
+          name: "Alli",
+          discriminator: "6011",
+          avatar: "A",
+          status: "online",
+        }}
+        selected={false}
+        isHiddenOwnBot
+        showMembersHeader={false}
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(mentionOwner.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)).not.toBeNull()
+    mentionOwner.unmount()
+
+    const mentionOther = render(
+      <MentionRow
+        item={{
+          kind: "member",
+          id: "m-alli",
+          userId: "u-alli",
+          label: "Alli#6011",
+          name: "Alli",
+          discriminator: "6011",
+          avatar: "A",
+          status: "online",
+        }}
+        selected={false}
+        showMembersHeader={false}
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(mentionOther.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+  })
+})

@@ -57,6 +57,8 @@ import {
   useSetBotNotificationSetting,
 } from "@/hooks/community/use-notification-settings"
 import { useServerMyPreferences } from "@/hooks/community/use-server-preferences"
+import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
+import { HiddenBotBadge } from "../members/hidden-bot-badge"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
 import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
@@ -139,12 +141,7 @@ export function ServerSettings({
     disabled: !guardClose || editor.pending,
     onClose,
   })
-  const isAdminSection =
-    section === "overview"
-    || section === "trust"
-    || section === "channels"
-    || section === "members"
-    || section === "invites"
+  const isAdminSection = section === "overview" || section === "trust" || section === "channels" || section === "members" || section === "invites"
   const visibleSection: SettingsSection = !isAdmin && isAdminSection ? "notifications" : section
   const actorRole: Role = myRole ?? (isOwner ? ROLES.OWNER : isAdmin ? ROLES.ADMIN : ROLES.MEMBER)
   const canDeleteServer = isOwner && Boolean(onDeleteServer)
@@ -156,6 +153,11 @@ export function ServerSettings({
   const invitesKnown = invitesQuery.data !== undefined
   const invitesFailed = invitesQuery.failed
   const bansQuery = useServerBans(serverId, isAdmin && visibleSection === "members" && Boolean(onBanMember || onUnbanMember))
+  const showHiddenCheck = isAdmin && (visibleSection === "members" || visibleSection === "trust")
+  const { bots: ownedBots } = useBots({ enabled: showHiddenCheck })
+  const ownedBotIds = useMemo(() => ownedBots.map((bot) => bot.id), [ownedBots])
+  const hiddenOwnBotIds = useHiddenOwnBotIds(serverId, showHiddenCheck, ownedBotIds)
+  const hiddenBotIds = hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined
 
   const nav: SettingsShellTab<SettingsSection>[] = [
     ...(isAdmin
@@ -221,6 +223,7 @@ export function ServerSettings({
               privateChannelCreatePolicy={privateChannelCreatePolicy}
               defaultNotificationLevel={defaultNotificationLevel}
               members={members}
+              hiddenBotIds={hiddenBotIds}
               onSearchMembers={onSearchMembers}
               savingPolicy={savingPolicy}
               transferPending={transferPending}
@@ -234,6 +237,7 @@ export function ServerSettings({
           <SettingsShellPanel value="members" className="h-full">
             <SettingsMembers
               members={members}
+              hiddenBotIds={hiddenBotIds}
               myRole={actorRole}
               currentUserId={currentUserId}
               loading={membersLoading}
@@ -430,6 +434,7 @@ const SETTINGS_ROW_HEIGHT = 68
 
 export function SettingsMembers({
   members,
+  hiddenBotIds,
   myRole = ROLES.OWNER,
   currentUserId,
   loading,
@@ -454,6 +459,7 @@ export function SettingsMembers({
   onSetRole,
 }: {
   members: Member[]
+  hiddenBotIds?: ReadonlySet<string>
   myRole?: Role
   currentUserId?: string
   loading?: boolean
@@ -552,7 +558,10 @@ export function SettingsMembers({
                   <Avatar label={m.avatar} seed={m.userId} size={32} presence={m.status} ringColor="var(--background)" />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-base font-medium">{m.name}</div>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-base font-medium">{m.name}</span>
+                    {hiddenBotIds?.has(m.userId) && <HiddenBotBadge userId={m.userId} />}
+                  </div>
                   <div className="text-xs text-muted-foreground">{capitalize(m.role)}</div>
                 </div>
                 {!canManageTarget ? (
@@ -973,39 +982,25 @@ function SettingsMembersSkeleton({ showSearch }: { showSearch: boolean }) {
     <div className="flex h-full min-h-0 w-full flex-col">
       {showSearch && <Skeleton className="mb-4 h-11 shrink-0 rounded-md sm:h-9" />}
       <Skeleton className="mb-4 h-4 w-24 shrink-0 rounded" />
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-2">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-3 rounded-md px-2 py-2">
-              <Skeleton className="size-11 shrink-0 rounded-full sm:size-8" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <Skeleton className="h-4 w-2/5 rounded" />
-                <Skeleton className="h-3 w-16 rounded" />
-              </div>
-              <Skeleton className="h-6 w-16 rounded-full" />
-              <Skeleton className="size-7 shrink-0 rounded-md" />
-            </div>
-          ))}
+      <ScrollArea className="min-h-0 flex-1"><div className="space-y-2">{Array.from({ length: 5 }).map((_, i) => (
+        <div key={i} className="flex items-center gap-3 rounded-md px-2 py-2">
+          <Skeleton className="size-11 shrink-0 rounded-full sm:size-8" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2"><Skeleton className="h-4 w-2/5 rounded" /><Skeleton className="h-3 w-16 rounded" /></div>
+          <Skeleton className="h-6 w-16 rounded-full" /><Skeleton className="size-7 shrink-0 rounded-md" />
         </div>
-      </ScrollArea>
+      ))}</div></ScrollArea>
     </div>
   )
 }
 
 function SettingsInvitesSkeleton() {
   return (
-    <div className="w-full space-y-2">
-      {Array.from({ length: 3 }).map((_, i) => (
-        <div key={i} className="flex items-center gap-3 rounded-md px-2 py-2">
-          <Skeleton className="size-5 shrink-0 rounded" />
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <Skeleton className="h-4 w-1/2 rounded" />
-            <Skeleton className="h-3 w-3/4 rounded" />
-          </div>
-          <Skeleton className="h-7 w-14 rounded-md" />
-          <Skeleton className="size-7 shrink-0 rounded-md" />
-        </div>
-      ))}
-    </div>
+    <div className="w-full space-y-2">{Array.from({ length: 3 }).map((_, i) => (
+      <div key={i} className="flex items-center gap-3 rounded-md px-2 py-2">
+        <Skeleton className="size-5 shrink-0 rounded" />
+        <div className="flex min-w-0 flex-1 flex-col gap-2"><Skeleton className="h-4 w-1/2 rounded" /><Skeleton className="h-3 w-3/4 rounded" /></div>
+        <Skeleton className="h-7 w-14 rounded-md" /><Skeleton className="size-7 shrink-0 rounded-md" />
+      </div>
+    ))}</div>
   )
 }

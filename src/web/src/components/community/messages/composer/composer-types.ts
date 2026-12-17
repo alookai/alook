@@ -63,6 +63,7 @@ type ComposerBaseProps = {
   context: MentionContext
   members: Member[]
   mentionCandidates?: MentionCandidateSource
+  hiddenBotIds?: ReadonlySet<string>
   channelRefCandidates?: ChannelRefCandidate[]
   channelRefCandidateSource?: ChannelRefCandidateSource
   onChannelRefIntent?: () => void
