@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 445,
+    "composition": 446,
     "environment": 24,
     "direct": 202,
     "nonvisual": 32
@@ -2465,24 +2465,18 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
-        "ActiveTimeFooterBar",
         "BotTokenUsagePanel",
         "BotUsageDetailDialog",
-        "DayTooltipBody",
         "DetailMetricTabs",
-        "DialogRowMetric",
-        "EstimatedCostPill",
-        "InteractiveUsageChart",
-        "LeaderboardMetricCell",
         "LeaderboardRowButton",
         "MachineUsageDetailDialog",
         "ProviderBadgeIcon",
         "RankBadge",
         "RetroStepMeter",
-        "TokenMixShareBar",
         "TokenSeriesDetailDialog",
         "UsageDetailDialogShell",
-        "UsageDetailRankedRows"
+        "UsageDetailRankedRows",
+        "UsageMetricCell"
       ],
       "kind": "composition",
       "examples": [
@@ -2507,6 +2501,26 @@
         }
       ],
       "reason": "Thin dynamic-import and inline chunk-error boundary wrapper around BotTokenUsagePanel with no standalone UI surface."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-token-usage-series-chart.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActiveTimeFooterBar",
+        "DayTooltipBody",
+        "EstimatedCostPill",
+        "InteractiveUsageChart",
+        "MetricTooltipPill",
+        "TokenMixShareBar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Interactive daily usage series chart inside BotTokenUsagePanel"
+        }
+      ],
+      "reason": "Extracted interactive daily usage chart subcomponent composed directly inside BotTokenUsagePanel and its detail dialogs."
     },
     {
       "source": "src/web/src/components/community/bots/bot-token-usage-skeleton.tsx",
