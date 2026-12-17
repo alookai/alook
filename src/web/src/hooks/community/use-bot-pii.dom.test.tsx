@@ -12,7 +12,7 @@ import { useBotPii, type BotPiiState } from "./use-bot-pii"
 const apiFetch = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
 beforeEach(() => { apiFetch.mockReset(); apiFetch.mockResolvedValue({ dispatched: true }) })
-const snapshot = { revision: 3, plugins: [{ id: "email", name: "Email", description: "Masks email addresses", enabled: true }] }
+const snapshot = { revision: 3, plugins: [{ id: "email", name: "Email", description: "Blocks email addresses", enabled: true }] }
 function mount(online = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client }, children)
@@ -116,10 +116,10 @@ describe("PII playground", () => {
     })
     expect(h.result.current.output).toBeUndefined()
     await act(async () => {
-      handleBotPii({ botId: "b1", machineId: "m1", requestId: id, result: { status: "complete", snapshot, output: "[EMAIL]", triggeredFilters: [{ id: "email", name: "Email" }] } }, { queryClient: h.client })
+      handleBotPii({ botId: "b1", machineId: "m1", requestId: id, result: { status: "complete", snapshot, output: "person@example.com", triggeredFilters: [{ id: "email", name: "Email" }] } }, { queryClient: h.client })
       expect(await run!).toBe(true)
     })
-    await waitFor(() => expect(h.result.current.output).toBe("[EMAIL]"))
+    await waitFor(() => expect(h.result.current.output).toBe("person@example.com"))
     expect(h.result.current.triggeredFilters).toEqual([{ id: "email", name: "Email" }])
     expect(shouldDehydrateCommunityQuery({ queryKey: communityKeys.botPii("m1", "b1"), state: { status: "success", data: h.state() } })).toBe(false)
     act(() => h.result.current.clearPreview())
@@ -146,6 +146,23 @@ describe("PII playground", () => {
     expect(h.result.current.output).toBeUndefined()
     act(() => { void h.result.current.preview("retry") })
     await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(4))
+  })
+
+  it.each([
+    ["PII_INVALID_RESULT", "Filter “Email” must return true or false. Disable or update it and try again."],
+    ["PII_PLUGIN_TIMEOUT", "Filter “Email” timed out. Disable or simplify it and try again."],
+    ["PII_INVALID_SOURCE", "Filter “Email” has invalid code. Disable or update it and try again."],
+  ] as const)("surfaces actionable filter-named error on %s preview failure", async (code, expected) => {
+    const h = mount()
+    await h.reply(h.state()!.requestId)
+    await waitFor(() => expect(h.result.current.snapshot).toEqual(snapshot))
+    act(() => { void h.result.current.preview("sample") })
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      handleBotPii({ botId: "b1", machineId: "m1", requestId: h.state()!.requestId, result: { status: "error", code, pluginId: "email" } }, { queryClient: h.client })
+    })
+    await waitFor(() => expect(h.result.current.previewError).toBe(expected))
+    expect(h.result.current.unavailable).toBeUndefined()
   })
 
   it("rejects oversize UTF-8 input and discards a cleared pending result", async () => {

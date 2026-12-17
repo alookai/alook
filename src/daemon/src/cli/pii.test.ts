@@ -45,13 +45,16 @@ it("lists defaults and appends a working local TS filter only to the voucher-bou
   expect(listed).toHaveBeenCalledWith({ success: expect.objectContaining({ revision: 0, plugins: expect.any(Array) }) });
   expect(store.list("old-bot").plugins).toHaveLength(5);
   const source = join(directory, "project.ts");
-  writeFileSync(source, 'export default (text: string) => text.replace("PROJECT", "[INTERNAL]");');
+  writeFileSync(source, 'export default (text: string) => text.includes("PROJECT");');
   const added = await run("add", "--file", source, "--description", "Hide the project name");
   expect(added).toHaveBeenCalledWith({ success: expect.objectContaining({ revision: 1 }) });
   expect(store.list("old-bot").plugins.at(-1)).toMatchObject({ name: "project", description: "Hide the project name", enabled: true });
-  expect(await store.filter("old-bot", "PROJECT person@company.cn")).toBe("[INTERNAL] [REDACTED_EMAIL]");
+  expect((await store.filterWithResult("old-bot", "PROJECT person@company.cn")).triggeredFilters.map((f) => f.name)).toEqual(["Email addresses", "project"]);
   expect(store.list("other-bot").plugins).toHaveLength(5);
   expect(JSON.stringify([listed.mock.calls, added.mock.calls])).not.toContain("export default");
+  const badSource = join(directory, "legacy.ts");
+  writeFileSync(badSource, 'export default (text: string) => text.replace("PROJECT", "[INTERNAL]");');
+  await expect(run("add", "--file", badSource, "--description", "Legacy string filter")).rejects.toMatchObject({ code: "PII_INVALID_RESULT" });
 });
 
 it.each(["ALOOK_PROXY_URL", "ALOOK_PROXY_TOKEN_FILE"])("rejects a missing %s before making a request", async name => {

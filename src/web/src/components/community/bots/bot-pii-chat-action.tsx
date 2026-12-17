@@ -7,7 +7,7 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
 
 const DEFAULT_PII_PROMPT =
-  "Help me set up a privacy filter to hide sensitive info (like phone numbers, emails, or passwords) before you send messages. First ask me what information I want you to filter."
+  "Help me set up a privacy filter to block sensitive info (like phone numbers, emails, or passwords) before anything leaves my computer. First ask me what information I want you to protect."
 
 export function useBotPiiChatStarter(botId: string) {
   const source = useCommunityViewSource(`pii-chat:${botId}`)

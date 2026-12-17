@@ -13,7 +13,6 @@ import { MessageImageStack } from "@/components/community/messages/media/message
 import { CodePreview } from "@/components/community/messages/media/code-preview"
 import { FileDownloadButton } from "@/components/runtime/file-download-button"
 import { Spoiler, MentionPill, ChannelPill, ServerPill } from "@/components/community/messages/markdown/inline-marks"
-import { RedactedText } from "@/components/community/messages/markdown/redacted-text"
 import type { Attachment, FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 
 const pdf: FileAttachment = { id: "storybook-pdf", kind: "file", name: "example.pdf", url: "/preview/example.pdf", size: "1 KB", contentType: "application/pdf" }
@@ -101,4 +100,4 @@ export const ImageStackOverflow: Story = { render: () => <ImageStackExample id="
 export const ImageStackMixedRatios: Story = { render: () => <ImageStackExample id="storybook-image-stack-mixed" images={mixedRatioStackImages} /> }
 export const ImageStackTouchSwipe: Story = { render: () => <ImageStackExample id="storybook-image-stack-touch" images={stackImages} interactionMode="touch" /> }
 export const Download: Story = { render: () => <FileDownloadButton url="/preview/example.txt" filename="example.ts">Download local example</FileDownloadButton> }
-export const InlineContent: Story = { render: () => <div className="flex flex-wrap items-center gap-3"><Spoiler>Hidden until opened</Spoiler><MentionPill onClick={fn()}>Alli</MentionPill><ChannelPill onClick={fn()}>general</ChannelPill><ServerPill onClick={fn()}>Studio</ServerPill><RedactedText text="Contact: [REDACTED]" /></div> }
+export const InlineContent: Story = { render: () => <div className="flex flex-wrap items-center gap-3"><Spoiler>Hidden until opened</Spoiler><MentionPill onClick={fn()}>Alli</MentionPill><ChannelPill onClick={fn()}>general</ChannelPill><ServerPill onClick={fn()}>Studio</ServerPill></div> }

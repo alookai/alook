@@ -37,7 +37,6 @@ export interface UpstreamFetchResponse {
 export interface SelfUploadCapture {
   readonly active: boolean;
   setBufferedBody(body: Buffer, contentType?: string): void;
-  feedChunk(chunk: Buffer): void;
   attachRequestStream(req: http.IncomingMessage): void;
   observeJsonBody(parsed: Record<string, unknown>, agentId: string): void;
 }
@@ -226,9 +225,6 @@ export function createSelfUploadCapture(
       captureSelfUpload = true;
       uploadReqChunks.push(body);
       uploadCapturedBytes = body.byteLength;
-    },
-    feedChunk(chunk: Buffer): void {
-      pushChunk(chunk);
     },
     attachRequestStream(incomingReq: http.IncomingMessage): void {
       if (!captureSelfUpload) return;

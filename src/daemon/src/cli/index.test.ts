@@ -383,7 +383,7 @@ describe("message send without follow flags & mark-based follow hints", () => {
     { argv: ["channel", "history", "-h"], match: /monotonic.*--after.*Examples:/s },
     { argv: ["channel", "member", "-h"], match: /\/\.local\/clones.*private channel/s },
     { argv: ["platform", "bot", "-h"], match: /repeat up to 20.*machineId.*backendId.*reason/s },
-    { argv: ["pii", "add", "-h"], match: /pure sync TS default export.*immutable copy/s },
+    { argv: ["pii", "add", "-h"], match: /pure sync TS default export.*boolean.*return true.*immutable copy/s },
     { argv: ["schedule", "-h"], match: /Home -> Schedule.*--message.*--ack/s },
     { argv: ["schedule", "list", "-h"], match: /62 days.*ackResult/s },
     { argv: ["page", "-h"], match: /preview.*upload.*list.*delete.*@alook-rich-format\.md/s },

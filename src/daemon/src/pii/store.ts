@@ -1,16 +1,53 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { PiiPluginSchema, PiiPreviewTextSchema, PiiErrorCodeSchema, PII_MAX_PLUGINS, PII_SOURCE_MAX_BYTES, PII_TEXT_MAX_BYTES, type PiiLocalRequest, type PiiOperation, type PiiRedactionInputSpan, type PiiResult, type PiiSnapshot } from "@alook/shared";
-import { PII_DEFAULTS } from "./defaults.js";
-import { compilePiiSource, PiiError, PiiRunner } from "./evaluator.js";
+import { PiiPluginSchema, PiiPreviewTextSchema, PiiErrorCodeSchema, PII_MAX_PLUGINS, PII_SOURCE_MAX_BYTES, type PiiLocalRequest, type PiiOperation, type PiiResult, type PiiSnapshot } from "@alook/shared";
+import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
+import { compilePiiSource, PiiError, PiiRunner, type PiiBatchOptions } from "./evaluator.js";
 import { isTrustedNativeBuiltinSource } from "./native-builtins.js";
-import { computePiiSpans } from "./span-attribution.js";
 
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
 const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
 type Pipeline = z.infer<typeof storedPipeline>;
+
+const DEFAULTS_BY_ID = new Map<string, (typeof PII_DEFAULTS)[number]>(PII_DEFAULTS.map((plugin) => [plugin.id, plugin]));
+const REGISTRATION_PROBE_TEXTS = ["", "Hello world", "Hello world\nSecond line 123"] as const;
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function upgradeLegacyBuiltins(pipeline: Pipeline): { pipeline: Pipeline; upgraded: boolean } {
+  let upgraded = false;
+  const plugins = pipeline.plugins.map((plugin) => {
+    const builtin = DEFAULTS_BY_ID.get(plugin.id);
+    if (!builtin || plugin.source === builtin.source) return plugin;
+    if (!LEGACY_BUILTIN_SOURCE_SHA256.get(plugin.id)?.has(sha256Hex(plugin.source))) return plugin;
+    upgraded = true;
+    return { ...plugin, source: builtin.source, description: builtin.description };
+  });
+  return upgraded ? { pipeline: { ...pipeline, plugins }, upgraded: true } : { pipeline, upgraded: false };
+}
+
+function annotatePluginError(pipeline: Pipeline, error: unknown): never {
+  if (error instanceof PiiError && (error.code === "PII_PLUGIN_FAILED" || error.code === "PII_PLUGIN_TIMEOUT" || error.code === "PII_INVALID_RESULT")) {
+    const plugin = error.pluginId ? pipeline.plugins.find((candidate) => candidate.id === error.pluginId) : undefined;
+    const pluginName = error.pluginName ?? plugin?.name;
+    const label = pluginName && error.pluginId
+      ? `"${pluginName}" (${error.pluginId})`
+      : pluginName ? `"${pluginName}"` : error.pluginId ?? "a privacy filter";
+    const hint = error.hint ?? (
+      error.code === "PII_INVALID_RESULT"
+        ? `Privacy filter ${label} returned a non-boolean value. Disable or update it in Home -> Privacy to return a boolean ((text: string) => boolean).`
+        : error.code === "PII_PLUGIN_TIMEOUT"
+          ? `Privacy filter ${label} timed out. Disable or simplify it in Home -> Privacy (filters must be fast sync (text: string) => boolean functions).`
+          : `Privacy filter ${label} failed during execution. Disable or fix it in Home -> Privacy (filters must be pure sync (text: string) => boolean functions).`
+    );
+    throw new PiiError(error.code, error.pluginId, { message: error.message, hint, ...(pluginName ? { pluginName } : {}) });
+  }
+  throw error;
+}
 
 export class PiiStore {
   private readonly runner = new PiiRunner();
@@ -34,15 +71,22 @@ export class PiiStore {
       if (persist) this.save(botId, created);
       return created;
     }
+    let parsed: Pipeline;
     try {
       const file = join(directory, "pipelines.json");
       if (statSync(file).size > 16 * 1024 * 1024) throw 0;
-      const pipeline = storedPipeline.parse(JSON.parse(readFileSync(file, "utf8")));
-      this.pipelines.set(botId, pipeline);
-      return pipeline;
+      parsed = storedPipeline.parse(JSON.parse(readFileSync(file, "utf8")));
     } catch {
       throw new PiiError("PII_CONFIG_UNAVAILABLE");
     }
+    const { pipeline, upgraded } = upgradeLegacyBuiltins(parsed);
+    if (upgraded) {
+      try { this.save(botId, pipeline); }
+      catch { this.pipelines.set(botId, pipeline); }
+    } else {
+      this.pipelines.set(botId, pipeline);
+    }
+    return pipeline;
   }
 
   private save(botId: string, pipeline: Pipeline): void {
@@ -75,7 +119,17 @@ export class PiiStore {
   async local(botId: string, input: PiiLocalRequest): Promise<PiiSnapshot> {
     if (input.action === "list") return this.list(botId);
     const code = compilePiiSource(input.source);
-    await this.runner.evaluate([{ id: "new-plugin", code }], "");
+    try {
+      await this.runner.evaluateBatchWithResult([{ id: "new-plugin", code }], REGISTRATION_PROBE_TEXTS);
+    } catch (error) {
+      if (error instanceof PiiError && error.code === "PII_INVALID_RESULT") {
+        throw new PiiError("PII_INVALID_RESULT", undefined, {
+          message: "PII filters must return a boolean (true to block, false to allow).",
+          hint: "Export a sync function (text: string) => boolean, e.g. export default (text: string) => /secret/i.test(text);",
+        });
+      }
+      throw error;
+    }
     const current = this.read(botId, false);
     const pipeline = { ...current, plugins: [...current.plugins] };
     if (pipeline.plugins.length >= PII_MAX_PLUGINS) throw new PiiError("PII_PLUGIN_LIMIT");
@@ -92,10 +146,8 @@ export class PiiStore {
       if (operation.expectedRevision !== pipeline.revision) return { status: "error", code: "PII_CONFLICT", snapshot: this.snapshot(pipeline) };
       if (operation.action === "preview") {
         if (!PiiPreviewTextSchema.safeParse(operation.text).success) throw new PiiError("PII_INVALID_REQUEST");
-        const { text: output, triggeredFilters } = await this.filterPipelineWithResult(pipeline, operation.text);
-        if (Buffer.byteLength(output, "utf8") > PII_TEXT_MAX_BYTES) throw new PiiError("PII_OUTPUT_TOO_LARGE");
-        if (!output.trim()) throw new PiiError("PII_INVALID_RESULT");
-        return { status: "complete", snapshot: this.snapshot(pipeline), output, triggeredFilters };
+        const { triggeredFilters } = await this.filterPipelineWithResult(pipeline, operation.text);
+        return { status: "complete", snapshot: this.snapshot(pipeline), output: operation.text, triggeredFilters };
       }
       const index = pipeline.plugins.findIndex((plugin) => plugin.id === operation.pluginId);
       if (index === -1) return operation.action === "remove"
@@ -116,35 +168,47 @@ export class PiiStore {
     }
   }
 
-  async filter(botId: string, text: string): Promise<string> {
-    const pipeline = this.read(botId);
-    return this.run(pipeline, text);
+  async filter(botId: string, text: string): Promise<boolean> {
+    return (await this.filterWithResult(botId, text)).triggeredFilters.length > 0;
   }
 
-  async filterWithResult(botId: string, text: string): Promise<{ text: string; triggeredFilters: { id: string; name: string }[]; spans?: PiiRedactionInputSpan[] }> {
+  async filterWithResult(botId: string, text: string): Promise<{ text: string; triggeredFilters: { id: string; name: string }[] }> {
     const pipeline = this.read(botId);
     return this.filterPipelineWithResult(pipeline, text);
   }
 
-  async filterBatchWithResult(botId: string, texts: readonly string[]): Promise<{ texts: string[]; triggeredFilters: { id: string; name: string }[] }> {
+  async filterBatchWithResult(
+    botId: string,
+    texts: readonly string[],
+    options?: PiiBatchOptions,
+  ): Promise<{ texts: string[]; triggeredFilters: { id: string; name: string }[] }> {
     const pipeline = this.read(botId);
     const plugins = this.compiledPlugins(pipeline);
-    const evaluations = await this.runner.evaluateBatchWithResult(plugins, texts);
+    let evaluations;
+    try {
+      evaluations = await this.runner.evaluateBatchWithResult(plugins, texts, options);
+    } catch (error) {
+      annotatePluginError(pipeline, error);
+    }
+    const pluginById = new Map(pipeline.plugins.map((plugin) => [plugin.id, plugin]));
     const triggeredById = new Map<string, { id: string; name: string }>();
-    const filteredTexts: string[] = [];
     for (const evaluation of evaluations) {
-      filteredTexts.push(evaluation.text);
       for (const trigger of evaluation.triggers) {
         if (!trigger.triggered || triggeredById.has(trigger.pluginId)) continue;
-        const plugin = pipeline.plugins.find((candidate) => candidate.id === trigger.pluginId)!;
+        const plugin = pluginById.get(trigger.pluginId)!;
         triggeredById.set(plugin.id, { id: plugin.id, name: plugin.name });
       }
     }
-    return { texts: filteredTexts, triggeredFilters: [...triggeredById.values()] };
+    return { texts: [...texts], triggeredFilters: [...triggeredById.values()] };
   }
 
   private async filterPipelineWithResult(pipeline: Pipeline, text: string) {
-    const result = await this.runWithResult(pipeline, text);
+    let result;
+    try {
+      result = await this.runner.evaluateWithResult(this.compiledPlugins(pipeline), text);
+    } catch (error) {
+      annotatePluginError(pipeline, error);
+    }
     const pluginById = new Map(pipeline.plugins.map((plugin) => [plugin.id, plugin]));
     const triggeredFilters = result.triggers
       .filter((trigger) => trigger.triggered)
@@ -152,27 +216,7 @@ export class PiiStore {
         const plugin = pluginById.get(trigger.pluginId)!;
         return { id: plugin.id, name: plugin.name };
       });
-    const steps = result.steps && result.steps.length > 0
-      ? result.steps.map((step) => {
-          const plugin = pluginById.get(step.pluginId)!;
-          return {
-            pluginId: plugin.id,
-            pluginName: plugin.name,
-            triggered: step.triggered,
-            after: step.after,
-          };
-        })
-      : [];
-    const spans = steps.length > 0 ? computePiiSpans(text, steps) : [];
-    return {
-      text: result.text,
-      triggeredFilters,
-      ...(spans.length > 0 ? { spans } : {}),
-    };
-  }
-
-  private run(pipeline: Pipeline, text: string): Promise<string> {
-    return this.runner.evaluate(this.compiledPlugins(pipeline), text);
+    return { text, triggeredFilters };
   }
 
   private compiledPlugins(pipeline: Pipeline): readonly { id: string; code: string }[] {
@@ -188,9 +232,5 @@ export class PiiStore {
       this.compiled.set(pipeline, plugins);
     }
     return plugins;
-  }
-
-  private runWithResult(pipeline: Pipeline, text: string) {
-    return this.runner.evaluateWithSteps(this.compiledPlugins(pipeline), text);
   }
 }

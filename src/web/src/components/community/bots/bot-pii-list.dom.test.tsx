@@ -3,19 +3,32 @@ import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { BotPiiList } from "./bot-pii-list"
 
 const plugins = [
-  { id: "secrets", name: "Secrets", description: "Masks access tokens", enabled: true },
-  { id: "email", name: "Email addresses", description: "Masks email addresses", enabled: false },
+  { id: "secrets", name: "Secrets", description: "Blocks access tokens", enabled: true },
+  { id: "email", name: "Email addresses", description: "Blocks email addresses", enabled: false },
 ]
 const props = () => ({ botName: "Alli", plugins, pending: false, onSetEnabled: vi.fn(), onDelete: vi.fn().mockResolvedValue(true) })
 
 describe("PII plugin controls", () => {
-  it("preserves pipeline order and waits for confirmed state after toggling", () => {
+  it("preserves pipeline order, shows inline Active/Off status + index caps, and waits for confirmed state after toggling", () => {
     const input = props()
     render(<BotPiiList {...input} />)
-    expect(screen.getAllByRole("listitem").map(row => row.getAttribute("data-testid"))).toEqual(["pii-plugin-secrets", "pii-plugin-email"])
+    const items = screen.getAllByRole("listitem")
+    expect(items.map(row => row.getAttribute("data-testid"))).toEqual(["pii-plugin-secrets", "pii-plugin-email"])
+    expect(items[0]).toHaveTextContent("1")
+    expect(items[0]).toHaveTextContent("Active")
+    expect(items[1]).toHaveTextContent("2")
+    expect(items[1]).toHaveTextContent("Off")
     fireEvent.click(screen.getByRole("switch", { name: "Secrets filter" }))
     expect(input.onSetEnabled).toHaveBeenCalledWith("secrets", false)
     expect(screen.getByRole("switch", { name: "Secrets filter" })).toBeChecked()
+  })
+
+  it("renders starter presets with local-blocking wording when no filters exist", () => {
+    const onStartPreset = vi.fn()
+    const { container } = render(<BotPiiList {...props()} plugins={[]} onStartPreset={onStartPreset} />)
+    expect(container.textContent).not.toMatch(/redact|mask|hide/i)
+    fireEvent.click(screen.getByTestId("pii-preset-phone-email"))
+    expect(onStartPreset).toHaveBeenCalledWith(expect.not.stringMatching(/redact/i))
   })
 
   it.each([{ pending: true }, { unavailable: "Machine is offline. Reconnect to manage filters." }])("blocks writes when unavailable: %j", overrides => {

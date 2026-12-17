@@ -94,12 +94,15 @@ function BotPipeline({
   const reconnectAction = showReconnect ? (
     <ReconnectMachineButton machineId={machineId} onReconnectMachine={onReconnectMachine} />
   ) : undefined
+  const enabledFilterCount = pii.snapshot
+    ? pii.snapshot.plugins.filter(plugin => plugin.enabled).length
+    : undefined
   return (
     <BotPiiWorkspace
       action={<BotPiiChatAction botId={botId} />}
       reload={<Button variant="outline" className="gap-2" aria-busy={pii.pending && !pii.previewPending} disabled={pii.pending || !online} onClick={() => { void pii.reload() }}><RefreshCw aria-hidden="true" className={pii.pending && !pii.previewPending ? "animate-spin motion-reduce:animate-none" : undefined} />Reload filters</Button>}
       playground={<BotPiiPlayground value={input} onValueChange={value => { setInput(value); pii.clearPreview() }}
-        result={pii.output} triggeredFilters={pii.triggeredFilters} pending={pii.previewPending} error={pii.previewError ?? pii.unavailable}
+        result={pii.output} triggeredFilters={pii.triggeredFilters} enabledFilterCount={enabledFilterCount} pending={pii.previewPending} error={pii.previewError ?? pii.unavailable}
         disabled={pii.pending || !pii.snapshot || Boolean(pii.unavailable)} onRun={() => { void pii.preview(input) }} />}
     >
       {pii.snapshot ? <div ref={listRevealRef}><BotPiiList botName={botName} plugins={pii.snapshot.plugins} pending={pii.pending} error={pii.error} unavailable={pii.unavailable}

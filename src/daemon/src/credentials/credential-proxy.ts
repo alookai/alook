@@ -12,6 +12,7 @@ import {
   type VoucherRegistration,
 } from "./credential-broker.js";
 import { isLocalRef } from "../server/contract.js";
+import { notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
   checkLocalRefBodyBarrier,
@@ -118,6 +119,7 @@ export async function startCredentialProxy(
   const onPullSettled = options.onInboxPullSettled;
   const onProxyRequest = options.onProxyRequest;
   const pullSendAlignmentGuard = new PullSendAlignmentGuard(options.pullSendAlignment);
+  const piiAlertCooldowns = new Map<string, number>();
   const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
   const reportInboxPullObservationError = (failure: InboxPullObservationFailure): void => {
     try {
@@ -274,13 +276,28 @@ export async function startCredentialProxy(
         matched,
         piiProxy,
         ackBeacons,
+        onPiiError: (error) => {
+          if (reg.workThread) return;
+          notifyOwnerOnBrokenPiiFilter({
+            botId: reg.agentId,
+            upstreamBaseUrl: broker.upstreamBaseUrl,
+            upstreamToken: reg.runnerKey,
+            extraHeaders: {
+              [broker.headerNames.agentId]: reg.agentId,
+              [broker.headerNames.client]: broker.clientLabel,
+              [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+            },
+            ownerHandle: options.resolveOwnerHandle?.(reg.agentId),
+            error,
+            cooldowns: piiAlertCooldowns,
+            cooldownMs: options.piiErrorAlertCooldownMs,
+          });
+        },
       });
       if (prepared.handled) return;
       let { filteredBody } = prepared;
       const {
         filteredContentType,
-        filteredPrefix,
-        pausedRequestGuard,
         filteredSendChannel,
         sentAttachmentIds,
         piiTriggeredFilters,
@@ -413,10 +430,10 @@ export async function startCredentialProxy(
         } catch {
           // Pre-forward synchronization is best-effort.
         }
-        if (res.destroyed || pausedRequestGuard?.hasError()) return;
+        if (res.destroyed) return;
       }
 
-      if (res.destroyed || pausedRequestGuard?.hasError()) return;
+      if (res.destroyed) return;
 
       // ── 7–8. Response transforms & upstream forwarding ───────────────────
       forwardProxyRequest({
@@ -440,8 +457,6 @@ export async function startCredentialProxy(
         inboxPullObservationToken,
         filteredBody,
         filteredContentType,
-        filteredPrefix,
-        pausedRequestGuard,
         piiTriggeredFilters,
         requestHasAckCursors,
         requestAckPulled,

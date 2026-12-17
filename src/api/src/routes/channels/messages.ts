@@ -181,12 +181,15 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     const sendDeps = makeMessageSendDeps(c, db)
     const localMachineId = parseLocalMachineIdHeader(c.req.raw.headers)
     if (actor.kind === "bot") {
-      return localMachineId
-        ? handleBotSend(sendDeps, actor.userId, raw, {
-            localMachineId,
-            verifiedBotBinding: { machineId: actor.machineId, isActive: actor.isActive },
-          })
-        : handleBotSend(sendDeps, actor.userId, raw)
+      return handleBotSend(sendDeps, actor.userId, raw, {
+        ownerUserId: actor.ownerUserId,
+        ...(localMachineId
+          ? {
+              localMachineId,
+              verifiedBotBinding: { machineId: actor.machineId, isActive: actor.isActive },
+            }
+          : {}),
+      })
     }
     if (actor.kind === "work_thread_machine") {
       const pathId = c.req.param("id")

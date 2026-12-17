@@ -308,6 +308,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       getManager: () => managerRef,
       getChannel: () => channelRef,
       getWorkThreads: () => workThreadsRef,
+      resolveOwnerHandle: (agentId) => {
+        const bot = botSync.getBot(agentId);
+        return bot?.ownerName && bot?.ownerDiscriminator ? `${bot.ownerName}#${bot.ownerDiscriminator}` : undefined;
+      },
       emitBotAuditEvent,
     }),
   );

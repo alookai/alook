@@ -269,6 +269,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/rubber-stamp.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--playground-states-comparison",
+        "region": "BLOCKED and ALLOWED rubber-stamp verdicts in Light & Dark"
+      },
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "APPROVED and DECLINED rubber stamps on resolved Create Bot proposal cards"
+      }
+    ],
+    "reason": "Shared distressed-ink rubber-stamp primitive mounted directly inside BotPiiPlayground and BotCreationRequestCard."
+  },
   "src/web/src/components/ui/separator.tsx": {
     "kind": "composition",
     "examples": [
@@ -1036,6 +1050,10 @@
     "kind": "composition",
     "examples": [
       {
+        "story": "web-business-bot-privacy--desktop-light-blocked",
+        "region": "Grounded Active filters list with inline Active/Off status and index caps"
+      },
+      {
         "story": "web-business-product-compositions--bots-models-and-privacy",
         "region": "Privacy filters > PII steps: select Claudette for empty and Cecilia for offline"
       }
@@ -1056,6 +1074,10 @@
     "kind": "composition",
     "examples": [
       {
+        "story": "web-business-bot-privacy--desktop-light-blocked",
+        "region": "Home Privacy panel with local check copy, bot selector, Active filters, and Playground"
+      },
+      {
         "story": "web-business-product-compositions--bots-models-and-privacy",
         "region": "Privacy filters: actual panel and selection owner"
       }
@@ -1065,6 +1087,10 @@
   "src/web/src/components/community/bots/bot-pii-playground.tsx": {
     "kind": "composition",
     "examples": [
+      {
+        "story": "web-business-bot-privacy--playground-states-comparison",
+        "region": "Blocked, Allowed, Empty/Idle, and Error local privacy verdict states in Light & Dark"
+      },
       {
         "story": "web-business-product-compositions--bots-models-and-privacy",
         "region": "Privacy filters > Playground: local run result"
@@ -3000,16 +3026,6 @@
       {
         "story": "web-business-full-message-markdown--rich",
         "region": "GitHub link in actual markdown renderer"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/messages/markdown/redacted-text.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-attachments-and-rich-content--inline-content",
-        "region": "Actual redaction token rendering"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -7176,8 +7192,12 @@
     "kind": "composition",
     "examples": [
       {
+        "story": "web-business-bot-privacy--starter-presets-empty",
+        "region": "Four starter privacy filter preset cards inside BotPiiList when no filters exist"
+      },
+      {
         "story": "web-business-empty-states--privacy-zero-rules",
-        "region": "Four starter privacy redaction preset cards inside BotPiiList when no filters exist"
+        "region": "Four starter privacy filter preset cards inside BotPiiList when no filters exist"
       }
     ],
     "reason": "Mounted through BotPiiList inside BotPiiWorkspace when a bot has zero privacy filters."

@@ -1,102 +1,117 @@
+import type { ComponentProps } from "react"
 import { expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { BotPiiPlayground } from "./bot-pii-playground"
 
-it("runs only nonempty input and displays returned text as text", () => {
+const EMAIL = ["alex", "example.com"].join("@")
+const pg = (overrides: Partial<ComponentProps<typeof BotPiiPlayground>> = {}) => (
+  <BotPiiPlayground value="" onValueChange={vi.fn()} onRun={vi.fn()} pending={false} {...overrides} />
+)
+
+it("handles idle/empty, running, error, and HTML-escaped filter names", () => {
   const onRun = vi.fn(), onValueChange = vi.fn()
-  const view = render(<BotPiiPlayground value="" onValueChange={onValueChange} onRun={onRun} pending={false} />)
+  const view = render(pg({ onValueChange, onRun }))
+  expect(view.container.querySelector('[data-phase="idle"]')).not.toBeNull()
   expect(screen.getByRole("button", { name: "Run test" })).toBeDisabled()
-  fireEvent.change(screen.getByLabelText("Original message"), { target: { value: "private sample" } })
+  expect(screen.getByText("Run a test to see if your filters block this draft.")).toBeVisible()
+
+  fireEvent.change(screen.getByLabelText("Message to test"), { target: { value: "private sample" } })
   expect(onValueChange).toHaveBeenCalledWith("private sample")
-  view.rerender(<BotPiiPlayground value="private sample" onValueChange={onValueChange} onRun={onRun} pending={false} result="<script>sample</script>" />)
+
+  view.rerender(pg({
+    value: "Send <script>secret</script> now",
+    onValueChange,
+    onRun,
+    result: "Send <script>secret</script> now",
+    triggeredFilters: [{ id: "custom", name: "<b>Custom</b>" }],
+  }))
   fireEvent.click(screen.getByRole("button", { name: "Run test" }))
   expect(onRun).toHaveBeenCalledOnce()
-  expect(screen.getByText("<script>sample</script>")).toBeVisible()
-  expect(screen.getAllByRole("textbox")).toHaveLength(1)
-  expect(view.container.querySelector("output")).toHaveTextContent("<script>sample</script>")
   expect(view.container.querySelector("script")).toBeNull()
-  view.rerender(<BotPiiPlayground value="private sample" onValueChange={onValueChange} onRun={onRun} pending />)
-  expect(screen.getByRole("button", { name: "Running…" })).toBeDisabled()
+  expect(view.container.querySelector("b")).toBeNull()
+  expect(screen.getByTestId("pii-triggered-filters")).toHaveTextContent("<b>Custom</b>")
+  expect(screen.getByTestId("pii-verdict").textContent).not.toContain("<script>secret</script>")
+
+  view.rerender(pg({ value: "private sample", onValueChange, onRun, pending: true }))
+  expect(view.container.querySelector('[data-phase="running"]')).not.toBeNull()
+  expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled()
+  expect(screen.getByRole("status")).toHaveTextContent("Checking on your computer")
+  expect(screen.queryByTestId("pii-verdict")).toBeNull()
+
+  view.rerender(pg({
+    value: "private sample",
+    onValueChange,
+    onRun,
+    error: "Filter “Custom” must return true or false. Disable or update it and try again.",
+  }))
+  expect(view.container.querySelector('[data-phase="error"]')).not.toBeNull()
+  expect(screen.getByRole("alert")).toHaveTextContent("Check failed")
+  expect(screen.getByRole("alert")).toHaveTextContent("must return true or false")
+  expect(screen.queryByTestId("pii-verdict")).toBeNull()
 })
 
-it("explains the test transport and blocks input beyond the UTF-8 byte limit", () => {
-  const onRun = vi.fn()
-  render(<BotPiiPlayground value={"€".repeat(342)} onValueChange={vi.fn()} onRun={onRun} pending={false} />)
-  expect(screen.getByText("We don’t store this message. It is sent to your computer for testing.")).toBeVisible()
+it("shows BLOCKED rubber stamp with matched filter pills and never echoes draft text or redacted markers", () => {
+  const value = `Contact Alex at ${EMAIL} or 415-555-0199. Demo token: DEMO_API_TOKEN_PLACEHOLDER_0000.`
+  const view = render(pg({
+    value,
+    result: value,
+    triggeredFilters: [
+      { id: "builtin.secrets", name: "Keys" },
+      { id: "builtin.emails", name: "Email addresses" },
+      { id: "builtin.phones", name: "Phone numbers" },
+    ],
+  }))
+  const verdict = screen.getByTestId("pii-verdict")
+  expect(verdict).toHaveAttribute("data-verdict", "blocked")
+  const stamp = screen.getByRole("img", { name: "Blocked" })
+  expect(stamp).toHaveTextContent("BLOCKED")
+  expect(stamp.querySelector("svg")).not.toBeNull()
+  expect(verdict).toHaveTextContent("Won’t leave your computer")
+  expect(verdict.textContent).not.toContain(EMAIL)
+  expect(verdict.textContent).not.toContain("415-555-0199")
+  expect(verdict.textContent).not.toContain("[REDACTED_")
+  expect(view.container.querySelector("mark[data-flagged]")).toBeNull()
+  for (const label of ["Keys", "Email addresses", "Phone numbers"]) {
+    expect(screen.getByTestId("pii-triggered-filters")).toHaveTextContent(label)
+  }
+
+  view.rerender(pg({ value, triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] }))
+  expect(screen.getByTestId("pii-verdict")).toHaveAttribute("data-verdict", "blocked")
+  expect(screen.getByTestId("pii-triggered-filters")).toHaveTextContent("Email addresses")
+})
+
+it("shows ALLOWED rubber stamp, 0-enabled idle hint, legacy daemon fallback, byte limit, and sample draft", () => {
+  const onRun = vi.fn(), onValueChange = vi.fn()
+  const view = render(pg({ enabledFilterCount: 0 }))
+  expect(screen.getByText("Turn on a filter to start blocking sensitive info.")).toBeVisible()
+
+  view.rerender(pg({ value: "Release notes are ready.", result: "Release notes are ready.", triggeredFilters: [], enabledFilterCount: 3 }))
+  expect(screen.getByTestId("pii-verdict")).toHaveAttribute("data-verdict", "allowed")
+  const allowedStamp = screen.getByRole("img", { name: "Allowed" })
+  expect(allowedStamp).toHaveTextContent("ALLOWED")
+  expect(allowedStamp.querySelector("svg")).not.toBeNull()
+  expect(screen.getByTestId("pii-verdict")).toHaveTextContent("No filters matched · ready to send")
+  expect(screen.queryByTestId("pii-triggered-filters")).toBeNull()
+
+  view.rerender(pg({ value: `contact ${EMAIL}`, result: "contact [REDACTED_EMAIL]" }))
+  expect(screen.getByTestId("pii-verdict")).toHaveAttribute("data-verdict", "blocked")
+  expect(screen.getByTestId("pii-verdict").textContent).not.toContain("[REDACTED_")
+
+  view.rerender(pg({ value: "hello world", result: "hello world" }))
+  expect(screen.getByTestId("pii-verdict")).toHaveAttribute("data-verdict", "allowed")
+
+  view.rerender(pg({ value: "€".repeat(342), onValueChange, onRun }))
+  expect(screen.getByText("Checked on your computer — never saved.")).toBeVisible()
   expect(screen.getByRole("alert")).toHaveTextContent("Message is too long — shorten it and try again.")
   expect(screen.getByRole("button", { name: "Run test" })).toBeDisabled()
   fireEvent.click(screen.getByRole("button", { name: "Run test" }))
   expect(onRun).not.toHaveBeenCalled()
-})
 
-it("links processing to the real pending state and reveals only returned output", () => {
-  const props = { value: "sample@example.com", onValueChange: vi.fn(), onRun: vi.fn() }
-  const view = render(<BotPiiPlayground {...props} pending result="old result" />)
-  expect(view.container.querySelector('[data-phase="running"]')).not.toBeNull()
-  expect(view.container.querySelector("output")).toBeNull()
-  expect(screen.getByRole("status")).toHaveTextContent("Filtering on your computer")
-  view.rerender(<BotPiiPlayground {...props} pending={false} result="[EMAIL]" />)
-  expect(view.container.querySelector('[data-phase="complete"]')).not.toBeNull()
-  expect(view.container.querySelector("output")).toHaveTextContent("[EMAIL]")
-  view.rerender(<BotPiiPlayground {...props} pending={false} error="Could not run filters. Try again." />)
-  expect(view.container.querySelector('[data-phase="error"]')).not.toBeNull()
-  expect(view.container.querySelector("output")).toBeNull()
-  expect(screen.getByRole("alert")).toHaveTextContent("Try again")
-  fireEvent.click(screen.getByRole("button", { name: "Run test" }))
-  expect(props.onRun).toHaveBeenCalledOnce()
-})
-
-it("shows actual matched names as text and distinguishes empty from legacy metadata", () => {
-  const props = { value: "sample", onValueChange: vi.fn(), onRun: vi.fn(), pending: false, result: "filtered" }
-  const triggeredFilters = [{ id: "one", name: "Email addresses" }, { id: "two", name: "<b>Custom</b>" }]
-  const view = render(<BotPiiPlayground {...props} triggeredFilters={triggeredFilters} />)
-  expect(screen.getByTestId("pii-triggered-filters")).toHaveTextContent("Matched filters: Email addresses, <b>Custom</b>")
-  expect(view.container.querySelector("b")).toBeNull()
-  view.rerender(<BotPiiPlayground {...props} triggeredFilters={[]} />)
-  expect(screen.getByTestId("pii-triggered-filters")).toHaveTextContent("No filters matched.")
-  view.rerender(<BotPiiPlayground {...props} />)
-  expect(screen.queryByTestId("pii-triggered-filters")).toBeNull()
-  view.rerender(<BotPiiPlayground {...props} triggeredFilters={triggeredFilters} pending />)
-  expect(screen.queryByTestId("pii-triggered-filters")).toBeNull()
-  view.rerender(<BotPiiPlayground {...props} triggeredFilters={triggeredFilters} error="Failed" />)
-  expect(screen.queryByTestId("pii-triggered-filters")).toBeNull()
-})
-
-
-it("shows shared badges for complete markers while preserving literal output and original input", () => {
-  const value = "Original [REDACTED_EMAIL] stays editable"
-  const result = "Email [REDACTED_EMAIL]\n[REDACTED][REDACTED_CUSTOM_2] <b>literal</b> [REDACTED [redacted]"
-  const view = render(<BotPiiPlayground value={value} onValueChange={vi.fn()} onRun={vi.fn()} pending={false} result={result} />)
-  expect(screen.getAllByRole("img", { name: "redacted" })).toHaveLength(3)
-  expect(view.container.querySelector("output")?.textContent).toBe(result)
-  expect(screen.getByLabelText("Original message")).toHaveValue(value)
-  expect(view.container.querySelector("output b")).toBeNull()
-  expect(view.container.querySelectorAll("output [data-redacted]")).toHaveLength(3)
-})
-
-it("keeps the empty filtered result explicit and renders no badge", () => {
-  render(<BotPiiPlayground value="sample" onValueChange={vi.fn()} onRun={vi.fn()} pending={false} result="" />)
-  expect(screen.getByText("The filtered message is empty.")).toBeVisible()
-  expect(screen.queryByRole("img", { name: "redacted" })).toBeNull()
-})
-
-
-it("keeps the test in input, action, output reading order", () => {
-  render(<BotPiiPlayground value="sample" onValueChange={vi.fn()} onRun={vi.fn()} pending={false} result="filtered" />)
-  const input = screen.getByLabelText("Original message")
-  const run = screen.getByRole("button", { name: "Run test" })
-  const output = screen.getByRole("status")
-  expect(input.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(run.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-})
-
-it("populates synthetic sample text via Try sample text", () => {
-  const onValueChange = vi.fn()
-  render(<BotPiiPlayground value="" onValueChange={onValueChange} onRun={vi.fn()} pending={false} />)
+  view.rerender(pg({ onValueChange, onRun }))
   fireEvent.click(screen.getByTestId("pii-playground-sample"))
   expect(onValueChange).toHaveBeenCalledOnce()
   const filled = onValueChange.mock.calls[0]?.[0] as string
-  expect(filled).toContain(["alex", "example.com"].join("@"))
-  expect(filled).toContain("555-019-2834")
+  expect(filled).toContain(EMAIL)
+  expect(filled).toContain("415-555-0199")
   expect(filled).not.toContain("[REDACTED_")
 })

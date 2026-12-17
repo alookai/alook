@@ -31,6 +31,7 @@ export async function handleBotSend(
   raw: unknown,
   options: {
     requireAlignment?: boolean
+    ownerUserId?: string
     localMachineId?: string
     verifiedBotBinding?: { machineId: string; isActive: boolean }
     authorKind?: "bot" | "human"
@@ -40,7 +41,6 @@ export async function handleBotSend(
   const { db, env } = deps
   const authorKind = options.authorKind ?? "bot"
   const workThreadActor = options.workThreadActor
-  const requireAlignment = options.requireAlignment !== false
   const parsed = CommunityAgentSendRequestSchema.safeParse(raw)
   if (!parsed.success) {
     return Response.json(
@@ -64,6 +64,14 @@ export async function handleBotSend(
     )
   }
   const target = resolved.value.target
+  const skipOwnerDmAlignment = Boolean(
+    body.skipAlignment
+    && authorKind === "bot"
+    && options.ownerUserId
+    && target.kind === "dm"
+    && target.otherUserId === options.ownerUserId,
+  )
+  const requireAlignment = options.requireAlignment !== false && !skipOwnerDmAlignment
   if (workThreadActor && target.kind === "work_thread") {
     return Response.json(
       {
@@ -194,7 +202,7 @@ export async function handleBotSend(
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
-      ...(workThreadActor ? { skipAuthorWatermark: true } : {}),
+      ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
       ...(pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
       ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
@@ -569,7 +577,7 @@ export async function handleBotSend(
     target,
     body: { content: effectiveContent, replyToId },
     source: "cli",
-    ...(workThreadActor ? { skipAuthorWatermark: true } : {}),
+    ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }

@@ -8,7 +8,9 @@ const background: Promise<unknown>[] = []
 
 let fixture: ReturnType<typeof communityWriteDb>
 let actorKind: "human" | "bot" = "bot"
-let targetKind: "channel" | "forum" = "channel"
+let actorOwnerUserId: string | undefined = "owner_1"
+let targetKind: "channel" | "forum" | "dm" = "channel"
+let dmOtherUserId = "owner_1"
 let nonceReads = 0
 let releaseReads: (() => void) | undefined
 let bothPrechecks: Promise<void>
@@ -26,7 +28,12 @@ vi.mock("../../middleware/auth", async (importOriginal) => {
     requireCommunityActor:
       () =>
       async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
-        c.set("actor", { kind: actorKind, userId: "author", email: "author@example.test" })
+        c.set("actor", {
+          kind: actorKind,
+          userId: "author",
+          email: "author@example.test",
+          ...(actorKind === "bot" && actorOwnerUserId ? { ownerUserId: actorOwnerUserId } : {}),
+        })
         await next()
       },
   }
@@ -37,21 +44,37 @@ vi.mock("../../services/resolve-ref", async (importOriginal) => {
     ...actual,
     resolveMessageTarget: async () => ({
       ok: true,
-      value: {
-        target: { kind: targetKind, channelId: "channel", serverId: "server" },
-        isDm: false,
-        access: {
-          surface: "channel",
-          channel: {
-            id: "channel",
-            serverId: "server",
-            type: targetKind === "forum" ? "forum" : "text",
-            parentChannelId: null,
-            name: "general",
-            archived: 0,
+      value: targetKind === "dm"
+        ? {
+            target: { kind: "dm" as const, channelId: "channel", otherUserId: dmOtherUserId },
+            isDm: true,
+            access: {
+              surface: "dm" as const,
+              channel: {
+                id: "channel",
+                serverId: null,
+                type: "dm" as const,
+                parentChannelId: null,
+                name: "dm",
+                archived: 0,
+              },
+            },
+          }
+        : {
+            target: { kind: targetKind, channelId: "channel", serverId: "server" },
+            isDm: false,
+            access: {
+              surface: "channel" as const,
+              channel: {
+                id: "channel",
+                serverId: "server",
+                type: targetKind === "forum" ? "forum" : "text",
+                parentChannelId: null,
+                name: "general",
+                archived: 0,
+              },
+            },
           },
-        },
-      },
     }),
   }
 })
@@ -180,11 +203,11 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
   })
   afterEach(() => fixture.sqlite.close())
 
-  function postMessage() {
+  function postMessage(extra: Record<string, unknown> = {}) {
     const body =
       actorKind === "bot"
-        ? { channel: "/test#1234/general", content: { text: "hello" }, nonce: "same-nonce", attachments: ["a"] }
-        : { content: "hello", nonce: "same-nonce", attachments: ["a"] }
+        ? { channel: "/test#1234/general", content: { text: "hello" }, nonce: "same-nonce", attachments: ["a"], ...extra }
+        : { content: "hello", nonce: "same-nonce", attachments: ["a"], ...extra }
     return app.fetch(
       new Request("http://localhost/api/community/channels/channel/messages", {
         method: "POST",
@@ -351,5 +374,38 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
       deduped: true,
     })
     expect(dispatchCommittedMessage).toHaveBeenCalledOnce()
+  })
+
+  it("allows skipAlignment only for bot -> owner 1:1 DM without advancing the bot read cursor, and enforces alignment elsewhere", async () => {
+    actorKind = "bot"
+    actorOwnerUserId = "peer"
+    nonceReads = 2
+    beforeUnread = async () => true
+    await queries.communityMessage.createMessage(fixture.db, {
+      authorId: "peer",
+      content: "owner unread message",
+      channelId: "channel",
+    })
+
+    // 1. Server channel ignores skipAlignment and blocks as unaligned
+    targetKind = "channel"
+    const chRes = await postMessage({ skipAlignment: true, nonce: "n-ch", attachments: [] })
+    expect(await chRes.json()).toMatchObject({ state: "blocked", reason: "unaligned" })
+
+    // 2. Non-owner DM ignores skipAlignment and blocks as unaligned
+    targetKind = "dm"
+    dmOtherUserId = "stranger"
+    const otherDmRes = await postMessage({ channel: "/.dm/stranger#0042", skipAlignment: true, nonce: "n-other", attachments: [] })
+    expect(await otherDmRes.json()).toMatchObject({ state: "blocked", reason: "unaligned" })
+
+    // 3. Owner DM with skipAlignment succeeds AND leaves the bot's read cursor untouched!
+    dmOtherUserId = "peer"
+    const ownerDmRes = await postMessage({ channel: "/.dm/peer#0042", skipAlignment: true, nonce: "n-owner", attachments: [] })
+    expect(ownerDmRes.status).toBe(200)
+    expect(await ownerDmRes.json()).toMatchObject({ state: "sent" })
+    const readRow = fixture.sqlite
+      .prepare("SELECT last_read_seq FROM community_read_state WHERE user_id='author' AND channel_id='channel'")
+      .get() as { last_read_seq: number } | undefined
+    expect(readRow?.last_read_seq ?? 0).toBe(0)
   })
 })

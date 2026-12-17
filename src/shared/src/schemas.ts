@@ -488,6 +488,7 @@ export const CommunityAgentSendRequestSchema = z
     ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
     replyToSeq: CommunityAgentPositiveSeqSchema.optional(),
     force: z.boolean().optional(),
+    skipAlignment: z.boolean().optional(),
     nonce: z.string().min(1).max(128).optional(),
     piiSpans: PiiRedactionSpansInputSchema.optional(),
   })

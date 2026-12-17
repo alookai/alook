@@ -27,7 +27,6 @@ const NON_TEXT_WRITE_EXEMPTIONS: Readonly<Record<string, string>> = {
   "POST users.inbox.pull": "Inbox pull control payload ({ max, ack, ackPulled }); cursors/beacons only.",
   "POST users.inbox.ack": "Inbox cursor ack payload ({ cursors }); channel/seq IDs only.",
   "POST users.inbox.snapshot": "Read-only inbox snapshot request; no persisted text.",
-  "POST users.avatar": "Binary raster avatar upload; API sniffs PNG/JPEG/WebP/GIF and rejects non-images with 415.",
   "PUT users.notifications.channel": "Fixed enum notification level ({ level: 'all' | 'mentions' | 'none' }).",
   "DELETE users.notifications.channel": "Notification override deletion; no request body.",
   "PUT users.notifications.server": "Fixed enum notification level ({ level: 'all' | 'mentions' | 'none' }).",
@@ -39,8 +38,6 @@ const NON_TEXT_WRITE_EXEMPTIONS: Readonly<Record<string, string>> = {
   "DELETE friends.remove": "Friendship deletion; no request body.",
   "POST bots.me.webhooks.test": "Empty-body webhook test trigger (and human-only requireHumanAuth on API).",
   "DELETE schedule.events.item": "Scheduled event deletion; no request body.",
-  "PUT pages.cover": "Binary raster cover upload; API sniffs PNG/JPEG/WebP and rejects non-images with 415.",
-  "POST pages.assets.upload": "Binary raster slide asset upload; API sniffs PNG/JPEG/WebP/GIF and rejects non-images with 415.",
   "DELETE pages.delete": "Page deletion; no request body.",
 }
 

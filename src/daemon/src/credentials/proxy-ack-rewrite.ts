@@ -1,8 +1,5 @@
 import type * as http from "http";
-import {
-  filterPiiAttachmentUploadRequest,
-  type PausedRequestErrorGuard,
-} from "../pii/attachment-filter.js";
+import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
@@ -36,8 +33,6 @@ export type PreparedRequestBodyResult =
     handled: false;
     filteredBody: Buffer | undefined;
     filteredContentType: string | undefined;
-    filteredPrefix: Buffer | undefined;
-    pausedRequestGuard: PausedRequestErrorGuard | undefined;
     filteredSendChannel: string | undefined;
     sentAttachmentIds: string[];
     piiTriggeredFilters: { id: string; name: string }[];
@@ -64,12 +59,16 @@ export async function prepareRequestBodyAndAckState(params: {
   matched: MatchedProxyRoute | null;
   piiProxy: PiiProxy | undefined;
   ackBeacons: InboxAckBeaconStore | undefined;
+  onPiiError?: (error: unknown) => void;
 }): Promise<PreparedRequestBodyResult> {
-  const { req, res, reg, matched, piiProxy, ackBeacons } = params;
+  const { req, res, reg, matched, piiProxy, ackBeacons, onPiiError } = params;
+  const failPii = (error: unknown): { handled: true } => {
+    writePiiError(res, error);
+    onPiiError?.(error);
+    return { handled: true };
+  };
   let filteredBody: Buffer | undefined;
   let filteredContentType: string | undefined;
-  let filteredPrefix: Buffer | undefined;
-  let pausedRequestGuard: PausedRequestErrorGuard | undefined;
   let filteredSendChannel: string | undefined;
   let sentAttachmentIds: string[] = [];
   let piiTriggeredFilters: { id: string; name: string }[] = [];
@@ -119,8 +118,7 @@ export async function prepareRequestBodyAndAckState(params: {
       filteredBody = extFiltered.body;
       piiTriggeredFilters = extFiltered.triggeredFilters;
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.requestTransform === "piiSend") {
@@ -132,8 +130,7 @@ export async function prepareRequestBodyAndAckState(params: {
       if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
       filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.requestTransform === "piiDocWrite") {
@@ -142,24 +139,17 @@ export async function prepareRequestBodyAndAckState(params: {
       filteredBody = filtered.body;
       piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.requestTransform === "piiAttachmentUpload") {
     try {
       const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
-      if (filtered.kind === "buffered") {
-        filteredBody = filtered.body;
-        filteredContentType = filtered.contentType;
-        piiTriggeredFilters = filtered.triggeredFilters;
-      } else if (filtered.prefix) {
-        filteredPrefix = filtered.prefix;
-        pausedRequestGuard = filtered.pausedRequestGuard;
-      }
+      filteredBody = filtered.body;
+      filteredContentType = filtered.contentType;
+      piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (
@@ -167,17 +157,14 @@ export async function prepareRequestBodyAndAckState(params: {
     && (matched?.requestTransform === "piiJsonStrings" || matched?.requestTransform === "piiPageUpload")
   ) {
     try {
-      const contentType = req.headers["content-type"]?.toLowerCase() ?? "";
-      if (matched.requestTransform === "piiPageUpload" && contentType.startsWith("multipart/form-data")) {
+      const rawContentType = req.headers["content-type"];
+      const contentType = (Array.isArray(rawContentType) ? rawContentType[0] ?? "" : rawContentType ?? "").trim().toLowerCase();
+      const mediaType = contentType.split(";", 1)[0]?.trim() ?? "";
+      if (matched.requestTransform === "piiPageUpload" && mediaType === "multipart/form-data") {
         const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
-        if (filtered.kind === "buffered") {
-          filteredBody = filtered.body;
-          filteredContentType = filtered.contentType;
-          piiTriggeredFilters = filtered.triggeredFilters;
-        } else if (filtered.prefix) {
-          filteredPrefix = filtered.prefix;
-          pausedRequestGuard = filtered.pausedRequestGuard;
-        }
+        filteredBody = filtered.body;
+        filteredContentType = filtered.contentType;
+        piiTriggeredFilters = filtered.triggeredFilters;
       } else {
         const filtered = await filterPiiJsonStringsRequest(req, piiSubjectId, piiProxy);
         filteredBody = filtered.body;
@@ -191,8 +178,7 @@ export async function prepareRequestBodyAndAckState(params: {
         }
       }
     } catch (error) {
-      writePiiError(res, error);
-      return { handled: true };
+      return failPii(error);
     }
     if (res.destroyed) return { handled: true };
   } else if (isCommunitySend || isCommunityInboxPull || isWorkThreadPageArchive) {
@@ -251,14 +237,18 @@ export async function prepareRequestBodyAndAckState(params: {
         const hasRawAck = "ack" in bodyObj;
         const hasRawAckCursors = "ackCursors" in bodyObj;
         const hasRawPiiSpans = isCommunitySend && "piiSpans" in bodyObj;
-        if (hasRawAck || hasRawAckCursors || hasRawPiiSpans || hasUtf8Bom) {
+        const hasRawSkipAlignment = isCommunitySend && "skipAlignment" in bodyObj;
+        if (hasRawAck || hasRawAckCursors || hasRawPiiSpans || hasRawSkipAlignment || hasUtf8Bom) {
           const rawAck = bodyObj.ack;
           const rewritten: Record<string, unknown> = { ...bodyObj };
-          // Never pass caller-supplied raw `ackCursors` or `piiSpans` through the proxy;
-          // only daemon-managed beacons/PII filtering may populate them.
+          // Never pass caller-supplied raw `ackCursors`, `piiSpans`, or `skipAlignment` through the proxy;
+          // only daemon-managed beacons/PII filtering/alerts may populate them.
           delete rewritten.ack;
           delete rewritten.ackCursors;
-          if (isCommunitySend) delete rewritten.piiSpans;
+          if (isCommunitySend) {
+            delete rewritten.piiSpans;
+            delete rewritten.skipAlignment;
+          }
           expandBeaconAck(rewritten, rawAck);
           filteredBody = Buffer.from(JSON.stringify(rewritten), "utf8");
         }
@@ -272,8 +262,6 @@ export async function prepareRequestBodyAndAckState(params: {
     handled: false,
     filteredBody,
     filteredContentType,
-    filteredPrefix,
-    pausedRequestGuard,
     filteredSendChannel,
     sentAttachmentIds,
     piiTriggeredFilters,
