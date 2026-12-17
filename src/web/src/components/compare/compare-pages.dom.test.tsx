@@ -35,6 +35,8 @@ describe("Compare marketing pages", () => {
     for (const href of ["/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat"]) {
       expect(container.querySelector(`nav[aria-label="Related Alook solutions"] a[href="${href}"]`)).not.toBeNull()
     }
+    expect(container.querySelector('img[src*="/landing/posters/server"]')).toBeNull()
+    expect(container.querySelector('[data-testid="embedded-mock-shell"]')).not.toBeNull()
     const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
     expect(schema).toContain('"CollectionPage"')
     expect(schema).toContain('"ItemList"')
@@ -77,6 +79,10 @@ describe("Compare marketing pages", () => {
       const text = container.textContent ?? ""
       expect(text).not.toContain("`")
       expect(text).not.toMatch(/\bTier\s+[0-2]\b/i)
+      expect(text).not.toMatch(/\b(?:strip|strips|stripped|scrub|scrubs|scrubbing)\b[^.]*\b(?:password|key|email|pii|secret|personal)/i)
+      expect(text).not.toMatch(/\blocal PII (?:scrubbing|redaction)\b/i)
+      expect(container.querySelector('img[src*="/landing/posters/server"]')).toBeNull()
+      expect(container.querySelector('[data-testid="embedded-mock-shell"]')).not.toBeNull()
       expect(container.querySelector('h1 [data-slot="hand-accent"]')?.textContent).toBe("Alook")
       expect(page.heroDescription.trim().split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(20)
       if (plainEnglishSlugs.has(page.slug)) {

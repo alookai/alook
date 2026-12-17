@@ -1,0 +1,49 @@
+.figure {
+  margin: 0;
+}
+
+.frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: clamp(500px, 66svh, 620px);
+  min-height: 480px;
+  overflow: hidden;
+  border: 1px solid var(--landing-border, var(--tn-line));
+  border-radius: 16px;
+  background: var(--background);
+}
+
+:global(.dark) .frame,
+[data-tn-mode="dark"] .frame {
+  border-color: rgb(255 255 255 / 12%);
+}
+
+.iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.caption {
+  margin-top: 12px;
+  color: var(--landing-text-muted, var(--muted-foreground));
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+@media (max-width: 639px) {
+  .frame {
+    height: min(640px, 76svh);
+    min-height: 480px;
+    border-radius: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iframe {
+    transition: none;
+  }
+}

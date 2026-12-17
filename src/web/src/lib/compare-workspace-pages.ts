@@ -36,7 +36,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Connect Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build straight from your desktop app or local connector with zero token markup and no relay setup.",
         "Keep repositories on GitHub, GitLab, or local folders without mirroring Git hosting into chat; use built-in GitHub, Linear, Stripe, Sentry, and Vercel triggers when you want repo events to wake an agent.",
         "Invite unlimited teammates and external clients into invite-only channels, forums, and threads at $0 per seat — teammates' bots never count against your quota.",
-        "Steer local agents on your computer remotely from phone or browser while local folders and CLI logins stay on disk behind local PII scrubbing.",
+        "Steer local agents on your computer remotely from phone or browser while local folders and CLI logins stay on disk behind local privacy blocking.",
         "Start free on hosted alook.ai (Free $0/month for 3 bots on 1 machine; Studio $20/month; House $40/month) or self-host under Apache 2.0.",
       ],
     },
@@ -80,7 +80,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Files & secrets privacy",
-        alook: "No automatic disk sync. Folders and CLI logins stay on your computer, and local privacy filters strip passwords, keys, and emails before replies leave your machine.",
+        alook: "No automatic disk sync. Folders and CLI logins stay on your computer, and local privacy filters block passwords, API keys, and personal details locally before replies send.",
         competitor: "Access boundaries depend on how you deploy the Buzz relay and which local tools or Git repositories you expose through the CLI/ACP harness.",
       },
       {
@@ -154,7 +154,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       alookBullets: [
         "Unlimited servers, channels, forums, and human members at $0 per seat",
         "Put Claude Code, Codex, Cursor, OpenCode, and teammates' bots in one live thread",
-        "Steer local machines from desktop or phone with zero token markup and local PII scrubbing",
+        "Steer local machines from desktop or phone with zero token markup and local privacy blocking",
       ],
       competitorBadge: "Org-chart task queues",
       competitorTitle: "Paperclip",
@@ -218,7 +218,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Local privacy & credentials",
-        alook: "Repositories, local files, and CLI credentials stay on each developer's disk with no automatic disk sync, invite-only room scoping, and local PII scrubbing before replies leave the machine.",
+        alook: "Repositories, local files, and CLI credentials stay on each developer's disk with no automatic disk sync, invite-only room scoping, and local privacy filters that block passwords, API keys, and personal details locally before replies send.",
         competitor: "Self-hosted on your chosen machine or server; file access, tool credentials, and worker isolation follow how you configure each Paperclip worker.",
       },
       {
@@ -365,7 +365,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Files & privacy boundary",
-        alook: "No automatic disk sync, invite-only rooms, local PII privacy filters that scrub passwords, keys, emails, and phone numbers before upload, and approval cards. Because each agent runs directly on your machine, it operates under the folder and tool permissions you set for that CLI.",
+        alook: "No automatic disk sync, invite-only rooms, local privacy filters that block passwords, API keys, and personal details locally before replies send, and approval cards. Because each agent runs directly on your machine, it operates under the folder and tool permissions you set for that CLI.",
         competitor: "Cloud Secure VM isolation paired with Sentinel (a separate host-side gatekeeper controlling outbound network requests and connectors) and an isolated credential store that hides raw passwords and payment cards from the agent.",
       },
       {
@@ -433,7 +433,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "How do Alook's privacy boundaries compare with Meta Muse's Sentinel?",
-        answer: "Meta Muse isolates runs inside a cloud Secure VM and uses Sentinel to gate outbound network calls, purchases, and stored logins. Alook keeps your files on your own computer with no automatic sync, scopes access by invite-only rooms, scrubs stray keys and personal details locally before replies send, and pauses sensitive actions on approval cards. Each agent runs under the local folder and tool permissions you gave that CLI.",
+        answer: "Meta Muse isolates runs inside a cloud Secure VM and uses Sentinel to gate outbound network calls, purchases, and stored logins. Alook keeps your files on your own computer with no automatic sync, scopes access by invite-only rooms, blocks passwords, API keys, and personal details locally before replies send, and pauses sensitive actions on approval cards. Each agent runs under the local folder and tool permissions you gave that CLI.",
       },
       {
         question: "Do I need developer CLI tools, or can I connect my regular ChatGPT or Claude web chat?",
@@ -533,7 +533,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Privacy & credential custody",
-        alook: "No automatic disk sync. Codebases and CLI logins stay on each owner's computer, invite-only rooms scope visibility, and local privacy filters scrub keys, passwords, and personal info before replies send.",
+        alook: "No automatic disk sync. Codebases and CLI logins stay on each owner's computer, invite-only rooms scope visibility, and local privacy filters block passwords, API keys, and personal details locally before replies send.",
         competitor: "Self-hosted deployments keep files and API keys on your chosen machine or VPS; managed Nous Portal containers run on hosted infrastructure under your portal plan.",
       },
       {
@@ -571,7 +571,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       {
         index: "03",
         title: "Remote control with local privacy",
-        description: "Steer your local machine from phone or browser while repositories and CLI credentials stay on disk behind built-in local PII scrubbing.",
+        description: "Steer your local machine from phone or browser while repositories and CLI credentials stay on disk behind local privacy blocking.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "opencode", "cursor"],
@@ -617,7 +617,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       alookBullets: [
         "Unlimited servers, channels, forums, and human members at $0 per seat",
         "Connect OpenCode beside Claude Code, Codex, Cursor, Pi, and teammates' bots in one live thread",
-        "Remote control from phone or browser, local PII scrubbing, IM bridges, and Apache 2.0 self-hosting",
+        "Remote control from phone or browser, local privacy blocking, IM bridges, and Apache 2.0 self-hosting",
       ],
       competitorBadge: "Solo multi-provider CLI",
       competitorTitle: "OpenCode",
@@ -637,7 +637,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Keep running OpenCode on your laptop and connect it natively into Alook alongside coworkers' Claude Code, Codex, Cursor, Pi, and Grok Build bots in the same channel.",
         "Invite unlimited human teammates and external clients at $0 per seat in any browser or phone app; teammates' own connected bots never count against your plan quota.",
         "Respect single-user subscription boundaries cleanly: each engineer keeps their own local Claude, Codex, or OpenCode login on their own computer rather than putting one personal subscription behind a shared server.",
-        "Control local machines remotely from phone or browser with zero token markup, no automatic disk sync, invite-only room scoping, and local PII scrubbing before replies leave your computer.",
+        "Control local machines remotely from phone or browser with zero token markup, no automatic disk sync, invite-only room scoping, and local privacy filters that block passwords, API keys, and personal details locally before replies send.",
         "Start on Alook Free ($0/month for 3 active bots on 1 machine), expand on Studio ($20/month for 10 bots and 5 machines) or House ($40/month for 40 bots and 10 machines), or self-host free under Apache 2.0.",
       ],
     },
@@ -681,7 +681,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Files & local privacy boundary",
-        alook: "No automatic disk sync. Repositories and CLI credentials remain on each owner's computer, invite-only rooms scope access, and local privacy filters scrub keys, passwords, and personal info before replies send.",
+        alook: "No automatic disk sync. Repositories and CLI credentials remain on each owner's computer, invite-only rooms scope access, and local privacy filters block passwords, API keys, and personal details locally before replies send.",
         competitor: "Files and keys stay on your local machine; OpenCode V2 allows external_directory access by default unless you configure explicit ask rules.",
       },
       {
@@ -720,7 +720,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       {
         index: "03",
         title: "Phone remote control & local privacy",
-        description: "Steer your local OpenCode workstation from your phone anywhere while repos and credentials stay on disk behind local PII scrubbing.",
+        description: "Steer your local OpenCode workstation from your phone anywhere while repos and credentials stay on disk behind local privacy blocking.",
       },
     ],
     featuredAgentSlugs: ["opencode", "claude-code", "codex", "cursor"],
@@ -766,7 +766,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       alookBullets: [
         "Unlimited servers, channels, forums, and human members at $0 per seat across macOS, Windows, and Linux",
         "Connect Claude Code, Codex, Cursor, OpenCode, Pi, and teammates' bots in one live room",
-        "Zero model markup, phone remote control, local PII scrubbing, and Apache 2.0 self-hosting",
+        "Zero model markup, phone remote control, local privacy blocking, and Apache 2.0 self-hosting",
       ],
       competitorBadge: "Solo desktop & cloud",
       competitorTitle: "Claude Cowork",
@@ -820,7 +820,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Files & local privacy boundary",
-        alook: "No automatic disk sync. Files and CLI logins stay on each owner's computer, invite-only rooms scope access, local PII filters scrub keys, passwords, emails, and phone numbers before replies leave the machine, and approval cards gate sensitive steps. Each CLI runs under the local folder and tool permissions you configure.",
+        alook: "No automatic disk sync. Files and CLI logins stay on each owner's computer, invite-only rooms scope access, local privacy filters block passwords, API keys, and personal details locally before replies send, and approval cards gate sensitive steps. Each CLI runs under the local folder and tool permissions you configure.",
         competitor: "Local-folder runs require Claude Desktop open with granted folder access under Anthropic's managed account settings; cloud runs execute on Anthropic's hosted infrastructure.",
       },
       {
@@ -867,8 +867,8 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         index: "03",
-        title: "Local custody with PII scrubbing",
-        description: "Files and CLI credentials stay on your disk with no automatic sync, while local privacy filters scrub keys and personal info before replies leave your machine.",
+        title: "Local custody with privacy blocking",
+        description: "Files and CLI credentials stay on your disk with no automatic sync, while local privacy filters block passwords, API keys, and personal details locally before replies send.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "opencode", "cursor"],
@@ -883,7 +883,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Does Alook run an OS-level directory sandbox for local agents?",
-        answer: "No—we keep the boundary transparent. Alook isolates collaboration via invite-only rooms, never automatically syncs your local disk, scrubs stray keys, passwords, emails, and phone numbers locally before replies send, and pauses sensitive actions on approval cards. Each connected CLI operates under the local folder and tool permissions you configure for that CLI.",
+        answer: "No—we keep the boundary transparent. Alook isolates collaboration via invite-only rooms, never automatically syncs your local disk, blocks passwords, API keys, and personal details locally before replies send, and pauses sensitive actions on approval cards. Each connected CLI operates under the local folder and tool permissions you configure for that CLI.",
       },
       {
         question: "How does pricing compare for a 5-person team on Claude Team vs Alook?",

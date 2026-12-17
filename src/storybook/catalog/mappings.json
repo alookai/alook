@@ -7072,5 +7072,29 @@
       }
     ],
     "reason": "Mounted through BotPiiList inside BotPiiWorkspace when a bot has zero privacy filters."
+  },
+  "src/web/src/app/security/copy-command-bar.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--security",
+        "region": "Self-hosting CLI command bar with copy feedback on the /security page"
+      }
+    ],
+    "reason": "Mounted directly inside SecurityPage for copying the local self-host onboarding CLI command."
+  },
+  "src/web/src/components/home/embedded-mock-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-compare--hub",
+        "region": "Live interactive /demo workspace preview embedded on /compare"
+      },
+      {
+        "story": "web-pages-compare--detail",
+        "region": "Live interactive /demo workspace preview embedded on /compare/[slug]"
+      }
+    ],
+    "reason": "Viewport-gated /demo iframe preview mounted directly by CompareHubView and CompareDetailView."
   }
 }
