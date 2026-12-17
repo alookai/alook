@@ -175,6 +175,7 @@ const mockD1Prepare = vi.fn((sql: string) => ({
 export const mockD1WithSession = vi.fn().mockReturnValue({})
 export const mockD1Batch = vi.fn(async (statements: unknown[]) =>
   statements.map(() => ({ success: true, meta: { changes: 1 } })))
+export const mockListRunningWorkThreadsForOwner = vi.fn<(db: unknown, ownerUserId: string) => Promise<Array<{ channelId: string; title: string; projectId: string | null; projectName: string | null; updatedAt: string; lastMessageAt: string | null }>>>().mockResolvedValue([])
 export const mockGetUserInternal = vi.fn<(db: unknown, id: string) => Promise<{ isBot: boolean; ownerUserId: string | null } | null>>().mockResolvedValue(null)
 // mockToSummary now returns row.status verbatim — status is the source of
 // truth on the column, not a derivation from lastSeenAt.
@@ -398,6 +399,9 @@ vi.mock("@alook/shared/db", async () => {
         insertBotAuditModelChanged: (...a: any[]) => mockInsertBotAuditModelChanged(...a),
         insertBotAuditProviderChanged: (...a: any[]) => mockInsertBotAuditProviderChanged(...a),
       },
+      communityWorkThread: {
+        listRunningWorkThreadsForOwner: (...a: [unknown, string]) => mockListRunningWorkThreadsForOwner(...a),
+      },
       user: {
         getUserInternal: (...a: [unknown, string]) => mockGetUserInternal(...a),
       },
@@ -481,6 +485,7 @@ export function resetHarness() {
     mockGetBotPresenceStates.mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set(), botStatuses: [] })
     mockListServerBotPresenceAndStatuses.mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
     mockClearBotActivityPresetsOnDisconnect.mockResolvedValue([])
+    mockListRunningWorkThreadsForOwner.mockReset().mockResolvedValue([])
     mockGetUserInternal.mockResolvedValue(null)
     // Non-thread default so typing uses the shared resolver path; the
     // thread-typing test overrides this.

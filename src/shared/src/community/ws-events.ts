@@ -479,10 +479,39 @@ export const BotCloneSummarySchema = z.strictObject({
 })
 export type BotCloneSummary = z.infer<typeof BotCloneSummarySchema>
 
-const communityBotClonesUpdateSchema = z.strictObject({
-  type: z.literal("community:bot.clones_update"),
+export const OwnedBotRuntimeStateSchema = z.enum(["offline", "idle", "working"])
+export type OwnedBotRuntimeState = z.infer<typeof OwnedBotRuntimeStateSchema>
+
+export const OwnedBotRuntimeEntrySchema = z.strictObject({
   botId: string,
+  machineId: string,
+  online: z.boolean(),
+  state: OwnedBotRuntimeStateSchema,
   clones: z.array(BotCloneSummarySchema).max(32),
+})
+export type OwnedBotRuntimeEntry = z.infer<typeof OwnedBotRuntimeEntrySchema>
+
+const activeWorkThreadSnapshotSchema = z.strictObject({
+  channelId: string,
+  title: z.string().max(256),
+  projectId: nullableString,
+  projectName: nullableString,
+  updatedAt: string,
+  lastMessageAt: nullableString,
+})
+export type ActiveWorkThreadSnapshot = z.infer<typeof activeWorkThreadSnapshotSchema>
+
+const communityBotRuntimeSnapshotSchema = z.strictObject({
+  type: z.literal("community:bot.runtime_snapshot"),
+  bots: z.array(OwnedBotRuntimeEntrySchema).max(64),
+  runningWorkThreads: z.array(activeWorkThreadSnapshotSchema).max(64).optional(),
+  snapshotAt: string.optional(),
+})
+
+const communityBotRuntimeUpdateSchema = z.strictObject({
+  type: z.literal("community:bot.runtime_update"),
+  bots: z.array(OwnedBotRuntimeEntrySchema).max(64),
+  removedBotIds: z.array(string).max(64).optional(),
 })
 
 const communityScheduleChangedSchema = z.strictObject({
@@ -554,7 +583,8 @@ const commonCommunityEventSchemas = [
   communityMachineRemovedSchema,
   communityBotModelChangedSchema,
   communityBotAuditEventSchema,
-  communityBotClonesUpdateSchema,
+  communityBotRuntimeSnapshotSchema,
+  communityBotRuntimeUpdateSchema,
   communityScheduleChangedSchema,
   communityWorkStreamSchema,
   communityWorkThreadUpdatedSchema,
@@ -623,6 +653,12 @@ export type CommunityFocusSetFrame = {
   channelIds?: string[]
   schemaVersion: typeof COMMUNITY_CONTRACT_VERSION
 }
+export const COMMUNITY_BOT_RUNTIME_RESYNC_EVENT = "community:bot.runtime_resync" as const
+
+export type CommunityBotRuntimeResyncFrame = {
+  type: typeof COMMUNITY_BOT_RUNTIME_RESYNC_EVENT
+  schemaVersion: typeof COMMUNITY_CONTRACT_VERSION
+}
 export type CommunityStatusUpdate = Extract<CommunityWsEvent, { type: "community:status.update" }>
 export type CommunityIdentityUpdate = Extract<CommunityWsEvent, { type: "community:identity.update" }>
 export type CommunityProfileUpdate = Extract<CommunityWsEvent, { type: "community:profile.update" }>
@@ -632,7 +668,8 @@ export type CommunityRuntimeModels = Extract<CommunityWsEvent, { type: "communit
 export type CommunityMachineUpdated = Extract<CommunityWsEvent, { type: "community:machine.updated" }>
 export type CommunityMachineRemoved = Extract<CommunityWsEvent, { type: "community:machine.removed" }>
 export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "community:bot.audit_event" }>
-export type CommunityBotClonesUpdate = Extract<CommunityWsEvent, { type: "community:bot.clones_update" }>
+export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "community:bot.runtime_snapshot" }>
+export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
 export type CommunityScheduleChanged = Extract<CommunityWsEvent, { type: "community:schedule.changed" }>
 export type CommunityWorkStream = Extract<CommunityWsEvent, { type: "community:work.stream" }>
@@ -716,7 +753,8 @@ export const WS_EVENTS = {
   MACHINE_REMOVED: "community:machine.removed",
   BOT_MODEL_CHANGED: "community:bot.model_changed",
   BOT_AUDIT_EVENT: "community:bot.audit_event",
-  BOT_CLONES_UPDATE: "community:bot.clones_update",
+  BOT_RUNTIME_SNAPSHOT: "community:bot.runtime_snapshot",
+  BOT_RUNTIME_UPDATE: "community:bot.runtime_update",
   SCHEDULE_CHANGED: "community:schedule.changed",
   WORK_STREAM: "community:work.stream",
   WORK_THREAD_UPDATED: "community:work_thread.updated",

@@ -646,5 +646,38 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     // Subsequent routine running frame with no clones omits `clones`
     telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
     expect(sent.at(-1)?.clones).toBeUndefined();
+
+    // Freshly restarted daemon with 0 clones MUST emit explicit `clones: []` on resyncActivities()
+    const restartedRoot = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-restart-"));
+    dirs.push(restartedRoot);
+    const restartedTelemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: restartedRoot,
+      log: createLogger({ header: "test-telemetry-restart" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentActivity: () => "idle",
+        agentBackendId: () => "codex-cli",
+        agentCurrentModel: () => "gpt-5.4",
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }],
+      } as never),
+      getLocalClones: () => ({
+        hasWorkingClones: () => false,
+        workingCloneAgentIds: () => [],
+        loadedCloneAgentIds: () => [],
+        listCloneSnapshots: () => [],
+        activeBackendId: () => "codex-cli",
+        activeModel: () => "gpt-5.4",
+      } as never),
+      getChannel: () => null,
+      getRouter: () => null,
+    });
+    const restartedResync = await restartedTelemetry.resyncActivities();
+    expect(restartedResync).toContainEqual(expect.objectContaining({
+      agentId: "bot-1",
+      state: "idle",
+      clones: [],
+    }));
   });
 });

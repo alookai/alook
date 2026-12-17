@@ -149,102 +149,103 @@ describe("useCommunityWsStore", () => {
     expect(mapEntriesCopied).toBeLessThanOrEqual(1000)
   })
 
-  it("skips setBotClones map clones and subscriber notifications on identical snapshots or redundant empty clears", () => {
+  it("dedupes applyBotRuntimeSnapshot/Update and preserves botRuntimeById and activeWorkThreadsById across markAccessDisconnected until reconnect snapshot replaces them", () => {
     let notifications = 0
     const unsub = nativeStore.subscribe(() => {
       notifications += 1
     })
     try {
-      // Redundant empty clear when absent is a zero-work no-op
-      const initialMap = nativeStore.get().botClonesById
-      nativeStore.actions.setBotClones("bot_1", [])
-      expect(notifications).toBe(0)
-      expect(nativeStore.get().botClonesById).toBe(initialMap)
-
-      // Initial non-empty set updates map and notifies once
-      const firstSnapshot = [{
+      const cloneA = {
         id: "c_0123456789abcdef",
         purpose: "Audit perf",
         status: "working" as const,
         createdAt: "2026-12-13T10:00:00.000Z",
         workingSince: "2026-12-13T10:01:00.000Z",
         model: "gpt-5.4",
-      }]
-      nativeStore.actions.setBotClones("bot_1", firstSnapshot)
-      expect(notifications).toBe(1)
-      const afterFirstMap = nativeStore.get().botClonesById
+      }
+      const threadA = {
+        channelId: "wt_1",
+        title: "Sync fix",
+        projectId: "p_1",
+        projectName: "alook",
+        updatedAt: "2026-12-18T01:00:00.000Z",
+        lastMessageAt: "2026-12-18T01:00:00.000Z",
+      }
+      expect(nativeStore.get().botRuntimeHydrated).toBe(false)
 
-      // Identical heartbeat reassert with fresh array/object instances is a zero-work no-op
-      nativeStore.actions.setBotClones("bot_1", [{
-        id: "c_0123456789abcdef",
-        purpose: "Audit perf",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-        workingSince: "2026-12-13T10:01:00.000Z",
-        model: "gpt-5.4",
-      }])
+      // Initial atomic snapshot commits bots + threads + hydrated in one notification
+      nativeStore.actions.applyBotRuntimeSnapshot(
+        [{ botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneA] }],
+        [threadA],
+      )
       expect(notifications).toBe(1)
-      expect(nativeStore.get().botClonesById).toBe(afterFirstMap)
+      expect(nativeStore.get().botRuntimeHydrated).toBe(true)
+      const afterSnapshotBots = nativeStore.get().botRuntimeById
+      const afterSnapshotThreads = nativeStore.get().activeWorkThreadsById
 
-      // Mutated field notifies once
-      nativeStore.actions.setBotClones("bot_1", [{
-        id: "c_0123456789abcdef",
-        purpose: "Audit perf",
-        status: "idle",
-        createdAt: "2026-12-13T10:00:00.000Z",
-        workingSince: null,
-        model: "gpt-5.4",
-      }])
+      // Identical snapshot resend is a zero-work no-op
+      nativeStore.actions.applyBotRuntimeSnapshot(
+        [{ botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [{ ...cloneA }] }],
+        [{ ...threadA }],
+      )
+      expect(notifications).toBe(1)
+      expect(nativeStore.get().botRuntimeById).toBe(afterSnapshotBots)
+      expect(nativeStore.get().activeWorkThreadsById).toBe(afterSnapshotThreads)
+
+      // Incremental update mutates once; identical resend is a no-op
+      nativeStore.actions.applyBotRuntimeUpdate([
+        { botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] },
+      ])
+      expect(notifications).toBe(2)
+      nativeStore.actions.applyBotRuntimeUpdate([
+        { botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] },
+      ])
       expect(notifications).toBe(2)
 
-      // Clearing notifies once; repeated empty clear is a no-op
-      nativeStore.actions.setBotClones("bot_1", [])
-      expect(notifications).toBe(3)
-      const afterClearMap = nativeStore.get().botClonesById
-      nativeStore.actions.setBotClones("bot_1", [])
-      expect(notifications).toBe(3)
-      expect(nativeStore.get().botClonesById).toBe(afterClearMap)
-    } finally {
-      unsub.unsubscribe()
-    }
-  })
-
-  it("clears stale botClonesById on markAccessDisconnected while preserving empty map reference as a no-op", () => {
-    nativeStore.actions.markAccessConnected()
-    const emptyBefore = nativeStore.get().botClonesById
-    expect(emptyBefore.size).toBe(0)
-
-    // When botClonesById is already empty, disconnect preserves its reference (no wasted Map allocation)
-    nativeStore.actions.markAccessDisconnected()
-    expect(nativeStore.get().accessConnected).toBe(false)
-    expect(nativeStore.get().botClonesById).toBe(emptyBefore)
-
-    // Repeated disconnect when already disconnected and empty is a strict no-op
-    let notifications = 0
-    const unsub = nativeStore.subscribe(() => {
-      notifications += 1
-    })
-    try {
+      // Transient WS disconnect preserves botRuntimeById, activeWorkThreadsById, and botRuntimeHydrated
+      nativeStore.actions.markAccessConnected()
+      notifications = 0
       nativeStore.actions.markAccessDisconnected()
-      expect(notifications).toBe(0)
-      expect(nativeStore.get().botClonesById).toBe(emptyBefore)
+      expect(nativeStore.get().accessConnected).toBe(false)
+      expect(nativeStore.get().botRuntimeById.size).toBe(1)
+      expect(nativeStore.get().activeWorkThreadsById.size).toBe(1)
+      expect(nativeStore.get().botRuntimeHydrated).toBe(true)
+      expect(notifications).toBe(1)
+
+      // Repeated disconnect while already disconnected is a strict no-op
+      nativeStore.actions.markAccessDisconnected()
+      expect(notifications).toBe(1)
+
+      // Reconnect atomic snapshot replaces old entries cleanly
+      nativeStore.actions.applyBotRuntimeSnapshot([], [])
+      expect(nativeStore.get().botRuntimeById.size).toBe(0)
+      expect(nativeStore.get().activeWorkThreadsById.size).toBe(0)
+      expect(nativeStore.get().botRuntimeHydrated).toBe(true)
+
+      // Bidirectional snapshot vs live server WORK_THREAD_UPDATED race + clock-skew discipline:
+      const stale = { ...threadA, channelId: "wt_stale", updatedAt: "2026-12-18T00:59:00.000Z" }
+      const finished = { ...threadA, channelId: "wt_fin", updatedAt: "2026-12-18T00:59:50.000Z" }
+      const deleted = { ...threadA, channelId: "wt_del", updatedAt: "2026-12-18T00:59:55.000Z" }
+      const started = { ...threadA, channelId: "wt_new", updatedAt: "2026-12-18T01:00:05.000Z" }
+      const localAhead = { ...threadA, channelId: "wt_local_ahead", updatedAt: "2026-12-18T01:10:00.000Z" }
+      const serverAfterLocalClear = { ...threadA, channelId: "wt_local_clear", updatedAt: "2026-12-18T01:00:01.000Z" }
+      nativeStore.actions.upsertActiveWorkThread(stale, { serverUpdatedAt: stale.updatedAt })
+      nativeStore.actions.upsertActiveWorkThread(finished, { serverUpdatedAt: finished.updatedAt })
+      nativeStore.actions.upsertActiveWorkThread(deleted, { serverUpdatedAt: deleted.updatedAt })
+      nativeStore.actions.removeActiveWorkThread("wt_fin", { serverUpdatedAt: "2026-12-18T01:00:02.000Z" })
+      nativeStore.actions.removeActiveWorkThread("wt_del", { deleted: true })
+      nativeStore.actions.upsertActiveWorkThread(started, { serverUpdatedAt: started.updatedAt })
+      // Client clock -10min behind local patch must not erase serverUpdatedAt; stale server remove must not clear newer server start
+      nativeStore.actions.upsertActiveWorkThread({ ...started, updatedAt: "2026-12-18T00:50:00.000Z" })
+      nativeStore.actions.removeActiveWorkThread("wt_new", { serverUpdatedAt: "2026-12-18T01:00:01.000Z" })
+      // Client clock +10min ahead local upsert/remove must neither survive authoritative snapshot nor block it with local tombstones
+      nativeStore.actions.upsertActiveWorkThread(localAhead)
+      nativeStore.actions.removeActiveWorkThread("wt_local_clear")
+      nativeStore.actions.applyBotRuntimeSnapshot([], [finished, deleted, serverAfterLocalClear], "2026-12-18T01:00:00.000Z")
+      expect([...nativeStore.get().activeWorkThreadsById.keys()].sort()).toEqual(["wt_local_clear", "wt_new"])
     } finally {
       unsub.unsubscribe()
     }
-
-    // Populated clones are cleared on disconnect so stale Working · N never survives a transport gap
-    nativeStore.actions.markAccessConnected()
-    nativeStore.actions.setBotClones("bot_1", [{
-      id: "c_0123456789abcdef",
-      purpose: "Stale across disconnect",
-      status: "working",
-      createdAt: "2026-12-13T10:00:00.000Z",
-    }])
-    expect(nativeStore.get().botClonesById.size).toBe(1)
-
-    nativeStore.actions.markAccessDisconnected()
-    expect(nativeStore.get().accessConnected).toBe(false)
-    expect(nativeStore.get().botClonesById.size).toBe(0)
   })
 })
 

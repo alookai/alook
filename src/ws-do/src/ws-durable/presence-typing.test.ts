@@ -512,7 +512,15 @@ describe("WebSocketDurableObject", () => {
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         }),
       )
-      expect(ws.send).toHaveBeenCalledTimes(2)
+      const sentFrames = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
+      expect(sentFrames).toContainEqual({
+        type: "community:bot.runtime_snapshot",
+        bots: [],
+        runningWorkThreads: [],
+        snapshotAt: expect.any(String),
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(ws.send).toHaveBeenCalledTimes(3)
     })
   })
 

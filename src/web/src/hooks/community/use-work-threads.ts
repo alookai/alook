@@ -77,8 +77,8 @@ export function pickDefaultWorkRuntime(machine: MachineSummary | undefined): str
   return firstHealthyRuntimeId(opts) || opts[0]?.id || "codex"
 }
 
-function patchThreadCache(queryClient: QueryClient, thread: WorkThreadSummary) {
-  patchWorkThreadCacheSafe(queryClient, thread, { source: "server" })
+function patchThreadCache(queryClient: QueryClient, thread: WorkThreadSummary, source: "server" | "local" = "server") {
+  patchWorkThreadCacheSafe(queryClient, thread, { source })
 }
 
 export { useWorkElapsedNow } from "./use-work-elapsed-now"
@@ -398,7 +398,7 @@ export function useWorkLiveSnapshot(
             ...(liveSnapshot.subagents !== undefined ? { subagents: liveSnapshot.subagents } : {}),
           }
         : guardedIncoming
-      patchThreadCache(queryClient, enriched)
+      patchThreadCache(queryClient, enriched, guardedIncoming === incomingThread ? "server" : "local")
     }
     if (liveSnapshot) {
       reconnectPendingRef.current = false

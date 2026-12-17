@@ -19,7 +19,7 @@ import { createDb, queries } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import { channelRoomDoName } from "./scope-room"
 import { notifyUserDO } from "./presence-typing"
-import { clearOwnedBotActivityInUserDo } from "./owned-bot-clones"
+import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { resolveWakeTypingTargets } from "./ws-actor-egress"
 import {
   HANDLE_KEY,
@@ -173,7 +173,7 @@ export async function handleMachineControlFetch(
           context.telemetryCache?.invalidateAgent(targetId)
           if (parsed.type === "bot:removed") {
             const handle = await context.ctx.storage?.get?.<CommunityMachineHandle>(HANDLE_KEY)
-            if (handle?.userId) await clearOwnedBotActivityInUserDo(context, handle.userId, [targetId])
+            if (handle?.userId) await notifyUserOwnedBotRuntime(context, handle.userId, { op: "remove_bot", botId: targetId })
           }
         } else {
           context.telemetryCache?.clear()

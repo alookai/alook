@@ -309,17 +309,55 @@ export const communityWsEventFixtures = {
     payload: { text: "thinking" },
     createdAt: "2026-01-01T00:00:00.000Z",
   },
-  "community:bot.clones_update": {
-    type: "community:bot.clones_update",
-    botId: "bot-1",
-    clones: [
+  "community:bot.runtime_snapshot": {
+    type: "community:bot.runtime_snapshot",
+    bots: [
       {
-        id: "c_0123456789abcdef",
-        purpose: "Audit avatar pulse",
-        status: "working",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        workingSince: "2026-01-01T00:00:05.000Z",
-        model: "gpt-5.4",
+        botId: "bot-1",
+        machineId: "machine-1",
+        online: true,
+        state: "working",
+        clones: [
+          {
+            id: "c_0123456789abcdef",
+            purpose: "Audit avatar pulse",
+            status: "working",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            workingSince: "2026-01-01T00:00:05.000Z",
+            model: "gpt-5.4",
+          },
+        ],
+      },
+    ],
+    runningWorkThreads: [
+      {
+        channelId: "wt-1",
+        title: "Fix tests",
+        projectId: "proj-1",
+        projectName: "alook",
+        updatedAt: "2026-01-01T00:00:05.000Z",
+        lastMessageAt: "2026-01-01T00:00:05.000Z",
+      },
+    ],
+  },
+  "community:bot.runtime_update": {
+    type: "community:bot.runtime_update",
+    bots: [
+      {
+        botId: "bot-1",
+        machineId: "machine-1",
+        online: true,
+        state: "working",
+        clones: [
+          {
+            id: "c_0123456789abcdef",
+            purpose: "Audit avatar pulse",
+            status: "working",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            workingSince: "2026-01-01T00:00:05.000Z",
+            model: "gpt-5.4",
+          },
+        ],
       },
     ],
   },
@@ -419,7 +457,8 @@ export const requiredFixturePaths = {
   "community:machine.removed": ["machineId"],
   "community:bot.model_changed": ["runtimeConfigRevision"],
   "community:bot.audit_event": ["payload"],
-  "community:bot.clones_update": ["clones"],
+  "community:bot.runtime_snapshot": ["bots"],
+  "community:bot.runtime_update": ["bots"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],
   "community:work.stream": ["patch"],

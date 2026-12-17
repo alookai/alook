@@ -1,9 +1,12 @@
-import type { BotCloneSummary, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
-import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
+import type { BotCloneSummary, OwnedBotRuntimeEntry, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 export type ActiveSessionsHeatTier = "warm" | "charged" | "astral" | "liftoff"
 export type OwnedBotSessionInput = { id: string; isActive?: boolean }
+export type ActiveSessionsWorkThreadInput = Pick<
+  WorkThreadSummary,
+  "channelId" | "title" | "projectId" | "status" | "archivedAt" | "updatedAt" | "lastMessageAt"
+> & { projectName?: string | null }
 
 export type ActiveSessionsSnapshot = {
   total: number
@@ -45,31 +48,32 @@ export const formatActiveSessionsCount = (total: number): string => {
 export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
-  botClonesById: ReadonlyMap<string, readonly BotCloneSummary[]>
+  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
   workProjects: readonly WorkProjectSummary[]
-  workThreads: readonly WorkThreadSummary[]
+  workThreads: readonly ActiveSessionsWorkThreadInput[]
 }): ActiveSessionsSnapshot {
   let total = 0
   const botGroups: ActiveSessionsSnapshot["botGroups"] = []
 
   for (const bot of input.ownedBots) {
     if (bot.isActive === false) continue
-    const profile = input.profilesByUserId.get(bot.id)
-    const runtime = deriveBotRuntimeState(profile)
-    if (runtime.state === "offline") continue
-    const tasks = (input.botClonesById.get(bot.id) ?? [])
+    const runtime = input.botRuntimeById.get(bot.id)
+    if (!runtime || !runtime.online || runtime.state === "offline") continue
+    const isWorking = runtime.state === "working"
+    const tasks = runtime.clones
       .filter((t) => t.status === "working")
       .sort((a, b) => (a.workingSince ?? a.createdAt).localeCompare(b.workingSince ?? b.createdAt) || a.id.localeCompare(b.id))
-    if (!runtime.isWorking && tasks.length === 0) continue
+    if (!isWorking && tasks.length === 0) continue
 
-    total += tasks.length + Number(runtime.isWorking)
+    const profile = input.profilesByUserId.get(bot.id)
+    total += tasks.length + Number(isWorking)
     botGroups.push({
       botId: bot.id,
       name: profile?.name?.trim() || "Bot",
       avatar: profile?.avatar ?? null,
-      isWorking: runtime.isWorking,
-      statusEmoji: runtime.statusEmoji?.trim() || null,
-      statusText: runtime.statusText?.trim() || "Working",
+      isWorking,
+      statusEmoji: null,
+      statusText: "Working",
       tasks,
     })
   }
@@ -86,7 +90,7 @@ export function buildActiveSessionsSnapshot(input: {
   for (const thread of input.workThreads) {
     if (!isCountableWorkThread(thread)) continue
     total += 1
-    const projectName = thread.projectId ? projectNames.get(thread.projectId) : undefined
+    const projectName = thread.projectId ? (projectNames.get(thread.projectId) ?? thread.projectName ?? undefined) : undefined
     const projectKey = projectName && thread.projectId ? thread.projectId : "ideas"
     let group = byProject.get(projectKey)
     if (!group) {

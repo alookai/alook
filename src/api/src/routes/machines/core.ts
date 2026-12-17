@@ -140,9 +140,9 @@ export const machineCoreRoutes = new Hono<AppEnv>()
         avatarKeys.push(buildBotAvatarKey(bot.id))
         fanoutTasks.push(() =>
           broadcastToUserSafe({ env: c.env }, human.userId, {
-            type: WS_EVENTS.BOT_CLONES_UPDATE,
-            botId: bot.id,
-            clones: [],
+            type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+            bots: [],
+            removedBotIds: [bot.id],
           }),
         )
         for (const serverId of priorMemberships) {

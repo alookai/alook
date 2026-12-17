@@ -255,14 +255,17 @@ export function patchCachedWorkThread(
   channelId: string,
   updater: (thread: WorkThreadSummary) => WorkThreadSummary,
 ): void {
+  let updated: WorkThreadSummary | null = null
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     if (!prev) return prev
     const existing = prev.threads.find((t) => t.channelId === channelId)
     if (!existing) return prev
     const nextThread = updater(existing)
     if (nextThread === existing) return prev
+    updated = nextThread
     return { ...prev, threads: upsertWorkThreadSummary(prev.threads, nextThread) }
   })
+  if (updated) syncActiveWorkThreadOverlay(queryClient, updated)
 }
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
@@ -270,6 +273,7 @@ export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: st
   deleteServerUpdatedAt(queryClient, channelId)
   deletePersistedTurnsForChannel(queryClient, channelId)
   clearWorkLiveTurn(channelId)
+  getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions.removeActiveWorkThread(channelId, { deleted: true })
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
     prev ? { ...prev, threads: prev.threads.filter((t) => t.channelId !== channelId) } : prev,
   )
@@ -283,6 +287,7 @@ export function markWorkThreadTurnPersisted(
 ): void {
   recordPersistedTurn(queryClient, channelId, turnId)
   clearWorkLiveTurn(channelId, turnId)
+  let hasDifferentActiveTurn = false
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     if (!prev) return prev
     let changed = false
@@ -290,6 +295,7 @@ export function markWorkThreadTurnPersisted(
     const nextThreads = prev.threads.map((thread) => {
       if (thread.channelId !== channelId) return thread
       if (thread.activeTurnId !== turnId && !(isWorkThreadActiveStatus(thread.status) && thread.activeTurnId === null)) {
+        if (isWorkThreadActiveStatus(thread.status) && thread.activeTurnId) hasDifferentActiveTurn = true
         return thread
       }
       changed = true
@@ -311,6 +317,14 @@ export function markWorkThreadTurnPersisted(
     })
     return changed ? { ...prev, threads: sortKeyChanged ? sortThreads(nextThreads) : nextThreads } : prev
   })
+  const liveTurn = getWorkLiveTurn(channelId)
+  const otherLiveTurn = Boolean(liveTurn && !liveTurn.terminal && liveTurn.turnId !== turnId)
+  if (!hasDifferentActiveTurn && !otherLiveTurn) {
+    getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions.removeActiveWorkThread(
+      channelId,
+      createdAt ? { serverUpdatedAt: createdAt } : undefined,
+    )
+  }
 }
 
 function matchesPersistedWorkTurnRow(
@@ -468,6 +482,8 @@ export function patchWorkThreadCacheSafe(
   options?: { source?: "server" | "local" },
 ): void {
   const source = options?.source ?? "local"
+  let applied: WorkThreadSummary | null = null
+  let serverUpdatedAt: string | undefined
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     const prevThread = prev?.threads.find((t) => t.channelId === incoming.channelId)
     const safe = guardIncomingCloudWorkThreadSummary(prevThread, incoming, {
@@ -477,11 +493,40 @@ export function patchWorkThreadCacheSafe(
     if (!safe) return prev
     if (source === "server") {
       recordServerUpdatedAt(queryClient, incoming.channelId, incoming.updatedAt)
+      if (safe === incoming) serverUpdatedAt = incoming.updatedAt
     }
+    applied = mergeWorkThreadSummary(prevThread, safe)
     return prev
       ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, safe) }
       : { projects: [], threads: [safe] }
   })
+  if (applied) syncActiveWorkThreadOverlay(queryClient, applied, serverUpdatedAt)
+}
+
+function syncActiveWorkThreadOverlay(
+  queryClient: QueryClient,
+  thread: WorkThreadSummary,
+  serverUpdatedAt?: string,
+): void {
+  const wsActions = getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions
+  if (!wsActions) return
+  const serverOpts = serverUpdatedAt ? { serverUpdatedAt } : undefined
+  if (!thread.archivedAt && thread.status === "running") {
+    const cachedProjects = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.projects
+    const projectName = thread.projectId
+      ? (cachedProjects?.find((p) => p.id === thread.projectId)?.name ?? null)
+      : null
+    wsActions.upsertActiveWorkThread({
+      channelId: thread.channelId,
+      title: thread.title,
+      projectId: thread.projectId,
+      projectName,
+      updatedAt: thread.updatedAt,
+      lastMessageAt: thread.lastMessageAt ?? null,
+    }, serverOpts)
+  } else {
+    wsActions.removeActiveWorkThread(thread.channelId, serverOpts)
+  }
 }
 
 export function handleWorkThreadUpdated(
@@ -511,6 +556,7 @@ export function handleWorkThreadUpdated(
   if (!guarded) return
   recordServerUpdatedAt(queryClient, thread.channelId, thread.updatedAt)
   const merged = mergeWorkThreadSummary(prevThread, guarded)
+  syncActiveWorkThreadOverlay(queryClient, merged, guarded === thread ? thread.updatedAt : undefined)
   const liveTurn = getWorkLiveTurn(thread.channelId)
 
   if (

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { useSelector } from "@tanstack/react-store"
 import { createStore } from "@tanstack/store"
-import type { BotCloneSummary } from "@alook/shared"
+import type { BotCloneSummary, OwnedBotRuntimeEntry } from "@alook/shared"
 import {
   useCanonicalCommunityProfile,
   useOptionalCommunityDbRegistry,
@@ -13,15 +13,15 @@ import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 
 const EMPTY_BOT_CLONES: readonly BotCloneSummary[] = Object.freeze([])
 
-const absentClonesStore = createStore({
-  botClonesById: new Map<string, readonly BotCloneSummary[]>(),
+const absentRuntimeStore = createStore({
+  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
 })
 
 export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
   const registry = useOptionalCommunityDbRegistry()
   return useSelector(
-    botId ? (registry?.runtime.ws ?? absentClonesStore) : absentClonesStore,
-    (state) => (botId ? (state.botClonesById.get(botId) ?? EMPTY_BOT_CLONES) : EMPTY_BOT_CLONES),
+    botId ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore,
+    (state) => (botId ? (state.botRuntimeById.get(botId)?.clones ?? EMPTY_BOT_CLONES) : EMPTY_BOT_CLONES),
   )
 }
 

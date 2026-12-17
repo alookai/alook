@@ -348,9 +348,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
       .filter(Boolean)
     expect(broadcastBodies).toContainEqual(
       expect.objectContaining({
-        type: WS_EVENTS.BOT_CLONES_UPDATE,
-        botId: "b1",
-        clones: [],
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [],
+        removedBotIds: ["b1"],
       }),
     )
   })

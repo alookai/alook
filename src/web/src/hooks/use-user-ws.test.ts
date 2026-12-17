@@ -3220,4 +3220,31 @@ describe("useUserWs", () => {
     }
   })
 
+  it("passes willReconnect: true to onForeground on >=45s suspend and undefined on <45s suspend", async () => {
+    setupTokenFetch()
+    const onForeground = vi.fn()
+    const mod = await mountHook(vi.fn(), { onForeground })
+    const ws1 = MockWebSocket.instances[0]!
+    ws1.simulateOpen()
+    ws1.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+
+    // <45s suspend -> onForeground(undefined) (socket stays open, resync runs)
+    mockDocument.visibilityState = "hidden"
+    mockDocument.dispatch("visibilitychange")
+    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS - 5_000)
+    mockDocument.visibilityState = "visible"
+    mockDocument.dispatch("visibilitychange")
+    expect(onForeground).toHaveBeenLastCalledWith(undefined)
+    const [{ nonce }] = connectionPings(ws1)
+    ws1.simulateMessage({ type: "connection.pong", nonce })
+
+    // >=45s suspend -> onForeground({ willReconnect: true }) (socket retires & reconnects)
+    mockDocument.visibilityState = "hidden"
+    mockDocument.dispatch("visibilitychange")
+    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS + 1_000)
+    mockDocument.visibilityState = "visible"
+    mockDocument.dispatch("visibilitychange")
+    expect(onForeground).toHaveBeenLastCalledWith({ willReconnect: true })
+  })
+
 })

@@ -1088,27 +1088,33 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
     const srvKey = communityKeys.serverFollowingBots("srv_fg")
     const dmKey = communityKeys.dmFollowingBots()
+    const botsKey = communityKeys.bots()
     client.setQueryData(srvKey, { channels: {} })
     client.setQueryData(dmKey, { channels: {} })
+    client.setQueryData(botsKey, { bots: [] })
 
     const serverFetch = vi.fn(async () => ({ channels: {} }))
     const dmFetch = vi.fn(async () => ({ channels: {} }))
+    const botsFetch = vi.fn(async () => ({ bots: [] }))
     const subs = [
       new QueryObserver(client, { queryKey: srvKey, queryFn: serverFetch, staleTime: Infinity }).subscribe(() => {}),
       new QueryObserver(client, { queryKey: dmKey, queryFn: dmFetch, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: botsKey, queryFn: botsFetch, staleTime: Infinity }).subscribe(() => {}),
     ]
 
     try {
       await reconcileCommunityForeground(client)
       expect(serverFetch).toHaveBeenCalledTimes(1)
       expect(dmFetch).toHaveBeenCalledTimes(1)
+      expect(botsFetch).toHaveBeenCalledTimes(1)
 
       // Immediate reconnect within the dedup window reuses the foreground run instead of double-fetching.
       await reconcileCommunityWsReconnect(client, 0, {
-        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-following-bots"),
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-following-bots" && policy !== "identity-surfaces"),
       })
       expect(serverFetch).toHaveBeenCalledTimes(1)
       expect(dmFetch).toHaveBeenCalledTimes(1)
+      expect(botsFetch).toHaveBeenCalledTimes(1)
     } finally {
       for (const unsub of subs) unsub()
       client.clear()

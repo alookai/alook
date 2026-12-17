@@ -978,6 +978,7 @@ export {
   getFirstWorkTurnMessageAfterSeq,
   listActiveWorkThreadChannelIdsForOwner,
   listAttentionWorkThreadsForOwner,
+  listRunningWorkThreadsForOwner,
   mapAttentionWorkThreadRows,
   type RawAttentionWorkThreadRow,
 } from "./work-thread-attention";

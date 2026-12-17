@@ -65,8 +65,8 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     return c.json(
       {
         bots: bots.map((bot) => {
-          const online = bot.presence === "online"
           const runtime = runtimeByBotId?.[bot.id]
+          const online = runtime?.online ?? (bot.presence === "online")
           const mainWorking = online && (
             runtime?.activityState !== undefined
               ? (runtime.activityState === "running" || runtime.activityState === "starting" || runtime.activityState === "stopping")
@@ -89,7 +89,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
             model: bot.modelName,
             reasoningEffort: bot.reasoningEffort,
             isActive: bot.isActive,
-            presence: bot.presence,
+            presence: online ? "online" : "offline",
             status,
             parallelCount,
             ...(bot.modelObservation ? { modelObservation: bot.modelObservation } : {}),
@@ -479,9 +479,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const fanoutTasks: Array<() => Promise<unknown>> = [
       () =>
         broadcastToUserSafe(fanoutDeps, authUser.userId, {
-          type: WS_EVENTS.BOT_CLONES_UPDATE,
-          botId: id,
-          clones: [],
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [],
+          removedBotIds: [id],
         }),
       ...priorMemberships.map(
         (serverId) => () =>
@@ -587,9 +587,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
             await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
           }
           await broadcastToUserSafe(fanoutDeps, result.bot.ownerUserId, {
-            type: WS_EVENTS.BOT_CLONES_UPDATE,
-            botId: result.bot.id,
-            clones: [],
+            type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+            bots: [],
+            removedBotIds: [result.bot.id],
           })
         }
       }
