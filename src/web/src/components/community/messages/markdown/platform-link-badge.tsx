@@ -33,6 +33,7 @@ import { matchPlatformLink } from "@/lib/community/platform-link"
 import { cn } from "@/lib/utils"
 import { OpenAILogo } from "@/components/brand/provider-logo"
 import { AlookLogoMark } from "../../../brand/alook-logo-mark"
+import { sanitizeMessageLinkHref } from "@/lib/external-link"
 import { MessageExternalLink } from "./message-external-link"
 
 const ICONS = {
@@ -71,11 +72,12 @@ type PlatformLinkBadgeProps = ComponentPropsWithoutRef<"a"> & {
 export function PlatformLinkBadge({
   children,
   className,
-  href,
+  href: rawHref,
   title,
   node: _node,
   ...props
 }: PlatformLinkBadgeProps) {
+  const href = sanitizeMessageLinkHref(rawHref)
   const platform = matchPlatformLink(href)
   const visibleLabel = typeof children === "string" ? children.trim() : ""
   if (!platform) {

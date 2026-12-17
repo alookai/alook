@@ -278,4 +278,54 @@ describe("MessageExternalLink", () => {
     expect(openUrl).toHaveBeenCalledOnce()
     expect(openUrl).toHaveBeenCalledWith("https://example.com/native")
   })
+
+  it.each([
+    "/c/preview/channels/c1/attachments/att_1?preview=html",
+    "/c/./preview/channels/c1/attachments/att_1?preview=html",
+    "/c/foo/../preview/channels/c1/attachments/att_1?preview=html",
+    "/c/%70review/channels/c1/attachments/att_1?preview=html",
+    "/c/foo%3f/%2e%2e/preview/channels/c1/attachments/att_1?preview=html",
+    "/sign-in?redirect=%2Fc%2Fpreview%2Fchannels%2Fc1%2Fattachments%2Fatt_1%3Fpreview%3Dhtml",
+    "/auth/native/start?attempt=1",
+    "/p/share-token",
+    "/api/community/channels/c1/attachments/att_1?preview=html",
+    "./preview",
+    "../preview",
+    "//alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+    "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+    "https://alook.ai/c/foo%3f/%2e%2e/preview/channels/c1/attachments/att_1?preview=html",
+    "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+  ])("blocks navigation and renders non-navigable markup for unsafe link %s on Web and Tauri", (href) => {
+    for (const tauri of [false, true]) {
+      const event = clickEvent()
+      const openUrl = vi.fn()
+      expect(handleMessageExternalLinkClick(event, href, { tauri, openUrl })).toBeNull()
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+      expect(event.stopPropagation).toHaveBeenCalledOnce()
+      expect(openUrl).not.toHaveBeenCalled()
+    }
+
+    const { container, unmount } = render(React.createElement(MessageExternalLink, {
+      href,
+    }, "Blocked link"))
+
+    expect(container.querySelector("a")).toBeNull()
+    const blocked = container.querySelector('[data-message-blocked-link="true"]')
+    expect(blocked).not.toBeNull()
+    expect(blocked).toHaveTextContent("Blocked link")
+    unmount()
+  })
+
+  it.each([
+    "/c/channels/server/channel",
+    "/c/invite/abcdef",
+  ])("preserves safe relative community link %s", (href) => {
+    const { unmount } = render(React.createElement(MessageExternalLink, {
+      href,
+    }, "Community link"))
+
+    const link = screen.getByRole("link", { name: "Community link" })
+    expect(link).toHaveAttribute("href", href)
+    unmount()
+  })
 })

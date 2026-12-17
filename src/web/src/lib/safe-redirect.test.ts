@@ -31,6 +31,13 @@ describe("safe redirect paths", () => {
     "/c/%0ame",
     "/" + "a".repeat(2048),
     "%",
+    "/c/preview/channels/c1/attachments/att_1?preview=html",
+    "/c/./preview/channels/c1/attachments/att_1?preview=html",
+    "/c/foo/../preview/channels/c1/attachments/att_1?preview=html",
+    "/c/foo%3f/%2e%2e/preview/channels/c1/attachments/att_1?preview=html",
+    "/p/share-token",
+    "/api/community/channels/c1/attachments/att_1?preview=html",
+    "/auth/native/start?attempt=1",
   ])("rejects an unsafe path: %s", (path) => {
     expect(isSafeRedirectPath(path)).toBe(false);
     expect(safeRedirectPath(path)).toBe("/c/me");

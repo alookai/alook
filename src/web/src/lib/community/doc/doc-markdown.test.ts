@@ -176,6 +176,15 @@ describe("Alook Docs Markdown engine", () => {
       expect(isSafeDocUrl(`https://alook.ai${entry.path}`), `https://alook.ai${entry.path}`).toBe(true)
     }
 
+    for (const path of [
+      "/c/./preview/channels/c1/attachments/att_1?preview=html",
+      "/c/foo%3f/%2e%2e/preview/channels/c1/attachments/att_1?preview=html",
+      "/c/foo%3F/%2e%2e/preview",
+    ]) {
+      expect(isSafeDocUrl(path), path).toBe(false)
+      expect(isSafeDocUrl(`https://alook.ai${path}`), `https://alook.ai${path}`).toBe(false)
+    }
+
     const malicious = [
       "<script>alert(1)</script>",
       "",

@@ -89,6 +89,7 @@ impl CrashRecoveryState {
             .filter(|url| {
                 !is_recovery_url(url)
                     && navigation_allowed_with_transports(url, development, false, http_transport)
+                    && !crate::native_command_guard::is_denied_content_path(url.path())
             })
             .or_else(|| self.last_allowed_url.clone())
             .unwrap_or(fallback);
@@ -3663,7 +3664,27 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
             false,
             false,
         );
-        assert_eq!(after_window, CrashRecoveryAction::Reload(room));
+        assert_eq!(after_window, CrashRecoveryAction::Reload(room.clone()));
+
+        let preview_crash = state.on_process_terminated(
+            t0 + Duration::from_secs(5) + CRASH_LOOP_WINDOW * 2 + Duration::from_secs(2),
+            Some("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html"),
+            false,
+            false,
+        );
+        assert_eq!(preview_crash, CrashRecoveryAction::Reload(room));
+
+        let mut fresh_state = CrashRecoveryState::default();
+        let preview_without_prior = fresh_state.on_process_terminated(
+            t0,
+            Some("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html"),
+            false,
+            false,
+        );
+        assert_eq!(
+            preview_without_prior,
+            CrashRecoveryAction::Reload(Url::parse(PRODUCTION_TARGET).unwrap())
+        );
     }
 
     #[test]

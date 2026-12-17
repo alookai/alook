@@ -141,6 +141,9 @@ describe("native app route allowlist", () => {
       ...adversarialUrlFixture.encodedSlashOpenRedirectPaths,
       ...adversarialUrlFixture.rawOpenRedirectPaths,
       ...adversarialUrlFixture.decodeLimitBoundary.rejectedAboveCap.map((entry) => entry.path),
+      "/c/./preview/channels/c1/attachments/a1?preview=html",
+      "/c/foo%3f/%2e%2e/preview/channels/c1/attachments/a1?preview=html",
+      "/auth/native/start?attempt=1",
     ]) {
       expect(safeNativeAppRedirectPath(rejected), String(rejected)).toBe(NATIVE_APP_HOME_PATH)
     }

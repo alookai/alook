@@ -1,7 +1,13 @@
 "use client"
 
 import { isTauri } from "@alook/shared/mode"
+import {
+  isPreviewRoutePath,
+  isSafeRedirectPath,
+  normalizeRedirectPathname,
+} from "@alook/shared/safe-redirect"
 import { toast } from "sonner"
+import { isCommunityRoutePath } from "@/lib/native-app-routes"
 
 export const EXTERNAL_LINK_OPEN_ERROR = "Couldn't open link in your browser"
 
@@ -19,11 +25,70 @@ type TauriOpenerWindow = Window & {
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 const SAFE_TEL_URL = /^tel:[0-9+().\-\s,;ext=#*]+$/i
 
+function isFirstPartyHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "alook.ai"
+    || host.endsWith(".alook.ai")
+    || host === "localhost"
+    || host.endsWith(".localhost")
+    || host === "127.0.0.1"
+    || host === "[::1]"
+}
+
+function isBlockedFirstPartyPreviewUrl(url: URL): boolean {
+  if (!isFirstPartyHost(url.hostname)) return false
+  const pathname = normalizeRedirectPathname(url.pathname)
+  if (pathname === null || isPreviewRoutePath(pathname)) return true
+  if (
+    pathname.startsWith("/api/community/")
+    && url.searchParams.get("preview")?.toLowerCase() === "html"
+  ) {
+    return true
+  }
+  return false
+}
+
+function isSafeRelativeMessageLinkHref(href: string | undefined): href is string {
+  if (!href) return false
+  const trimmed = href.trim()
+  if (!trimmed || !isSafeRedirectPath(trimmed)) return false
+  const pathname = normalizeRedirectPathname(trimmed)
+  return pathname !== null && isCommunityRoutePath(pathname) && !isPreviewRoutePath(pathname)
+}
+
+export function isBlockedMessageNavigationHref(href: string | undefined): boolean {
+  if (!href) return false
+  const trimmed = href.trim()
+  if (!trimmed || CONTROL_CHARACTERS.test(trimmed)) return false
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.startsWith("\\\\")) {
+    return true
+  }
+  if (
+    trimmed.startsWith("/")
+    || trimmed.startsWith("./")
+    || trimmed.startsWith("../")
+    || trimmed.startsWith("?")
+  ) {
+    return !isSafeRelativeMessageLinkHref(trimmed)
+  }
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return isBlockedFirstPartyPreviewUrl(url)
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
 export function isAllowedExternalLinkUrl(href: string | undefined): href is string {
   if (!href || CONTROL_CHARACTERS.test(href)) return false
   try {
     const url = new URL(href)
-    if (url.protocol === "http:" || url.protocol === "https:") return true
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return !isBlockedFirstPartyPreviewUrl(url)
+    }
     if (url.protocol === "mailto:") {
       return url.pathname.trim().length > 0
     }
@@ -34,6 +99,15 @@ export function isAllowedExternalLinkUrl(href: string | undefined): href is stri
   } catch {
     return false
   }
+}
+
+export function sanitizeMessageLinkHref(href: string | undefined): string | undefined {
+  if (!href) return undefined
+  const trimmed = href.trim()
+  if (!trimmed) return undefined
+  if (isAllowedExternalLinkUrl(trimmed)) return trimmed
+  if (isSafeRelativeMessageLinkHref(trimmed)) return trimmed
+  return undefined
 }
 
 export function readTauriOpenUrl(): ExternalOpenUrl | null {

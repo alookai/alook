@@ -6,7 +6,9 @@ import { toast } from "sonner"
 import {
   EXTERNAL_LINK_OPEN_ERROR,
   isAllowedExternalLinkUrl,
+  isBlockedMessageNavigationHref,
   openExternalLink,
+  sanitizeMessageLinkHref,
   type ExternalOpenUrl as OpenUrl,
   type ExternalOpenWindow as OpenWindow,
 } from "@/lib/external-link"
@@ -92,8 +94,14 @@ export function handleMessageExternalLinkClick(
     onError?: () => void
   } = {},
 ): Promise<void> | null {
+  if (event.defaultPrevented) return null
+  if (isBlockedMessageNavigationHref(href)) {
+    event.preventDefault()
+    event.stopPropagation()
+    return null
+  }
   const tauri = options.tauri ?? isTauri()
-  if (!tauri || event.defaultPrevented || !isAllowedExternalLinkUrl(href)) return null
+  if (!tauri || !isAllowedExternalLinkUrl(href)) return null
 
   event.preventDefault()
   event.stopPropagation()
@@ -109,14 +117,31 @@ export function MessageExternalLink({
   children,
   ...props
 }: ComponentPropsWithoutRef<"a">) {
+  const safeHref = sanitizeMessageLinkHref(href)
+  if (!safeHref) {
+    return (
+      <span
+        className={props.className}
+        title={props.title}
+        aria-label={props["aria-label"]}
+        data-message-blocked-link="true"
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+        }}
+      >
+        {children}
+      </span>
+    )
+  }
   return (
     <a
       {...props}
-      href={href}
+      href={safeHref}
       data-message-external-link
       onClick={(event) => {
         onClick?.(event)
-        void handleMessageExternalLinkClick(event, href)
+        void handleMessageExternalLinkClick(event, safeHref)
       }}
     >
       {children}
