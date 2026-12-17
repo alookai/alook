@@ -34,6 +34,8 @@ export const blogTopics = [
       { slug: "meta-muse-alternatives", userJob: "Compare local, private, and team-ready Meta Muse alternatives by privacy boundaries, pricing, and collaboration" },
       { slug: "hermes-agent-alternatives", userJob: "Compare local, open-source, and team-ready Hermes Agent alternatives by collaboration, execution backends, and monthly cost" },
       { slug: "openclaw-alternatives", userJob: "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms" },
+      { slug: "opencode-alternatives", userJob: "Compare local, open-source, and team-ready OpenCode alternatives by model choice, Claude plan boundaries, and team rooms" },
+      { slug: "claude-cowork-alternatives", userJob: "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing" },
     ],
   },
   {
@@ -47,6 +49,7 @@ export const blogTopics = [
       { slug: "vercel-board", userJob: "Understand how teams use Vercel Board for agent tasks and conversations" },
       { slug: "multiplayer-ai", userJob: "Choose how coding teammates share AI work through projects, channels, or existing agents" },
       { slug: "claude-code-slack-integration", userJob: "Connect Claude Code and Slack using Claude Tag or Slack MCP" },
+      { slug: "connect-claude-code-and-codex-to-slack", userJob: "Connect local Claude Code and Codex CLI to Slack or zero-seat shared rooms with IM bridges and scheduled offline runs" },
       { slug: "vibe-coding-technical-debt", userJob: "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails" },
       { slug: "cursor-agent-teams", userJob: "Choose Cursor subagents, independent agents, or Projects for a task" },
       { slug: "opencode-vs-claude-code", userJob: "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs" },
@@ -59,6 +62,10 @@ export const blogTopics = [
       {
         slug: "claude-code-subagents-vs-independent-agents",
         userJob: "Choose nested vs independent agents for my Claude Code work",
+      },
+      {
+        slug: "claude-code-agent-teams-vs-subagents",
+        userJob: "Compare Claude Code Agent Teams vs Subagents by context windows, messaging, token spend, and when to move into shared team rooms",
       },
       {
         slug: "claude-code-and-codex-same-team",

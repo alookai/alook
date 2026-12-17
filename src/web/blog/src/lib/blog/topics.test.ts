@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 50 published slugs exactly once", () => {
+  it("covers all 54 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(50);
-    expect(new Set(slugs).size).toBe(50);
+    expect(slugs).toHaveLength(54);
+    expect(new Set(slugs).size).toBe(54);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -71,12 +71,15 @@ describe("blogTopics", () => {
         "meta-muse-alternatives",
         "hermes-agent-alternatives",
         "openclaw-alternatives",
+        "opencode-alternatives",
+        "claude-cowork-alternatives",
       ],
       [
         "claude-agent-teams",
         "vercel-board",
         "multiplayer-ai",
         "claude-code-slack-integration",
+        "connect-claude-code-and-codex-to-slack",
         "vibe-coding-technical-debt",
         "cursor-agent-teams",
         "opencode-vs-claude-code",
@@ -87,6 +90,7 @@ describe("blogTopics", () => {
         "claude-code-vs-github-copilot",
         "claude-code-codex-cursor-grok-which-to-choose",
         "claude-code-subagents-vs-independent-agents",
+        "claude-code-agent-teams-vs-subagents",
         "claude-code-and-codex-same-team",
         "claude-code-dynamic-workflow-alternative",
         "keep-context-across-coding-agent-sessions",
@@ -138,6 +142,8 @@ describe("blogTopics", () => {
       "vercel-board": "Understand how teams use Vercel Board for agent tasks and conversations",
       "multiplayer-ai": "Choose how coding teammates share AI work through projects, channels, or existing agents",
       "claude-code-slack-integration": "Connect Claude Code and Slack using Claude Tag or Slack MCP",
+      "connect-claude-code-and-codex-to-slack":
+        "Connect local Claude Code and Codex CLI to Slack or zero-seat shared rooms with IM bridges and scheduled offline runs",
       "vibe-coding-technical-debt": "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails",
       "cursor-agent-teams": "Choose Cursor subagents, independent agents, or Projects for a task",
       "claude-cowork-vs-claude-code": "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff",
@@ -173,8 +179,14 @@ describe("blogTopics", () => {
         "Compare local, open-source, and team-ready Hermes Agent alternatives by collaboration, execution backends, and monthly cost",
       "openclaw-alternatives":
         "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms",
+      "opencode-alternatives":
+        "Compare local, open-source, and team-ready OpenCode alternatives by model choice, Claude plan boundaries, and team rooms",
+      "claude-cowork-alternatives":
+        "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing",
       "claude-code-subagents-vs-independent-agents":
         "Choose nested vs independent agents for my Claude Code work",
+      "claude-code-agent-teams-vs-subagents":
+        "Compare Claude Code Agent Teams vs Subagents by context windows, messaging, token spend, and when to move into shared team rooms",
       "claude-code-and-codex-same-team":
         "Use Claude Code and Codex together as one coordinated team",
       "claude-code-dynamic-workflow-alternative":
@@ -247,6 +259,8 @@ describe("topic discovery", () => {
       "meta-muse-alternatives",
       "hermes-agent-alternatives",
       "openclaw-alternatives",
+      "opencode-alternatives",
+      "claude-cowork-alternatives",
     ]);
   });
 

@@ -127,7 +127,11 @@ describe("Compare marketing pages", () => {
       for (const script of visibleClone.querySelectorAll("script, style")) script.remove()
       const wordCount = (visibleClone.textContent ?? "").trim().split(/\s+/).filter(Boolean).length
       const minWords =
-        page.slug === "alook-vs-paperclip" || page.slug === "alook-vs-openclaw" || page.slug === "alook-vs-hermes-agent"
+        page.slug === "alook-vs-paperclip"
+        || page.slug === "alook-vs-openclaw"
+        || page.slug === "alook-vs-hermes-agent"
+        || page.slug === "alook-vs-opencode"
+        || page.slug === "alook-vs-claude-cowork"
           ? 1300
           : 1200
       expect(wordCount, `${page.slug} rendered word count`).toBeGreaterThanOrEqual(minWords)
@@ -144,10 +148,12 @@ describe("Compare marketing pages", () => {
     expect(hermesContainer.querySelector('a[href="/blog/hermes-agent-alternatives"]')).not.toBeNull()
   })
 
-  it("links alook-vs-grok-bot and alook-vs-openclaw to their alternatives guides in the sources bar", () => {
+  it("links comparison pages to their blog alternatives guides in the sources bar", () => {
     for (const [slug, expectedHref] of [
       ["alook-vs-grok-bot", "/blog/grok-bot-alternatives"],
       ["alook-vs-openclaw", "/blog/openclaw-alternatives"],
+      ["alook-vs-opencode", "/blog/opencode-alternatives"],
+      ["alook-vs-claude-cowork", "/blog/claude-cowork-alternatives"],
     ] as const) {
       const page = getComparisonPage(slug)!
       const { container, unmount } = render(<CompareDetailView page={page} />)

@@ -19,7 +19,7 @@ type ComparisonSource = {
 export type ComparisonPage = {
   slug: string
   competitorName: string
-  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip" | "hermes"
+  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip" | "hermes" | "opencode" | "claude-cowork"
   category: "Cloud Agent Hosting" | "Local & Open-Source" | "Team Chat"
   cardSummary: string
   heroDescription: string
