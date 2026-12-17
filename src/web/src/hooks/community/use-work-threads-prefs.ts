@@ -4,18 +4,21 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import type { WorkThreadStatus, WorkThreadSummary } from "@alook/shared"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import {
+  WORK_UNREAD_STORAGE_PREFIX,
+  applyWorkChannelsMarkedRead,
+  parseWorkUnreadPayload,
+  readRawWorkStorage,
+  resolveWorkStorageScope,
+  writeRawWorkStorage,
+  type WorkUnreadStoragePayload,
+} from "@/lib/community/work/work-unread-storage"
 import { scheduleWorkUndoAction } from "@/lib/community/work/work-undo"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 
 const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 const COLLAPSE_STORAGE_PREFIX = "alook:work-threads:collapsed:"
-const UNREAD_STORAGE_PREFIX = "alook:work-threads:unread:"
 const ORDER_STORAGE_PREFIX = "alook:work-threads:order:"
-
-type UnreadStoragePayload = {
-  seenAt: Record<string, string>
-  unread: Record<string, true>
-}
 
 export type WorkSidebarOrderPrefs = {
   projectOrder: string[]
@@ -41,7 +44,7 @@ const orderListeners = new Set<() => void>()
 
 let cachedOwner: string | null = null
 let collapseCache: CachedEntry<Record<string, boolean>> | null = null
-let unreadCache: (CachedEntry<UnreadStoragePayload> & { unreadSet: ReadonlySet<string> }) | null = null
+let unreadCache: (CachedEntry<WorkUnreadStoragePayload> & { unreadSet: ReadonlySet<string> }) | null = null
 let orderCache: CachedEntry<WorkSidebarOrderPrefs> | null = null
 let storageListenerAttached = false
 const latestThreadMessageAt = new Map<string, string>()
@@ -61,47 +64,18 @@ function invalidatePrefsMemoryCache(): void {
   for (const listener of orderListeners) listener()
 }
 
-function pickLatestTimestamp(a?: string, b?: string): string | undefined {
-  if (a && b) return a > b ? a : b
-  return a ?? b
-}
-
 function markWorkChannelsReadLocally(
   channelIds: readonly string[] | "all",
   timestamps?: ReadonlyMap<string, string>,
 ): (() => void) | void {
   const { key, payload } = readUnreadSnapshot()
-  const targets = channelIds === "all"
-    ? new Set([
-        ...Object.keys(payload.unread),
-        ...Object.keys(payload.seenAt),
-        ...latestThreadMessageAt.keys(),
-        ...(timestamps ? timestamps.keys() : []),
-      ])
-    : new Set(channelIds)
-  if (targets.size === 0) return
-  const fallbackTs = new Date().toISOString()
-  const nextSeenAt = { ...payload.seenAt }
-  const nextUnread = { ...payload.unread }
-  let changed = false
-  for (const channelId of targets) {
-    const knownTs = latestThreadMessageAt.get(channelId)
-    const providedTs = timestamps?.get(channelId)
-    const hadLocalState = Boolean(nextUnread[channelId]) || nextSeenAt[channelId] !== undefined
-    if (channelIds !== "all" && !hadLocalState && !knownTs && !providedTs) continue
-    if (nextUnread[channelId]) {
-      delete nextUnread[channelId]
-      changed = true
-    }
-    const candidateTs = pickLatestTimestamp(knownTs, providedTs) ?? fallbackTs
-    if (candidateTs && (!nextSeenAt[channelId] || candidateTs > nextSeenAt[channelId])) {
-      nextSeenAt[channelId] = candidateTs
-      changed = true
-    }
-  }
-  if (!changed) return
+  const nextPayload = applyWorkChannelsMarkedRead(payload, channelIds, {
+    timestamps,
+    knownTimestamps: latestThreadMessageAt,
+  })
+  if (!nextPayload) return
   const previousPayload = payload
-  writeUnreadPayload(key, { seenAt: nextSeenAt, unread: nextUnread })
+  writeUnreadPayload(key, nextPayload)
   const writtenRaw = unreadCache?.raw
   return () => {
     const current = readUnreadSnapshot()
@@ -119,30 +93,8 @@ registerWorkLifecycleHooks("work-prefs", {
 function resolveStorageScope(): string {
   if (typeof window === "undefined") return "default"
   if (cachedOwner !== null) return cachedOwner
-  try {
-    cachedOwner = window.localStorage.getItem(LOCAL_STORAGE_OWNER_KEY) || "default"
-  } catch {
-    cachedOwner = "default"
-  }
+  cachedOwner = resolveWorkStorageScope()
   return cachedOwner
-}
-
-function readRawStorage(key: string): string | null {
-  if (typeof window === "undefined") return null
-  try {
-    return window.localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-function writeRawStorageSerialized(key: string, serialized: string): void {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage.setItem(key, serialized)
-  } catch {
-    // Ignore restricted/quota storage errors.
-  }
 }
 
 function handleWindowStorageEvent(event: StorageEvent): void {
@@ -155,7 +107,7 @@ function handleWindowStorageEvent(event: StorageEvent): void {
   if (eventKey === `${COLLAPSE_STORAGE_PREFIX}${owner}`) {
     collapseCache = null
     for (const listener of collapseListeners) listener()
-  } else if (eventKey === `${UNREAD_STORAGE_PREFIX}${owner}`) {
+  } else if (eventKey === `${WORK_UNREAD_STORAGE_PREFIX}${owner}`) {
     unreadCache = null
     for (const listener of unreadListeners) listener()
   } else if (eventKey === `${ORDER_STORAGE_PREFIX}${owner}`) {
@@ -194,38 +146,12 @@ function parseCollapseOverrides(raw: string | null): Record<string, boolean> {
   }
 }
 
-function parseUnreadPayload(raw: string | null): UnreadStoragePayload {
-  if (!raw) return { seenAt: {}, unread: {} }
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { seenAt: {}, unread: {} }
-    }
-    const obj = parsed as Record<string, unknown>
-    const seenAt: Record<string, string> = {}
-    if (obj.seenAt && typeof obj.seenAt === "object" && !Array.isArray(obj.seenAt)) {
-      for (const [k, v] of Object.entries(obj.seenAt as Record<string, unknown>)) {
-        if (typeof v === "string") seenAt[k] = v
-      }
-    }
-    const unread: Record<string, true> = {}
-    if (obj.unread && typeof obj.unread === "object" && !Array.isArray(obj.unread)) {
-      for (const [k, v] of Object.entries(obj.unread as Record<string, unknown>)) {
-        if (v === true) unread[k] = true
-      }
-    }
-    return { seenAt, unread }
-  } catch {
-    return { seenAt: {}, unread: {} }
-  }
-}
-
 function getCollapseSnapshot(): Record<string, boolean> {
   const key = `${COLLAPSE_STORAGE_PREFIX}${resolveStorageScope()}`
   if (collapseCache && collapseCache.key === key) {
     return collapseCache.value
   }
-  const raw = readRawStorage(key)
+  const raw = readRawWorkStorage(key)
   const value = parseCollapseOverrides(raw)
   collapseCache = { key, raw, value }
   return value
@@ -240,13 +166,13 @@ function subscribeCollapse(notify: () => void): () => void {
   }
 }
 
-function readUnreadSnapshot(): { key: string; payload: UnreadStoragePayload; unreadSet: ReadonlySet<string> } {
-  const key = `${UNREAD_STORAGE_PREFIX}${resolveStorageScope()}`
+function readUnreadSnapshot(): { key: string; payload: WorkUnreadStoragePayload; unreadSet: ReadonlySet<string> } {
+  const key = `${WORK_UNREAD_STORAGE_PREFIX}${resolveStorageScope()}`
   if (unreadCache && unreadCache.key === key) {
     return { key, payload: unreadCache.value, unreadSet: unreadCache.unreadSet }
   }
-  const raw = readRawStorage(key)
-  const payload = parseUnreadPayload(raw)
+  const raw = readRawWorkStorage(key)
+  const payload = parseWorkUnreadPayload(raw)
   const keys = Object.keys(payload.unread)
   const unreadSet = keys.length > 0 ? new Set(keys) : EMPTY_UNREAD_SET
   unreadCache = { key, raw, value: payload, unreadSet }
@@ -266,9 +192,9 @@ function subscribeUnread(notify: () => void): () => void {
   }
 }
 
-function writeUnreadPayload(key: string, payload: UnreadStoragePayload): void {
+function writeUnreadPayload(key: string, payload: WorkUnreadStoragePayload): void {
   const serialized = JSON.stringify(payload)
-  writeRawStorageSerialized(key, serialized)
+  writeRawWorkStorage(key, serialized)
   const keys = Object.keys(payload.unread)
   const unreadSet = keys.length > 0 ? new Set(keys) : EMPTY_UNREAD_SET
   unreadCache = { key, raw: serialized, value: payload, unreadSet }
@@ -316,7 +242,7 @@ function getOrderPrefsSnapshot(): WorkSidebarOrderPrefs {
   if (orderCache && orderCache.key === key) {
     return orderCache.value
   }
-  const raw = readRawStorage(key)
+  const raw = readRawWorkStorage(key)
   const value = parseOrderPrefs(raw)
   orderCache = { key, raw, value }
   return value
@@ -334,7 +260,7 @@ function subscribeOrderPrefs(notify: () => void): () => void {
 function writeOrderPrefs(next: WorkSidebarOrderPrefs): void {
   const key = `${ORDER_STORAGE_PREFIX}${resolveStorageScope()}`
   const serialized = JSON.stringify(next)
-  writeRawStorageSerialized(key, serialized)
+  writeRawWorkStorage(key, serialized)
   orderCache = { key, raw: serialized, value: next }
   for (const listener of orderListeners) listener()
 }
@@ -401,7 +327,7 @@ export function useWorkProjectCollapseOverrides() {
     const key = `${COLLAPSE_STORAGE_PREFIX}${resolveStorageScope()}`
     const next = { ...current, [projectId]: collapsed }
     const serialized = JSON.stringify(next)
-    writeRawStorageSerialized(key, serialized)
+    writeRawWorkStorage(key, serialized)
     collapseCache = { key, raw: serialized, value: next }
     for (const listener of collapseListeners) listener()
   }, [])

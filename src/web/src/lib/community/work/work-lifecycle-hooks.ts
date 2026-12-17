@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
+import { markWorkChannelsReadInStorage } from "./work-unread-storage"
 
 export type WorkPersistedMessagePayload = {
   channelId: string
@@ -61,9 +62,21 @@ export function runWorkChannelsMarkedReadHooks(
   timestamps?: ReadonlyMap<string, string>,
 ): (() => void) | undefined {
   const undos: Array<() => void> = []
+  let handledByHook = false
   for (const hooks of registeredHooks.values()) {
-    const undo = hooks.onMarkChannelsRead?.(channelIds, timestamps)
+    if (!hooks.onMarkChannelsRead) continue
+    handledByHook = true
+    const undo = hooks.onMarkChannelsRead(channelIds, timestamps)
     if (typeof undo === "function") undos.push(undo)
+  }
+  if (!handledByHook) {
+    const undo = markWorkChannelsReadInStorage(channelIds, timestamps)
+    if (undo) {
+      undos.push(() => {
+        undo()
+        runWorkPrefsInvalidateHooks()
+      })
+    }
   }
   if (undos.length === 0) return undefined
   return () => {
