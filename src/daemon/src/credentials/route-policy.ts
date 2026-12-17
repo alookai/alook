@@ -456,6 +456,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/avatar$/,
     capability: "profile",
     auditOperation: "profileAvatarUpdate",
+    requestTransform: "piiAttachmentUpload",
     locality: { kind: "cloud_only" },
   },
   {
@@ -706,6 +707,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "attach",
     auditOperation: null,
     workThreadAllowed: true,
+    requestTransform: "piiAttachmentUpload",
     locality: { kind: "cloud_only" },
   },
   {
@@ -714,6 +716,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/pages\/[^/]+\/assets$/,
     capability: "attach",
     auditOperation: null,
+    requestTransform: "piiAttachmentUpload",
     locality: { kind: "cloud_only" },
   },
   {

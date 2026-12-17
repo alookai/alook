@@ -157,7 +157,8 @@ export async function prepareRequestBodyAndAckState(params: {
     try {
       const rawContentType = req.headers["content-type"];
       const contentType = (Array.isArray(rawContentType) ? rawContentType[0] ?? "" : rawContentType ?? "").trim().toLowerCase();
-      if (matched.requestTransform === "piiPageUpload" && contentType.startsWith("multipart/form-data")) {
+      const mediaType = contentType.split(";", 1)[0]?.trim() ?? "";
+      if (matched.requestTransform === "piiPageUpload" && mediaType === "multipart/form-data") {
         const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
         filteredBody = filtered.body;
         filteredContentType = filtered.contentType;

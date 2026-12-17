@@ -1,5 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { randomBytes } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type IncomingMessage } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,6 +40,18 @@ function encodeUtf16Be(text: string, withBom = false): Buffer {
     be[i + 1] = le[i]!;
   }
   return withBom ? Buffer.concat([Buffer.from([0xfe, 0xff]), be]) : be;
+}
+
+function encodeUtf32(text: string, endian: "le" | "be", withBom = false): Buffer {
+  const cps = [...text].map((ch) => ch.codePointAt(0)!);
+  const out = Buffer.allocUnsafe(cps.length * 4);
+  for (let i = 0; i < cps.length; i += 1) {
+    if (endian === "le") out.writeUInt32LE(cps[i]!, i * 4);
+    else out.writeUInt32BE(cps[i]!, i * 4);
+  }
+  if (!withBom) return out;
+  const bom = endian === "le" ? Buffer.from([0xff, 0xfe, 0x00, 0x00]) : Buffer.from([0x00, 0x00, 0xfe, 0xff]);
+  return Buffer.concat([bom, out]);
 }
 
 function deterministicPseudoRandomBytes(length: number, seed = 0x9e3779b9): Buffer {
@@ -135,7 +146,7 @@ async function createUploadProxyFixture(
     upstreamBaseUrl: `http://127.0.0.1:${address.port}`,
     voucherDir: join(directory, "vouchers"),
   });
-  const bot = broker.mint("bot-a", "launch-a", ["send", "read", "attach"], "synthetic-a");
+  const bot = broker.mint("bot-a", "launch-a", ["send", "read", "attach", "profile"], "synthetic-a");
   const proxy = await startCredentialProxy(broker, {
     ...(beforeForwardRequest ? { beforeForwardRequest } : {}),
     localServices: {
@@ -556,13 +567,13 @@ describe("credential proxy attachment PII filtering", () => {
     expect((await upload(Buffer.from(bearerDoc, "utf8"), "bearer.txt", "text/plain")).status).toBe(422);
     expect(seen).toHaveLength(0);
 
-    // Place clean tokens right across the 16,384-char right edge and 15,360-char left edge of window 1.
+    // Place clean tokens right across the 16,384-char right edge and 14,336-char left edge of window 1 (overlap = 2048).
     const leftToken = "abc4532015112830366";
     const rightToken = "user@company.json";
-    const partA = "s".repeat(15_360 - 4) + " " + leftToken + " ";
+    const partA = "s".repeat(14_336 - 4) + " " + leftToken + " ";
     const partB = "r".repeat(16_384 - partA.length - 17) + " " + rightToken + " trailing clean notes.\n";
     const cleanDoc = partA + partB;
-    expect(cleanDoc.slice(15_360 - 3, 15_360)).toBe("abc");
+    expect(cleanDoc.slice(14_336 - 3, 14_336)).toBe("abc");
     expect(cleanDoc.slice(16_384 - 16, 16_384)).toBe("user@company.jso");
     expect(cleanDoc[16_384]).toBe("n");
 
@@ -595,7 +606,7 @@ describe("credential proxy attachment PII filtering", () => {
       ["WebP header + binary", Buffer.concat([Buffer.from("RIFF\x00\x00\x00\x00WEBP", "latin1"), deterministicPseudoRandomBytes(64 * 1024, 0x6002)]), "pic.webp", "image/webp"],
       ["PDF header + binary", Buffer.concat([Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1"), deterministicPseudoRandomBytes(64 * 1024, 0x6003)]), "doc.pdf", "application/pdf"],
       ["ZIP header + binary", Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), deterministicPseudoRandomBytes(64 * 1024, 0x6004)]), "archive.zip", "application/zip"],
-      ["5 MiB random binary", randomBytes(5 * 1024 * 1024), "large-5m.bin", "application/octet-stream"],
+      ["5 MiB random binary", deterministicPseudoRandomBytes(5 * 1024 * 1024, 0x6005), "large-5m.bin", "application/octet-stream"],
     ];
 
     for (const [label, bytes, filename, contentType] of binaries) {
@@ -731,5 +742,342 @@ describe("credential proxy attachment PII filtering", () => {
     expect(advPemMs, `5 MiB repeated BEGIN PRIVATE KEY took ${advPemMs.toFixed(1)}ms`).toBeLessThan(1_500);
     expect(text5mMs, `5 MiB clean text took ${text5mMs.toFixed(1)}ms`).toBeLessThan(2_000);
     expect(bin10mMs, `10 MiB random binary took ${bin10mMs.toFixed(1)}ms`).toBeLessThan(500);
+  });
+
+  it("R2 P0-1/P0-2/P0-4/P2-2/Claudette P1-2/P2-1: closes multipart parser differentials, mixed header terminators, duplicates, preamble/epilogue, and extra header smuggling", async () => {
+    const { proxy, bot, seen } = await createUploadProxyFixture();
+    const b = "AlookR2Boundary";
+    const postRaw = (body: string | Buffer, contentType = `multipart/form-data; boundary=${b}`, path = "/api/community/channels/resolve/attachments") =>
+      fetch(`${proxy.url}${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bot.voucher}`,
+          "content-type": contentType,
+        },
+        body: typeof body === "string" ? body : new Uint8Array(body),
+      });
+
+    // 1. P0-1: Non-newline preamble `X--b` before valid multipart fails closed (never skips part / returns [])
+    const preambleRes = await postRaw(
+      `X--${b}\r\nContent-Disposition: form-data; name="file"; filename="leak.txt"\r\nContent-Type: text/plain\r\n\r\nalice@example.com\r\n--${b}--\r\n`,
+    );
+    expect(preambleRes.status).toBe(422);
+    await expect(preambleRes.json()).resolves.toMatchObject({ code: "PII_INVALID_REQUEST" });
+
+    // 2. Claudette P2-1: Leading `--b--` zero-part multipart (even with disguised epilogue part) fails closed
+    const leadingCloseRes = await postRaw(
+      `--${b}--\r\n--${b}\r\nContent-Disposition: form-data; name="file"; filename="ep.txt"\r\n\r\nalice@example.com\r\n--${b}--\r\n`,
+    );
+    expect(leadingCloseRes.status).toBe(422);
+    await expect(leadingCloseRes.json()).resolves.toMatchObject({ code: "PII_INVALID_REQUEST" });
+
+    // 3. P0-1 + P2-2: Trailing epilogue garbage, `--b--\rX`, and `--b-- GARBAGE` fail closed
+    for (const badClose of [
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\nclean\r\n--${b}--\r\nEPILOGUE_LEAK`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\nclean\r\n--${b}--\rX`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\nclean\r\n--${b}-- GARBAGE\r\n`,
+    ]) {
+      const res = await postRaw(badClose);
+      expect(res.status, badClose).toBe(422);
+      await expect(res.json(), badClose).resolves.toMatchObject({ code: "PII_INVALID_REQUEST" });
+    }
+
+    // 4. P0-2 + Claudette P1-2: Mixed `\r\n\n` and `\n\r\n` terminators stop headers immediately so body line 1 PII is blocked
+    for (const mixed of [
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="leak.txt"\r\n\nalice@example.com\r\n\r\nclean\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="leak.txt"\n\r\nalice@example.com\r\n\r\nclean\r\n--${b}--\r\n`,
+    ]) {
+      const res = await postRaw(mixed);
+      expect(res.status, mixed).toBe(422);
+      await expect(res.json(), mixed).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+
+    // 5. P0-2: Non-standard part header value carrying PII is scanned and blocked
+    const extraHeaderRes = await postRaw(
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="clean.txt"\r\nX-Custom-Note: alice@example.com\r\n\r\nclean\r\n--${b}--\r\n`,
+    );
+    expect(extraHeaderRes.status).toBe(422);
+    await expect(extraHeaderRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+
+    // 6. P0-2 + P0-4 + Claudette P1-2: Malformed header line without `:`, obs-fold, bare CR, duplicate singleton headers, and duplicate disposition/charset params fail closed
+    for (const badPart of [
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\nmalformed-no-colon\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file";\r\n filename="a.txt"\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"\rX-Fake: 1\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="safe.txt"\r\nContent-Disposition: form-data; name="file"; filename="alice@example.com.txt"\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.bin"\r\nContent-Type: image/png\r\nContent-Type: text/plain\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\nContent-Transfer-Encoding: 8bit\r\nContent-Transfer-Encoding: base64\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="safe.txt"; filename="alice@example.com.txt"\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="other"; name="file"; filename="safe.png"\r\n\r\nhi\r\n--${b}--\r\n`,
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\nContent-Type: text/plain; charset=utf-8; charset=utf-16le\r\n\r\nhi\r\n--${b}--\r\n`,
+    ]) {
+      const res = await postRaw(badPart);
+      expect(res.status, badPart).toBe(422);
+      await expect(res.json(), badPart).resolves.toMatchObject({ code: "PII_INVALID_REQUEST" });
+    }
+
+    // 7. P1-1: Double ignored-extension filename (`alice@example.com.txt.png`) blocks while `icon@2x.png` passes
+    const doubleExtRes = await postRaw(
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="alice@example.com.txt.png"\r\nContent-Type: image/png\r\n\r\nclean\r\n--${b}--\r\n`,
+    );
+    expect(doubleExtRes.status).toBe(422);
+    await expect(doubleExtRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+
+    // 8. P2-4: Exact media-type matching on piiPageUpload rejects `multipart/form-data-spoofed`
+    const spoofedMediaRes = await postRaw(
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\nclean\r\n--${b}--\r\n`,
+      `multipart/form-data-spoofed; boundary=${b}`,
+      "/api/community/pages",
+    );
+    expect(spoofedMediaRes.status).toBe(422);
+    await expect(spoofedMediaRes.json()).resolves.toMatchObject({ code: "PII_INVALID_REQUEST" });
+
+    expect(seen).toHaveLength(0);
+
+    const iconRes = await postRaw(
+      `--${b}\r\nContent-Disposition: form-data; name="file"; filename="icon@2x.png"\r\nContent-Type: image/png\r\n\r\n`
+        + MINIMAL_1X1_PNG.toString("latin1")
+        + `\r\n--${b}--\r\n`,
+    );
+    expect(iconRes.status).toBe(200);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("R2 P0-3/P1-2/Claudette P1-1: blocks fake-BOM/charset NUL & odd-offset UTF-16, UTF-32LE/BE, odd-length BOM-less UTF-16, and Chinese UTF-8 inside binary/.png", async () => {
+    const { store, seen, upload } = await createUploadProxyFixture();
+    await store.local("bot-a", {
+      action: "add",
+      name: "Chinese Custom PII",
+      description: "Blocks Chinese custom names and secret tags",
+      source: 'export default (text: string) => { const hit = text.includes("内部机密") || text.includes("张三"); return { text: text.replaceAll("内部机密", "[X]").replaceAll("张三", "[X]"), triggered: hit }; };',
+    });
+
+    const cases: Array<[string, Buffer, string, string]> = [
+      // Cecilia P0-3: fake UTF-16 BOM / charset=utf-16le + NUL inside ASCII secret
+      [
+        "fake UTF-16LE BOM + NUL inside ASCII secret (.txt)",
+        Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("alice\x00@example.com", "utf8")]),
+        "fake-bom-nul.txt",
+        "text/plain",
+      ],
+      [
+        "charset=utf-16le + NUL inside API key (.env)",
+        Buffer.from("API_KEY=sk-proj-1234567890\x00abcdef1234567890ab", "utf8"),
+        ".env",
+        "text/plain; charset=utf-16le",
+      ],
+      // Cecilia P0-3: fake BOM + 1-byte shifted UTF-16LE and opposite-endian UTF-16BE in binary & text
+      [
+        "fake UTF-16LE BOM + odd-offset UTF-16LE secret (.bin)",
+        Buffer.concat([Buffer.from([0xff, 0xfe, 0x80]), Buffer.from("alice@example.com", "utf16le")]),
+        "shifted.bin",
+        "application/octet-stream",
+      ],
+      [
+        "fake UTF-16LE BOM + opposite-endian UTF-16BE secret (.png)",
+        Buffer.concat([Buffer.from([0xff, 0xfe]), encodeUtf16Be("alice@example.com", false)]),
+        "opposite.png",
+        "image/png",
+      ],
+      // Cecilia P0-3: UTF-32LE and UTF-32BE (BOM, BOM-less, and embedded at odd offset in binary)
+      [
+        "UTF-32LE with BOM (Chinese + email)",
+        encodeUtf32("联系内部机密 alice@example.com", "le", true),
+        "u32le-bom.bin",
+        "application/octet-stream",
+      ],
+      [
+        "UTF-32BE with BOM (Chinese + email)",
+        encodeUtf32("联系张三 alice@example.com", "be", true),
+        "u32be-bom.bin",
+        "application/octet-stream",
+      ],
+      [
+        "UTF-32BE BOM-less",
+        encodeUtf32("Key: sk-proj-" + "q".repeat(32), "be", false),
+        "u32be-nobom.bin",
+        "application/octet-stream",
+      ],
+      [
+        "UTF-32LE embedded at odd offset in large binary",
+        Buffer.concat([
+          PNG_MAGIC,
+          deterministicPseudoRandomBytes(16_001, 0x8101),
+          encodeUtf32("alice@example.com", "le", false),
+          deterministicPseudoRandomBytes(4_000, 0x8102),
+        ]),
+        "u32-embedded.png",
+        "image/png",
+      ],
+      // Claudette P1-1: odd-length BOM-less UTF-16LE and UTF-16BE (trailing 0x0a / 0xff)
+      [
+        "odd-length BOM-less UTF-16LE with trailing 0x0a (Chinese + ASCII)",
+        Buffer.concat([Buffer.from("机密: 内部机密 owner@example.com", "utf16le"), Buffer.from([0x0a])]),
+        "odd-u16le.bin",
+        "application/octet-stream",
+      ],
+      [
+        "odd-length BOM-less UTF-16BE with trailing 0xff (Chinese + ASCII)",
+        Buffer.concat([encodeUtf16Be("联系人 张三", false), Buffer.from([0xff])]),
+        "odd-u16be.bin",
+        "application/octet-stream",
+      ],
+      // Claudette P1-1 + Cecilia P1-2: 0xff / PNG header + UTF-8 Chinese PII in .bin and >4 KiB (32 KiB) .png
+      [
+        "0xff prefix + UTF-8 Chinese 内部机密 (.bin)",
+        Buffer.concat([Buffer.from([0xff]), Buffer.from("内部机密", "utf8")]),
+        "zh-secret.bin",
+        "application/octet-stream",
+      ],
+      [
+        "0xff prefix + 2-char UTF-8 Chinese 张三 (.bin)",
+        Buffer.concat([Buffer.from([0xff]), Buffer.from("张三", "utf8")]),
+        "zh-name.bin",
+        "application/octet-stream",
+      ],
+      [
+        "32 KiB binary .png containing 2-char UTF-8 Chinese 张三",
+        Buffer.concat([
+          PNG_MAGIC,
+          deterministicPseudoRandomBytes(32 * 1024, 0x8201),
+          Buffer.from([0x00]),
+          Buffer.from("张三", "utf8"),
+          Buffer.from([0x00]),
+          deterministicPseudoRandomBytes(4 * 1024, 0x8202),
+        ]),
+        "large-zh-name.png",
+        "image/png",
+      ],
+      [
+        "32 KiB binary .png containing UTF-8 Chinese 内部机密",
+        Buffer.concat([
+          PNG_MAGIC,
+          deterministicPseudoRandomBytes(32 * 1024, 0x8203),
+          Buffer.from([0x00]),
+          Buffer.from("内部机密", "utf8"),
+          Buffer.from([0xff]),
+        ]),
+        "large-zh-secret.png",
+        "image/png",
+      ],
+    ];
+
+    for (const [label, bytes, filename, contentType] of cases) {
+      const res = await upload(bytes, filename, contentType);
+      expect(res.status, label).toBe(422);
+      await expect(res.json(), label).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it("R2 P1-3: blocks appended PII and allows clean raster images on users.avatar, pages.cover, and pages.assets.upload", async () => {
+    const { proxy, bot, seen } = await createUploadProxyFixture();
+    const taintedPng = Buffer.concat([MINIMAL_1X1_PNG, Buffer.from("\x00owner-leak@example.com", "utf8")]);
+
+    // 1. POST /api/community/users/me/avatar (multipart)
+    const avatarBadForm = new FormData();
+    avatarBadForm.append("file", new Blob([new Uint8Array(taintedPng)], { type: "image/png" }), "avatar.png");
+    const avatarBadRes = await fetch(`${proxy.url}/api/community/users/me/avatar`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bot.voucher}` },
+      body: avatarBadForm,
+    });
+    expect(avatarBadRes.status).toBe(422);
+    await expect(avatarBadRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+
+    // 2. PUT /api/community/pages/:id/cover (raw binary)
+    const coverBadRes = await fetch(`${proxy.url}/api/community/pages/page_1/cover`, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${bot.voucher}`,
+        "content-type": "image/png",
+      },
+      body: new Uint8Array(taintedPng),
+    });
+    expect(coverBadRes.status).toBe(422);
+    await expect(coverBadRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+
+    // 3. POST /api/community/pages/:id/assets (raw binary)
+    const assetBadRes = await fetch(`${proxy.url}/api/community/pages/page_1/assets`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${bot.voucher}`,
+        "content-type": "image/png",
+      },
+      body: new Uint8Array(taintedPng),
+    });
+    expect(assetBadRes.status).toBe(422);
+    await expect(assetBadRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(seen).toHaveLength(0);
+
+    // Clean PNG passes untouched on all 3 routes
+    const avatarGoodForm = new FormData();
+    avatarGoodForm.append("file", new Blob([new Uint8Array(MINIMAL_1X1_PNG)], { type: "image/png" }), "avatar.png");
+    expect((await fetch(`${proxy.url}/api/community/users/me/avatar`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bot.voucher}` },
+      body: avatarGoodForm,
+    })).status).toBe(200);
+    expect((await fetch(`${proxy.url}/api/community/pages/page_1/cover`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${bot.voucher}`, "content-type": "image/png" },
+      body: new Uint8Array(MINIMAL_1X1_PNG),
+    })).status).toBe(200);
+    expect((await fetch(`${proxy.url}/api/community/pages/page_1/assets`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bot.voucher}`, "content-type": "image/png" },
+      body: new Uint8Array(MINIMAL_1X1_PNG),
+    })).status).toBe(200);
+    expect(seen).toHaveLength(3);
+    expect(Buffer.compare(seen[1]!.rawBody, MINIMAL_1X1_PNG)).toBe(0);
+    expect(Buffer.compare(seen[2]!.rawBody, MINIMAL_1X1_PNG)).toBe(0);
+  });
+
+  it("R2 P2-1/P2-3: blocks >1,500-char JWT across 16 KiB seam, batches >20 PEM probes in <=16 chunks, and enforces idle chunk read timeout", async () => {
+    const { store, seen, upload } = await createUploadProxyFixture();
+
+    // 1. P2-3: >1,500-char OIDC JWT straddling the 16,384-char boundary
+    const longJwt = `eyJ${"A".repeat(300)}.eyJ${"B".repeat(900)}.${"C".repeat(400)}`;
+    expect(longJwt.length).toBeGreaterThan(1500);
+    const jwtLead = "x ".repeat(7_800); // 15,600 chars -> JWT spans 15,600..17,208 across 16,384!
+    const jwtDoc = `${jwtLead}${longJwt} tail.\n${"ok\n".repeat(100)}`;
+    const jwtRes = await upload(Buffer.from(jwtDoc, "utf8"), "oidc.txt", "text/plain");
+    expect(jwtRes.status).toBe(422);
+    await expect(jwtRes.json()).resolves.toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "builtin.secrets", name: "Keys" }],
+    });
+    expect(seen).toHaveLength(0);
+
+    // 2. P2-1: >20 distinct >2 KiB PEM blocks are batched in chunks of <=16
+    const snap = store.list("bot-a");
+    await store.manage("bot-a", {
+      action: "setEnabled",
+      pluginId: "builtin.secrets",
+      enabled: false,
+      expectedRevision: snap.revision,
+    });
+    const batchSpy = vi.spyOn(store, "filterBatchWithResult");
+    const manyPems = Array.from({ length: 22 }, (_, idx) =>
+      `-----BEGIN KEY${idx} PRIVATE KEY-----\n${"A".repeat(2200)}\n-----END KEY${idx} PRIVATE KEY-----\n`,
+    ).join("\n");
+    const manyPemRes = await upload(Buffer.from(manyPems, "utf8"), "many-pems.txt", "text/plain");
+    expect(manyPemRes.status).toBe(200);
+    expect(batchSpy).toHaveBeenCalled();
+    for (const call of batchSpy.mock.calls) {
+      expect(call[1].length).toBeLessThanOrEqual(16);
+    }
+
+    // 3. P2-3: Idle chunk read timeout fails closed cleanly without unhandled stream errors
+    const stalled = new PassThrough();
+    const stalledReq = Object.assign(stalled, {
+      headers: { "content-type": "multipart/form-data; boundary=stalled" },
+    }) as unknown as IncomingMessage;
+    const timeoutPromise = filterPiiAttachmentUploadRequest(stalledReq, "bot-a", store, {
+      idleReadTimeoutMs: 40,
+    });
+    stalled.write(Buffer.from("--stalled\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\n"));
+    await expect(timeoutPromise).rejects.toMatchObject({ code: "PII_INVALID_REQUEST" });
+    expect(() => stalled.emit("error", new Error("ECONNRESET"))).not.toThrow();
   });
 });

@@ -4,6 +4,11 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
 } from "@alook/shared";
+import {
+  collectFilenameScanStrings,
+  parseHeaderParams,
+  parseMultipartFormData,
+} from "./attachment-multipart.js";
 import { PiiError } from "./evaluator.js";
 import { createPiiBlockedError, type PiiProxy } from "./proxy.js";
 
@@ -11,27 +16,33 @@ export const PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT =
   MAX_ATTACHMENT_SIZE_BYTES + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES;
 
 const PII_SCAN_WINDOW_CHARS = 16 * 1024;
-const PII_SCAN_OVERLAP_CHARS = 1024;
-const PII_SCAN_EDGE_EXPAND_MAX_CHARS = 128;
+const PII_SCAN_OVERLAP_CHARS = 2048;
+const PII_SCAN_EDGE_EXPAND_MAX_CHARS = 1024;
 const PII_SCAN_BATCH_SIZE = 16;
-const MAX_MULTIPART_PARTS = 256;
-const MAX_PART_HEADER_BYTES = 16 * 1024;
+const PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS = 30_000;
 const MAX_PEM_LABEL_CHARS = 64;
 const BINARY_SMALL_BYTE_LIMIT = 4 * 1024;
 const BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES = 64 * 1024;
 const BINARY_HIGH_TEXT_RATIO = 0.7;
 const BINARY_SMALL_MIN_ASCII_RUN = 6;
 const BINARY_LARGE_MIN_ASCII_RUN = 10;
+const BINARY_MIN_WIDE_UTF8_BYTES = 6;
+const BINARY_MIN_MULTIBYTE_UTF8_BYTES = 10;
 const BINARY_MIN_UTF16_CHARS = 8;
+const BINARY_MIN_UTF32_CHARS = 6;
 
 const SEAM_EDGE_DELIMITER_RE = /[\s,;"'<>()[\]{}|]/;
 
-const IS_TEXT_BYTE = (() => {
+// 0 = non-text/invalid, 1 = printable ASCII/whitespace, 2/3/4 = valid UTF-8 lead byte length
+const BYTE_CLASS = (() => {
   const table = new Uint8Array(256);
   for (let b = 0x20; b <= 0x7e; b += 1) table[b] = 1;
   table[0x09] = 1;
   table[0x0a] = 1;
   table[0x0d] = 1;
+  for (let b = 0xc2; b <= 0xdf; b += 1) table[b] = 2;
+  for (let b = 0xe0; b <= 0xef; b += 1) table[b] = 3;
+  for (let b = 0xf0; b <= 0xf4; b += 1) table[b] = 4;
   return table;
 })();
 
@@ -124,79 +135,106 @@ export function isTextAttachmentFilename(filename: string | null | undefined): b
   return TEXT_EXTENSIONS.has(basename.slice(dot + 1));
 }
 
-function parseHeaderParams(headerValue: string): {
-  main: string;
-  params: Map<string, string>;
-  duplicateKeys: Set<string>;
-} {
-  const semi = headerValue.indexOf(";");
-  const main = (semi === -1 ? headerValue : headerValue.slice(0, semi)).trim().toLowerCase();
-  const params = new Map<string, string>();
-  const duplicateKeys = new Set<string>();
-  if (semi === -1) return { main, params, duplicateKeys };
+function detectUtf32Encoding(
+  bytes: Uint8Array,
+  hasNul: boolean,
+  contentType?: string | null,
+): "utf-32le" | "utf-32be" | null {
+  if (bytes.byteLength < 4) return null;
 
-  let i = semi + 1;
-  const len = headerValue.length;
-  while (i < len) {
-    while (i < len && (headerValue[i] === " " || headerValue[i] === "\t" || headerValue[i] === ";")) i += 1;
-    if (i >= len) break;
-    const eq = headerValue.indexOf("=", i);
-    const nextSemi = headerValue.indexOf(";", i);
-    if (eq === -1 || (nextSemi !== -1 && nextSemi < eq)) {
-      if (nextSemi === -1) break;
-      i = nextSemi + 1;
-      continue;
-    }
-    const key = headerValue.slice(i, eq).trim().toLowerCase();
-    i = eq + 1;
-    while (i < len && (headerValue[i] === " " || headerValue[i] === "\t")) i += 1;
-    let value = "";
-    if (i < len && headerValue[i] === "\"") {
-      i += 1;
-      let out = "";
-      while (i < len) {
-        const ch = headerValue[i]!;
-        if (ch === "\\" && i + 1 < len) {
-          out += headerValue[i + 1]!;
-          i += 2;
-          continue;
-        }
-        if (ch === "\"") {
-          i += 1;
-          break;
-        }
-        out += ch;
-        i += 1;
-      }
-      value = out;
-      const tailSemi = headerValue.indexOf(";", i);
-      i = tailSemi === -1 ? len : tailSemi + 1;
-    } else {
-      const end = headerValue.indexOf(";", i);
-      value = (end === -1 ? headerValue.slice(i) : headerValue.slice(i, end)).trim();
-      i = end === -1 ? len : end + 1;
-    }
-    if (key) {
-      if (params.has(key)) duplicateKeys.add(key);
-      else params.set(key, value);
+  if (contentType) {
+    const charset = parseHeaderParams(contentType).params.get("charset")?.trim().toLowerCase();
+    if (charset === "utf-32le" || charset === "utf32le") return "utf-32le";
+    if (charset === "utf-32be" || charset === "utf32be") return "utf-32be";
+    if (charset === "utf-32" || charset === "utf32") {
+      return bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0xfe && bytes[3] === 0xff
+        ? "utf-32be"
+        : "utf-32le";
     }
   }
-  return { main, params, duplicateKeys };
+
+  if (bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0x00 && bytes[3] === 0x00) {
+    return "utf-32le";
+  }
+  if (bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0xfe && bytes[3] === 0xff) {
+    return "utf-32be";
+  }
+
+  if (bytes.byteLength < 8 || !hasNul) return null;
+
+  const sampleLen = Math.min(bytes.byteLength, 8192) & ~3;
+  const quads = sampleLen >> 2;
+  let leMatches = 0;
+  let beMatches = 0;
+  let pos0Nul = 0;
+  let pos3Nul = 0;
+  for (let i = 0; i < sampleLen; i += 4) {
+    const b0 = bytes[i]!;
+    const b1 = bytes[i + 1]!;
+    const b2 = bytes[i + 2]!;
+    const b3 = bytes[i + 3]!;
+    if (b0 === 0) pos0Nul += 1;
+    if (b3 === 0) pos3Nul += 1;
+    if (b1 === 0 && b2 === 0) {
+      if (b3 === 0 && BYTE_CLASS[b0] === 1) leMatches += 1;
+      if (b0 === 0 && BYTE_CLASS[b3] === 1) beMatches += 1;
+    }
+  }
+  const minMatch = Math.max(2, Math.ceil(quads * 0.25));
+  const maxOtherNul = Math.floor(quads * 0.05);
+  if (leMatches >= minMatch && pos0Nul <= maxOtherNul) return "utf-32le";
+  if (beMatches >= minMatch && pos3Nul <= maxOtherNul) return "utf-32be";
+  return null;
 }
 
-function decodeRfc5987Value(raw: string): string {
-  const first = raw.indexOf("'");
-  const second = first === -1 ? -1 : raw.indexOf("'", first + 1);
-  const encoded = second === -1 ? raw : raw.slice(second + 1);
-  try {
-    return decodeURIComponent(encoded);
-  } catch {
-    return encoded;
+function decodeUtf32(bytes: Uint8Array, encoding: "utf-32le" | "utf-32be"): string {
+  const alignedLen = bytes.byteLength & ~3;
+  if (alignedLen < 4) return "";
+  let offset = 0;
+  if (
+    encoding === "utf-32le"
+    && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0x00 && bytes[3] === 0x00
+  ) {
+    offset = 4;
+  } else if (
+    encoding === "utf-32be"
+    && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0xfe && bytes[3] === 0xff
+  ) {
+    offset = 4;
   }
+  const chunks: string[] = [];
+  const codePoints: number[] = [];
+  const flush = () => {
+    if (codePoints.length === 0) return;
+    chunks.push(String.fromCodePoint(...codePoints));
+    codePoints.length = 0;
+  };
+  const le = encoding === "utf-32le";
+  for (let i = offset; i < alignedLen; i += 4) {
+    const cp = le
+      ? (bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24)) >>> 0
+      : ((bytes[i]! << 24) | (bytes[i + 1]! << 16) | (bytes[i + 2]! << 8) | bytes[i + 3]!) >>> 0;
+    if (cp === 0) {
+      codePoints.push(0x0a);
+    } else if (cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)) {
+      codePoints.push(cp);
+    }
+    if (codePoints.length >= 4096) flush();
+  }
+  flush();
+  return chunks.join("");
+}
+
+function isLikelyUtf16TextUnit(unit: number): boolean {
+  if (unit < 0x80) return BYTE_CLASS[unit] === 1;
+  return (unit >= 0x3000 && unit <= 0x9fff)
+    || (unit >= 0xac00 && unit <= 0xd7af)
+    || (unit >= 0xff00 && unit <= 0xffef);
 }
 
 function detectUtf16Encoding(
   bytes: Uint8Array,
+  hasNul: boolean,
   contentType?: string | null,
 ): "utf-16le" | "utf-16be" | null {
   if (bytes.byteLength < 2) return null;
@@ -210,14 +248,10 @@ function detectUtf16Encoding(
     }
   }
 
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return "utf-16le";
-  }
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
-    return "utf-16be";
-  }
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
 
-  if (bytes.byteLength < 4 || (bytes.byteLength & 1) !== 0 || !bytes.includes(0)) return null;
+  if (bytes.byteLength < 4 || !hasNul) return null;
 
   const sampleLen = Math.min(bytes.byteLength, 8192) & ~1;
   const pairs = sampleLen >> 1;
@@ -225,18 +259,25 @@ function detectUtf16Encoding(
   let oddNul = 0;
   let evenText = 0;
   let oddText = 0;
+  let leTextUnits = 0;
+  let beTextUnits = 0;
   for (let i = 0; i < sampleLen; i += 2) {
     const a = bytes[i]!;
     const b = bytes[i + 1]!;
     if (a === 0) evenNul += 1;
-    else if (IS_TEXT_BYTE[a]) evenText += 1;
+    else if (BYTE_CLASS[a] === 1) evenText += 1;
     if (b === 0) oddNul += 1;
-    else if (IS_TEXT_BYTE[b]) oddText += 1;
+    else if (BYTE_CLASS[b] === 1) oddText += 1;
+    if (isLikelyUtf16TextUnit(a | (b << 8))) leTextUnits += 1;
+    if (isLikelyUtf16TextUnit((a << 8) | b)) beTextUnits += 1;
   }
   const minNul = Math.max(2, Math.ceil(pairs * 0.25));
   const maxOtherNul = Math.floor(pairs * 0.05);
   if (oddNul >= minNul && evenNul <= maxOtherNul && evenText >= minNul) return "utf-16le";
   if (evenNul >= minNul && oddNul <= maxOtherNul && oddText >= minNul) return "utf-16be";
+  const minTextUnits = Math.ceil(pairs * 0.9);
+  if (oddNul >= 1 && evenNul === 0 && leTextUnits >= minTextUnits) return "utf-16le";
+  if (evenNul >= 1 && oddNul === 0 && beTextUnits >= minTextUnits) return "utf-16be";
   return null;
 }
 
@@ -248,40 +289,89 @@ function isHighTextRatio(bytes: Uint8Array): boolean {
   if (len <= BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES * 2) {
     sampled = len;
     for (let i = 0; i < len; i += 1) {
-      if (IS_TEXT_BYTE[bytes[i]!]) printable += 1;
+      if (BYTE_CLASS[bytes[i]!] === 1) printable += 1;
     }
   } else {
     sampled = BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES * 2;
     for (let i = 0; i < BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES; i += 1) {
-      if (IS_TEXT_BYTE[bytes[i]!]) printable += 1;
+      if (BYTE_CLASS[bytes[i]!] === 1) printable += 1;
     }
     for (let i = len - BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES; i < len; i += 1) {
-      if (IS_TEXT_BYTE[bytes[i]!]) printable += 1;
+      if (BYTE_CLASS[bytes[i]!] === 1) printable += 1;
     }
   }
   return printable / sampled >= BINARY_HIGH_TEXT_RATIO;
 }
 
-function extractAsciiTextRuns(bytes: Uint8Array, minRunLen: number): string {
+function extractUtf8TextRuns(
+  bytes: Uint8Array,
+  minAsciiRun: number,
+): string {
   const len = bytes.byteLength;
-  if (len < minRunLen) return "";
+  if (len < Math.min(minAsciiRun, BINARY_MIN_WIDE_UTF8_BYTES)) return "";
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const runs: string[] = [];
-  let i = minRunLen - 1;
+  let i = 0;
+  let start = -1;
+  let asciiBytes = 0;
+  let multiByteBytes = 0;
+  let wideUtf8Bytes = 0;
+
+  const flush = (end: number) => {
+    if (
+      asciiBytes >= minAsciiRun
+      || wideUtf8Bytes >= BINARY_MIN_WIDE_UTF8_BYTES
+      || multiByteBytes >= BINARY_MIN_MULTIBYTE_UTF8_BYTES
+    ) {
+      runs.push(buf.toString("utf8", start, end));
+    }
+    start = -1;
+    asciiBytes = 0;
+    multiByteBytes = 0;
+    wideUtf8Bytes = 0;
+  };
+
   while (i < len) {
-    if (!IS_TEXT_BYTE[bytes[i]!]) {
-      i += minRunLen;
+    const b0 = bytes[i]!;
+    const cls = BYTE_CLASS[b0]!;
+    if (cls === 0) {
+      if (start !== -1) flush(i);
+      i += 1;
       continue;
     }
-    let start = i;
-    while (start > 0 && IS_TEXT_BYTE[bytes[start - 1]!]) start -= 1;
-    let end = i + 1;
-    while (end < len && IS_TEXT_BYTE[bytes[end]!]) end += 1;
-    if (end - start >= minRunLen) {
-      runs.push(buf.toString("latin1", start, end));
+    if (cls === 1) {
+      if (start === -1) start = i;
+      asciiBytes += 1;
+      i += 1;
+      continue;
     }
-    i = end + minRunLen;
+    let seqLen = 0;
+    if (cls === 2) {
+      if (i + 1 < len && (bytes[i + 1]! & 0xc0) === 0x80) seqLen = 2;
+    } else if (cls === 3) {
+      if (i + 2 < len && (bytes[i + 2]! & 0xc0) === 0x80) {
+        const b1 = bytes[i + 1]!;
+        if (b0 === 0xe0 ? (b1 >= 0xa0 && b1 <= 0xbf) : b0 === 0xed ? (b1 >= 0x80 && b1 <= 0x9f) : (b1 & 0xc0) === 0x80) {
+          seqLen = 3;
+        }
+      }
+    } else if (i + 3 < len && (bytes[i + 2]! & 0xc0) === 0x80 && (bytes[i + 3]! & 0xc0) === 0x80) {
+      const b1 = bytes[i + 1]!;
+      if (b0 === 0xf0 ? (b1 >= 0x90 && b1 <= 0xbf) : b0 === 0xf4 ? (b1 >= 0x80 && b1 <= 0x8f) : (b1 & 0xc0) === 0x80) {
+        seqLen = 4;
+      }
+    }
+    if (seqLen > 0) {
+      if (start === -1) start = i;
+      multiByteBytes += seqLen;
+      if (seqLen >= 3) wideUtf8Bytes += seqLen;
+      i += seqLen;
+    } else {
+      if (start !== -1) flush(i);
+      i += 1;
+    }
   }
+  if (start !== -1) flush(len);
   return runs.join("\n");
 }
 
@@ -296,18 +386,18 @@ function extractEmbeddedUtf16Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF16
     const a = bytes[i]!;
     const b = bytes[i + 1]!;
     let textIdx = -1;
-    if (IS_TEXT_BYTE[a] && b === 0) textIdx = i;
-    else if (a === 0 && IS_TEXT_BYTE[b]) textIdx = i + 1;
+    if (BYTE_CLASS[a] === 1 && b === 0) textIdx = i;
+    else if (a === 0 && BYTE_CLASS[b] === 1) textIdx = i + 1;
     if (textIdx === -1) {
       i += stride;
       continue;
     }
     let start = textIdx;
-    while (start >= 2 && bytes[start - 1] === 0 && IS_TEXT_BYTE[bytes[start - 2]!]) {
+    while (start >= 2 && bytes[start - 1] === 0 && BYTE_CLASS[bytes[start - 2]!] === 1) {
       start -= 2;
     }
     let end = textIdx;
-    while (end + 2 < len && bytes[end + 1] === 0 && IS_TEXT_BYTE[bytes[end + 2]!]) {
+    while (end + 2 < len && bytes[end + 1] === 0 && BYTE_CLASS[bytes[end + 2]!] === 1) {
       end += 2;
     }
     const charCount = ((end - start) >> 1) + 1;
@@ -323,59 +413,147 @@ function extractEmbeddedUtf16Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF16
   return runs.join("\n");
 }
 
-export function extractPiiScanTexts(
+function extractEmbeddedUtf32Runs(bytes: Uint8Array, minChars = BINARY_MIN_UTF32_CHARS): string {
+  const len = bytes.byteLength;
+  const minBytes = minChars * 4;
+  if (len < minBytes) return "";
+  const stride = minBytes - 4;
+  const runs: string[] = [];
+  let i = 0;
+  while (i + 3 < len) {
+    const pairA = bytes[i] === 0 && bytes[i + 1] === 0;
+    const pairB = bytes[i + 2] === 0 && bytes[i + 3] === 0;
+    if (!pairA && !pairB) {
+      i += stride;
+      continue;
+    }
+    let zStart = pairA ? i : i + 2;
+    let zEnd = zStart + 1;
+    while (zStart > 0 && bytes[zStart - 1] === 0) zStart -= 1;
+    while (zEnd + 1 < len && bytes[zEnd + 1] === 0) zEnd += 1;
+    if (zEnd - zStart + 1 !== 3) {
+      i = zEnd + 1;
+      continue;
+    }
+    const textIdx = zStart > 0 && BYTE_CLASS[bytes[zStart - 1]!] === 1
+      ? zStart - 1
+      : zEnd + 1 < len && BYTE_CLASS[bytes[zEnd + 1]!] === 1
+        ? zEnd + 1
+        : -1;
+    if (textIdx === -1) {
+      i = zEnd + 1;
+      continue;
+    }
+    let start = textIdx;
+    while (
+      start >= 4
+      && bytes[start - 1] === 0
+      && bytes[start - 2] === 0
+      && bytes[start - 3] === 0
+      && BYTE_CLASS[bytes[start - 4]!] === 1
+    ) {
+      start -= 4;
+    }
+    let end = textIdx;
+    while (
+      end + 4 < len
+      && bytes[end + 1] === 0
+      && bytes[end + 2] === 0
+      && bytes[end + 3] === 0
+      && BYTE_CLASS[bytes[end + 4]!] === 1
+    ) {
+      end += 4;
+    }
+    const charCount = ((end - start) >> 2) + 1;
+    if (charCount >= minChars) {
+      const chars = Buffer.allocUnsafe(charCount);
+      for (let k = 0, pos = start; k < charCount; k += 1, pos += 4) {
+        chars[k] = bytes[pos]!;
+      }
+      runs.push(chars.toString("latin1"));
+    }
+    i = end + 4;
+  }
+  return runs.join("\n");
+}
+
+function* iteratePiiScanTexts(
   bytes: Uint8Array,
   filename?: string | null,
   contentType?: string | null,
-): string[] {
-  if (bytes.byteLength === 0) return [];
-  const texts: string[] = [];
+): Generator<string> {
+  if (bytes.byteLength === 0) return;
   const hasNul = bytes.includes(0);
-  const utf16 = detectUtf16Encoding(bytes, contentType);
+
+  const utf32 = detectUtf32Encoding(bytes, hasNul, contentType);
+  if (utf32) {
+    const decodedUtf32 = decodeUtf32(bytes, utf32);
+    if (decodedUtf32.length > 0) yield decodedUtf32;
+  }
+
+  const utf16 = detectUtf16Encoding(bytes, hasNul, contentType);
   if (utf16) {
+    const evenBytes = (bytes.byteLength & 1) === 0 ? bytes : bytes.subarray(0, bytes.byteLength & ~1);
     const decodedUtf16 = new TextDecoder(utf16, { fatal: false, ignoreBOM: true })
-      .decode(bytes)
+      .decode(evenBytes)
       .replaceAll("\0", "\n");
-    if (decodedUtf16.length > 0) texts.push(decodedUtf16);
+    if (decodedUtf16.length > 0) yield decodedUtf16;
   }
 
   const mimeText = isTextAttachmentMime(contentType);
   const extText = isTextAttachmentFilename(filename);
 
-  const pushDecodedUtf8 = (decoded: string) => {
+  if (mimeText || extText) {
+    const decoded = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(bytes);
     if (hasNul) {
       const replaced = decoded.replaceAll("\0", "\n");
-      if (replaced.length > 0) texts.push(replaced);
-      if (!utf16) {
-        const stripped = decoded.replaceAll("\0", "");
-        if (stripped.length > 0) texts.push(stripped);
-      }
+      if (replaced.length > 0) yield replaced;
+      const stripped = decoded.replaceAll("\0", "");
+      if (stripped.length > 0) yield stripped;
     } else if (decoded.length > 0) {
-      texts.push(decoded);
+      yield decoded;
     }
-  };
-
-  if (mimeText || extText) {
-    pushDecodedUtf8(new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(bytes));
-    return texts;
+    return;
   }
 
+  let strictUtf8: string | null = null;
   try {
-    pushDecodedUtf8(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
-    return texts;
+    strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    const minAsciiRun =
-      bytes.byteLength <= BINARY_SMALL_BYTE_LIMIT || isHighTextRatio(bytes)
-        ? BINARY_SMALL_MIN_ASCII_RUN
-        : BINARY_LARGE_MIN_ASCII_RUN;
-    const asciiRuns = extractAsciiTextRuns(bytes, minAsciiRun);
-    if (asciiRuns.length > 0) texts.push(asciiRuns);
-    if (!utf16 && hasNul) {
-      const utf16Runs = extractEmbeddedUtf16Runs(bytes, BINARY_MIN_UTF16_CHARS);
-      if (utf16Runs.length > 0) texts.push(utf16Runs);
-    }
-    return texts;
+    strictUtf8 = null;
   }
+  if (strictUtf8 !== null) {
+    if (hasNul) {
+      const replaced = strictUtf8.replaceAll("\0", "\n");
+      if (replaced.length > 0) yield replaced;
+      const stripped = strictUtf8.replaceAll("\0", "");
+      if (stripped.length > 0) yield stripped;
+    } else if (strictUtf8.length > 0) {
+      yield strictUtf8;
+    }
+    return;
+  }
+
+  const minAsciiRun =
+    bytes.byteLength <= BINARY_SMALL_BYTE_LIMIT || isHighTextRatio(bytes)
+      ? BINARY_SMALL_MIN_ASCII_RUN
+      : BINARY_LARGE_MIN_ASCII_RUN;
+  const textRuns = extractUtf8TextRuns(bytes, minAsciiRun);
+  if (textRuns.length > 0) yield textRuns;
+  if (hasNul) {
+    const utf16Runs = extractEmbeddedUtf16Runs(bytes, BINARY_MIN_UTF16_CHARS);
+    if (utf16Runs.length > 0) yield utf16Runs;
+    const utf32Runs = extractEmbeddedUtf32Runs(bytes, BINARY_MIN_UTF32_CHARS);
+    if (utf32Runs.length > 0) yield utf32Runs;
+  }
+}
+
+export function extractPiiScanTexts(
+  bytes: Uint8Array,
+  filename?: string | null,
+  contentType?: string | null,
+): string[] {
+  return [...iteratePiiScanTexts(bytes, filename, contentType)];
 }
 
 function isUpperAlphaNum(code: number): boolean {
@@ -465,6 +643,10 @@ function expandWindowBounds(text: string, rawStart: number, rawEnd: number): { s
   return { start: safeSliceStart(text, start), end: safeSliceEnd(text, end) };
 }
 
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 async function scanSegmentBatch(
   pii: PiiProxy,
   botId: string,
@@ -499,23 +681,28 @@ async function scanTextForPii(pii: PiiProxy, botId: string, text: string): Promi
   }
 
   const pemProbes = collectLargePemProbes(text);
-  if (pemProbes.length > 0) {
-    await scanSegmentBatch(pii, botId, pemProbes);
+  for (let i = 0; i < pemProbes.length; i += PII_SCAN_BATCH_SIZE) {
+    if (i > 0) await yieldToEventLoop();
+    await scanSegmentBatch(pii, botId, pemProbes.slice(i, i + PII_SCAN_BATCH_SIZE));
   }
 
   const step = PII_SCAN_WINDOW_CHARS - PII_SCAN_OVERLAP_CHARS;
   const batch: string[] = [];
+  let batchesCompleted = 0;
   for (let rawStart = 0; rawStart < text.length; rawStart += step) {
     const rawEnd = Math.min(text.length, rawStart + PII_SCAN_WINDOW_CHARS);
     const { start, end } = expandWindowBounds(text, rawStart, rawEnd);
     batch.push(text.slice(start, end));
     if (batch.length >= PII_SCAN_BATCH_SIZE) {
+      if (batchesCompleted > 0) await yieldToEventLoop();
       await scanSegmentBatch(pii, botId, batch);
       batch.length = 0;
+      batchesCompleted += 1;
     }
     if (rawEnd === text.length) break;
   }
   if (batch.length > 0) {
+    if (batchesCompleted > 0) await yieldToEventLoop();
     await scanSegmentBatch(pii, botId, batch);
   }
 }
@@ -527,200 +714,16 @@ async function scanBytesForPii(
   filename?: string | null,
   contentType?: string | null,
 ): Promise<void> {
-  const candidates = extractPiiScanTexts(bytes, filename, contentType);
-  for (const text of candidates) {
+  for (const text of iteratePiiScanTexts(bytes, filename, contentType)) {
     await scanTextForPii(pii, botId, text);
   }
 }
 
-interface ParsedMultipartPart {
-  name: string | undefined;
-  filename: string | undefined;
-  filenameStar: string | undefined;
-  contentType: string | undefined;
-  transferEncoding: string | undefined;
-  bytes: Buffer;
-}
-
-function matchBoundaryLineEnd(
-  buf: Buffer,
-  boundaryEnd: number,
-): { kind: "end" } | { kind: "next"; partStart: number } | null {
-  const len = buf.byteLength;
-  if (boundaryEnd + 1 < len && buf[boundaryEnd] === 0x2d && buf[boundaryEnd + 1] === 0x2d) {
-    const afterClose = boundaryEnd + 2;
-    if (
-      afterClose === len
-      || buf[afterClose] === 0x0d
-      || buf[afterClose] === 0x0a
-      || buf[afterClose] === 0x20
-      || buf[afterClose] === 0x09
-    ) {
-      return { kind: "end" };
-    }
-    return null;
-  }
-  let p = boundaryEnd;
-  while (p < len && (buf[p] === 0x20 || buf[p] === 0x09)) p += 1;
-  if (p + 1 < len && buf[p] === 0x0d && buf[p + 1] === 0x0a) {
-    return { kind: "next", partStart: p + 2 };
-  }
-  if (p < len && buf[p] === 0x0a) {
-    return { kind: "next", partStart: p + 1 };
-  }
-  return null;
-}
-
-function parseMultipartFormData(rawBody: Buffer, contentType: string): ParsedMultipartPart[] {
-  const { params, duplicateKeys } = parseHeaderParams(contentType);
-  if (duplicateKeys.has("boundary")) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
-  const boundary = params.get("boundary");
-  if (!boundary || boundary.length > 70) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
-
-  const delimiter = Buffer.from(`--${boundary}`, "latin1");
-  const delimLen = delimiter.byteLength;
-  const len = rawBody.byteLength;
-
-  let search = 0;
-  let partStart = -1;
-  while (search < len) {
-    const idx = rawBody.indexOf(delimiter, search);
-    if (idx === -1) throw new PiiError("PII_INVALID_REQUEST");
-    const atLineStart = idx === 0
-      || (idx >= 2 && rawBody[idx - 2] === 0x0d && rawBody[idx - 1] === 0x0a)
-      || (idx >= 1 && rawBody[idx - 1] === 0x0a);
-    if (!atLineStart) {
-      search = idx + 1;
-      continue;
-    }
-    const lineEnd = matchBoundaryLineEnd(rawBody, idx + delimLen);
-    if (!lineEnd) {
-      search = idx + 1;
-      continue;
-    }
-    if (lineEnd.kind === "end") return [];
-    partStart = lineEnd.partStart;
-    break;
-  }
-  if (partStart === -1) throw new PiiError("PII_INVALID_REQUEST");
-
-  const crlfSep = Buffer.from("\r\n\r\n", "latin1");
-  const lfSep = Buffer.from("\n\n", "latin1");
-  const parts: ParsedMultipartPart[] = [];
-
-  while (partStart <= len) {
-    let nextSearch = partStart;
-    let partEnd = -1;
-    let nextState: { kind: "end" } | { kind: "next"; partStart: number } | null = null;
-    while (nextSearch < len) {
-      const idx = rawBody.indexOf(delimiter, nextSearch);
-      if (idx === -1) throw new PiiError("PII_INVALID_REQUEST");
-      let candidateEnd = -1;
-      if (idx >= 2 && rawBody[idx - 2] === 0x0d && rawBody[idx - 1] === 0x0a) {
-        candidateEnd = idx - 2;
-      } else if (idx >= 1 && rawBody[idx - 1] === 0x0a) {
-        candidateEnd = idx - 1;
-      } else {
-        nextSearch = idx + 1;
-        continue;
-      }
-      const lineEnd = matchBoundaryLineEnd(rawBody, idx + delimLen);
-      if (!lineEnd) {
-        nextSearch = idx + 1;
-        continue;
-      }
-      partEnd = candidateEnd;
-      nextState = lineEnd;
-      break;
-    }
-    if (!nextState) throw new PiiError("PII_INVALID_REQUEST");
-
-    if (parts.length >= MAX_MULTIPART_PARTS) {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
-
-    const headerSearchEnd = Math.min(rawBody.byteLength, partEnd + 4, partStart + MAX_PART_HEADER_BYTES);
-    const headerRegion = rawBody.subarray(partStart, headerSearchEnd);
-    const relCrlfIdx = headerRegion.indexOf(crlfSep);
-    const relLfIdx = headerRegion.indexOf(lfSep);
-    const crlfIdx = relCrlfIdx === -1 ? -1 : partStart + relCrlfIdx;
-    const lfIdx = relLfIdx === -1 ? -1 : partStart + relLfIdx;
-    let headerEnd = -1;
-    let sepLen = 0;
-    if (crlfIdx !== -1 && crlfIdx <= partEnd && (lfIdx === -1 || crlfIdx < lfIdx)) {
-      headerEnd = crlfIdx;
-      sepLen = 4;
-    } else if (lfIdx !== -1 && lfIdx <= partEnd) {
-      headerEnd = lfIdx;
-      sepLen = 2;
-    } else {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
-
-    const headerText = rawBody.subarray(partStart, headerEnd).toString("utf8");
-    const headers = new Map<string, string>();
-    let lastKey = "";
-    for (const rawLine of headerText.split(/\r?\n/)) {
-      if (!rawLine) continue;
-      if ((rawLine[0] === " " || rawLine[0] === "\t") && lastKey) {
-        headers.set(lastKey, `${headers.get(lastKey) ?? ""} ${rawLine.trim()}`);
-        continue;
-      }
-      const colon = rawLine.indexOf(":");
-      if (colon === -1) continue;
-      const key = rawLine.slice(0, colon).trim().toLowerCase();
-      const val = rawLine.slice(colon + 1).trim();
-      headers.set(key, val);
-      lastKey = key;
-    }
-
-    const dispHeader = headers.get("content-disposition");
-    const disp = dispHeader ? parseHeaderParams(dispHeader) : null;
-    const name = disp?.params.get("name");
-    const filename = disp?.params.get("filename");
-    const rawFilenameStar = disp?.params.get("filename*");
-    const filenameStar = rawFilenameStar !== undefined ? decodeRfc5987Value(rawFilenameStar) : undefined;
-    const bodyStart = headerEnd + sepLen;
-    const bodyEnd = Math.max(bodyStart, partEnd);
-
-    parts.push({
-      name,
-      filename,
-      filenameStar,
-      contentType: headers.get("content-type"),
-      transferEncoding: headers.get("content-transfer-encoding")?.trim().toLowerCase(),
-      bytes: rawBody.subarray(bodyStart, bodyEnd),
-    });
-
-    if (nextState.kind === "end") break;
-    partStart = nextState.partStart;
-  }
-
-  return parts;
-}
-
-function collectFilenameScanStrings(part: ParsedMultipartPart, out: string[]): void {
-  const pushName = (value: string | undefined) => {
-    if (!value) return;
-    out.push(value);
-    const basename = value.split(/[\\/]/).pop() ?? value;
-    const dot = basename.lastIndexOf(".");
-    if (dot > 0) {
-      const stem = basename.slice(0, dot);
-      if (stem && stem !== value) out.push(stem);
-    }
-  };
-  pushName(part.filename);
-  if (part.filenameStar && part.filenameStar !== part.filename) {
-    pushName(part.filenameStar);
-  }
-}
-
-function readBoundedRequestBody(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
+function readBoundedRequestBody(
+  request: IncomingMessage,
+  maxBytes: number,
+  idleTimeoutMs: number,
+): Promise<Buffer> {
   const rawLength = request.headers["content-length"];
   if (rawLength !== undefined) {
     const declared = Number(Array.isArray(rawLength) ? rawLength[0] : rawLength);
@@ -735,8 +738,13 @@ function readBoundedRequestBody(request: IncomingMessage, maxBytes: number): Pro
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
     const cleanup = () => {
+      if (idleTimer !== undefined) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
       request.off("data", onData);
       request.off("end", onEnd);
       request.off("aborted", onAbort);
@@ -754,8 +762,14 @@ function readBoundedRequestBody(request: IncomingMessage, maxBytes: number): Pro
       reject(new PiiError("PII_INVALID_REQUEST"));
     };
 
+    const armIdleTimer = () => {
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      idleTimer = setTimeout(fail, idleTimeoutMs);
+    };
+
     const onData = (chunk: Buffer) => {
       if (settled) return;
+      armIdleTimer();
       total += chunk.byteLength;
       if (total > maxBytes) {
         fail();
@@ -776,12 +790,17 @@ function readBoundedRequestBody(request: IncomingMessage, maxBytes: number): Pro
       if (!request.readableEnded) fail();
     };
 
+    armIdleTimer();
     request.on("data", onData);
     request.on("end", onEnd);
     request.on("aborted", onAbort);
     request.on("error", onAbort);
     request.on("close", onClose);
   });
+}
+
+export interface AttachmentPiiFilterOptions {
+  idleReadTimeoutMs?: number;
 }
 
 export interface AttachmentPiiFilterResult {
@@ -795,6 +814,7 @@ export async function filterPiiAttachmentUploadRequest(
   request: IncomingMessage,
   botId: string,
   pii: PiiProxy,
+  options?: AttachmentPiiFilterOptions,
 ): Promise<AttachmentPiiFilterResult> {
   const encodingHeader = request.headers["content-encoding"];
   const encoding = (Array.isArray(encodingHeader) ? encodingHeader.join(",") : encodingHeader ?? "")
@@ -810,7 +830,8 @@ export async function filterPiiAttachmentUploadRequest(
   const contentType = (Array.isArray(rawContentType) ? rawContentType[0] ?? "" : rawContentType ?? "").trim();
   const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 
-  const rawBody = await readBoundedRequestBody(request, PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT);
+  const idleTimeoutMs = options?.idleReadTimeoutMs ?? PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS;
+  const rawBody = await readBoundedRequestBody(request, PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT, idleTimeoutMs);
 
   if (mediaType !== "multipart/form-data") {
     await scanBytesForPii(pii, botId, rawBody, undefined, contentType);
@@ -823,6 +844,7 @@ export async function filterPiiAttachmentUploadRequest(
   for (const part of parts) {
     if (part.name === "file") filePartCount += 1;
     collectFilenameScanStrings(part, metadataStrings);
+    for (const val of part.extraHeaderValues) metadataStrings.push(val);
   }
   if (metadataStrings.length > 0) {
     await scanTextForPii(pii, botId, metadataStrings.join("\n"));
