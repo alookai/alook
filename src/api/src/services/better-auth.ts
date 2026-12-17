@@ -771,6 +771,7 @@ const workerGlobal = globalThis as typeof globalThis & {
 function authConfiguration(env: ApiBetterAuthEnv): readonly (string | undefined)[] {
   return [
     env.NODE_ENV ?? process.env.NODE_ENV,
+    env.ALOOK_SELF_HOSTED,
     env.BETTER_AUTH_URL,
     env.BETTER_AUTH_SECRET,
     env.GITHUB_CLIENT_ID,

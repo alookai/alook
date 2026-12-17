@@ -50,7 +50,7 @@ async function signInWithEmail(baseURL: string, email: string, password: string)
 export async function registerUser(baseURL: string, email: string): Promise<SignupResult> {
   const { userInfo } = await import("os");
   const name = userInfo().username || "User";
-  const { password, created, path: passwordPath } = getOrCreateOwnerPasswordWithMeta();
+  const { password, path: passwordPath } = getOrCreateOwnerPasswordWithMeta();
 
   let res = await fetch(`${baseURL}/api/auth/sign-up/email`, {
     method: "POST",
@@ -64,7 +64,7 @@ export async function registerUser(baseURL: string, email: string): Promise<Sign
     if (text.includes("already exists") || text.includes("already registered") || text.includes("User already")) {
       res = await signInWithEmail(baseURL, email, password);
 
-      if (!res.ok && created) {
+      if (!res.ok) {
         const legacyRes = await signInWithEmail(baseURL, email, DEV_PASSWORD);
         const legacySession = legacyRes.ok ? extractSession(legacyRes) : null;
         if (legacySession) {

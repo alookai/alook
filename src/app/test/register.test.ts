@@ -114,6 +114,20 @@ describe("registerUser", () => {
     expect(changeBody.revokeOtherSessions).toBe(true);
   });
 
+  it("retries legacy DEV_PASSWORD migration even when .owner-password already exists from an interrupted run", async () => {
+    writeFileSync(join(testState.dir, ".owner-password"), "persisted-random-password-0123456789abcdef\n", { mode: 0o600 });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 400, text: async () => "User already exists", headers: new Headers() } as unknown as Response)
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => "Invalid credentials", headers: new Headers() } as unknown as Response)
+      .mockResolvedValueOnce(sessionResponse())
+      .mockResolvedValueOnce(sessionResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await registerUser(BASE, "legacy@local.alook");
+    expect(result.password).toBe("persisted-random-password-0123456789abcdef");
+    expect(fetchMock.mock.calls[3]![0]).toBe(`${BASE}/api/auth/change-password`);
+  });
+
   it("refuses a symlinked owner password file", async () => {
     const target = join(testState.dir, "other.txt");
     writeFileSync(target, "hijacked\n");

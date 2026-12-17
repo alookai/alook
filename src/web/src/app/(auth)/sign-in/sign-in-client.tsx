@@ -743,6 +743,7 @@ function SignInForm({
                             autoComplete="current-password"
                             placeholder="Password"
                             className="h-11 px-4"
+                            aria-invalid={Boolean(emailError) || undefined}
                             value={password}
                             onChange={(event) => {
                               setPassword(event.target.value)
