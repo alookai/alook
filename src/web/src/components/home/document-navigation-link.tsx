@@ -1,10 +1,10 @@
 "use client"
 
-import { useEffect, useState, type ComponentPropsWithoutRef } from "react"
+import { useEffect, useState, type ComponentPropsWithRef } from "react"
 import { LoaderCircle } from "lucide-react";
 import styles from "./document-navigation-link.module.css"
 
-export function DocumentNavigationLink({ children, className, onClick, ...props }: ComponentPropsWithoutRef<"a">) {
+export function DocumentNavigationLink({ children, className, onClick, ...props }: ComponentPropsWithRef<"a">) {
   const [pending, setPending] = useState(false)
 
   useEffect(() => {

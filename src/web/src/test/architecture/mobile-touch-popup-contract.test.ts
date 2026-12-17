@@ -59,7 +59,6 @@ const LEGACY_BARE_HOVER_COUNTS: Record<string, number> = {
   "src/components/home/landing-feature-gallery.module.css": 3,
   "src/components/home/landing-page.module.css": 13,
   "src/components/home/landing-testimonials.module.css": 1,
-  "src/components/home/landing-use-cases.module.css": 1,
   "src/components/marketing/directory-pages.module.css": 2,
 }
 const compareCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)

@@ -1,139 +1,307 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { ArrowRight } from "lucide-react";
+import { useMemo, useState, type ComponentType } from "react"
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Code2,
+  CornerDownLeft,
+  Globe,
+  Headphones,
+  MessageCircle,
+  Palette,
+  Rocket,
+  Smartphone,
+  Users,
+  Workflow,
+} from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
-import { buttonVariants } from "@/components/ui/button"
-import { StepSlide } from "@/components/ui/step-slide"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { useNearViewport } from "@/hooks/use-near-viewport"
+import { useUseCaseListMotion } from "@/hooks/use-use-case-list-motion"
 import { trackLandingCtaClicked } from "@/lib/analytics"
-import { getUseCase } from "@/lib/usecases"
+import {
+  MAX_HOMEPAGE_USE_CASES,
+  USE_CASE_BUBBLES,
+  selectMatchingUseCases,
+  useCases,
+  type UseCaseBubbleId,
+} from "@/lib/usecases"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
-import { useTabTrayScroll } from "./use-tab-tray-scroll"
-import { CollagePiece } from "./landing-closing-collage"
-import landing from "./landing-page.module.css"
 import styles from "./landing-use-cases.module.css"
 
-// All six /usecases stories behind tabs (gus-uiux#3513, gus-issues/#288#4). Frame each as an open
-// pattern visitors can map onto their own agents, people, and computers rather than a narrow
-// vertical feature or a backstory they have to decode (#274#215).
-const STORIES = [
-  {
-    slug: "ask-teammates-seo-bot",
-    cta: "Share an agent",
-    tab: "Ask a teammate’s agent",
-    title: "Ask a teammate’s agent directly, without waiting on them",
-    body: "Invite an agent connected to a teammate’s tools or data into a shared channel. Whether it checks SEO traffic, analytics, or docs, anyone can ask it directly.",
-  },
-  {
-    slug: "github-issue-to-reviewed-pr",
-    cta: "Pair up my agents",
-    tab: "Pair two agents overnight",
-    title: "Let one agent build and another review overnight",
-    body: "Put Claude Code, Codex, or other local agents in one thread to hand off work. One can fix a GitHub issue or draft changes while another reviews before morning.",
-  },
-  {
-    slug: "agents-across-two-computers",
-    cta: "Connect my computers",
-    tab: "Run across your computers",
-    title: "Coordinate agents across your computers from your phone",
-    body: "Keep agents on your laptop, desktop, or another computer in the same channel. Ship on a Mac, test on Windows, and check the result from your phone while you’re out.",
-  },
-  {
-    slug: "team-bots-daily-updates",
-    cta: "Set up team updates",
-    tab: "Share daily updates",
-    title: "See what everyone’s agents finished and where they’re stuck",
-    body: "Have each teammate’s agent post a short Done, Next, and Blocked update in one channel. Reply once to settle an open question, and both people and agents see the decision.",
-  },
-  {
-    slug: "hackathon-people-and-bots",
-    cta: "Start a shared server",
-    tab: "Group projects & events",
-    title: "Bring a group and everyone’s agents into one server",
-    body: "In a hackathon, study group, or side project, everyone can bring their own agent into shared channels. Answer once, and every person and agent in the room can use it.",
-  },
-  {
-    slug: "bot-teaches-browser-setup",
-    cta: "Connect two agents",
-    tab: "Pass on a working setup",
-    title: "Let a teammate’s agent walk yours through a tricky setup",
-    body: "Got a browser tool, MCP server, or local script working on your machine? Put both agents in one channel so yours shares the steps and theirs tests them locally.",
-  },
-].map((story) => ({ ...story, image: getUseCase(story.slug)!.image }))
+const BUBBLE_ICONS: Record<
+  UseCaseBubbleId,
+  ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: boolean }>
+> = {
+  coding: Code2,
+  design: Palette,
+  teamwork: Users,
+  automation: Workflow,
+  "remote-control": Smartphone,
+  "build-a-startup": Rocket,
+  "client-support": Headphones,
+  "chat-with-friends": MessageCircle,
+  "run-a-community": Globe,
+}
+
+const BUBBLE_LABELS = new Map<UseCaseBubbleId, string>(
+  USE_CASE_BUBBLES.map((bubble) => [bubble.id, bubble.label]),
+)
+
+const THUMB_TONES = ["cream", "sky", "sage"] as const
+
+function thumbToneForSlug(slug: string): (typeof THUMB_TONES)[number] {
+  let hash = 0
+  for (let i = 0; i < slug.length; i += 1) {
+    hash = (hash * 31 + slug.charCodeAt(i)) >>> 0
+  }
+  return THUMB_TONES[hash % THUMB_TONES.length]
+}
 
 export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
-  const [sectionRef, isNearViewport] = useNearViewport<HTMLElement>("300px 0px")
-  const [active, setActive] = useAtom(useCreateAtom<string>(STORIES[0].slug))
-  const [visited, setVisited] = useAtom(useCreateAtom<readonly string[]>([STORIES[0].slug]))
-  const story = STORIES.find(({ slug }) => slug === active) ?? STORIES[0]
-  const index = STORIES.indexOf(story)
-  const { setList, overflow, handlers } = useTabTrayScroll(index)
-  const selectStory = (slug: string) => {
-    setActive(slug)
-    if (!visited.includes(slug)) {
-      setVisited((prev) => (prev.includes(slug) ? prev : [...prev, slug]))
-    }
+  const [sectionRef, isNearViewport] = useNearViewport<HTMLElement>("400px 0px")
+  const [selectedBubbles, setSelectedBubbles] = useState<readonly UseCaseBubbleId[]>([])
+  const isExpanded = selectedBubbles.length > 0
+
+  const selection = useMemo(
+    () =>
+      isExpanded
+        ? selectMatchingUseCases(selectedBubbles, MAX_HOMEPAGE_USE_CASES)
+        : { items: [], totalMatches: 0, isFiltered: false },
+    [isExpanded, selectedBubbles],
+  )
+  const selectedSet = useMemo(() => new Set(selectedBubbles), [selectedBubbles])
+  const visibleSlugs = useMemo(
+    () => selection.items.map((item) => item.slug),
+    [selection.items],
+  )
+  const visibleSlugSet = useMemo(() => new Set(visibleSlugs), [visibleSlugs])
+
+  const { registerCard, registerBubble, registerTray, captureBeforeChange } =
+    useUseCaseListMotion(visibleSlugs, isExpanded)
+
+  function toggleBubble(bubbleId: UseCaseBubbleId) {
+    captureBeforeChange(bubbleId)
+    setSelectedBubbles((prev) =>
+      prev.includes(bubbleId)
+        ? prev.filter((id) => id !== bubbleId)
+        : [...prev, bubbleId],
+    )
   }
+
+  function clearBubbles() {
+    if (selectedBubbles.length === 0) return
+    captureBeforeChange(null)
+    setSelectedBubbles([])
+  }
+
   return (
-    <section ref={sectionRef} id="use-cases" tabIndex={-1} aria-labelledby="use-cases-heading" className={styles.section}>
+    <section
+      ref={sectionRef}
+      id="use-cases"
+      tabIndex={-1}
+      aria-labelledby="use-cases-heading"
+      className={styles.section}
+      data-expanded={isExpanded ? "true" : "false"}
+    >
       <div className={styles.container}>
         <div className={styles.intro}>
           <div className={styles.introText}>
-            <h2 id="use-cases-heading">Ways people use <HandAccent>Alook</HandAccent></h2>
-            <p>A few setups people run with their own agents, teammates, and computers.</p>
+            <h2 id="use-cases-heading">
+              How do you want to <HandAccent>collaborate</HandAccent>?
+            </h2>
+            <p>Pick a few topics to see how friends, teammates, and their agents work together.</p>
           </div>
           <DocumentNavigationLink href="/usecases" className={styles.allLink}>
-            All use cases <ArrowRight size={16} aria-hidden="true" />
+            All {useCases.length} use cases <ArrowRight size={16} aria-hidden="true" />
           </DocumentNavigationLink>
         </div>
-        <Tabs value={story.slug} onValueChange={(value) => selectStory(String(value))}>
-          <TabsList ref={setList} className={`${styles.tabs} scrollbar-none`} aria-label="Use cases" data-overflow={overflow} {...handlers}>
-            {STORIES.map(({ slug, tab }) => <TabsTrigger key={slug} value={slug} id={`use-case-tab-${slug}`} aria-controls="use-case-panel">{tab}</TabsTrigger>)}
-          </TabsList>
-          <div id="use-case-panel" role="tabpanel" aria-labelledby={`use-case-tab-${story.slug}`} className={styles.panel}>
-            <div className={styles.art} aria-hidden="true">
-              {STORIES.map(({ slug, image, title }) => {
-                const isSelected = slug === story.slug
-                const shouldRenderImage = isNearViewport && (isSelected || visited.includes(slug))
-                return (
-                  <div key={slug} hidden={!isSelected} className={styles.artScene}>
-                    {shouldRenderImage && (
-                      <CollagePiece className={styles.sticker}>
-                        <img src={image} alt={title} width={1200} height={675} loading="lazy" decoding="async" draggable={false} className={cn(landing.collageItem, styles.image)} />
-                      </CollagePiece>
-                    )}
-                  </div>
-                )
-              })}
+
+        <div className={styles.stage} data-expanded={isExpanded ? "true" : "false"}>
+          <div className={styles.picker}>
+            <div className={styles.pickerMeta}>
+              <span className={styles.pickerPrompt}>
+                {isExpanded
+                  ? `${selectedBubbles.length} ${selectedBubbles.length === 1 ? "key" : "keys"} latched`
+                  : "Press any keys to start ↓"}
+              </span>
             </div>
-            <StepSlide step={story.slug} order={index} className={styles.slide}>
-              <div className={styles.copy}>
-                <h3>{story.title}</h3>
-                <p>{story.body}</p>
-                <div className={styles.actions}>
-                  <DocumentNavigationLink href={isLoggedIn ? "/c/me" : "/sign-in"} data-variant="default"
-                    className={cn(buttonVariants({ size: "lg" }), styles.action)}
-                    onClick={event => trackLandingCtaClicked({ cta_name: isLoggedIn ? "use_cases_open_app" : "use_cases_get_started" }, event)}>
-                    {isLoggedIn ? "Open Alook" : story.cta}
-                  </DocumentNavigationLink>
-                  <DocumentNavigationLink href={`/usecases/${story.slug}`} data-variant="secondary"
-                    className={cn(buttonVariants({ variant: "secondary", size: "lg" }), styles.action)}>
-                    Full story <ArrowRight size={16} aria-hidden="true" />
+
+            <div ref={registerTray} className={styles.keyboardChassis}>
+              <div className={styles.keyboardBezel}>
+                <div className={styles.bezelLeft}>
+                  <span className={styles.modelPlate}>ALOOK · KEY-09</span>
+                  {isExpanded && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      className={styles.escKey}
+                      onClick={clearBubbles}
+                      aria-label="Reset selected topics"
+                    >
+                      ESC
+                    </Button>
+                  )}
+                </div>
+                <div className={styles.statusLeds} aria-hidden="true">
+                  <span className={styles.statusLed} data-lit={selectedBubbles.length >= 1 ? "true" : undefined} />
+                  <span className={styles.statusLed} data-lit={selectedBubbles.length >= 2 ? "true" : undefined} />
+                  <span className={styles.statusLed} data-lit={selectedBubbles.length >= 3 ? "true" : undefined} />
+                </div>
+              </div>
+
+              <div className={styles.keyBed}>
+                <div
+                  role="group"
+                  aria-label="Ways you want to collaborate"
+                  className={styles.keys}
+                >
+                  {USE_CASE_BUBBLES.map((bubble) => {
+                    const isSelected = selectedSet.has(bubble.id)
+                    const Icon = isSelected ? Check : BUBBLE_ICONS[bubble.id]
+                    return (
+                      <Button
+                        key={bubble.id}
+                        ref={(node) => registerBubble(bubble.id, node)}
+                        type="button"
+                        variant={isSelected ? "default" : "secondary"}
+                        aria-pressed={isSelected}
+                        data-bubble-id={bubble.id}
+                        data-selected={isSelected ? "true" : undefined}
+                        className={styles.keycap}
+                        onClick={() => toggleBubble(bubble.id)}
+                      >
+                        <span className={styles.keycapTop}>
+                          <span className={styles.keycapIcon} aria-hidden="true">
+                            <Icon size={14} strokeWidth={isSelected ? 2.6 : 1.95} aria-hidden={true} />
+                          </span>
+                          <span className={styles.keycapLed} aria-hidden="true" />
+                        </span>
+                        <span className={styles.keycapLabel}>{bubble.label}</span>
+                      </Button>
+                    )
+                  })}
+                  <DocumentNavigationLink
+                    href={isLoggedIn ? "/c/me" : "/sign-in"}
+                    ref={(node) => registerBubble("__return", node)}
+                    data-variant="default"
+                    className={cn(buttonVariants({ variant: "default" }), styles.keycap, styles.returnKey)}
+                    data-testid="landing-use-cases-return-cta"
+                    onClick={(event) =>
+                      trackLandingCtaClicked(
+                        { cta_name: isLoggedIn ? "use_cases_open_app" : "use_cases_get_started" },
+                        event,
+                      )
+                    }
+                  >
+                    <span className={styles.returnKeyTop}>
+                      <span className={styles.returnKeyTag}>RETURN</span>
+                      <CornerDownLeft size={15} strokeWidth={2.4} aria-hidden="true" />
+                    </span>
+                    <span className={styles.keycapLabel}>
+                      {isLoggedIn ? "Open Alook" : "Try Alook"}
+                    </span>
                   </DocumentNavigationLink>
                 </div>
               </div>
-            </StepSlide>
+            </div>
           </div>
-        </Tabs>
+
+          {isExpanded && (
+            <div className={styles.results} aria-live="polite">
+              <div className={styles.resultsMeta}>
+                <div className={styles.resultsHeading}>
+                  <span className={styles.resultsTitle}>Matching setups</span>
+                  <span className={styles.resultsCount}>
+                    {selection.totalMatches > selection.items.length
+                      ? `Top ${selection.items.length} of ${selection.totalMatches}`
+                      : `${selection.items.length} match${selection.items.length === 1 ? "" : "es"}`}
+                  </span>
+                </div>
+                {selection.totalMatches > selection.items.length && (
+                  <DocumentNavigationLink href="/usecases" className={styles.moreLink}>
+                    Browse all <ArrowRight size={14} aria-hidden="true" />
+                  </DocumentNavigationLink>
+                )}
+              </div>
+
+              <ul className={styles.deck} data-testid="landing-use-case-list">
+                {selection.items.map((useCase, index) => {
+                  const isSpotlight = index === 0
+                  const matchedLabels = useCase.bubbles
+                    .filter((bubbleId) => selectedSet.has(bubbleId))
+                    .map((bubbleId) => BUBBLE_LABELS.get(bubbleId))
+                    .filter((label): label is string => Boolean(label))
+                  const tone = thumbToneForSlug(useCase.slug)
+                  return (
+                    <li
+                      key={useCase.slug}
+                      ref={(node) => registerCard(useCase.slug, node)}
+                      className={cn(styles.cardItem, isSpotlight && styles.cardItemSpotlight)}
+                    >
+                      <DocumentNavigationLink
+                        href={`/usecases/${useCase.slug}`}
+                        className={cn(
+                          styles.card,
+                          isSpotlight ? styles.cardSpotlight : styles.cardCompact,
+                        )}
+                        data-testid={`landing-use-case-card-${useCase.slug}`}
+                        data-spotlight={isSpotlight ? "true" : undefined}
+                      >
+                        <span
+                          className={styles.thumb}
+                          data-tone={tone}
+                          data-tilt={index % 2 === 0 ? "left" : "right"}
+                          aria-hidden="true"
+                        >
+                          <img
+                            src={useCase.image}
+                            alt=""
+                            width={320}
+                            height={200}
+                            loading={isNearViewport ? "eager" : "lazy"}
+                            decoding="async"
+                            draggable={false}
+                            className={styles.thumbImage}
+                          />
+                        </span>
+                        <span className={styles.cardBody}>
+                          <span className={styles.cardTopRow}>
+                            {matchedLabels.length > 0 && (
+                              <span className={styles.cardStamp} data-matched="true">
+                                {matchedLabels.join(" · ")}
+                              </span>
+                            )}
+                            <ArrowUpRight
+                              size={15}
+                              className={styles.cardArrow}
+                              aria-hidden="true"
+                            />
+                          </span>
+                          <span className={styles.cardTitle}>{useCase.cardTitle}</span>
+                          <span className={styles.cardSummary}>{useCase.cardSummary}</span>
+                        </span>
+                      </DocumentNavigationLink>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
+
         <div hidden>
-          {STORIES.filter(({ slug }) => slug !== story.slug).map(({ slug, title }) => (
-            <DocumentNavigationLink key={slug} href={`/usecases/${slug}`}>
-              {title}
-            </DocumentNavigationLink>
-          ))}
+          {useCases
+            .filter(({ slug }) => !visibleSlugSet.has(slug))
+            .map(({ slug, title }) => (
+              <DocumentNavigationLink key={slug} href={`/usecases/${slug}`}>
+                {title}
+              </DocumentNavigationLink>
+            ))}
         </div>
       </div>
     </section>
