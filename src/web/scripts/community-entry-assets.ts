@@ -30,7 +30,7 @@ export function extractCommunityAuthenticatedEntryAssets(
 
   let loaderModuleId: string | null = null
   for (const text of wave1JsContents) {
-    const match = /\.A\((\d+|"[^"]+"|'[^']+')\)\.then\([^)]*=>\s*\{[^}]*CommunityAuthenticatedEntry/.exec(text)
+    const match = /\.A\((\d+|"[^"]+"|'[^']+')\)\.then\((?:[^)]*=>\s*\{[^}]*CommunityAuthenticatedEntry|\s*([A-Za-z_$][\w$]*)\s*=>\s*\2\.CommunityAuthenticatedEntry\s*\))/.exec(text)
     if (match?.[1]) {
       loaderModuleId = match[1]
       break

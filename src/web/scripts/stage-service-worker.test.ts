@@ -138,13 +138,23 @@ describe("complete build shell and worker staging", () => {
     await expect(stageServiceWorker(root)).rejects.toThrow()
     expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
   })
-  it("derives core Wave 2 entry assets from the compiled loader chunk while excluding Wave 1 and lazy-feature chunks", async () => {
+  it.each([
+    ["block", "a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})"],
+    ["projection", "a.A(605205).then(a=>a.CommunityAuthenticatedEntry)"],
+  ])("derives only core Wave 2 assets from the compiled %s callback", async (_, entry) => {
     const root = fixture()
     const chunksDir = resolve(root, ".next/static/chunks")
     mkdirSync(chunksDir, { recursive: true })
     writeFileSync(
       resolve(chunksDir, "app-a.js"),
-      `function boot(a){return a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})}
+      `function boot(a){
+        a.A(123).then(m=>other.CommunityAuthenticatedEntry)
+        a.A(123).then(m=>m.CommunityAuthenticatedEntryExtra)
+        a.A(123).then(m=>m.CommunityAuthenticatedEntry())
+        a.A(123).then(m=>m.CommunityAuthenticatedEntry||fallback)
+        return ${entry}
+      }
+      const unrelated=[123,a=>{a.v(b=>Promise.all(["static/chunks/lazy-dialog.js"].map(b)).then(()=>a(888)))}];
       const mod=[605205,a=>{a.v(b=>Promise.all(["static/chunks/app-a.js","static/chunks/wave2-core-a.js","static/chunks/wave2-core-b.js","static/chunks/wave2-style.css","static/chunks/bad.html","https://other.test/static/chunks/x.js"].map(b)).then(()=>a(999)))}];`,
     )
     writeFileSync(resolve(chunksDir, "wave2-core-a.js"), "console.log('wave2-a')")

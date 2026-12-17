@@ -2497,9 +2497,7 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-panel-lazy.tsx",
       "application": "Web",
       "candidates": [
-        "BotTokenUsagePanelSlot",
-        "LazyBotTokenUsagePanel",
-        "Panel"
+        "BotTokenUsagePanelSlot"
       ],
       "kind": "composition",
       "examples": [
@@ -3338,12 +3336,7 @@
       "candidates": [
         "ChannelSidebar",
         "ChannelSidebarContent",
-        "ChannelSidebarSkeleton",
-        "LoadedCategorySettingsDialog",
-        "LoadedChannelAddMembersDialog",
-        "LoadedCreateCategoryDialog",
-        "LoadedCreateChannelDialog",
-        "LoadedInviteDialog"
+        "ChannelSidebarSkeleton"
       ],
       "kind": "composition",
       "examples": [
@@ -3869,9 +3862,7 @@
     {
       "source": "src/web/src/components/community/members/channel-member-view-model.tsx",
       "application": "Web",
-      "candidates": [
-        "LoadedInviteDialog"
-      ],
+      "candidates": [],
       "kind": "composition",
       "examples": [
         {
@@ -4767,8 +4758,7 @@
       "application": "Web",
       "candidates": [
         "LazyCodeBlockSheet",
-        "LazyTableBlockSheet",
-        "Loaded"
+        "LazyTableBlockSheet"
       ],
       "kind": "composition",
       "examples": [
@@ -4967,8 +4957,7 @@
       "source": "src/web/src/components/community/messages/message-context-sheet-lazy.tsx",
       "application": "Web",
       "candidates": [
-        "LazyMessageContextSheet",
-        "Loaded"
+        "LazyMessageContextSheet"
       ],
       "kind": "composition",
       "examples": [
@@ -6089,8 +6078,7 @@
       "source": "src/web/src/components/community/shell/community-chunk-error-boundary.tsx",
       "application": "Web",
       "candidates": [
-        "CommunityChunkErrorBoundary",
-        "Element"
+        "CommunityChunkErrorBoundary"
       ],
       "kind": "composition",
       "examples": [
@@ -6405,7 +6393,6 @@
       "application": "Web",
       "candidates": [
         "DmSidebarSlot",
-        "LazyMeSidebar",
         "MeSidebar"
       ],
       "kind": "composition",
@@ -6460,7 +6447,9 @@
       "application": "Web",
       "candidates": [
         "InboxUnreadsSkeleton",
-        "LazyInboxWorkThreadCard"
+        "LazyInboxWorkThreadCard",
+        "WorkThreadCard",
+        "WorkThreadFrame"
       ],
       "kind": "composition",
       "examples": [
@@ -6932,7 +6921,6 @@
       "source": "src/web/src/components/community/shell/server-landing-route.tsx",
       "application": "Web",
       "candidates": [
-        "LoadedCreateChannelDialog",
         "ServerDefaultPage"
       ],
       "kind": "nonvisual",
@@ -6974,7 +6962,6 @@
         "AttachmentPreviewSheet",
         "ForwardedMessagesSheet",
         "ImageCropDialog",
-        "ImageLightbox",
         "ShellFrameOverlays",
         "UserSettings"
       ],
@@ -7008,7 +6995,6 @@
       "source": "src/web/src/components/community/shell/shell-frame.tsx",
       "application": "Web",
       "candidates": [
-        "DesktopTabsErrorBoundary",
         "LazyDesktopTabsHost",
         "ShellFrame"
       ],

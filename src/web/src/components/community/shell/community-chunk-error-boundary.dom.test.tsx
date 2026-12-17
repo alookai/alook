@@ -56,7 +56,7 @@ describe("CommunityChunkErrorBoundary", () => {
       </CommunityChunkErrorBoundary>,
     )
 
-    expect(screen.getByText("Couldn't load this view")).toBeVisible()
+    expect(screen.getByText("Couldn't display this view")).toBeVisible()
     expect(mocks.discoverDocumentUpdate).not.toHaveBeenCalled()
   })
 

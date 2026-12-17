@@ -1,12 +1,10 @@
 "use client"
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
-import { AlertCircle } from "@/components/icons/lucide"
-import { Button } from "@/components/ui/button"
+import { ViewRecovery } from "@/lib/view-recovery"
 import {
   discoverDocumentUpdate,
   isChunkLoadError,
-  reloadForLatestDocument,
 } from "@/lib/business-schema-lifecycle"
 
 type CommunityChunkErrorBoundaryProps = {
@@ -19,6 +17,7 @@ type CommunityChunkErrorBoundaryProps = {
 
 type CommunityChunkErrorBoundaryState = {
   hasError: boolean
+  chunk?: boolean
   prevResetKey: string
 }
 
@@ -26,8 +25,8 @@ export class CommunityChunkErrorBoundary extends Component<
   CommunityChunkErrorBoundaryProps,
   CommunityChunkErrorBoundaryState
 > {
-  static getDerivedStateFromError(): Partial<CommunityChunkErrorBoundaryState> {
-    return { hasError: true }
+  static getDerivedStateFromError(error: unknown): Partial<CommunityChunkErrorBoundaryState> {
+    return { hasError: true, chunk: isChunkLoadError(error) }
   }
 
   static getDerivedStateFromProps(
@@ -57,41 +56,8 @@ export class CommunityChunkErrorBoundary extends Component<
     this.setState({ hasError: false })
   }
 
-  private handleReload = () => {
-    void reloadForLatestDocument()
-  }
-
   override render() {
-    if (!this.state.hasError) {
-      return this.props.children
-    }
-    const Element = this.props.compact ? "div" : "main"
-    return (
-      <Element
-        data-slot="community-chunk-load-error"
-        className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-4 p-4 text-center"
-      >
-        <div role="alert" className="flex w-full max-w-sm flex-col items-center gap-2">
-          <div
-            data-slot="empty-state-icon"
-            className="mb-1 grid size-12 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
-          >
-            <AlertCircle className="size-6" aria-hidden />
-          </div>
-          <p className="text-sm leading-snug font-medium">Couldn&apos;t load this view</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            A newer version may be available, or your connection was interrupted.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button variant="outline" size={this.props.compact ? "sm" : "lg"} onClick={this.handleRetry}>
-            Try again
-          </Button>
-          <Button size={this.props.compact ? "sm" : "lg"} onClick={this.handleReload}>
-            Reload
-          </Button>
-        </div>
-      </Element>
-    )
+    if (!this.state.hasError) return this.props.children
+    return <ViewRecovery compact={this.props.compact} chunk={this.state.chunk} retry={this.handleRetry} />
   }
 }

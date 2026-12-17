@@ -317,6 +317,7 @@ export function OpenArtifactSheet({
       <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
         {displayedPage?.type === "docs" ? (
           <LazyAlookDocSheetSurface
+            loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
             openNonce={displayedNonce}
             page={displayedPage}
             sourceMessageId={displayedSourceMessageId}
@@ -335,6 +336,7 @@ export function OpenArtifactSheet({
           />
         ) : displayedPage?.type === "slides" ? (
           <LazyAlookSlidesSheetSurface
+            loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
             openNonce={displayedNonce}
             page={displayedPage}
             sourceMessageId={displayedSourceMessageId}

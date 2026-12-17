@@ -1,3 +1,4 @@
+import { overlayLoad } from "@/lib/overlay-load"
 import type { ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { ConversationResolutionErrorFrame } from "../../channels/conversation-resolution-error-frame"
@@ -115,6 +116,7 @@ export function renderMessageListView(
       )}
       {controller.shareOpen && controller.selectedMessages.length > 0 && (
         <MessageShareDialog
+          loadControl={overlayLoad(controller.closeShare)}
           m={controller.selectedMessages}
           open={controller.shareOpen}
           onClose={controller.closeShare}
@@ -122,6 +124,7 @@ export function renderMessageListView(
       )}
       {controller.forwardOpen && props.channelId && controller.selectedMessages.length > 0 && (
         <ForwardMessageDialog
+          loadControl={overlayLoad(controller.closeForward)}
           open={controller.forwardOpen}
           onOpenChange={(open) => { if (!open) controller.closeForward() }}
           sourceChannelId={props.channelId}

@@ -1,6 +1,7 @@
 "use client"
 
-import { createElement, useCallback, useId, useState, type ReactNode } from "react"
+import { overlayLoad } from "@/lib/overlay-load"
+import { useCallback, useId, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
@@ -51,39 +52,11 @@ export function ShellFrameOverlays({
   const settingsTitleId = useId()
   const { profile, currentUser } = controller
   const pendingAvatarCrop = controller.pendingAvatarCrop
-  const [everOpened, setEverOpened] = useState({
-    preview: false,
-    attachment: false,
-    forwarded: false,
-    page: false,
-    settings: false,
-  })
   const { preview, closePreview } = controller
   const handlePreviewError = useCallback(() => {
     closePreview()
     toast.error("Couldn’t load the image preview. Open the image to try again.")
   }, [closePreview])
-  const ImageLightbox = imageLightboxLazy.useLoad(Boolean(preview), handlePreviewError)
-  const nextPreview = everOpened.preview || Boolean(preview && ImageLightbox)
-  const nextAttachment = everOpened.attachment || Boolean(controller.attachmentPreview)
-  const nextForwarded = everOpened.forwarded || Boolean(controller.forwardedPreview)
-  const nextPage = everOpened.page || Boolean(controller.activePage)
-  const nextSettings = everOpened.settings || controller.editingProfile
-  if (
-    nextPreview !== everOpened.preview
-    || nextAttachment !== everOpened.attachment
-    || nextForwarded !== everOpened.forwarded
-    || nextPage !== everOpened.page
-    || nextSettings !== everOpened.settings
-  ) {
-    setEverOpened({
-      preview: nextPreview,
-      attachment: nextAttachment,
-      forwarded: nextForwarded,
-      page: nextPage,
-      settings: nextSettings,
-    })
-  }
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const hasOverlayAboveForwarded = Boolean(
     controller.activePage || controller.attachmentPreview || controller.preview,
@@ -108,6 +81,7 @@ export function ShellFrameOverlays({
       <ThemeScopeProvider scope={serverThemeScope} mountPortalHost={Boolean(serverThemeScope)}>
         {profile && !suppressProfileCard && (
           <ProfileCard
+            loadControl={overlayLoad(controller.closeProfile)}
             key={`${profile.data.userId ?? profile.data.name}:${profile.x}:${profile.y}`}
             data={profile.data}
             x={profile.x}
@@ -126,32 +100,33 @@ export function ShellFrameOverlays({
             maskedStatus={controller.profileMaskedStatus}
           />
         )}
-        {nextPreview && ImageLightbox && createElement(ImageLightbox, { image: preview, onClose: closePreview })}
-        {nextAttachment && (
-          <AttachmentPreviewSheet
-            attachment={controller.attachmentPreview}
-            open={!!controller.attachmentPreview}
-            onOpenChange={controller.onAttachmentPreviewOpenChange}
-          />
-        )}
-        {nextForwarded && (
-          <ForwardedMessagesSheet
-            target={controller.forwardedPreview}
-            open={!!controller.forwardedPreview}
-            onOpenChange={handleForwardedPreviewOpenChange}
-            onOpenProfile={controller.openProfile}
-            onPreviewImage={controller.previewImage}
-            onPreviewAttachment={controller.previewAttachment}
-            onOpenPage={controller.openPage}
-          />
-        )}
-        {nextPage && (
-          <OpenArtifactSheet
-            page={controller.activePage}
-            open={!!controller.activePage}
-            onOpenChange={controller.onActivePageOpenChange}
-          />
-        )}
+        <imageLightboxLazy.Component
+          loadControl={{ ...overlayLoad(closePreview, Boolean(preview)), onFailure: handlePreviewError, scope: preview?.key }}
+          image={preview}
+          onClose={closePreview}
+        />
+        <AttachmentPreviewSheet
+          loadControl={overlayLoad(() => controller.onAttachmentPreviewOpenChange(false), !!controller.attachmentPreview)}
+          attachment={controller.attachmentPreview}
+          open={!!controller.attachmentPreview}
+          onOpenChange={controller.onAttachmentPreviewOpenChange}
+        />
+        <ForwardedMessagesSheet
+          loadControl={overlayLoad(() => handleForwardedPreviewOpenChange(false), !!controller.forwardedPreview)}
+          target={controller.forwardedPreview}
+          open={!!controller.forwardedPreview}
+          onOpenChange={handleForwardedPreviewOpenChange}
+          onOpenProfile={controller.openProfile}
+          onPreviewImage={controller.previewImage}
+          onPreviewAttachment={controller.previewAttachment}
+          onOpenPage={controller.openPage}
+        />
+        <OpenArtifactSheet
+          loadControl={overlayLoad(() => controller.onActivePageOpenChange(false), !!controller.activePage)}
+          page={controller.activePage}
+          open={!!controller.activePage}
+          onOpenChange={controller.onActivePageOpenChange}
+        />
       </ThemeScopeProvider>
       <Dialog
         open={controller.editingProfile}
@@ -163,7 +138,7 @@ export function ShellFrameOverlays({
           showCloseButton={false}
           aria-labelledby={settingsTitleId}
         >
-          {nextSettings && <UserSettings {...controller.userSettingsProps} titleId={settingsTitleId} />}
+          <UserSettings loadControl={{ active: controller.editingProfile, dismiss: () => controller.onUserSettingsOpenChange(false) }} {...controller.userSettingsProps} titleId={settingsTitleId} />
         </DialogContent>
       </Dialog>
       {controller.userSettingsDiscardDialog && (
@@ -171,6 +146,7 @@ export function ShellFrameOverlays({
       )}
       {pendingAvatarCrop && (
         <ImageCropDialog
+          loadControl={overlayLoad(pendingAvatarCrop.onCancel)}
           {...pendingAvatarCrop}
           maskShape="circle"
         />

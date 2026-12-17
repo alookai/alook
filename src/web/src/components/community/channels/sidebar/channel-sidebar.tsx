@@ -1,12 +1,13 @@
 "use client"
 
+import { overlayLoad } from "@/lib/overlay-load"
 import type { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import type { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { OfficialServerBadge } from "../../official-server-badge"
 import { channelHref } from "@/lib/community/navigation/community-route"
-import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react"
+import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from "react"
 import { Hash, Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "../../empty-state"
@@ -179,33 +180,6 @@ function ChannelSidebarContent({
   const [dialog, setDialog] = useAtom(useCreateAtom<Dialog>(null))
   const closeDialog = useCallback(() => setDialog(null), [setDialog])
   const inviteOpen = Boolean(onInvitePopoverOpenChange && invitePopoverOpen)
-  const [everOpenedInvite, setEverOpenedInvite] = useState(
-    () => inviteOpen && inviteDialogLazy.isLoaded(),
-  )
-  const shouldLoadInvite = inviteOpen || everOpenedInvite
-  const handleInviteLoadError = useCallback(() => {
-    onInvitePopoverOpenChange?.(false)
-  }, [onInvitePopoverOpenChange])
-  const LoadedInviteDialog = inviteDialogLazy.useLoad(shouldLoadInvite, handleInviteLoadError)
-  if (inviteOpen && LoadedInviteDialog && !everOpenedInvite) {
-    setEverOpenedInvite(true)
-  }
-  const LoadedCreateChannelDialog = createChannelDialogLazy.useLoad(
-    dialog?.kind === "create-channel" || dialog?.kind === "edit-channel",
-    closeDialog,
-  )
-  const LoadedCreateCategoryDialog = createCategoryDialogLazy.useLoad(
-    dialog?.kind === "create-category",
-    closeDialog,
-  )
-  const LoadedCategorySettingsDialog = categorySettingsDialogLazy.useLoad(
-    dialog?.kind === "category-settings",
-    closeDialog,
-  )
-  const LoadedChannelAddMembersDialog = channelAddMembersDialogLazy.useLoad(
-    dialog?.kind === "manage-members" && Boolean(serverId),
-    closeDialog,
-  )
   const hasActiveSidebarThread = useMemo(() => (
     !!activeThreadId && Object.values(forumThreadsByParent)
       .some((threads) => threads.some((thread) => thread.id === activeThreadId))
@@ -669,7 +643,8 @@ function ChannelSidebarContent({
               >
                 <UserPlus className="size-4" />
               </IconButton>
-              {onInvitePopoverOpenChange && shouldLoadInvite && LoadedInviteDialog && createElement(LoadedInviteDialog, {
+              {onInvitePopoverOpenChange && createElement(inviteDialogLazy.Component, {
+                loadControl: overlayLoad(() => onInvitePopoverOpenChange(false), inviteOpen),
                 open: !!invitePopoverOpen,
                 onOpenChange: onInvitePopoverOpenChange,
                 serverId,
@@ -704,14 +679,16 @@ function ChannelSidebarContent({
         <ScrollBar orientation="vertical" />
       </ScrollAreaRoot>
 
-      {dialog?.kind === "create-channel" && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
+      {dialog?.kind === "create-channel" && createElement(createChannelDialogLazy.Component, {
+        loadControl: overlayLoad(closeDialog),
         category: catNames[dialog.categoryId] ?? "",
         serverDefaultNotificationLevel,
         canEditPostingPolicy: isAdmin,
         onClose: closeDialog,
         onCreate: (ch) => { void createChannel(dialog.categoryId, ch) },
       })}
-      {dialog?.kind === "edit-channel" && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
+      {dialog?.kind === "edit-channel" && createElement(createChannelDialogLazy.Component, {
+        loadControl: overlayLoad(closeDialog),
         category: catNames[dialog.categoryId] ?? "",
         serverDefaultNotificationLevel,
         initial: { name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy, botDefaultPermission: dialog.botDefaultPermission, defaultNotificationLevel: dialog.defaultNotificationLevel },
@@ -723,12 +700,14 @@ function ChannelSidebarContent({
           onRenameChannel?.(dialog.id, name, opts)
         },
       })}
-      {dialog?.kind === "create-category" && LoadedCreateCategoryDialog && createElement(LoadedCreateCategoryDialog, {
+      {dialog?.kind === "create-category" && createElement(createCategoryDialogLazy.Component, {
+        loadControl: overlayLoad(closeDialog),
         onClose: closeDialog,
         onCreate: (name, opts) => { void onCreateCategory?.(name, opts) },
         canTogglePrivate: isAdmin,
       })}
-      {dialog?.kind === "category-settings" && LoadedCategorySettingsDialog && createElement(LoadedCategorySettingsDialog, {
+      {dialog?.kind === "category-settings" && createElement(categorySettingsDialogLazy.Component, {
+        loadControl: overlayLoad(closeDialog),
         name: catNames[dialog.categoryId] ?? "",
         isPrivate: !!catPrivate[dialog.categoryId],
         onClose: closeDialog,
@@ -736,7 +715,8 @@ function ChannelSidebarContent({
           onUpdateCategory?.(dialog.categoryId, { name: nextName })
         },
       })}
-      {dialog?.kind === "manage-members" && serverId && LoadedChannelAddMembersDialog && createElement(LoadedChannelAddMembersDialog, {
+      {dialog?.kind === "manage-members" && serverId && createElement(channelAddMembersDialogLazy.Component, {
+        loadControl: overlayLoad(closeDialog),
         serverId,
         channelId: dialog.channelId,
         channelName: dialog.channelName,

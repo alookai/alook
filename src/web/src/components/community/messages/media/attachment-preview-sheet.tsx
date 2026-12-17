@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, invalidateApplicationAuthentication, useApplicationOwner } from "@/lib/application-owner"
 import { fetchAttachmentResponse } from "@/lib/file-save"
 import { UnauthorizedError } from "@/lib/errors"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { FileWarning } from "lucide-react";
 import { CircleCheck, Download, Loader2, RefreshCw } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
@@ -27,54 +27,50 @@ import {
   useFileDownload,
 } from "@/lib/file-download"
 
-const CodePreview = dynamic(
+export const CodePreview = createPreloadableLazy(
   () => import("./code-preview").then((module) => module.CodePreview),
-  {
-    ssr: false,
-    loading: () => (
-      <div
-        data-testid={tid.codePreview}
-        role="status"
-        aria-label="Loading syntax highlighter"
-        aria-busy="true"
-        className="flex min-h-40 flex-col gap-2.5 p-4"
-      >
-        <span className="sr-only">Loading syntax highlighter…</span>
-        {["w-2/5", "w-3/4", "w-3/5", "w-4/5", "w-1/2", "w-2/3"].map((width, index) => (
-          <div key={index} aria-hidden="true" className="flex items-center gap-3">
-            <Skeleton className="h-3.5 w-6 shrink-0 rounded" />
-            <Skeleton className={`h-3.5 ${width} rounded`} />
-          </div>
-        ))}
-      </div>
-    ),
-  },
-)
-
-const PdfPreview = dynamic(
-  () => import("./pdf-preview").then((module) => module.PdfPreview),
-  {
-    ssr: false,
-    loading: () => (
-      <div
-        data-testid={tid.pdfPreviewStatus}
-        role="status"
-        aria-label="Loading PDF renderer"
-        aria-busy="true"
-        className="flex min-h-40 flex-col items-center p-4"
-      >
-        <span className="sr-only">Loading PDF renderer…</span>
-        <div aria-hidden="true" className="w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
-          <Skeleton className="h-5 w-1/3 rounded" />
-          <Skeleton className="h-3.5 w-full rounded" />
-          <Skeleton className="h-3.5 w-11/12 rounded" />
-          <Skeleton className="h-3.5 w-4/5 rounded" />
-          <Skeleton className="mt-4 h-32 w-full rounded-md" />
+  () => (
+    <div
+      data-testid={tid.codePreview}
+      role="status"
+      aria-label="Loading syntax highlighter"
+      aria-busy="true"
+      className="flex min-h-40 flex-col gap-2.5 p-4"
+    >
+      <span className="sr-only">Loading syntax highlighter…</span>
+      {["w-2/5", "w-3/4", "w-3/5", "w-4/5", "w-1/2", "w-2/3"].map((width, index) => (
+        <div key={index} aria-hidden="true" className="flex items-center gap-3">
+          <Skeleton className="h-3.5 w-6 shrink-0 rounded" />
+          <Skeleton className={`h-3.5 ${width} rounded`} />
         </div>
+      ))}
+    </div>
+  ),
+  { label: "code preview" },
+).Component
+
+export const PdfPreview = createPreloadableLazy(
+  () => import("./pdf-preview").then((module) => module.PdfPreview),
+  () => (
+    <div
+      data-testid={tid.pdfPreviewStatus}
+      role="status"
+      aria-label="Loading PDF renderer"
+      aria-busy="true"
+      className="flex min-h-40 flex-col items-center p-4"
+    >
+      <span className="sr-only">Loading PDF renderer…</span>
+      <div aria-hidden="true" className="w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
+        <Skeleton className="h-5 w-1/3 rounded" />
+        <Skeleton className="h-3.5 w-full rounded" />
+        <Skeleton className="h-3.5 w-11/12 rounded" />
+        <Skeleton className="h-3.5 w-4/5 rounded" />
+        <Skeleton className="mt-4 h-32 w-full rounded-md" />
       </div>
-    ),
-  },
-)
+    </div>
+  ),
+  { label: "PDF preview" },
+).Component
 
 type PreviewState =
   | { status: "idle" | "loading"; content: null; error: null }
@@ -297,10 +293,10 @@ export function AttachmentPreviewSheet({
         <MessageBody text={preview.content} />
       )}
       {preview.status === "ready" && preview.kind === "text" && presentation?.previewKind !== "markdown" && (
-        <CodePreview content={preview.content} language={presentation?.shikiLanguage ?? null} />
+        <CodePreview loadControl={{ active: open }} content={preview.content} language={presentation?.shikiLanguage ?? null} />
       )}
       {preview.status === "ready" && preview.kind === "pdf" && (
-        <PdfPreview data={preview.content} />
+        <PdfPreview loadControl={{ active: open }} data={preview.content} />
       )}
     </CommunitySheet>
   )

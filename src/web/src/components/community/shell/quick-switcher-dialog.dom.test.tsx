@@ -397,7 +397,7 @@ describe("QuickSwitcherPalette", () => {
     view.unmount()
   })
 
-  it("resets rendered state on lazy chunk rejection and recovers on subsequent Cmd+K", async () => {
+  it("dismisses a failed switcher load and recovers on subsequent Cmd+K", async () => {
     let attempt = 0
     const loaderSpy = vi.fn()
     const unhandled = vi.fn()
@@ -416,12 +416,14 @@ describe("QuickSwitcherPalette", () => {
       })
 
       const { QuickSwitcherDialog: FreshQuickSwitcherDialog } = await import("./quick-switcher-dialog")
-      const view = render(<FreshQuickSwitcherDialog />)
+      const view = render(<><button type="button">Origin</button><FreshQuickSwitcherDialog /></>)
+      const origin = view.getByRole("button", { name: "Origin" })
+      origin.focus()
 
       fireEvent.keyDown(window, { key: "k", metaKey: true })
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      })
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load")
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+      await waitFor(() => expect(origin).toHaveFocus())
       expect(loaderSpy).toHaveBeenCalledTimes(1)
       expect(unhandled).not.toHaveBeenCalled()
       expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()

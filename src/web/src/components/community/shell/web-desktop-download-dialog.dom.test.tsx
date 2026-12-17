@@ -48,8 +48,8 @@ const mocks = vi.hoisted(() => ({
   pairSheetProps: null as Record<string, unknown> | null,
 }))
 
-vi.mock("next/dynamic", () => ({
-  default: () => function MockPairMachineSheet(props: Record<string, unknown>) {
+vi.mock("../machines/pair-machine-sheet", () => ({
+  PairMachineSheet: function MockPairMachineSheet(props: Record<string, unknown>) {
     mocks.pairSheetProps = props
     return props.open
       ? React.createElement("div", { "data-testid": "mock-pair-machine-sheet" }, "PairMachineSheet")
@@ -255,7 +255,7 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(screen.getByTestId(tid.webDesktopDownloadDialog)).toBeVisible()
   })
 
-  it("renders the 2-choice Welcome modal on Web Mobile and opens PairMachineSheet when choosing bots", () => {
+  it("renders the 2-choice Welcome modal on Web Mobile and opens PairMachineSheet when choosing bots", async () => {
     renderPrompt({ accountId: "acct-mobile-1", breakpoint: "mobile" })
 
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
@@ -268,7 +268,7 @@ describe("WebDesktopDownloadPrompt", () => {
     fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
     expect(isWebDesktopDownloadPromptDismissed("acct-mobile-1")).toBe(true)
     expect(screen.queryByTestId(tid.webMobileWelcomeDialog)).toBeNull()
-    expect(screen.getByTestId("mock-pair-machine-sheet")).toBeVisible()
+    expect(await screen.findByTestId("mock-pair-machine-sheet")).toBeVisible()
     expect(mocks.pairSheetProps).toMatchObject({ open: true, mode: { kind: "pair" } })
   })
 

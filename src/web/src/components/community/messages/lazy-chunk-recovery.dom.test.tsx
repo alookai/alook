@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, waitFor, within } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { useChannelTree } from "../channels/sidebar/use-channel-tree"
 
@@ -13,6 +13,12 @@ afterEach(() => {
   vi.doUnmock("../shell/community-me-routes-bundle")
   vi.resetModules()
 })
+
+async function dismissFailure() {
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load")
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+}
 
 describe("Community lazy chunk transient rejection recovery", () => {
   it.each(["loads", "fails"])("reopens a failed lightbox after a sibling overlay %s", async (sibling) => {
@@ -56,7 +62,11 @@ describe("Community lazy chunk transient rejection recovery", () => {
     const context = render(<LazyMessageContextSheet open onOpenChange={siblingClose}
       channelId="c1" targetSeq={1} onOpenProfile={vi.fn()} />)
     if (sibling === "loads") await waitFor(() => expect(context.getByText("Context loaded")).toBeVisible())
-    else await waitFor(() => expect(siblingClose).toHaveBeenCalledWith(false))
+    else {
+      await dismissFailure()
+      expect(siblingClose).toHaveBeenCalledWith(false)
+      context.unmount()
+    }
     expect(attempts).toBe(2)
     expect(view.queryByText("Closed preview")).toBeNull()
     expect(view.queryByText("photo.png")).toBeNull()
@@ -107,6 +117,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     expect(attempts).toBe(0)
 
     fireEvent.click(view.getByRole("button", { name: "Open context" }))
+    await dismissFailure()
     await waitFor(() => {
       expect(attempts).toBe(1)
       expect(view.getByTestId("host-open")).toHaveTextContent("false")
@@ -161,10 +172,12 @@ describe("Community lazy chunk transient rejection recovery", () => {
 
     const view = render(<Host />)
     fireEvent.click(view.getByRole("button", { name: "Open code" }))
+    await dismissFailure()
     await waitFor(() => {
       expect(view.getByTestId("code-open")).toHaveTextContent("false")
     })
     fireEvent.click(view.getByRole("button", { name: "Open table" }))
+    await dismissFailure()
     await waitFor(() => {
       expect(view.getByTestId("table-open")).toHaveTextContent("false")
     })
@@ -227,6 +240,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
 
     const view = render(<Host />)
     fireEvent.click(view.getByRole("button", { name: "Invite to server" }))
+    await dismissFailure()
     await waitFor(() => {
       expect(attempts).toBe(1)
       expect(view.getByTestId("invite-open")).toHaveTextContent("false")
@@ -234,6 +248,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     expect(view.queryByTestId("mock-invite-dialog")).toBeNull()
 
     fireEvent.click(view.getByRole("button", { name: "Create channel in Group" }))
+    await dismissFailure()
     await waitFor(() => {
       expect(attempts).toBe(2)
     })

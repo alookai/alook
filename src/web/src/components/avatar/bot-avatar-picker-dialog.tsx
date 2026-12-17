@@ -1,5 +1,6 @@
 "use client";
 
+import { overlayLoad } from "@/lib/overlay-load"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
 import { Camera, Shuffle } from "@/components/icons/lucide";
@@ -12,14 +13,13 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import dynamic from "next/dynamic";
+import { createPreloadableLazy } from "@/lib/preloadable-lazy";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop";
 
-const ImageCropDialog = dynamic(
+const ImageCropDialog = createPreloadableLazy(
   () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),
-  { loading: () => null },
-);
+).Component;
 import { toast } from "sonner";
 import { type AvatarDraft } from "@/lib/avatar/model";
 import { GeneratedAvatar } from "./generated-avatar";
@@ -63,6 +63,10 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
 
   const triggerPreview = picker.activeKind === "photo" ? picker.photoDraft?.previewUrl : null;
 
+  const cancelCrop = () => {
+    pendingCropSrc?.release()
+    setPendingCropSrc((current) => current === pendingCropSrc ? null : current)
+  }
   return (
     <>
       <Dialog open={picker.open} onOpenChange={picker.onOpenChange}>
@@ -161,6 +165,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
       </Dialog>
       {pendingCropSrc && (
         <ImageCropDialog
+          loadControl={overlayLoad(cancelCrop)}
           imageSrc={pendingCropSrc.src}
           originalFileName={pendingCropSrc.fileName}
           maskShape="circle"
@@ -171,10 +176,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
             pendingCropSrc.release();
             setPendingCropSrc((current) => current === pendingCropSrc ? null : current);
           }}
-          onCancel={() => {
-            pendingCropSrc.release();
-            setPendingCropSrc((current) => current === pendingCropSrc ? null : current);
-          }}
+          onCancel={cancelCrop}
         />
       )}
     </>

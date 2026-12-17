@@ -1,21 +1,20 @@
-import dynamic from "next/dynamic"
+import { overlayLoad } from "@/lib/overlay-load"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 
-const AgentHelpGallery = dynamic(
+const AgentHelpGallery = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/agent-help-gallery").then((m) => m.AgentHelpGallery),
-  { loading: () => null },
-)
-AgentHelpGallery.displayName = "AgentHelpGallery"
-const CreateBotSheet = dynamic(
+).Component
+const CreateBotSheet = createPreloadableLazy(
   () => import("./create-bot-sheet").then((m) => m.CreateBotSheet),
-  { loading: () => null },
-)
-CreateBotSheet.displayName = "CreateBotSheet"
-const EditBotSheet = dynamic(
+).Component
+const EditBotSheet = createPreloadableLazy(
   () => import("./edit-bot-sheet").then((m) => m.EditBotSheet),
-  { loading: () => null },
-)
-EditBotSheet.displayName = "EditBotSheet"
+).Component
+Object.assign(AgentHelpGallery, { displayName: "AgentHelpGallery" })
+Object.assign(CreateBotSheet, { displayName: "CreateBotSheet" })
+Object.assign(EditBotSheet, { displayName: "EditBotSheet" })
+
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 import { BotActivityModal } from "./bot-activity-dialog"
@@ -29,7 +28,7 @@ export function renderBotListOverlaySlots(
   return {
     billing: <BillingSheet open={controller.billingOpen && controller.canShowLimit} onOpenChange={controller.setBillingOpen} limit={controller.planSummary?.limit ?? 0} onViewPlan={controller.viewPlan} />,
     create: (
-      <CreateBotSheet
+      <CreateBotSheet loadControl={overlayLoad(() => controller.setCreateOpen(false), controller.createOpen)}
         open={controller.createOpen}
         onOpenChange={controller.setCreateOpen}
         onAskBotToCreate={controller.bots.length ? controller.askBotToCreate : undefined}
@@ -37,10 +36,10 @@ export function renderBotListOverlaySlots(
       />
     ),
     help: (
-      <AgentHelpGallery open={controller.helpOpen} onOpenChange={controller.setHelpOpen} />
+      <AgentHelpGallery loadControl={overlayLoad(() => controller.setHelpOpen(false), controller.helpOpen)} open={controller.helpOpen} onOpenChange={controller.setHelpOpen} />
     ),
     edit: (
-      <EditBotSheet
+      <EditBotSheet loadControl={overlayLoad(() => controller.setEditOpen(false), controller.editOpen)}
         bot={controller.editingBot}
         open={controller.editOpen}
         onOpenChange={controller.setEditOpen}

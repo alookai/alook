@@ -308,6 +308,7 @@ export function AlookDocSheetSurface({
 
         {doc && editing && (
           <LazyAlookDocEditor
+            loadControl={{ active: open }}
             key={editorSessionKey}
             title={draftTitle}
             initialDoc={editorInitialDoc ?? parsedDoc?.doc}

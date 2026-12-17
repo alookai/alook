@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest"
+import { useState } from "react"
+import { hydrateRoot } from "react-dom/client"
+import { renderToString } from "react-dom/server"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createPreloadableLazy } from "./preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 
 describe("createPreloadableLazy", () => {
   it("recovers both mounted consumers when one retries a shared rejected load", async () => {
@@ -67,5 +71,146 @@ describe("createPreloadableLazy", () => {
       expect(screen.getByTestId("recovered-panel").textContent).toBe("Recovered")
     })
     expect(loader).toHaveBeenCalledTimes(2)
+  })
+})
+
+function LoadedPanel({ label }: { label: string }) {
+  return <div>{label}</div>
+}
+
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+describe("foreground loading deadlines", () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it("bounds hydration without removing server content before the deadline", async () => {
+    const server = createPreloadableLazy(async () => LoadedPanel, undefined, { view: ViewRecovery })
+    await server.preload()
+    const node = document.createElement("div")
+    node.innerHTML = renderToString(<server.Component label="Server" />)
+    document.body.appendChild(node)
+    const original = screen.getByText("Server")
+    const gate = Promise.withResolvers<typeof LoadedPanel>()
+    const loader = vi.fn(async () => LoadedPanel).mockReturnValueOnce(gate.promise)
+    const client = createPreloadableLazy(loader, undefined, { view: ViewRecovery })
+    let root!: ReturnType<typeof hydrateRoot>
+    try {
+      await act(async () => { root = hydrateRoot(node, <client.Component label="Server" />) })
+      await advance(3_000)
+      expect(screen.getByRole("status")).toHaveTextContent("Still loading…")
+      expect(screen.getByText("Server")).toBe(original)
+      await advance(12_000)
+      expect(screen.getByRole("alert")).toBeVisible()
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      await advance(0)
+      expect(screen.getByText("Server")).toBeVisible()
+      expect(loader).toHaveBeenCalledTimes(2)
+    } finally {
+      await act(async () => { gate.resolve(LoadedPanel); root.unmount() })
+      node.remove()
+    }
+  })
+
+  it("starts the clock on open, shares a preload, and keeps a later consumer alive past the first deadline", async () => {
+    const pending = Promise.withResolvers<typeof LoadedPanel>()
+    const loader = vi.fn(() => pending.promise)
+    const lazy = createPreloadableLazy(loader)
+    void lazy.preload()
+    const panels = (first: boolean, second: boolean) => <>
+      <lazy.Component label="First" loadControl={{ active: first }} />
+      <lazy.Component label="Second" loadControl={{ active: second }} />
+    </>
+    const view = render(panels(false, false))
+    await advance(20_000)
+    expect(view.container).toBeEmptyDOMElement()
+    view.rerender(panels(true, false))
+    await advance(2_999)
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…")
+    await advance(1)
+    expect(screen.getByRole("status")).toHaveTextContent("Still loading…")
+    await advance(7_000)
+    view.rerender(panels(true, true))
+    await advance(5_000)
+    expect(screen.getAllByRole("alert")).toHaveLength(1)
+    expect(screen.getByRole("status")).toHaveTextContent("Still loading…")
+    await advance(1_000)
+    await act(async () => pending.resolve(LoadedPanel))
+    expect(screen.getByText("Second")).toBeVisible()
+    expect(loader).toHaveBeenCalledOnce()
+    expect(screen.queryByRole("alert")).toBeNull()
+    view.unmount()
+  })
+
+  it.each(["resolve", "reject"] as const)("ignores late %s after a timed-out attempt is replaced", async outcome => {
+    const first = Promise.withResolvers<typeof LoadedPanel>()
+    const next = Promise.withResolvers<typeof LoadedPanel>()
+    const loader = vi.fn(() => next.promise).mockReturnValueOnce(first.promise)
+    const lazy = createPreloadableLazy(loader)
+    const failed = vi.fn()
+    const view = render(<lazy.Component label="Ready" loadControl={{ onFailure: failed }} />)
+    await advance(14_999)
+    expect(screen.queryByRole("alert")).toBeNull()
+    await advance(1)
+    expect(failed).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(loader).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      if (outcome === "resolve") first.resolve(LoadedPanel)
+      else first.reject(new Error("old request"))
+    })
+    expect(screen.queryByText("Ready")).toBeNull()
+    expect(lazy.isLoaded()).toBe(false)
+    expect(failed).toHaveBeenCalledOnce()
+    await act(async () => next.resolve(LoadedPanel))
+    expect(screen.getByText("Ready")).toBeVisible()
+    view.unmount()
+  })
+
+  it("detaches only the dismissed consumer, then retries a failed sibling without reopening it", async () => {
+    const pending = Promise.withResolvers<typeof LoadedPanel>()
+    const lazy = createPreloadableLazy(vi.fn(async () => LoadedPanel).mockReturnValueOnce(pending.promise))
+    const failed = vi.fn()
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return <>
+        <lazy.Component label="Closed" loadControl={{ active: open, dismiss: () => setOpen(false), onFailure: failed }} />
+        <lazy.Component label="Sibling" />
+      </>
+    }
+    const view = render(<Host />)
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    await act(async () => pending.reject(new Error("offline")))
+    expect(screen.getAllByRole("alert")).toHaveLength(1)
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    await advance(15_000)
+    expect(screen.getByText("Sibling")).toBeVisible()
+    expect(screen.queryByText("Closed")).toBeNull()
+    expect(failed).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("does not cache a late completion or deliver a stale error after close and reopen", async () => {
+    const old = Promise.withResolvers<typeof LoadedPanel>()
+    const current = Promise.withResolvers<typeof LoadedPanel>()
+    const loader = vi.fn(() => current.promise).mockReturnValueOnce(old.promise)
+    const lazy = createPreloadableLazy(loader)
+    const failed = vi.fn()
+    const panel = (active: boolean) => <lazy.Component label="Content" loadControl={{ active, onFailure: failed }} />
+    const view = render(panel(true))
+    view.rerender(panel(false))
+    await advance(16_000)
+    expect(failed).not.toHaveBeenCalled()
+    view.rerender(panel(true))
+    await act(async () => old.resolve(LoadedPanel))
+    expect(screen.queryByText("Content")).toBeNull()
+    expect(loader).toHaveBeenCalledTimes(2)
+    view.rerender(panel(false))
+    await act(async () => current.reject(new Error("closed")))
+    expect(failed).not.toHaveBeenCalled()
+    expect(view.container).toBeEmptyDOMElement()
+    view.unmount()
   })
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import { overlayLoad } from "@/lib/overlay-load"
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
 import { canManageServer } from "@alook/shared"
 import { Hash, Plus } from "@/components/icons/lucide"
@@ -33,7 +34,6 @@ export default function ServerDefaultPage() {
   const replacingHrefRef = useRef<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const closeCreate = useCallback(() => setCreateOpen(false), [])
-  const LoadedCreateChannelDialog = createChannelDialogLazy.useLoad(createOpen, closeCreate)
 
   useEffect(() => {
     if (breakpoint !== "desktop" || !currentServer) return
@@ -84,7 +84,8 @@ export default function ServerDefaultPage() {
             ) : undefined
           }
         />
-        {createOpen && isAdmin && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
+        {createOpen && isAdmin && createElement(createChannelDialogLazy.Component, {
+          loadControl: overlayLoad(closeCreate),
           category: "",
           serverDefaultNotificationLevel: currentServer.defaultNotificationLevel,
           canEditPostingPolicy: true,

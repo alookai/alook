@@ -570,6 +570,33 @@ describe("ChannelRoute skeleton continuity (MutationObserver anti-remount)", () 
     }
   })
 
+  it("reveals forum recovery outside the inert shell when the surface import rejects", async () => {
+    Object.assign(mocks.routeModel, {
+      channel: { id: "forum_1", name: "ideas", type: "forum", active: false, unread: false },
+      isForum: true,
+      skeletonSubtype: "forum",
+      layoutHint: { subtype: "forum", parentChannelId: null, parentSubtype: "unknown" },
+    })
+    const view = await renderWithProviders(<ChannelRoute serverParam="server_1" channelId="forum_1" />)
+    try {
+      expect(screen.getByTestId(tid.forumPostList)).toBeVisible()
+      Object.assign(mocks.routeModel, { routeLifecycle: "ready", routeHydrated: true })
+      const pending = Promise.withResolvers<void>()
+      mocks.forumBundleDelay = pending.promise
+      await act(async () => {
+        view.rerenderRoute(<ChannelRoute serverParam="server_1" channelId="forum_1" />)
+      })
+      expect(screen.getByTestId(tid.forumPostList)).toBeVisible()
+      await act(async () => pending.reject(new Error("Forum unavailable")))
+      const retry = await screen.findByRole("button", { name: "Try again" })
+      expect(retry).toBeVisible()
+      expect(retry.closest('[inert], [aria-hidden="true"]')).toBeNull()
+      expect(screen.queryByTestId(tid.forumPostList)).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
+
   it("keeps exactly 1 live forum post-list [data-skeleton-group] across !channelHydrated -> lazy ForumChannelSurface -> feed.isPending -> revealed", async () => {
     Object.assign(mocks.routeModel, {
       channel: { id: "forum_1", name: "ideas", type: "forum", active: false, unread: false },

@@ -1,7 +1,9 @@
 "use client"
 
 import { useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
-import { lazy, Suspense, useCallback, useMemo, useState } from "react"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
+import { useMemo } from "react"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import { normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
@@ -14,97 +16,16 @@ import { CommunityServerRouteContext } from "@/contexts/community/route-frame"
 
 const loadMeRoutesBundle = () => import("./community-me-routes-bundle")
 
-function loadFriendsRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.FriendsRoute }))
-    .catch((error: unknown) => {
-      FriendsRoute = lazy(loadFriendsRoute)
-      throw error
-    })
-}
-function loadBotsRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.BotsRoute }))
-    .catch((error: unknown) => {
-      BotsRoute = lazy(loadBotsRoute)
-      throw error
-    })
-}
-function loadMachinesRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.MachinesRoute }))
-    .catch((error: unknown) => {
-      MachinesRoute = lazy(loadMachinesRoute)
-      throw error
-    })
-}
-function loadWorkThreadsRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.WorkThreadsRoute }))
-    .catch((error: unknown) => {
-      WorkThreadsRoute = lazy(loadWorkThreadsRoute)
-      throw error
-    })
-}
-function loadMessageRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.MessageRoute }))
-    .catch((error: unknown) => {
-      MessageRoute = lazy(loadMessageRoute)
-      throw error
-    })
-}
-function loadPrivacyRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.PrivacyRoute }))
-    .catch((error: unknown) => {
-      PrivacyRoute = lazy(loadPrivacyRoute)
-      throw error
-    })
-}
-function loadScheduleRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.ScheduleRoute }))
-    .catch((error: unknown) => {
-      ScheduleRoute = lazy(loadScheduleRoute)
-      throw error
-    })
-}
-function loadServerSettingsRoute() {
-  return loadMeRoutesBundle()
-    .then((m) => ({ default: m.ServerSettingsRoute }))
-    .catch((error: unknown) => {
-      ServerSettingsRoute = lazy(loadServerSettingsRoute)
-      throw error
-    })
-}
-
-let FriendsRoute = lazy(loadFriendsRoute)
-let BotsRoute = lazy(loadBotsRoute)
-let MachinesRoute = lazy(loadMachinesRoute)
-let WorkThreadsRoute = lazy(loadWorkThreadsRoute)
-let MessageRoute = lazy(loadMessageRoute)
-let PrivacyRoute = lazy(loadPrivacyRoute)
-let ScheduleRoute = lazy(loadScheduleRoute)
-let ServerSettingsRoute = lazy(loadServerSettingsRoute)
-
-function resetLazyRoutes() {
-  FriendsRoute = lazy(loadFriendsRoute)
-  BotsRoute = lazy(loadBotsRoute)
-  MachinesRoute = lazy(loadMachinesRoute)
-  WorkThreadsRoute = lazy(loadWorkThreadsRoute)
-  MessageRoute = lazy(loadMessageRoute)
-  PrivacyRoute = lazy(loadPrivacyRoute)
-  ScheduleRoute = lazy(loadScheduleRoute)
-  ServerSettingsRoute = lazy(loadServerSettingsRoute)
-}
+const FriendsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.FriendsRoute), undefined, { view: ViewRecovery }).Component
+const BotsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.BotsRoute), undefined, { view: ViewRecovery }).Component
+const MachinesRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MachinesRoute), undefined, { view: ViewRecovery }).Component
+const WorkThreadsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.WorkThreadsRoute), undefined, { view: ViewRecovery }).Component
+const MessageRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MessageRoute), undefined, { view: ViewRecovery }).Component
+const PrivacyRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.PrivacyRoute), undefined, { view: ViewRecovery }).Component
+const ScheduleRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ScheduleRoute), undefined, { view: ViewRecovery }).Component
+const ServerSettingsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ServerSettingsRoute), undefined, { view: ViewRecovery }).Component
 
 export function CommunityModuleRoute({ href, routeCommitted }: { href: string; routeCommitted: boolean }) {
-  const [retryNonce, setRetryNonce] = useState(0)
-  const handleChunkRetry = useCallback(() => {
-    resetLazyRoutes()
-    setRetryNonce((nonce) => nonce + 1)
-  }, [])
   const target = normalizeCommunityHref(href)
   const plan = resolveCommunityModulePlan(target.href)
   useMeRouteMemory(target.pathname, routeCommitted)
@@ -118,35 +39,35 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
     [routeCommitted, target.href],
   )
 
+  const loadControl = {
+    scope: target.pathname,
+    fallback: <CommunityPendingFrame href={target.href} reserveBackSlot={target.surface === "detail"} />,
+  }
   const content = plan.route === "community-root-redirect" ? <CommunityRootRoute />
     : plan.main.kind === "server-conversation" ? (
     <ServerConversationRoute serverId={plan.main.serverId} serverParam={encodeURIComponent(plan.main.serverId)}
       channelId={plan.main.leafId} href={target.href} routeCommitted={routeCommitted} />
-  ) : plan.main.kind === "friends" ? <FriendsRoute />
-    : plan.main.kind === "privacy" ? <PrivacyRoute />
-    : plan.main.kind === "schedule" ? <ScheduleRoute />
-    : plan.main.kind === "work-threads" ? <WorkThreadsRoute routeCommitted={routeCommitted} />
-    : plan.main.kind === "work-thread" ? <WorkThreadsRoute channelId={plan.main.channelId} routeCommitted={routeCommitted} />
-    : plan.main.kind === "bots" ? <BotsRoute />
-      : plan.main.kind === "machines" ? <MachinesRoute />
+  ) : plan.main.kind === "friends" ? <FriendsRoute loadControl={loadControl} />
+    : plan.main.kind === "privacy" ? <PrivacyRoute loadControl={loadControl} />
+    : plan.main.kind === "schedule" ? <ScheduleRoute loadControl={loadControl} />
+    : plan.main.kind === "work-threads" ? <WorkThreadsRoute loadControl={loadControl} routeCommitted={routeCommitted} />
+    : plan.main.kind === "work-thread" ? <WorkThreadsRoute loadControl={loadControl} channelId={plan.main.channelId} routeCommitted={routeCommitted} />
+    : plan.main.kind === "bots" ? <BotsRoute loadControl={loadControl} />
+      : plan.main.kind === "machines" ? <MachinesRoute loadControl={loadControl} />
         : plan.main.kind === "me-root" ? <MeRootRoute />
           : plan.main.kind === "server-landing" ? (
             <CommunityServerRouteContext value={serverRouteContextValue!}>
               <ServerConversationRoute serverId={plan.main.serverId} serverParam={encodeURIComponent(plan.main.serverId)}
                 channelId={null} href={target.href} routeCommitted={routeCommitted}>
-                {plan.route === "server-settings-redirect" ? <ServerSettingsRoute /> : <ServerLandingRoute />}
+                {plan.route === "server-settings-redirect" ? <ServerSettingsRoute loadControl={loadControl} /> : <ServerLandingRoute />}
               </ServerConversationRoute>
             </CommunityServerRouteContext>
-          ) : plan.route === "message-resolution" ? <MessageRoute messageId={decodeURIComponent(target.pathname.split("/")[3]!)} /> : null
+          ) : plan.route === "message-resolution" ? <MessageRoute loadControl={loadControl} messageId={decodeURIComponent(target.pathname.split("/")[3]!)} /> : null
   return <CommunityModuleRouteContext value={moduleRouteContextValue}>
     <CommunityChunkErrorBoundary
       resetKey={`${plan.route}:${target.pathname}`}
-      onRetry={handleChunkRetry}
-      onError={resetLazyRoutes}
     >
-      <Suspense key={retryNonce} fallback={<CommunityPendingFrame href={target.href} reserveBackSlot={target.surface === "detail"} />}>
-        {content}
-      </Suspense>
+      {content}
     </CommunityChunkErrorBoundary>
   </CommunityModuleRouteContext>
 }

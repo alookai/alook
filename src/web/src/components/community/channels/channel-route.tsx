@@ -1,7 +1,9 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
 import { toastApiError } from "@/lib/api/client"
@@ -58,31 +60,14 @@ const THREAD_VIEW_PARAM = "threadView"
 
 const loadChannelSecondarySurfacesBundle = () => import("../shell/community-me-routes-bundle")
 
-function loadForumChannelSurface() {
-  return loadChannelSecondarySurfacesBundle()
-    .then((m) => ({ default: m.ForumChannelSurface }))
-    .catch((error: unknown) => {
-      LazyForumChannelSurface = lazy(loadForumChannelSurface)
-      throw error
-    })
-}
-
-function loadThreadSplitParentSurface() {
-  return loadChannelSecondarySurfacesBundle()
-    .then((m) => ({ default: m.ThreadSplitParentSurface }))
-    .catch((error: unknown) => {
-      LazyThreadSplitParentSurface = lazy(loadThreadSplitParentSurface)
-      throw error
-    })
-}
-
-let LazyForumChannelSurface = lazy(loadForumChannelSurface)
-let LazyThreadSplitParentSurface = lazy(loadThreadSplitParentSurface)
-
-function resetLazyChannelSurfaces() {
-  LazyForumChannelSurface = lazy(loadForumChannelSurface)
-  LazyThreadSplitParentSurface = lazy(loadThreadSplitParentSurface)
-}
+const LazyForumChannelSurface = createPreloadableLazy(
+  () => loadChannelSecondarySurfacesBundle().then(m => m.ForumChannelSurface),
+  undefined, { view: ViewRecovery },
+).Component
+const LazyThreadSplitParentSurface = createPreloadableLazy(
+  () => loadChannelSecondarySurfacesBundle().then(m => m.ThreadSplitParentSurface),
+  undefined, { view: ViewRecovery },
+).Component
 
 function ForumSurfaceFallback() {
   return (
@@ -331,29 +316,20 @@ function ChannelRouteFrame(target: RouteTarget) {
     && (target.routeCommitted || preserveMountedParent
       || (target.resume && routeModel.isForum && routeModel.routeHydrated)),
   )
-  const [splitParentRetryNonce, setSplitParentRetryNonce] = useState(0)
-  const handleSplitParentChunkRetry = useCallback(() => {
-    resetLazyChannelSurfaces()
-    setSplitParentRetryNonce((nonce) => nonce + 1)
-  }, [])
   const splitParentChannel = split && parent ? parent : null
   const renderSplitParent = useCallback((parentChannel: NonNullable<typeof parent>) => (
     <CommunityChunkErrorBoundary
       resetKey={`${serverId}:${parentChannel.id}`}
       compact
-      onRetry={handleSplitParentChunkRetry}
-      onError={resetLazyChannelSurfaces}
     >
-      <Suspense key={splitParentRetryNonce} fallback={null}>
         <LazyThreadSplitParentSurface
           key={JSON.stringify([currentUser.id, serverId, parentChannel.id])}
           serverId={serverId} serverParam={serverParam} server={server} channel={parentChannel}
           viewer={currentUser} onNavigateParent={navigateServerRoot}
           channelRefCandidates={channelRefCandidates} uiHandlers={uiHandlers}
           onOpenChild={enterThread} onOpenProfile={openProfile} onIdentity={onParentIdentity} />
-      </Suspense>
     </CommunityChunkErrorBoundary>
-  ), [channelRefCandidates, currentUser, enterThread, handleSplitParentChunkRetry, navigateServerRoot, onParentIdentity, openProfile, server, serverId, serverParam, splitParentRetryNonce, uiHandlers])
+  ), [channelRefCandidates, currentUser, enterThread, navigateServerRoot, onParentIdentity, openProfile, server, serverId, serverParam, uiHandlers])
   const mountedParentPane = primaryInParent ? (
     <ChannelTargetPane key={JSON.stringify([currentUser.id, serverId, channelId])} {...target} breakpoint={breakpoint} navigationRef={navigationRef} split={false} layoutPending={false} resolvingParent={false} onOpenChild={enterThread} splitRole="primary" />
   ) : preserveMountedParent && parent && retainedDesktopParent ? (
@@ -489,11 +465,6 @@ const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverPara
   const isForum = isSplitParent
     ? (activeSplitStatus?.isForum ?? Boolean(splitParentFallback?.isForum))
     : routeModel.isForum
-  const [forumRetryNonce, setForumRetryNonce] = useState(0)
-  const handleForumChunkRetry = useCallback(() => {
-    resetLazyChannelSurfaces()
-    setForumRetryNonce((nonce) => nonce + 1)
-  }, [])
   const isChildChannel = isSplitParent ? false : routeModel.isChild
   const isForumPostChild = isSplitParent ? false : routeModel.isForumPostChild
   const isNotifyUnit = isSplitParent ? false : routeModel.isNotifyUnit
@@ -712,41 +683,35 @@ const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverPara
               <CommunityChunkErrorBoundary
                 resetKey={`${serverId}:${channelId}:split-forum`}
                 compact
-                onRetry={handleForumChunkRetry}
-                onError={() => {
-                  resetLazyChannelSurfaces()
-                  settleOnError()
-                }}
+                onError={settleOnError}
               >
-                <Suspense key={forumRetryNonce} fallback={suppressSuspenseFallback ? null : <ForumSurfaceFallback />}>
-                  {wrapHydrated(
-                    <LazyForumChannelSurface
-                      serverId={serverId}
-                      channelId={channelId}
-                      channelName={channelName}
-                      channelTitleState={channelTitleState}
-                      viewer={currentUser}
-                      viewerRole={myRole}
-                      onNavigateParent={navigateServerRoot}
-                      isPrivate={isPrivate}
-                      isReadOnly={isReadOnlyChannel}
-                      canPost={canPostInChannel}
-                      canManagePosters={canManagePosters}
-                      canShowLeaveChannel={canShowLeaveChannel}
-                      onLeaveChannel={onLeaveChannel}
-                      notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-                      inheritedNotificationLevel={channelInheritedNotif.level}
-                      defaultNotificationHint={channelInheritedNotif.defaultHint}
-                      onSetNotificationLevel={setNotificationLevel}
-                      composerMembers={composerMembers}
-                      composerMentionCandidates={composerMentionCandidates}
-                      memberPanelProps={resolvedMemberPanelProps}
-                      manageMembersDialog={manageMembersDialog}
-                      onOpenPost={onOpenChild}
-                      onOpenProfile={openProfile}
-                    />,
-                  )}
-                </Suspense>
+                <LazyForumChannelSurface
+                  loadControl={{ scope: channelId, onFailure: settleOnError, onSlow: settleOnError, wrapReady: wrapHydrated,
+                    fallback: suppressSuspenseFallback ? null : <ForumSurfaceFallback /> }}
+                  serverId={serverId}
+                  channelId={channelId}
+                  channelName={channelName}
+                  channelTitleState={channelTitleState}
+                  viewer={currentUser}
+                  viewerRole={myRole}
+                  onNavigateParent={navigateServerRoot}
+                  isPrivate={isPrivate}
+                  isReadOnly={isReadOnlyChannel}
+                  canPost={canPostInChannel}
+                  canManagePosters={canManagePosters}
+                  canShowLeaveChannel={canShowLeaveChannel}
+                  onLeaveChannel={onLeaveChannel}
+                  notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
+                  inheritedNotificationLevel={channelInheritedNotif.level}
+                  defaultNotificationHint={channelInheritedNotif.defaultHint}
+                  onSetNotificationLevel={setNotificationLevel}
+                  composerMembers={composerMembers}
+                  composerMentionCandidates={composerMentionCandidates}
+                  memberPanelProps={resolvedMemberPanelProps}
+                  manageMembersDialog={manageMembersDialog}
+                  onOpenPost={onOpenChild}
+                  onOpenProfile={openProfile}
+                />
               </CommunityChunkErrorBoundary>
             ) : wrapHydrated(
               <TextChannelSurface
@@ -871,47 +836,41 @@ const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverPara
           {({ suppressSuspenseFallback, settleOnError, wrapHydrated }) => (
             <CommunityChunkErrorBoundary
               resetKey={`${serverId}:${channelId}:forum`}
-              onRetry={handleForumChunkRetry}
-              onError={() => {
-                resetLazyChannelSurfaces()
-                settleOnError()
-              }}
+              onError={settleOnError}
             >
-              <Suspense key={forumRetryNonce} fallback={suppressSuspenseFallback ? null : <ForumSurfaceFallback />}>
-                {wrapHydrated(
-                  <LazyForumChannelSurface
-                    serverId={serverId}
-                    channelId={channelId}
-                    channelName={channelName}
-                    channelTitleState={channelTitleState}
-                    routeTag={searchParams.get("tag")}
-                    onSelectTag={(tag) => {
-                      const next = new URLSearchParams(searchParams)
-                      next.set("tag", tag === "All" ? "" : tag)
-                      navigationRef.current.replace(`${channelHref(serverParam, channelId)}?${next}`)
-                    }}
-                    viewer={currentUser}
-                    viewerRole={myRole}
-                    onNavigateParent={navigateServerRoot}
-                    isPrivate={isPrivate}
-                    isReadOnly={isReadOnlyChannel}
-                    canPost={canPostInChannel}
-                    canManagePosters={canManagePosters}
-                    canShowLeaveChannel={canShowLeaveChannel}
-                    onLeaveChannel={onLeaveChannel}
-                    notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-                    inheritedNotificationLevel={channelInheritedNotif.level}
-                    defaultNotificationHint={channelInheritedNotif.defaultHint}
-                    onSetNotificationLevel={setNotificationLevel}
-                    composerMembers={composerMembers}
-                    composerMentionCandidates={composerMentionCandidates}
-                    memberPanelProps={resolvedMemberPanelProps}
-                    manageMembersDialog={manageMembersDialog}
-                    onOpenPost={onOpenChild}
-                    onOpenProfile={openProfile}
-                  />,
-                )}
-              </Suspense>
+              <LazyForumChannelSurface
+                loadControl={{ scope: channelId, onFailure: settleOnError, onSlow: settleOnError, wrapReady: wrapHydrated,
+                  fallback: suppressSuspenseFallback ? null : <ForumSurfaceFallback /> }}
+                serverId={serverId}
+                channelId={channelId}
+                channelName={channelName}
+                channelTitleState={channelTitleState}
+                routeTag={searchParams.get("tag")}
+                onSelectTag={(tag) => {
+                  const next = new URLSearchParams(searchParams)
+                  next.set("tag", tag === "All" ? "" : tag)
+                  navigationRef.current.replace(`${channelHref(serverParam, channelId)}?${next}`)
+                }}
+                viewer={currentUser}
+                viewerRole={myRole}
+                onNavigateParent={navigateServerRoot}
+                isPrivate={isPrivate}
+                isReadOnly={isReadOnlyChannel}
+                canPost={canPostInChannel}
+                canManagePosters={canManagePosters}
+                canShowLeaveChannel={canShowLeaveChannel}
+                onLeaveChannel={onLeaveChannel}
+                notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
+                inheritedNotificationLevel={channelInheritedNotif.level}
+                defaultNotificationHint={channelInheritedNotif.defaultHint}
+                onSetNotificationLevel={setNotificationLevel}
+                composerMembers={composerMembers}
+                composerMentionCandidates={composerMentionCandidates}
+                memberPanelProps={resolvedMemberPanelProps}
+                manageMembersDialog={manageMembersDialog}
+                onOpenPost={onOpenChild}
+                onOpenProfile={openProfile}
+              />
             </CommunityChunkErrorBoundary>
           )}
         </PendingSkeletonHost>

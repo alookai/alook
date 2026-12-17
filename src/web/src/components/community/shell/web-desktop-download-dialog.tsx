@@ -1,6 +1,7 @@
 "use client"
 
-import dynamic from "next/dynamic"
+import { overlayLoad } from "@/lib/overlay-load"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isTauri } from "@alook/shared/mode"
 import { SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import {
@@ -37,10 +38,9 @@ import {
 } from "@/lib/download-platforms"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 
-const LazyPairMachineSheet = dynamic(
+const LazyPairMachineSheet = createPreloadableLazy(
   () => import("../machines/pair-machine-sheet").then((m) => m.PairMachineSheet),
-  { loading: () => null },
-)
+).Component
 
 export type WebDesktopDownloadAction = {
   href: string
@@ -360,6 +360,7 @@ function WebDesktopDownloadPromptLive({
       )}
       {pairMounted ? (
         <LazyPairMachineSheet
+          loadControl={overlayLoad(() => handlePairOpenChange(false), pairOpen)}
           open={pairOpen}
           onOpenChange={handlePairOpenChange}
           pendingTokenId={pendingTokenId}

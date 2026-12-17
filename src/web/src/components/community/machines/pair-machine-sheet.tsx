@@ -28,13 +28,13 @@ import { copyTextToClipboard } from "@/lib/clipboard"
 import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { websocketUrl } from "@/lib/websocket-url"
 
-const MachinePairMessageDiagram = dynamic(
+const MachinePairMessageDiagram = createPreloadableLazy(
   () => import("./machine-pair-message-diagram").then((m) => m.MachinePairMessageDiagram),
-  { loading: () => null },
-)
+  () => <div aria-hidden className="rounded-lg bg-muted/50 p-4"><div className="aspect-360/184" /></div>, { silent: true },
+).Component
 
 // Production daemons use their built-in endpoints. Local development appends
 // the browser origin and local ws-do address so the command stays on the dev stack.

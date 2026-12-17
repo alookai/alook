@@ -1,6 +1,8 @@
 "use client"
 
-import { Fragment, memo, useEffect, useState } from "react"
+import { createPreloadableResource } from "@/lib/preloadable-lazy"
+import { Fragment, memo } from "react"
+import { Button } from "@/components/ui/button"
 import { cjk } from "@/lib/streamdown-cjk"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import type { OpenProfile } from "../../social/profile-types"
@@ -30,17 +32,8 @@ export function needsFullMessageBodyPlugins(text: string): boolean {
   return FULL_PLUGINS_REQUIRED.test(text)
 }
 
-type FullPlugins = typeof import("./message-body-full")["default"]
 const previewPlugins = { cjk }
-let fullPlugins: FullPlugins | null = null
-let loadingPlugins: Promise<FullPlugins> | null = null
-
-function loadFullPlugins() {
-  return loadingPlugins ??= import("./message-body-full").then((module) => {
-    fullPlugins = module.default
-    return fullPlugins
-  })
-}
+const fullPlugins = createPreloadableResource(() => import("./message-body-full").then(module => module.default))
 
 function PlainTextMessageBody({ text }: { text: string }) {
   const lines = text.includes("\n") ? text.split("\n") : null
@@ -69,25 +62,22 @@ function PlainTextMessageBody({ text }: { text: string }) {
 function RichMessageBody(props: MessageBodyProps) {
   const preview = useCommunityPreviewNavigation()
   const needsFull = !preview && needsFullMessageBodyPlugins(props.text)
-  const [plugins, setPlugins] = useState(() => fullPlugins)
-  const [loadError, setLoadError] = useState<unknown>(null)
-  useEffect(() => {
-    if (!needsFull || plugins) return
-    let active = true
-    void loadFullPlugins().then(
-      (loaded) => { if (active) setPlugins(loaded) },
-      (error: unknown) => { if (active) setLoadError(error) },
-    )
-    return () => { active = false }
-  }, [needsFull, plugins])
-  if (loadError) throw loadError
-  return (
+  const { value: plugins, phase, retry } = fullPlugins.useResource(needsFull)
+  const failed = !plugins && phase === "failed"
+  return <>
     <MessageBodyView
       {...props}
       plugins={needsFull ? plugins ?? previewPlugins : previewPlugins}
-      pendingPlugins={needsFull && !plugins}
+      pendingPlugins={needsFull && !plugins && !failed}
     />
-  )
+    {needsFull && !plugins && phase === "slow" && <span role="status" className="text-xs text-muted-foreground">Still loading formatting…</span>}
+    {needsFull && failed && (
+      <div role="alert" className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+        Some formatting couldn’t load.
+        <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" aria-label="Retry formatting" onClick={retry}>Try again</Button>
+      </div>
+    )}
+  </>
 }
 
 export const MessageBody = memo(function MessageBody(props: MessageBodyProps) {

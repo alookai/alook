@@ -1,4 +1,5 @@
 "use client"
+import { overlayLoad } from "@/lib/overlay-load"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -906,6 +907,7 @@ function ServerRailContent({
       <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
       {createOpen && (
         <CreateServerDialog
+          loadControl={overlayLoad(() => setCreateOpen(false))}
           onClose={() => setCreateOpen(false)}
           onCreateServer={(name, icon) => { onCreateServer?.(name, icon) }}
         />

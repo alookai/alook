@@ -261,7 +261,7 @@ export function ComposerView({
     event.currentTarget.value = ""
   }
   const warmMemesPicker = () => {
-    void memesPopoverLazy.preload()
+    void memesPopoverLazy.preload().catch(() => undefined)
     if (queryClient) void prefetchMemes(queryClient)
   }
   const memesTriggerButton = (
@@ -544,7 +544,7 @@ export function ComposerView({
               aria-label="Memes"
               className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-shell-top,0px)-6rem)))] w-auto max-w-[min(24rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0 sm:max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))]"
             >
-              <memesPopoverLazy.Component open={memesOpen} onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />
+              <memesPopoverLazy.Component loadControl={{ active: memesOpen, dismiss: () => setMemesOpen(false) }} open={memesOpen} onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />
             </PopoverContent>
           </Popover>
         )}

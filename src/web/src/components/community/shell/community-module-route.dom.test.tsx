@@ -151,7 +151,7 @@ describe("shared module delivery and committed route memory", () => {
     }
   })
 
-  it("recovers a real rejecting React.lazy route via Try again and via navigating away and back", async () => {
+  it("recovers a rejecting route via Try again and via navigating away and back", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       let attempt = 0
@@ -279,7 +279,7 @@ describe("shared module delivery and committed route memory", () => {
           <ThrowRuntime />
         </CommunityChunkErrorBoundary>,
       )
-      expect(runtimeView.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+      expect(runtimeView.getByRole("alert")).toHaveTextContent("Couldn't display this view")
       expect(mocks.recoverChunkLoad).not.toHaveBeenCalled()
       fireEvent.click(runtimeView.getByRole("button", { name: "Reload" }))
       expect(mocks.reloadLatestBuild).toHaveBeenCalledOnce()

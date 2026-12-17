@@ -6,7 +6,8 @@ import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -56,35 +57,10 @@ import {
   useServerTreeProjection,
 } from "@/lib/community-db/projections"
 
-function loadDesktopTabsHost() {
-  return import("./desktop-tabs/desktop-tabs-bundle")
-    .then((mod) => ({ default: mod.DesktopTabsHost }))
-    .catch((error: unknown) => {
-      LazyDesktopTabsHost = lazy(loadDesktopTabsHost)
-      throw error
-    })
-}
-
-let LazyDesktopTabsHost = lazy(loadDesktopTabsHost)
-
-class DesktopTabsErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false }
-
-  static getDerivedStateFromError(): { hasError: boolean } {
-    return { hasError: true }
-  }
-
-  componentDidCatch() {
-    LazyDesktopTabsHost = lazy(loadDesktopTabsHost)
-  }
-
-  render() {
-    return this.state.hasError ? null : this.props.children
-  }
-}
+const LazyDesktopTabsHost = createPreloadableLazy(
+  () => import("./desktop-tabs/desktop-tabs-bundle").then(mod => mod.DesktopTabsHost),
+  undefined, { silent: true },
+).Component
 
 export function ShellFrame(props: ShellFrameProps) {
   const {
@@ -478,16 +454,12 @@ export function ShellFrame(props: ShellFrameProps) {
         {...shellScopeDomProps}
         className={cn(shellScopeDomProps?.className, "contents")}
       >
-        <DesktopTabsErrorBoundary>
-          <Suspense fallback={null}>
-            <LazyDesktopTabsHost
-              accountId={currentUser.id}
-              frameHref={frameHref}
-              onNavigate={navigation.push}
-              onBridgeChange={setDesktopTabBridge}
-            />
-          </Suspense>
-        </DesktopTabsErrorBoundary>
+        <LazyDesktopTabsHost
+          accountId={currentUser.id}
+          frameHref={frameHref}
+          onNavigate={navigation.push}
+          onBridgeChange={setDesktopTabBridge}
+        />
       </div>
     )}
     <ShellFrameView

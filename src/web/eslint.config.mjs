@@ -4,6 +4,9 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import tailwindCanonicalClasses from "eslint-plugin-tailwind-canonical-classes";
+import {
+  communityComponentLoading,
+} from "./scripts/eslint/community-component-loading.mjs";
 import { plugin as shadcn } from "@shadcn/lint";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -795,8 +798,18 @@ function astSubtreeReferencesSeq(node) {
   return false;
 }
 
+// Keep the same fixture boundaries for JSX and plain module rules.
+const nonProductionFiles = [
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*.stories.*",
+  "src/test/**",
+  "**/test-runtime/**",
+];
+
 const alookPlugin = {
   rules: {
+    "community-component-loading": communityComponentLoading,
     "no-view-raw-effect": {
       meta: {
         type: "problem",
@@ -1442,11 +1455,7 @@ const eslintConfig = defineConfig([
   {
     files: ["src/**/*.{tsx,jsx}"],
     ignores: [
-      "**/*.test.*",
-      "**/*.spec.*",
-      "**/*.stories.*",
-      "src/test/**",
-      "**/test-runtime/**",
+      ...nonProductionFiles,
       "src/components/ui/icon-button.tsx",
     ],
     plugins: { alook: alookPlugin },
@@ -1457,11 +1466,7 @@ const eslintConfig = defineConfig([
   {
     files: ["src/**/*.{tsx,jsx}"],
     ignores: [
-      "**/*.test.*",
-      "**/*.spec.*",
-      "**/*.stories.*",
-      "src/test/**",
-      "**/test-runtime/**",
+      ...nonProductionFiles,
       "src/components/ui/**",
     ],
     plugins: { alook: alookPlugin },
@@ -1471,17 +1476,12 @@ const eslintConfig = defineConfig([
   },
   {
     files: ["src/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    ignores: [
-      "**/*.test.*",
-      "**/*.spec.*",
-      "**/*.stories.*",
-      "src/test/**",
-      "**/test-runtime/**",
-    ],
+    ignores: nonProductionFiles,
     plugins: { alook: alookPlugin },
     rules: {
       "alook/no-raw-message-id-in-ref-or-url": "error",
       "alook/no-dropped-ref-seq": "error",
+      "alook/community-component-loading": "error",
     },
   },
 ]);
