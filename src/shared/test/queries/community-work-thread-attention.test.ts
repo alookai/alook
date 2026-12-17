@@ -15,7 +15,7 @@ import {
 } from "../../src/db/community-schema";
 import { SendWorkTurnSchema, WorkLocalOriginSchema } from "../../src/community/work-threads";
 import { communityMachine } from "../../src/db/community-machine-schema";
-import { workThreadMeta } from "../../src/db/work-threads-schema";
+import { workProject, workThreadMeta } from "../../src/db/work-threads-schema";
 import * as workThread from "../../src/db/queries/community/work-thread";
 import * as attentionQueries from "../../src/db/queries/community/attention";
 import * as readStateQueries from "../../src/db/queries/community/read-state";
@@ -1120,5 +1120,28 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     sqlite.prepare('UPDATE "user" SET "deletedAt" = ? WHERE id = ?').run("2026-12-18T00:00:00.000Z", "owner");
     const deletedOwnerReadable = await channelQueries.listReadableChannelsForUser(db, "owner", [thread.channelId]);
     expect(deletedOwnerReadable).toEqual([]);
+  });
+
+  it("listRunningWorkThreadsForOwner returns only active non-archived running threads with project names ordered by updatedAt desc", async () => {
+    const { db } = database;
+    await db.insert(workProject).values({ id: "proj-1", ownerUserId: "owner", machineId: "mach-1", name: "alook", cwd: "/repo/alook" }).run();
+    const runProj = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude", title: "Running project thread", projectId: "proj-1" });
+    const runScratch = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude", title: "Running scratch" });
+    const idleThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude", title: "Idle thread" });
+    const archivedRunning = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude", title: "Archived running" });
+    await db.insert(communityMachine).values({ id: "mach-other", userId: "stranger", displayName: "Other", status: "online", availableRuntimes: [{ id: "claude", name: "Claude", models: ["claude-sonnet-4-6"] }] }).run();
+    const otherOwner = await workThread.createWorkThread(db, "stranger", { machineId: "mach-other", runtime: "claude", title: "Other owner" });
+
+    await db.update(workThreadMeta).set({ status: "running", updatedAt: "2026-12-18T01:00:00.000Z" }).where(eq(workThreadMeta.channelId, runProj.channelId)).run();
+    await db.update(workThreadMeta).set({ status: "running", updatedAt: "2026-12-18T02:00:00.000Z" }).where(eq(workThreadMeta.channelId, runScratch.channelId)).run();
+    await db.update(workThreadMeta).set({ status: "idle", updatedAt: "2026-12-18T03:00:00.000Z" }).where(eq(workThreadMeta.channelId, idleThread.channelId)).run();
+    await db.update(workThreadMeta).set({ status: "running", archivedAt: "2026-12-18T02:30:00.000Z", updatedAt: "2026-12-18T03:00:00.000Z" }).where(eq(workThreadMeta.channelId, archivedRunning.channelId)).run();
+    await db.update(workThreadMeta).set({ status: "running", updatedAt: "2026-12-18T04:00:00.000Z" }).where(eq(workThreadMeta.channelId, otherOwner.channelId)).run();
+
+    const rows = await workThread.listRunningWorkThreadsForOwner(db, "owner");
+    expect(rows).toEqual([
+      { channelId: runScratch.channelId, title: "Running scratch", projectId: null, projectName: null, updatedAt: "2026-12-18T02:00:00.000Z", lastMessageAt: null },
+      { channelId: runProj.channelId, title: "Running project thread", projectId: "proj-1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ]);
   });
 });
