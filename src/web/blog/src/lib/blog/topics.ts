@@ -88,6 +88,10 @@ export const blogTopics = [
         userJob: "Verify Claude Code memory across fresh sessions and fix stale notes",
       },
       {
+        slug: "claude-md-vs-agents-md-vs-skill-md",
+        userJob: "Decide what goes in CLAUDE.md, AGENTS.md, and SKILL.md across coding agents without rule drift",
+      },
+      {
         slug: "share-claude-code-session",
         userJob: "Share a Claude Code session or transcript so a teammate can review or continue the work",
       },

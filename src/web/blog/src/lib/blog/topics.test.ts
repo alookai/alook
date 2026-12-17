@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 54 published slugs exactly once", () => {
+  it("covers all 55 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(54);
-    expect(new Set(slugs).size).toBe(54);
+    expect(slugs).toHaveLength(55);
+    expect(new Set(slugs).size).toBe(55);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -96,6 +96,7 @@ describe("blogTopics", () => {
         "keep-context-across-coding-agent-sessions",
         "codex-memory",
         "claude-code-memory",
+        "claude-md-vs-agents-md-vs-skill-md",
         "share-claude-code-session",
         "remote-control-claude-code-and-codex-from-phone",
         "multiple-ai-agents-edit-same-repository",
@@ -195,6 +196,8 @@ describe("blogTopics", () => {
         "Carry decisions across coding agent sessions",
       "claude-code-memory":
         "Verify Claude Code memory across fresh sessions and fix stale notes",
+      "claude-md-vs-agents-md-vs-skill-md":
+        "Decide what goes in CLAUDE.md, AGENTS.md, and SKILL.md across coding agents without rule drift",
       "share-claude-code-session":
         "Share a Claude Code session or transcript so a teammate can review or continue the work",
       "remote-control-claude-code-and-codex-from-phone":
