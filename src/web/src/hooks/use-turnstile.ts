@@ -88,20 +88,36 @@ function loadTurnstileApi(): Promise<TurnstileApi> {
 export function useTurnstile({
   siteKey,
   enabled,
+  onToken,
 }: {
   siteKey: string
   enabled: boolean
+  onToken?: (token: string) => void
 }) {
   const { effectiveMode } = useThemePack()
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<string | null>(null)
+  const onTokenRef = useRef(onToken)
   const [attempt, setAttempt] = useState(0)
-  const renderKey = enabled && siteKey ? `${siteKey}:${effectiveMode}:${attempt}` : ""
+  const [prevEnabled, setPrevEnabled] = useState(enabled)
+  let currentAttempt = attempt
+  if (enabled !== prevEnabled) {
+    setPrevEnabled(enabled)
+    if (enabled) {
+      currentAttempt = attempt + 1
+      setAttempt(currentAttempt)
+    }
+  }
+  const renderKey = enabled && siteKey ? `${siteKey}:${effectiveMode}:${currentAttempt}` : ""
   const [widgetState, setWidgetState] = useState<{
     key: string
     token: string | null
     failed: boolean
   }>({ key: "", token: null, failed: false })
+
+  useEffect(() => {
+    onTokenRef.current = onToken
+  }, [onToken])
 
   useEffect(() => {
     if (!renderKey) return
@@ -120,6 +136,7 @@ export function useTurnstile({
           callback: (nextToken) => {
             if (cancelled) return
             setWidgetState({ key: renderKey, token: nextToken, failed: false })
+            onTokenRef.current?.(nextToken)
           },
           "expired-callback": () => {
             if (cancelled) return
