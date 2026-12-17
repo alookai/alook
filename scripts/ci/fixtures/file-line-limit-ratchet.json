@@ -10,8 +10,6 @@
     "src/shared/src/db/queries/community/friendship.ts": 1584,
     "src/shared/src/db/queries/community/message.ts": 1167,
     "src/web/eslint.config.mjs": 1489,
-    "src/web/src/components/community/bots/bot-token-usage-chart.tsx": 1729,
-    "src/web/src/components/community/bots/bot-token-usage-model.ts": 1117,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 2162,
     "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": 1001,
     "src/web/src/components/community/settings/server-settings.tsx": 1006,
