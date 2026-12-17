@@ -293,7 +293,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
         parentMessageId: null,
       },
       role: "admin",
-      isPrivate: false,
+      isPrivate: true,
       isCreator: true,
       isChannelMember: true,
       permission: "write",
@@ -315,6 +315,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       makeEnv(),
     )
     expect(dmLeaveRes.status).toBe(400)
+    expect(await dmLeaveRes.json()).toMatchObject({ error: { message: "direct messages cannot be left" } })
     expect(mockDeleteChannelMember).not.toHaveBeenCalled()
   })
 

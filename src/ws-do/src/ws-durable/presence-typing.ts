@@ -247,7 +247,7 @@ export function handleClientFocusSet(
             .then((ids) => { serverOnlineIds = ids }),
           withD1Retry(
             () => queries.communityMachine.listServerBotPresenceAndStatuses(
-              createPrimaryDb(context.env.DB),
+              primaryDb,
               authorizedServerId,
             ),
             { route: "ws-do:focus-server-bot-statuses" },
