@@ -1,5 +1,8 @@
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { dirname, resolve } from "node:path"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { Hono } from "hono"
+import ts from "typescript"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import {
@@ -48,6 +51,13 @@ function buildTestApp() {
     .post("/public/items", validateJson(CreateItemSchema), (c) =>
       c.json({ created: c.req.valid("json") }, 201),
     )
+    .get("/community/pages/:id/assets/:name", () =>
+      new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      }),
+    )
+    .post("/community/pages/:id/assets", (c) => c.json({ ok: true }, 201))
 }
 
 const CONTRACT_HEADERS = {
@@ -286,4 +296,318 @@ describe("community contract and Zod v4 validation middleware", () => {
       expect(rejectUnknownCommunityContract(req)?.status, `${method} ${path}`).toBe(400)
     }
   })
+
+  it("exempts GET/HEAD page asset and cover reads without header while enforcing wrong-version and POST contract checks", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      for (const path of [
+        "/api/community/pages/page_1/assets/0123456789abcdef.png",
+        "/api/community/pages/page_1/assets/0123456789abcdef.png?sourceMessageId=msg_1",
+        "/api/community/pages/page_1/cover",
+        "/api/community/pages/page_1/cover?sourceMessageId=msg_1",
+      ]) {
+        const req = new Request(`https://alook.ai${path}`, { method })
+        expect(isCommunityMediaReadRequest(req), `${method} ${path}`).toBe(true)
+        expect(rejectUnknownCommunityContract(req), `${method} ${path}`).toBeNull()
+
+        const wrongContractReq = new Request(`https://alook.ai${path}`, {
+          method,
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1) },
+        })
+        expect(rejectUnknownCommunityContract(wrongContractReq)?.status, `wrong header ${method} ${path}`).toBe(400)
+      }
+    }
+
+    const rejected: Array<[string, string]> = [
+      ["POST", "/api/community/pages/page_1/assets"],
+      ["POST", "/api/community/pages/page_1/assets/0123456789abcdef.png"],
+      ["PUT", "/api/community/pages/page_1/assets/0123456789abcdef.png"],
+      ["DELETE", "/api/community/pages/page_1/assets/0123456789abcdef.png"],
+      ["PUT", "/api/community/pages/page_1/cover"],
+      ["GET", "/api/community/pages/page_1/doc"],
+      ["GET", "/api/community/pages/page_1/assets"],
+      ["GET", "/api/community/pages/page_1/assets/"],
+      ["GET", "/api/community/pages/page_1/assets/nested/img.png"],
+      ["GET", "/api/community/pages//assets/0123456789abcdef.png"],
+      ["GET", "/api/community/pages/page_1/assets/.."],
+      ["GET", "/api/community/pages/page_1/../doc"],
+    ]
+    for (const [method, path] of rejected) {
+      const req = new Request(`https://alook.ai${path}`, { method })
+      expect(isCommunityMediaReadRequest(req), `${method} ${path}`).toBe(false)
+      expect(rejectUnknownCommunityContract(req)?.status, `${method} ${path}`).toBe(400)
+    }
+
+    const testApp = buildTestApp()
+
+    const getRes = await testApp.request(
+      "/api/community/pages/page_1/assets/0123456789abcdef.png?sourceMessageId=msg_1",
+    )
+    expect(getRes.status).toBe(200)
+    expect(getRes.headers.get("Content-Type")).toBe("image/png")
+    expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+
+    const headRes = await testApp.request(
+      "/api/community/pages/page_1/assets/0123456789abcdef.png?sourceMessageId=msg_1",
+      { method: "HEAD" },
+    )
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get("Content-Type")).toBe("image/png")
+
+    const wrongVersionRes = await testApp.request(
+      "/api/community/pages/page_1/assets/0123456789abcdef.png",
+      { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1) } },
+    )
+    expect(wrongVersionRes.status).toBe(400)
+
+    const postWithoutHeader = await testApp.request("/api/community/pages/page_1/assets", {
+      method: "POST",
+    })
+    expect(postWithoutHeader.status).toBe(400)
+  })
+
+  it("covers every binary/media-serving GET route mounted under /api/community/* in isCommunityMediaReadRequest", () => {
+    const discovered = discoverMountedCommunityMediaGetRoutes(resolve(import.meta.dirname, ".."))
+    const expectedCoreRoutes = [
+      "/api/community/bots/:id/avatar",
+      "/api/community/channels/:id/attachments/:attachmentId",
+      "/api/community/channels/:id/attachments/:attachmentId/thumbnail",
+      "/api/community/invites/:token/avatars/:userId",
+      "/api/community/invites/:token/icon",
+      "/api/community/memes/builtin/:slug",
+      "/api/community/pages/:id/assets/:name",
+      "/api/community/pages/:id/cover",
+      "/api/community/servers/:id/icon",
+      "/api/community/share-image/avatar/:userId",
+      "/api/community/users/:userId/avatar",
+    ]
+    expect(discovered).toEqual(expect.arrayContaining(expectedCoreRoutes))
+
+    const unexempted: string[] = []
+    for (const routePath of discovered) {
+      const samplePath = routePath.replace(/:[^/]+/g, "sample_1")
+      for (const method of ["GET", "HEAD"]) {
+        const req = new Request(`https://alook.ai${samplePath}`, { method })
+        if (!isCommunityMediaReadRequest(req) || rejectUnknownCommunityContract(req) !== null) {
+          unexempted.push(`${method} ${routePath}`)
+        }
+      }
+    }
+    expect(unexempted).toEqual([])
+  })
 })
+
+const MEDIA_READ_HELPERS = new Set([
+  "getConditionalMediaResponse",
+  "getConditionalR2Object",
+  "readPageAssetFromR2",
+  "servePageAssetResponse",
+  "fetchExternalAvatarImage",
+])
+
+function unwrapExpr(node: ts.Expression): ts.Expression {
+  let cur = node
+  while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur)) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+function readStaticString(node: ts.Node | undefined): string | null {
+  if (!node || !ts.isExpression(node)) return null
+  const expr = unwrapExpr(node)
+  return ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr) ? expr.text : null
+}
+
+function joinRoutePath(prefix: string, sub: string): string {
+  const cleanPrefix = prefix === "/" ? "" : prefix.replace(/\/+$/, "")
+  const cleanSub = sub === "/" ? "" : sub.startsWith("/") ? sub : `/${sub}`
+  return `${cleanPrefix}${cleanSub}` || "/"
+}
+
+function resolveTsFile(fromFile: string, specifier: string): string | null {
+  if (!specifier.startsWith(".")) return null
+  const base = resolve(dirname(fromFile), specifier)
+  for (const candidate of [`${base}.ts`, base, resolve(base, "index.ts")]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+  }
+  return null
+}
+
+function walkNode(root: ts.Node, visit: (node: ts.Node) => void): void {
+  visit(root)
+  ts.forEachChild(root, (child) => walkNode(child, visit))
+}
+
+function isBinaryNewResponse(expr: ts.NewExpression): boolean {
+  if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "Response") return false
+  const bodyArg = expr.arguments?.[0]
+  if (!bodyArg) return false
+  const body = unwrapExpr(bodyArg)
+  if (body.kind === ts.SyntaxKind.NullKeyword) return false
+  if (ts.isIdentifier(body) && body.text === "undefined") return false
+  if (
+    ts.isCallExpression(body)
+    && ts.isPropertyAccessExpression(body.expression)
+    && ts.isIdentifier(body.expression.expression)
+    && body.expression.expression.text === "JSON"
+    && body.expression.name.text === "stringify"
+  ) {
+    return false
+  }
+  const initArg = expr.arguments?.[1]
+  if (initArg && ts.isIdentifier(unwrapExpr(initArg))) return false
+  return true
+}
+
+function handlerServesBinaryMedia(
+  root: ts.Node,
+  localFns: ReadonlyMap<string, ts.Node>,
+  visited = new Set<string>(),
+): boolean {
+  let found = false
+  walkNode(root, (node) => {
+    if (found) return
+    if (ts.isNewExpression(node) && isBinaryNewResponse(node)) {
+      found = true
+      return
+    }
+    if (!ts.isCallExpression(node)) return
+    const callee = node.expression
+    if (ts.isIdentifier(callee)) {
+      if (MEDIA_READ_HELPERS.has(callee.text)) {
+        found = true
+        return
+      }
+      const localTarget = localFns.get(callee.text)
+      if (localTarget && !visited.has(callee.text)) {
+        visited.add(callee.text)
+        if (handlerServesBinaryMedia(localTarget, localFns, visited)) found = true
+      }
+      return
+    }
+    if (ts.isPropertyAccessExpression(callee)) {
+      const propName = callee.name.text
+      if (MEDIA_READ_HELPERS.has(propName)) {
+        found = true
+        return
+      }
+      if (
+        propName === "get"
+        && ts.isPropertyAccessExpression(callee.expression)
+        && callee.expression.name.text === "COMMUNITY_MEDIA"
+      ) {
+        found = true
+      }
+    }
+  })
+  return found
+}
+
+function discoverMountedCommunityMediaGetRoutes(apiSrcDir: string): string[] {
+  const fileCache = new Map<string, ts.SourceFile>()
+  const parseFile = (filePath: string): ts.SourceFile => {
+    const cached = fileCache.get(filePath)
+    if (cached) return cached
+    const sf = ts.createSourceFile(filePath, readFileSync(filePath, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    fileCache.set(filePath, sf)
+    return sf
+  }
+
+  const visited = new Set<string>()
+  const mediaRoutes = new Set<string>()
+
+  const inspectRouter = (filePath: string, symbol: string, prefix: string): void => {
+    const visitKey = `${filePath}#${symbol}@${prefix}`
+    if (visited.has(visitKey)) return
+    visited.add(visitKey)
+
+    const sf = parseFile(filePath)
+    const localConsts = new Map<string, ts.Expression>()
+    const localFns = new Map<string, ts.Node>()
+    const namedImports = new Map<string, { specifier: string; imported: string }>()
+
+    for (const stmt of sf.statements) {
+      if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+        const bindings = stmt.importClause?.namedBindings
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (const el of bindings.elements) {
+            namedImports.set(el.name.text, {
+              specifier: stmt.moduleSpecifier.text,
+              imported: el.propertyName?.text ?? el.name.text,
+            })
+          }
+        }
+      } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        localFns.set(stmt.name.text, stmt)
+      } else if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.initializer) {
+            localConsts.set(decl.name.text, decl.initializer)
+            if (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer)) {
+              localFns.set(decl.name.text, decl.initializer)
+            }
+          }
+        }
+      }
+    }
+
+    const inspectExpr = (root: ts.Node) => {
+      walkNode(root, (node) => {
+        if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
+        const methodName = node.expression.name.text
+        if (methodName === "route" && node.arguments.length >= 2) {
+          const sub = readStaticString(node.arguments[0])
+          const child = unwrapExpr(node.arguments[1]!)
+          if (sub === null || !ts.isIdentifier(child)) return
+          const nextPrefix = joinRoutePath(prefix, sub)
+          if (localConsts.has(child.text)) {
+            inspectRouter(filePath, child.text, nextPrefix)
+            return
+          }
+          const imp = namedImports.get(child.text)
+          const targetFile = imp ? resolveTsFile(filePath, imp.specifier) : null
+          if (imp && targetFile) inspectRouter(targetFile, imp.imported, nextPrefix)
+          return
+        }
+        const isGetCall = methodName === "get" && node.arguments.length >= 2
+        const isOnGetCall =
+          methodName === "on"
+          && node.arguments.length >= 3
+          && (() => {
+            const first = unwrapExpr(node.arguments[0]!)
+            const single = readStaticString(first)
+            if (single) return single.toUpperCase() === "GET"
+            return (
+              ts.isArrayLiteralExpression(first)
+              && first.elements.some((el) => readStaticString(el)?.toUpperCase() === "GET")
+            )
+          })()
+        if (!isGetCall && !isOnGetCall) return
+
+        const localPath = readStaticString(node.arguments[isGetCall ? 0 : 1])
+        if (!localPath?.startsWith("/")) return
+        const fullPath = joinRoutePath(prefix, localPath)
+        if (!fullPath.startsWith("/api/community/")) return
+
+        const handlerArgs = node.arguments.slice(isGetCall ? 1 : 2)
+        if (handlerArgs.some((arg) => handlerServesBinaryMedia(arg, localFns))) {
+          mediaRoutes.add(fullPath)
+        }
+      })
+    }
+
+    const init = localConsts.get(symbol)
+    if (init) inspectExpr(init)
+    for (const stmt of sf.statements) {
+      if (!ts.isExpressionStatement(stmt) || !ts.isCallExpression(stmt.expression)) continue
+      let cur: ts.Expression = stmt.expression
+      while (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression)) {
+        cur = cur.expression.expression
+      }
+      if (ts.isIdentifier(cur) && cur.text === symbol) inspectExpr(stmt.expression)
+    }
+  }
+
+  inspectRouter(resolve(apiSrcDir, "app.ts"), "app", "")
+  return [...mediaRoutes].sort()
+}

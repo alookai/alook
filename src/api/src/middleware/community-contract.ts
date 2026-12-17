@@ -17,7 +17,7 @@ export function isCommunityMediaReadRequest(request: Request): boolean {
     /\/(?:users|servers|bots)\/[^/]+\/(?:avatar|icon)$/.test(path)
     || /^\/api\/community\/invites\/[^/]+\/(?:icon|avatars\/[^/]+)$/.test(path)
     || /^\/api\/community\/share-image\/avatar\//.test(path)
-    || /^\/api\/community\/pages\/[^/]+\/cover$/.test(path)
+    || /^\/api\/community\/pages\/[^/]+\/(?:cover|assets\/[^/]+)$/.test(path)
     || /^\/api\/community\/memes\/builtin\/[^/]+$/.test(path)
     || /\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/.test(path)
   )

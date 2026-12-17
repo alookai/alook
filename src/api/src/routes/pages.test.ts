@@ -512,6 +512,7 @@ describe("pages & public-pages routes", () => {
       title: "Launch Deck",
       createdAt: "2026-12-16T05:00:00.000Z",
     }
+    mockGetReadablePage.mockResolvedValue(slidesPage)
     mockGetReadableResource.mockResolvedValue(slidesPage)
     mockGetOwnedPage.mockResolvedValue(slidesPage)
     mockDeleteOwnedPage.mockResolvedValue({ id: slidesPage.id })
@@ -559,6 +560,18 @@ describe("pages & public-pages routes", () => {
     )
     expect(badAsset.status).toBe(415)
 
+    // Reject POST /:id/assets without contract header (400)
+    const uploadWithoutHeader = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/assets",
+      {
+        method: "POST",
+        headers: { Cookie: humanCookie(), "Content-Type": "image/png" },
+        body: png1x1,
+      },
+      env,
+    )
+    expect(uploadWithoutHeader.status).toBe(400)
+
     // Upload valid PNG asset
     const uploadAsset = await app.request(
       "https://alook.ai/api/community/pages/page_slides_1/assets",
@@ -574,19 +587,39 @@ describe("pages & public-pages routes", () => {
     expect(assetJson.path).toMatch(/^\.\/assets\/[0-9a-f]{16}\.png$/)
     expect(assetJson.contentType).toBe("image/png")
 
-    // Serve asset with private immutable Cache-Control (B3) + 304 on If-None-Match
-    const readAsset = await app.request(
-      `https://alook.ai${assetJson.url}`,
-      { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+    // Browser <img> GET & HEAD without X-Alook-Community-Contract header MUST succeed (200 + bytes + private immutable cache)
+    const browserReadAsset = await app.request(
+      `https://alook.ai${assetJson.url}?sourceMessageId=msg_1`,
+      { method: "GET", headers: { Cookie: humanCookie() } },
       env,
     )
-    expect(readAsset.status).toBe(200)
-    expect(readAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
-    expect(readAsset.headers.get("content-type")).toBe("image/png")
-    const assetEtag = readAsset.headers.get("etag")!
+    expect(browserReadAsset.status).toBe(200)
+    expect(browserReadAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(browserReadAsset.headers.get("content-type")).toBe("image/png")
+    expect(browserReadAsset.headers.get("vary")).toContain("Authorization")
+    expect(new Uint8Array(await browserReadAsset.arrayBuffer())).toEqual(new Uint8Array(png1x1))
+
+    const browserHeadAsset = await app.request(
+      `https://alook.ai${assetJson.url}?sourceMessageId=msg_1`,
+      { method: "HEAD", headers: { Cookie: humanCookie() } },
+      env,
+    )
+    expect(browserHeadAsset.status).toBe(200)
+    expect(browserHeadAsset.headers.get("content-type")).toBe("image/png")
+
+    // Explicit wrong contract version on GET /:id/assets/:name MUST still return 400
+    const wrongContractAsset = await app.request(
+      `https://alook.ai${assetJson.url}`,
+      { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1) } },
+      env,
+    )
+    expect(wrongContractAsset.status).toBe(400)
+
+    // Serve asset with private immutable Cache-Control (B3) + 304 on If-None-Match (without contract header)
+    const assetEtag = browserReadAsset.headers.get("etag")!
     const cachedAsset = await app.request(
       `https://alook.ai${assetJson.url}`,
-      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": assetEtag, [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": assetEtag } },
       env,
     )
     expect(cachedAsset.status).toBe(304)
