@@ -38,6 +38,36 @@ export function SignInEmailField({
   )
 }
 
+export function SignInPasswordField({
+  password,
+  invalid,
+  onChange,
+}: {
+  password: string
+  invalid?: boolean
+  onChange: React.ChangeEventHandler<HTMLInputElement>
+}) {
+  return (
+    <Field>
+      <FieldLabel htmlFor="password" className="sr-only">
+        Password
+      </FieldLabel>
+      <Input
+        id="password"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        placeholder="Password"
+        className="h-11 px-4"
+        aria-invalid={invalid || undefined}
+        value={password}
+        onChange={onChange}
+        required
+      />
+    </Field>
+  )
+}
+
 export function SignInOtpField({
   code,
   error,

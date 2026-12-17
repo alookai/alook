@@ -20,6 +20,7 @@ const mockResolveChannelAccessContext = vi.fn()
 const mockGetMessageSurfaceAccessContext = vi.fn()
 const mockSetChannelPermissionOverride = vi.fn()
 const mockClearChannelPermissionOverride = vi.fn()
+const mockDeleteChannelMember = vi.fn()
 const mockCreateAttachment = vi.fn()
 const mockCheckRateLimit = vi.fn()
 const mockResolveTargetForMember = vi.fn()
@@ -92,6 +93,8 @@ vi.mock("@alook/shared/db", async () => {
           mockSetChannelPermissionOverride(...args),
         clearChannelPermissionOverride: (...args: unknown[]) =>
           mockClearChannelPermissionOverride(...args),
+        deleteChannelMemberAndChildParticipants: (...args: unknown[]) =>
+          mockDeleteChannelMember(...args),
       },
       communityAttachment: {
         ...actual.queries.communityAttachment,
@@ -305,6 +308,14 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       makeEnv(),
     )
     expect(nonPinnableRes.status).toBe(400)
+
+    const dmLeaveRes = await app.request(
+      "https://alook.ai/api/community/channels/dm_1/members/human_1",
+      { method: "DELETE", headers: humanHeaders() },
+      makeEnv(),
+    )
+    expect(dmLeaveRes.status).toBe(400)
+    expect(mockDeleteChannelMember).not.toHaveBeenCalled()
   })
 
   it("sets and deletes channel permissions and notifies evicted user when permission is none", async () => {

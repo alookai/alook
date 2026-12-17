@@ -171,10 +171,7 @@ export function handleClientFocusSet(
   const mySeq = focusState.seq
 
   return (async () => {
-    const db = createDb(context.env.DB)
-    const primaryDb = typeof context.env.DB.withSession === "function"
-      ? createPrimaryDb(context.env.DB)
-      : db
+    const primaryDb = createPrimaryDb(context.env.DB)
     const requestedServerId = typeof msg.serverId === "string" && msg.serverId.length > 0 ? msg.serverId : null
     const rawChannelIds = Array.isArray(msg.channelIds)
       ? [...new Set(msg.channelIds.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, MAX_FOCUSED_CHANNELS_PER_SOCKET)
@@ -250,7 +247,7 @@ export function handleClientFocusSet(
             .then((ids) => { serverOnlineIds = ids }),
           withD1Retry(
             () => queries.communityMachine.listServerBotPresenceAndStatuses(
-              typeof context.env.DB.withSession === "function" ? createPrimaryDb(context.env.DB) : db,
+              createPrimaryDb(context.env.DB),
               authorizedServerId,
             ),
             { route: "ws-do:focus-server-bot-statuses" },
@@ -421,149 +418,134 @@ export async function evictRevokedFocusForControlEvents(
   }
 
   try {
-    await applyRevokedFocusEviction(context, targetUserId, userSockets, revokedServerIds, leftServerIds, joinedServerIds, revokedChannelIds, recheckFocusedChannels)
-  } finally {
-    for (const release of releaseBarriers) release()
-  }
-}
-
-async function applyRevokedFocusEviction(
-  context: WsDurableContext,
-  targetUserId: string,
-  userSockets: WebSocket[],
-  revokedServerIds: Set<string>,
-  leftServerIds: Set<string>,
-  joinedServerIds: Set<string>,
-  revokedChannelIds: Set<string>,
-  recheckFocusedChannels: boolean,
-): Promise<void> {
-  const candidateChannelIds = new Set<string>()
-  let hasAffectedServerFocus = false
-  for (const ws of userSockets) {
-    const attachment = ws.deserializeAttachment() as UserConnectionState
-    if (attachment.focusedServerId && revokedServerIds.has(attachment.focusedServerId)) {
-      hasAffectedServerFocus = true
-    }
-    for (const channelId of attachment.focusedChannelIds ?? []) {
-      if (!revokedChannelIds.has(channelId)) {
-        candidateChannelIds.add(channelId)
+    const candidateChannelIds = new Set<string>()
+    let hasAffectedServerFocus = false
+    for (const ws of userSockets) {
+      const attachment = ws.deserializeAttachment() as UserConnectionState
+      if (attachment.focusedServerId && revokedServerIds.has(attachment.focusedServerId)) {
+        hasAffectedServerFocus = true
+      }
+      for (const channelId of attachment.focusedChannelIds ?? []) {
+        if (!revokedChannelIds.has(channelId)) {
+          candidateChannelIds.add(channelId)
+        }
       }
     }
-  }
 
-  if (recheckFocusedChannels && candidateChannelIds.size > 0) {
-    try {
-      const db = typeof context.env.DB.withSession === "function"
-        ? createPrimaryDb(context.env.DB)
-        : createDb(context.env.DB)
-      const now = Date.now()
-      const readableRows = await withD1Retry(
-        () => queries.communityChannel.listReadableChannelsForUser(db, targetUserId, [...candidateChannelIds]),
-        { route: "ws-do:evict-revoked-focus" },
-      )
-      context.channelAccessCache.setReadable(targetUserId, readableRows, now)
-      const readableSet = new Set(readableRows.map((row) => row.id))
-      for (const channelId of candidateChannelIds) {
-        if (!readableSet.has(channelId)) {
+    if (recheckFocusedChannels && candidateChannelIds.size > 0) {
+      try {
+        const db = createPrimaryDb(context.env.DB)
+        const now = Date.now()
+        const readableRows = await withD1Retry(
+          () => queries.communityChannel.listReadableChannelsForUser(db, targetUserId, [...candidateChannelIds]),
+          { route: "ws-do:evict-revoked-focus" },
+        )
+        context.channelAccessCache.setReadable(targetUserId, readableRows, now)
+        const readableSet = new Set(readableRows.map((row) => row.id))
+        for (const channelId of candidateChannelIds) {
+          if (!readableSet.has(channelId)) {
+            revokedChannelIds.add(channelId)
+          }
+        }
+      } catch (err) {
+        context.log.warn("evictRevokedFocus: channel recheck failed; failing closed", {
+          targetUserId,
+          err: String(err),
+        })
+        for (const channelId of candidateChannelIds) {
           revokedChannelIds.add(channelId)
         }
       }
-    } catch (err) {
-      context.log.warn("evictRevokedFocus: channel recheck failed; failing closed", {
-        targetUserId,
-        err: String(err),
-      })
-      for (const channelId of candidateChannelIds) {
-        revokedChannelIds.add(channelId)
+    }
+
+    if (
+      !hasAffectedServerFocus
+      && leftServerIds.size === 0
+      && joinedServerIds.size === 0
+      && revokedChannelIds.size === 0
+    ) return
+
+    const unregisteredServerIds = new Set<string>()
+    const unregisteredChannelIds = new Set<string>()
+
+    for (const ws of userSockets) {
+      const current = ws.deserializeAttachment() as ConnectionState
+      if (current?.type !== "user" || !current.authenticated || current.userId !== targetUserId) continue
+
+      let changed = false
+      let nextServerId = current.focusedServerId ?? null
+      if (nextServerId && revokedServerIds.has(nextServerId)) {
+        unregisteredServerIds.add(nextServerId)
+        nextServerId = null
+        changed = true
       }
-    }
-  }
 
-  if (
-    !hasAffectedServerFocus
-    && leftServerIds.size === 0
-    && joinedServerIds.size === 0
-    && revokedChannelIds.size === 0
-  ) return
-
-  const unregisteredServerIds = new Set<string>()
-  const unregisteredChannelIds = new Set<string>()
-
-  for (const ws of userSockets) {
-    const current = ws.deserializeAttachment() as ConnectionState
-    if (current?.type !== "user" || !current.authenticated || current.userId !== targetUserId) continue
-
-    let changed = false
-    let nextServerId = current.focusedServerId ?? null
-    if (nextServerId && revokedServerIds.has(nextServerId)) {
-      unregisteredServerIds.add(nextServerId)
-      nextServerId = null
-      changed = true
-    }
-
-    const currentChannels = current.focusedChannelIds ?? []
-    let nextChannelIds = currentChannels
-    if (currentChannels.some((id) => revokedChannelIds.has(id))) {
-      nextChannelIds = []
-      for (const id of currentChannels) {
-        if (revokedChannelIds.has(id)) {
-          unregisteredChannelIds.add(id)
-        } else {
-          nextChannelIds.push(id)
+      const currentChannels = current.focusedChannelIds ?? []
+      let nextChannelIds = currentChannels
+      if (currentChannels.some((id) => revokedChannelIds.has(id))) {
+        nextChannelIds = []
+        for (const id of currentChannels) {
+          if (revokedChannelIds.has(id)) {
+            unregisteredChannelIds.add(id)
+          } else {
+            nextChannelIds.push(id)
+          }
         }
+        changed = true
       }
-      changed = true
+
+      if (changed) {
+        ws.serializeAttachment({
+          ...current,
+          focusedServerId: nextServerId,
+          focusedChannelIds: nextChannelIds,
+        } as ConnectionState)
+      }
     }
 
-    if (changed) {
-      ws.serializeAttachment({
-        ...current,
-        focusedServerId: nextServerId,
-        focusedChannelIds: nextChannelIds,
-      } as ConnectionState)
+    const operations: Promise<unknown>[] = []
+    for (const serverId of leftServerIds) {
+      unregisteredServerIds.delete(serverId)
+      operations.push(postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false, false, { removeOnline: true }))
     }
-  }
-
-  const operations: Promise<unknown>[] = []
-  for (const serverId of leftServerIds) {
-    unregisteredServerIds.delete(serverId)
-    operations.push(postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false, false, { removeOnline: true }))
-  }
-  if (joinedServerIds.size > 0) {
-    const serverIdsToJoin = [...joinedServerIds]
-    operations.push(runSerializedPresenceOp(context, targetUserId, async () => {
-      if (!hasLiveUserSocket(context, targetUserId)) return
-      await settleInBatches(serverIdsToJoin, async (serverId) => {
-        await postServerRoomPresenceChange(context, serverId, targetUserId, true)
-      }, context.subrequestBatchSize)
-    }))
-  }
-  for (const serverId of unregisteredServerIds) {
-    const stillFocused = context.ctx.getWebSockets().some((ws) => {
-      const attachment = ws.deserializeAttachment() as ConnectionState
-      return attachment?.type === "user"
-        && attachment.authenticated
-        && attachment.userId === targetUserId
-        && attachment.focusedServerId === serverId
-    })
-    if (!stillFocused) {
-      operations.push(postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false))
+    if (joinedServerIds.size > 0) {
+      const serverIdsToJoin = [...joinedServerIds]
+      operations.push(runSerializedPresenceOp(context, targetUserId, async () => {
+        if (!hasLiveUserSocket(context, targetUserId)) return
+        await settleInBatches(serverIdsToJoin, async (serverId) => {
+          await postServerRoomPresenceChange(context, serverId, targetUserId, true)
+        }, context.subrequestBatchSize)
+      }))
     }
-  }
-  for (const channelId of unregisteredChannelIds) {
-    const stillFocused = context.ctx.getWebSockets().some((ws) => {
-      const attachment = ws.deserializeAttachment() as ConnectionState
-      return attachment?.type === "user"
-        && attachment.authenticated
-        && attachment.userId === targetUserId
-        && Boolean(attachment.focusedChannelIds?.includes(channelId))
-    })
-    if (!stillFocused) {
-      operations.push(postRoomFocus(context, channelRoomDoName(channelId), targetUserId, false))
+    for (const serverId of unregisteredServerIds) {
+      const stillFocused = context.ctx.getWebSockets().some((ws) => {
+        const attachment = ws.deserializeAttachment() as ConnectionState
+        return attachment?.type === "user"
+          && attachment.authenticated
+          && attachment.userId === targetUserId
+          && attachment.focusedServerId === serverId
+      })
+      if (!stillFocused) {
+        operations.push(postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false))
+      }
     }
-  }
-  if (operations.length > 0) {
-    await Promise.allSettled(operations)
+    for (const channelId of unregisteredChannelIds) {
+      const stillFocused = context.ctx.getWebSockets().some((ws) => {
+        const attachment = ws.deserializeAttachment() as ConnectionState
+        return attachment?.type === "user"
+          && attachment.authenticated
+          && attachment.userId === targetUserId
+          && Boolean(attachment.focusedChannelIds?.includes(channelId))
+      })
+      if (!stillFocused) {
+        operations.push(postRoomFocus(context, channelRoomDoName(channelId), targetUserId, false))
+      }
+    }
+    if (operations.length > 0) {
+      await Promise.allSettled(operations)
+    }
+  } finally {
+    for (const release of releaseBarriers) release()
   }
 }
 

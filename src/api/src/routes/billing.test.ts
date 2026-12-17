@@ -11,6 +11,17 @@ const mockCreateCheckout = vi.fn()
 const mockCreatePortal = vi.fn()
 const mockCancelScheduledChange = vi.fn()
 const mockRecordWebhookEvent = vi.fn()
+const mockGetCoMemberUserIds = vi.fn()
+const mockGetVisibleBotCoMemberUserIds = vi.fn()
+const mockGetFriendUserIds = vi.fn()
+const mockListDmPeerUserIds = vi.fn()
+const mockListGroupDmPeerUserIds = vi.fn()
+const mockGetBotOwnedBy = vi.fn()
+const mockGetBilling = vi.fn()
+const mockGetEffectivePlan = vi.fn()
+const mockGetDefaultPlan = vi.fn()
+const mockApplyBillingPlan = vi.fn()
+const mockListPrices = vi.fn()
 
 vi.mock("../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -43,12 +54,36 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.billing,
         recordAnalyticsConsent: (...args: unknown[]) => mockRecordAnalyticsConsent(...args),
         recordWebhookEvent: (...args: unknown[]) => mockRecordWebhookEvent(...args),
+        getBilling: (...args: unknown[]) => mockGetBilling(...args),
+        getEffectivePlan: (...args: unknown[]) => mockGetEffectivePlan(...args),
+        getDefaultPlan: (...args: unknown[]) => mockGetDefaultPlan(...args),
+        applyBillingPlan: (...args: unknown[]) => mockApplyBillingPlan(...args),
+        listPrices: (...args: unknown[]) => mockListPrices(...args),
+      },
+      communityMember: {
+        ...actual.queries.communityMember,
+        getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
+        getVisibleBotCoMemberUserIds: (...args: unknown[]) => mockGetVisibleBotCoMemberUserIds(...args),
+      },
+      communityFriendship: {
+        ...actual.queries.communityFriendship,
+        getFriendUserIds: (...args: unknown[]) => mockGetFriendUserIds(...args),
+      },
+      communityDm: {
+        ...actual.queries.communityDm,
+        listDmPeerUserIds: (...args: unknown[]) => mockListDmPeerUserIds(...args),
+        listGroupDmPeerUserIds: (...args: unknown[]) => mockListGroupDmPeerUserIds(...args),
+      },
+      communityBot: {
+        ...actual.queries.communityBot,
+        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
       },
     },
   }
 })
 
 import { app } from "../app"
+import { reconcileBilling } from "../services/billing/reconcile"
 import {
   API_ANALYTICS_CONSENT_PROOF_COOKIE,
   createAnalyticsConsentProof,
@@ -253,5 +288,24 @@ describe("billing and stripe/webhook routes", () => {
     )
     expect(goodSigRes.status).toBe(200)
     await expect(goodSigRes.json()).resolves.toEqual({ received: true })
+  })
+
+  it("uses getVisibleBotCoMemberUserIds (never getCoMemberUserIds) when billing downgrade deactivates a bot", async () => {
+    const reconcileEnv = { ...env, WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true })) } as unknown as Fetcher } as ApiEnv
+    mockGetBilling.mockResolvedValueOnce({ userId: "u_owner", customerId: null, subscriptionId: null, subscription: null, checkoutAttempt: null })
+    mockGetEffectivePlan.mockResolvedValueOnce({ plan: { id: "pro", displayName: "Pro" }, isFounder: false })
+    mockGetUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
+    mockListPrices.mockResolvedValueOnce([])
+    mockGetDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
+    mockApplyBillingPlan.mockResolvedValueOnce({ applied: true, deactivatedBotIds: ["bot_hidden"], disconnectedMachines: [] })
+    mockGetBotOwnedBy.mockResolvedValue({ id: "bot_hidden", isActive: false, machineId: null })
+    mockGetVisibleBotCoMemberUserIds.mockResolvedValueOnce(["u_allowed_member"])
+    mockGetFriendUserIds.mockResolvedValueOnce([])
+    mockListDmPeerUserIds.mockResolvedValueOnce([])
+    mockListGroupDmPeerUserIds.mockResolvedValueOnce([])
+
+    expect(await reconcileBilling({} as never, {} as never, reconcileEnv, "u_owner")).toBe("applied")
+    expect(mockGetVisibleBotCoMemberUserIds).toHaveBeenCalledWith(expect.anything(), "bot_hidden")
+    expect(mockGetCoMemberUserIds).not.toHaveBeenCalled()
   })
 })

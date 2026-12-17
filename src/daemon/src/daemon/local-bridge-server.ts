@@ -9,6 +9,7 @@ import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
+import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import type { Logger } from "../logger.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
@@ -117,31 +118,10 @@ async function prepareUnixSocketPath(
     return false;
   }
   try {
-    const existingParent = fs.lstatSync(parentDir);
-    if (existingParent.isSymbolicLink() || !existingParent.isDirectory()) {
-      logger?.warn("local bridge parent dir is not a private directory; refusing bind", {
-        socketPath,
-      });
-      return false;
-    }
+    ensurePrivateDir(parentDir, { label: "local bridge parent dir" });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw err;
-    }
-  }
-  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(parentDir, 0o700);
-  const dirStat = fs.lstatSync(parentDir);
-  if (
-    !dirStat.isDirectory()
-    || dirStat.isSymbolicLink()
-    || (process.platform !== "win32"
-      && ((dirStat.mode & 0o077) !== 0
-        || (typeof process.getuid === "function" && dirStat.uid !== process.getuid())))
-  ) {
-    logger?.warn("local bridge parent dir does not satisfy 0700 private ownership; refusing bind", {
-      socketPath,
-    });
+    if ((err as NodeJS.ErrnoException).code) throw err;
+    logger?.warn(err instanceof Error ? err.message : String(err), { socketPath });
     return false;
   }
 

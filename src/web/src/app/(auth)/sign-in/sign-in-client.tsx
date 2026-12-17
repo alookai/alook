@@ -21,15 +21,12 @@ import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
-  Field,
   FieldError,
   FieldGroup,
-  FieldLabel,
   FieldSeparator,
 } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
+import { SignInEmailField, SignInOtpField, SignInPasswordField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
 import { SignInTermsNotice } from "./sign-in-terms"
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
@@ -481,15 +478,12 @@ function SignInForm({
     setLoading(false)
   }
 
-  async function localPasswordSignIn(targetEmail: string, targetPassword: string) {
+  async function runEmailSignIn(run: () => Promise<string | null>) {
     setEmailError("")
     setLoading(true)
-    const { error: signInErr } = await signIn.email(
-      { email: targetEmail, password: targetPassword },
-      { onError: () => {} },
-    )
-    if (signInErr) {
-      setEmailError(signInErr.message ?? "Invalid email or password")
+    const errorMessage = await run()
+    if (errorMessage) {
+      setEmailError(errorMessage)
       setLoading(false)
       return
     }
@@ -498,33 +492,25 @@ function SignInForm({
     window.location.href = postLoginUrl
   }
 
-  async function devSignIn(targetEmail: string) {
-    setEmailError("")
-    setLoading(true)
-    const { error: signInErr } = await signIn.email(
-      { email: targetEmail, password: DEV_PASSWORD },
-      { onError: () => {} },
-    )
-    if (signInErr) {
+  const localPasswordSignIn = (targetEmail: string, targetPassword: string) =>
+    runEmailSignIn(async () => {
+      const { error } = await signIn.email({ email: targetEmail, password: targetPassword }, { onError: () => {} })
+      return error ? (error.message ?? "Invalid email or password") : null
+    })
+
+  const devSignIn = (targetEmail: string) =>
+    runEmailSignIn(async () => {
+      const { error: signInErr } = await signIn.email({ email: targetEmail, password: DEV_PASSWORD }, { onError: () => {} })
+      if (!signInErr) return null
       if (signInErr.code === "ACCOUNT_DELETED") {
-        setEmailError(signInErr.message ?? "This account has been deleted and cannot sign in.")
-        setLoading(false)
-        return
+        return signInErr.message ?? "This account has been deleted and cannot sign in."
       }
       const { error: signUpErr } = await signUp.email(
         { name: targetEmail.split("@")[0], email: targetEmail, password: DEV_PASSWORD },
         { onError: () => {} },
       )
-      if (signUpErr) {
-        setEmailError(signUpErr.message ?? "Failed to sign in")
-        setLoading(false)
-        return
-      }
-    }
-    rememberLastLoginMethod("email")
-    setLastUsedMethod("email")
-    window.location.href = postLoginUrl
-  }
+      return signUpErr ? (signUpErr.message ?? "Failed to sign in") : null
+    })
 
   const isCoolingDown = retryAfter != null
   const emailFeedback = isCoolingDown
@@ -732,26 +718,14 @@ function SignInForm({
                         }}
                       />
                       {!isProd && localPasswordRequired ? (
-                        <Field>
-                          <FieldLabel htmlFor="password" className="sr-only">
-                            Password
-                          </FieldLabel>
-                          <Input
-                            id="password"
-                            name="password"
-                            type="password"
-                            autoComplete="current-password"
-                            placeholder="Password"
-                            className="h-11 px-4"
-                            aria-invalid={Boolean(emailError) || undefined}
-                            value={password}
-                            onChange={(event) => {
-                              setPassword(event.target.value)
-                              setEmailError("")
-                            }}
-                            required
-                          />
-                        </Field>
+                        <SignInPasswordField
+                          password={password}
+                          invalid={Boolean(emailError)}
+                          onChange={(event) => {
+                            setPassword(event.target.value)
+                            setEmailError("")
+                          }}
+                        />
                       ) : null}
                       {turnstileEnabled ? (
                         <TurnstileSlot

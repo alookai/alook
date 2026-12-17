@@ -42,37 +42,34 @@ export function ensurePrivateDir(dirPath: string): void {
   }
 }
 
-function writePrivateFile(filePath: string, content: string): void {
-  ensurePrivateDir(dirname(filePath));
+function assertPrivateRegularFile(filePath: string, label: string, allowMissing = false): void {
+  let stat: ReturnType<typeof lstatSync>;
   try {
-    const stat = lstatSync(filePath);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw new Error(`Refusing non-regular self-hosted file: ${filePath}`);
-    }
+    stat = lstatSync(filePath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if (allowMissing && (err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
   }
-  writeFileSync(filePath, content, { mode: 0o600 });
-  if (process.platform !== "win32") {
-    chmodSync(filePath, 0o600);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`Refusing non-regular ${label}: ${filePath}`);
+  }
+  if (process.platform !== "win32" && typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+    throw new Error(`${label} not owned by current user: ${filePath}`);
   }
 }
 
+function writePrivateFile(filePath: string, content: string): void {
+  ensurePrivateDir(dirname(filePath));
+  assertPrivateRegularFile(filePath, "self-hosted file", true);
+  writeFileSync(filePath, content, { mode: 0o600 });
+  if (process.platform !== "win32") chmodSync(filePath, 0o600);
+}
+
 function readExistingOwnerPassword(passwordPath: string): string {
-  const stat = lstatSync(passwordPath);
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error(`Refusing non-regular owner password file: ${passwordPath}`);
-  }
-  if (process.platform !== "win32") {
-    if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
-      throw new Error(`Owner password file not owned by current user: ${passwordPath}`);
-    }
-    chmodSync(passwordPath, 0o600);
-  }
+  assertPrivateRegularFile(passwordPath, "owner password file");
+  if (process.platform !== "win32") chmodSync(passwordPath, 0o600);
   const existing = readFileSync(passwordPath, "utf-8").trim();
-  if (!existing) {
-    throw new Error(`Owner password file is empty: ${passwordPath}`);
-  }
+  if (!existing) throw new Error(`Owner password file is empty: ${passwordPath}`);
   return existing;
 }
 

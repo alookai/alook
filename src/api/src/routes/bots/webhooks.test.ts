@@ -82,6 +82,8 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
 })
 
 import { app } from "../../app"
+import { encryptOutboundImCreds } from "../../services/bot-im-control"
+import { executeCreateBotWebhook, executeUpdateBotWebhook } from "../../services/bot-webhook-mutations"
 
 const SECRET = "bots-webhooks-test-secret"
 const ENCRYPTION_KEY = "bots-webhooks-enc-key-32-bytes-ok"
@@ -737,5 +739,44 @@ describe("community bots webhook and IM trigger routes", () => {
     await expect(testRes.json()).resolves.toMatchObject({
       delivery: { id: "whd_test_1", eventType: "test", status: "dispatched" },
     })
+  })
+
+  it("requires Feishu verificationToken with encryptKey, preserves feishuVerifiedAtMs on no-op update, and clears it on rotation", async () => {
+    const feishuEnv = makeEnv(undefined, { ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64") })
+    const encryptKey = "feishu-encrypt-secret-key"
+    const outboundCredsEnc = await encryptOutboundImCreds(feishuEnv, {
+      platform: "feishu", appId: "cli_123", appSecret: "app_sec", verificationToken: "vt_123", encryptKey,
+    })
+    const verifiedWebhook = makeWebhookRow({
+      id: "wh_fs_1", name: "Feishu", provider: "feishu", category: "im", signingSecretEnc: null, outboundCredsEnc,
+      config: { ...DEFAULT_BOT_IM_CONFIG, feishuAppId: "cli_123", feishuVerifiedAtMs: 1_700_000_000_000 }, instruction: "",
+    })
+    mockUpdateBotWebhook.mockImplementation(async (_db, _owner, _bot, _id, patch: { config?: unknown }) => ({
+      ...verifiedWebhook, config: (patch.config as StoredBotWebhook["config"]) ?? verifiedWebhook.config,
+    }))
+
+    const createMissingVt = await executeCreateBotWebhook(
+      feishuEnv, {} as never, { url: "https://alook.ai/api/community/bots/bot-1/webhooks" }, "owner-1", { id: "bot-1", machineId: null },
+      { name: "Feishu", provider: "feishu", feishuAppId: "cli_123", feishuAppSecret: "app_sec", feishuEncryptKey: "enc_only" } as never,
+    )
+    expect(createMissingVt).toMatchObject({ ok: false, status: 400 })
+
+    const updateFeishu = (feishuEncryptKey: string) => {
+      mockUpdateBotWebhook.mockClear()
+      mockGetBotWebhookById.mockResolvedValueOnce(verifiedWebhook)
+      return executeUpdateBotWebhook(
+        feishuEnv, {} as never, { url: "https://alook.ai/api/community/bots/bot-1/webhooks/wh_fs_1" },
+        "owner-1", { id: "bot-1", machineId: null }, "wh_fs_1", { feishuEncryptKey },
+      )
+    }
+
+    expect((await updateFeishu(encryptKey)).ok).toBe(true)
+    expect(mockUpdateBotWebhook).toHaveBeenCalledWith(expect.anything(), "owner-1", "bot-1", "wh_fs_1", expect.objectContaining({ hasConfig: false }))
+
+    expect((await updateFeishu("new-encrypt-key")).ok).toBe(true)
+    expect(mockUpdateBotWebhook).toHaveBeenCalledWith(
+      expect.anything(), "owner-1", "bot-1", "wh_fs_1",
+      expect.objectContaining({ hasConfig: true, config: expect.objectContaining({ feishuVerifiedAtMs: null }) }),
+    )
   })
 })

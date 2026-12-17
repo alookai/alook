@@ -923,4 +923,19 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(unauthRes.status).toBe(401)
   })
+
+  it("hides internal error details on POST /api/community/daemon/activate", async () => {
+    mockTransitionMachineSessionEpoch.mockRejectedValueOnce(new Error("SQLITE_CONSTRAINT: secret table internal_tokens"))
+    const res = await app.request(
+      "https://alook.ai/api/community/daemon/activate",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer cmt_pairing_token_1234567890", "Content-Type": "application/json" },
+        body: JSON.stringify({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: "a".repeat(64) }),
+      },
+      makeEnv(),
+    )
+    expect(res.status).toBe(500)
+    await expect(res.json()).resolves.toEqual({ error: "activate failed" })
+  })
 })

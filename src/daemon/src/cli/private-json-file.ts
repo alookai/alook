@@ -2,9 +2,44 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 
-export function ensurePrivateDir(dir: string): void {
+export interface EnsurePrivateDirOptions {
+  label?: string;
+  allowMissing?: boolean;
+  createError?: (reason: "not_dir" | "owner" | "writable" | "mode", defaultMessage: string) => Error;
+}
+
+export function ensurePrivateDir(dir: string, options: EnsurePrivateDirOptions = {}): void {
+  const label = options.label ?? "private directory";
+  const fail = (reason: "not_dir" | "owner" | "writable" | "mode", message: string): never => {
+    throw options.createError ? options.createError(reason, message) : new Error(message);
+  };
+  const verify = (stat: fs.Stats, tighten: boolean): void => {
+    if (stat.isSymbolicLink() || !stat.isDirectory()) fail("not_dir", `refusing non-directory ${label}: ${dir}`);
+    if (process.platform === "win32") return;
+    if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+      fail("owner", `${label} is not owned by current user: ${dir}`);
+    }
+    if ((stat.mode & 0o022) !== 0) fail("writable", `refusing group/world-writable ${label}: ${dir}`);
+    if ((stat.mode & 0o077) !== 0) {
+      if (!tighten) fail("mode", `${label} failed 0700 ownership check: ${dir}`);
+      fs.chmodSync(dir, 0o700);
+    }
+  };
+
+  let existing: fs.Stats | null = null;
+  try {
+    existing = fs.lstatSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (existing) {
+    verify(existing, true);
+    return;
+  }
+  if (options.allowMissing) return;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
+  if (process.platform !== "win32") fs.chmodSync(dir, 0o700);
+  verify(fs.lstatSync(dir), false);
 }
 
 export function syncDirectory(dir: string): void {

@@ -16,6 +16,7 @@ import {
   getApi,
 } from "./cli-runtime.js";
 import { registerMessageSendCommand } from "./cli-message-send.js";
+import { ensurePrivateDir } from "./private-json-file.js";
 
 const CLIENT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
@@ -167,45 +168,21 @@ function assertSafeDownloadSegment(value: string, label: string): string {
 export async function resolvePrivateAttachmentDownloadBaseDir(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
-  const fs = await import("fs");
   const os = await import("os");
   const pathMod = await import("path");
   const root = pathMod.resolve(env.ALOOK_DATA_DIR?.trim() || pathMod.join(os.homedir(), ".alook"));
   const dir = pathMod.resolve(root, "downloads");
-
-  const assertPrivate = (target: string, allowMissing: boolean): boolean => {
-    let stat: import("fs").Stats;
-    try {
-      stat = fs.lstatSync(target);
-    } catch (err) {
-      if (allowMissing && (err as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw err;
-    }
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new CliError("message attachment download: refusing symlinked or non-directory download root");
-    }
-    if (process.platform !== "win32") {
-      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
-        throw new CliError("message attachment download: download root is not owned by current user");
-      }
-      if ((stat.mode & 0o022) !== 0) {
-        throw new CliError("message attachment download: refusing group/world-writable download root");
-      }
-      if ((stat.mode & 0o077) !== 0) {
-        fs.chmodSync(target, 0o700);
-      }
-    }
-    return true;
+  const opts = {
+    label: "download root",
+    createError: (reason: string, msg: string) =>
+      new CliError(
+        reason === "not_dir"
+          ? "message attachment download: refusing symlinked or non-directory download root"
+          : `message attachment download: ${msg}`,
+      ),
   };
-
-  assertPrivate(root, true);
-  if (!assertPrivate(dir, true)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (process.platform !== "win32") {
-      fs.chmodSync(dir, 0o700);
-    }
-    assertPrivate(dir, false);
-  }
+  ensurePrivateDir(root, { ...opts, allowMissing: true });
+  ensurePrivateDir(dir, opts);
   return dir;
 }
 

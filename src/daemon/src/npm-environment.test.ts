@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   consumeEnvVarCaseInsensitive,
-  stripEnvVarCaseInsensitive,
   withoutNpmExecPackage,
 } from "./npm-environment.js";
 
@@ -33,13 +32,12 @@ describe("withoutNpmExecPackage", () => {
     expect(source.ALOOK_MACHINE_KEY).toBe("cmt_upper_secret");
   });
 
-  it("consumeEnvVarCaseInsensitive reads and deletes all case variants and stripEnvVarCaseInsensitive omits them", () => {
+  it("consumeEnvVarCaseInsensitive reads and deletes all case variants", () => {
     const env: NodeJS.ProcessEnv = {
       alook_machine_key: "  cmt_win_lower  ",
       ALOOK_MACHINE_KEY: "cmt_upper",
       KEEP: "ok",
     };
-    expect(stripEnvVarCaseInsensitive(env, "ALOOK_MACHINE_KEY")).toEqual({ KEEP: "ok" });
     expect(consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY", env)).toBe("cmt_win_lower");
     expect(env).toEqual({ KEEP: "ok" });
   });

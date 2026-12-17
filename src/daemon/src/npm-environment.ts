@@ -1,13 +1,3 @@
-export function stripEnvVarCaseInsensitive(
-  env: NodeJS.ProcessEnv,
-  name: string,
-): NodeJS.ProcessEnv {
-  const upper = name.toUpperCase();
-  return Object.fromEntries(
-    Object.entries(env).filter(([key]) => key.toUpperCase() !== upper),
-  );
-}
-
 export function consumeEnvVarCaseInsensitive(
   name: string,
   env: NodeJS.ProcessEnv = process.env,
