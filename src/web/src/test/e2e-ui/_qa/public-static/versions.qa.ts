@@ -197,15 +197,31 @@ test("modern two-build pair preserves unsent attachment in a visible dirty tab w
   await expect(dirtyTab.getByText("pending-note.txt")).toBeVisible()
 
   const cleanTab = await context.newPage()
-  await cleanTab.goto(`${WEB_URL}/c/me`)
+  const cleanMainFrame = cleanTab.mainFrame()
+  const visibilityEvents: Array<{ hidden: boolean; visibility: string; trusted: boolean }> = []
+  await cleanTab.exposeBinding(
+    "__alookQaRecordVisibility",
+    (source, sample: { hidden: boolean; visibility: string; trusted: boolean }) => {
+      if (source.page === cleanTab && source.frame === cleanMainFrame) {
+        visibilityEvents.push(sample)
+      }
+    },
+  )
+  await cleanTab.goto(`${WEB_URL}/c/me/friends`)
+  await expect.poll(() => new URL(cleanTab.url()).pathname).toBe("/c/me/friends")
   await expect(cleanTab.locator('meta[name="alook-web-build"]')).toHaveAttribute("content", from.mainBuildId)
   await expect.poll(() => cleanTab.evaluate(() => document.visibilityState)).toBe("visible")
   await cleanTab.evaluate(() => {
-    const events: Array<{ hidden: boolean; visibility: string; trusted: boolean }> = []
-    Reflect.set(window, "__alookQaVisibilityEvents", events)
-    document.addEventListener("visibilitychange", event => {
-      events.push({ hidden: document.hidden, visibility: document.visibilityState, trusted: event.isTrusted })
-    })
+    const record = Reflect.get(window, "__alookQaRecordVisibility") as
+      | ((sample: { hidden: boolean; visibility: string; trusted: boolean }) => void)
+      | undefined
+    document.addEventListener(
+      "visibilitychange",
+      event => {
+        record?.({ hidden: document.hidden, visibility: document.visibilityState, trusted: event.isTrusted })
+      },
+      { capture: true },
+    )
   })
 
   await phase.switchTo("Nplus1")
@@ -214,12 +230,12 @@ test("modern two-build pair preserves unsent attachment in a visible dirty tab w
   await cleanTab.evaluate(() => { window.dispatchEvent(new Event("online")) })
   await dirtyTab.bringToFront()
   await expect.poll(() => dirtyTab.evaluate(() => document.visibilityState)).toBe("visible")
-  await expect.poll(() => cleanTab.evaluate(() => {
-    const events = (Reflect.get(window, "__alookQaVisibilityEvents") as Array<{ hidden: boolean; visibility: string; trusted: boolean }> | undefined) ?? []
-    return document.hidden && events.some(event => event.hidden && event.visibility === "hidden" && event.trusted)
-  })).toBe(true)
+  await expect.poll(() =>
+    visibilityEvents.some(event => event.hidden && event.visibility === "hidden" && event.trusted),
+  ).toBe(true)
 
   await expect(cleanTab.locator('meta[name="alook-web-build"]')).toHaveAttribute("content", to.mainBuildId, { timeout: 30_000 })
+  await expect.poll(() => cleanTab.evaluate(() => document.hidden)).toBe(true)
   await expect(dirtyTab.locator('meta[name="alook-web-build"]')).toHaveAttribute("content", from.mainBuildId)
   await expect(dirtyTab.getByText("pending-note.txt")).toBeVisible()
 
@@ -232,7 +248,7 @@ test("modern two-build pair preserves unsent attachment in a visible dirty tab w
   // Verify the updated clean route is usable after returning to the foreground.
   await cleanTab.bringToFront()
   await expect.poll(() => cleanTab.evaluate(() => document.visibilityState)).toBe("visible")
-  expect(new URL(cleanTab.url()).pathname).toBe("/c/me")
+  await expect.poll(() => new URL(cleanTab.url()).pathname).toBe("/c/me/friends")
   await expect(cleanTab.getByTestId(tid.userBarName)).toHaveText(actors.userName("alice"))
   await expect(cleanTab.getByTestId(tid.userSettingsOpen)).toBeVisible()
 
