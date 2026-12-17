@@ -9,6 +9,7 @@ import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionIt
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
 import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
 import { replaceIncludedWorkThreads } from "./work-thread-attention"
+import { runWorkChannelsMarkedReadHooks } from "../community/work/work-lifecycle-hooks"
 import { readCommunityCollectionRow } from "./write"
 
 export function ingestReadStateSnapshot(
@@ -146,6 +147,7 @@ export function publishCommunityConversationReadState(
         replaceRows(registry, "readStateClock", [{ id: "account", revision }], () => true)
         void afterCanonicalWrites(registry, () => {
           projectConfirmedAttention(registry, changedReads)
+          if (changedReads.size > 0) runWorkChannelsMarkedReadHooks([...changedReads])
           if (queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined) {
             queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), { revision })
           }
@@ -155,7 +157,10 @@ export function publishCommunityConversationReadState(
       return "published" as const
     }
     upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
-    void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+    void afterCanonicalWrites(registry, () => {
+      projectConfirmedAttention(registry, changedReads)
+      if (changedReads.size > 0) runWorkChannelsMarkedReadHooks([...changedReads])
+    })
     return "published" as const
   })
 }
@@ -635,6 +640,7 @@ export function ingestAttentionSnapshot(
 export type AttentionScopeOptimisticSnapshot = AttentionIntent & { scopeId: string; targetSeq: number }
 
 export function clearAttentionOptimistically(registry: CommunityDbRegistry): AttentionIntent {
+  runWorkChannelsMarkedReadHooks("all")
   const floors = new Map(collectionRows(registry, "attentionScopes").map((scope) => [scope.scopeId, {
     throughSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
     clearedCount: scope.attentionCount, domain: scope.serverId == null ? "dms" as const : "channels" as const,
@@ -659,6 +665,7 @@ export function restoreAttentionOptimisticSnapshot(registry: CommunityDbRegistry
 }
 
 export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry, scopeId: string, targetSeq: number): AttentionScopeOptimisticSnapshot {
+  runWorkChannelsMarkedReadHooks([scopeId])
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.scopeId === scopeId)
   const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
   const items = collectionRows(registry, "attentionItems").filter((item) => item.scopeId === scopeId && item.kind !== "question")

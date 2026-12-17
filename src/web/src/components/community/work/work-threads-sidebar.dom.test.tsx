@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { DndProvider } from "react-dnd"
 import { TestBackend, type TestBackendImpl } from "react-dnd-test-backend"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { clearAttentionOptimistically, clearAttentionScopeOptimistically, ingestAttentionSnapshot } from "@/lib/community-db/sync-attention"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
 import { WorkThreadsSidebar } from "./work-threads-sidebar"
@@ -1736,5 +1740,159 @@ describe("WorkThreadsSidebar (Route B)", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("syncs WorkThreadsSidebar unread dots symmetrically with canonical Inbox attention scopes and mark-read actions", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    const baseProjects = DEFAULT_DATA.projects
+    const makeThreads = (bgStatus: "running" | "idle", bgMsgAt: string) => [
+      {
+        channelId: "ch_wt_1",
+        title: "Active thread",
+        projectId: "proj_1",
+        machineId: "m_1",
+        cwd: "~/work/alook",
+        gitBranch: "main",
+        runtime: "codex",
+        model: null,
+        effort: null,
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        lastMessageAt: "2026-12-12T08:00:00.000Z",
+        createdAt: "2026-12-12T08:00:00.000Z",
+        updatedAt: "2026-12-12T08:00:00.000Z",
+      },
+      {
+        channelId: "ch_wt_2",
+        title: "Background thread",
+        projectId: "proj_1",
+        machineId: "m_1",
+        cwd: "~/work/alook",
+        gitBranch: "main",
+        runtime: "codex",
+        model: null,
+        effort: null,
+        status: bgStatus,
+        activeTurnId: bgStatus === "running" ? "t_bg" : null,
+        lastError: null,
+        lastMessageAt: bgMsgAt,
+        createdAt: "2026-12-12T07:00:00.000Z",
+        updatedAt: bgMsgAt,
+      },
+    ]
+
+    mocks.dataOverride = { projects: baseProjects, threads: makeThreads("idle", "2026-12-12T09:00:00.000Z") }
+    const renderSidebar = () => (
+      <QueryClientProvider client={client}>
+        <CommunityDbProvider registry={registry}>
+          <WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={vi.fn()} />
+        </CommunityDbProvider>
+      </QueryClientProvider>
+    )
+
+    const view = render(renderSidebar())
+    expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
+
+    // Canonical Inbox attention snapshot surfaces ch_wt_2 as unread even on initial load without prior localStorage delta
+    act(() => {
+      ingestAttentionSnapshot(registry, {
+        scopes: [
+          {
+            scopeId: "ch_wt_2",
+            channelId: "ch_wt_2",
+            kind: "work_thread",
+            serverId: null,
+            parentChannelId: null,
+            ordinaryUnread: true,
+            passiveUnread: true,
+            lastUnreadSeq: 5,
+            unreadCount: 1,
+            lastAttentionSeq: null,
+            attentionCount: 0,
+          },
+        ],
+        items: [],
+        limit: 50,
+        truncated: false,
+        included: {
+          servers: [],
+          channels: [],
+          dms: [],
+          workThreads: [
+            {
+              channelId: "ch_wt_2",
+              projectId: "proj_1",
+              machineId: "m_1",
+              title: "Background thread",
+              status: "idle",
+              lastMessageAt: "2026-12-12T09:00:00.000Z",
+              lastUnreadSeq: 5,
+              unreadCount: 1,
+              pendingInput: null,
+            },
+          ],
+          profiles: [],
+          messages: [],
+        },
+        resources: {
+          viewerId: "viewer",
+          servers: [],
+          serverMemberships: [],
+          channels: [
+            {
+              id: "ch_wt_2",
+              type: "work_thread",
+              serverId: null,
+              categoryId: null,
+              name: "Background thread",
+              topic: "",
+              parentChannelId: null,
+              parentMessageId: null,
+              creatorId: "viewer",
+              position: 0,
+              archived: false,
+              createdAt: "2026-12-12T07:00:00.000Z",
+              lastMessageAt: "2026-12-12T09:00:00.000Z",
+              messageCount: 5,
+            },
+          ],
+          memberships: [{ channelId: "ch_wt_2", userId: "viewer", relation: "access", source: "explicit" }],
+          profiles: [],
+          messages: [],
+        },
+      })
+    })
+    await waitFor(() => {
+      expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
+    })
+
+    // Also simulate a local completion bump so BOTH localStorage and attentionScopes track ch_wt_2 as unread
+    mocks.dataOverride = { projects: baseProjects, threads: makeThreads("running", "2026-12-12T09:01:00.000Z") }
+    view.rerender(renderSidebar())
+    mocks.dataOverride = { projects: baseProjects, threads: makeThreads("idle", "2026-12-12T09:05:00.000Z") }
+    view.rerender(renderSidebar())
+    expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
+
+    // Marking read from Inbox clears BOTH Inbox attentionScopes AND WorkThreadsSidebar unread dot without resurrecting
+    act(() => {
+      clearAttentionScopeOptimistically(registry, "ch_wt_2", 5)
+    })
+    await waitFor(() => {
+      expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
+    })
+    view.rerender(renderSidebar())
+    expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
+
+    // Mark All Read from Inbox also clears local WorkThreadsSidebar unread state
+    mocks.dataOverride = { projects: baseProjects, threads: makeThreads("idle", "2026-12-12T09:10:00.000Z") }
+    view.rerender(renderSidebar())
+    expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
+    act(() => {
+      clearAttentionOptimistically(registry)
+    })
+    await waitFor(() => {
+      expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
+    })
   })
 })

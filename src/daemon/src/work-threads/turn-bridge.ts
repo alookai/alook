@@ -1,6 +1,6 @@
 import type { ExecutionOutcome } from "@alook/agent-driver";
 import {
-  WORK_STREAM_PATCH_MAX_BYTES, WORK_TURN_EMBED_MAX_BYTES, WORK_TURN_MAX_BLOCKS, clampWorkTurnBlock, clampWorkTurnEmbed, truncateUtf8, truncateWorkToolTarget,
+  WORK_STREAM_PATCH_MAX_BYTES, WORK_TURN_EMBED_MAX_BYTES, WORK_TURN_MAX_BLOCKS, clampWorkTurnBlock, clampWorkTurnEmbed, couldBeSilentWorkReplyPrefix, isSilentWorkReplyText, sanitizeWorkTurnSilentSentinel, truncateUtf8, truncateWorkToolTarget,
   type WorkSessionUsage, type WorkToolCallBlock, type WorkToolStatus, type WorkTurnBlock, type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
 import { classifyToolCategory, extractToolTarget } from "./tool-normalizer.js";
@@ -117,6 +117,7 @@ export class TurnStreamBridge {
   private readonly unconfirmed = { text: [] as number[], reasoning: [] as number[] };
   private readonly openIdx: { text: number | null; reasoning: number | null } = { text: null, reasoning: null };
   private pendingDelta: { op: DeltaOp; blockIndex: number; text: string } | null = null;
+  private heldSilentText: { blockIndex: number; text: string } | null = null;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private syntheticCallSeq = 0;
   private streamSeq = -1;
@@ -126,12 +127,13 @@ export class TurnStreamBridge {
     this.now = opts.now ?? (() => Date.now());
   }
 
-  onReasoningDelta(text: string): void { if (text) { this.openIdx.text = null; this.appendDelta("reasoning", text); } }
-  onReasoningCompleted(text: string): void { this.flushPendingDelta(); this.openIdx.text = null; this.completeTextBlock("reasoning", text); }
+  onReasoningDelta(text: string): void { if (text) { this.settleHeldSilentText(); this.openIdx.text = null; this.appendDelta("reasoning", text); } }
+  onReasoningCompleted(text: string): void { this.settleHeldSilentText(); this.flushPendingDelta(); this.openIdx.text = null; this.completeTextBlock("reasoning", text); }
   onMessageDelta(text: string): void { if (text) { this.openIdx.reasoning = null; this.appendDelta("text", text); } }
   onMessageCompleted(text: string): void { this.flushPendingDelta(); this.openIdx.reasoning = null; this.completeTextBlock("text", text); }
 
   onToolStarted(input: { callId?: string; name: string; input: unknown }): void {
+    this.settleHeldSilentText();
     this.flushPendingDelta();
     this.openIdx.text = this.openIdx.reasoning = null;
     if (this.blocks.length >= WORK_TURN_MAX_BLOCKS) return;
@@ -152,6 +154,7 @@ export class TurnStreamBridge {
   }
 
   onToolFinished(input: { callId?: string; name: string; outcome?: ExecutionOutcome; output?: unknown }): void {
+    this.settleHeldSilentText();
     this.flushPendingDelta();
     this.openIdx.text = this.openIdx.reasoning = null;
     const rawCallId = input.callId?.trim()?.slice(0, 128);
@@ -194,6 +197,12 @@ export class TurnStreamBridge {
 
   snapshot(): { streamSeq: number; blocks: WorkTurnBlock[] } {
     const cloned: WorkTurnBlock[] = this.blocks.slice(0, WORK_TURN_MAX_BLOCKS).map((b) => ({ ...b }));
+    if (this.heldSilentText?.text) {
+      const target = cloned[this.heldSilentText.blockIndex];
+      if (target && target.kind === "text" && target.text.endsWith(this.heldSilentText.text)) {
+        target.text = target.text.slice(0, target.text.length - this.heldSilentText.text.length);
+      }
+    }
     if (this.pendingDelta?.text) {
       const target = cloned[this.pendingDelta.blockIndex];
       if (target && (target.kind === "text" || target.kind === "reasoning") && target.text.endsWith(this.pendingDelta.text)) {
@@ -211,15 +220,20 @@ export class TurnStreamBridge {
     status: WorkTurnTerminalStatus; resolvedModel?: string | null; resolvedEffort?: string | null;
     gitBranch?: string | null; externalSessionId?: string | null; usage?: WorkSessionUsage; durationMs?: number; attachmentIds?: readonly string[]; error?: string;
   }): WorkTurnDoneFrame {
+    this.settleHeldSilentText();
     this.flushPendingDelta();
     this.dispose();
     const terminalToolStatus: WorkToolStatus = meta.status === "completed" ? "completed" : "error";
-    const settledBlocks: WorkTurnBlock[] = this.blocks.slice(0, WORK_TURN_MAX_BLOCKS).map((block) => {
-      if (block.kind !== "tool_call" || block.status !== "running") return block;
-      const startedAt = this.toolStartAt.get(block.callId);
-      const durationMs = startedAt !== undefined ? Math.max(0, Math.floor(this.now() - startedAt)) : block.durationMs;
-      return { ...block, status: terminalToolStatus, ...(durationMs !== undefined ? { durationMs } : {}) };
-    });
+    const settledBlocks: WorkTurnBlock[] = this.blocks
+      .slice(0, WORK_TURN_MAX_BLOCKS)
+      .filter((block) => !(block.kind === "text" && block.text.length === 0))
+      .map((block) => {
+        if (block.kind !== "tool_call" || block.status !== "running") return block;
+        const startedAt = this.toolStartAt.get(block.callId);
+        const durationMs = startedAt !== undefined ? Math.max(0, Math.floor(this.now() - startedAt)) : block.durationMs;
+        return { ...block, status: terminalToolStatus, ...(durationMs !== undefined ? { durationMs } : {}) };
+      });
+    const sanitized = sanitizeWorkTurnSilentSentinel(settledBlocks, "");
     const resolvedModel = meta.resolvedModel?.trim().slice(0, 128) || null;
     const resolvedEffort = meta.resolvedEffort?.trim().slice(0, 32) || null;
     const rawSid = meta.externalSessionId?.trim();
@@ -237,7 +251,7 @@ export class TurnStreamBridge {
       status: meta.status, error: meta.error ?? null,
       ...(meta.usage ? { usage: meta.usage } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
-      blocks: settledBlocks,
+      blocks: sanitized.blocks,
     });
     let trailingStart = clamped.blocks.length;
     while (trailingStart > 0 && clamped.blocks[trailingStart - 1]?.kind === "text") trailingStart -= 1;
@@ -275,6 +289,21 @@ export class TurnStreamBridge {
     }
     const block = this.blocks[idx]!;
     if (block.kind === kind) block.text += text;
+    if (kind === "text") {
+      if (isFirstChunk && couldBeSilentWorkReplyPrefix(text)) {
+        this.heldSilentText = { blockIndex: idx, text };
+        return;
+      }
+      if (this.heldSilentText && this.heldSilentText.blockIndex === idx) {
+        this.heldSilentText.text += text;
+        if (couldBeSilentWorkReplyPrefix(this.heldSilentText.text)) return;
+        const release = this.heldSilentText.text;
+        this.heldSilentText = null;
+        this.flushPendingDelta();
+        this.emitChunkedDelta("text_delta", idx, release);
+        return;
+      }
+    }
     const op: DeltaOp = kind === "text" ? "text_delta" : "reasoning_delta";
     if (isFirstChunk || this.flushIntervalMs <= 0) { this.flushPendingDelta(); this.emitChunkedDelta(op, idx, text); return; }
     if (this.pendingDelta && (this.pendingDelta.op !== op || this.pendingDelta.blockIndex !== idx)) this.flushPendingDelta();
@@ -290,6 +319,21 @@ export class TurnStreamBridge {
     const queue = this.unconfirmed[kind];
     const openIdx = this.openIdx[kind];
     const op: DeltaOp = kind === "text" ? "text_delta" : "reasoning_delta";
+    if (kind === "text" && isSilentWorkReplyText(text)) {
+      if (this.heldSilentText) {
+        const heldBlock = this.blocks[this.heldSilentText.blockIndex];
+        if (heldBlock?.kind === "text") heldBlock.text = "";
+        this.heldSilentText = null;
+      }
+      if (openIdx !== null) {
+        const openBlock = this.blocks[openIdx];
+        if (openBlock?.kind === "text" && isSilentWorkReplyText(openBlock.text)) openBlock.text = "";
+        if (queue[0] === openIdx) queue.shift();
+        this.openIdx.text = null;
+      }
+      return;
+    }
+    if (kind === "text") this.settleHeldSilentText();
     if (!text) {
       if (openIdx !== null && queue[0] === openIdx) queue.shift();
       this.openIdx[kind] = null;
@@ -338,6 +382,21 @@ export class TurnStreamBridge {
     const blockIndex = this.blocks.length;
     this.blocks.push({ kind, text });
     this.emitChunkedDelta(op, blockIndex, text);
+  }
+
+  private settleHeldSilentText(): void {
+    const held = this.heldSilentText;
+    if (!held) return;
+    this.heldSilentText = null;
+    const block = this.blocks[held.blockIndex];
+    if (isSilentWorkReplyText(held.text)) {
+      if (block?.kind === "text") block.text = "";
+      return;
+    }
+    if (held.text) {
+      this.flushPendingDelta();
+      this.emitChunkedDelta("text_delta", held.blockIndex, held.text);
+    }
   }
 
   private flushPendingDelta(): void {

@@ -44,12 +44,14 @@ let collapseCache: CachedEntry<Record<string, boolean>> | null = null
 let unreadCache: (CachedEntry<UnreadStoragePayload> & { unreadSet: ReadonlySet<string> }) | null = null
 let orderCache: CachedEntry<WorkSidebarOrderPrefs> | null = null
 let storageListenerAttached = false
+const latestThreadMessageAt = new Map<string, string>()
 
 function clearPrefsMemoryCache(): void {
   cachedOwner = null
   collapseCache = null
   unreadCache = null
   orderCache = null
+  latestThreadMessageAt.clear()
 }
 
 function invalidatePrefsMemoryCache(): void {
@@ -59,9 +61,33 @@ function invalidatePrefsMemoryCache(): void {
   for (const listener of orderListeners) listener()
 }
 
+function markWorkChannelsReadLocally(channelIds: readonly string[] | "all"): void {
+  const { key, payload } = readUnreadSnapshot()
+  const targets = channelIds === "all" ? Object.keys(payload.unread) : channelIds
+  if (targets.length === 0) return
+  const nextSeenAt = { ...payload.seenAt }
+  const nextUnread = { ...payload.unread }
+  let changed = false
+  for (const channelId of targets) {
+    if (nextUnread[channelId]) {
+      delete nextUnread[channelId]
+      changed = true
+    }
+    const latestTs = latestThreadMessageAt.get(channelId)
+    if (latestTs && (!nextSeenAt[channelId] || latestTs > nextSeenAt[channelId])) {
+      nextSeenAt[channelId] = latestTs
+      changed = true
+    }
+  }
+  if (changed) {
+    writeUnreadPayload(key, { seenAt: nextSeenAt, unread: nextUnread })
+  }
+}
+
 registerWorkLifecycleHooks("work-prefs", {
   onResetAccount: invalidatePrefsMemoryCache,
   onInvalidatePrefs: invalidatePrefsMemoryCache,
+  onMarkChannelsRead: markWorkChannelsReadLocally,
 })
 
 function resolveStorageScope(): string {
@@ -378,6 +404,7 @@ export function useWorkThreadUnread(
     for (const t of threads) {
       knownIds.add(t.channelId)
       const messageTs = t.lastMessageAt
+      if (messageTs) latestThreadMessageAt.set(t.channelId, messageTs)
       const prevMeta = prevMetaRef.current.get(t.channelId)
       const prevStatus = prevMeta?.status
       const wasArchived = prevMeta?.archived ?? false

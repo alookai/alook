@@ -84,8 +84,14 @@ export async function resolveChannelNotificationRecipientUserIds(
     case "participant-set":
       return runQuery("thread-participants", () => listThreadParticipantUserIds(db, channelId));
     case "dm-pair":
-    case "group-roster":
-      return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+    case "group-roster": {
+      const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+      if (type !== "work_thread") return memberIds;
+      const creatorId = preloadedChannel && preloadedChannel.id === channelId
+        ? preloadedChannel.creatorId
+        : (await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId)))?.anchorCreatorId ?? null;
+      return creatorId && !memberIds.includes(creatorId) ? [...memberIds, creatorId] : memberIds;
+    }
     case "server-or-roster":
       return runQuery(
         "scope-members",
@@ -108,8 +114,14 @@ export async function resolveChannelContentRecipientUserIds(
   const filterOpts = opts?.forPresenceRoster ? { includeUnattendedPrivateBots: true } : undefined;
   if (preloadedChannel && preloadedChannel.id === channelId) {
     if (!isStoredChannelType(preloadedChannel.type)) return [];
-    if (preloadedChannel.type === "dm" || preloadedChannel.type === "group_dm" || preloadedChannel.type === "work_thread") {
+    if (preloadedChannel.type === "dm" || preloadedChannel.type === "group_dm") {
       return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+    }
+    if (preloadedChannel.type === "work_thread") {
+      const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+      return preloadedChannel.creatorId && !memberIds.includes(preloadedChannel.creatorId)
+        ? [...memberIds, preloadedChannel.creatorId]
+        : memberIds;
     }
     if (!preloadedChannel.serverId) {
       if (preloadedChannel.parentChannelId) {
@@ -166,8 +178,14 @@ export async function resolveChannelContentRecipientUserIds(
 
   const scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
   if (!scope || !isStoredChannelType(scope.type)) return [];
-  if (scope.type === "dm" || scope.type === "group_dm" || scope.type === "work_thread") {
+  if (scope.type === "dm" || scope.type === "group_dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+  }
+  if (scope.type === "work_thread") {
+    const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+    return scope.anchorCreatorId && !memberIds.includes(scope.anchorCreatorId)
+      ? [...memberIds, scope.anchorCreatorId]
+      : memberIds;
   }
   if (!scope.serverId) {
     if (scope.parentChannelId) {

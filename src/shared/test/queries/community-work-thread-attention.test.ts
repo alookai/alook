@@ -22,6 +22,11 @@ import * as readStateQueries from "../../src/db/queries/community/read-state";
 import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
 import * as messageQueries from "../../src/db/queries/community/message";
 import * as dmQueries from "../../src/db/queries/community/dm";
+import * as channelQueries from "../../src/db/queries/community/channel";
+import * as membersResolver from "../../src/db/queries/community/members-resolver";
+import * as notifEligibility from "../../src/db/queries/community/notification-eligibility";
+import * as refResolve from "../../src/db/queries/community/ref-resolve";
+import { communityChannelMember } from "../../src/db/community-schema";
 
 describe("work_thread unreads, attention isolation, and read receipts", () => {
   let database: ReturnType<typeof createMigratedDb>;
@@ -852,5 +857,190 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       id: approvalCard.id,
       seq: approvalCard.seq,
     });
+  });
+
+  it("keeps legacy pre-PR#2157 work_threads (without an owner channel_member row) readable and routable to the owner for real-time WS delivery and Inbox", async () => {
+    const { db, sqlite } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      title: "Legacy Workbench Thread",
+      runtime: "claude",
+    });
+
+    // Simulate a pre-PR#2157 thread that only existed in community_channel + work_thread_meta (no owner access row).
+    sqlite
+      .prepare("DELETE FROM community_channel_member WHERE channel_id = ? AND user_id = ?")
+      .run(thread.channelId, "owner");
+
+    const ownerReadable = await channelQueries.listReadableChannelsForUser(db, "owner", [thread.channelId]);
+    expect(ownerReadable.map((r) => r.id)).toEqual([thread.channelId]);
+
+    const strangerReadable = await channelQueries.listReadableChannelsForUser(db, "stranger", [thread.channelId]);
+    expect(strangerReadable).toEqual([]);
+
+    const contentRecipients = await membersResolver.resolveChannelContentRecipientUserIds(db, thread.channelId);
+    expect(contentRecipients).toContain("owner");
+
+    const notifRecipients = await membersResolver.resolveChannelNotificationRecipientUserIds(db, thread.channelId);
+    expect(notifRecipients).toContain("owner");
+
+    const accessible = await workThread.listAccessibleWorkThreadsForUser(db, "owner");
+    expect(accessible.map((r) => r.channelId)).toContain(thread.channelId);
+
+    const refTarget = await refResolve.resolveGroupRefTargetForMember(db, "owner", {
+      groupId: thread.channelId,
+      channelType: "work_thread",
+    });
+    expect(refTarget).toMatchObject({ kind: "channel", channelId: thread.channelId });
+
+    // Invited bot reply marks owner eligible & readable even without an owner channel_member row.
+    const botReply = await messageQueries.createMessage(db, {
+      id: "legacy-bot-reply",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      content: "Legacy thread bot update",
+      clientNonce: "legacy-bot-1",
+    });
+    const eligibility = await notifEligibility.resolveNotificationEligibilityForUsers(db, ["owner", "stranger"], botReply.id);
+    expect(eligibility.get("owner")?.isReadable).toBe(true);
+    expect(eligibility.get("stranger")?.isReadable).toBe(false);
+    expect(await db.select().from(communityChannelMember).where(eq(communityChannelMember.channelId, thread.channelId))).toEqual([]);
+  });
+
+  it("suppresses NO_REPLY with trailing newlines/read-only tools on completion and excludes legacy persisted NO_REPLY\\n\\n rows from SQLite unread queries", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      title: "Silent Reply Guard",
+      runtime: "claude",
+    });
+
+    const ownerPrompt = await messageQueries.createMessage(db, {
+      id: "wt-nr-prompt",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "@HelperBot#0003 can you check this?",
+      clientNonce: "nr-prompt-1",
+    });
+
+    // 1. Thread agent runs search + read-only $ALOOK_CLI command and ends with "NO_REPLY\n\n" -> suppressed (message === null)
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-nr-1" });
+    const silentDone = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-nr-1",
+      status: "completed",
+      finalText: "NO_REPLY\n\n",
+      blocks: [
+        { kind: "reasoning", text: "Owner is speaking directly to HelperBot." },
+        { kind: "tool_call", callId: "s1", name: "Grep", category: "search", target: "NO_REPLY", status: "completed" },
+        { kind: "tool_call", callId: "c1", name: "Bash", category: "command", target: "$ALOOK_CLI channel history --target /Alook#5620/gus-uiux", status: "completed" },
+        { kind: "text", text: "NO_REPLY\n\n" },
+      ],
+    });
+    expect(silentDone).toMatchObject({ isDuplicate: false, message: null });
+
+    // 2. Legacy persisted NO_REPLY\n\n and `NO_REPLY`\n\n work_turn rows in SQLite must NOT count as unread or New divider
+    const workEmbed = JSON.stringify([
+      {
+        kind: "work_turn",
+        turnId: "t-legacy-nr",
+        runtime: "claude",
+        status: "completed",
+        blocks: [{ kind: "text", text: "NO_REPLY\n\n" }],
+      },
+    ]);
+    await messageQueries.createMessage(db, {
+      id: "wt-legacy-nr-1",
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "bot",
+      content: "NO_REPLY\n\n",
+      embeds: workEmbed,
+      clientNonce: "srv:work-turn:t-legacy-nr-1",
+      skipAuthorWatermark: true,
+    });
+    await messageQueries.createMessage(db, {
+      id: "wt-legacy-nr-2",
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "bot",
+      content: "  `NO_REPLY` \r\n\t",
+      embeds: workEmbed,
+      clientNonce: "srv:work-turn:t-legacy-nr-2",
+      skipAuthorWatermark: true,
+    });
+
+    expect(await workThread.listAttentionWorkThreadsForOwner(db, "owner")).toEqual([]);
+    expect(
+      await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        afterSeq: ownerPrompt.seq,
+        throughSeq: 20,
+      }),
+    ).toBeNull();
+
+    // 3. Non-silent turn with edit tool + trailing NO_REPLY\n\n persists the edit trace, strips NO_REPLY\n\n, and still triggers unread
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-nr-edit" });
+    const editDone = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-nr-edit",
+      status: "completed",
+      finalText: "NO_REPLY\n\n",
+      blocks: [
+        { kind: "tool_call", callId: "e1", name: "edit_file", category: "edit", target: "src/app.ts", status: "completed" },
+        { kind: "text", text: "NO_REPLY\n\n" },
+      ],
+    });
+    expect(editDone?.message).not.toBeNull();
+    expect(editDone?.message?.content).toBe("");
+    const persistedEmbeds = JSON.parse(editDone?.message?.embeds ?? "[]") as Array<{ blocks?: Array<{ kind: string }> }>;
+    expect(persistedEmbeds[0]?.blocks?.map((b) => b.kind)).toEqual(["tool_call"]);
+
+    const attentionRows = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(attentionRows).toHaveLength(1);
+    expect(attentionRows[0]).toMatchObject({
+      id: thread.channelId,
+      unreadCount: 1,
+      lastUnreadSeq: editDone?.message?.seq,
+    });
+
+    // 4. Local-Win reconcile path also suppresses NO_REPLY\n\n with read-only tools and strips trailing NO_REPLY\n\n on edit turns
+    const localSilent = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-local-silent",
+      status: "completed",
+      finalText: "NO_REPLY\n\n",
+      blocks: [
+        { kind: "tool_call", callId: "lc1", name: "Bash", category: "command", target: "$ALOOK_CLI inbox pull", status: "completed" },
+        { kind: "text", text: "NO_REPLY\n\n" },
+      ],
+      localOrigin: {
+        prompt: "@HelperBot#0003 ping",
+        userClientNonce: "local-nr-u1",
+      },
+    });
+    expect(localSilent).toMatchObject({ alreadyPersisted: false, assistantMessage: null });
+
+    const localEdit = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-local-edit",
+      status: "completed",
+      finalText: "NO_REPLY\n\n",
+      blocks: [
+        { kind: "tool_call", callId: "le1", name: "edit_file", category: "edit", target: "src/b.ts", status: "completed" },
+        { kind: "text", text: "NO_REPLY\n\n" },
+      ],
+      localOrigin: {
+        prompt: "Update b.ts",
+        userClientNonce: "local-nr-u2",
+      },
+    });
+    expect(localEdit && !localEdit.alreadyPersisted ? localEdit.assistantMessage?.content : undefined).toBe("");
   });
 });

@@ -12,6 +12,7 @@ export type WorkLifecycleHooks = {
   onPruneChannel?: (queryClient: QueryClient, channelId: string) => void
   onMessagePersisted?: (queryClient: QueryClient, payload: WorkPersistedMessagePayload) => void
   onInvalidatePrefs?: () => void
+  onMarkChannelsRead?: (channelIds: readonly string[] | "all") => void
 }
 
 const registeredHooks = new Map<string, WorkLifecycleHooks>()
@@ -49,5 +50,11 @@ export function runWorkMessagePersistedHooks(
 export function runWorkPrefsInvalidateHooks(): void {
   for (const hooks of registeredHooks.values()) {
     hooks.onInvalidatePrefs?.()
+  }
+}
+
+export function runWorkChannelsMarkedReadHooks(channelIds: readonly string[] | "all"): void {
+  for (const hooks of registeredHooks.values()) {
+    hooks.onMarkChannelsRead?.(channelIds)
   }
 }

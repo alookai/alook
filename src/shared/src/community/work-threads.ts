@@ -820,6 +820,85 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
 ].join("\n") + "\n";
 
 const SILENT_WORK_REPLY_SENTINEL = "NO_REPLY";
+const SILENT_WRAPPER_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["```", "```"],
+  ["**", "**"],
+  ["__", "__"],
+  ["`", "`"],
+  ['"', '"'],
+  ["'", "'"],
+];
+const INVISIBLE_TRIM_RE = /^[\s\uFEFF\u200B-\u200D\u2060]+|[\s\uFEFF\u200B-\u200D\u2060]+$/g;
+const SHELL_CHAIN_OR_REDIRECT_RE = /[;&|><`\r\n]|\$\(/;
+const READ_ONLY_ALOOK_CLI_RE = /^(?:\$ALOOK_CLI|\$\{ALOOK_CLI\}|alook(?:-cli)?)\s+(?:(?:-h|--help)(?:\s|$)|inbox\s+pull(?:\s|$)|channel\s+(?:list|history|member)(?:\s|$)|server\s+(?:list|member)(?:\s|$)|friend\s+list(?:\s|$)|schedule\s+list(?:\s|$)|clone\s+list(?:\s|$)|message\s+(?:property|mark)\s+list(?:\s|$)|page\s+(?:read|list|preview)(?:\s|$)|platform\s+(?:bot|machine)\s+(?:--list|list)(?:\s|$))/;
+const READ_ONLY_SHELL_CMD_RE = /^(?:git\s+(?:status|log|diff|show|rev-parse)(?:\s|$)|git\s+branch(?:\s+(?:--list|--show-current|-a|-r|-v|-vv))*\s*$|ls(?:\s|$)|pwd(?:\s|$)|cat(?:\s|$)|head(?:\s|$)|tail(?:\s|$)|wc(?:\s|$)|stat(?:\s|$)|file(?:\s|$)|which(?:\s|$)|rg(?:\s|$)|grep(?:\s|$)|find(?:\s|$))/;
+
+function stripInvisibleTrim(text: string): string {
+  return text.replace(INVISIBLE_TRIM_RE, "");
+}
+
+function unwrapSilentSentinel(text: string): string {
+  let current = stripInvisibleTrim(text);
+  for (const [open, close] of SILENT_WRAPPER_PAIRS) {
+    if (current.length > open.length + close.length && current.startsWith(open) && current.endsWith(close)) {
+      current = stripInvisibleTrim(current.slice(open.length, current.length - close.length));
+      break;
+    }
+  }
+  return current;
+}
+
+export function isSilentWorkReplyText(text: string): boolean {
+  return unwrapSilentSentinel(text) === SILENT_WORK_REPLY_SENTINEL;
+}
+
+export function couldBeSilentWorkReplyPrefix(text: string): boolean {
+  const trimmedLeading = text.replace(/^[\s\uFEFF\u200B-\u200D\u2060]+/, "");
+  if (trimmedLeading.length === 0) return true;
+  if (trimmedLeading.length > 32) return false;
+  for (const [open, close] of [["", ""], ...SILENT_WRAPPER_PAIRS] as const) {
+    const candidate = `${open}${SILENT_WORK_REPLY_SENTINEL}${close}`;
+    if (candidate.startsWith(trimmedLeading)) return true;
+    if (trimmedLeading.startsWith(candidate) && stripInvisibleTrim(trimmedLeading.slice(candidate.length)) === "") {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isReadOnlyWorkCommand(target?: string | null): boolean {
+  if (!target) return false;
+  const trimmed = target.trim();
+  if (!trimmed || SHELL_CHAIN_OR_REDIRECT_RE.test(trimmed)) return false;
+  if (READ_ONLY_ALOOK_CLI_RE.test(trimmed)) {
+    if (/\binbox\s+pull\b/.test(trimmed) && /(?:^|\s)--ack(?:=|\s|$)/.test(trimmed)) return false;
+    return true;
+  }
+  if (READ_ONLY_SHELL_CMD_RE.test(trimmed)) {
+    if (/^find(?:\s|$)/.test(trimmed) && /(?:^|\s)-(?:delete|exec|execdir|ok|okdir)(?:\s|$)/.test(trimmed)) return false;
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeWorkTurnSilentSentinel(
+  blocks: readonly WorkTurnBlock[],
+  finalText: string,
+): { blocks: WorkTurnBlock[]; finalText: string } {
+  const sanitizedBlocks = blocks.filter(
+    (block) => !(block.kind === "text" && isSilentWorkReplyText(block.text)),
+  );
+  if (!isSilentWorkReplyText(finalText)) {
+    return { blocks: sanitizedBlocks, finalText };
+  }
+  let trailingStart = sanitizedBlocks.length;
+  while (trailingStart > 0 && sanitizedBlocks[trailingStart - 1]?.kind === "text") trailingStart -= 1;
+  const nextFinalText = sanitizedBlocks
+    .slice(trailingStart)
+    .map((b) => (b as Extract<WorkTurnBlock, { kind: "text" }>).text)
+    .join("\n\n");
+  return { blocks: sanitizedBlocks, finalText: nextFinalText };
+}
 
 export function isSilentCompletedWorkTurn(input: {
   status: WorkTurnTerminalStatus;
@@ -831,12 +910,15 @@ export function isSilentCompletedWorkTurn(input: {
   if (input.status !== "completed") return false;
   if (input.error?.trim()) return false;
   if ((input.attachmentCount ?? 0) > 0) return false;
-  const trimmed = input.finalText.trim();
-  if (trimmed.length > 0 && trimmed !== SILENT_WORK_REPLY_SENTINEL) return false;
+  const trimmed = stripInvisibleTrim(input.finalText);
+  if (trimmed.length > 0 && !isSilentWorkReplyText(input.finalText)) return false;
   return !input.blocks.some(
     (block) =>
-      (block.kind === "text" && block.text.trim().length > 0 && block.text.trim() !== SILENT_WORK_REPLY_SENTINEL)
-      || (block.kind === "tool_call" && block.category !== "read"),
+      (block.kind === "text" && stripInvisibleTrim(block.text).length > 0 && !isSilentWorkReplyText(block.text))
+      || (block.kind === "tool_call"
+        && block.category !== "read"
+        && block.category !== "search"
+        && !(block.category === "command" && isReadOnlyWorkCommand(block.target))),
   );
 }
 

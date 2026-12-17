@@ -435,4 +435,58 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
     expect(abortedDone.blocks).toHaveLength(2);
     expect(abortedDone.blocks[1]).toMatchObject({ kind: "tool_call", callId: "t2", status: "error" });
   });
+
+  it("holds potential NO_REPLY prefix deltas from live streaming and strips standalone NO_REPLY from non-silent done frames", () => {
+    const silentFrames: WorkUplinkFrame[] = [];
+    const silentBridge = new TurnStreamBridge({
+      channelId: "ch_silent",
+      turnId: "t_silent",
+      runtime: "claude",
+      emitStream: (f) => silentFrames.push(f),
+      flushIntervalMs: 0,
+    });
+    silentBridge.onMessageDelta("NO");
+    silentBridge.onMessageDelta("_REPLY");
+    silentBridge.onMessageDelta("\n\n");
+    silentBridge.onMessageCompleted("NO_REPLY\n\n");
+    expect(silentFrames.filter((f) => f.type === "work:stream" && f.patch.op === "text_delta")).toEqual([]);
+    const silentDone = silentBridge.buildDoneFrame({ status: "completed" });
+    expect(silentDone.finalText).toBe("");
+    expect(silentDone.blocks).toEqual([]);
+
+    // Non-sentinel prefix ("No problem!") flushes immediately once it diverges from NO_REPLY.
+    const normalFrames: WorkUplinkFrame[] = [];
+    const normalBridge = new TurnStreamBridge({
+      channelId: "ch_normal",
+      turnId: "t_normal",
+      runtime: "claude",
+      emitStream: (f) => normalFrames.push(f),
+      flushIntervalMs: 0,
+    });
+    normalBridge.onMessageDelta("NO");
+    expect(normalFrames).toEqual([]);
+    normalBridge.onMessageDelta(" problem!");
+    expect(normalFrames).toHaveLength(1);
+    expect(normalFrames[0]).toMatchObject({ type: "work:stream", patch: { op: "text_delta", text: "NO problem!" } });
+    normalBridge.onMessageCompleted("NO problem!");
+    expect(normalBridge.buildDoneFrame({ status: "completed" }).finalText).toBe("NO problem!");
+
+    // Non-silent turn with an edit tool + trailing NO_REPLY\n\n keeps the edit block and strips NO_REPLY prose.
+    const editFrames: WorkUplinkFrame[] = [];
+    const editBridge = new TurnStreamBridge({
+      channelId: "ch_edit",
+      turnId: "t_edit",
+      runtime: "claude",
+      emitStream: (f) => editFrames.push(f),
+      flushIntervalMs: 0,
+    });
+    editBridge.onToolStarted({ callId: "e1", name: "edit_file", input: { file_path: "src/app.ts" } });
+    editBridge.onToolFinished({ callId: "e1", name: "edit_file", outcome: "success", output: "ok" });
+    editBridge.onMessageDelta("NO_REPLY\n\n");
+    editBridge.onMessageCompleted("NO_REPLY\n\n");
+    expect(editFrames.filter((f) => f.type === "work:stream" && f.patch.op === "text_delta")).toEqual([]);
+    const editDone = editBridge.buildDoneFrame({ status: "completed" });
+    expect(editDone.finalText).toBe("");
+    expect(editDone.blocks.map((b) => b.kind)).toEqual(["tool_call"]);
+  });
 });

@@ -1,4 +1,4 @@
-import { aliasedTable, and, eq, isNull, sql } from "drizzle-orm";
+import { aliasedTable, and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { formatCanonicalRef, type ChannelRef } from "../../../community/cli-contract";
 import { formatHandle, parseNameAndTag } from "../../../lib/discriminator";
@@ -351,7 +351,7 @@ export async function resolveGroupRefTargetForMember(
     const [baseRow] = await db
       .select({ channelId: communityChannel.id, creatorId: communityChannel.creatorId })
       .from(communityChannel)
-      .innerJoin(
+      .leftJoin(
         accessMember,
         and(
           eq(accessMember.channelId, communityChannel.id),
@@ -363,6 +363,9 @@ export async function resolveGroupRefTargetForMember(
         and(
           eq(communityChannel.id, input.groupId),
           eq(communityChannel.type, channelType),
+          channelType === "work_thread"
+            ? or(eq(communityChannel.creatorId, userId), isNotNull(accessMember.channelId))
+            : isNotNull(accessMember.channelId),
         ),
       )
       .limit(1);

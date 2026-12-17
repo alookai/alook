@@ -77,10 +77,13 @@ export async function readCommunityMembers(
             name: row.name,
           }))
         : access.value.surface === "dm" || access.value.surface === "work_thread"
-          ? (await queries.communityChannel.listChannelMemberUserIds(db, channelId)).map((id) => ({
-              userId: id,
-              source: "explicit",
-            }))
+          ? await (async () => {
+              const memberIds = await queries.communityChannel.listChannelMemberUserIds(db, channelId)
+              const ids = access.value.surface === "work_thread" && channel.creatorId && !memberIds.includes(channel.creatorId)
+                ? [...memberIds, channel.creatorId]
+                : memberIds
+              return ids.map((id) => ({ userId: id, source: "explicit" }))
+            })()
           : pageOpts
             ? await queries.communityMembersResolver.resolveScopeMembers(db, channelId, pageOpts)
             : await queries.communityMembersResolver.resolveScopeMembers(db, channelId)
