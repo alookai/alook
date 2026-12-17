@@ -102,7 +102,7 @@ const meta = {
       <BusinessFixtures>
         <CommunityPreviewNavigation value={false}>
           <MessageBlockActionsContext value={true}>
-            <div className="max-w-3xl">
+            <div data-message-block-actions="enabled" className="max-w-3xl">
               <Story />
             </div>
           </MessageBlockActionsContext>
