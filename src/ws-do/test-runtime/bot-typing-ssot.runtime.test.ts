@@ -775,4 +775,156 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       intruder.collector.close()
     }
   })
+
+  it("Hidden bot owner-only TYPING_START unicast: owner sees typing in readable hidden server & Group DM channels, stranger sees 0, unattended private & non-member Group DM send 0 to everyone", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8)
+    const ownerId = `owner_hid_${suffix}`
+    const strangerId = `stranger_hid_${suffix}`
+    const botId = `bot_hid_${suffix}`
+    const machId = `mach_hid_${suffix}`
+    const srvHidden = `srv_hid_${suffix}`
+    const chPub = `ch_pub_${suffix}`
+    const catPriv = `cat_priv_${suffix}`
+    const chPrivUnattended = `ch_priv_un_${suffix}`
+    const chPrivWithOwner = `ch_priv_ok_${suffix}`
+    const gdmWithOwner = `gdm_own_${suffix}`
+    const gdmNoOwner = `gdm_no_${suffix}`
+    const ownerToken = `tok_own_hid_${suffix}`
+    const strangerToken = `tok_str_hid_${suffix}`
+    const bearer = `cmk_hid_${suffix}1234567890abcdef`
+    const now = new Date().toISOString()
+
+    await seedUserAndSession({ id: ownerId, name: "OwnerHid", discriminator: "6001", sessionToken: ownerToken })
+    await seedUserAndSession({ id: strangerId, name: "StrangerHid", discriminator: "6002", sessionToken: strangerToken })
+    await seedUserAndSession({
+      id: botId,
+      name: "StealthBot",
+      discriminator: "6003",
+      isBot: true,
+      ownerUserId: ownerId,
+    })
+    await seedMachineAndCredential({ machineId: machId, ownerUserId: ownerId, bearer })
+    await bindBotToMachine(botId, machId)
+
+    // Hidden server (`hide_my_bots = 1`, `allow_bot_in_private_without_owner = 1` for owner).
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+       VALUES (?, ?, '6001', ?, ?)`,
+    ).bind(srvHidden, srvHidden, strangerId, now).run()
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, allow_bot_in_private_without_owner, joined_at)
+       VALUES (?, ?, ?, 'member', 1, 1, ?), (?, ?, ?, 'owner', 1, 0, ?), (?, ?, ?, 'member', 1, 0, ?)`,
+    ).bind(
+      `m_own_${suffix}`, srvHidden, ownerId, now,
+      `m_str_${suffix}`, srvHidden, strangerId, now,
+      `m_bot_${suffix}`, srvHidden, botId, now,
+    ).run()
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_category (id, server_id, name, position, private, creator_id)
+       VALUES (?, ?, 'Secret', 1, 1, ?)`,
+    ).bind(catPriv, srvHidden, strangerId).run()
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at)
+       VALUES (?, ?, NULL, 'general', 'text', ?, ?),
+              (?, ?, ?, 'secret-no-owner', 'text', ?, ?),
+              (?, ?, ?, 'secret-with-owner', 'text', ?, ?),
+              (?, NULL, NULL, 'gdm-with-owner', 'group_dm', ?, ?),
+              (?, NULL, NULL, 'gdm-no-owner', 'group_dm', ?, ?)`,
+    ).bind(
+      chPub, srvHidden, strangerId, now,
+      chPrivUnattended, srvHidden, catPriv, strangerId, now,
+      chPrivWithOwner, srvHidden, catPriv, strangerId, now,
+      gdmWithOwner, ownerId, now,
+      gdmNoOwner, strangerId, now,
+    ).run()
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+       VALUES (?, ?, ?, 'access', ?), (?, ?, ?, 'access', ?),
+              (?, ?, ?, 'access', ?), (?, ?, ?, 'access', ?), (?, ?, ?, 'access', ?),
+              (?, ?, ?, 'access', ?), (?, ?, ?, 'access', ?), (?, ?, ?, 'access', ?),
+              (?, ?, ?, 'access', ?), (?, ?, ?, 'access', ?)`,
+    ).bind(
+      `cm_1_${suffix}`, chPrivUnattended, strangerId, now,
+      `cm_2_${suffix}`, chPrivUnattended, botId, now,
+      `cm_3_${suffix}`, chPrivWithOwner, strangerId, now,
+      `cm_4_${suffix}`, chPrivWithOwner, ownerId, now,
+      `cm_5_${suffix}`, chPrivWithOwner, botId, now,
+      `cm_6_${suffix}`, gdmWithOwner, ownerId, now,
+      `cm_7_${suffix}`, gdmWithOwner, strangerId, now,
+      `cm_8_${suffix}`, gdmWithOwner, botId, now,
+      `cm_9_${suffix}`, gdmNoOwner, strangerId, now,
+      `cm_10_${suffix}`, gdmNoOwner, botId, now,
+    ).run()
+
+    const machine = await connectMachineWs(bearer)
+    const owner = await connectUserWs(ownerId, ownerToken)
+    const stranger = await connectUserWs(strangerId, strangerToken)
+    try {
+      // Stranger focuses ALL 5 channels (it has read access to all 5!).
+      stranger.ws.send(JSON.stringify({
+        type: COMMUNITY_FOCUS_SET_EVENT,
+        serverId: srvHidden,
+        channelIds: [chPub, chPrivUnattended, chPrivWithOwner, gdmWithOwner],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }))
+      owner.ws.send(JSON.stringify({
+        type: COMMUNITY_FOCUS_SET_EVENT,
+        serverId: srvHidden,
+        channelIds: [chPub, chPrivWithOwner, gdmWithOwner],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }))
+      await Promise.all([
+        stranger.collector.waitFor((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === srvHidden),
+        owner.collector.waitFor((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === srvHidden),
+      ])
+
+      const wakeResp = await worker.fetch(new Request(`https://worker.test/community-machine/by-id/${machId}/forward-agent-wake-batch`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          commands: [chPub, chPrivWithOwner, chPrivUnattended, gdmWithOwner, gdmNoOwner].map((channelId, i) => ({
+            type: "agent:wake",
+            agentId: botId,
+            launchId: `l_hid_${i}_${suffix}`,
+            config: { runtime: "codex-cli", agentName: "StealthBot", agentHandle: "@StealthBot#6003" },
+            unreadNotice: { kind: "unread_notice", channel: `/ch/${channelId}`, channelId, latestSeq: 1 },
+          })),
+        }),
+      }))
+      expect(wakeResp.status).toBe(200)
+
+      // Owner receives unicast TYPING_START for all 3 readable hidden channels (no isBot on wire).
+      for (const ch of [chPub, chPrivWithOwner, gdmWithOwner]) {
+        const frame = await owner.collector.waitFor(
+          (f) => f.type === WS_EVENTS.TYPING_START && f.channelId === ch && f.userId === botId,
+        )
+        expect(frame).toMatchObject({
+          type: WS_EVENTS.TYPING_START,
+          channelId: ch,
+          userId: botId,
+          name: "StealthBot",
+          discriminator: "6003",
+          ttlMs: 30_000,
+        })
+        expect(frame.isBot).toBeUndefined()
+      }
+
+      // Give any stray frames time to arrive, then assert strict zero-leak invariants.
+      await new Promise((resolve) => setTimeout(resolve, 80))
+
+      // Owner NEVER receives TYPING_START for unattended private channel or Group DM without owner!
+      const ownerTypingChannels = owner.collector.frames
+        .filter((f) => f.type === WS_EVENTS.TYPING_START)
+        .map((f) => f.channelId)
+      expect(ownerTypingChannels).not.toContain(chPrivUnattended)
+      expect(ownerTypingChannels).not.toContain(gdmNoOwner)
+
+      // Stranger receives ZERO TYPING_START frames across ALL 5 hidden channels!
+      expect(stranger.collector.frames.filter((f) => f.type === WS_EVENTS.TYPING_START)).toEqual([])
+    } finally {
+      machine.collector.close()
+      owner.collector.close()
+      stranger.collector.close()
+    }
+  })
 })

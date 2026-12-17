@@ -3,10 +3,11 @@ import { isHiddenServerBotRow } from "../../../community/status-presets";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { runBatch } from "../../batch";
-import { sql, and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { aliasedTable, sql, and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityBotBinding } from "../../community-machine-schema";
 import {
+  communityCategory,
   communityChannel,
   communityChannelMember,
   communityFriendship,
@@ -197,23 +198,37 @@ export async function isBotHiddenForViewer(
 
 /**
  * Single-RTT resolution of `(botId, channelId)` pairs whose wake `TYPING_START`
- * must be suppressed:
+ * must NOT be broadcast to `channelRoom`:
+ * - Key absent: visible channel -> broadcast `TYPING_START` to `channelRoom`.
+ * - Key present with `ownerUserId: string`: hidden from `channelRoom`, but
+ *   `ownerUserId` has verified read access to `channelId` -> unicast ONLY to `ownerUserId`.
+ * - Key present with `null`: hidden and fully suppressed (0 recipients; e.g.
+ *   unattended private channel where owner lacks access, `perm_none` override,
+ *   Group DM without owner, or missing/unknown channel).
+ *
+ * Visibility rules:
  * - Server channels (`serverId IS NOT NULL`) where `owner.hide_my_bots !== 0`.
- * - Group DMs / Group DM side-threads (`serverId IS NULL` and `type IN ('group_dm', 'thread')`)
+ * - Group DMs / Group DM side-threads (`serverId IS NULL` and anchor `type = 'group_dm'`)
  *   that include any peer who is neither the bot's owner nor an accepted friend of the bot.
  * - 1:1 DMs and work threads are never suppressed.
  */
 export async function resolveHiddenBotChannelKeys(
   db: Database,
   pairs: readonly { botId: string; channelId: string }[],
-): Promise<Set<string>> {
-  const hiddenKeys = new Set<string>();
-  if (pairs.length === 0) return hiddenKeys;
+): Promise<Map<string, string | null>> {
+  const hiddenTargets = new Map<string, string | null>();
+  if (pairs.length === 0) return hiddenTargets;
 
   const uniqueChannelIds = [...new Set(pairs.map((p) => p.channelId))];
   const uniqueBotIds = [...new Set(pairs.map((p) => p.botId))];
+  const anchorChannel = aliasedTable(communityChannel, "wake_anchor_channel");
+  const anchorCategory = alias(communityCategory, "wake_anchor_category");
   const botMember = alias(communityServerMember, "wake_bot_member");
+  const botUser = alias(user, "wake_bot_user");
+  const ownerUser = alias(user, "wake_owner_user");
   const ownerMember = alias(communityServerMember, "wake_owner_member");
+  const ownerAccess = alias(communityChannelMember, "wake_owner_access");
+  const ownerPermNone = alias(communityChannelMember, "wake_owner_perm_none");
 
   const joined = await db
     .select({
@@ -221,11 +236,26 @@ export async function resolveHiddenBotChannelKeys(
       serverId: communityChannel.serverId,
       type: communityChannel.type,
       parentChannelId: communityChannel.parentChannelId,
+      anchorType: sql<string | null>`${anchorChannel.type}`.as("wake_anchor_type"),
+      anchorCreatorId: sql<string | null>`${anchorChannel.creatorId}`.as("wake_anchor_creator_id"),
+      anchorPrivate: anchorCategory.private,
       botId: botMember.userId,
-      isBot: user.isBot,
+      isBot: botUser.isBot,
+      ownerUserId: botUser.ownerUserId,
+      ownerRecordId: sql<string | null>`${ownerUser.id}`.as("wake_owner_record_id"),
+      ownerDeletedAt: sql<string | null>`${ownerUser.deletedAt}`.as("wake_owner_deleted_at"),
+      ownerMemberUserId: sql<string | null>`${ownerMember.userId}`.as("wake_owner_member_user_id"),
+      ownerRole: ownerMember.role,
       ownerHideMyBots: ownerMember.hideMyBots,
+      ownerAccessUserId: sql<string | null>`${ownerAccess.userId}`.as("wake_owner_access_user_id"),
+      ownerPermNoneUserId: sql<string | null>`${ownerPermNone.userId}`.as("wake_owner_perm_none_user_id"),
     })
     .from(communityChannel)
+    .leftJoin(
+      anchorChannel,
+      eq(anchorChannel.id, sql`coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`),
+    )
+    .leftJoin(anchorCategory, eq(anchorCategory.id, anchorChannel.categoryId))
     .leftJoin(
       botMember,
       and(
@@ -233,56 +263,113 @@ export async function resolveHiddenBotChannelKeys(
         inArray(botMember.userId, jsonTextSet(db, uniqueBotIds)),
       ),
     )
-    .leftJoin(user, eq(user.id, botMember.userId))
+    .leftJoin(botUser, eq(botUser.id, botMember.userId))
+    .leftJoin(ownerUser, eq(ownerUser.id, botUser.ownerUserId))
     .leftJoin(
       ownerMember,
       and(
         eq(ownerMember.serverId, communityChannel.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
+        eq(ownerMember.userId, botUser.ownerUserId),
+      ),
+    )
+    .leftJoin(
+      ownerAccess,
+      and(
+        eq(ownerAccess.channelId, anchorChannel.id),
+        eq(ownerAccess.userId, botUser.ownerUserId),
+        eq(ownerAccess.relation, "access"),
+      ),
+    )
+    .leftJoin(
+      ownerPermNone,
+      and(
+        eq(ownerPermNone.channelId, anchorChannel.id),
+        eq(ownerPermNone.userId, botUser.ownerUserId),
+        eq(ownerPermNone.relation, "perm_none"),
       ),
     )
     .where(inArray(communityChannel.id, jsonTextSet(db, uniqueChannelIds)));
 
-  const channelMeta = new Map<string, { serverId: string | null; type: string; parentChannelId: string | null }>();
+  const channelMeta = new Map<
+    string,
+    { serverId: string | null; type: string; parentChannelId: string | null; anchorType: string | null }
+  >();
   const visibleServerPairs = new Set<string>();
+  const hiddenServerOwnerTargets = new Map<string, string>();
   for (const row of joined) {
     if (!channelMeta.has(row.channelId)) {
       channelMeta.set(row.channelId, {
         serverId: row.serverId,
         type: row.type,
         parentChannelId: row.parentChannelId,
+        anchorType: row.anchorType,
       });
     }
-    if (row.serverId && row.botId && row.isBot === true && row.ownerHideMyBots === false) {
-      visibleServerPairs.add(`${row.botId}\u0000${row.channelId}`);
+    if (!row.serverId || !row.botId || row.isBot !== true) continue;
+    const key = `${row.botId}\u0000${row.channelId}`;
+    if (row.ownerHideMyBots === false) {
+      visibleServerPairs.add(key);
+      continue;
+    }
+    if (
+      row.ownerUserId
+      && row.ownerUserId !== row.botId
+      && row.ownerRecordId === row.ownerUserId
+      && row.ownerDeletedAt == null
+      && row.ownerMemberUserId != null
+    ) {
+      const passesPrivacy =
+        !row.anchorPrivate || row.anchorCreatorId === row.ownerUserId || row.ownerAccessUserId != null;
+      const passesPermission =
+        row.ownerRole === "owner" || row.ownerRole === "admin" || row.ownerPermNoneUserId == null;
+      if (passesPrivacy && passesPermission) {
+        hiddenServerOwnerTargets.set(key, row.ownerUserId);
+      }
     }
   }
 
   const groupDmPairs: Array<{ botId: string; channelId: string; anchorId: string }> = [];
   for (const pair of pairs) {
+    const key = `${pair.botId}\u0000${pair.channelId}`;
     const meta = channelMeta.get(pair.channelId);
-    if (!meta) continue;
+    if (!meta) {
+      hiddenTargets.set(key, null);
+      continue;
+    }
     if (meta.serverId) {
-      if (!visibleServerPairs.has(`${pair.botId}\u0000${pair.channelId}`)) {
-        hiddenKeys.add(`${pair.botId}\u0000${pair.channelId}`);
+      if (!visibleServerPairs.has(key)) {
+        hiddenTargets.set(key, hiddenServerOwnerTargets.get(key) ?? null);
       }
-    } else if (meta.type === "group_dm" || meta.type === "thread") {
-      const anchorId = meta.type === "thread" ? meta.parentChannelId : pair.channelId;
-      if (anchorId) groupDmPairs.push({ botId: pair.botId, channelId: pair.channelId, anchorId });
+    } else if (meta.type === "group_dm") {
+      groupDmPairs.push({ botId: pair.botId, channelId: pair.channelId, anchorId: pair.channelId });
+    } else if (meta.type === "thread") {
+      if (!meta.parentChannelId) {
+        hiddenTargets.set(key, null);
+      } else if (!meta.anchorType || meta.anchorType === "group_dm") {
+        groupDmPairs.push({ botId: pair.botId, channelId: pair.channelId, anchorId: meta.parentChannelId });
+      }
     }
   }
 
   if (groupDmPairs.length > 0) {
     const gdmAnchorIds = [...new Set(groupDmPairs.map((p) => p.anchorId))];
     const gdmBotIds = [...new Set(groupDmPairs.map((p) => p.botId))];
+    const gdmOwnerUser = alias(user, "wake_gdm_owner_user");
     const [gdmMembers, botUsers, fwdFriends, revFriends] = await runBatch(db, [
       db
         .select({ channelId: communityChannelMember.channelId, userId: communityChannelMember.userId })
         .from(communityChannelMember)
         .where(and(inArray(communityChannelMember.channelId, jsonTextSet(db, gdmAnchorIds)), eq(communityChannelMember.relation, "access"))),
       db
-        .select({ id: user.id, ownerUserId: user.ownerUserId })
+        .select({
+          id: user.id,
+          isBot: user.isBot,
+          ownerUserId: user.ownerUserId,
+          ownerRecordId: sql<string | null>`${gdmOwnerUser.id}`.as("owner_record_id"),
+          ownerDeletedAt: sql<string | null>`${gdmOwnerUser.deletedAt}`.as("owner_deleted_at"),
+        })
         .from(user)
+        .leftJoin(gdmOwnerUser, eq(gdmOwnerUser.id, user.ownerUserId))
         .where(inArray(user.id, jsonTextSet(db, gdmBotIds))),
       db
         .select({ botId: communityFriendship.requesterId, peerId: communityFriendship.addresseeId })
@@ -293,29 +380,47 @@ export async function resolveHiddenBotChannelKeys(
         .from(communityFriendship)
         .where(and(inArray(communityFriendship.addresseeId, jsonTextSet(db, gdmBotIds)), eq(communityFriendship.status, "accepted"))),
     ]);
-    const ownerByBot = new Map(botUsers.map((r) => [r.id, r.ownerUserId]));
+    const botInfoById = new Map(botUsers.map((r) => [r.id, r]));
     const friendsByBot = new Map<string, Set<string>>();
     for (const row of [...fwdFriends, ...revFriends]) {
       let set = friendsByBot.get(row.botId);
       if (!set) { set = new Set(); friendsByBot.set(row.botId, set); }
       set.add(row.peerId);
     }
-    const membersByAnchor = new Map<string, string[]>();
+    const membersByAnchor = new Map<string, Set<string>>();
     for (const row of gdmMembers) {
-      let list = membersByAnchor.get(row.channelId);
-      if (!list) { list = []; membersByAnchor.set(row.channelId, list); }
-      list.push(row.userId);
+      let set = membersByAnchor.get(row.channelId);
+      if (!set) { set = new Set(); membersByAnchor.set(row.channelId, set); }
+      set.add(row.userId);
     }
     for (const pair of groupDmPairs) {
-      const ownerId = ownerByBot.get(pair.botId);
+      const botInfo = botInfoById.get(pair.botId);
+      const ownerId = botInfo?.ownerUserId ?? null;
       const friends = friendsByBot.get(pair.botId);
-      const members = membersByAnchor.get(pair.anchorId) ?? [];
-      const hasNonFriend = members.some((uid) => uid !== pair.botId && uid !== ownerId && !friends?.has(uid));
-      if (hasNonFriend) hiddenKeys.add(`${pair.botId}\u0000${pair.channelId}`);
+      const members = membersByAnchor.get(pair.anchorId);
+      let hasNonFriend = false;
+      if (members) {
+        for (const uid of members) {
+          if (uid !== pair.botId && uid !== ownerId && !friends?.has(uid)) {
+            hasNonFriend = true;
+            break;
+          }
+        }
+      }
+      if (hasNonFriend) {
+        const canUnicastOwner =
+          botInfo?.isBot === true
+          && ownerId != null
+          && ownerId !== pair.botId
+          && botInfo.ownerRecordId === ownerId
+          && botInfo.ownerDeletedAt == null
+          && Boolean(members?.has(ownerId));
+        hiddenTargets.set(`${pair.botId}\u0000${pair.channelId}`, canUnicastOwner ? ownerId : null);
+      }
     }
   }
 
-  return hiddenKeys;
+  return hiddenTargets;
 }
 
 export type PublicProfileIdentity =

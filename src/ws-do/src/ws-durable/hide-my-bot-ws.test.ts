@@ -23,8 +23,8 @@ describe("Hide My Bots WS-DO security regression suite", () => {
   beforeEach(() => resetHarness())
   afterEach(() => cleanupHarness())
 
-  it("suppresses bot TYPING_START in hidden server channels while keeping DMs and open server channels intact", async () => {
-    const { durable, getWebSockets } = createDO()
+  it("suppresses channelRoom TYPING_START in hidden server channels and unicasts ONLY to owner when readable, keeping DMs and open servers on channelRoom", async () => {
+    const { durable, env, getWebSockets } = createDO()
     const machineWs = createMockWebSocket()
     machineWs.serializeAttachment({
       type: "community-machine",
@@ -34,16 +34,58 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     })
     getWebSockets.mockReturnValue([machineWs])
 
-    mockResolveHiddenBotChannelKeys.mockResolvedValue(new Set(["bot_1\u0000ch_hidden"]))
+    mockResolveHiddenBotChannelKeys.mockResolvedValue(
+      new Map<string, string | null>([
+        ["bot_1\u0000ch_hidden_owner_readable", "owner_u"],
+        ["bot_1\u0000ch_hidden_unattended", null],
+      ]),
+    )
     mockResolveChannelRecipientUserIds.mockResolvedValue({
       channelType: "text",
       serverId: "srv_1",
       recipientUserIds: ["viewer_u"],
     })
 
+    const dispatches: Array<{ doName: string; url: string; body: string }> = []
+    const origIdFromName = env.WS_DO.idFromName
+    env.WS_DO.idFromName = ((name: string) => name as unknown as DurableObjectId) as typeof env.WS_DO.idFromName
+    env.WS_DO.get = ((id: unknown) => ({
+      fetch: async (req: Request) => {
+        const body = await req.clone().text().catch(() => "")
+        dispatches.push({ doName: String(id), url: req.url, body })
+        return new Response(JSON.stringify({ sent: 1 }), { status: 200 })
+      },
+    })) as typeof env.WS_DO.get
+
     const commands = [
-      { type: "agent:wake", agentId: "bot_1", unreadNotice: { channelId: "ch_hidden" }, launchId: "w_1" },
-      { type: "agent:wake", agentId: "bot_1", unreadNotice: { channelId: "ch_dm" }, launchId: "w_2" },
+      {
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
+        unreadNotice: { channelId: "ch_hidden_owner_readable" },
+        launchId: "w_1",
+      },
+      {
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
+        unreadNotice: { channelId: "ch_hidden_unattended" },
+        launchId: "w_2",
+      },
+      {
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
+        unreadNotice: { channelId: "ch_dm" },
+        launchId: "w_3",
+      },
+      {
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
+        unreadNotice: { channelId: "ch_open" },
+        launchId: "w_4",
+      },
     ]
     const res = await durable.fetch(
       new Request("http://internal/forward-agent-wake-batch", {
@@ -53,20 +95,34 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       }),
     )
     expect(res.status).toBe(200)
+    env.WS_DO.idFromName = origIdFromName
 
-    const typingCalls = mockStubFetch.mock.calls.filter(([req]) => {
-      const url = typeof req === "string" ? req : (req as Request).url
-      return url.includes("/deliver") || url.includes("/room/") || url.includes("/broadcast")
+    // 1. Hidden server channel where owner IS readable: 0 channelRoom frames, 1 owner unicast frame!
+    expect(dispatches.filter((d) => d.doName === "room:channel:ch_hidden_owner_readable")).toEqual([])
+    const ownerUnicasts = dispatches.filter((d) => d.doName === "user:owner_u")
+    expect(ownerUnicasts).toHaveLength(1)
+    expect(ownerUnicasts[0]!.url).toBe("http://internal/community-broadcast")
+    const ownerFrame = JSON.parse(ownerUnicasts[0]!.body) as Record<string, unknown>
+    expect(ownerFrame).toMatchObject({
+      type: WS_EVENTS.TYPING_START,
+      channelId: "ch_hidden_owner_readable",
+      userId: "bot_1",
+      name: "Stealth",
+      discriminator: "6011",
+      ttlMs: 30_000,
     })
-    const bodies = await Promise.all(
-      typingCalls.map(async ([req]) => (req instanceof Request ? await req.clone().text() : "")),
-    )
-    const serialized = bodies.join("\n")
-    expect(serialized).not.toContain("ch_hidden")
-    expect(serialized).toContain("ch_dm")
-    expect(serialized).toContain(WS_EVENTS.TYPING_START)
-    // Group 2 (P0-3): TYPING_START NEVER leaks isBot: true to browsers (even in DMs / group_dms)!
-    expect(serialized).not.toContain('"isBot":true')
+    expect(ownerFrame.isBot).toBeUndefined()
+
+    // 2. Hidden unattended private channel (owner NOT a member): 0 channelRoom frames AND 0 owner unicast frames!
+    expect(dispatches.some((d) => d.body.includes("ch_hidden_unattended"))).toBe(false)
+    expect(dispatches.some((d) => d.doName === "room:channel:ch_hidden_unattended")).toBe(false)
+
+    // 3. Visible channels (1:1 DM + open server with hide_my_bots = 0): broadcast to channelRoom as before.
+    expect(dispatches.some((d) => d.doName === "room:channel:ch_dm" && d.url.endsWith("/room/typing"))).toBe(true)
+    expect(dispatches.some((d) => d.doName === "room:channel:ch_open" && d.url.endsWith("/room/typing"))).toBe(true)
+
+    // Group 2 (P0-3): TYPING_START NEVER leaks isBot: true to browsers (even in DMs / group_dms / owner unicast)!
+    expect(dispatches.map((d) => d.body).join("\n")).not.toContain('"isBot"')
   })
 
   it("P0-3: broadcastWakeTyping in group_dm never emits isBot: true on TYPING_START", async () => {
@@ -80,7 +136,7 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     })
     getWebSockets.mockReturnValue([machineWs])
 
-    mockResolveHiddenBotChannelKeys.mockResolvedValue(new Set())
+    mockResolveHiddenBotChannelKeys.mockResolvedValue(new Map())
     mockResolveChannelRecipientUserIds.mockResolvedValue({
       channelType: "group_dm",
       serverId: null,
@@ -278,17 +334,24 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     expect(JSON.stringify(sentPayloads)).not.toContain('"ownerUserId"')
   })
 
-  it("P1-Sec-2: broadcastWakeTyping suppresses TYPING_START in Group DM and Group DM side-thread when marked hidden", async () => {
+  it("P1-Sec-2: broadcastWakeTyping suppresses channelRoom TYPING_START in hidden Group DMs and unicasts ONLY to participant owner", async () => {
     const { durable, env } = createDO()
     mockResolveHiddenBotChannelKeys.mockResolvedValue(
-      new Set(["bot_1\u0000gdm_mixed", "bot_1\u0000gdm_thread"]),
+      new Map<string, string | null>([
+        ["bot_1\u0000gdm_mixed_with_owner", "owner_u"],
+        ["bot_1\u0000gdm_thread_with_owner", "owner_u"],
+        ["bot_1\u0000gdm_without_owner", null],
+      ]),
     )
-    const sentChannelRooms: string[] = []
-    const origIdFromName = env.WS_DO.idFromName
-    env.WS_DO.idFromName = ((name: string) => {
-      sentChannelRooms.push(name)
-      return origIdFromName(name)
-    }) as typeof env.WS_DO.idFromName
+    const dispatches: Array<{ doName: string; url: string; body: string }> = []
+    env.WS_DO.idFromName = ((name: string) => name as unknown as DurableObjectId) as typeof env.WS_DO.idFromName
+    env.WS_DO.get = ((id: unknown) => ({
+      fetch: async (req: Request) => {
+        const body = await req.clone().text().catch(() => "")
+        dispatches.push({ doName: String(id), url: req.url, body })
+        return new Response(JSON.stringify({ sent: 1 }), { status: 200 })
+      },
+    })) as typeof env.WS_DO.get
 
     await broadcastWakeTyping(
       {
@@ -302,13 +365,19 @@ describe("Hide My Bots WS-DO security regression suite", () => {
           type: "agent:wake",
           agentId: "bot_1",
           config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
-          unreadNotice: { channelId: "gdm_mixed" },
+          unreadNotice: { channelId: "gdm_mixed_with_owner" },
         },
         {
           type: "agent:wake",
           agentId: "bot_1",
           config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
-          unreadNotice: { channelId: "gdm_thread" },
+          unreadNotice: { channelId: "gdm_thread_with_owner" },
+        },
+        {
+          type: "agent:wake",
+          agentId: "bot_1",
+          config: { agentName: "Stealth", agentHandle: "@Stealth#6011" },
+          unreadNotice: { channelId: "gdm_without_owner" },
         },
         {
           type: "agent:wake",
@@ -319,8 +388,29 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       ],
     )
 
-    expect(sentChannelRooms.some((r) => r.includes("gdm_mixed"))).toBe(false)
-    expect(sentChannelRooms.some((r) => r.includes("gdm_thread"))).toBe(false)
-    expect(sentChannelRooms.some((r) => r.includes("dm_owner"))).toBe(true)
+    // Zero channelRoom dispatches for ANY hidden Group DM or Group DM side-thread
+    expect(dispatches.some((d) => d.doName === "room:channel:gdm_mixed_with_owner")).toBe(false)
+    expect(dispatches.some((d) => d.doName === "room:channel:gdm_thread_with_owner")).toBe(false)
+    expect(dispatches.some((d) => d.doName === "room:channel:gdm_without_owner")).toBe(false)
+
+    // Participant owner gets unicast TYPING_START for gdm_mixed_with_owner & gdm_thread_with_owner (no isBot)
+    const ownerChannelIds = dispatches
+      .filter((d) => d.doName === "user:owner_u" && d.url === "http://internal/community-broadcast")
+      .map((d) => {
+        const parsed = JSON.parse(d.body) as Record<string, unknown>
+        expect(parsed.type).toBe(WS_EVENTS.TYPING_START)
+        expect(parsed.userId).toBe("bot_1")
+        expect(parsed.ttlMs).toBe(30_000)
+        expect(parsed.isBot).toBeUndefined()
+        return parsed.channelId
+      })
+      .sort()
+    expect(ownerChannelIds).toEqual(["gdm_mixed_with_owner", "gdm_thread_with_owner"])
+
+    // Group DM without owner: 0 frames sent to anyone
+    expect(dispatches.some((d) => d.body.includes("gdm_without_owner"))).toBe(false)
+
+    // 1:1 DM still broadcasts via channelRoom
+    expect(dispatches.some((d) => d.doName === "room:channel:dm_owner" && d.url.endsWith("/room/typing"))).toBe(true)
   })
 })

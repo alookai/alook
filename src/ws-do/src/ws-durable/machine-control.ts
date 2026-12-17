@@ -18,6 +18,7 @@ import {
 import { createDb, queries } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import { channelRoomDoName } from "./scope-room"
+import { notifyUserDO } from "./presence-typing"
 import {
   HANDLE_KEY,
   IDENTITY_KEY,
@@ -53,10 +54,10 @@ export async function broadcastWakeTyping(context: WsDurableContext, commands: r
   }
   if (dedup.size === 0) return
   const entries = [...dedup.values()]
-  let hiddenKeys = new Set<string>()
+  let hiddenTargets = new Map<string, string | null>()
   try {
     const db = createDb(context.env.DB)
-    hiddenKeys = await queries.communityUserProfile.resolveHiddenBotChannelKeys(
+    hiddenTargets = await queries.communityUserProfile.resolveHiddenBotChannelKeys(
       db,
       entries.map((entry) => ({ botId: entry.agentId, channelId: entry.channelId })),
     )
@@ -66,27 +67,39 @@ export async function broadcastWakeTyping(context: WsDurableContext, commands: r
     })
     return
   }
-  const visibleEntries = entries.filter(
-    (entry) => !hiddenKeys.has(`${entry.agentId}\u0000${entry.channelId}`),
-  )
-  if (visibleEntries.length === 0) return
-  await settleInBatches(visibleEntries, (t) => (
-    context.env.WS_DO.get(context.env.WS_DO.idFromName(channelRoomDoName(t.channelId))).fetch(new Request("http://internal/room/typing", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        senderUserId: t.agentId,
-        event: {
-          type: WS_EVENTS.TYPING_START,
-          channelId: t.channelId,
-          userId: t.agentId,
-          ...(t.name ? { name: t.name } : {}),
-          ...(t.discriminator ? { discriminator: t.discriminator } : {}),
-          ttlMs: BOT_WAKE_TYPING_TTL_MS,
-        },
-      }),
-    })).then(() => { }, () => { })
-  ), context.subrequestBatchSize)
+  const deliveries: Array<() => Promise<unknown>> = []
+  for (const t of entries) {
+    const key = `${t.agentId}\u0000${t.channelId}`
+    const event = {
+      type: WS_EVENTS.TYPING_START,
+      channelId: t.channelId,
+      userId: t.agentId,
+      ...(t.name ? { name: t.name } : {}),
+      ...(t.discriminator ? { discriminator: t.discriminator } : {}),
+      ttlMs: BOT_WAKE_TYPING_TTL_MS,
+    }
+    if (!hiddenTargets.has(key)) {
+      deliveries.push(() =>
+        context.env.WS_DO.get(context.env.WS_DO.idFromName(channelRoomDoName(t.channelId))).fetch(new Request("http://internal/room/typing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            senderUserId: t.agentId,
+            event,
+          }),
+        })).then(() => { }, () => { }),
+      )
+      continue
+    }
+    // Hidden bot: NEVER broadcast to channelRoom. Unicast ONLY to the bot's
+    // owner if and only if resolveHiddenBotChannelKeys verified owner read access.
+    const ownerUserId = hiddenTargets.get(key)
+    if (ownerUserId && isValidCommunityUserTarget(ownerUserId)) {
+      deliveries.push(() => notifyUserDO(context, ownerUserId, event).then(() => { }, () => { }))
+    }
+  }
+  if (deliveries.length === 0) return
+  await settleInBatches(deliveries, (deliver) => deliver(), context.subrequestBatchSize)
 }
 
 export type MachineControlHooks = Readonly<{

@@ -227,20 +227,68 @@ describe("hide my bots D1 queries & security invariants", () => {
     sqlite.close()
   })
 
-  it("resolveHiddenBotChannelKeys suppresses hidden server channels but allows open servers and DMs", async () => {
+  it("resolveHiddenBotChannelKeys gates hidden server channels and owner-only unicast by real channel readability", async () => {
     const { sqlite, db } = openMigratedSqlite()
     seedFixture(sqlite)
 
-    const hiddenKeys = await userProfile.resolveHiddenBotChannelKeys(db, [
+    // Private category + private channels (one with owner_a access, one unattended without owner_a,
+    // one side-thread of the unattended private channel, one public channel with perm_none on owner_a).
+    sqlite.exec(`
+      UPDATE community_server_member
+        SET allow_bot_in_private_without_owner = 1
+        WHERE server_id = 'srv_hidden' AND user_id = 'owner_a';
+      INSERT INTO community_category (id, server_id, name, position, private, creator_id) VALUES
+        ('cat_priv', 'srv_hidden', 'Secret', 1, 1, 'owner_b');
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
+        ('ch_priv_with_owner', 'srv_hidden', 'cat_priv', 'priv-ok', 'text', 'owner_b', '2026-12-16T10:00:00.000Z'),
+        ('ch_priv_unattended', 'srv_hidden', 'cat_priv', 'priv-secret', 'text', 'owner_b', '2026-12-16T10:00:00.000Z'),
+        ('ch_priv_created_by_owner', 'srv_hidden', 'cat_priv', 'priv-mine', 'text', 'owner_a', '2026-12-16T10:00:00.000Z'),
+        ('ch_perm_none', 'srv_hidden', NULL, 'no-owner', 'text', 'admin_u', '2026-12-16T10:00:00.000Z');
+      INSERT INTO community_channel (id, server_id, category_id, parent_channel_id, name, type, creator_id, created_at) VALUES
+        ('th_priv_unattended', 'srv_hidden', 'cat_priv', 'ch_priv_unattended', 'secret-thread', 'thread', 'owner_b', '2026-12-16T10:00:00.000Z'),
+        ('th_priv_with_owner', 'srv_hidden', 'cat_priv', 'ch_priv_with_owner', 'ok-thread', 'thread', 'owner_b', '2026-12-16T10:00:00.000Z');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_po_1', 'ch_priv_with_owner', 'owner_a', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_po_2', 'ch_priv_with_owner', 'bot_a1', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_pu_1', 'ch_priv_unattended', 'bot_a1', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_pc_1', 'ch_priv_created_by_owner', 'bot_a1', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_pn_1', 'ch_perm_none', 'owner_a', 'perm_none', '2026-12-16T10:00:00.000Z');
+    `)
+
+    const hiddenTargets = await userProfile.resolveHiddenBotChannelKeys(db, [
       { botId: "bot_a1", channelId: "ch_hidden" },
+      { botId: "bot_a1", channelId: "ch_priv_with_owner" },
+      { botId: "bot_a1", channelId: "th_priv_with_owner" },
+      { botId: "bot_a1", channelId: "ch_priv_created_by_owner" },
+      { botId: "bot_a1", channelId: "ch_priv_unattended" },
+      { botId: "bot_a1", channelId: "th_priv_unattended" },
+      { botId: "bot_a1", channelId: "ch_perm_none" },
       { botId: "bot_a1", channelId: "ch_open" },
       { botId: "bot_a1", channelId: "ch_dm" },
       { botId: "bot_a1", channelId: "ch_group" },
+      { botId: "bot_b1", channelId: "ch_open" }, // owner_b is NOT in srv_open!
     ])
-    expect(hiddenKeys.has("bot_a1\u0000ch_hidden")).toBe(true)
-    expect(hiddenKeys.has("bot_a1\u0000ch_open")).toBe(false)
-    expect(hiddenKeys.has("bot_a1\u0000ch_dm")).toBe(false)
-    expect(hiddenKeys.has("bot_a1\u0000ch_group")).toBe(false)
+
+    // Hidden server public/readable private channels -> owner-only unicast target
+    expect(hiddenTargets.get("bot_a1\u0000ch_hidden")).toBe("owner_a")
+    expect(hiddenTargets.get("bot_a1\u0000ch_priv_with_owner")).toBe("owner_a")
+    expect(hiddenTargets.get("bot_a1\u0000th_priv_with_owner")).toBe("owner_a")
+    expect(hiddenTargets.get("bot_a1\u0000ch_priv_created_by_owner")).toBe("owner_a")
+
+    // Unattended private channel (and its side-thread), perm_none channel, and non-member owner -> fail-closed null (0 recipients!)
+    expect(hiddenTargets.has("bot_a1\u0000ch_priv_unattended")).toBe(true)
+    expect(hiddenTargets.get("bot_a1\u0000ch_priv_unattended")).toBeNull()
+    expect(hiddenTargets.has("bot_a1\u0000th_priv_unattended")).toBe(true)
+    expect(hiddenTargets.get("bot_a1\u0000th_priv_unattended")).toBeNull()
+    expect(hiddenTargets.has("bot_a1\u0000ch_perm_none")).toBe(true)
+    expect(hiddenTargets.get("bot_a1\u0000ch_perm_none")).toBeNull()
+    expect(hiddenTargets.has("bot_b1\u0000ch_open")).toBe(true)
+    expect(hiddenTargets.get("bot_b1\u0000ch_open")).toBeNull()
+
+    // Open server (`hide_my_bots = 0`), 1:1 DM, empty group -> visible (not in map)
+    expect(hiddenTargets.has("bot_a1\u0000ch_open")).toBe(false)
+    expect(hiddenTargets.has("bot_a1\u0000ch_dm")).toBe(false)
+    expect(hiddenTargets.has("bot_a1\u0000ch_group")).toBe(false)
 
     sqlite.close()
   })
@@ -320,19 +368,24 @@ describe("hide my bots D1 queries & security invariants", () => {
     })
     expect(unattended.has("bot_a1")).toBe(true)
 
-    // P1-Sec-2 & P1-Perf-2: resolveHiddenBotChannelKeys covers server channels AND Group DM non-friend suppression
+    // P1-Sec-2 & P1-Perf-2: resolveHiddenBotChannelKeys covers server channels AND Group DM non-friend suppression + owner unicast gating
     sqlite.exec(`
       INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at) VALUES
         ('gdm_mixed', NULL, 'Mixed Squad', 'group_dm', 'owner_a', '2026-12-16T00:00:00Z'),
         ('gdm_thread', NULL, 'Mixed Thread', 'thread', 'owner_a', '2026-12-16T00:00:00Z'),
+        ('gdm_no_owner', NULL, 'Stranger Squad', 'group_dm', 'stranger_u', '2026-12-16T00:00:00Z'),
+        ('gdm_no_owner_thread', NULL, 'Stranger Thread', 'thread', 'stranger_u', '2026-12-16T00:00:00Z'),
         ('gdm_owner_only', NULL, 'Owner Squad', 'group_dm', 'owner_a', '2026-12-16T00:00:00Z');
       UPDATE community_channel SET parent_channel_id = 'gdm_mixed' WHERE id = 'gdm_thread';
+      UPDATE community_channel SET parent_channel_id = 'gdm_no_owner' WHERE id = 'gdm_no_owner_thread';
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
         ('gm1', 'gdm_mixed', 'owner_a', 'access', '2026-12-16T00:00:00Z'),
         ('gm2', 'gdm_mixed', 'bot_a1', 'access', '2026-12-16T00:00:00Z'),
         ('gm3', 'gdm_mixed', 'stranger_u', 'access', '2026-12-16T00:00:00Z'),
         ('gm4', 'gdm_owner_only', 'owner_a', 'access', '2026-12-16T00:00:00Z'),
-        ('gm5', 'gdm_owner_only', 'bot_a1', 'access', '2026-12-16T00:00:00Z');
+        ('gm5', 'gdm_owner_only', 'bot_a1', 'access', '2026-12-16T00:00:00Z'),
+        ('gm6', 'gdm_no_owner', 'bot_a1', 'access', '2026-12-16T00:00:00Z'),
+        ('gm7', 'gdm_no_owner', 'stranger_u', 'access', '2026-12-16T00:00:00Z');
     `)
     const wakeHidden = await userProfile.resolveHiddenBotChannelKeys(db, [
       { botId: "bot_a1", channelId: "ch_hidden" },
@@ -340,13 +393,19 @@ describe("hide my bots D1 queries & security invariants", () => {
       { botId: "bot_a1", channelId: "ch_dm" },
       { botId: "bot_a1", channelId: "gdm_mixed" },
       { botId: "bot_a1", channelId: "gdm_thread" },
+      { botId: "bot_a1", channelId: "gdm_no_owner" },
+      { botId: "bot_a1", channelId: "gdm_no_owner_thread" },
       { botId: "bot_a1", channelId: "gdm_owner_only" },
     ])
-    expect(wakeHidden.has("bot_a1\u0000ch_hidden")).toBe(true)
+    expect(wakeHidden.get("bot_a1\u0000ch_hidden")).toBe("owner_a")
     expect(wakeHidden.has("bot_a1\u0000ch_open")).toBe(false)
     expect(wakeHidden.has("bot_a1\u0000ch_dm")).toBe(false)
-    expect(wakeHidden.has("bot_a1\u0000gdm_mixed")).toBe(true)
-    expect(wakeHidden.has("bot_a1\u0000gdm_thread")).toBe(true)
+    expect(wakeHidden.get("bot_a1\u0000gdm_mixed")).toBe("owner_a")
+    expect(wakeHidden.get("bot_a1\u0000gdm_thread")).toBe("owner_a")
+    expect(wakeHidden.has("bot_a1\u0000gdm_no_owner")).toBe(true)
+    expect(wakeHidden.get("bot_a1\u0000gdm_no_owner")).toBeNull()
+    expect(wakeHidden.has("bot_a1\u0000gdm_no_owner_thread")).toBe(true)
+    expect(wakeHidden.get("bot_a1\u0000gdm_no_owner_thread")).toBeNull()
     expect(wakeHidden.has("bot_a1\u0000gdm_owner_only")).toBe(false)
 
     await memberQueries.setHideMyBots(db, { serverId: "srv_hidden", userId: "owner_a", hide: false })
