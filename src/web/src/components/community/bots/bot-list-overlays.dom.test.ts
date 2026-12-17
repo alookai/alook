@@ -156,13 +156,17 @@ describe("renderBotListOverlaySlots", () => {
 
   it("keeps selected child props and the conditional keyed bug slot", () => {
     const bot = { id: "b1", name: "Blake" }
+    const setCreateOpen = vi.fn()
+    const setHelpOpen = vi.fn()
     const setEditOpen = vi.fn()
     const onActivityOpenChange = vi.fn()
     const onActivityOpenChangeComplete = vi.fn()
     const setBugReportOpen = vi.fn()
     const state = controller({
       createOpen: true,
+      setCreateOpen,
       helpOpen: true,
+      setHelpOpen,
       editingBot: bot as BotListController["editingBot"],
       editOpen: true,
       setEditOpen,
@@ -176,13 +180,20 @@ describe("renderBotListOverlaySlots", () => {
       setBugReportOpen,
     })
     const slots = renderBotListOverlaySlots(state)
+    const closed = renderBotListOverlaySlots(controller())
+    const loadControl = expect.objectContaining({ active: true, dismiss: expect.any(Function) })
+    for (const name of ["create", "help", "edit"] as const) {
+      expect(slots[name].type).toBe(closed[name].type)
+      expect(closed[name].props.loadControl.active).toBe(false)
+    }
     expect(slots.create.props).toEqual({
+      loadControl,
       open: true,
       onOpenChange: state.setCreateOpen,
       onAskBotToCreate: undefined,
       askingBotToCreate: false,
     })
-    expect(slots.edit.props).toEqual({ bot, open: true, onOpenChange: setEditOpen })
+    expect(slots.edit.props).toEqual({ loadControl, bot, open: true, onOpenChange: setEditOpen })
     expect(slots.activity.key).toBe("activity:7")
     expect(slots.activity.props).toMatchObject({
       bot,
@@ -191,12 +202,23 @@ describe("renderBotListOverlaySlots", () => {
     })
     expect(slots.activity.props.onOpenChangeComplete).toEqual(expect.any(Function))
     expect(slots.help.props).toEqual({
+      loadControl,
       open: true,
       onOpenChange: state.setHelpOpen,
     })
     expect(slots.bug?.key).toBe("bug:b1")
     expect(slots.bug?.props).toEqual({ bot, open: true, onOpenChange: setBugReportOpen })
 
+    slots.create.props.loadControl.dismiss()
+    expect(setCreateOpen).toHaveBeenCalledExactlyOnceWith(false)
+    expect(setHelpOpen).not.toHaveBeenCalled()
+    expect(setEditOpen).not.toHaveBeenCalled()
+    slots.help.props.loadControl.dismiss()
+    expect(setHelpOpen).toHaveBeenCalledExactlyOnceWith(false)
+    expect(setEditOpen).not.toHaveBeenCalled()
+    slots.edit.props.loadControl.dismiss()
+    expect(setEditOpen).toHaveBeenCalledExactlyOnceWith(false)
+    setEditOpen.mockClear()
     slots.edit.props.onOpenChange(false)
     slots.activity.props.onOpenChange(false)
     slots.activity.props.onOpenChangeComplete(false)

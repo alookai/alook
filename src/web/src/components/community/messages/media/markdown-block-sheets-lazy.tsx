@@ -1,6 +1,7 @@
 "use client"
 
-import { createElement, useCallback, useState, type ComponentProps } from "react"
+import { overlayLoad } from "@/lib/overlay-load"
+import type { ComponentProps } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { CodeBlockSheet } from "./code-block-sheet"
 import type { TableBlockSheet } from "./table-block-sheet"
@@ -22,35 +23,9 @@ export function preloadMarkdownBlockSheets(): Promise<void> {
 }
 
 export function LazyCodeBlockSheet(props: ComponentProps<typeof CodeBlockSheet>) {
-  const { open, onOpenChange } = props
-  const [everOpened, setEverOpened] = useState(() => open && codeBlockSheetLazy.isLoaded())
-  const shouldLoad = open || everOpened
-  const handleLoadError = useCallback(() => {
-    onOpenChange(false)
-  }, [onOpenChange])
-  const Loaded = codeBlockSheetLazy.useLoad(shouldLoad, handleLoadError)
-  if (open && Loaded && !everOpened) {
-    setEverOpened(true)
-  }
-  if (!shouldLoad || !Loaded) {
-    return null
-  }
-  return createElement(Loaded, props)
+  return <codeBlockSheetLazy.Component {...props} loadControl={overlayLoad(() => props.onOpenChange(false), props.open)} />
 }
 
 export function LazyTableBlockSheet(props: ComponentProps<typeof TableBlockSheet>) {
-  const { open, onOpenChange } = props
-  const [everOpened, setEverOpened] = useState(() => open && tableBlockSheetLazy.isLoaded())
-  const shouldLoad = open || everOpened
-  const handleLoadError = useCallback(() => {
-    onOpenChange(false)
-  }, [onOpenChange])
-  const Loaded = tableBlockSheetLazy.useLoad(shouldLoad, handleLoadError)
-  if (open && Loaded && !everOpened) {
-    setEverOpened(true)
-  }
-  if (!shouldLoad || !Loaded) {
-    return null
-  }
-  return createElement(Loaded, props)
+  return <tableBlockSheetLazy.Component {...props} loadControl={overlayLoad(() => props.onOpenChange(false), props.open)} />
 }

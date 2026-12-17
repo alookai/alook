@@ -8,7 +8,7 @@ import { ShellFrameOverlays } from "./shell-frame-overlays"
 const hostProps = new Map<string, Record<string, unknown>>()
 function host(name: string) {
   const Host = ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => {
-    hostProps.set(name, props)
+    if (name !== "dialog-content" || props["data-alook"] === "settings-dialog") hostProps.set(name, props)
     return createElement(name, { "data-host": name }, children)
   }
   Host.displayName = `Host(${name})`
@@ -16,8 +16,12 @@ function host(name: string) {
 }
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: host("dialog-root"),
+  Dialog: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => {
+    if (props.onOpenChange === (controller as { onUserSettingsOpenChange: unknown }).onUserSettingsOpenChange) hostProps.set("dialog-root", props)
+    return createElement("dialog-root", null, children)
+  },
   DialogContent: host("dialog-content"),
+  DialogTitle: host("dialog-title"),
 }))
 vi.mock("./shell-overlays-bundle", () => ({
   UserSettings: host("user-settings"),

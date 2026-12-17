@@ -1,3 +1,4 @@
+import { renderToString } from "react-dom/server"
 import React, { createElement, type PropsWithChildren } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render as rtlRawRender, screen, waitFor } from "@/test/react-dom-harness"
@@ -7,34 +8,14 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import {
   AttachmentPreviewSheet,
+  CodePreview,
+  PdfPreview,
   readAttachmentBytes,
   readAttachmentText,
 } from "./attachment-preview-sheet"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { MAX_PDF_ATTACHMENT_PREVIEW_BYTES } from "@/lib/community/media/attachment-presentation"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
-
-const dynamicMock = vi.hoisted(() => ({
-  loaders: [] as Array<() => Promise<unknown>>,
-  options: [] as Array<Record<string, unknown>>,
-}))
-
-vi.mock("next/dynamic", () => ({
-  default: (loader: () => Promise<unknown>, options: Record<string, unknown>) => {
-    dynamicMock.loaders.push(loader)
-    const index = dynamicMock.options.push(options) - 1
-    return index === 0
-      ? ({ content, language }: { content: string; language: string | null }) => React.createElement(
-          "pre",
-          { "data-code-language": language ?? "plain" },
-          content,
-        )
-      : ({ data }: { data: Uint8Array }) => React.createElement(
-          "div",
-          { "data-testid": "community-pdf-preview", "data-byte-length": data.byteLength },
-        )
-  },
-}))
 
 vi.mock("@/components/community/shell/community-sheet", () => ({
   CommunitySheet: ({
@@ -151,11 +132,10 @@ describe("readAttachmentBytes", () => {
 })
 
 describe("AttachmentPreviewSheet", () => {
-  it("keeps the syntax-preview subtree client-only with a stable loading state", async () => {
-    expect(dynamicMock.options[0]?.ssr).toBe(false)
-    const loading = dynamicMock.options[0]?.loading as (() => React.ReactElement) | undefined
-    expect(loading).toBeTypeOf("function")
-    const { container } = render(loading!())
+  it("keeps the syntax-preview subtree client-only with a stable loading state", () => {
+    const container = document.createElement("div")
+    container.innerHTML = renderToString(createElement(CodePreview, { content: "client source", language: null }))
+    expect(container.querySelector("[data-code-language], [data-byte-length]")).toBeNull()
     const state = container.querySelector('[data-testid="community-code-preview"]')!
     expect(state.getAttribute("role")).toBe("status")
     expect(state.getAttribute("aria-busy")).toBe("true")
@@ -164,11 +144,10 @@ describe("AttachmentPreviewSheet", () => {
     expect(state.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(6)
   })
 
-  it("keeps the PDF renderer client-only with a stable loading state", async () => {
-    expect(dynamicMock.options[1]?.ssr).toBe(false)
-    await expect(dynamicMock.loaders[1]!()).resolves.toBeTypeOf("function")
-    const loading = dynamicMock.options[1]?.loading as (() => React.ReactElement) | undefined
-    const { container } = render(loading!())
+  it("keeps the PDF renderer client-only with a stable loading state", () => {
+    const container = document.createElement("div")
+    container.innerHTML = renderToString(createElement(PdfPreview, { data: new Uint8Array([1, 2]) }))
+    expect(container.querySelector("[data-code-language], [data-byte-length]")).toBeNull()
     const state = container.querySelector('[data-testid="community-pdf-preview-status"]')!
     expect(state.getAttribute("role")).toBe("status")
     expect(state.getAttribute("aria-busy")).toBe("true")
@@ -246,7 +225,10 @@ describe("AttachmentPreviewSheet", () => {
     expect(requests).toHaveLength(2)
 
     requests[1]!.resolve(new Response("second", { status: 200 }))
-    await flush()
+    await act(async () => {
+      await flush()
+      await vi.dynamicImportSettled()
+    })
     await waitFor(() => expect(renderer.container.querySelector("pre")?.textContent).toBe("second"))
 
     requests[0]!.resolve(new Response("stale", { status: 200 }))
@@ -268,7 +250,10 @@ describe("AttachmentPreviewSheet", () => {
       open: true,
       onOpenChange: vi.fn(),
     }))
-    await flush()
+    await act(async () => {
+      await flush()
+      await vi.dynamicImportSettled()
+    })
 
     expect(fetchMock).toHaveBeenCalledWith("/attachments/a1", expect.objectContaining({
       credentials: "same-origin",

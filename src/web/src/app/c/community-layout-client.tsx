@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState, type ComponentType } from "react"
+import { useEffect, useState } from "react"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useSession } from "@/lib/auth-session"
@@ -15,7 +16,10 @@ import { clearCommunityColdEntryAttempts, retireCommunityColdEntryAttempt } from
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import type { PersistedAccountIdentity } from "@/lib/query-persister"
 
-const AUTHENTICATED_ENTRY_IMPORT_TIMEOUT_MS = 15_000
+const entry = createPreloadableLazy(
+  () => import("./community-authenticated-entry").then(module => module.CommunityAuthenticatedEntry),
+  undefined, { label: "the app" },
+)
 
 export function CommunityLayoutClient() {
   const hydrated = useHydratedClient()
@@ -49,24 +53,6 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   const [retry, setRetry] = useState(0)
   const [signOutFailedFor, setSignOutFailedFor] = useState<number | null>(null)
   const signOutFailed = signOutFailedFor === retry
-  const [entry, setEntry] = useState<{ userId?: string; Component?: ComponentType<{ currentUser: PersistedAccountIdentity; confirmedAccountId?: string }>; failed: boolean }>({ failed: false })
-  const entryFailed = entry.userId === currentUserId && entry.failed
-
-  useEffect(() => {
-    if (!currentUserId || entry.Component) return
-    let active = true
-    const timer = setTimeout(() => {
-      if (active) setEntry(current => current.Component ? current : { userId: currentUserId, failed: true })
-    }, AUTHENTICATED_ENTRY_IMPORT_TIMEOUT_MS)
-    void import("./community-authenticated-entry").then(module => {
-      if (active) setEntry({ userId: currentUserId, Component: module.CommunityAuthenticatedEntry, failed: false })
-    }).catch(() => {
-      if (active) setEntry({ userId: currentUserId, failed: true })
-    }).finally(() => {
-      clearTimeout(timer)
-    })
-    return () => { active = false; clearTimeout(timer) }
-  }, [currentUserId, entry.Component])
 
   useEffect(() => {
     if (authoritative) return
@@ -104,12 +90,15 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
     </div> : undefined}
   </CommunityAccountPendingFrame>
 
-  if (!entry.Component) return <CommunityAccountPendingFrame pathname={pathname}>
-    {entryFailed ? <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
-      <p>Couldn&apos;t load the app.</p>
-      <Button variant="outline" onClick={() => window.location.reload()}>Reload</Button>
-    </div> : undefined}
-  </CommunityAccountPendingFrame>
-
-  return <entry.Component key={currentUser.id} currentUser={currentUser} confirmedAccountId={confirmedId} />
+  return <entry.Component
+    key={currentUser.id}
+    loadControl={{
+      fallback: <CommunityAccountPendingFrame pathname={pathname} />,
+      slowStatusClassName: "translate-y-24",
+      wrapStatus: status => <CommunityAccountPendingFrame pathname={pathname}>{status}</CommunityAccountPendingFrame>,
+      reload: () => window.location.reload(),
+    }}
+    currentUser={currentUser}
+    confirmedAccountId={confirmedId}
+  />
 }

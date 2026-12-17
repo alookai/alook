@@ -1,5 +1,6 @@
 "use client"
 
+import { LoadingOverlay } from "@/lib/overlay-load"
 import { useCallback, useRef, useState } from "react"
 import { useQuickSwitcherShortcut, type QuickSwitcherOpenOptions } from "@/hooks/community/use-quick-switcher-shortcut"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -51,11 +52,6 @@ function QuickSwitcherDialogLive({
     if (nextOpen) {
       captureFocusOrigin()
       setRendered(true)
-      void quickSwitcherContentLazy.preload().catch(() => {
-        setRendered(false)
-        if (!isControlled) setUncontrolledOpen(false)
-        onOpenChange?.(false)
-      })
     } else if (!quickSwitcherContentLazy.isLoaded()) {
       setRendered(false)
     }
@@ -80,12 +76,25 @@ function QuickSwitcherDialogLive({
     if (!nextOpen) setRendered(false)
   }, [])
 
+  const dismissLoading = () => {
+    const origin = returnFocusRef.current
+    applyOpenChange(false)
+    queueMicrotask(() => {
+      if (origin?.isConnected && document.activeElement === document.body) origin.focus({ preventScroll: true })
+    })
+  }
+
   if (!rendered) {
     return null
   }
 
   return (
     <LazyQuickSwitcherDialogContent
+      loadControl={{
+        active: open,
+        dismiss: dismissLoading,
+        wrapStatus: status => <LoadingOverlay dismiss={dismissLoading}>{status}</LoadingOverlay>,
+      }}
       open={open}
       rendered={rendered}
       returnFocusRef={returnFocusRef}

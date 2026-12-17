@@ -1,5 +1,6 @@
 "use client"
 
+import { overlayLoad } from "@/lib/overlay-load"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { createElement, useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
@@ -156,7 +157,6 @@ export function useChannelMemberViewModel({
   const manageMembersOpen = memberUi.channelId === channelId && memberUi.dialogOpen
   const inviteDialogOpen = inviteDialogChannelId === channelId && Boolean(serverId)
   const closeInviteDialog = useCallback(() => setInviteDialogChannelId(null), [setInviteDialogChannelId])
-  const LoadedInviteDialog = inviteDialogLazy.useLoad(inviteDialogOpen, closeInviteDialog)
   const canInviteToServer = useMemo(() => {
     if (!serverId || !currentServer || myRole === undefined) return false
     return evaluateServerCapability(
@@ -563,8 +563,9 @@ export function useChannelMemberViewModel({
   ])
 
   const manageMembersDialog = useMemo(() => {
-    const inviteDialogNode = inviteDialogOpen && serverId && LoadedInviteDialog
-      ? createElement(LoadedInviteDialog, {
+    const inviteDialogNode = inviteDialogOpen && serverId
+      ? createElement(inviteDialogLazy.Component, {
+          loadControl: overlayLoad(closeInviteDialog),
           open: true,
           onOpenChange: (open: boolean) => { if (!open) closeInviteDialog() },
           serverId,
@@ -666,7 +667,7 @@ export function useChannelMemberViewModel({
         {inviteDialogNode}
       </>
     )
-  }, [manageMembersOpen, inviteDialogOpen, LoadedInviteDialog, closeInviteDialog, currentServer?.name, canInviteToServer, setInviteDialogChannelId, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers, hiddenBotIds])
+  }, [manageMembersOpen, inviteDialogOpen, closeInviteDialog, currentServer?.name, canInviteToServer, setInviteDialogChannelId, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers, hiddenBotIds])
 
   const localResolveUserName = useMemoizedMemberNameResolver(
     useSharedMembers

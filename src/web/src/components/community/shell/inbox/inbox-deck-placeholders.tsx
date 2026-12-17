@@ -1,13 +1,18 @@
 "use client"
 
+import type { ComponentProps, ReactNode } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
 
-export const LazyInboxWorkThreadCard = createPreloadableLazy(
+const WorkThreadCard = createPreloadableLazy(
   () => import("./inbox-work-thread-card").then((mod) => mod.InboxWorkThreadCard),
-  () => (
+  undefined, { label: "work thread" },
+).Component
+
+function WorkThreadFrame({ children }: { children?: ReactNode }) {
+  return (
     <article
       data-slot="inbox-deck-card"
       data-work-thread="true"
@@ -15,9 +20,19 @@ export const LazyInboxWorkThreadCard = createPreloadableLazy(
         "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
         styles.deckCard,
       )}
-    />
-  ),
-).Component
+    >
+      {children}
+    </article>
+  )
+}
+
+export function LazyInboxWorkThreadCard(props: ComponentProps<typeof WorkThreadCard>) {
+  return <WorkThreadCard {...props} loadControl={{
+    active: props.isActive && !props.isPreviewOnly,
+    inactive: <WorkThreadFrame />,
+    wrapStatus: status => <WorkThreadFrame>{status}</WorkThreadFrame>,
+  }} />
+}
 
 export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean }) {
   return (

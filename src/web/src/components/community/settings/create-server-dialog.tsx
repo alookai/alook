@@ -1,5 +1,6 @@
 "use client"
 
+import { overlayLoad } from "@/lib/overlay-load"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useRef } from "react"
 import { ImagePlus } from "@/components/icons/lucide";
@@ -127,6 +128,10 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
     setPendingCropSrc(check.source)
   }
 
+  const cancelCrop = () => {
+    pendingCropSrc?.release()
+    setPendingCropSrc((current) => current === pendingCropSrc ? null : current)
+  }
   return (
     <>
       <CreateDialogShell
@@ -205,6 +210,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
       </CreateDialogShell>
       {pendingCropSrc && (
         <ImageCropDialog
+          loadControl={overlayLoad(cancelCrop)}
           imageSrc={pendingCropSrc.src}
           originalFileName={pendingCropSrc.fileName}
           maskShape="square"
@@ -215,10 +221,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
             pendingCropSrc.release()
             setPendingCropSrc((current) => current === pendingCropSrc ? null : current)
           }}
-          onCancel={() => {
-            pendingCropSrc.release()
-            setPendingCropSrc((current) => current === pendingCropSrc ? null : current)
-          }}
+          onCancel={cancelCrop}
         />
       )}
     </>

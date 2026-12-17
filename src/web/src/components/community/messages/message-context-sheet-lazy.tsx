@@ -1,6 +1,7 @@
 "use client"
 
-import { createElement, useCallback, useState, type ComponentProps } from "react"
+import { overlayLoad } from "@/lib/overlay-load"
+import type { ComponentProps } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { MessageContextSheet } from "./message-context-sheet"
 
@@ -13,18 +14,5 @@ export function preloadMessageContextSheet(): Promise<void> {
 }
 
 export function LazyMessageContextSheet(props: ComponentProps<typeof MessageContextSheet>) {
-  const { open, onOpenChange } = props
-  const [everOpened, setEverOpened] = useState(() => open && messageContextSheetLazy.isLoaded())
-  const shouldLoad = open || everOpened
-  const handleLoadError = useCallback(() => {
-    onOpenChange(false)
-  }, [onOpenChange])
-  const Loaded = messageContextSheetLazy.useLoad(shouldLoad, handleLoadError)
-  if (open && Loaded && !everOpened) {
-    setEverOpened(true)
-  }
-  if (!shouldLoad || !Loaded) {
-    return null
-  }
-  return createElement(Loaded, props)
+  return <messageContextSheetLazy.Component {...props} loadControl={overlayLoad(() => props.onOpenChange(false), props.open)} />
 }

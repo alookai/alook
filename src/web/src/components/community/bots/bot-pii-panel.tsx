@@ -2,13 +2,13 @@
 
 import type { ReactNode } from "react"
 import { ArrowRight, Bot, MessageSquare, Shield } from "@/components/icons/lucide"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { AgentAvatar } from "@/components/avatar"
 
-const CreateTile = dynamic(
+const CreateTile = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
-  { loading: () => null },
-)
+  undefined, { silent: true },
+).Component
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"

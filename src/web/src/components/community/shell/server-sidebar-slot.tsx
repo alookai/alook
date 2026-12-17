@@ -1,5 +1,6 @@
 "use client"
 
+import { overlayLoad } from "@/lib/overlay-load"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
@@ -624,6 +625,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
         <DialogContent data-alook="settings-dialog" className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl" showCloseButton={false}>
           {renderServerSettings && (
           <ServerSettings
+            loadControl={{ active: settingsAdmitted, dismiss: () => settingsCloseGuard.requestClose() }}
             isAdmin={isAdmin}
             isOwner={isOwner}
             myRole={role}
@@ -766,8 +768,13 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     </>
   )
 
+  const cancelCrop = () => {
+    pendingIconCrop?.release()
+    setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
+  }
   const iconCropDialog = pendingIconCrop && (
     <ImageCropDialog
+      loadControl={overlayLoad(cancelCrop)}
       imageSrc={pendingIconCrop.src}
       originalFileName={pendingIconCrop.fileName}
       maskShape="square"
@@ -781,10 +788,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
         pendingIconCrop.release()
         setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
       }}
-      onCancel={() => {
-        pendingIconCrop.release()
-        setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
-      }}
+      onCancel={cancelCrop}
     />
   )
 

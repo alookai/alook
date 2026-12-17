@@ -1,6 +1,8 @@
 "use client"
 
-import { Suspense, lazy } from "react"
+import { cn } from "@/lib/utils"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { FileAudio, FileCode2, FileVideo } from "lucide-react"
 import { Archive, CircleCheck, Download, Eye, File, FileImage, FileSpreadsheet, FileText, LoaderCircle, Presentation, RefreshCw } from "@/components/icons/lucide"
@@ -32,21 +34,20 @@ const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
   unknown: File,
 }
 
-const LazyVideoAttachmentBlock = lazy(() =>
-  import("./video-attachment-block").then((module) => ({
-    default: module.VideoAttachmentBlock,
-  })),
-)
+const LazyVideoAttachmentBlock = createPreloadableLazy(
+  () => import("./video-attachment-block").then(module => module.VideoAttachmentBlock),
+  undefined, { label: "video", loadingLabel: "Loading media…" },
+).Component
 
-function VideoAttachmentFallback({ attachment }: { attachment: FileAttachment }) {
+function VideoAttachmentFallback({ attachment, children }: { attachment: FileAttachment; children: ReactNode }) {
   return (
     <article
       data-testid={tid.mediaBlock(attachment.name)}
       data-media-kind="video"
-      className="alook-video-attachment block max-w-full overflow-hidden rounded-lg border border-border bg-muted/40 [--attachment-image-max-height:200px] sm:[--attachment-image-max-height:240px]"
+      className="alook-video-attachment flex max-w-full flex-col items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40 [--attachment-image-max-height:200px] sm:[--attachment-image-max-height:240px]"
       style={attachmentImageFrameStyle(undefined, undefined)}
     >
-      <span className="sr-only" role="status">Loading media…</span>
+      {children}
     </article>
   )
 }
@@ -64,9 +65,19 @@ export function AttachmentCard({
   const hasUrl = attachment.url.trim().length > 0
   if (hasUrl && presentation.category === "video") {
     return (
-      <Suspense fallback={<VideoAttachmentFallback attachment={attachment} />}>
-        <LazyVideoAttachmentBlock attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
-      </Suspense>
+      <LazyVideoAttachmentBlock
+        key={attachment.url}
+        attachment={attachment}
+        contextMenuDisabled={contextMenuDisabled}
+        loadControl={{
+          wrapStatus: (status, failed) => (
+            <VideoAttachmentFallback attachment={attachment}>
+              <div className="flex flex-1 items-center justify-center">{status}</div>
+              {failed && <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />}
+            </VideoAttachmentFallback>
+          ),
+        }}
+      />
     )
   }
   if (hasUrl && presentation.category === "audio") {
@@ -82,10 +93,12 @@ export function AttachmentCard({
 }
 
 function FileAttachmentCard({
+  embedded = false,
   attachment,
   onPreview,
   contextMenuDisabled,
 }: {
+  embedded?: boolean
   attachment: FileAttachment
   onPreview?: (attachment: FileAttachment) => void
   contextMenuDisabled?: boolean
@@ -129,7 +142,7 @@ function FileAttachmentCard({
       data-testid={tid.attachmentCard(attachment.name)}
       data-attachment-category={presentation.category}
       onClick={handlePrimaryAction}
-      className="flex w-full max-w-[320px] items-center gap-2 rounded-lg border border-border bg-card p-2 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+      className={cn("flex w-full max-w-[320px] items-center gap-2 rounded-lg border border-border bg-card p-2 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground", embedded && "rounded-none border-0 border-t")}
       aria-label={detailText ? `${action} ${attachment.name}, ${detailText}` : `${action} ${attachment.name}`}
       aria-busy={!canPreview && download.state.status === "downloading"}
     >

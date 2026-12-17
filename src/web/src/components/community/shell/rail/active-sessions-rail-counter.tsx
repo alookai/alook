@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useId, type CSSProperties } from "react"
+import { useId, type CSSProperties } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
 import { useInboxOutsideDismiss } from "@/hooks/community/use-inbox-outside-dismiss"
@@ -198,9 +198,7 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
           : "flex max-h-[min(34rem,calc(100dvh-7.5rem))] w-80 flex-col overflow-hidden p-0"}
       >
         {open && (
-          <Suspense fallback={null}>
-            <LazyPopoverBody.Component snapshot={snapshot} live={live} showClose={pinned && !isMobile} closeOnNavigate={isMobile} onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
-          </Suspense>
+          <LazyPopoverBody.Component loadControl={{ dismiss: close }} snapshot={snapshot} live={live} showClose={pinned && !isMobile} closeOnNavigate={isMobile} onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
         )}
       </PopoverContent>
     </Popover>

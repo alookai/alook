@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { tid } from "@/lib/community/testids"
 import { HomeMobileHeader } from "../home-mobile-header"
@@ -20,10 +20,10 @@ import type { BotListController, BotListProps } from "./bot-list-types"
 
 export { BotListSkeleton }
 
-const CreateTile = dynamic(
+const CreateTile = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
-  { loading: () => null },
-)
+  undefined, { silent: true },
+).Component
 
 export function renderBotListView(
   { onBack }: BotListProps,

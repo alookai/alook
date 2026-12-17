@@ -216,7 +216,7 @@ it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSide
   expect(view.queryByRole("tab")).toBeNull()
 })
 
-it("recovers a real rejecting React.lazy MeSidebar via Try again and via navigating away and back", async () => {
+it("recovers a rejecting MeSidebar via Try again and via navigating away and back", async () => {
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
   try {
     let attempt = 0

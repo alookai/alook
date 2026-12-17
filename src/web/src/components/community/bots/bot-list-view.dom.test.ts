@@ -3,7 +3,7 @@ import MeBotsPage from "@/components/community/bots/me-bots-route"
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotListController } from "./bot-list-types"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 
 const mocks = vi.hoisted(() => ({
@@ -187,14 +187,13 @@ describe("renderBotListView", () => {
     expect(mocks.overlays).toHaveBeenCalledWith(state)
   })
 
-  it("keeps empty state machine routing and constructs only the shared create and billing slots", () => {
+  it("keeps empty state machine routing and constructs only the shared create and billing slots", async () => {
     const openMachines = vi.fn()
     const state = controller({
       openMachines,
       createOpen: true,
     })
     const renderer = render(renderBotListView({}, state))
-    expect(renderer.container.querySelectorAll("create-tile")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("create-sheet")).toHaveLength(0)
     expect(renderer.getByText("Connect a machine first")).toBeInTheDocument()
     expect(renderer.getByText(
@@ -202,6 +201,8 @@ describe("renderBotListView", () => {
     )).toBeInTheDocument()
     fireEvent.click(renderer.getByRole("button", { name: "Connect a machine" }))
     expect(openMachines).toHaveBeenCalledOnce()
+    await waitFor(() => expect(renderer.container.querySelectorAll("create-tile")).toHaveLength(1))
+    expect(Array.from(renderer.container.querySelectorAll("slot"), slot => slot.name)).toEqual(["create", "billing"])
     expect(mocks.createSheet).not.toHaveBeenCalled()
     expect(mocks.overlays).toHaveBeenCalledWith(state)
     expect(renderer.container.querySelectorAll('slot[name="create"]')).toHaveLength(1)
