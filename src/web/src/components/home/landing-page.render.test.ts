@@ -3,6 +3,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
+import { CHANGELOG_ENTRIES } from "@/lib/changelog"
 import { LandingPage } from "./landing-page"
 import { DiscordAlternativePage } from "./discord-alternative-page"
 import LandingProfileContent from "./landing-profile-content"
@@ -141,7 +142,36 @@ describe("standalone interactive second screen", () => {
         .toEqual(["workspace", "use-cases", "testimonials", "value", "product"])
       const workspace = document.querySelector('section[aria-label="Explore Alook"]')
       expect(workspace).not.toBeNull()
+      expect(workspace!.querySelector('[data-testid="landing-release-section"]')).toBeNull()
       expect(workspace!.querySelector("iframe")).toBeNull()
+      const testimonialsSection = document.querySelector("#testimonials")
+      const releaseSection = document.querySelector('section[data-testid="landing-release-section"]')
+      const valueSection = document.querySelector("#value")
+      expect(testimonialsSection).not.toBeNull()
+      expect(releaseSection).not.toBeNull()
+      expect(valueSection).not.toBeNull()
+      expect(testimonialsSection!.compareDocumentPosition(releaseSection!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+      expect(releaseSection!.compareDocumentPosition(valueSection!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+      const recentFive = CHANGELOG_ENTRIES.slice(0, 5)
+      const featured = releaseSection!.querySelector('a[data-testid="landing-release-featured"]')
+      expect(featured).not.toBeNull()
+      expect(featured?.getAttribute("href")).toBe("/download")
+      expect(featured?.textContent).toContain("Try latest")
+      expect(featured?.closest("li")).toBe(releaseSection!.querySelector("li"))
+      expect(releaseSection!.querySelectorAll("a a")).toHaveLength(0)
+      expect(releaseSection!.textContent?.split(recentFive[0].version).length).toBe(2)
+      for (const entry of recentFive) {
+        const card = releaseSection!.querySelector(`a[data-testid="landing-release-card-${entry.version}"]`)
+        expect(card).not.toBeNull()
+        expect(card?.getAttribute("href")).toBe(`/changelog#${entry.version}`)
+        expect(card?.textContent).toContain(entry.version)
+        expect(card?.textContent).toContain(`+${entry.highlights.length - 1} more`)
+        expect(card?.textContent).not.toMatch(/\([^)]*$/)
+      }
+      const exploreMore = releaseSection!.querySelector('a[data-testid="landing-release-explore-more"]')
+      expect(exploreMore).not.toBeNull()
+      expect(exploreMore?.getAttribute("href")).toBe("/changelog")
+      expect(exploreMore?.textContent).toContain("Explore more")
       const loading = workspace!.querySelector('[role="status"][aria-label="Loading Alook workspace"]')
       expect(loading).not.toBeNull()
       expect(loading?.parentElement?.getAttribute("aria-busy")).toBe("true")
@@ -158,6 +188,8 @@ describe("standalone interactive second screen", () => {
         const discordH1 = (discordDom.window.document.querySelector('[data-testid="mock-hero-h1"]')?.textContent ?? "").replace(/\s+/g, " ").trim()
         expect(discordH1).toMatch(/^Discord alternative for people & /)
         expect(discordH1).not.toContain("alternativefor")
+        expect(discordDom.window.document.querySelector('[data-testid="landing-release-section"]')).toBeNull()
+        expect(discordDom.window.document.querySelector('[data-testid="landing-release-explore-more"]')).toBeNull()
       } finally {
         discordDom.window.close()
       }
