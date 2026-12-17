@@ -170,34 +170,41 @@ export async function resolvePrivateAttachmentDownloadBaseDir(
   const fs = await import("fs");
   const os = await import("os");
   const pathMod = await import("path");
-  const root = env.ALOOK_DATA_DIR?.trim() || pathMod.join(os.homedir(), ".alook");
+  const root = pathMod.resolve(env.ALOOK_DATA_DIR?.trim() || pathMod.join(os.homedir(), ".alook"));
   const dir = pathMod.resolve(root, "downloads");
-  let existing: import("fs").Stats | null = null;
-  try {
-    existing = fs.lstatSync(dir);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
-  if (existing) {
-    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+
+  const assertPrivate = (target: string, allowMissing: boolean): boolean => {
+    let stat: import("fs").Stats;
+    try {
+      stat = fs.lstatSync(target);
+    } catch (err) {
+      if (allowMissing && (err as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw err;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new CliError("message attachment download: refusing symlinked or non-directory download root");
     }
     if (process.platform !== "win32") {
-      if (typeof process.getuid === "function" && existing.uid !== process.getuid()) {
+      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
         throw new CliError("message attachment download: download root is not owned by current user");
       }
-      if ((existing.mode & 0o022) !== 0) {
+      if ((stat.mode & 0o022) !== 0) {
         throw new CliError("message attachment download: refusing group/world-writable download root");
       }
-      if ((existing.mode & 0o077) !== 0) {
-        fs.chmodSync(dir, 0o700);
+      if ((stat.mode & 0o077) !== 0) {
+        fs.chmodSync(target, 0o700);
       }
     }
-    return dir;
-  }
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    fs.chmodSync(dir, 0o700);
+    return true;
+  };
+
+  assertPrivate(root, true);
+  if (!assertPrivate(dir, true)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") {
+      fs.chmodSync(dir, 0o700);
+    }
+    assertPrivate(dir, false);
   }
   return dir;
 }

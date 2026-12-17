@@ -4,8 +4,6 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  renameSync,
-  unlinkSync,
   writeFileSync,
 } from "fs";
 import { randomBytes } from "crypto";
@@ -13,53 +11,87 @@ import { dirname, join } from "path";
 import { SELF_HOSTED_DIR } from "./constants.js";
 
 export function ensurePrivateDir(dirPath: string): void {
+  let stat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    stat = lstatSync(dirPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (stat) {
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`Refusing non-directory self-hosted path: ${dirPath}`);
+    }
+    if (process.platform !== "win32") {
+      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+        throw new Error(`Self-hosted directory not owned by current user: ${dirPath}`);
+      }
+      if ((stat.mode & 0o022) !== 0) {
+        throw new Error(`Refusing group/world-writable self-hosted directory: ${dirPath}`);
+      }
+      if ((stat.mode & 0o077) !== 0) chmodSync(dirPath, 0o700);
+    }
+    return;
+  }
   mkdirSync(dirPath, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
     chmodSync(dirPath, 0o700);
+  }
+  const created = lstatSync(dirPath);
+  if (created.isSymbolicLink() || !created.isDirectory()) {
+    throw new Error(`Refusing non-directory self-hosted path: ${dirPath}`);
   }
 }
 
 function writePrivateFile(filePath: string, content: string): void {
   ensurePrivateDir(dirname(filePath));
+  try {
+    const stat = lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`Refusing non-regular self-hosted file: ${filePath}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
   writeFileSync(filePath, content, { mode: 0o600 });
   if (process.platform !== "win32") {
     chmodSync(filePath, 0o600);
   }
 }
 
-export function getOrCreateOwnerPassword(dirPath: string = SELF_HOSTED_DIR): string {
+function readExistingOwnerPassword(passwordPath: string): string {
+  const stat = lstatSync(passwordPath);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`Refusing non-regular owner password file: ${passwordPath}`);
+  }
+  if (process.platform !== "win32") {
+    if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+      throw new Error(`Owner password file not owned by current user: ${passwordPath}`);
+    }
+    chmodSync(passwordPath, 0o600);
+  }
+  const existing = readFileSync(passwordPath, "utf-8").trim();
+  if (!existing) {
+    throw new Error(`Owner password file is empty: ${passwordPath}`);
+  }
+  return existing;
+}
+
+export function getOrCreateOwnerPasswordWithMeta(
+  dirPath: string = SELF_HOSTED_DIR,
+): { password: string; created: boolean; path: string } {
   ensurePrivateDir(dirPath);
   const passwordPath = join(dirPath, ".owner-password");
-  let stat: ReturnType<typeof lstatSync> | null = null;
+  const candidate = randomBytes(32).toString("base64url");
   try {
-    stat = lstatSync(passwordPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
-  if (stat) {
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw new Error(`Refusing non-regular owner password file: ${passwordPath}`);
-    }
+    writeFileSync(passwordPath, `${candidate}\n`, { mode: 0o600, flag: "wx" });
     if (process.platform !== "win32") {
       chmodSync(passwordPath, 0o600);
     }
-    const existing = readFileSync(passwordPath, "utf-8").trim();
-    if (existing.length > 0) return existing;
-  }
-
-  const password = randomBytes(32).toString("base64url");
-  const tmpPath = `${passwordPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    writeFileSync(tmpPath, `${password}\n`, { mode: 0o600, flag: "wx" });
-    if (process.platform !== "win32") {
-      chmodSync(tmpPath, 0o600);
-    }
-    renameSync(tmpPath, passwordPath);
+    return { password: candidate, created: true, path: passwordPath };
   } catch (err) {
-    try { unlinkSync(tmpPath); } catch {}
-    throw err;
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return { password: readExistingOwnerPassword(passwordPath), created: false, path: passwordPath };
   }
-  return password;
 }
 
 function generateSecret(): string {

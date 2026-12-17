@@ -491,10 +491,11 @@ export const authRoutes = new Hono<AppEnv>()
   .get("/config", (c) => {
     const mode = resolveMode({ nodeEnv: c.env.NODE_ENV ?? process.env.NODE_ENV })
     const isProd = mode === "production" || (mode === "dev" && c.env.DEV_AUTH_OTP === "1")
+    const localPasswordRequired = !isProd && c.env.ALOOK_SELF_HOSTED === "1"
     const appleEnabled = resolveAppleAuthConfig(c.env).enabled
     const turnstileSiteKey = resolveTurnstileConfig(c.env)?.siteKey ?? null
     return Response.json(
-      { isProd, appleEnabled, turnstileSiteKey },
+      { isProd, appleEnabled, turnstileSiteKey, localPasswordRequired },
       {
         headers: {
           "Cache-Control": mode === "production" ? "public, max-age=300" : "no-store",

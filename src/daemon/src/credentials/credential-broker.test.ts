@@ -60,10 +60,8 @@ describe("CredentialBroker private voucher directory hardening", () => {
 
   it("defaults voucherDir outside os.tmpdir()", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9" });
-    const root = makeRoot();
     const dir = (broker as unknown as { voucherDir: string }).voucherDir;
     expect(path.dirname(dir)).not.toBe(path.resolve(os.tmpdir()));
     expect(dir).not.toBe(path.join(os.tmpdir(), "agent-vouchers"));
-    expect(root).toBeTruthy();
   });
 });

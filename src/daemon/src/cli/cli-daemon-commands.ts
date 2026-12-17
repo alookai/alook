@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import type { DaemonInfo } from "./daemon-start.js";
 import { silentCommand } from "./command-helpers.js";
 import { CliError, printEnvelope } from "./cli-runtime.js";
+import { consumeEnvVarCaseInsensitive } from "../npm-environment.js";
 
 function relTime(ms: number | null, nowMs: number): string {
   if (ms == null) return "—";
@@ -54,8 +55,8 @@ export function registerDaemonCommands(program: Command): void {
       const localOpts = this.opts();
       const explicitMachineKey = localOpts.machineKey as string | undefined;
       const id = localOpts.id as string | undefined;
-      const envMachineKey = !id ? process.env.ALOOK_MACHINE_KEY?.trim() || undefined : undefined;
-      const machineKey = explicitMachineKey ?? envMachineKey;
+      const envMachineKey = consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
+      const machineKey = explicitMachineKey ?? (!id ? envMachineKey : undefined);
       if ((!machineKey && !id) || (explicitMachineKey && id)) {
         throw new CliError("daemon start requires exactly one of --machine-key <key> or --id <machineId>");
       }
@@ -84,16 +85,21 @@ export function registerDaemonCommands(program: Command): void {
 
   silentCommand(daemon, "reconnect", "rotate and reconnect one previously paired machine")
     .requiredOption("--id <machineId>", "machine id shown by daemon list")
-    .requiredOption("--machine-key <key>", "cmt_ reconnect token")
+    .option("--machine-key <key>", "cmt_ reconnect token (or ALOOK_MACHINE_KEY env)")
     .option("--server-url <url>", "server HTTP URL (defaults to the saved launch record)")
     .option("--ws-url <url>", "server WebSocket URL (defaults to the saved launch record)")
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile")
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const envMachineKey = consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
+      const machineKey = (localOpts.machineKey as string | undefined) ?? envMachineKey;
+      if (!machineKey) {
+        throw new CliError("daemon reconnect requires --machine-key <key> or ALOOK_MACHINE_KEY env");
+      }
       const { daemonReconnect } = await import("./daemon-start.js");
       await daemonReconnect({
         id: localOpts.id as string,
-        machineKey: localOpts.machineKey as string,
+        machineKey,
         serverUrl: localOpts.serverUrl as string | undefined,
         wsUrl: localOpts.wsUrl as string | undefined,
         baseDir: localOpts.baseDir as string | undefined,

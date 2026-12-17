@@ -23,6 +23,18 @@ const mockRequireChannelAccess = vi.fn()
 const mockDeleteChannelMember = vi.fn()
 const mockTransitionMachineSessionEpoch = vi.fn()
 const mockGetAuthSession = vi.fn()
+const mockGetCoMemberUserIds = vi.fn()
+const mockGetVisibleBotCoMemberUserIds = vi.fn()
+const mockGetFriendUserIds = vi.fn()
+const mockListDmPeerUserIds = vi.fn()
+const mockListGroupDmPeerUserIds = vi.fn()
+const mockGetBilling = vi.fn()
+const mockGetEffectivePlan = vi.fn()
+const mockGetDefaultPlan = vi.fn()
+const mockApplyBillingPlan = vi.fn()
+const mockGetBotOwnedBy = vi.fn()
+const mockListPrices = vi.fn()
+const mockProbeAvailableDiscriminator = vi.fn()
 
 vi.mock("../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -67,6 +79,7 @@ vi.mock("@alook/shared/db", async () => {
       user: {
         ...actual.queries.user,
         getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
+        probeAvailableDiscriminator: (...args: unknown[]) => mockProbeAvailableDiscriminator(...args),
       },
       communityBotWebhook: {
         ...actual.queries.communityBotWebhook,
@@ -90,12 +103,39 @@ vi.mock("@alook/shared/db", async () => {
         transitionMachineSessionEpoch: (...args: unknown[]) =>
           mockTransitionMachineSessionEpoch(...args),
       },
+      communityMember: {
+        ...actual.queries.communityMember,
+        getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
+        getVisibleBotCoMemberUserIds: (...args: unknown[]) => mockGetVisibleBotCoMemberUserIds(...args),
+      },
+      communityFriendship: {
+        ...actual.queries.communityFriendship,
+        getFriendUserIds: (...args: unknown[]) => mockGetFriendUserIds(...args),
+      },
+      communityDm: {
+        ...actual.queries.communityDm,
+        listDmPeerUserIds: (...args: unknown[]) => mockListDmPeerUserIds(...args),
+        listGroupDmPeerUserIds: (...args: unknown[]) => mockListGroupDmPeerUserIds(...args),
+      },
+      communityBot: {
+        ...actual.queries.communityBot,
+        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
+      },
+      billing: {
+        ...actual.queries.billing,
+        getBilling: (...args: unknown[]) => mockGetBilling(...args),
+        getEffectivePlan: (...args: unknown[]) => mockGetEffectivePlan(...args),
+        getDefaultPlan: (...args: unknown[]) => mockGetDefaultPlan(...args),
+        applyBillingPlan: (...args: unknown[]) => mockApplyBillingPlan(...args),
+        listPrices: (...args: unknown[]) => mockListPrices(...args),
+      },
     },
   }
 })
 
 import { app } from "../app"
 import { createAuth } from "../services/better-auth"
+import { reconcileBilling } from "../services/billing/reconcile"
 import { encryptOutboundImCreds } from "../services/bot-im-control"
 import { executeCreateBotWebhook, executeUpdateBotWebhook } from "../services/bot-webhook-mutations"
 import { getConditionalMediaResponse } from "../services/r2-conditional-media"
@@ -135,6 +175,8 @@ function encryptFeishuBytes(encryptKey: string, plaintext: Buffer): string {
 describe("RedTeam 2026-12-18 defensive hardening regressions", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockProbeAvailableDiscriminator.mockResolvedValue("1234")
+    mockListPrices.mockResolvedValue([])
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
     mockGetSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess_1",
@@ -308,10 +350,35 @@ describe("RedTeam 2026-12-18 defensive hardening regressions", () => {
     )
     expect(createMissingVt).toMatchObject({ ok: false, status: 400 })
 
-    // Updating encryptKey clears feishuVerifiedAtMs so user can re-verify
+    // No-op credential update (identical values) preserves feishuVerifiedAtMs
+    mockUpdateBotWebhook.mockClear()
     mockGetBotWebhookById.mockResolvedValueOnce({
       ...baseWebhook,
-      config: { ...DEFAULT_BOT_IM_CONFIG, feishuVerifiedAtMs: 1700000000000 },
+      config: { ...DEFAULT_BOT_IM_CONFIG, feishuAppId: "cli_123", feishuVerifiedAtMs: 1700000000000 },
+    })
+    const noopUpdate = await executeUpdateBotWebhook(
+      env,
+      {} as never,
+      { url: "https://alook.ai/api/community/bots/bot_1/webhooks/wh_fs_1" },
+      "u_owner",
+      { id: "bot_1", machineId: null },
+      "wh_fs_1",
+      { feishuEncryptKey: encryptKey },
+    )
+    expect(noopUpdate.ok).toBe(true)
+    expect(mockUpdateBotWebhook).toHaveBeenCalledWith(
+      expect.anything(),
+      "u_owner",
+      "bot_1",
+      "wh_fs_1",
+      expect.objectContaining({ hasConfig: false }),
+    )
+
+    // Updating encryptKey to a new value clears feishuVerifiedAtMs so user can re-verify
+    mockUpdateBotWebhook.mockClear()
+    mockGetBotWebhookById.mockResolvedValueOnce({
+      ...baseWebhook,
+      config: { ...DEFAULT_BOT_IM_CONFIG, feishuAppId: "cli_123", feishuVerifiedAtMs: 1700000000000 },
     })
     const rotated = await executeUpdateBotWebhook(
       env,
@@ -335,16 +402,27 @@ describe("RedTeam 2026-12-18 defensive hardening regressions", () => {
     )
   })
 
-  it("[Item 5] fails closed with 503 and preserves publicShareToken when page-host invalidation fails", async () => {
-    const pageHostFetch = vi.fn(async () => new Response("storage error", { status: 503 }))
+  it("[Item 5] clears D1 first, forwards tokenHash, and rolls back D1 on 503 when page-host invalidation fails", async () => {
+    const callOrder: string[] = []
+    const capturedBodies: Array<{ tokenHash?: string }> = []
+    const pageHostFetch = vi.fn(async (req: Request) => {
+      callOrder.push("invalidate")
+      capturedBodies.push((await req.json()) as { tokenHash?: string })
+      return new Response("storage error", { status: 503 })
+    })
     const env = makeEnv({
       ALOOK_PAGE_HOST: { fetch: pageHostFetch } as unknown as Fetcher,
     })
+    const prevToken = "existing_secret_token_0123456789abcdef"
     mockGetOwnedPage.mockResolvedValueOnce({
       id: "page_1",
       artifactId: "art_html12345678",
       type: "page",
-      publicShareToken: "existing_secret_token_0123456789abcdef",
+      publicShareToken: prevToken,
+    })
+    mockSetPagePublicShareToken.mockImplementation(async (_db, _pageId, _owner, token: string | null) => {
+      callOrder.push(`d1:${token === null ? "clear" : "restore"}`)
+      return { id: "page_1", artifactId: "art_html12345678", publicShareToken: token }
     })
 
     const res = await app.fetch(
@@ -361,8 +439,14 @@ describe("RedTeam 2026-12-18 defensive hardening regressions", () => {
     )
 
     expect(res.status).toBe(503)
-    expect(pageHostFetch).toHaveBeenCalledTimes(1)
-    expect(mockSetPagePublicShareToken).not.toHaveBeenCalled()
+    expect(callOrder).toEqual(["d1:clear", "invalidate", "d1:restore"])
+    expect(capturedBodies[0]?.tokenHash).toMatch(/^[0-9a-f]{24}$/)
+    expect(mockSetPagePublicShareToken).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "page_1",
+      "u_owner",
+      prevToken,
+    )
   })
 
   it("[Item 7 #9, #14, #18] blocks /api/auth/update-user, strips untrusted image updates, fails closed on session.create DB errors, rejects bot/deleted WS tokens, and omits clipboard-read", async () => {
@@ -382,18 +466,60 @@ describe("RedTeam 2026-12-18 defensive hardening regressions", () => {
     )
     expect(updateRes.status).toBe(404)
 
+    // #1 /api/auth/config localPasswordRequired + Better Auth rateLimit + lh[3-6] Google avatar
+    const selfHostedCfg = await app.fetch(
+      new Request("https://alook.ai/api/auth/config"),
+      makeEnv({ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }),
+    )
+    await expect(selfHostedCfg.json()).resolves.toMatchObject({
+      isProd: false,
+      localPasswordRequired: true,
+    })
+    const prodCfg = await app.fetch(new Request("https://alook.ai/api/auth/config"), env)
+    await expect(prodCfg.json()).resolves.toMatchObject({
+      isProd: true,
+      localPasswordRequired: false,
+    })
+    const devCfg = await app.fetch(
+      new Request("https://alook.ai/api/auth/config"),
+      makeEnv({ NODE_ENV: "development" }),
+    )
+    await expect(devCfg.json()).resolves.toMatchObject({
+      isProd: false,
+      localPasswordRequired: false,
+    })
+
     // #9 & #18 better-auth hooks
     const capture = vi.fn((options: unknown) => options)
-    createAuth(env, {
+    createAuth(makeEnv({ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }), {
       betterAuth: capture as never,
       getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
     })
     const opts = capture.mock.calls[0]?.[0] as {
+      rateLimit: { enabled: boolean }
       databaseHooks: {
-        user: { update: { before: (data: Record<string, unknown>) => Promise<{ data: Record<string, unknown> } | undefined> } }
+        user: {
+          create: { before: (user: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }> }
+          update: { before: (data: Record<string, unknown>) => Promise<{ data: Record<string, unknown> } | undefined> }
+        }
         session: { create: { before: (session: { userId: string }) => Promise<unknown> } }
       }
     }
+    expect(opts.rateLimit.enabled).toBe(true)
+
+    const createdBadImg = await opts.databaseHooks.user.create.before({
+      id: "u_new",
+      email: "new@example.com",
+      name: "New",
+      image: "https://tracker.example/x.png",
+    })
+    expect(createdBadImg.data.image).toBeNull()
+
+    const keptGoogleLh5 = await opts.databaseHooks.user.update.before({
+      image: "https://lh5.googleusercontent.com/a/avatar123",
+    })
+    expect(keptGoogleLh5).toBeUndefined()
+
     const stripped = await opts.databaseHooks.user.update.before({
       name: "Alice",
       image: "https://evil.example/beacon.png",
@@ -499,5 +625,44 @@ describe("RedTeam 2026-12-18 defensive hardening regressions", () => {
     )
     expect(res.status).toBe(500)
     await expect(res.json()).resolves.toEqual({ error: "activate failed" })
+  })
+
+  it("[Item 7 #20] uses getVisibleBotCoMemberUserIds (never getCoMemberUserIds) when billing downgrade deactivates a bot", async () => {
+    const wsFetch = vi.fn(async () => Response.json({ ok: true }))
+    const env = makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher })
+    mockGetBilling.mockResolvedValueOnce({
+      userId: "u_owner",
+      customerId: null,
+      subscriptionId: null,
+      subscription: null,
+      checkoutAttempt: null,
+    })
+    mockGetEffectivePlan.mockResolvedValueOnce({
+      plan: { id: "pro", displayName: "Pro" },
+      isFounder: false,
+    })
+    mockGetUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
+    mockListPrices.mockResolvedValueOnce([])
+    mockGetDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
+    mockApplyBillingPlan.mockResolvedValueOnce({
+      applied: true,
+      deactivatedBotIds: ["bot_hidden"],
+      disconnectedMachines: [],
+    })
+    mockGetBotOwnedBy.mockResolvedValue({ id: "bot_hidden", isActive: false, machineId: null })
+    mockGetVisibleBotCoMemberUserIds.mockResolvedValueOnce(["u_allowed_member"])
+    mockGetFriendUserIds.mockResolvedValueOnce([])
+    mockListDmPeerUserIds.mockResolvedValueOnce([])
+    mockListGroupDmPeerUserIds.mockResolvedValueOnce([])
+
+    const outcome = await reconcileBilling(
+      {} as never,
+      {} as never,
+      env,
+      "u_owner",
+    )
+    expect(outcome).toBe("applied")
+    expect(mockGetVisibleBotCoMemberUserIds).toHaveBeenCalledWith(expect.anything(), "bot_hidden")
+    expect(mockGetCoMemberUserIds).not.toHaveBeenCalled()
   })
 })

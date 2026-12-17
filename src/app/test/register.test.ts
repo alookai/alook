@@ -86,6 +86,34 @@ describe("registerUser", () => {
     expect(signInPw).toBe(firstPw);
   });
 
+  it("upgrades a legacy DEV_PASSWORD account via /api/auth/change-password on first random password creation", async () => {
+    const fetchMock = vi
+      .fn()
+      // signup fails: account already exists from older self-hosted install
+      .mockResolvedValueOnce({ ok: false, status: 400, text: async () => "User already exists", headers: new Headers() } as unknown as Response)
+      // sign-in with fresh random password fails
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => "Invalid credentials", headers: new Headers() } as unknown as Response)
+      // legacy DEV_PASSWORD sign-in succeeds
+      .mockResolvedValueOnce(sessionResponse())
+      // change-password upgrades account to the persisted random password
+      .mockResolvedValueOnce(sessionResponse());
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await registerUser(BASE, "legacy@local.alook");
+    expect(result.sessionCookie).toContain("better-auth.session_token");
+    expect(result.password.length).toBeGreaterThanOrEqual(40);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[3]![0]).toBe(`${BASE}/api/auth/change-password`);
+    const changeBody = JSON.parse(String(fetchMock.mock.calls[3]![1]?.body)) as {
+      currentPassword: string;
+      newPassword: string;
+      revokeOtherSessions: boolean;
+    };
+    expect(changeBody.currentPassword).toBe("dev-password-000");
+    expect(changeBody.newPassword).toBe(result.password);
+    expect(changeBody.revokeOtherSessions).toBe(true);
+  });
+
   it("refuses a symlinked owner password file", async () => {
     const target = join(testState.dir, "other.txt");
     writeFileSync(target, "hijacked\n");

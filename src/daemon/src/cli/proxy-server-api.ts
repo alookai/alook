@@ -549,25 +549,26 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     const buf = Buffer.from(await res.arrayBuffer());
     const destDir = path.dirname(req.destPath);
     fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
-    const dirStat = fs.lstatSync(destDir);
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      throw new Error(`attachmentDownload: refusing symlinked destination directory: ${destDir}`);
+    const realDestDir = fs.realpathSync(destDir);
+    if (!fs.statSync(realDestDir).isDirectory()) {
+      throw new Error(`attachmentDownload: destination parent is not a directory: ${destDir}`);
     }
+    const realDestPath = path.join(realDestDir, path.basename(req.destPath));
     try {
-      const destStat = fs.lstatSync(req.destPath);
+      const destStat = fs.lstatSync(realDestPath);
       if (destStat.isSymbolicLink()) {
         throw new Error(`attachmentDownload: refusing symlinked destination file: ${req.destPath}`);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
-    const tmp = `${req.destPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+    const tmp = `${realDestPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
     try {
       fs.writeFileSync(tmp, buf, { mode: 0o600, flag: "wx" });
       if (process.platform !== "win32") {
         fs.chmodSync(tmp, 0o600);
       }
-      fs.renameSync(tmp, req.destPath);
+      fs.renameSync(tmp, realDestPath);
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch {  }
       throw err;

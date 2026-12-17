@@ -515,9 +515,14 @@ async function handleDeleteVersion(env, artifactId, ver) {
 
 async function handleDelete(env, artifactId) {
   const bucket = env.PAGES_BUCKET;
-  const pub = await readR2Json(bucket, `pages/${artifactId}/public.json`);
-  if (pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash)) {
-    await bucket.delete(`pages/_public/${pub.tokenHash}.json`).catch(() => {});
+  let pub;
+  try {
+    pub = await readR2Json(bucket, `pages/${artifactId}/public.json`);
+    if (pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash)) {
+      await bucket.delete(`pages/_public/${pub.tokenHash}.json`);
+    }
+  } catch {
+    return json({ error: "Failed to delete public share" }, 503);
   }
   await deletePrefix(bucket, `pages/${artifactId}/`);
   await purgeArtifactCache(artifactId, publicShellCacheUrls(env, pub?.tokenHash));
@@ -824,7 +829,11 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         readR2Json(env.PAGES_BUCKET, `pages/${artifactId}/manifest.json`),
       ]);
       if (prev?.tokenHash && prev.tokenHash !== tokenHash) {
-        await env.PAGES_BUCKET.delete(`pages/_public/${prev.tokenHash}.json`).catch(() => {});
+        try {
+          await env.PAGES_BUCKET.delete(`pages/_public/${prev.tokenHash}.json`);
+        } catch {
+          return json({ error: "Failed to revoke previous public share" }, 503);
+        }
       }
       const title = normalizeTitle(body.title) ?? manifest?.title ?? "Alook Page";
       const record = { artifactId, tokenHash, title, type: "page" };
@@ -837,17 +846,33 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     if (invalidateMatch && request.method === "POST") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
       const artifactId = invalidateMatch[1];
+      let bodyTokenHash = null;
+      const rawBody = await request.text();
+      if (rawBody.trim().length > 0) {
+        try {
+          const parsedBody = JSON.parse(rawBody);
+          if (typeof parsedBody?.tokenHash === "string" && TOKEN_HASH_RE.test(parsedBody.tokenHash)) {
+            bodyTokenHash = parsedBody.tokenHash;
+          }
+        } catch {
+          return json({ error: "Invalid invalidate payload" }, 400);
+        }
+      }
       let prev;
+      const tokenHashes = new Set();
       try {
         prev = await readR2Json(env.PAGES_BUCKET, `pages/${artifactId}/public.json`);
-        await Promise.all([
-          env.PAGES_BUCKET.delete(`pages/${artifactId}/public.json`),
-          prev?.tokenHash ? env.PAGES_BUCKET.delete(`pages/_public/${prev.tokenHash}.json`) : Promise.resolve(),
-        ]);
+        if (bodyTokenHash) tokenHashes.add(bodyTokenHash);
+        if (prev?.tokenHash && TOKEN_HASH_RE.test(prev.tokenHash)) tokenHashes.add(prev.tokenHash);
+        for (const hash of tokenHashes) {
+          await env.PAGES_BUCKET.delete(`pages/_public/${hash}.json`);
+        }
+        await env.PAGES_BUCKET.delete(`pages/${artifactId}/public.json`);
       } catch {
         return json({ error: "Failed to invalidate public share" }, 503);
       }
-      await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
+      const cacheUrls = [...tokenHashes].flatMap((hash) => publicShellCacheUrls(env, hash));
+      await purgeArtifactCache(artifactId, cacheUrls);
       return json({ invalidated: true });
     }
 

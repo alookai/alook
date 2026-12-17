@@ -172,6 +172,9 @@ export function handleClientFocusSet(
 
   return (async () => {
     const db = createDb(context.env.DB)
+    const primaryDb = typeof context.env.DB.withSession === "function"
+      ? createPrimaryDb(context.env.DB)
+      : db
     const requestedServerId = typeof msg.serverId === "string" && msg.serverId.length > 0 ? msg.serverId : null
     const rawChannelIds = Array.isArray(msg.channelIds)
       ? [...new Set(msg.channelIds.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, MAX_FOCUSED_CHANNELS_PER_SOCKET)
@@ -179,9 +182,6 @@ export function handleClientFocusSet(
 
     let authorizedServerId: string | null = null
     if (requestedServerId) {
-      const primaryDb = typeof context.env.DB.withSession === "function"
-        ? createPrimaryDb(context.env.DB)
-        : db
       const member = await withD1Retry(
         () => queries.communityMember.getMember(primaryDb, requestedServerId, state.userId),
         { route: "ws-do:focus-server-member" },
@@ -203,7 +203,7 @@ export function handleClientFocusSet(
       }
       if (missing.length > 0) {
         const rows = await withD1Retry(
-          () => queries.communityChannel.listReadableChannelsForUser(db, state.userId, missing),
+          () => queries.communityChannel.listReadableChannelsForUser(primaryDb, state.userId, missing),
           { route: "ws-do:focus-channel-access" },
         )
         context.channelAccessCache.setReadable(state.userId, rows, now)

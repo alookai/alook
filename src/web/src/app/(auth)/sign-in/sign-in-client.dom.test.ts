@@ -1645,4 +1645,34 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       delete window.turnstile
     }
   })
+
+  it("renders password input in self-hosted mode (localPasswordRequired=true) and submits user password without DEV_PASSWORD or signUp fallback", async () => {
+    mocks.devSignIn.mockResolvedValueOnce({
+      error: { message: "Invalid email or password" },
+    })
+    const user = setupUser()
+    render(
+      createElement(SignInPageClient, {
+        isProd: false,
+        appleEnabled: false,
+        localPasswordRequired: true,
+      }),
+    )
+
+    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+    const emailInput = screen.getByRole("textbox", { name: "Email" })
+    const passwordInput = screen.getByLabelText("Password") as HTMLInputElement
+    expect(passwordInput.type).toBe("password")
+
+    await user.type(emailInput, "owner@local.alook")
+    await user.type(passwordInput, "my-random-owner-secret")
+    await user.click(screen.getByRole("button", { name: "Sign in", exact: true }))
+
+    expect(mocks.devSignIn).toHaveBeenCalledWith(
+      { email: "owner@local.alook", password: "my-random-owner-secret" },
+      expect.any(Object),
+    )
+    expect(mocks.devSignUp).not.toHaveBeenCalled()
+    expect(screen.getByText("Invalid email or password")).toBeVisible()
+  })
 })

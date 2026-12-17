@@ -474,11 +474,12 @@ export async function executeUpdateBotWebhook(
       } catch {
         return { ok: false, status: 503, error: "credential encryption service unavailable" }
       }
-      if (
-        body.feishuEncryptKey !== undefined
-        || body.feishuVerificationToken !== undefined
-        || body.feishuAppId !== undefined
-      ) {
+      const credsChanged =
+        appId !== (prevFeishu?.appId ?? existing.config.feishuAppId ?? "")
+        || appSecret !== (prevFeishu?.appSecret ?? "")
+        || nextCreds.encryptKey !== (prevFeishu?.encryptKey ?? null)
+        || nextCreds.verificationToken !== (prevFeishu?.verificationToken ?? null)
+      if (credsChanged) {
         nextConfig.feishuVerifiedAtMs = null
         hasConfig = true
       }

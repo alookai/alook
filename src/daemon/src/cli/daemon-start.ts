@@ -17,7 +17,11 @@ import { resolveAlookCliPathWithFallback, detectRuntimes, type RuntimeInfo } fro
 import { createLogger } from "../logger.js";
 import { readDaemonVersion } from "../version.js";
 import { readDeviceFingerprint } from "../util/device-fingerprint.js";
-import { withoutNpmExecPackage } from "../npm-environment.js";
+import {
+  consumeEnvVarCaseInsensitive,
+  stripEnvVarCaseInsensitive,
+  withoutNpmExecPackage,
+} from "../npm-environment.js";
 import { runPreparedDaemon, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -595,6 +599,7 @@ export async function daemonStartById(opts: {
   baseDir?: string;
   foreground?: boolean;
 }): Promise<void> {
+  consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
   const record = readDaemonLaunchRecord(baseDir, opts.id);
   await daemonStart({
@@ -614,6 +619,7 @@ export async function daemonReconnect(
   opts: DaemonReconnectOpts,
   deps: DaemonReconnectDeps = {},
 ): Promise<void> {
+  consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   if (!opts.machineKey.startsWith("cmt_")) {
     throw new Error("daemon reconnect requires a cmt_ pairing token");
   }
@@ -693,7 +699,7 @@ export async function daemonReconnect(
 }
 
 function spawnBlockedRunner(): ChildProcess {
-  const { ALOOK_MACHINE_KEY: _dropMachineKey, ...childEnv } = withoutNpmExecPackage(process.env);
+  const childEnv = stripEnvVarCaseInsensitive(withoutNpmExecPackage(process.env), "ALOOK_MACHINE_KEY");
   return spawn(process.execPath, daemonProcessArguments("run"), {
     env: childEnv,
     detached: true,
@@ -796,6 +802,7 @@ async function terminateRunnerAndWait(child: ChildProcess): Promise<void> {
 }
 
 export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
+  consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   const { prepared, launchLockPath } = await prepareDaemonStart(opts);
   const finalPidfile = pidfilePathById(prepared.baseDir, prepared.machineId);
   if (opts.foreground) {

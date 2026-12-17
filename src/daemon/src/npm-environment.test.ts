@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { withoutNpmExecPackage } from "./npm-environment.js";
+import {
+  consumeEnvVarCaseInsensitive,
+  stripEnvVarCaseInsensitive,
+  withoutNpmExecPackage,
+} from "./npm-environment.js";
 
 describe("withoutNpmExecPackage", () => {
-  it("removes inherited package selection case-insensitively without mutating its input", () => {
+  it("removes inherited package selection and ALOOK_MACHINE_KEY case-insensitively without mutating its input", () => {
     const source = {
       npm_config_package: "@alook/daemon@latest",
       NPM_CONFIG_PACKAGE: "@alook/daemon@0.1.60",
+      ALOOK_MACHINE_KEY: "cmt_upper_secret",
+      alook_machine_key: "cmt_lower_secret",
       npm_config_registry: "https://registry.example.test",
       npm_config_cache: "/custom/cache",
       npm_config_proxy: "http://proxy.example.test",
@@ -24,6 +30,17 @@ describe("withoutNpmExecPackage", () => {
       npm_config_yes: source.npm_config_yes,
     });
     expect(source.npm_config_package).toBe("@alook/daemon@latest");
-    expect(source.NPM_CONFIG_PACKAGE).toBe("@alook/daemon@0.1.60");
+    expect(source.ALOOK_MACHINE_KEY).toBe("cmt_upper_secret");
+  });
+
+  it("consumeEnvVarCaseInsensitive reads and deletes all case variants and stripEnvVarCaseInsensitive omits them", () => {
+    const env: NodeJS.ProcessEnv = {
+      alook_machine_key: "  cmt_win_lower  ",
+      ALOOK_MACHINE_KEY: "cmt_upper",
+      KEEP: "ok",
+    };
+    expect(stripEnvVarCaseInsensitive(env, "ALOOK_MACHINE_KEY")).toEqual({ KEEP: "ok" });
+    expect(consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY", env)).toBe("cmt_win_lower");
+    expect(env).toEqual({ KEEP: "ok" });
   });
 });

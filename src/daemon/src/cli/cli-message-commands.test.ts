@@ -81,5 +81,14 @@ describe("resolvePrivateAttachmentDownloadBaseDir & proxy attachment download ha
     await expect(api.attachmentDownload({ agentId: "bot_1", id: "att_1", destPath: symDest }))
       .rejects.toThrow(/refusing symlinked destination file/i);
     expect(fs.readFileSync(victim, "utf8")).toBe("keep");
+
+    // Explicit --out inside a symlinked parent directory (e.g. macOS /tmp -> /private/tmp) succeeds
+    const realParent = path.join(root, "real-parent");
+    fs.mkdirSync(realParent, { mode: 0o700 });
+    const symlinkParent = path.join(root, "symlink-parent");
+    fs.symlinkSync(realParent, symlinkParent, "dir");
+    const outInSymlinkParent = path.join(symlinkParent, "spec.bin");
+    await api.attachmentDownload({ agentId: "bot_1", id: "att_2", destPath: outInSymlinkParent });
+    expect(fs.readFileSync(path.join(realParent, "spec.bin"))).toEqual(Buffer.from([1, 2, 3, 4]));
   });
 });
