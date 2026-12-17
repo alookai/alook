@@ -76,7 +76,56 @@ describe("real sortable channel navigation surface", () => {
     const view = render(<Sidebar onPick={vi.fn()} unread />)
     const row = view.getByTestId(tid.channelRow("two"))
     expect(row.querySelector(".truncate")).toHaveTextContent("design-feedback-with-a-long-channel-name")
-    expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("absolute", "-left-2", "rounded-r-full", "h-2.5")
+    expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("absolute", "-left-2", "inset-y-0", "my-auto", "rounded-r-full", "transition-opacity", "opacity-100", "h-2.5")
+    expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).not.toHaveClass("-translate-y-1/2", "transition")
+    const readIndicator = view.getByTestId(tid.channelRow("one")).querySelector('[data-slot="community-channel-unread-indicator"]')
+    expect(readIndicator).toHaveClass("inset-y-0", "my-auto", "transition-opacity", "opacity-0", "h-0")
+    expect(readIndicator).not.toHaveClass("-translate-y-1/2", "transition")
+  })
+
+  it("mounts channel scroll fade on a non-scrolling wrapper driven by ScrollArea overflow edges without scroll-fade-y on the viewport", () => {
+    vi.stubGlobal("ResizeObserver", undefined)
+    try {
+      const view = render(<Sidebar onPick={vi.fn()} unread />)
+      const scrollArea = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+      const fadeLayer = scrollArea.querySelector<HTMLElement>(':scope > [data-slot="channel-sidebar-fade-layer"]')!
+      const viewport = view.getByTestId(tid.channelSidebarScroll)
+
+      expect(fadeLayer).not.toBeNull()
+      expect(fadeLayer.contains(viewport)).toBe(true)
+      expect(viewport).not.toHaveClass("scroll-fade-y")
+      expect(viewport).not.toHaveClass("scroll-fade-4")
+
+      const setScrollGeometry = (metrics: { scrollHeight: number; clientHeight: number; scrollTop: number }) => {
+        Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: metrics.scrollHeight })
+        Object.defineProperty(viewport, "clientHeight", { configurable: true, value: metrics.clientHeight })
+        Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 240 })
+        Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 240 })
+        Object.defineProperty(viewport, "scrollTop", { configurable: true, writable: true, value: metrics.scrollTop })
+      }
+
+      setScrollGeometry({ scrollHeight: 240, clientHeight: 360, scrollTop: 0 })
+      fireEvent.scroll(viewport)
+      expect(scrollArea).not.toHaveAttribute("data-overflow-y-start")
+      expect(scrollArea).not.toHaveAttribute("data-overflow-y-end")
+
+      setScrollGeometry({ scrollHeight: 720, clientHeight: 360, scrollTop: 0 })
+      fireEvent.scroll(viewport)
+      expect(scrollArea).not.toHaveAttribute("data-overflow-y-start")
+      expect(scrollArea).toHaveAttribute("data-overflow-y-end")
+
+      setScrollGeometry({ scrollHeight: 720, clientHeight: 360, scrollTop: 120 })
+      fireEvent.scroll(viewport)
+      expect(scrollArea).toHaveAttribute("data-overflow-y-start")
+      expect(scrollArea).toHaveAttribute("data-overflow-y-end")
+
+      setScrollGeometry({ scrollHeight: 720, clientHeight: 360, scrollTop: 360 })
+      fireEvent.scroll(viewport)
+      expect(scrollArea).toHaveAttribute("data-overflow-y-start")
+      expect(scrollArea).not.toHaveAttribute("data-overflow-y-end")
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("shows a soft passive unread dot with muted label and BellOff for a muted channel", () => {
