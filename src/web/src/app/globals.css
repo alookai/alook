@@ -2297,9 +2297,8 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 
 .alook-rail-active-tab[data-animate="true"][data-folder-transition="true"] {
   transition:
-    transform 150ms ease-out,
-    height 150ms ease-out,
-    opacity 150ms ease-out;
+    transform 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .alook-rail-active-tab::after {

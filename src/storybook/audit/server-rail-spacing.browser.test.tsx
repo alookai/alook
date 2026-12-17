@@ -361,6 +361,72 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     expect(Math.round(endRect.top - child1.bottom)).toBe(0)
   })
 
+  it("animates folder expand and collapse strictly via GPU transform and opacity without height, padding, inset, or grid-template-rows transitions", async () => {
+    sessionStorage.clear()
+    const folderId = "folder-gpu-motion"
+    const host = mountRailSurface({
+      shellClassName: technostalgia.theme,
+      dark: true,
+      height: 640,
+      children: (
+        <ServerRail
+          servers={DEMO_SERVERS}
+          folders={[{ id: folderId, name: "Projects", servers: DEMO_SERVERS.slice(0, 2) }]}
+          activeServerId={DEMO_SERVERS[0]!.id}
+          view="server"
+          bottomInset={0}
+          onHome={vi.fn()}
+          onServer={vi.fn()}
+          onServerNavigate={vi.fn()}
+        />
+      ),
+    })
+
+    await settleFrames()
+    const items = host.querySelector<HTMLElement>('[data-slot="community-server-rail-items"]')!
+    const addSlot = host.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')!
+    const folderSurface = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-surface"]')!
+    const folderBackdrop = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-backdrop"]')!
+    const folderGrid = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-grid"]')!
+    const folderToggle = host.querySelector<HTMLButtonElement>(`[data-testid="${tid.serverRailFolder(folderId)}"]`)!
+    const siblingRow = host.querySelector<HTMLElement>(`[data-rail-focus-entity="server:${DEMO_SERVERS[2]!.id}"]`)!
+
+    const collapsedHeight = items.getBoundingClientRect().height
+    folderToggle.click()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+
+    const drawerContent = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-drawer-content"]')!
+    const forbiddenProps = ["height", "padding", "padding-top", "padding-bottom", "inset", "top", "bottom", "left", "right", "grid-template-rows"]
+    const transitionProps = (el: HTMLElement) =>
+      getComputedStyle(el).transitionProperty.split(",").map((prop) => prop.trim())
+
+    for (const el of [items, folderSurface, folderBackdrop, folderGrid, addSlot, siblingRow, drawerContent]) {
+      const props = transitionProps(el)
+      for (const forbidden of forbiddenProps) {
+        expect(props).not.toContain(forbidden)
+      }
+    }
+    expect(transitionProps(siblingRow)).toEqual(["transform"])
+    expect(transitionProps(drawerContent).sort()).toEqual(["opacity", "transform"])
+    expect(getComputedStyle(addSlot).willChange).toContain("transform")
+
+    await new Promise((resolve) => setTimeout(resolve, 280))
+    await settleFrames()
+    const expandedHeight = items.getBoundingClientRect().height
+    expect(expandedHeight).toBeGreaterThan(collapsedHeight)
+
+    folderToggle.click()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    // During collapse motion, container height remains held at expandedHeight while addSlot translates upward on GPU
+    expect(Math.round(items.getBoundingClientRect().height)).toBe(Math.round(expandedHeight))
+    expect(getComputedStyle(addSlot).transform).not.toBe("none")
+
+    await new Promise((resolve) => setTimeout(resolve, 260))
+    await settleFrames()
+    expect(Math.round(items.getBoundingClientRect().height)).toBe(Math.round(collapsedHeight))
+    expect(getComputedStyle(addSlot).transform).toBe("none")
+  })
+
   it("virtualizes a 250-server rail under 650 DOM nodes and 35 SVGs while preserving exact 8px spacing across scroll", async () => {
     const servers250 = Array.from({ length: 250 }, (_, index) => ({
       id: `srv-${index}`,

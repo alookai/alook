@@ -1,6 +1,9 @@
 "use client"
 
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { RAIL_ICON_SIZE, RAIL_VIEWPORT_PADDING_Y } from "@/lib/community/navigation/server-rail-layout"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 export type RailActiveTabGeometry = {
   readonly top: number
@@ -13,7 +16,6 @@ export type RailActiveTabGeometry = {
 }
 
 const TAB_PADDING = 4
-const FOLDER_TRANSITION_TRACK_MS = 260
 
 function snapDevicePixel(value: number): number {
   const dpr = typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
@@ -27,6 +29,7 @@ type MeasuredActiveTab = Omit<RailActiveTabGeometry, "animate" | "folderTransiti
 function measureActiveTab(
   nav: HTMLElement,
   scrollEl: HTMLElement | null,
+  analyticalOffset?: number,
 ): MeasuredActiveTab | null {
   const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
   if (!target) return null
@@ -40,6 +43,31 @@ function measureActiveTab(
 
   const scaleX = nav.offsetWidth > 0 && navRect.width > 0 ? navRect.width / nav.offsetWidth : 1
   const scaleY = nav.offsetHeight > 0 && navRect.height > 0 ? navRect.height / nav.offsetHeight : 1
+
+  const kind = target.dataset.railActiveTabTarget ?? "server"
+  const flushTop = kind === "home"
+
+  if (
+    analyticalOffset !== undefined
+    && analyticalOffset >= 0
+    && scrollEl
+    && scrollEl.contains(target)
+  ) {
+    const scrollRect = scrollEl.getBoundingClientRect()
+    const boxRect = iconBox.getBoundingClientRect()
+    const scrollTopInNav = (scrollRect.top - navRect.top) / scaleY
+    const scrollBottomInNav = (scrollRect.bottom - navRect.top) / scaleY
+    const targetBoxTop = scrollTopInNav + RAIL_VIEWPORT_PADDING_Y + analyticalOffset - scrollEl.scrollTop
+    const fallbackLeft = nav.offsetWidth > 0 ? (nav.offsetWidth - RAIL_ICON_SIZE) / 2 : 8
+    const boxLeftInNav = boxRect.width > 0 ? (boxRect.left - navRect.left) / scaleX : fallbackLeft
+    const top = snapDevicePixel(targetBoxTop - TAB_PADDING)
+    const left = snapDevicePixel(Math.max(0, boxLeftInNav - TAB_PADDING))
+    const height = snapDevicePixel(RAIL_ICON_SIZE + TAB_PADDING * 2)
+    const visible =
+      targetBoxTop + RAIL_ICON_SIZE > scrollTopInNav + 8
+      && targetBoxTop < scrollBottomInNav - 8
+    return { top, left, height, flushTop, visible, kind }
+  }
 
   let boxRect = iconBox.getBoundingClientRect()
   let effectiveTop = boxRect.top
@@ -61,11 +89,9 @@ function measureActiveTab(
 
   if (boxRect.height <= 0) return null
 
-  const kind = target.dataset.railActiveTabTarget ?? "server"
   const top = snapDevicePixel((effectiveTop - navRect.top) / scaleY - TAB_PADDING)
   const left = snapDevicePixel(Math.max(0, (boxRect.left - navRect.left) / scaleX - TAB_PADDING))
   const height = snapDevicePixel(boxRect.height / scaleY + TAB_PADDING * 2)
-  const flushTop = kind === "home"
 
   let visible = true
   if (scrollEl && scrollEl.contains(target)) {
@@ -89,47 +115,60 @@ export function useServerRailActiveTab({
   scrollRef,
   activeKey,
   layoutKey = "",
+  activeEntityOffset,
+  folderMotionActive = false,
   hidden,
 }: {
   navRef: RefObject<HTMLElement | null>
   scrollRef: RefObject<HTMLElement | null>
   activeKey: string
   layoutKey?: string
+  activeEntityOffset?: number
+  folderMotionActive?: boolean
   hidden?: boolean
 }): RailActiveTabGeometry | null {
   const [geometry, setGeometry] = useState<RailActiveTabGeometry | null>(null)
-  const prevStateRef = useRef<{ activeKey: string; layoutKey: string; kind: string } | null>(null)
+  const prevStateRef = useRef<{ activeKey: string; layoutKey: string; kind: string; offset?: number } | null>(null)
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const nav = navRef.current
     const scrollEl = scrollRef.current
     if (!nav) return
 
+    const analyticalOffset = folderMotionActive ? activeEntityOffset : undefined
+
     let didInitialSync = false
     const syncInitial = () => {
       didInitialSync = true
-      const next = measureActiveTab(nav, scrollEl)
+      const next = measureActiveTab(nav, scrollEl, analyticalOffset)
       const prev = prevStateRef.current
       const activeChanged = prev !== null && prev.activeKey !== activeKey
       const layoutChanged = prev !== null && prev.layoutKey !== layoutKey
       const collapsedIntoFolder = !activeChanged && layoutChanged && prev?.kind === "server" && next?.kind === "folder"
+      const offsetMoved =
+        !activeChanged
+        && layoutChanged
+        && folderMotionActive
+        && prev?.offset !== undefined
+        && activeEntityOffset !== undefined
+        && prev.offset !== activeEntityOffset
 
       if (!next) {
-        prevStateRef.current = { activeKey, layoutKey, kind: prev?.kind ?? "" }
+        prevStateRef.current = { activeKey, layoutKey, kind: prev?.kind ?? "", offset: activeEntityOffset }
         if (!nav.querySelector("[data-rail-active-tab-target]")) {
           setGeometry(null)
         }
         return
       }
-      prevStateRef.current = { activeKey, layoutKey, kind: next.kind }
+      prevStateRef.current = { activeKey, layoutKey, kind: next.kind, offset: activeEntityOffset }
       setGeometry({
         top: next.top,
         left: next.left,
         height: next.height,
         flushTop: next.flushTop,
         visible: next.visible && !hidden,
-        animate: activeChanged || collapsedIntoFolder,
-        folderTransition: collapsedIntoFolder,
+        animate: activeChanged || collapsedIntoFolder || offsetMoved,
+        folderTransition: collapsedIntoFolder || offsetMoved,
       })
     }
 
@@ -138,7 +177,7 @@ export function useServerRailActiveTab({
         syncInitial()
         return
       }
-      const next = measureActiveTab(nav, scrollEl)
+      const next = measureActiveTab(nav, scrollEl, analyticalOffset)
       if (!next) return
       setGeometry((current) => {
         const visible = next.visible && !hidden
@@ -164,45 +203,6 @@ export function useServerRailActiveTab({
       })
     }
 
-    let rafId: number | null = null
-    const stopTracking = () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId)
-        rafId = null
-      }
-    }
-    // Track folder grid-template-rows expand/collapse (150ms ease-out) frame-by-frame
-    // whenever a real CSS drawer transition runs so the cutout stays pixel-locked
-    // without queueing idle animation frames when no transition is active.
-    const startFolderTracking = (event: TransitionEvent) => {
-      if (event.propertyName !== "grid-template-rows") return
-      if (typeof requestAnimationFrame !== "function") return
-      stopTracking()
-      const startTime = typeof performance !== "undefined" ? performance.now() : Date.now()
-      const step = () => {
-        const now = typeof performance !== "undefined" ? performance.now() : Date.now()
-        const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
-        if (target?.dataset.railActiveTabTarget !== "folder") {
-          syncStatic()
-        }
-        if (now - startTime < FOLDER_TRANSITION_TRACK_MS) {
-          rafId = requestAnimationFrame(step)
-        } else {
-          rafId = null
-          syncStatic()
-        }
-      }
-      rafId = requestAnimationFrame(step)
-    }
-    const endFolderTracking = (event: TransitionEvent) => {
-      if (event.propertyName !== "grid-template-rows") return
-      stopTracking()
-      syncStatic()
-    }
-
-    nav.addEventListener("transitionrun", startFolderTracking)
-    nav.addEventListener("transitionend", endFolderTracking)
-    nav.addEventListener("transitioncancel", endFolderTracking)
     scrollEl?.addEventListener("scroll", syncStatic, { passive: true })
     window.addEventListener("resize", syncStatic, { passive: true })
     window.addEventListener("alook:geometry-change", syncStatic)
@@ -210,12 +210,15 @@ export function useServerRailActiveTab({
     const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncStatic) : null
     if (observer) {
+      if (folderMotionActive) {
+        syncInitial()
+      }
       observer.observe(nav)
       if (scrollEl) observer.observe(scrollEl)
       if (target) {
         observer.observe(target)
       } else {
-        prevStateRef.current = { activeKey, layoutKey, kind: prevStateRef.current?.kind ?? "" }
+        prevStateRef.current = { activeKey, layoutKey, kind: prevStateRef.current?.kind ?? "", offset: activeEntityOffset }
         didInitialSync = true
         setGeometry(null)
       }
@@ -223,17 +226,13 @@ export function useServerRailActiveTab({
       syncInitial()
     }
     return () => {
-      stopTracking()
-      nav.removeEventListener("transitionrun", startFolderTracking)
-      nav.removeEventListener("transitionend", endFolderTracking)
-      nav.removeEventListener("transitioncancel", endFolderTracking)
       scrollEl?.removeEventListener("scroll", syncStatic)
       window.removeEventListener("resize", syncStatic)
       window.removeEventListener("alook:geometry-change", syncStatic)
       window.visualViewport?.removeEventListener("resize", syncStatic)
       observer?.disconnect()
     }
-  }, [activeKey, hidden, layoutKey, navRef, scrollRef])
+  }, [activeEntityOffset, activeKey, folderMotionActive, hidden, layoutKey, navRef, scrollRef])
 
   return geometry
 }
