@@ -8,6 +8,7 @@ import {
   PiiLocalRequestSchema,
   type DecisionCardInput,
 } from "@alook/shared";
+import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
 import { LOCAL_PII_PATH } from "./constants.js";
@@ -118,7 +119,7 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
       : "threw an error";
   const text = `Privacy filter ${label} ${reason}, which blocks this bot from sending messages or uploads. You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.`;
 
-  void fetch(`${upstreamBaseUrl.replace(/\/+$/, "")}/api/community/channels/resolve/messages`, {
+  void fetch(`${stripTrailingSlashes(upstreamBaseUrl)}/api/community/channels/resolve/messages`, {
     method: "POST",
     headers: {
       ...extraHeaders,

@@ -457,3 +457,23 @@ it("P0-5 & P2-3: blocks PII across all outbound proxy routes and scans/preserves
   expect(deepBody.code).toBe("PII_INVALID_REQUEST");
   expect(seen).toHaveLength(1);
 });
+
+it("notifyOwnerOnBrokenPiiFilter strips trailing slashes from upstreamBaseUrl without regex backtracking", async () => {
+  const { notifyOwnerOnBrokenPiiFilter } = await import("./proxy.js");
+  const { PiiError } = await import("./evaluator.js");
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+  try {
+    notifyOwnerOnBrokenPiiFilter({
+      botId: "bot-1",
+      upstreamBaseUrl: "https://alook.test///",
+      upstreamToken: "tok_1",
+      ownerHandle: "@gus#1813",
+      error: new PiiError("PII_INVALID_RESULT", "custom.bad", { pluginName: "Bad Filter" }),
+      cooldowns: new Map(),
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://alook.test/api/community/channels/resolve/messages");
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
