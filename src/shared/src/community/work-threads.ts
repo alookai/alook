@@ -820,21 +820,31 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
 ].join("\n") + "\n";
 
 const SILENT_WORK_REPLY_SENTINEL = "NO_REPLY";
-const SILENT_WRAPPER_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["```", "```"],
-  ["**", "**"],
-  ["__", "__"],
-  ["`", "`"],
-  ['"', '"'],
-  ["'", "'"],
-];
-const INVISIBLE_TRIM_RE = /^[\s\uFEFF\u200B-\u200D\u2060]+|[\s\uFEFF\u200B-\u200D\u2060]+$/g;
+const SILENT_WRAPPER_PAIRS: ReadonlyArray<readonly [string, string]> = [["```", "```"], ["**", "**"], ["__", "__"], ["`", "`"], ['"', '"'], ["'", "'"]];
 const SHELL_CHAIN_OR_REDIRECT_RE = /[;&|><`\r\n]|\$\(/;
-const READ_ONLY_ALOOK_CLI_RE = /^(?:\$ALOOK_CLI|\$\{ALOOK_CLI\}|alook(?:-cli)?)\s+(?:(?:-h|--help)(?:\s|$)|inbox\s+pull(?:\s|$)|channel\s+(?:list|history|member)(?:\s|$)|server\s+(?:list|member)(?:\s|$)|friend\s+list(?:\s|$)|schedule\s+list(?:\s|$)|clone\s+list(?:\s|$)|message\s+(?:property|mark)\s+list(?:\s|$)|page\s+(?:read|list|preview)(?:\s|$)|platform\s+(?:bot|machine)\s+(?:--list|list)(?:\s|$))/;
-const READ_ONLY_SHELL_CMD_RE = /^(?:git\s+(?:status|log|diff|show|rev-parse)(?:\s|$)|git\s+branch(?:\s+(?:--list|--show-current|-a|-r|-v|-vv))*\s*$|ls(?:\s|$)|pwd(?:\s|$)|cat(?:\s|$)|head(?:\s|$)|tail(?:\s|$)|wc(?:\s|$)|stat(?:\s|$)|file(?:\s|$)|which(?:\s|$)|rg(?:\s|$)|grep(?:\s|$)|find(?:\s|$))/;
+const ALOOK_CLI_BINS = new Set(["$ALOOK_CLI", "${ALOOK_CLI}", "alook", "alook-cli"]);
+const READ_ONLY_SIMPLE_BINS = new Set(["ls", "pwd", "cat", "head", "tail", "wc", "stat", "file", "which", "rg", "grep", "find"]);
+const READ_ONLY_GIT_SUBS = new Set(["status", "log", "diff", "show", "rev-parse"]);
+const READ_ONLY_GIT_BRANCH_FLAGS = new Set(["--list", "--show-current", "-a", "-r", "-v", "-vv"]);
+const FIND_MUTATING_FLAGS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir"]);
+const READ_ONLY_CLI_PAIRS = new Set(["channel:list", "channel:history", "channel:member", "server:list", "server:member", "friend:list", "schedule:list", "clone:list", "page:read", "page:list", "page:preview"]);
+
+function isInvisibleOrWhitespace(code: number): boolean {
+  return code <= 0x20 || code === 0x00a0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200d) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x2060 || code === 0x3000 || code === 0xfeff;
+}
+
+function stripInvisibleLeading(text: string): string {
+  let start = 0;
+  while (start < text.length && isInvisibleOrWhitespace(text.charCodeAt(start))) start += 1;
+  return start === 0 ? text : text.slice(start);
+}
 
 function stripInvisibleTrim(text: string): string {
-  return text.replace(INVISIBLE_TRIM_RE, "");
+  let start = 0;
+  let end = text.length;
+  while (start < end && isInvisibleOrWhitespace(text.charCodeAt(start))) start += 1;
+  while (end > start && isInvisibleOrWhitespace(text.charCodeAt(end - 1))) end -= 1;
+  return start === 0 && end === text.length ? text : text.slice(start, end);
 }
 
 function unwrapSilentSentinel(text: string): string {
@@ -853,15 +863,13 @@ export function isSilentWorkReplyText(text: string): boolean {
 }
 
 export function couldBeSilentWorkReplyPrefix(text: string): boolean {
-  const trimmedLeading = text.replace(/^[\s\uFEFF\u200B-\u200D\u2060]+/, "");
+  const trimmedLeading = stripInvisibleLeading(text);
   if (trimmedLeading.length === 0) return true;
   if (trimmedLeading.length > 32) return false;
   for (const [open, close] of [["", ""], ...SILENT_WRAPPER_PAIRS] as const) {
     const candidate = `${open}${SILENT_WORK_REPLY_SENTINEL}${close}`;
     if (candidate.startsWith(trimmedLeading)) return true;
-    if (trimmedLeading.startsWith(candidate) && stripInvisibleTrim(trimmedLeading.slice(candidate.length)) === "") {
-      return true;
-    }
+    if (trimmedLeading.startsWith(candidate) && stripInvisibleTrim(trimmedLeading.slice(candidate.length)) === "") return true;
   }
   return false;
 }
@@ -870,15 +878,18 @@ export function isReadOnlyWorkCommand(target?: string | null): boolean {
   if (!target) return false;
   const trimmed = target.trim();
   if (!trimmed || SHELL_CHAIN_OR_REDIRECT_RE.test(trimmed)) return false;
-  if (READ_ONLY_ALOOK_CLI_RE.test(trimmed)) {
-    if (/\binbox\s+pull\b/.test(trimmed) && /(?:^|\s)--ack(?:=|\s|$)/.test(trimmed)) return false;
-    return true;
+  const parts = trimmed.split(/\s+/);
+  const [bin, sub, sub2, sub3] = parts;
+  if (!bin) return false;
+  if (ALOOK_CLI_BINS.has(bin)) {
+    if (sub === "-h" || sub === "--help") return true;
+    if (sub === "inbox" && sub2 === "pull") return !parts.slice(3).some((arg) => arg === "--ack" || arg.startsWith("--ack="));
+    if (sub && sub2 && READ_ONLY_CLI_PAIRS.has(`${sub}:${sub2}`)) return true;
+    if (sub === "message" && (sub2 === "property" || sub2 === "mark") && sub3 === "list") return true;
+    return sub === "platform" && (sub2 === "bot" || sub2 === "machine") && (sub3 === "--list" || sub3 === "list");
   }
-  if (READ_ONLY_SHELL_CMD_RE.test(trimmed)) {
-    if (/^find(?:\s|$)/.test(trimmed) && /(?:^|\s)-(?:delete|exec|execdir|ok|okdir)(?:\s|$)/.test(trimmed)) return false;
-    return true;
-  }
-  return false;
+  if (bin === "git") return (sub !== undefined && READ_ONLY_GIT_SUBS.has(sub)) || (sub === "branch" && parts.slice(2).every((arg) => READ_ONLY_GIT_BRANCH_FLAGS.has(arg)));
+  return READ_ONLY_SIMPLE_BINS.has(bin) && (bin !== "find" || !parts.slice(1).some((arg) => FIND_MUTATING_FLAGS.has(arg)));
 }
 
 export function sanitizeWorkTurnSilentSentinel(
