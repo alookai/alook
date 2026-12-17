@@ -2315,7 +2315,7 @@ describe("CodeQL Advanced Setup contract", () => {
       name: string
       on: Record<string, unknown>
       permissions: Record<string, string>
-      concurrency: { group: string; "cancel-in-progress": boolean }
+      concurrency: { group: string; "cancel-in-progress": string }
       jobs: {
         analyze: {
           name: string
@@ -2346,7 +2346,10 @@ describe("CodeQL Advanced Setup contract", () => {
     expect(parsedWorkflow.on.schedule).toEqual([{ cron: "0 3 * * 1" }])
 
     expect(parsedWorkflow.permissions).toEqual({ contents: "read" })
-    expect(parsedWorkflow.concurrency["cancel-in-progress"]).toBe(true)
+    expect(parsedWorkflow.concurrency).toEqual({
+      group: "${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}",
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    })
 
     const { analyze } = parsedWorkflow.jobs
     expect(analyze.name).toBe("Analyze (${{ matrix.language }})")
@@ -2374,6 +2377,7 @@ describe("CodeQL Advanced Setup contract", () => {
     })
     expect(analyzeStep?.with).toEqual({
       category: "/language:${{ matrix.language }}",
+      "upload-database": false,
     })
 
     const parsedConfig = yaml.parse(readFileSync(codeqlConfigPath, "utf8"), { uniqueKeys: true }) as Record<string, unknown>
