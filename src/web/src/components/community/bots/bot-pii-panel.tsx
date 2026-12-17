@@ -25,7 +25,7 @@ function PiiLocalInfoPopover() {
         openOnHover
         delay={150}
         render={<Button variant="ghost" size="sm" type="button" />}
-        className="h-9 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+        className="max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-7 sm:h-7"
       >
         <Shield aria-hidden="true" className="size-3.5 shrink-0" />
         Local only
@@ -35,7 +35,7 @@ function PiiLocalInfoPopover() {
         align="start"
         className="flex w-88 max-w-[calc(var(--app-safe-width)-2rem)] flex-col gap-3 p-4"
       >
-        <PopoverTitle className="text-sm font-semibold leading-tight">How local filtering works</PopoverTitle>
+        <PopoverTitle className="text-sm font-semibold leading-tight">How local checks work</PopoverTitle>
         <div
           aria-label="Bot to local filters to Alook"
           className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5"
@@ -56,8 +56,8 @@ function PiiLocalInfoPopover() {
           </Badge>
         </div>
         <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-          <li>Runs on your computer — Alook servers never store your filters.</li>
-          <li>Only outgoing bot messages are filtered; messages sent to your bot are untouched.</li>
+          <li>Runs on your computer — Alook servers never see your rules.</li>
+          <li>Checks outgoing messages, files, and images, and stops the send if a filter matches.</li>
         </ul>
       </PopoverContent>
     </Popover>
@@ -85,7 +85,7 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, children 
         <div className="flex w-full flex-1 flex-col gap-6">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Redact sensitive info before your bot sends messages.
+              Checks outgoing messages, files, and images on your computer and blocks anything that matches.
             </p>
             <PiiLocalInfoPopover />
           </div>
@@ -133,7 +133,7 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 id="pii-filters-heading" className="text-base font-medium">Active filters</h3>
-          <p className="text-xs text-muted-foreground">Runs top to bottom.</p>
+          <p className="text-xs text-muted-foreground">Checked top to bottom.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">{action}{reload}</div>
       </div>
@@ -142,7 +142,7 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
     <section className="flex min-w-0 flex-col gap-4" aria-labelledby="pii-playground-heading">
       <div>
         <h3 id="pii-playground-heading" className="text-base font-medium">Test a message</h3>
-        <p className="text-xs text-muted-foreground">Preview what your bot would send.</p>
+        <p className="text-xs text-muted-foreground">Check if a draft would be blocked or allowed.</p>
       </div>
       {playground}
     </section>

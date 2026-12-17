@@ -71,7 +71,7 @@ beforeEach(() => {
 it("sends only an explicit run and clears a result when input changes", () => {
   render(<BotPiiView />)
   expect(screen.getByRole("textbox")).toBeVisible()
-  fireEvent.change(screen.getByLabelText("Original message"), { target: { value: "sample@example.com" } })
+  fireEvent.change(screen.getByLabelText("Message to test"), { target: { value: "sample@example.com" } })
   expect(state.clearPreview).toHaveBeenCalledOnce()
   expect(state.preview).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole("button", { name: "Run test" }))
@@ -81,29 +81,29 @@ it("sends only an explicit run and clears a result when input changes", () => {
 it("clears draft input when switching bots, account epochs, or leaving an inactive view", async () => {
   const page = (active = true) => <ConversationActivityContext.Provider value={active}><BotPiiView /></ConversationActivityContext.Provider>
   const h = render(page())
-  const type = () => fireEvent.change(screen.getByLabelText("Original message"), { target: { value: "private draft" } })
+  const type = () => fireEvent.change(screen.getByLabelText("Message to test"), { target: { value: "private draft" } })
   type()
   state.botId = "b2"
   h.rerender(page())
-  expect(screen.getByLabelText("Original message")).toHaveValue("")
+  expect(screen.getByLabelText("Message to test")).toHaveValue("")
   type()
   state.epoch = 1
   h.rerender(page())
-  expect(screen.getByLabelText("Original message")).toHaveValue("")
+  expect(screen.getByLabelText("Message to test")).toHaveValue("")
   type()
   h.rerender(page(false))
-  await waitFor(() => expect(screen.getByLabelText("Original message")).toHaveValue(""))
+  await waitFor(() => expect(screen.getByLabelText("Message to test")).toHaveValue(""))
   expect(state.clearPreview).toHaveBeenCalled()
 })
 
 it("shows filters and playground together and spins refresh while waiting", () => {
   const view = render(<BotPiiView />)
   expect(screen.queryByRole("tablist")).toBeNull()
-  expect(screen.getByText("Redact sensitive info before your bot sends messages.")).toBeVisible()
+  expect(screen.getByText("Checks outgoing messages, files, and images on your computer and blocks anything that matches.")).toBeVisible()
   const headings = Array.from(screen.getByRole("region", { name: "Privacy" }).querySelectorAll("h2,h3")).map(heading => heading.textContent)
   expect(headings).toEqual(["Active filters", "Test a message"])
   expect(screen.getByRole("heading", { name: "Test a message", level: 3 })).toBeVisible()
-  expect(screen.getByLabelText("Original message")).toBeVisible()
+  expect(screen.getByLabelText("Message to test")).toBeVisible()
   state.pending = true
   view.rerender(<BotPiiView />)
   const reload = screen.getByRole("button", { name: "Reload filters" })

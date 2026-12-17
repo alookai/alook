@@ -7,34 +7,34 @@ const PII_STARTER_PRESETS = [
   {
     id: "phone-email",
     title: "Phone & Email",
-    description: "Hide phone numbers and email addresses before messages leave your machine.",
+    description: "Block phone numbers and email addresses before they leave your computer.",
     icon: Mail,
     prompt:
-      "Add a privacy filter that automatically redacts phone numbers and email addresses before you send any message. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that catches phone numbers and email addresses before anything leaves my computer. Show me a brief confirmation once the filter is active.",
   },
   {
     id: "api-keys-tokens",
     title: "API Keys & Tokens",
-    description: "Redact bearer tokens, API keys, and webhook signing secrets.",
+    description: "Block API keys, access tokens, and webhook secrets.",
     icon: KeyRound,
     prompt:
-      "Add a privacy filter that automatically redacts API keys, bearer tokens, and webhook secrets before you send any message. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that catches API keys, bearer tokens, and webhook secrets before anything leaves my computer. Show me a brief confirmation once the filter is active.",
   },
   {
     id: "card-id-numbers",
     title: "Card & ID Numbers",
-    description: "Mask payment card numbers and government identification numbers.",
+    description: "Block bank card numbers and government ID numbers.",
     icon: CreditCard,
     prompt:
-      "Add a privacy filter that automatically redacts payment card numbers and government ID numbers before you send any message. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that catches payment card numbers and government ID numbers before anything leaves my computer. Show me a brief confirmation once the filter is active.",
   },
   {
     id: "passwords-private-keys",
     title: "Passwords & Private Keys",
-    description: "Catch passwords, PEM blocks, and private SSH keys in outgoing text.",
+    description: "Block passwords and private keys in messages or files.",
     icon: LockKeyhole,
     prompt:
-      "Add a privacy filter that automatically redacts passwords, PEM private key blocks, and SSH private keys before you send any message. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that catches passwords, PEM private key blocks, and SSH private keys before anything leaves my computer. Show me a brief confirmation once the filter is active.",
   },
 ] as const
 
@@ -56,7 +56,7 @@ export function BotPiiStarterPresets({
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-medium text-foreground">No filters yet</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Pick a starter preset to ask {botName} to set up a local redaction filter before sending messages.
+            Pick a starter preset to ask {botName} to block sensitive info on your computer.
           </p>
         </div>
       </div>

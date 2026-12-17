@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 445,
+    "composition": 444,
     "environment": 24,
     "direct": 202,
     "nonvisual": 32
@@ -2322,6 +2322,10 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-bot-privacy--desktop-light-blocked",
+          "region": "Grounded Active filters list with inline Active/Off status and index caps"
+        },
+        {
           "story": "web-business-product-compositions--bots-models-and-privacy",
           "region": "Privacy filters > PII steps: select Claudette for empty and Cecilia for offline"
         }
@@ -2340,6 +2344,10 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-bot-privacy--desktop-light-blocked",
+          "region": "Home Privacy panel with local check copy, bot selector, Active filters, and Playground"
+        },
+        {
           "story": "web-business-product-compositions--bots-models-and-privacy",
           "region": "Privacy filters: actual panel and selection owner"
         }
@@ -2350,10 +2358,15 @@
       "source": "src/web/src/components/community/bots/bot-pii-playground.tsx",
       "application": "Web",
       "candidates": [
+        "BlockedPreview",
         "BotPiiPlayground"
       ],
       "kind": "composition",
       "examples": [
+        {
+          "story": "web-business-bot-privacy--playground-states-comparison",
+          "region": "Blocked, Allowed, and Empty/Idle local privacy verdict states in Light & Dark"
+        },
         {
           "story": "web-business-product-compositions--bots-models-and-privacy",
           "region": "Privacy filters > Playground: local run result"
@@ -2386,8 +2399,12 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-bot-privacy--starter-presets-empty",
+          "region": "Four starter privacy filter preset cards inside BotPiiList when no filters exist"
+        },
+        {
           "story": "web-business-empty-states--privacy-zero-rules",
-          "region": "Four starter privacy redaction preset cards inside BotPiiList when no filters exist"
+          "region": "Four starter privacy filter preset cards inside BotPiiList when no filters exist"
         }
       ],
       "reason": "Mounted through BotPiiList inside BotPiiWorkspace when a bot has zero privacy filters."
@@ -4573,21 +4590,6 @@
         {
           "story": "web-business-full-message-markdown--rich",
           "region": "GitHub link in actual markdown renderer"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/markdown/redacted-text.tsx",
-      "application": "Web",
-      "candidates": [
-        "RedactedText"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--inline-content",
-          "region": "Actual redaction token rendering"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -11889,6 +11891,36 @@
       "title": "Web/Business/Bot model",
       "name": "Mismatches",
       "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--desktop-light-blocked",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Desktop Light Blocked",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--desktop-dark-blocked",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Desktop Dark Blocked",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--playground-states-comparison",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Playground States Comparison",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--mobile-light-blocked",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Mobile Light Blocked",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--starter-presets-empty",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Starter Presets Empty",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
     },
     {
       "id": "web-business-bot-webhook-payload-filter--filter-fields-light",

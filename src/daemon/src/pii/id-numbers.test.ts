@@ -53,6 +53,10 @@ it("keeps the existing node and replacement IDs within the persisted/isolated co
   expect(plugin.name).toBe("ID numbers");
   expect(Buffer.byteLength(plugin.source)).toBeLessThanOrEqual(PII_SOURCE_MAX_BYTES);
   expect(PiiSnapshotSchema.safeParse({ revision: 0, plugins: PII_DEFAULTS.map(({ source: _source, ...item }) => ({ ...item, enabled: true })) }).success).toBe(true);
+  for (const builtin of PII_DEFAULTS) {
+    expect(builtin.description).toMatch(/^Blocks /);
+    expect(builtin.description).not.toMatch(/redacts?/i);
+  }
 });
 
 it.each([
