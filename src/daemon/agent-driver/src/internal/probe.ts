@@ -56,12 +56,12 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
       // `powershell -Command` here instead cost 1-3s of interpreter cold-start
       // PER call — with ~9 runtimes probed sequentially at daemon startup /
       // in `detectRuntimes()` tests, that added up to 30s+ wall time.
-      const out = execFileSync("where", [command], { encoding: "utf8", timeout: probeTimeoutMs("win32") });
+      const out = execFileSync("where", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env, false), timeout: probeTimeoutMs("win32") });
       const first = out.split(/\r?\n/).map((line) => line.trim())
         .find((line) => /\.(exe|com|cmd|bat)$/i.test(line));
       return first || null;
     }
-    const out = execFileSync("which", [command], { encoding: "utf8", timeout: probeTimeoutMs(process.platform) });
+    const out = execFileSync("which", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env, false), timeout: probeTimeoutMs(process.platform) });
     return out.trim() || null;
   } catch (err) {
     if (process.platform !== "win32" && (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
@@ -151,7 +151,7 @@ export function probeCommandVersion(
       timeout: probeTimeoutMs(platform),
       shell,
       input: "",
-      env: { ...process.env, CI: "1", ...deps.env },
+      env: scrubbedProbeEnv(deps.env, false),
     });
     const line = out.split("\n")[0]?.trim();
     if (!line) return { ok: false, error: "empty_version_output" };
@@ -179,7 +179,7 @@ export function probeCommandOutput(
       shell: needsWindowsShimShell(command, platform),
       stdio: ["pipe", "pipe", "ignore"],
       input: "",
-      env: { ...process.env, CI: "1" },
+      env: scrubbedProbeEnv(undefined, false),
     });
     return { ok: true, output };
   } catch (err) {
@@ -368,20 +368,37 @@ export function probeClaude(deps: ProbeDeps = {}): ProbeResult {
   return { status: "healthy", version: r.version };
 }
 
-export function scrubbedProbeEnv(): NodeJS.ProcessEnv {
+const SCRUBBED_SECRET_EXACT = new Set([
+  "ALOOK_MACHINE_KEY",
+  "ALOOK_ACCESS_CODE",
+  "ALOOK_PAGE_SERVICE_KEY",
+  "NPM_CONFIG_PACKAGE",
+  "NODE_OPTIONS",
+  "LD_PRELOAD",
+  "DYLD_INSERT_LIBRARIES",
+]);
+
+export function scrubbedProbeEnv(overrides?: NodeJS.ProcessEnv, stripAllAlook = true): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { CI: "1" };
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
     const upper = key.toUpperCase();
     if (
-      upper.startsWith("ALOOK_")
-      || upper === "NODE_OPTIONS"
-      || upper === "LD_PRELOAD"
-      || upper === "DYLD_INSERT_LIBRARIES"
+      SCRUBBED_SECRET_EXACT.has(upper)
+      || upper.startsWith("ALOOK_PROXY_TOKEN")
+      || upper.startsWith("ALOOK_LOCAL_BRIDGE_TOKEN")
+      || (stripAllAlook && upper.startsWith("ALOOK_"))
     ) {
       continue;
     }
     env[key] = value;
+  }
+  if (overrides) {
+    for (const [key, value] of Object.entries(overrides)) {
+      const upper = key.toUpperCase();
+      for (const existing of Object.keys(env)) if (existing.toUpperCase() === upper) delete env[existing];
+      if (value !== undefined) env[key] = value;
+    }
   }
   return env;
 }

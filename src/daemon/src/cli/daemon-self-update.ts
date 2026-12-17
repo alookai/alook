@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { parseReleaseVersion } from "@alook/shared";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import type { Logger } from "../logger.js";
 import { daemonDirById, pidfilePathById, readPidFile } from "./daemon-state.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
@@ -343,11 +344,11 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-      const childEnv = envWithNodeDirOnPath(
+      const childEnv = sanitizeChildEnv(envWithNodeDirOnPath(
         deps.npmLaunchEnv ?? process.env,
         deps.npmLaunchNodePath ?? process.execPath,
         deps.npmLaunchPlatform ?? process.platform,
-      );
+      ));
       const logFd = openUpdateLog(context.baseDir, context.machineId);
       try {
         const child = (deps.spawnProcess ?? spawn)(npmLaunch.file, [

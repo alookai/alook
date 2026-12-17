@@ -1,5 +1,6 @@
 import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { extname } from "node:path";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 
 export interface PackageManagerCommand {
   file: string;
@@ -42,6 +43,7 @@ export function execPackageManagerSync(
   const command = resolvePackageManagerCommand(args);
   return execFileSync(command.file, command.args, {
     ...options,
+    env: sanitizeChildEnv(options.env ?? process.env),
     shell: command.shell,
   });
 }

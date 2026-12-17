@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -440,6 +440,28 @@ describe("captureLocalPagePreview", () => {
       }
     } finally {
       await new Promise<void>(r => server.close(() => r()));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("scrubs Alook secret env vars before spawning the preview browser", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "alook-preview-env-"));
+    const dumpPath = join(dir, "env.json");
+    const scriptPath = join(dir, "dump-env.mjs");
+    const browserBin = join(dir, "fake-browser.sh");
+    await writeFile(join(dir, "index.html"), "<!doctype html><title>x</title>");
+    await writeFile(scriptPath, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(dumpPath)}, JSON.stringify(process.env)); process.exit(1);\n`);
+    await writeFile(browserBin, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}"\n`);
+    await chmod(browserBin, 0o755);
+    const secrets = ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"];
+    for (const key of secrets) vi.stubEnv(key, `secret_${key}`);
+    try {
+      await expect(captureLocalPagePreview(dir, { browserPath: browserBin, timeoutMs: 2_000 })).rejects.toThrow();
+      const childEnv = JSON.parse(await readFile(dumpPath, "utf8")) as Record<string, string>;
+      for (const key of secrets) expect(childEnv).not.toHaveProperty(key);
+      expect(childEnv.PATH).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
       await rm(dir, { recursive: true, force: true });
     }
   });

@@ -2,6 +2,7 @@ import { addServicePortOptions, servicePortsFromOptions } from "../lib/service-t
 import { Command } from "commander";
 import { execFileSync, execSync, spawn as spawnAsync } from "child_process";
 import { createInterface } from "readline";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { checkNodeVersion, checkPorts } from "../lib/checks.js";
 import { prepareSelfHosted } from "../lib/prepare-self-hosted.js";
 import { startServices, isRunning } from "../lib/services.js";
@@ -30,7 +31,7 @@ export function copyToClipboard(
           ];
   for (const [cmd, args] of candidates) {
     try {
-      runFile(cmd, args, { input: text, stdio: ["pipe", "ignore", "ignore"] });
+      runFile(cmd, args, { input: text, stdio: ["pipe", "ignore", "ignore"], env: sanitizeChildEnv(process.env) });
       return true;
     } catch {
       continue;
@@ -63,9 +64,9 @@ export function onboardCommand(): Command {
         const root = process.env.ALOOK_PROJECT_ROOT!;
         console.log("Preparing dev environment...");
         try {
-          execSync("pnpm predev", { cwd: root, stdio: "inherit" });
+          execSync("pnpm predev", { cwd: root, stdio: "inherit", env: sanitizeChildEnv(process.env) });
         } catch {}
-        execSync("pnpm db:migrate", { cwd: root, stdio: ["pipe", "inherit", "inherit"] });
+        execSync("pnpm db:migrate", { cwd: root, stdio: ["pipe", "inherit", "inherit"], env: sanitizeChildEnv(process.env) });
       } else {
 
         prepareSelfHosted(ports);
@@ -130,7 +131,7 @@ export function onboardCommand(): Command {
         const openArgs = process.platform === "win32"
           ? ["/c", "start", "", signInURL]
           : [signInURL];
-        spawnAsync(openCmd, openArgs, { stdio: "ignore", detached: true }).unref();
+        spawnAsync(openCmd, openArgs, { stdio: "ignore", detached: true, env: sanitizeChildEnv(process.env) }).unref();
       } catch {}
     });
 }

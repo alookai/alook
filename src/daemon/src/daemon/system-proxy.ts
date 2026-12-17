@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { isIPv6 } from "node:net";
 import { promisify } from "node:util";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 
 const execFileAsync = promisify(execFile);
 const WINDOWS_INET_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
@@ -9,7 +10,7 @@ const SOCKS_SCHEMES = ["socks", "socks5", "socks5h", "socks4"] as const;
 const CTRL_OR_WS_RE = /[\s\x00-\x1f\x7f]/;
 
 type ExecCommandFn = (file: string, args: readonly string[], options: {
-  encoding: "utf8"; timeout: number; maxBuffer: number; windowsHide?: boolean; signal?: AbortSignal;
+  encoding: "utf8"; timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv; windowsHide?: boolean; signal?: AbortSignal;
 }) => Promise<{ stdout: string }>;
 
 function formatHostPort(hostRaw: string | undefined, portRaw: string | undefined): string | null {
@@ -123,6 +124,7 @@ export async function detectSystemProxy(
     : (["reg", ["query", WINDOWS_INET_KEY], parseWindowsRegProxy] as const);
   const opts = {
     encoding: "utf8" as const, timeout: 2_000, maxBuffer: 64 * 1024,
+    env: sanitizeChildEnv(process.env),
     windowsHide: platform === "win32",
     ...(options.signal ? { signal: options.signal } : {}),
   };

@@ -2,6 +2,7 @@ import windowsShellEnvironment from "./windows-shell-environment.json";
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { userInfo } from "node:os";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 
 const MARKER = "__ALOOK_ENV_V1__";
 const MAX_BYTES = 1024 * 1024;
@@ -61,7 +62,7 @@ export async function readShellEnvironment(options: { env?: NodeJS.ProcessEnv; p
       failure = cause;
       if (child.pid) {
         if (platform === "win32") {
-          const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+          const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", env: sanitizeChildEnv(process.env) });
           killer.on("error", () => child.kill());
         } else {
           try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }

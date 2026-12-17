@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { win32 } from "node:path";
-import { quoteWindowsShimCommand } from "./probe.js";
+import { quoteWindowsShimCommand, scrubbedProbeEnv } from "./probe.js";
 
 const POLL_MS = 100;
 const FORCE_EXIT_WAIT_MS = 2_000;
@@ -639,6 +639,7 @@ function capturePosixTreeTargets(rootPid: number, rootOwnsProcessGroup: boolean)
   try {
     output = execFileSync("ps", ["-axo", "pid=,ppid=,pgid="], {
       encoding: "utf8",
+      env: scrubbedProbeEnv(),
       timeout: POSIX_TREE_CAPTURE_TIMEOUT_MS,
       maxBuffer: POSIX_TREE_CAPTURE_MAX_BUFFER,
     });
@@ -712,6 +713,7 @@ class WindowsTreeExitError extends Error {}
 function taskkillTree(pid: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const killer = spawn("taskkill.exe", ["/pid", String(pid), "/t", "/f"], {
+      env: scrubbedProbeEnv(),
       stdio: "ignore",
       windowsHide: true,
     });

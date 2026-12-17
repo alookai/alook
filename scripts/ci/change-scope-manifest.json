@@ -891,6 +891,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/subprocess-env-hygiene-contract.test.ts",
+      "prefixes": [
+        "src/daemon/src/",
+        "src/daemon/agent-driver/src/",
+        "src/app/src/",
+        "src/shared/src/lib/child-env.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
         "src/shared/src/lib/release-manifest.ts"

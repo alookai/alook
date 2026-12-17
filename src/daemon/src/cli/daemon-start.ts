@@ -19,8 +19,8 @@ import { readDaemonVersion } from "../version.js";
 import { readDeviceFingerprint } from "../util/device-fingerprint.js";
 import {
   consumeEnvVarCaseInsensitive,
-  withoutNpmExecPackage,
-} from "../npm-environment.js";
+  sanitizeChildEnv,
+} from "@alook/shared/child-env";
 import { runPreparedDaemon, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -699,7 +699,7 @@ export async function daemonReconnect(
 
 function spawnBlockedRunner(): ChildProcess {
   return spawn(process.execPath, daemonProcessArguments("run"), {
-    env: withoutNpmExecPackage(process.env),
+    env: sanitizeChildEnv(process.env),
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });

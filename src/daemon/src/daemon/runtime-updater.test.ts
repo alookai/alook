@@ -749,12 +749,34 @@ describe("RuntimeUpdater", () => {
     expect(winSpawns[1]).toEqual({
       file: "taskkill",
       args: ["/pid", "5150", "/T", "/F"],
-      options: { windowsHide: true, stdio: "ignore" },
+      options: expect.objectContaining({ windowsHide: true, stdio: "ignore", env: expect.any(Object) }),
     });
     expect(killerFake.unref).toHaveBeenCalled();
     expect(winFake.killCalls).toContain("SIGTERM");
     expect(winFake.stdout!.destroyed).toBe(true);
     expect(winFake.stderr!.destroyed).toBe(true);
+  });
+
+  it("scrubs Alook secret env vars and npm_config_package from runtime update subprocess env", async () => {
+    const fake = createFakeChild({ pid: 4242 });
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    const secrets = ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package", "AGY_CLI_DISABLE_AUTO_UPDATE"];
+    const updater = new RuntimeUpdater({
+      platform: "darwin",
+      env: { PATH: "/usr/bin", ...Object.fromEntries(secrets.map((k) => [k, `val_${k}`])) },
+      detectSystemProxy: NO_PROXY_DETECT,
+      onRuntimeUpdated: vi.fn(),
+      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
+      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/claude" }),
+      spawnProcess: ((_file: string, _args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+        capturedEnv = options.env;
+        queueMicrotask(() => fake.emitClose(0));
+        return fake.child;
+      }) as unknown as typeof spawn,
+    });
+    await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
+    expect(capturedEnv?.CI).toBe("1");
+    for (const key of secrets) expect(capturedEnv).not.toHaveProperty(key);
   });
 
   it("advertises runtime-update-v1 capability and resends ready frame on applyRuntimeProbe", async () => {

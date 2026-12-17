@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { readShellEnvironment } from "./shell-environment.js";
 import { daemonProcessArguments, ownsDaemon } from "./daemon-state.js";
 import type { DaemonOwnerContext } from "./daemon-ownership.js";
@@ -16,9 +17,9 @@ export function createDaemonRefreshHandler(context: RefreshContext, options: {
     if (!ownsDaemon(context)) throw new Error("ownership_changed");
     active = true;
     try {
-      const environment = await (options.readEnvironment ?? readShellEnvironment)();
+      const environment = sanitizeChildEnv(await (options.readEnvironment ?? readShellEnvironment)());
       if (!ownsDaemon(context)) throw new Error("ownership_changed");
-      const priorEnvironment = { ...process.env };
+      const priorEnvironment = sanitizeChildEnv(process.env);
       if (process.env.ALOOK_DAEMON_PACKAGE_WRAPPER) environment.ALOOK_DAEMON_PACKAGE_WRAPPER = process.env.ALOOK_DAEMON_PACKAGE_WRAPPER;
       if (process.env.NODE_ENV === "test") {
         for (const [key, value] of Object.entries(process.env)) {

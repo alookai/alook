@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import type { DaemonInfo } from "./daemon-start.js";
 import { silentCommand } from "./command-helpers.js";
 import { CliError, printEnvelope } from "./cli-runtime.js";
-import { consumeEnvVarCaseInsensitive } from "../npm-environment.js";
+import { consumeEnvVarCaseInsensitive } from "@alook/shared/child-env";
 
 function relTime(ms: number | null, nowMs: number): string {
   if (ms == null) return "—";

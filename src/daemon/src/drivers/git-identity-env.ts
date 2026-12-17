@@ -1,5 +1,6 @@
 // Child-process environment only; never change the owner's Git configuration.
 import { execFileSync } from "child_process";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 
 const GIT_IDENTITY_DOMAIN = "alook.ai";
 
@@ -133,6 +134,7 @@ export function readHostGitIdentity(): HostGitUser | null {
       // clean run with empty output = definitively unset, distinct from a throw.
       const out = execFileSync("git", ["config", "--get", key], {
         encoding: "utf8",
+        env: sanitizeChildEnv(process.env),
         timeout: HOST_GIT_READ_TIMEOUT_MS,
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();

@@ -65,6 +65,7 @@
     "./page-zip": "./src/community/page-zip.ts",
     "./page-cover": "./src/community/page-cover.ts",
     "./auth-status-page": "./src/lib/auth-status-page.ts",
+    "./child-env": "./src/lib/child-env.ts",
     "./public-share-constants": "./src/community/public-share-constants.ts"
   },
   "scripts": {

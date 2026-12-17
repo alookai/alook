@@ -9,7 +9,7 @@ import type {
 } from "@alook/agent-driver/host";
 import type { HostLaunchContext } from "./host-context.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/git-identity-env.js";
-import { withoutNpmExecPackage } from "../npm-environment.js";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 
 function runtimeEnvironment(ctx: HostLaunchContext): Record<string, string | undefined> {
   const runtime = ctx.config.runtimeContext;
@@ -84,7 +84,7 @@ export function createDaemonAgentDriverHost(
       const resource: PreparedExecutionResource = {
         executablePath: ctx.agentCliPath,
         environmentLayers: {
-          base: withoutNpmExecPackage(process.env),
+          base: sanitizeChildEnv(process.env),
           hostStatic: {},
           identityProtected: buildGitIdentityEnv({
             agentName: ctx.config.agentName,

@@ -1,6 +1,7 @@
 import { readAgyQuota } from "./adapters/agy/quota.js";
 import { readCursorQuota } from "./adapters/cursor/quota.js";
 import { readSdkQuota } from "./internal/sdk-quota-reader.js";
+import { scrubbedProbeEnv } from "./internal/probe.js";
 import type { QuotaReadOptions } from "./internal/quota-reader.js";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -39,6 +40,7 @@ async function claudeCredentials(options: QuotaReaderOptions): Promise<ClaudeCre
       const value = options.readKeychain
         ? await options.readKeychain()
         : (await execFileAsync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], {
+            env: scrubbedProbeEnv(),
             timeout: 3_000,
             maxBuffer: 256 * 1024,
           })).stdout;

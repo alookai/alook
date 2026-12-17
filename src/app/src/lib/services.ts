@@ -3,7 +3,7 @@ import type { DevPortProfile } from "@alook/shared";
 import { spawn, execSync, type ChildProcess } from "child_process";
 import { join } from "path";
 import { openSync, closeSync } from "fs";
-import { resolveMode } from "@alook/shared";
+import { resolveMode, sanitizeChildEnv } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { ensurePrivateDir } from "./secrets.js";
 import { writePids, readPids, isAlive, clearPids } from "./pid.js";
@@ -28,7 +28,7 @@ function spawnService(name: string, cmd: string, args: string[], cwd: string, fo
     const child = spawn(cmd, args, {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, NODE_ENV: "development" },
+      env: sanitizeChildEnv(process.env, { NODE_ENV: "development" }),
     });
     child.stdout?.on("data", (data: Buffer) => {
       const lines = data.toString().trimEnd();
@@ -46,7 +46,7 @@ function spawnService(name: string, cmd: string, args: string[], cwd: string, fo
     cwd,
     detached: true,
     stdio: ["ignore", logFd, logFd],
-    env: { ...process.env, NODE_ENV: "development" },
+    env: sanitizeChildEnv(process.env, { NODE_ENV: "development" }),
   });
   child.unref();
   closeSync(logFd);
@@ -56,7 +56,7 @@ function spawnService(name: string, cmd: string, args: string[], cwd: string, fo
 function killProcess(pid: number): boolean {
   try {
     if (process.platform === "win32") {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: "ignore" });
+      execSync(`taskkill /F /T /PID ${pid}`, { stdio: "ignore", env: sanitizeChildEnv(process.env) });
     } else {
       try {
         process.kill(-pid, "SIGTERM");

@@ -54,7 +54,7 @@ describe("services", () => {
         expect(childMocks.execSync).toHaveBeenNthCalledWith(
           index + 1,
           `taskkill /F /T /PID ${pid}`,
-          { stdio: "ignore" },
+          expect.objectContaining({ stdio: "ignore", env: expect.any(Object) }),
         );
       }
       return;
@@ -365,5 +365,28 @@ describe("services", () => {
         expect(exit).toHaveBeenCalledWith(0);
       },
     );
+
+    it.each([false, true])("scrubs Alook secret env vars before spawning services (foreground=%s)", async (foreground) => {
+      process.env.NODE_ENV = "production";
+      delete process.env.ALOOK_PROJECT_ROOT;
+      const secrets = ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"];
+      for (const key of secrets) vi.stubEnv(key, `secret_${key}`);
+      vi.resetModules();
+      mockChildren();
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.spyOn(process, "on").mockImplementation((() => process) as never);
+      const { startServices } = await import("../src/lib/services.js");
+      try {
+        await startServices({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 }, { foreground });
+        expect(childMocks.spawn).toHaveBeenCalledTimes(5);
+        for (const call of childMocks.spawn.mock.calls) {
+          const env = (call[2] as { env?: NodeJS.ProcessEnv }).env;
+          expect(env?.NODE_ENV).toBe("development");
+          for (const key of secrets) expect(env).not.toHaveProperty(key);
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 });
