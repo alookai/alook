@@ -323,7 +323,7 @@ describe("Tailwind v4 @source coverage contract", () => {
     // Verify Hero brand wordmark and accent stay wired to live tokens
     const heroSource = readFileSync(path.join(srcRoot, "components/home/hero-section.tsx"), "utf8")
     expect(heroSource).toContain('fontFamily: "var(--font-brand)"')
-    expect(heroSource).toContain('color: "var(--landing-text)"')
+    expect(heroSource).toContain('color: "var(--tn-blue, #3d67a8)"')
 
     // Compile globals.css through Tailwind v4 and verify EVERY var(--*) referencing a
     // Tailwind/theme token across src/web/src and src/web/blog/src is emitted in compiled CSS
@@ -475,7 +475,7 @@ describe("Tailwind v4 @source coverage contract", () => {
     }
   })
 
-  it("emits real Tailwind utilities in app-store-capture and readme-capture stylesheets", async () => {
+  it("emits real Tailwind utilities in app-store-capture, readme-capture, and storybook stylesheets", async () => {
     const subAppTargets = [
       {
         label: "app-store-capture",
@@ -486,6 +486,11 @@ describe("Tailwind v4 @source coverage contract", () => {
         label: "readme-capture",
         cssPath: path.join(webRoot, "readme-capture/app/globals.css"),
         scanRoot: path.join(webRoot, "readme-capture"),
+      },
+      {
+        label: "storybook",
+        cssPath: path.join(webRoot, "../storybook/preview/styles.css"),
+        scanRoot: path.join(webRoot, "../storybook"),
       },
     ]
 

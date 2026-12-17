@@ -1,7 +1,9 @@
 @import "../../web/blog/src/app/globals.css";
+@import "../../web/node_modules/tailwindcss/utilities.css" layer(utilities);
 @import "../../web/src/app/community-globals.css";
 @source "../stories/**/*.{ts,tsx}";
 @source "../../web/src/**/*.{ts,tsx}";
+@source "../../web/blog/src/**/*.{ts,tsx}";
 
 body {
   color: var(--foreground);

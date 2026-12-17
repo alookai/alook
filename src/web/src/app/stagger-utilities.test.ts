@@ -11,6 +11,8 @@ const publicUtilitiesPath = resolve(here, "public-utilities.css")
 const communityUtilitiesPath = resolve(here, "community-utilities.css")
 const communityGlobalsPath = resolve(here, "community-globals.css")
 const blogGlobalsPath = resolve(here, "../../blog/src/app/globals.css")
+const blogUtilitiesPath = resolve(here, "../../blog/src/app/blog/blog-utilities.css")
+const guidesUtilitiesPath = resolve(here, "../../blog/src/app/guides-utilities.css")
 const req = createRequire(import.meta.url)
 const lightningcss = req(
   req.resolve("lightningcss", { paths: [req.resolve("@tailwindcss/node")] }),
@@ -99,11 +101,18 @@ describe("Tailwind v4 sibling-index() stagger utilities", () => {
     expect(workingBarBlock).toContain(".following-bots-working-bar:nth-child(3)")
   })
 
-  it("emits .stagger-enter in compiled blog globals.css for /tutorials", async () => {
-    const { built, minified } = await compileCss(blogGlobalsPath, ["stagger-enter"])
+  it("emits .stagger-enter in compiled blog and guides stylesheets for /tutorials and /blog", async () => {
+    const [globalsOut, guidesOut, blogOut] = await Promise.all([
+      compileCss(blogGlobalsPath, ["stagger-enter"]),
+      compileCss(guidesUtilitiesPath, ["stagger-enter"]),
+      compileCss(blogUtilitiesPath, ["stagger-enter"]),
+    ])
+    const built = `${globalsOut.built}\n${guidesOut.built}`
+    const minified = `${globalsOut.minified}\n${guidesOut.minified}`
     expect(built).toContain(".stagger-enter {")
     expect(built).toContain("@keyframes alook-stagger-enter")
     expect(minified).toContain(".stagger-enter{")
     expect(minified).toContain("@supports (animation-delay:calc(sibling-index() * 1ms))")
+    expect(blogOut.built).toContain(".stagger-enter {")
   })
 })
