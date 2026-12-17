@@ -109,7 +109,9 @@ function makeEnv(
   rateLimitResponse: { allowed: true } | { allowed: false; retryAfterSec: number } = { allowed: true },
 ) {
   const r2 = makeBucket(bucketEntries)
-  const wsFetch = vi.fn(async () => Response.json(rateLimitResponse))
+  const wsFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+    Response.json(rateLimitResponse),
+  )
   const env = {
     DB: {} as D1Database,
     COMMUNITY_MEDIA: r2.bucket,
@@ -521,14 +523,33 @@ describe("community invite public media routes", () => {
       (await app.request("https://alook.ai/api/community/invites/used/avatars/u_inviter", {}, env)).status,
     ).toBe(410)
 
-    const limitedEnv = makeEnv({}, { allowed: false, retryAfterSec: 17 }).env
+    const limited = makeEnv({}, { allowed: false, retryAfterSec: 17 })
     const rateLimited = await app.request(
       "https://alook.ai/api/community/invites/tok123/avatars/u_inviter",
-      {},
-      limitedEnv,
+      { headers: { "CF-Connecting-IP": "2001:db8:abcd:1::10" } },
+      { ...limited.env, NODE_ENV: "production" },
     )
     expect(rateLimited.status).toBe(429)
     expect(rateLimited.headers.get("Retry-After")).toBe("17")
+    const mediaRateBody = JSON.parse(String(limited.wsFetch.mock.calls[0]?.[1]?.body ?? "{}")) as {
+      name?: string
+      key?: string
+    }
+    expect(mediaRateBody.name).toBe("community:inviteMediaIp")
+    expect(mediaRateBody.key).toMatch(/^[0-9a-f]{64}$/)
+    expect(mediaRateBody.key).not.toContain("2001:db8")
+
+    await app.request(
+      "https://alook.ai/api/community/invites/tok123/icon",
+      { headers: { "CF-Connecting-IP": "2001:db8:abcd:1::9999" } },
+      { ...limited.env, NODE_ENV: "production" },
+    )
+    const iconRateBody = JSON.parse(String(limited.wsFetch.mock.calls[1]?.[1]?.body ?? "{}")) as {
+      name?: string
+      key?: string
+    }
+    expect(iconRateBody.name).toBe("community:inviteMediaIp")
+    expect(iconRateBody.key).toBe(mediaRateBody.key)
   })
 
   it("rejects non-allowlisted or missing R2 content types and strips content-type parameters", async () => {

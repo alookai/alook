@@ -79,5 +79,11 @@ describe("auth client IP normalization and rate-limit policy", () => {
         AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC: "-5",
       }),
     ).toEqual({ max: 20, windowMs: 600_000 })
+    expect(
+      getAuthOtpIpRateLimitPolicy({
+        AUTH_OTP_IP_RATE_LIMIT_MAX: "12abc",
+        AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC: "999999",
+      }),
+    ).toEqual({ max: 20, windowMs: 3_600_000 })
   })
 })

@@ -1844,6 +1844,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/oxlint-tsc-config.test.ts",
+        "scripts/ci/contracts/rate-limit-policy-contract.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",

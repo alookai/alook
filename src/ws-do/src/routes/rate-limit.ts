@@ -2,6 +2,7 @@ import type { Logger } from "@alook/shared"
 import {
   isPositiveFiniteNumber,
   isShardedFixedWindow,
+  isShardedOnlyPolicy,
   resolveRateLimitShardName,
 } from "../rate-limit-sharding"
 import { log as defaultLog } from "../router-context"
@@ -38,10 +39,14 @@ export async function handleRateLimit(
   if (!automation && (!isPositiveFiniteNumber(windowMs) || !isPositiveFiniteNumber(max))) {
     return new Response("windowMs and max must be positive numbers", { status: 400 })
   }
-  // Short fixed windows (<= 60s) and webhook:coalesce (<= 1h) share 16 warm
-  // in-memory shards in `wnam`; other long fixed windows (> 60s) stay on durable
-  // `wnam:` DOs, and 24h rolling `automation:` DOs remain strictly transactional.
+  // Short fixed windows (<= 60s) and sharded policies (all unauthenticated limits
+  // plus webhook:coalesce) share 16 warm in-memory shards in `wnam`; authenticated
+  // durable policies stay on `wnam:` DOs, and 24h rolling `automation:` DOs remain
+  // strictly transactional.
   const useSharded = !automation && isShardedFixedWindow(windowMs as number, name)
+  if (!automation && !useSharded && isShardedOnlyPolicy(name)) {
+    return new Response("windowMs exceeds sharded policy limit", { status: 400 })
+  }
   const doName = automation
     ? `automation:${name}:${key}`
     : useSharded

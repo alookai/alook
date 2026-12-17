@@ -59,8 +59,36 @@ describe("shared Phase 2 services", () => {
       { max: 5, windowMs: 10_000 },
     )
     expect(ok).toEqual({ allowed: true })
+    await checkRateLimit(
+      { WS_DO_WORKER: { fetch: wsFetch } },
+      "auth:otpSend",
+      "hash_1",
+      { max: Number.NaN, windowMs: 999_999 },
+    )
+    await checkRateLimit(
+      { WS_DO_WORKER: { fetch: wsFetch } },
+      "auth:otpSend",
+      "hash_2",
+      { max: -3, windowMs: -10 },
+    )
+    await checkRateLimit(
+      { WS_DO_WORKER: { fetch: wsFetch }, RATE_LIMIT_MAX_MULTIPLIER: "10" },
+      "auth:otpSend",
+      "hash_3",
+      { max: 0.5, windowMs: 10_000 },
+    )
+    await checkRateLimit(
+      { WS_DO_WORKER: { fetch: wsFetch }, RATE_LIMIT_MAX_MULTIPLIER: "10" },
+      "auth:otpSend",
+      "hash_4",
+      { max: Number.MAX_SAFE_INTEGER, windowMs: 10_000 },
+    )
     expect(seenBodies).toEqual([
       { name: "community:msgSend", key: "user_1", windowMs: 10_000, max: 50 },
+      { name: "auth:otpSend", key: "hash_1", windowMs: 60_000, max: 5 },
+      { name: "auth:otpSend", key: "hash_2", windowMs: 60_000, max: 5 },
+      { name: "auth:otpSend", key: "hash_3", windowMs: 10_000, max: 50 },
+      { name: "auth:otpSend", key: "hash_4", windowMs: 10_000, max: 50 },
     ])
 
     const failClosed = await checkRateLimit(
