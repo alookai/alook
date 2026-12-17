@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import type { Root } from "mdast"
 import { MESSAGE_PREVIEW_LENGTH } from "../constants/community"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../community/decision-card"
+import { chatMarkdownProcessor } from "./chat-markdown"
 import { messagePreview, messagePreviewText } from "./message-preview"
+import { REDACTED } from "./redaction"
 
 describe("semantic message previews", () => {
   it("projects complete chat syntax and preserves literal code and filenames", () => {
@@ -119,5 +122,278 @@ describe("semantic message previews", () => {
 
     const deepBraces = `\\textbf{${"{".repeat(40)}deep${"}".repeat(40)}}`
     expect(messagePreviewText({ content: `$$${deepBraces}$$` })).toBe(`Math: ${deepBraces}`)
+  })
+
+  it("matches chatMarkdownProcessor AST output across 500 seeded markdown documents and adversarial edge cases", { timeout: 20_000 }, () => {
+    type AstNode = {
+      type: string
+      value?: string
+      alt?: string | null
+      lang?: string | null
+      discriminator?: string
+      children?: AstNode[]
+    }
+    function referencePreview(content: string): string {
+      const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
+      function readable(node: AstNode): string {
+        const children = () => (node.children ?? []).map(readable)
+        switch (node.type) {
+          case "spoiler": return "[Spoiler]"
+          case "inlineQuote": return node.value ? `“${node.value}”` : ""
+          case "image":
+          case "imageReference": return node.alt ? `Photo: ${node.alt}` : "Photo"
+          case "mention": return `${node.value ?? ""}${node.discriminator ? `#${node.discriminator}` : ""}`
+          case "code": return node.lang?.toLowerCase() === "mermaid" ? "Diagram" : `Code: ${node.value ?? ""}`
+          case "math":
+          case "inlineMath": return `Math: ${node.value ?? ""}`
+          case "break":
+          case "thematicBreak": return " "
+          case "definition":
+          case "footnoteDefinition": return ""
+          case "root":
+          case "blockquote":
+          case "list":
+          case "listItem":
+          case "table":
+          case "tableRow": return children().join(" ")
+          default: return node.children ? children().join("") : node.value ?? ""
+        }
+      }
+      return readable(tree as unknown as AstNode).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
+    }
+
+    const edgeCases = [
+      "[multi\nline](https://example.test)",
+      "![multi\nline](https://example.test/a.png)",
+      "`unclosed\nbacktick`",
+      "$$x +\ny$$",
+      "$$x $$b",
+      "$$  x  $$b",
+      "$$ a",
+      "$$ a\nb",
+      "$$   $$",
+      "$$$ x $$$",
+      "$$$ a\nb\n$$$",
+      "> quote\nlazy continuation\n| A | B |\n| --- | --- |\n| 1 | 2 |",
+      "> `code\n> end`",
+      "> [link\n> text](https://x.com)",
+      "> **bold\n> end**",
+      "> ||secret\n> end||",
+      "> hello\\\n> world",
+      "> | A | B |\n> | --- | --- |\n> | 1 | 2 |",
+      "> Header\n> :---\n> Cell",
+      "## # ",
+      "####### seven hashes",
+      "#foo",
+      "# foo \\#",
+      "# ###",
+      "` code `",
+      "**a_b_**",
+      "@Alice*b*#0001",
+      "```ts\\x\ncode\n```",
+      "1.x not a list",
+      "1234567890. ten digits",
+      "**𠮷**", // cjk-fixture
+      "    # indented heading",
+      "\t# tab heading",
+      "\uFEFF# heading",
+      "hello\r# heading",
+      "hello\r> quote",
+      "hello\r- item",
+      "hello\r---",
+      "a\r```ts\rcode\r```",
+      "- [x] \nnext line",
+      "- [x] done item",
+      "- [\t] item",
+      "- [\t]\nnext",
+      "1. - nested\n",
+      "Hello world\n2. second line",
+      "Hello world\n1. second line",
+      "1. a\n2. b",
+      "1. a\n2.",
+      "1. first\n   wrapped\n2. second",
+      "1. item\n 2. subitem",
+      "-\n  2. sub",
+      "-\n  [x] item",
+      "  - a\n\t2. b",
+      "-   item\n\t```\n  @Alice#0001\n\t```",
+      "```mermaid\u00a0foo\nA-->B\n```",
+      "```\u00a0mermaid\nA-->B\n```",
+      "[hello](a\x01b)",
+      "https://example.com/\x01*bold*x",
+      "[_em_]",
+      "- item\n  2. subitem",
+      "- item\n  -",
+      "- hello\\\nworld",
+      "- item 1\n    - nested item",
+      "- item 1\n    ```ts\n    code\n    ```",
+      "- item\n  ```\n  code\n```\nhello",
+      "- item\n  ~~~\n  code\n~~~\nhello",
+      "- item\n  $$\n  code\n$$\nhello",
+      "- [x] |\r\n| A | B |\n| --- | --- |\n| 1 | 2 |",
+      "- | A | B |\n  | --- | --- |\n  | 1 | 2 |",
+      "Header\n:---\nCell",
+      "Header\n|---|",
+      "Name | Value\n:--- | ---:\na | b",
+      "| A |\n---",
+      "| A |\n:---:",
+      "| `a | b` | c |\n| --- | --- |\n| 1 | 2 |",
+      "| A | B |\n| --- | --- |\n$$x$$ | y",
+      "| ||secret|| | B |\n| --- | --- |",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\n||secret||",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\nplain\nA | B\n:--- | ---:\n1 | 2",
+      "<123@example.com>",
+      "<+a@example.com>",
+      `<https://example.com/${"a".repeat(600)}>`,
+      "https://example.com/a**b**c",
+      "https://example.com/a~~b~~c",
+      "https://example.com/a||b||c",
+      "https://example.com/a`b`c",
+      "https://example.com/a\\*b",
+      "https://example.com/a[b](c)",
+      "https://example.com/a$$b$$c",
+      "www.example.com/a**b**c",
+      "||https://example.com/a||b",
+      "*https://example.com/a*b",
+      "**https://example.com/a**b",
+      "~~https://example.com/a~~b",
+      "*www.example.com/a*b",
+      "~~www.example.com/a~~b",
+      "||a *b|| c*d*",
+      "||a ~~b|| c~~d~~",
+      "Hello [^1]\n\n[^1]: footnote text",
+      "[^1]: only footnote",
+      "hello\\",
+      "hello\\\n\nnext",
+      "hello\\\\\nworld",
+      "||[a||](https://x.com)",
+      "||<https://x.com/||>||",
+      "||@Alice||#0001",
+      "*@Alice*#0001",
+      "*<https://x.com/*>",
+      "~~@Alice~~#0001",
+      "[foo @Alice](https://x.com)#0001",
+      "[$$a]b$$](https://x.com)",
+      "[@Alice]foo#0001](https://x.com)",
+      "[https://example.com/?@Alice]foo#0001](https://y.com)",
+      "[a](<https://x.com>\"title\")",
+      "[a](https://x.com (a(b)))",
+      "[<https://x.com/]> b](https://y.com)",
+      "![~~old~~](https://x.com/a.png)",
+      "![_em_](https://x.com/a.png)",
+      "![||secret||](https://x.com/a.png)",
+      "![<https://x.com>](https://x.com/a.png)",
+      "@Alice\\*Bob#0001",
+      "@Alice<https://x.com>#0001",
+      "@Alice$$x$$#0001",
+      "<!-- comment --> hello",
+      "<script>alert(1)</script>",
+      "hello\0world",
+      "[REDACTED_EMAIL]> ||~~del~~<b>tag</b>||a_b_c",
+      "a**（hello）**b", // cjk-fixture
+      "a~~（hello）~~b", // cjk-fixture
+      "a||（hello）||b", // cjk-fixture
+      "界**（界）**界", // cjk-fixture
+    ]
+    for (const sample of edgeCases) {
+      expect(messagePreviewText({ content: sample }), sample).toBe(referencePreview(sample))
+    }
+
+    let seed = 1337
+    const next = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 0x100000000
+    }
+    const tokens = [
+      "Hello", " world ", "file_name.ts", "@Alice#0001", "/team#0042/design#7",
+      "界", "（", "）", "𠮷", // cjk-fixture
+      "[REDACTED_EMAIL]", "\n", "\r\n", "\n\n", "\t", "    ", "# ", "## ", "> ", "- ", "- [x] ", "1. ", "2. ",
+      "**bold**", "*em*", "~~del~~", "`code`", "`", "```ts\nconst a = 1;\n```\n",
+      "```mermaid\ngraph LR\n```\n", "~~~\nhello\n~~~\n", "---\n", "***\n",
+      "[link](https://example.test/a_(b))", "[link](<https://x.com>\"t\")", "![pic](https://example.test/a.png)",
+      "||secret||", "||", "$$x + y$$", "$$\na + b\n$$\n", '[[> /team#0042/design#7 "ship it"]]',
+      "<https://example.test>", "<123@example.com>", "https://example.com/a", "www.example.com/a",
+      "<b>tag</b>", "<!-- c -->", "\\*", "\\\\", "\\", "|",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\n", "A | B\n:--- | ---:\n1 | 2\n",
+      "~100ms~", "$10", "_under_", "a_b_c", "[^1]", "[^1]: note", "\0",
+    ]
+    for (let t = 0; t < 500; t += 1) {
+      const len = 2 + Math.floor(next() * 12)
+      let sample = ""
+      for (let k = 0; k < len; k += 1) sample += tokens[Math.floor(next() * tokens.length)]!
+      expect(messagePreviewText({ content: sample }), sample).toBe(referencePreview(sample))
+    }
+  })
+
+  it("hits the fast path (zero AST parse calls) on plain and common formatted chat messages and falls back on complex syntax", () => {
+    const plainMsg = "Hey @Alice#0001 can you check /Demo#5620/general#42? Thanks!"
+    const formattedMsg = [
+      "## Wave 3 Update",
+      "",
+      "@Alice#0001 shipped **fast previews** and ~~slow AST~~ for `file_name.ts`:",
+      "",
+      "- See [the benchmark doc](https://example.com/bench) and https://example.com/pr/2238",
+      "- [x] Verified `extractChatMentionHandles`",
+      "",
+      "> Ready for review",
+      "",
+      "```ts",
+      "const x = 1",
+      "```",
+      "",
+      "```mermaid",
+      "graph LR; A-->B",
+      "```",
+    ].join("\n")
+
+    const parseSpy = vi.spyOn(chatMarkdownProcessor, "parse")
+    try {
+      expect(messagePreviewText({ content: plainMsg })).toBe(plainMsg)
+      expect(messagePreviewText({ content: formattedMsg })).toBe(
+        "Wave 3 Update @Alice#0001 shipped fast previews and slow AST for file_name.ts: See the benchmark doc and https://example.com/pr/2238 Verified extractChatMentionHandles Ready for review Code: const x = 1 Diagram",
+      )
+      expect(parseSpy).not.toHaveBeenCalled()
+
+      // Complex constructs (tables, spoilers, math, footnotes, inline quotes) cleanly fall back to AST
+      expect(messagePreviewText({ content: "| A | B |\n| --- | --- |\n| 1 | 2 |" })).toBe("A B 1 2")
+      expect(messagePreviewText({ content: "before ||secret|| after" })).toBe("before [Spoiler] after")
+      expect(messagePreviewText({ content: "$$x + y$$" })).toBe("Math: x + y")
+      expect(messagePreviewText({ content: 'Agree with [[> /team#0042/design#7 "ship it"]]' })).toBe("Agree with “ship it”")
+      expect(parseSpy).toHaveBeenCalled()
+    } finally {
+      parseSpy.mockRestore()
+    }
+  })
+
+  it("handles large adversarial inputs in linear time without ReDoS", () => {
+    const fastInputs: Array<[string, string | null]> = [
+      ["<".repeat(50_000), null],
+      [`# ${" ".repeat(50_000)}x`, "x"],
+      ["\t".repeat(50_000), ""],
+      [`*\t${"\t".repeat(50_000)}x`, "x"],
+      [`${"` ".repeat(10_000)}\n\nend`, null],
+      [`${"@".repeat(50_000)}#`, null],
+      ["[a](x) ".repeat(10_000), null],
+    ]
+    const parseSpy = vi.spyOn(chatMarkdownProcessor, "parse")
+    try {
+      const t0 = performance.now()
+      for (const [input, expected] of fastInputs) {
+        const result = messagePreviewText({ content: input })
+        if (expected !== null) expect(result).toBe(expected)
+        else expect(result.length).toBeGreaterThan(0)
+      }
+      expect(parseSpy).not.toHaveBeenCalled()
+      expect(performance.now() - t0).toBeLessThan(2000)
+    } finally {
+      parseSpy.mockRestore()
+    }
+
+    // Empty list item with 50k tabs (CodeQL regression) + fallback-path adversarial inputs
+    const tFallback = performance.now()
+    expect(messagePreviewText({ content: `*\t${"\t".repeat(50_000)}` })).toBe("")
+    expect(messagePreviewText({ content: "[@a](x)".repeat(200) }).length).toBeGreaterThan(0)
+    expect(messagePreviewText({ content: `<https://example.com/${"a".repeat(2_000)}>` }).length).toBeGreaterThan(0)
+    expect(performance.now() - tFallback).toBeLessThan(2000)
   })
 })
