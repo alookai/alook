@@ -3,9 +3,13 @@ import { HTML_PREVIEW_THEME_VARIABLES, INLINE_HTML_PREVIEW_RULES, selectHtmlPrev
 import { formatCanonicalRef, isReservedServerName, parseRef, RESERVED_SERVER_NAMES, WORK_SERVER } from "./cli-contract";
 import {
   buildWorkThreadSystemPromptAppend,
+  couldBeSilentWorkReplyPrefix,
   formatWorkAgentIdentity,
+  isReadOnlyWorkCommand,
   isSilentCompletedWorkTurn,
   LocalBridgeWorkSendRequestSchema,
+  stripWorkTurnBlocksDetails,
+  truncateWorkToolTarget,
   WORK_THREAD_CLI_GUIDE_CONTENT,
   WorkSendCommandSchema,
   WorkSessionCloseCommandSchema,
@@ -246,6 +250,59 @@ describe("work-threads inline HTML prompt & rules", () => {
       finalText: "The agent returned NO_REPLY earlier.",
       blocks: [{ kind: "text", text: "The agent returned NO_REPLY earlier." }],
     })).toBe(false);
+  });
+
+  it("fails closed on multi-line, >200-char truncated, find file-writing, and git diff --output commands (P1-1)", () => {
+    const multiLineCli = "$ALOOK_CLI channel history --target /demo#1234/general --limit 5\n$ALOOK_CLI message send --target /demo#1234/general --stdin <<< 'done'";
+    const multiLineRm = "git status\nrm -rf ./dist";
+    const over200Ack = `$ALOOK_CLI inbox pull ${"--flag ".repeat(35)}--ack a7f2`;
+    const over200Chain = `$ALOOK_CLI channel history --target /demo#1234/${"a".repeat(180)} && rm -rf /tmp/x`;
+
+    for (const rawCmd of [
+      multiLineCli,
+      multiLineRm,
+      over200Ack,
+      over200Chain,
+      "find . -name '*.ts' -fprint /tmp/out",
+      "find . -fprint0 /tmp/out",
+      "find . -fprintf /tmp/out '%p\\n'",
+      "find . -fls /tmp/out",
+      "git diff --output=/tmp/x",
+      "git diff --output /tmp/x",
+      "git log --output=/tmp/x",
+    ]) {
+      const truncated = truncateWorkToolTarget(rawCmd);
+      expect(isReadOnlyWorkCommand(rawCmd)).toBe(false);
+      expect(isReadOnlyWorkCommand(truncated)).toBe(false);
+      const stripped = stripWorkTurnBlocksDetails([
+        { kind: "tool_call", callId: "c1", name: "Bash", category: "command", target: rawCmd, status: "completed" },
+        { kind: "text", text: "NO_REPLY\n\n" },
+      ]);
+      expect(isSilentCompletedWorkTurn({
+        status: "completed",
+        finalText: "NO_REPLY\n\n",
+        blocks: stripped,
+      })).toBe(false);
+    }
+
+    // Multi-line targets get a trailing ellipsis; single-line read-only targets <= 200 chars stay exact and read-only.
+    expect(truncateWorkToolTarget(multiLineRm)).toBe("git status…");
+    expect(truncateWorkToolTarget("  git status  \n\n")).toBe("git status");
+    expect(isReadOnlyWorkCommand("git status")).toBe(true);
+    expect(isReadOnlyWorkCommand("git diff --stat")).toBe(true);
+    expect(isReadOnlyWorkCommand("find src -name '*.ts'")).toBe(true);
+  });
+
+  it("handles fenced NO_REPLY blocks and long trailing whitespace in couldBeSilentWorkReplyPrefix (P2-2)", () => {
+    const fenced = "```\nNO_REPLY\n```";
+    for (let i = 1; i <= fenced.length; i += 1) {
+      expect(couldBeSilentWorkReplyPrefix(fenced.slice(0, i))).toBe(true);
+    }
+    expect(couldBeSilentWorkReplyPrefix(`${fenced}\n${" ".repeat(48)}`)).toBe(true);
+    expect(couldBeSilentWorkReplyPrefix(`NO_REPLY${" \n\t".repeat(30)}`)).toBe(true);
+    expect(couldBeSilentWorkReplyPrefix(`${fenced} extra`)).toBe(false);
+    expect(couldBeSilentWorkReplyPrefix("```ts\nNO_REPLY\n```")).toBe(false);
+    expect(couldBeSilentWorkReplyPrefix("NO problem!")).toBe(false);
   });
 
   it("rejects shell injection payloads in model, effort, runtime, and externalSessionId (RedTeam #10)", () => {

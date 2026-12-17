@@ -1043,4 +1043,82 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     });
     expect(localEdit && !localEdit.alreadyPersisted ? localEdit.assistantMessage?.content : undefined).toBe("");
   });
+
+  it("keeps multi-line/over-200-char Bash NO_REPLY turns persisted, scopes SQLite NO_REPLY exclusion to srv:work-turn:*, and denies soft-deleted work_thread owners (P1-1, P1-3, P2-1)", async () => {
+    const { db, sqlite } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      title: "P1-1 P1-3 P2-1 Guard",
+      runtime: "claude",
+    });
+
+    const prompt = await messageQueries.createMessage(db, {
+      id: "wt-guard-u1",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Run cleanup",
+      clientNonce: "guard-u1",
+    });
+
+    // P1-1: multi-line mutating Bash + NO_REPLY must NOT be dropped by completeWorkTurn
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-multiline-bash" });
+    const multiDone = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-multiline-bash",
+      status: "completed",
+      finalText: "NO_REPLY\n\n",
+      blocks: [
+        { kind: "tool_call", callId: "mb1", name: "Bash", category: "command", target: "git status\nrm -rf ./dist", status: "completed" },
+        { kind: "text", text: "NO_REPLY\n\n" },
+      ],
+    });
+    expect(multiDone && !multiDone.isDuplicate ? multiDone.message : null).not.toBeNull();
+
+    // P1-3: non-work-turn messages containing NO_REPLY (both non-null and NULL client_nonce) remain visible in SQLite unread queries
+    const botNrNonNull = await messageQueries.createMessage(db, {
+      id: "wt-bot-nr-1",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      content: "NO_REPLY",
+      clientNonce: "bot-msg-nr-1",
+    });
+    const botNrNullNonce = await messageQueries.createMessage(db, {
+      id: "wt-bot-nr-2",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      content: "`NO_REPLY`",
+    });
+
+    const attentionAfterBot = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(attentionAfterBot).toHaveLength(1);
+    expect(attentionAfterBot[0]).toMatchObject({
+      id: thread.channelId,
+      unreadCount: 3,
+      lastUnreadSeq: botNrNullNonce.seq,
+    });
+
+    const firstAfterMulti = await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      afterSeq: multiDone && !multiDone.isDuplicate ? multiDone.message!.seq : prompt.seq,
+      throughSeq: botNrNullNonce.seq,
+    });
+    expect(firstAfterMulti).toMatchObject({ id: botNrNonNull.id, seq: botNrNonNull.seq });
+
+    const secondAfterBot = await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      afterSeq: botNrNonNull.seq,
+      throughSeq: botNrNullNonce.seq,
+    });
+    expect(secondAfterBot).toMatchObject({ id: botNrNullNonce.id, seq: botNrNullNonce.seq });
+
+    // P2-1: soft-deleted owner fails channelReadableSql even without/with owner membership
+    sqlite.prepare('UPDATE "user" SET "deletedAt" = ? WHERE id = ?').run("2026-12-18T00:00:00.000Z", "owner");
+    const deletedOwnerReadable = await channelQueries.listReadableChannelsForUser(db, "owner", [thread.channelId]);
+    expect(deletedOwnerReadable).toEqual([]);
+  });
 });

@@ -198,9 +198,14 @@ export class TurnStreamBridge {
   snapshot(): { streamSeq: number; blocks: WorkTurnBlock[] } {
     const cloned: WorkTurnBlock[] = this.blocks.slice(0, WORK_TURN_MAX_BLOCKS).map((b) => ({ ...b }));
     if (this.heldSilentText?.text) {
-      const target = cloned[this.heldSilentText.blockIndex];
+      const heldIdx = this.heldSilentText.blockIndex;
+      const target = cloned[heldIdx];
       if (target && target.kind === "text" && target.text.endsWith(this.heldSilentText.text)) {
-        target.text = target.text.slice(0, target.text.length - this.heldSilentText.text.length);
+        if (heldIdx === cloned.length - 1 && target.text === this.heldSilentText.text) {
+          cloned.pop();
+        } else {
+          target.text = target.text.slice(0, target.text.length - this.heldSilentText.text.length);
+        }
       }
     }
     if (this.pendingDelta?.text) {
@@ -321,14 +326,15 @@ export class TurnStreamBridge {
     const op: DeltaOp = kind === "text" ? "text_delta" : "reasoning_delta";
     if (kind === "text" && isSilentWorkReplyText(text)) {
       if (this.heldSilentText) {
-        const heldBlock = this.blocks[this.heldSilentText.blockIndex];
-        if (heldBlock?.kind === "text") heldBlock.text = "";
+        const heldIdx = this.heldSilentText.blockIndex;
         this.heldSilentText = null;
+        this.dropUnemittedTailTextBlock(heldIdx);
       }
       if (openIdx !== null) {
         const openBlock = this.blocks[openIdx];
         if (openBlock?.kind === "text" && isSilentWorkReplyText(openBlock.text)) openBlock.text = "";
-        if (queue[0] === openIdx) queue.shift();
+        const unconfirmedPos = queue.indexOf(openIdx);
+        if (unconfirmedPos >= 0) queue.splice(unconfirmedPos, 1);
         this.openIdx.text = null;
       }
       return;
@@ -384,13 +390,24 @@ export class TurnStreamBridge {
     this.emitChunkedDelta(op, blockIndex, text);
   }
 
+  private dropUnemittedTailTextBlock(blockIndex: number): void {
+    if (blockIndex === this.blocks.length - 1 && this.blocks[blockIndex]?.kind === "text") {
+      this.blocks.pop();
+      const unconfirmedPos = this.unconfirmed.text.lastIndexOf(blockIndex);
+      if (unconfirmedPos >= 0) this.unconfirmed.text.splice(unconfirmedPos, 1);
+      if (this.openIdx.text === blockIndex) this.openIdx.text = null;
+      return;
+    }
+    const block = this.blocks[blockIndex];
+    if (block?.kind === "text") block.text = "";
+  }
+
   private settleHeldSilentText(): void {
     const held = this.heldSilentText;
     if (!held) return;
     this.heldSilentText = null;
-    const block = this.blocks[held.blockIndex];
     if (isSilentWorkReplyText(held.text)) {
-      if (block?.kind === "text") block.text = "";
+      this.dropUnemittedTailTextBlock(held.blockIndex);
       return;
     }
     if (held.text) {

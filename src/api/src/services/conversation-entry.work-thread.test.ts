@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { CommunityConversationEntryReadSchema } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import { readCommunityConversationEntry } from "./conversation-entry"
 import { loadCommittedMessageCore, resolveAudienceAndWake } from "./message-dispatcher-core"
 import { parseCommunityMessageWindow } from "./message-window"
-import { resolveMessageTarget } from "./resolve-ref"
+import { resolveMessageTarget, resolveTargetForMember } from "./resolve-ref"
 
 const openDbs: Array<{ sqlite: { close(): void } }> = []
 
@@ -186,5 +187,30 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     expect(approvalCore.notificationUserIds).toContain("owner")
     const approvalAudience = await resolveAudienceAndWake(store.db, approvalCore)
     expect([...approvalAudience.unreadPlainUserIds, ...approvalAudience.unreadPassiveUserIds]).toContain("owner")
+  })
+
+  it("allows work_thread owner in resolveTargetForMember non-SQL mock fallback without an access membership row (P2-1)", async () => {
+    const getWorkThreadSpy = vi.spyOn(queries.communityWorkThread, "getWorkThreadByChannelId").mockResolvedValue({
+      channelId: "wt-mock-owner",
+      ownerUserId: "owner",
+    } as Awaited<ReturnType<typeof queries.communityWorkThread.getWorkThreadByChannelId>>)
+    const isMemberSpy = vi.spyOn(queries.communityChannel, "isChannelMember").mockResolvedValue(false)
+    try {
+      const mockDb = {} as unknown as Database
+      const ownerRes = await resolveTargetForMember(mockDb, "owner", "/.work/wt-mock-owner")
+      expect(ownerRes).toEqual({
+        kind: "channel",
+        channelId: "wt-mock-owner",
+        canonicalRef: "/.work/wt-mock-owner",
+      })
+      expect(isMemberSpy).not.toHaveBeenCalled()
+
+      const strangerRes = await resolveTargetForMember(mockDb, "stranger", "/.work/wt-mock-owner")
+      expect(strangerRes).toEqual({ error: 404, message: "work thread not found" })
+      expect(isMemberSpy).toHaveBeenCalledWith(mockDb, "wt-mock-owner", "stranger", "access")
+    } finally {
+      getWorkThreadSpy.mockRestore()
+      isMemberSpy.mockRestore()
+    }
   })
 })

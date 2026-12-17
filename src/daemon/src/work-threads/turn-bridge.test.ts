@@ -4,6 +4,7 @@ import {
   WORK_TURN_EMBED_MAX_BYTES,
   WorkUplinkFrameSchema,
   applyWorkStreamPatch,
+  isSilentCompletedWorkTurn,
   type WorkTurnBlock,
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
@@ -488,5 +489,94 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
     const editDone = editBridge.buildDoneFrame({ status: "completed" });
     expect(editDone.finalText).toBe("");
     expect(editDone.blocks.map((b) => b.kind)).toEqual(["tool_call"]);
+  });
+
+  it("pops suppressed un-emitted NO_REPLY tail slots so subsequent streamed text stays contiguous in applyWorkStreamPatch (P1-2 & P2-2)", () => {
+    // Case 1: silent NO_REPLY -> tool -> multi-chunk streamed text
+    const toolFrames: WorkUplinkFrame[] = [];
+    const toolBridge = new TurnStreamBridge({
+      channelId: "ch_p1_2_tool",
+      turnId: "t_p1_2_tool",
+      runtime: "claude",
+      cwd: "/repo",
+      emitStream: (f) => toolFrames.push(f),
+      flushIntervalMs: 0,
+    });
+    toolBridge.onMessageDelta("NO");
+    const midSnap = toolBridge.snapshot();
+    expect(midSnap).toEqual({ streamSeq: -1, blocks: [] });
+    toolBridge.onMessageDelta("_REPLY\n");
+    toolBridge.onToolStarted({ callId: "r1", name: "read_file", input: { file_path: "/repo/a.ts" } });
+    toolBridge.onToolFinished({ callId: "r1", name: "read_file", outcome: "success", output: "ok" });
+    toolBridge.onMessageDelta("Hello");
+    toolBridge.onMessageDelta(" world");
+    toolBridge.onMessageCompleted("Hello world");
+
+    let replayedTool: WorkTurnBlock[] = midSnap.blocks;
+    for (const f of toolFrames) {
+      if (f.type === "work:stream") replayedTool = applyWorkStreamPatch(replayedTool, f.patch);
+    }
+    const toolDone = toolBridge.buildDoneFrame({ status: "completed" });
+    expect(replayedTool).toEqual(toolDone.blocks);
+    expect(replayedTool.filter((b) => b.kind === "text")).toEqual([{ kind: "text", text: "Hello world" }]);
+    expect(toolFrames.filter((f) => f.type === "work:stream" && f.patch.op === "text_delta").map((f) => (f.type === "work:stream" ? f.patch.blockIndex : -1))).toEqual([1, 1]);
+
+    // Case 2: fenced silent ```\nNO_REPLY\n``` completed -> multi-chunk streamed text at blockIndex 0
+    const directFrames: WorkUplinkFrame[] = [];
+    const directBridge = new TurnStreamBridge({
+      channelId: "ch_p1_2_direct",
+      turnId: "t_p1_2_direct",
+      runtime: "claude",
+      emitStream: (f) => directFrames.push(f),
+      flushIntervalMs: 0,
+    });
+    directBridge.onMessageDelta("```\n");
+    directBridge.onMessageDelta("NO_REPLY");
+    directBridge.onMessageDelta("\n```");
+    directBridge.onMessageCompleted("```\nNO_REPLY\n```");
+    expect(directFrames).toEqual([]);
+    directBridge.onMessageDelta("Hello");
+    directBridge.onMessageDelta(" world");
+    directBridge.onMessageCompleted("Hello world");
+
+    let replayedDirect: WorkTurnBlock[] = [];
+    for (const f of directFrames) {
+      if (f.type === "work:stream") replayedDirect = applyWorkStreamPatch(replayedDirect, f.patch);
+    }
+    const directDone = directBridge.buildDoneFrame({ status: "completed" });
+    expect(replayedDirect).toEqual([{ kind: "text", text: "Hello world" }]);
+    expect(directDone.blocks).toEqual([{ kind: "text", text: "Hello world" }]);
+  });
+
+  it("marks multi-line and >200-char/multi-byte Bash commands non-read-only in TurnStreamBridge so NO_REPLY turns are never dropped (P1-1)", () => {
+    const cases = [
+      { command: "$ALOOK_CLI channel history --target /demo#1234/general --limit 5\n$ALOOK_CLI message send --target /demo#1234/general --stdin <<< 'done'" },
+      { command: "git status\nrm -rf ./dist" },
+      { command: `$ALOOK_CLI inbox pull ${"--opt ".repeat(40)}--ack a7f2` },
+      { command: `rg ${"\u2014".repeat(175)} && rm -rf /tmp/x` },
+      { command: "find . -fprint /tmp/out" },
+      { command: "git diff --output=/tmp/patch" },
+    ];
+    for (const [i, input] of cases.entries()) {
+      const bridge = new TurnStreamBridge({
+        channelId: `ch_cmd_${i}`,
+        turnId: `t_cmd_${i}`,
+        runtime: "claude",
+        emitStream: () => {},
+        flushIntervalMs: 0,
+      });
+      bridge.onToolStarted({ callId: `b_${i}`, name: "Bash", input });
+      bridge.onToolFinished({ callId: `b_${i}`, name: "Bash", outcome: "success", output: "ok" });
+      bridge.onMessageDelta("NO_REPLY\n\n");
+      bridge.onMessageCompleted("NO_REPLY\n\n");
+      const done = bridge.buildDoneFrame({ status: "completed" });
+      expect(
+        isSilentCompletedWorkTurn({
+          status: done.status,
+          finalText: done.finalText,
+          blocks: done.blocks,
+        }),
+      ).toBe(false);
+    }
   });
 });
