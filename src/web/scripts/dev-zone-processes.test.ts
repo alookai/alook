@@ -1,6 +1,9 @@
-import { existsSync, readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
-import { resolve } from "node:path"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { createZoneIngress, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
 import {
@@ -302,5 +305,81 @@ describe("development zone Worker processes", () => {
         new Promise((r) => apiStub.server.close(r)),
       ])
     }
+  })
+
+  it("aligns LOCAL_WORKER_ENDPOINTS.api.port (8791) with phaseStableWorkerDefinitions", () => {
+    expect(LOCAL_WORKER_ENDPOINTS.api.port).toBe(8791)
+    const stable = phaseStableWorkerDefinitions("/wrangler/bin/wrangler.js", "/tmp/alook-runtime-root")
+    const apiWorker = stable.find((entry) => entry.label === "stable API")
+    expect(apiWorker).toBeDefined()
+    const portFlagIndex = apiWorker!.args.indexOf("--port")
+    expect(portFlagIndex).toBeGreaterThan(-1)
+    expect(apiWorker!.args[portFlagIndex + 1]).toBe(String(LOCAL_WORKER_ENDPOINTS.api.port))
+  })
+
+  it("has no unbound identifiers in dev-zone scripts and flags a missing LOCAL_WORKER_ENDPOINTS import", () => {
+    const rootRequire = createRequire(resolve(import.meta.dirname, "../../../package.json"))
+    const oxlintBin = join(dirname(rootRequire.resolve("oxlint/package.json")), "bin/oxlint")
+    const entryPath = resolve(import.meta.dirname, "dev-zones.mjs")
+    const scriptPaths = [
+      entryPath,
+      resolve(import.meta.dirname, "dev-zone-processes.mjs"),
+      resolve(import.meta.dirname, "dev-zone-ingress.mjs"),
+    ]
+    const tempDir = mkdtempSync(join(tmpdir(), "dev-zones-no-undef-"))
+    try {
+      const configPath = join(tempDir, "oxlint.no-undef.json")
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          env: { node: true, es2024: true },
+          categories: { correctness: "off" },
+          rules: { "no-undef": "error" },
+        }),
+      )
+      const runNoUndef = (targets: string[]) => {
+        const result = spawnSync(
+          process.execPath,
+          [oxlintBin, "-c", configPath, "--format", "json", ...targets],
+          { encoding: "utf8" },
+        )
+        expect(result.error).toBeUndefined()
+        expect(result.signal).toBeNull()
+        const parsed = JSON.parse(result.stdout) as {
+          diagnostics?: Array<{ code?: string; message?: string; filename?: string }>
+        }
+        return { status: result.status, diagnostics: parsed.diagnostics ?? [] }
+      }
+
+      const clean = runNoUndef(scriptPaths)
+      expect(clean.status).toBe(0)
+      expect(clean.diagnostics).toEqual([])
+
+      const originalSource = readFileSync(entryPath, "utf8")
+      const importLinePattern = /^[ \t]*LOCAL_WORKER_ENDPOINTS[ \t]*,[ \t]*\r?\n/m
+      for (const [label, eol] of [
+        ["lf", "\n"],
+        ["crlf", "\r\n"],
+      ] as const) {
+        const normalized = originalSource.replaceAll(/\r?\n/g, eol)
+        const strippedSource = normalized.replace(importLinePattern, "")
+        expect(strippedSource).not.toBe(normalized)
+        const mutatedPath = join(tempDir, `dev-zones-${label}.mjs`)
+        writeFileSync(mutatedPath, strippedSource)
+
+        const negative = runNoUndef([mutatedPath])
+        expect(negative.status).not.toBe(0)
+        expect(
+          negative.diagnostics.some(
+            (diag) =>
+              diag.code?.includes("no-undef") === true
+              && diag.message?.includes("LOCAL_WORKER_ENDPOINTS") === true,
+          ),
+        ).toBe(true)
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+    expect(existsSync(tempDir)).toBe(false)
   })
 })

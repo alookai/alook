@@ -1,4 +1,6 @@
-import { resolve } from "node:path"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   findRuntimePerfAntipatternsInSource,
@@ -76,5 +78,44 @@ describe("runtime perf antipattern contract (byte-by-byte stream reads & nested 
       '}',
     ].join("\n")
     expect(findRuntimePerfAntipatternsInSource("src/editor.ts", nonZodOk)).toEqual([])
+  })
+
+  it("skips transient UUIDv4 deprecation probes on disk while still scanning near-misses", () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "runtime-perf-contract-"))
+    const badSource = 'import { createReadStream } from "node:fs"\nexport const s = createReadStream("x", { highWaterMark: 1 })\n'
+    const validUuid = "123e4567-e89b-42d3-a456-426614174000"
+    const write = (relPath: string, content: string) => {
+      const abs = join(tmpRoot, relPath)
+      mkdirSync(dirname(abs), { recursive: true })
+      writeFileSync(abs, content)
+    }
+    const ignoredProbes = [
+      `src/web/auth/eslint-deprecation-${validUuid}-5-bad.ts`,
+      `src/videos/logo/src/eslint-deprecation-${validUuid}-1-ok.tsx`,
+      `src/daemon/eslint-deprecation-${validUuid}-0-bad.config.ts`,
+      `src/web/src/eslint-deprecation-${validUuid}-12-bad.mjs`,
+      `src/web/auth/eslint-deprecation-${validUuid}-6-bad.test.ts`,
+      `src/web/src/eslint-deprecation-${validUuid}-2-ok.test.tsx`,
+    ]
+    const nearMisses = [
+      "src/web/auth/eslint-deprecation-dead-5-bad.ts",
+      "src/web/auth/eslint-deprecation-123e4567-e89b-12d3-a456-426614174000-5-bad.ts",
+      "src/web/auth/eslint-deprecation-123e4567-e89b-42d3-c456-426614174000-5-bad.ts",
+      "src/web/auth/eslint-deprecation-ABCDEF01-E89B-42D3-A456-426614174000-5-bad.ts",
+      `src/web/auth/eslint-deprecation-${validUuid}-5-bad.ts.extra.ts`,
+      `src/web/auth/eslint-deprecation-${validUuid}-5-bad.extra.ts`,
+      `src/web/auth/eslint-deprecation-${validUuid}-5-other.ts`,
+    ]
+    try {
+      write("src/web/auth/index.ts", "export const ok = true\n")
+      for (const relPath of ignoredProbes) write(relPath, badSource)
+      for (const relPath of nearMisses) write(relPath, badSource)
+
+      const report = validateRuntimePerfAntipatterns(tmpRoot)
+      expect(report.scannedFileCount).toBe(1 + nearMisses.length)
+      expect(report.violations.map((v) => v.file).sort()).toEqual([...nearMisses].sort())
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    }
   })
 })

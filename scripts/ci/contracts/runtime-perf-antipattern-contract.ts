@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
+import { basename, relative, resolve, sep } from "node:path"
 import ts from "typescript"
 
 export interface RuntimePerfAntipatternViolation {
@@ -35,6 +35,8 @@ const SKIPPED_DIRS = new Set([
 const SOURCE_EXT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const TEST_OR_DECL_RE = /\.(?:test|spec|stories)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/
 const TEST_DIR_RE = /(?:^|\/)(?:__tests__|__mocks__|test|tests|test-runtime|test-fixtures|test-utils)(?:\/|$)/
+const TRANSIENT_DEPRECATION_FIXTURE_RE =
+  /^eslint-deprecation-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-\d+-(?:bad|ok)(?:\.config\.ts|\.test\.tsx|\.test\.ts|\.tsx|\.ts|\.mjs)$/
 const ZOD_DERIVATION_METHODS = new Set([
   "strip",
   "extend",
@@ -100,7 +102,12 @@ function scriptKindFor(filePath: string): ts.ScriptKind {
 }
 
 function isProductionSource(relPath: string): boolean {
-  return SOURCE_EXT_RE.test(relPath) && !TEST_OR_DECL_RE.test(relPath) && !TEST_DIR_RE.test(relPath)
+  return (
+    SOURCE_EXT_RE.test(relPath)
+    && !TEST_OR_DECL_RE.test(relPath)
+    && !TEST_DIR_RE.test(relPath)
+    && !TRANSIENT_DEPRECATION_FIXTURE_RE.test(basename(relPath))
+  )
 }
 
 function collectFiles(root: string, directory: string, out: string[] = []): string[] {
