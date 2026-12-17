@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import {
@@ -65,5 +67,54 @@ describe("ai-builders-decorations", () => {
     expect(view.container.querySelector(`mask[id="${maskMatch?.[1]}"]`)).not.toBeNull()
 
     view.unmount()
+  })
+
+  it("memoizes AiBuildersSidebarBackdrop and AiBuildersConversationBackdrop so unchanged parent renders preserve SVG nodes", () => {
+    function Host({ tick }: { tick: number }) {
+      return (
+        <div data-tick={tick}>
+          <AiBuildersSidebarBackdrop />
+          <AiBuildersConversationBackdrop />
+        </div>
+      )
+    }
+
+    const view = render(<Host tick={0} />)
+    const initialSidebarSvg = view.container.querySelector('[data-theme-decoration="ai-builders-sidebar"] svg')
+    const initialConversationSvg = view.container.querySelector('[data-theme-decoration="ai-builders-conversation"] svg')
+    expect(initialSidebarSvg).not.toBeNull()
+    expect(initialConversationSvg).not.toBeNull()
+
+    view.rerender(<Host tick={1} />)
+    expect(view.container.querySelector('[data-theme-decoration="ai-builders-sidebar"] svg')).toBe(initialSidebarSvg)
+    expect(view.container.querySelector('[data-theme-decoration="ai-builders-conversation"] svg')).toBe(initialConversationSvg)
+    expect(typeof AiBuildersSidebarBackdrop).toBe("object")
+    expect(typeof AiBuildersConversationBackdrop).toBe("object")
+
+    view.unmount()
+  })
+
+  it("isolates the AI Builders sidebar backdrop onto a strict GPU-contained layer", () => {
+    const css = readFileSync(
+      resolve(import.meta.dirname, "../../../components/brand/ai-builders.module.css"),
+      "utf8",
+    )
+    const styleEl = document.createElement("style")
+    styleEl.textContent = css
+    document.head.appendChild(styleEl)
+    const view = render(
+      <div className="theme">
+        <AiBuildersSidebarBackdrop />
+      </div>,
+    )
+    try {
+      const backdrop = view.container.querySelector<HTMLElement>('[data-theme-decoration="ai-builders-sidebar"]')!
+      const computed = getComputedStyle(backdrop)
+      expect(computed.contain).toBe("strict")
+      expect(computed.transform).toBe("translateZ(0)")
+    } finally {
+      view.unmount()
+      styleEl.remove()
+    }
   })
 })
