@@ -225,4 +225,64 @@ describe("useServerRailActiveTab", () => {
     view.rerender(<Harness active="home" />)
     expect(latest).toMatchObject({ top: 8, left: 4, height: 48, flushTop: true, visible: true })
   })
+
+  it("tracks active servers analytically with folderTransition during GPU folder motion without rAF polling", () => {
+    let latest: RailActiveTabGeometry | null = null
+
+    function Harness({
+      offset,
+      motionActive,
+      layoutKey,
+    }: {
+      offset: number
+      motionActive: boolean
+      layoutKey: string
+    }) {
+      const navRef = useRef<HTMLElement>(null)
+      const scrollRef = useRef<HTMLDivElement>(null)
+      latest = useServerRailActiveTab({
+        navRef,
+        scrollRef,
+        activeKey: "s-below",
+        layoutKey,
+        activeEntityOffset: offset,
+        folderMotionActive: motionActive,
+      })
+      return (
+        <nav ref={navRef} data-testid="nav">
+          <div ref={scrollRef} data-testid="scroll">
+            <div data-rail-active-tab-target="server">
+              <div data-rail-active-tab-box="" data-testid="box-below" />
+            </div>
+          </div>
+        </nav>
+      )
+    }
+
+    const view = render(<Harness offset={96} motionActive={false} layoutKey=":4:1:96" />)
+    const nav = view.getByTestId("nav")
+    const scroll = view.getByTestId("scroll")
+    const boxBelow = view.getByTestId("box-below")
+
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(rect(0, 0, 56, 600))
+    vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(117, 0, 56, 360))
+    vi.spyOn(boxBelow, "getBoundingClientRect").mockReturnValue(rect(221, 8, 40, 40))
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(latest).toMatchObject({ top: 217, left: 4, height: 48, visible: true, animate: false })
+
+    // On frame 0 of folder expand, boxBelow is still mid-transition at 221px in DOM,
+    // yet analytical offset (248px) immediately targets 117 + 8 + 248 - 4 = 369px with folderTransition.
+    view.rerender(<Harness offset={248} motionActive={true} layoutKey="f1:4:1:248" />)
+    expect(latest).toMatchObject({
+      top: 369,
+      left: 4,
+      height: 48,
+      visible: true,
+      animate: true,
+      folderTransition: true,
+    })
+  })
 })

@@ -9,7 +9,6 @@ import {
   useState,
   type FocusEvent,
   type RefObject,
-  type TransitionEvent,
 } from "react"
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual"
 import type { RailEntity, RailState } from "@/lib/community/navigation/server-rail-model"
@@ -37,7 +36,9 @@ import {
 } from "./virtualizer-react-options"
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
-const FOLDER_MOTION_MS = 260
+export const RAIL_FOLDER_MOTION_DURATION_MS = 220
+export const RAIL_FOLDER_MOTION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)"
+const FOLDER_MOTION_SETTLE_MS = 240
 
 export type RailOverlayKind = "menu" | "confirm"
 
@@ -115,9 +116,13 @@ export function useServerRailVirtualizer({
     accountKey: string
     ids: ReadonlySet<string>
   }>(() => ({ accountKey, ids: new Set() }))
-  const closingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const [heldHeightState, setHeldHeightState] = useState<{
+    accountKey: string
+    height: number | null
+  }>(() => ({ accountKey, height: null }))
   const [folderMotionActive, setFolderMotionActive] = useState(false)
   const folderMotionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const displayedHeightRef = useRef(0)
 
   const clearFolderMotionTimer = useCallback(() => {
     if (folderMotionTimerRef.current !== null) {
@@ -126,15 +131,26 @@ export function useServerRailVirtualizer({
     }
   }, [])
 
+  const settleFolderMotion = useCallback(() => {
+    clearFolderMotionTimer()
+    setFolderMotionActive(false)
+    setHeldHeightState((current) =>
+      current.height === null ? current : { accountKey: current.accountKey, height: null },
+    )
+    setClosingState((current) =>
+      current.ids.size === 0 ? current : { accountKey: current.accountKey, ids: new Set() },
+    )
+  }, [clearFolderMotionTimer])
+
   const triggerFolderMotion = useCallback(() => {
     if (!canAnimateFolderCollapse()) return
     clearFolderMotionTimer()
     setFolderMotionActive(true)
     folderMotionTimerRef.current = setTimeout(() => {
       folderMotionTimerRef.current = null
-      setFolderMotionActive(false)
-    }, FOLDER_MOTION_MS)
-  }, [clearFolderMotionTimer])
+      settleFolderMotion()
+    }, FOLDER_MOTION_SETTLE_MS)
+  }, [clearFolderMotionTimer, settleFolderMotion])
 
   const retainNormalFolder = useCallback((folderId: string, childCount: number) => {
     if (childCount > 0 && !isRailMegaFolder(childCount)) {
@@ -150,23 +166,14 @@ export function useServerRailVirtualizer({
     }
   }, [accountKey])
 
-  const clearClosingTimer = useCallback((folderId: string) => {
-    const timer = closingTimersRef.current.get(folderId)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      closingTimersRef.current.delete(folderId)
-    }
-  }, [])
-
   const finishFolderCollapse = useCallback((folderId: string) => {
-    clearClosingTimer(folderId)
     setClosingState((current) => {
       if (!current.ids.has(folderId)) return current
       const next = new Set(current.ids)
       next.delete(folderId)
       return { accountKey: current.accountKey, ids: next }
     })
-  }, [clearClosingTimer])
+  }, [])
 
   const beginFolderExpand = useCallback((folderId: string, childCount: number) => {
     finishFolderCollapse(folderId)
@@ -186,8 +193,17 @@ export function useServerRailVirtualizer({
       finishFolderCollapse(folderId)
       return
     }
+    const currentDisplayedHeight = displayedHeightRef.current
+    if (currentDisplayedHeight > 0) {
+      setHeldHeightState((current) => {
+        const baseHeight = current.accountKey === accountKey ? (current.height ?? 0) : 0
+        const nextHeight = Math.max(baseHeight, currentDisplayedHeight)
+        return current.accountKey === accountKey && current.height === nextHeight
+          ? current
+          : { accountKey, height: nextHeight }
+      })
+    }
     triggerFolderMotion()
-    clearClosingTimer(folderId)
     setClosingState((current) => {
       const base = current.accountKey === accountKey ? current.ids : new Set<string>()
       if (base.has(folderId)) return current.accountKey === accountKey ? current : { accountKey, ids: base }
@@ -195,44 +211,17 @@ export function useServerRailVirtualizer({
       next.add(folderId)
       return { accountKey, ids: next }
     })
-    const timer = setTimeout(() => {
-      closingTimersRef.current.delete(folderId)
-      setClosingState((current) => {
-        if (!current.ids.has(folderId)) return current
-        const next = new Set(current.ids)
-        next.delete(folderId)
-        return { accountKey: current.accountKey, ids: next }
-      })
-    }, FOLDER_MOTION_MS)
-    closingTimersRef.current.set(folderId, timer)
-  }, [accountKey, clearClosingTimer, finishFolderCollapse, retainNormalFolder, triggerFolderMotion])
-
-  const handleFolderGridTransitionEnd = useCallback(
-    (folderId: string, event: TransitionEvent<HTMLDivElement>) => {
-      if (event.target !== event.currentTarget) return
-      if (event.propertyName !== "grid-template-rows") return
-      finishFolderCollapse(folderId)
-    },
-    [finishFolderCollapse],
-  )
-
-  useEffect(() => {
-    if (draggingFolderId) clearClosingTimer(draggingFolderId)
-  }, [clearClosingTimer, draggingFolderId])
+  }, [accountKey, finishFolderCollapse, retainNormalFolder, triggerFolderMotion])
 
   useEffect(() => {
     if (dragSource !== null) {
-      clearFolderMotionTimer()
-      setFolderMotionActive(false)
+      settleFolderMotion()
     }
-  }, [clearFolderMotionTimer, dragSource])
+  }, [dragSource, settleFolderMotion])
 
   useEffect(() => {
-    const timers = closingTimersRef.current
     return () => {
       clearFolderMotionTimer()
-      for (const timer of timers.values()) clearTimeout(timer)
-      timers.clear()
     }
   }, [accountKey, clearFolderMotionTimer])
 
@@ -537,13 +526,28 @@ export function useServerRailVirtualizer({
     )
   }, [activeServerId, entries, isServerView, layoutOptions, renderState])
 
+  const getTotalSize = useCallback(() => virtualizer.getTotalSize(), [virtualizer])
+
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
   const resolvedScrollMargin = virtualizer.options.scrollMargin
+  const heldRailHeight =
+    folderMotionActive && dragSource === null && heldHeightState.accountKey === accountKey
+      ? heldHeightState.height
+      : null
+  const displayedTotalSize =
+    heldRailHeight !== null ? Math.max(heldRailHeight, totalSize) : totalSize
+
+  useIsomorphicLayoutEffect(() => {
+    displayedHeightRef.current = displayedTotalSize
+  }, [displayedTotalSize])
 
   return {
     virtualItems,
     totalSize,
+    displayedTotalSize,
+    heldRailHeight,
+    getTotalSize,
     resolvedScrollMargin,
     bindContainer,
     measureItem,
@@ -552,7 +556,6 @@ export function useServerRailVirtualizer({
     folderMotionActive,
     beginFolderExpand,
     beginFolderCollapse,
-    handleFolderGridTransitionEnd,
     pinnedEntities,
     onItemsFocusCapture,
     onItemsBlurCapture,

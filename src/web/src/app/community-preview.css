@@ -307,6 +307,10 @@
   --rail-fade-end: #000;
   --rail-fade-top-size: min(14%, 1.5rem);
   --rail-fade-bottom-size: min(18%, 2rem);
+}
+
+[data-slot="community-server-rail-viewport"][data-overflow-y-start] > [data-slot="community-server-rail-fade-layer"],
+[data-slot="community-server-rail-viewport"][data-overflow-y-end] > [data-slot="community-server-rail-fade-layer"] {
   -webkit-mask-image: linear-gradient(
     to bottom,
     var(--rail-fade-start) 0,
@@ -337,46 +341,54 @@
   --rail-fade-end: transparent;
 }
 
-[data-slot="community-server-rail-items"][data-folder-motion="true"] {
-  transition: height 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
+[data-slot="community-server-rail-items"] > [data-index] {
+  contain: layout style;
 }
 
 [data-slot="community-server-rail-items"][data-folder-motion="true"] > [data-index] {
+  will-change: transform;
   transition: transform 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
-[data-slot="community-rail-folder-surface"] {
-  transition: padding 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
+[data-slot="community-server-rail-items"][data-folder-motion="true"] [data-slot="community-server-rail-indicator"] {
+  transition: none;
 }
 
-[data-slot="community-rail-folder-backdrop"] {
-  transition:
-    inset 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
-    border-radius 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
-    background-color 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
+[data-slot="community-server-rail-add"][data-folder-motion="true"],
+[data-slot="community-rail-folder-backdrop"][data-folder-motion="true"],
+[data-slot="community-rail-folder-header"][data-folder-motion="true"] {
+  will-change: transform;
 }
 
-[data-slot="community-rail-folder-grid"]:not([data-mega="true"]) {
+[data-slot="community-rail-folder-drawer-content"] {
+  opacity: 0;
+  transform: translate3d(0, -100%, 0);
+}
+
+[data-slot="community-rail-folder-drawer-content"][data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+[data-slot="community-server-rail-items"][data-folder-motion="true"] [data-slot="community-rail-folder-drawer-content"] {
+  will-change: transform, opacity;
   transition:
-    grid-template-rows 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
+    transform 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
     opacity 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-slot="community-rail-folder-grid"][data-open="true"] {
+  [data-slot="community-server-rail-items"][data-folder-motion="true"] [data-slot="community-rail-folder-drawer-content"][data-open="true"] {
     @starting-style {
-      grid-template-rows: 0fr;
       opacity: 0;
+      transform: translate3d(0, -100%, 0);
     }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="community-server-rail-items"][data-folder-motion="true"],
   [data-slot="community-server-rail-items"][data-folder-motion="true"] > [data-index],
-  [data-slot="community-rail-folder-surface"],
-  [data-slot="community-rail-folder-backdrop"],
-  [data-slot="community-rail-folder-grid"] {
+  [data-slot="community-server-rail-items"][data-folder-motion="true"] [data-slot="community-rail-folder-drawer-content"] {
     transition: none;
   }
 }

@@ -67,6 +67,7 @@ import {
 import { useServerRailCommit } from "@/hooks/community/mutations"
 import { useServerRailActiveTab, type RailActiveTabGeometry } from "@/hooks/community/use-server-rail-active-tab"
 import { useServerRailVirtualizer } from "@/hooks/community/use-server-rail-virtualizer"
+import { useServerRailFolderMotion } from "@/hooks/community/use-server-rail-folder-motion"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { NavigationServer, CommunityFolder } from "@/lib/community/models/navigation"
 import type { View } from "@/components/community/shell/shell-types"
@@ -110,7 +111,10 @@ function ServerRailFrame({
   footer,
   bottomInset,
   navRef,
+  viewportRootRef,
   scrollRef,
+  addRef,
+  folderMotionActive,
   activeTab,
   ariaLabel,
   ariaHidden,
@@ -123,7 +127,10 @@ function ServerRailFrame({
   footer?: ReactNode
   bottomInset?: number
   navRef?: Ref<HTMLElement>
+  viewportRootRef?: Ref<HTMLDivElement>
   scrollRef?: Ref<HTMLDivElement>
+  addRef?: Ref<HTMLDivElement>
+  folderMotionActive?: boolean
   activeTab?: RailActiveTabGeometry | null
   ariaLabel?: string
   ariaHidden?: boolean
@@ -148,6 +155,7 @@ function ServerRailFrame({
       </div>
 
       <ScrollAreaRoot
+        ref={viewportRootRef}
         data-slot="community-server-rail-viewport"
         className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
       >
@@ -166,7 +174,9 @@ function ServerRailFrame({
 
         {add && (
           <div
+            ref={addRef}
             data-slot="community-server-rail-add"
+            data-folder-motion={folderMotionActive ? "true" : undefined}
             className={`flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
             style={bottomInsetStyle}
           >
@@ -259,8 +269,10 @@ function ServerRailContent({
   const fallbackReturningAtom = useCreateAtom<RailReturn | null>(null)
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const navRef = useRef<HTMLElement>(null)
+  const viewportRootRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const itemsRef = useRef<HTMLDivElement>(null)
+  const addRef = useRef<HTMLDivElement>(null)
   useCommunityDndScrolling(scrollRef, "community/server-rail")
   const serverActivationRef = useRef({ onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover, onOpenNotifications })
   const railMutation = useServerRailCommit()
@@ -492,6 +504,9 @@ function ServerRailContent({
   const {
     virtualItems,
     totalSize: totalRailSize,
+    displayedTotalSize: displayedRailHeight,
+    heldRailHeight,
+    getTotalSize: getRailTotalSize,
     resolvedScrollMargin,
     bindContainer,
     measureItem,
@@ -500,7 +515,6 @@ function ServerRailContent({
     folderMotionActive,
     beginFolderExpand,
     beginFolderCollapse,
-    handleFolderGridTransitionEnd,
     pinnedEntities,
     onItemsFocusCapture,
     onItemsBlurCapture,
@@ -521,6 +535,7 @@ function ServerRailContent({
     rootEndActive,
     accountKey,
   })
+  const animateRailDisplacement = folderMotionActive && dragSource === null
   const activeTabKey = isHomeActive ? "home" : isThreadsActive ? "threads" : activeId
   const activeTabLayoutKey = `${expanded.join(",")}:${servers.length}:${folders.length}:${activeEntityOffset}`
   const activeTab = useServerRailActiveTab({
@@ -528,7 +543,21 @@ function ServerRailContent({
     scrollRef,
     activeKey: activeTabKey,
     layoutKey: activeTabLayoutKey,
+    activeEntityOffset,
+    folderMotionActive: animateRailDisplacement,
     hidden: dragSource !== null,
+  })
+
+  const { captureFolderToggle } = useServerRailFolderMotion({
+    viewportRootRef,
+    itemsRef,
+    addRef,
+    animateRailDisplacement,
+    heldRailHeight,
+    getRailTotalSize,
+    renderState,
+    activeEndDropFolderId,
+    expanded,
   })
 
   const homeBadgeCount = Math.max(0, Math.floor(homeUnreadCount))
@@ -673,7 +702,7 @@ function ServerRailContent({
       />
     )
   }
-  const animateRailDisplacement = folderMotionActive && dragSource === null
+  const effectiveMinHeight = Math.max(dragMinHeight ?? 0, heldRailHeight ?? 0)
   const rootEndDropTop = totalRailSize - (rootEndActive ? RAIL_END_DROP_ACTIVE_HEIGHT : 0)
   const items = serverListPending ? <ServerRailSkeleton /> : topEntries.length === 0 ? null : (
     <div
@@ -682,8 +711,8 @@ function ServerRailContent({
       data-folder-motion={animateRailDisplacement ? "true" : undefined}
       className="relative w-full shrink-0"
       style={{
-        height: `${totalRailSize}px`,
-        ...(dragMinHeight ? { minHeight: `${dragMinHeight}px` } : {}),
+        height: `${displayedRailHeight}px`,
+        ...(effectiveMinHeight > 0 ? { minHeight: `${effectiveMinHeight}px` } : {}),
       }}
       onFocusCapture={onItemsFocusCapture}
       onBlurCapture={onItemsBlurCapture}
@@ -701,7 +730,7 @@ function ServerRailContent({
               ref={measureItem}
               data-rail-focus-entity={formatRailFocusEntity(entry)}
               className="absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${virtualItem.start - resolvedScrollMargin}px)` }}
+              style={{ transform: `translate3d(0, ${virtualItem.start - resolvedScrollMargin}px, 0)` }}
             >
               {serverItem(server)}
             </div>
@@ -712,7 +741,8 @@ function ServerRailContent({
         const open = renderState.expanded.includes(folderId) && !dragging(entry)
         const isMega = isRailMegaFolder(children.length)
         const isClosing = !open && !isMega && closingFolderIds.has(folderId)
-        const mountChildren = open || isClosing || (!isMega && retainedNormalFolderIds.has(folderId))
+        const showExpandedLayout = open || isClosing
+        const mountChildren = showExpandedLayout || (!isMega && retainedNormalFolderIds.has(folderId))
         const active = isServerView && children.some((server) => server.id === activeId)
         const folderMentions = children.reduce((total, server) => total + Math.max(0, server.mentions), 0)
         const operation = preview?.target.kind === "folder" && preview.target.id === folderId && preview.operation !== "append" ? preview.operation : null
@@ -723,43 +753,55 @@ function ServerRailContent({
             data-index={virtualItem.index}
             ref={measureItem}
             className="absolute top-0 left-0 w-full"
-            style={{ transform: `translateY(${virtualItem.start - resolvedScrollMargin}px)` }}
+            style={{ transform: `translate3d(0, ${virtualItem.start - resolvedScrollMargin}px, 0)` }}
           >
             <div
               data-slot="community-rail-folder-surface"
               data-folder-id={folderId}
               data-rail-focus-entity={formatRailFocusEntity(entry)}
               data-rail-preview={operation || undefined}
-              className={`group/folder relative w-full ${open ? "py-1" : "py-0"}`}
+              className={`group/folder relative w-full ${showExpandedLayout ? "py-1" : "py-0"}`}
             >
               <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-before" testId={tid.serverRailFolderBefore(folderId)} />
               {virtualItem.index < topEntries.length - 1 && <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-after" testId={tid.serverRailFolderAfter(folderId)} />}
-              <div data-slot="community-rail-folder-backdrop" className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${open ? "inset-x-1 inset-y-0 rounded-[12px]" : `left-1/2 top-0 size-10 -translate-x-1/2 ${active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`} />
-              {operation && operation !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${operation === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
-              <RailFolder folderId={folderId} name={folderNames.get(folderId) ?? "Group"} open={open}
-                active={!open && active}
-                unread={!open && children.some((server) => server.unread || server.mentions > 0)}
-                mentions={open ? 0 : folderMentions}
-                onToggle={() => {
-                  const expanding = !expanded.includes(folderId)
-                  if (expanding) beginFolderExpand(folderId, children.length)
-                  else beginFolderCollapse(folderId, children.length)
-                  setExpanded((current) => {
-                    const nextExpanding = !current.includes(folderId)
-                    if (railMutation.isCommandPending()) expansionOverrides.set((previous) => new Map(previous).set(folderId, nextExpanding))
-                    return nextExpanding ? [...current, folderId] : current.filter((id) => id !== folderId)
-                  })
-                }}
-                folderServers={children} dragging={dragging(entry)} dnd={dnd} dragDescriptionId={dragInstructionsId}
+              <div
+                data-slot="community-rail-folder-backdrop"
+                data-folder-motion={animateRailDisplacement && !isMega ? "true" : undefined}
+                style={showExpandedLayout ? { transformOrigin: "top center" } : undefined}
+                className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${showExpandedLayout ? "inset-x-1 inset-y-0 rounded-[12px]" : `inset-x-2 top-0 h-10 ${active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`}
               />
+              {operation && operation !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${operation === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
+              <div
+                data-slot="community-rail-folder-header"
+                data-folder-motion={animateRailDisplacement && !isMega ? "true" : undefined}
+              >
+                <RailFolder folderId={folderId} name={folderNames.get(folderId) ?? "Group"} open={open}
+                  active={!open && active}
+                  unread={!open && children.some((server) => server.unread || server.mentions > 0)}
+                  mentions={open ? 0 : folderMentions}
+                  onToggle={() => {
+                    const expanding = !expanded.includes(folderId)
+                    if (!isMega && children.length > 0) {
+                      captureFolderToggle(folderId, expanding ? "expand" : "collapse")
+                    }
+                    if (expanding) beginFolderExpand(folderId, children.length)
+                    else beginFolderCollapse(folderId, children.length)
+                    setExpanded((current) => {
+                      const nextExpanding = !current.includes(folderId)
+                      if (railMutation.isCommandPending()) expansionOverrides.set((previous) => new Map(previous).set(folderId, nextExpanding))
+                      return nextExpanding ? [...current, folderId] : current.filter((id) => id !== folderId)
+                    })
+                  }}
+                  folderServers={children} dragging={dragging(entry)} dnd={dnd} dragDescriptionId={dragInstructionsId}
+                />
+              </div>
               <div
                 data-slot="community-rail-folder-grid"
                 data-open={open ? "true" : "false"}
                 data-mega={isMega ? "true" : undefined}
-                className={`relative grid ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+                className={`relative overflow-hidden ${showExpandedLayout ? "" : "h-0"} ${open ? "" : "pointer-events-none"}`}
                 inert={!open}
                 aria-hidden={!open || undefined}
-                onTransitionEnd={!isMega ? (event) => handleFolderGridTransitionEnd(folderId, event) : undefined}
               >
                 <div data-rail-folder-drawer="" className="min-h-0 overflow-hidden">
                   {mountChildren && (
@@ -777,7 +819,11 @@ function ServerRailContent({
                         />
                       </div>
                     ) : (
-                      <div className="flex w-full flex-col items-center gap-2 pt-2">
+                      <div
+                        data-slot="community-rail-folder-drawer-content"
+                        data-open={open ? "true" : "false"}
+                        className="flex w-full flex-col items-center gap-2 pt-2"
+                      >
                         {children.map((server) => (
                           <div
                             key={server.id}
@@ -787,7 +833,7 @@ function ServerRailContent({
                             {serverItem(server, true, open)}
                           </div>
                         ))}
-                        {open && <RailEndDropTarget dnd={dnd} target={{ kind: "folder-content", id: folderId }} testId={tid.serverRailFolderEnd(folderId)} active={folderEndActive} />}
+                        {showExpandedLayout && <RailEndDropTarget dnd={dnd} target={{ kind: "folder-content", id: folderId }} testId={tid.serverRailFolderEnd(folderId)} active={folderEndActive} />}
                       </div>
                     )
                   )}
@@ -810,7 +856,10 @@ function ServerRailContent({
       footer={serverListPending ? undefined : footer}
       bottomInset={bottomInset}
       navRef={navRef}
+      viewportRootRef={viewportRootRef}
       scrollRef={scrollRef}
+      addRef={addRef}
+      folderMotionActive={animateRailDisplacement}
       activeTab={activeTab}
       add={serverListPending ? undefined : (
         <>
