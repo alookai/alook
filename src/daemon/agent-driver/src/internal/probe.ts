@@ -379,27 +379,24 @@ const SCRUBBED_SECRET_EXACT = new Set([
 ]);
 
 export function scrubbedProbeEnv(overrides?: NodeJS.ProcessEnv, stripAllAlook = true): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { CI: "1" };
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    const upper = key.toUpperCase();
-    if (
-      SCRUBBED_SECRET_EXACT.has(upper)
-      || upper.startsWith("ALOOK_PROXY_TOKEN")
-      || upper.startsWith("ALOOK_LOCAL_BRIDGE_TOKEN")
-      || (stripAllAlook && upper.startsWith("ALOOK_"))
-    ) {
-      continue;
-    }
-    env[key] = value;
-  }
-  if (overrides) {
-    for (const [key, value] of Object.entries(overrides)) {
+  const env: NodeJS.ProcessEnv = {};
+  const isBlocked = (upper: string): boolean =>
+    SCRUBBED_SECRET_EXACT.has(upper)
+    || upper.startsWith("ALOOK_PROXY_TOKEN")
+    || upper.startsWith("ALOOK_LOCAL_BRIDGE_TOKEN")
+    || (stripAllAlook && upper.startsWith("ALOOK_"));
+  const mergeFrom = (source: NodeJS.ProcessEnv): void => {
+    for (const [key, value] of Object.entries(source)) {
       const upper = key.toUpperCase();
+      if (isBlocked(upper)) continue;
       for (const existing of Object.keys(env)) if (existing.toUpperCase() === upper) delete env[existing];
       if (value !== undefined) env[key] = value;
     }
-  }
+  };
+  mergeFrom(process.env);
+  if (overrides) mergeFrom(overrides);
+  for (const existing of Object.keys(env)) if (existing.toUpperCase() === "CI") delete env[existing];
+  env.CI = "1";
   return env;
 }
 
