@@ -32,8 +32,8 @@ import {
   type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
-  CLONE_SOFT_DELETE_TTL_MS, buildLocalMembersList, hardDeleteCloneInState, hydratePersistedClones,
-  listSortedSoftDeletedClones, purgeExpiredInAgentState, purgeExpiredPersistedClonesFile,
+  CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
+  hydratePersistedClones, listSortedSoftDeletedClones, purgeExpiredInAgentState, purgeExpiredPersistedClonesFile,
   purgeExpiredPersistedClonesOnDisk, recoverCloneInState, serializePersistedClones, softDeleteCloneInState,
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
@@ -59,6 +59,7 @@ export interface LocalClonesStoreOptions {
   maxFileBytes?: number;
   maxConsecutiveCloneTurns?: number;
   maxClonesPerAgent?: number;
+  maxDeletedClonesPerAgent?: number;
   softDeleteTtlMs?: number;
   onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
 }
@@ -158,6 +159,7 @@ export class LocalClonesStore {
   private readonly maxConsecutiveCloneTurns: number;
   private readonly onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
   readonly maxClonesPerAgent: number;
+  readonly maxDeletedClonesPerAgent: number;
   readonly softDeleteTtlMs: number;
 
   constructor(
@@ -168,6 +170,7 @@ export class LocalClonesStore {
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     this.maxConsecutiveCloneTurns = options.maxConsecutiveCloneTurns ?? DEFAULT_MAX_CONSECUTIVE_CLONE_TURNS;
     this.maxClonesPerAgent = options.maxClonesPerAgent ?? DEFAULT_MAX_CLONES_PER_AGENT;
+    this.maxDeletedClonesPerAgent = options.maxDeletedClonesPerAgent ?? MAX_DELETED_CLONES_PER_AGENT;
     this.softDeleteTtlMs = options.softDeleteTtlMs ?? CLONE_SOFT_DELETE_TTL_MS;
     this.onAgentLoaded = options.onAgentLoaded;
     // Intentionally lazy: do NOT read any per-bot JSONL files at startup (0 startup RAM).
@@ -258,7 +261,7 @@ export class LocalClonesStore {
     for (const key of this.reservedHandleCounts.keys()) {
       if (key.startsWith(reservePrefix)) state.usedHandles.add(key.slice(reservePrefix.length));
     }
-    const expiredOnLoad = hydratePersistedClones(loadPersistedClones(this.clonesFilePath(agentId)), state, this.softDeleteTtlMs, Date.now());
+    const expiredOnLoad = hydratePersistedClones(loadPersistedClones(this.clonesFilePath(agentId)), state, this.softDeleteTtlMs, Date.now(), this.maxDeletedClonesPerAgent);
     this.agents.set(agentId, state);
     if (expiredOnLoad.length > 0) this.persistClones(agentId, state);
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
@@ -444,13 +447,15 @@ export class LocalClonesStore {
     return removed;
   }
 
-  softDeleteClone(agentId: string, handle: string, now = Date.now()): LocalCloneRecord | null {
+  softDeleteClone(agentId: string, handle: string, now = Date.now(), onEvicted?: (evictedHandles: readonly string[]) => void): LocalCloneRecord | null {
     const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return null;
     this.purgeExpiredInLoadedAgent(agentId, state, now);
-    const softDeleted = softDeleteCloneInState(state, normalizeHandle(handle).toLowerCase(), now);
-    if (softDeleted) this.persistClones(agentId, state);
-    return softDeleted;
+    const res = softDeleteCloneInState(state, normalizeHandle(handle).toLowerCase(), now, this.maxDeletedClonesPerAgent, (l) => this.canReleaseHandle(agentId, state, l));
+    if (!res) return null;
+    this.persistClones(agentId, state);
+    if (res.evictedHandles.length > 0) onEvicted?.(res.evictedHandles);
+    return res.record;
   }
 
   recoverClone(agentId: string, handle: string, now = Date.now()): LocalCloneRecord {
@@ -499,15 +504,19 @@ export class LocalClonesStore {
       : { handles: [], hasRemainingClones: false };
   }
 
-  purgeAllExpiredDeletedClones(now = Date.now()): PurgedDeletedAgentClones[] {
+  purgeAllExpiredDeletedClones(now = Date.now(), onError?: (agentId: string, error: unknown) => void): PurgedDeletedAgentClones[] {
     const results: PurgedDeletedAgentClones[] = [];
     const loadedSanitized = new Set<string>();
     for (const [agentId, state] of this.agents) {
       loadedSanitized.add(sanitizeAgentId(agentId));
-      const handles = this.purgeExpiredInLoadedAgent(agentId, state, now);
-      if (handles.length > 0) results.push({ agentId, handles, hasRemainingClones: state.clones.size + state.deletedClones.size > 0 });
+      try {
+        const handles = this.purgeExpiredInLoadedAgent(agentId, state, now);
+        if (handles.length > 0) results.push({ agentId, handles, hasRemainingClones: state.clones.size + state.deletedClones.size > 0 });
+      } catch (err) {
+        onError?.(agentId, err);
+      }
     }
-    results.push(...purgeExpiredPersistedClonesOnDisk(this.stateDir, loadedSanitized, this.softDeleteTtlMs, now));
+    results.push(...purgeExpiredPersistedClonesOnDisk(this.stateDir, loadedSanitized, this.softDeleteTtlMs, now, onError));
     return results;
   }
 

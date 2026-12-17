@@ -221,14 +221,25 @@ export class LocalCloneRuntime {
   startSoftDeleteGcTimer(intervalMs = DEFAULT_SOFT_DELETE_GC_INTERVAL_MS): void {
     if (this.softDeleteGcTimer) { clearInterval(this.softDeleteGcTimer); this.softDeleteGcTimer = null; }
     if (this.closing || intervalMs <= 0) return;
-    this.softDeleteGcTimer = setInterval(() => { if (!this.closing) this.purgeExpiredDeletedClones(); }, intervalMs);
+    this.softDeleteGcTimer = setInterval(() => {
+      if (this.closing) return;
+      try {
+        this.purgeExpiredDeletedClones();
+      } catch (err) {
+        this.opts.onError?.("*", "soft-delete-gc", err);
+      }
+    }, intervalMs);
     this.softDeleteGcTimer.unref?.();
   }
 
   private cleanupPurgedAgentClones(agentId: string, handles: readonly string[], hasRemainingClones: boolean): void {
     for (const handle of handles) {
-      this.opts.broker.revokeClone(agentId, handle);
-      cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, handle));
+      try {
+        this.opts.broker.revokeClone(agentId, handle);
+        cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, handle));
+      } catch (err) {
+        this.opts.onError?.(agentId, handle, err);
+      }
     }
     if (handles.length > 0 && !hasRemainingClones) {
       try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
@@ -237,14 +248,24 @@ export class LocalCloneRuntime {
 
   purgeExpiredDeletedClones(now = Date.now(), agentId?: string): string[] {
     if (agentId !== undefined) {
-      const { handles, hasRemainingClones } = this.store.purgeExpiredDeletedClones(agentId, now);
-      this.cleanupPurgedAgentClones(agentId, handles, hasRemainingClones);
-      return handles;
+      try {
+        const { handles, hasRemainingClones } = this.store.purgeExpiredDeletedClones(agentId, now);
+        this.cleanupPurgedAgentClones(agentId, handles, hasRemainingClones);
+        return handles;
+      } catch (err) {
+        this.opts.onError?.(agentId, "soft-delete-gc", err);
+        return [];
+      }
     }
     const allHandles: string[] = [];
-    for (const entry of this.store.purgeAllExpiredDeletedClones(now)) {
-      this.cleanupPurgedAgentClones(entry.agentId, entry.handles, entry.hasRemainingClones);
-      allHandles.push(...entry.handles);
+    const onError = (failedAgentId: string, err: unknown) => this.opts.onError?.(failedAgentId, "soft-delete-gc", err);
+    for (const entry of this.store.purgeAllExpiredDeletedClones(now, onError)) {
+      try {
+        this.cleanupPurgedAgentClones(entry.agentId, entry.handles, entry.hasRemainingClones);
+        allHandles.push(...entry.handles);
+      } catch (err) {
+        onError(entry.agentId, err);
+      }
     }
     return allHandles;
   }
@@ -417,7 +438,7 @@ export class LocalCloneRuntime {
       // Synchronously claim removal in the store BEFORE any `await` so concurrent
       // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
       const existing = isSoft
-        ? this.store.softDeleteClone(agentId, clean, now)
+        ? this.store.softDeleteClone(agentId, clean, now, (evicted) => this.cleanupPurgedAgentClones(agentId, evicted, true))
         : this.store.deleteClone(agentId, clean);
       this.clearGcTimer(key);
       const inFlight = this.inFlightStarts.get(key);

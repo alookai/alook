@@ -2459,4 +2459,151 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       vi.useRealTimers();
     }
   });
+
+  it("R1 P1-1/P1-2/P1-3/P2-1 regressions: isolates GC errors per agent, caps deletedClones at 64 (evicting oldest + workspace), protects create-in-flight delete->recover race, and re-arms GC timer on concurrent recover", async () => {
+    const mainDir = makeTmpDir("alook-clones-r1-main-");
+
+    // 1. P1-1: One failing agent file never throws or blocks purging another agent's expired clone (including inside setInterval)
+    const gcErrors: Array<{ agentId: string; handle: string }> = [];
+    const r1 = createTestCloneRuntime({
+      stateDir: makeTmpDir("alook-clones-r1-gc-"),
+      mainDir,
+      idleTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      maxLifetimeMs: 0,
+      stuckTurnTimeoutMs: 0,
+      softDeleteTtlMs: 1_000,
+      onError: (agentId, handle) => gcErrors.push({ agentId, handle }),
+    });
+    const cFail = await r1.runtime.createClone("bot-fail", "Will fail persist");
+    await r1.runtime.createClone("bot-fail", "Keep clones.json non-empty so renameSync hits EISDIR");
+    const cOk = await r1.runtime.createClone("bot-ok", "Will purge cleanly");
+    const cOkDir = cloneWorkspaceDir(path.join(r1.stateDir, "workspaces"), "bot-ok", cOk.handle);
+    await r1.runtime.deleteClone("bot-fail", cFail.handle);
+    await r1.runtime.deleteClone("bot-ok", cOk.handle);
+    // Replace bot-fail.clones.json with a directory so real fs.renameSync throws EISDIR/EPERM on bot-fail only
+    const failFile = path.join(r1.stateDir, "bot-fail.clones.json");
+    fs.rmSync(failFile, { force: true });
+    fs.mkdirSync(failFile, { recursive: true });
+    const purged = r1.runtime.purgeExpiredDeletedClones(Date.now() + 5_000);
+    expect(purged).toEqual([cOk.handle]);
+    expect(fs.existsSync(cOkDir)).toBe(false);
+    expect(gcErrors.some((e) => e.agentId === "bot-fail" && e.handle === "soft-delete-gc")).toBe(true);
+    fs.rmSync(failFile, { recursive: true, force: true });
+    await r1.runtime.closeAll();
+
+    // 2. P1-2: Default cap is 64; exceeding cap evicts oldest deletedAt entry, frees handle, and removes its workspace
+    expect(r1.runtime.store.maxDeletedClonesPerAgent).toBe(64);
+    let fakeNow = Date.parse("2026-12-18T00:00:00.000Z");
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    try {
+      const rCap = createTestCloneRuntime({
+        stateDir: makeTmpDir("alook-clones-r1-cap-"),
+        mainDir,
+        idleTimeoutMs: 0,
+        inactivityDeleteMs: 0,
+        maxLifetimeMs: 0,
+        stuckTurnTimeoutMs: 0,
+        storeOptions: { maxDeletedClonesPerAgent: 2 },
+      });
+      const wsRoot = path.join(rCap.stateDir, "workspaces");
+      const c1 = await rCap.runtime.createClone("bot-1", "First");
+      const c2 = await rCap.runtime.createClone("bot-1", "Second");
+      const c3 = await rCap.runtime.createClone("bot-1", "Third");
+      const d1 = cloneWorkspaceDir(wsRoot, "bot-1", c1.handle);
+      const d2 = cloneWorkspaceDir(wsRoot, "bot-1", c2.handle);
+      const d3 = cloneWorkspaceDir(wsRoot, "bot-1", c3.handle);
+      await rCap.runtime.deleteClone("bot-1", c1.handle);
+      fakeNow += 100;
+      await rCap.runtime.deleteClone("bot-1", c2.handle);
+      fakeNow += 100;
+      await rCap.runtime.deleteClone("bot-1", c3.handle);
+
+      expect(rCap.runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([c3.handle, c2.handle]);
+      expect(fs.existsSync(d1)).toBe(false);
+      expect(fs.existsSync(d2)).toBe(true);
+      expect(fs.existsSync(d3)).toBe(true);
+      const capInternals = (rCap.runtime.store as unknown as { agents: Map<string, { usedHandles: Set<string> }> }).agents.get("bot-1")!;
+      expect(capInternals.usedHandles.has(c1.handle.toLowerCase())).toBe(false);
+      await rCap.runtime.closeAll();
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // 3. P1-3: create-in-flight -> delete -> recover -> original openSession rejects MUST NOT delete recovered clone or workspace
+    const openGate = createGate();
+    let pendingHandle = "";
+    let pendingDir = "";
+    const rRace = createTestCloneRuntime({
+      stateDir: makeTmpDir("alook-clones-r1-race-"),
+      mainDir,
+      idleTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      maxLifetimeMs: 0,
+      stuckTurnTimeoutMs: 0,
+      openSession: async ({ clone, workingDirectory }) => {
+        pendingHandle = clone.handle;
+        pendingDir = workingDirectory;
+        await openGate.promise;
+        throw new Error("open_failed_after_recover");
+      },
+    });
+    const createP = rRace.runtime.createClone("bot-1", "Race create");
+    await vi.waitFor(() => expect(pendingHandle).not.toBe(""));
+    const marker = path.join(pendingDir, ".alook", "kept.txt");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "survive", "utf8");
+    const delP = rRace.runtime.deleteClone("bot-1", pendingHandle);
+    expect(rRace.runtime.recoverClone("bot-1", pendingHandle)).toMatchObject({ recovered: pendingHandle, status: "idle" });
+    openGate.release();
+    await expect(createP).rejects.toThrow("open_failed_after_recover");
+    await expect(delP).resolves.toMatchObject({ deleted: true, handle: pendingHandle, softDeleted: true });
+    expect(rRace.runtime.store.getClone("bot-1", pendingHandle)?.handle).toBe(pendingHandle);
+    expect(fs.readFileSync(marker, "utf8")).toBe("survive");
+    await rRace.runtime.closeAll();
+
+    // 4. P2-1: concurrent recover during slow soft-delete session.close() re-arms active GC timer once close finishes
+    vi.useFakeTimers();
+    try {
+      const closeGate = createGate();
+      let closeStarted = false;
+      const rTimer = createTestCloneRuntime({
+        stateDir: makeTmpDir("alook-clones-r1-timer-"),
+        mainDir,
+        idleTimeoutMs: 0,
+        inactivityDeleteMs: 120,
+        maxLifetimeMs: 0,
+        stuckTurnTimeoutMs: 0,
+        onSession: (s) => {
+          s.closeImpl = async () => { closeStarted = true; await closeGate.promise; };
+        },
+      });
+      const cT = await rTimer.runtime.createClone("bot-1", "Slow soft-delete close");
+      const delTimerP = rTimer.runtime.deleteClone("bot-1", cT.handle);
+      await vi.waitFor(() => expect(closeStarted).toBe(true));
+      // Recover while session.close() is still in inFlightHibernations
+      expect(rTimer.runtime.recoverClone("bot-1", cT.handle)).toMatchObject({ recovered: cT.handle, status: "idle" });
+      closeGate.release();
+      await delTimerP;
+      expect(rTimer.runtime.store.getClone("bot-1", cT.handle)?.handle).toBe(cT.handle);
+      // Active inactivityDeleteMs GC timer must now be armed and expire the recovered clone after 120ms
+      await vi.advanceTimersByTimeAsync(150);
+      expect(rTimer.runtime.store.getClone("bot-1", cT.handle)).toBeNull();
+      // P1-1: setInterval GC callback isolates unexpected throws via onError instead of crashing
+      const timerErrors: unknown[] = [];
+      const rInterval = createTestCloneRuntime({
+        stateDir: makeTmpDir("alook-clones-r1-int-"), mainDir, idleTimeoutMs: 0, inactivityDeleteMs: 0,
+        maxLifetimeMs: 0, stuckTurnTimeoutMs: 0, softDeleteGcIntervalMs: 50,
+        onError: (_a, _h, err) => timerErrors.push(err),
+      });
+      const spy = vi.spyOn(rInterval.runtime, "purgeExpiredDeletedClones").mockImplementationOnce(() => { throw new Error("boom_gc"); });
+      await vi.advanceTimersByTimeAsync(60);
+      expect(timerErrors.some((e) => e instanceof Error && e.message === "boom_gc")).toBe(true);
+      spy.mockRestore();
+      await rInterval.runtime.closeAll();
+      await rTimer.runtime.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

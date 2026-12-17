@@ -139,7 +139,7 @@ export async function launchCloneSession(
         break;
       } catch (openErr) {
         if (voucher) { host.broker.revoke(voucher.voucher); voucher = null; }
-        if (isCreate) {
+        if (isCreate && !(inFlight.cancelled && host.store.hasAnyPersistedClone(agentId, record.handle))) {
           cleanupCloneWorkspace(ephemeralWorkDir);
         }
         ephemeralWorkDir = null;
@@ -222,7 +222,7 @@ export async function launchCloneSession(
     if (voucher && host.entries.get(key)?.voucher === voucher.voucher) host.entries.delete(key);
     if (voucher) host.broker.revoke(voucher.voucher);
     if (isCreate) {
-      if (!(inFlight.cancelled && host.store.getDeletedClone(agentId, record.handle))) {
+      if (!(inFlight.cancelled && host.store.hasAnyPersistedClone(agentId, record.handle))) {
         host.store.deleteClone(agentId, record.handle);
         cleanupCloneWorkspace(ephemeralWorkDir);
       }
@@ -333,7 +333,7 @@ export function teardownCloneEntry(
         }
       } else if (host.inFlightHibernations.get(key) === stopPromise) {
         host.inFlightHibernations.delete(key);
-        if (isHibernate && !host.isClosing()) armCloneGcTimer(host, entry.agentId, entry.handle);
+        if (!host.isClosing()) armCloneGcTimer(host, entry.agentId, entry.handle);
       }
       const set = host.inFlightStops.get(entry.agentId);
       if (set) {

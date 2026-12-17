@@ -9,6 +9,7 @@ import { LocalClonesError, type LocalCloneRecord } from "./store.js";
 
 export const CLONE_SOFT_DELETE_TTL_MS = 72 * 60 * 60 * 1000;
 export const DEFAULT_SOFT_DELETE_GC_INTERVAL_MS = 30 * 60 * 1000;
+export const MAX_DELETED_CLONES_PER_AGENT = 64;
 
 export interface SoftDeletedCloneInfo {
   handle: string;
@@ -82,7 +83,13 @@ export function serializePersistedClones(
   return records;
 }
 
-export function hydratePersistedClones(persistedList: readonly PersistedCloneRecord[], state: AgentSoftDeleteState, ttlMs: number, now: number): string[] {
+export function hydratePersistedClones(
+  persistedList: readonly PersistedCloneRecord[],
+  state: AgentSoftDeleteState,
+  ttlMs: number,
+  now: number,
+  maxDeletedClonesPerAgent = MAX_DELETED_CLONES_PER_AGENT,
+): string[] {
   const expiredHandles: string[] = [];
   for (const p of persistedList) {
     const lower = normalizeHandle(p.handle).toLowerCase();
@@ -110,6 +117,8 @@ export function hydratePersistedClones(persistedList: readonly PersistedCloneRec
     state.cloneThreads.set(lower, threads);
     state.cloneBornAtSeq.set(lower, state.nextSeq - 1);
   }
+  const evicted = evictExcessDeletedClones(state, maxDeletedClonesPerAgent, () => false);
+  if (evicted.length > 0) expiredHandles.push(...evicted);
   return expiredHandles;
 }
 
@@ -156,7 +165,34 @@ export function buildLocalMembersList(
   ];
 }
 
-export function softDeleteCloneInState(state: AgentSoftDeleteState, lower: string, now: number): LocalCloneRecord | null {
+function evictExcessDeletedClones(
+  state: AgentSoftDeleteState,
+  maxDeletedClonesPerAgent: number,
+  canReleaseHandle: (lower: string) => boolean,
+): string[] {
+  if (maxDeletedClonesPerAgent < 0 || state.deletedClones.size <= maxDeletedClonesPerAgent) return [];
+  const ordered = [...state.deletedClones.entries()].sort(
+    ([, a], [, b]) => (a.deletedAt ?? 0) - (b.deletedAt ?? 0) || a.createdAt.localeCompare(b.createdAt) || a.handle.localeCompare(b.handle),
+  );
+  const evicted: string[] = [];
+  const excess = state.deletedClones.size - maxDeletedClonesPerAgent;
+  for (let i = 0; i < excess; i += 1) {
+    const [oldestLower, oldest] = ordered[i]!;
+    state.deletedClones.delete(oldestLower);
+    state.deletedCloneThreads.delete(oldestLower);
+    if (canReleaseHandle(oldestLower)) state.usedHandles.delete(oldestLower);
+    evicted.push(oldest.handle);
+  }
+  return evicted;
+}
+
+export function softDeleteCloneInState(
+  state: AgentSoftDeleteState,
+  lower: string,
+  now: number,
+  maxDeletedClonesPerAgent: number,
+  canReleaseHandle: (lower: string) => boolean,
+): { record: LocalCloneRecord; evictedHandles: string[] } | null {
   const existing = state.clones.get(lower);
   if (!existing) return null;
   state.clones.delete(lower);
@@ -166,7 +202,8 @@ export function softDeleteCloneInState(state: AgentSoftDeleteState, lower: strin
   if (sideThreads.length > 0) state.deletedCloneThreads.set(lower, sideThreads);
   else state.deletedCloneThreads.delete(lower);
   state.usedHandles.add(lower);
-  return { ...softDeleted };
+  const evictedHandles = evictExcessDeletedClones(state, maxDeletedClonesPerAgent, canReleaseHandle);
+  return { record: { ...softDeleted }, evictedHandles };
 }
 
 export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: string, maxClonesPerAgent: number, now: number): LocalCloneRecord {
@@ -220,7 +257,11 @@ export function purgeExpiredPersistedClonesFile(stateDir: string, filePath: stri
 }
 
 export function purgeExpiredPersistedClonesOnDisk(
-  stateDir: string, loadedSanitizedIds: ReadonlySet<string>, ttlMs: number, now: number,
+  stateDir: string,
+  loadedSanitizedIds: ReadonlySet<string>,
+  ttlMs: number,
+  now: number,
+  onError?: (agentId: string, error: unknown) => void,
 ): PurgedDeletedAgentClones[] {
   let names: string[];
   try { names = fs.readdirSync(stateDir); } catch { return []; }
@@ -229,8 +270,12 @@ export function purgeExpiredPersistedClonesOnDisk(
     if (!name.endsWith(CLONES_FILE_SUFFIX)) continue;
     const sanitizedAgentId = name.slice(0, -CLONES_FILE_SUFFIX.length);
     if (!sanitizedAgentId || loadedSanitizedIds.has(sanitizedAgentId)) continue;
-    const res = purgeExpiredPersistedClonesFile(stateDir, path.join(stateDir, name), ttlMs, now);
-    if (res.handles.length > 0) results.push({ agentId: sanitizedAgentId, ...res });
+    try {
+      const res = purgeExpiredPersistedClonesFile(stateDir, path.join(stateDir, name), ttlMs, now);
+      if (res.handles.length > 0) results.push({ agentId: sanitizedAgentId, ...res });
+    } catch (err) {
+      onError?.(sanitizedAgentId, err);
+    }
   }
   return results;
 }
