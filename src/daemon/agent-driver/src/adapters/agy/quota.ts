@@ -16,7 +16,7 @@ import {
   type QuotaReadOptions,
 } from "../../internal/quota-reader.js";
 import { asRecord } from "../../internal/utils.js";
-import type { ProbeDeps } from "../../internal/probe.js";
+import { scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { agySpawnSpec } from "./probe.js";
 
 const API_KEY_ENV_PATTERN = /^(?:GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL)$/i;
@@ -217,13 +217,8 @@ async function isAgyGatewayEnabled(
 }
 
 function buildAgyQuotaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const next: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || API_KEY_ENV_PATTERN.test(key)) continue;
-    next[key] = value;
-  }
-  next.CI = "1";
-  next.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
+  const next = scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, env);
+  for (const key of Object.keys(next)) if (API_KEY_ENV_PATTERN.test(key)) delete next[key];
   return next;
 }
 

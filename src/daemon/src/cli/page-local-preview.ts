@@ -7,6 +7,7 @@ import { delimiter, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@alook/shared";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { renderSlideCoverHtml } from "@alook/shared/slide-html";
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./page-directory.js";
@@ -117,6 +118,7 @@ function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
   if (process.platform === "win32") {
     try {
       const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        env: sanitizeChildEnv(process.env),
         windowsHide: true,
         stdio: "ignore",
       });
@@ -634,6 +636,7 @@ async function captureUrlWithCdp(
   try {
     const deadline = Date.now() + timeoutMs;
     child = spawn(browserPath, buildHeadlessBrowserArgs({ userDataDir, width, height }), {
+      env: sanitizeChildEnv(process.env),
       stdio: ["ignore", "ignore", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,

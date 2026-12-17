@@ -22,7 +22,7 @@ import {
   type WorkTurnTerminalStatus,
 } from "@alook/shared/community-cli-contract";
 import type { CredentialBroker } from "../credentials/index.js";
-import { withoutNpmExecPackage } from "../npm-environment.js";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { toAgentBackendSelection } from "../runtime-config.js";
 import type { TurnStreamBridge } from "./turn-bridge.js";
 import type { SubagentTracker } from "./turn-telemetry.js";
@@ -119,7 +119,7 @@ export function formatWorkPrompt(
 }
 
 export function createWorkDriverHost(channelId: string, cli?: WorkThreadCliCredential): AgentDriverHost {
-  const baseEnv = withoutNpmExecPackage(process.env);
+  const baseEnv = sanitizeChildEnv(process.env);
   if (!cli) return createDefaultAgentDriverHost({ environment: baseEnv });
   return {
     async prepareExecution() {

@@ -1,5 +1,6 @@
 import { execFileSync } from "child_process";
 import { join } from "path";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { wranglerProcess } from "./wrangler.js";
 
@@ -11,6 +12,7 @@ export function runMigrations(): void {
     const wrangler = wranglerProcess(["d1", "migrations", "apply", "alook-app", "--local", "--persist-to", persistTo]);
     const output = execFileSync(wrangler.command, wrangler.args, {
       cwd: apiDir,
+      env: sanitizeChildEnv(process.env),
       stdio: ["pipe", "pipe", "pipe"],
       maxBuffer: 32 * 1024 * 1024,
     });

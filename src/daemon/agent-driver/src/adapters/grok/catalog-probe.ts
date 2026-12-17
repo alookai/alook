@@ -3,7 +3,7 @@ import type { SpawnedProcessHandle } from "../../internal/adapter.js";
 import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { normalizeRuntimeModelId, RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
-import { resolveSpawnSpec } from "../../internal/probe.js";
+import { resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
@@ -118,7 +118,7 @@ export async function probeGrokAcpCatalog(
   try {
     processHandle = (options.spawn ?? spawnAgentProcess)(spec.command, spec.args, {
       cwd,
-      env: { ...process.env, CI: "1", GROK_DISABLE_AUTOUPDATER: "1" },
+      env: scrubbedProbeEnv({ GROK_DISABLE_AUTOUPDATER: "1" }),
       shell: spec.shell,
     });
   } catch {

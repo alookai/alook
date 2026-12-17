@@ -1775,6 +1775,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
+        "scripts/ci/contracts/subprocess-env-hygiene-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],

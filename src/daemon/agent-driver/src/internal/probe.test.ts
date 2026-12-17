@@ -248,8 +248,12 @@ describe("probeCommandVersion — version validation + non-interactive spawn", (
 
   it("spawns non-interactively: empty stdin + CI env, stdout still piped", () => {
     vi.mocked(execFileSync).mockReturnValue("1.2.3\n");
+    vi.stubEnv("ALOOK_MACHINE_KEY", "cmk_probe_secret");
+    vi.stubEnv("ALOOK_PROXY_TOKEN_FILE", "/tmp/probe-voucher");
+    vi.stubEnv("npm_config_package", "@alook/daemon@latest");
 
     probeCommandVersion("opencode", [], {}, "darwin");
+    vi.unstubAllEnvs();
 
     expect(execFileSync).toHaveBeenCalledWith(
       "opencode",
@@ -260,6 +264,8 @@ describe("probeCommandVersion — version validation + non-interactive spawn", (
         env: expect.objectContaining({ CI: "1" }),
       }),
     );
+    const env = (vi.mocked(execFileSync).mock.lastCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env;
+    for (const k of ["ALOOK_MACHINE_KEY", "ALOOK_PROXY_TOKEN_FILE", "npm_config_package"]) expect(env).not.toHaveProperty(k);
   });
 });
 

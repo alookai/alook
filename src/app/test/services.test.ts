@@ -54,7 +54,7 @@ describe("services", () => {
         expect(childMocks.execSync).toHaveBeenNthCalledWith(
           index + 1,
           `taskkill /F /T /PID ${pid}`,
-          { stdio: "ignore" },
+          expect.objectContaining({ stdio: "ignore", env: expect.any(Object) }),
         );
       }
       return;
@@ -89,6 +89,7 @@ describe("services", () => {
     else process.env.NODE_ENV = originalNodeEnv;
     if (originalProjectRoot === undefined) delete process.env.ALOOK_PROJECT_ROOT;
     else process.env.ALOOK_PROJECT_ROOT = originalProjectRoot;
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     vi.resetModules();
   });
@@ -176,6 +177,8 @@ describe("services", () => {
     });
 
     it("spawns all five packaged services from generated Wrangler commands", async () => {
+      const secrets = ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"];
+      for (const key of secrets) vi.stubEnv(key, `secret_${key}`);
       process.env.NODE_ENV = "production";
       delete process.env.ALOOK_PROJECT_ROOT;
       vi.resetModules();
@@ -203,6 +206,10 @@ describe("services", () => {
           stdio: ["ignore", expect.any(Number), expect.any(Number)],
         }),
       );
+      for (const call of childMocks.spawn.mock.calls) {
+        const env = (call[2] as { env?: NodeJS.ProcessEnv }).env;
+        for (const key of secrets) expect(env).not.toHaveProperty(key);
+      }
     });
 
     it.each(["linux", "win32"] as const)(
@@ -349,10 +356,17 @@ describe("services", () => {
         vi.spyOn(console, "log").mockImplementation(() => {});
         const { startServices } = await import("../src/lib/services.js");
 
+        vi.stubEnv("ALOOK_MACHINE_KEY", "cmk_fg_secret");
+        vi.stubEnv("ALOOK_PROXY_TOKEN_FILE", "/tmp/fg-voucher");
         await startServices(
           { web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
           { foreground: true },
         );
+        for (const call of childMocks.spawn.mock.calls) {
+          const env = (call[2] as { env?: NodeJS.ProcessEnv }).env;
+          expect(env).not.toHaveProperty("ALOOK_MACHINE_KEY");
+          expect(env).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
+        }
         const { PID_FILE } = await import("../src/lib/constants.js");
         expect(existsSync(PID_FILE)).toBe(true);
         expect(() => handlers.get("SIGINT")!()).toThrow("exit:0");

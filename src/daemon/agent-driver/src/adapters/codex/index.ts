@@ -13,7 +13,7 @@ import type {
 import { createProcessLane } from "../../controller/process-host.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { CodexEventNormalizer } from "./normalizer.js";
-import { probeCliRuntime, resolveSpawnSpec } from "../../internal/probe.js";
+import { probeCliRuntime, resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { resolveCodexHomeRootFromEnv } from "./home.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
@@ -135,7 +135,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     try {
       proc = spawnAgentProcess(spec.command, spec.args, {
         cwd: process.cwd(),
-        env: { ...process.env, CI: "1" },
+        env: scrubbedProbeEnv(),
         shell: spec.shell,
       });
     } catch {
