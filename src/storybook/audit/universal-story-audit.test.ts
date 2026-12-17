@@ -40,6 +40,7 @@ function createHost(): HTMLDivElement {
 
 afterEach(() => {
   document.getElementById("audit-probe-test-host")?.remove()
+  document.documentElement.classList.remove("dark")
 })
 
 describe("universal-story-audit probe", () => {
@@ -499,6 +500,372 @@ describe("universal-story-audit probe", () => {
     expect(result.violations[0]).toMatchObject({
       kind: "focus-ring-clipped-by-overflow",
       targetTestId: "flush-outward-btn",
+    })
+  })
+
+  describe("HTML preview theme-parity readiness", () => {
+    const themeTokenStyle = `
+      <style>
+        #audit-probe-test-host {
+          --background: #ffffff;
+          --foreground: #111111;
+          --border: #cccccc;
+          --card: #ffffff;
+          --muted-foreground: #666666;
+        }
+        .dark #audit-probe-test-host {
+          --background: #000000;
+          --foreground: #eeeeee;
+          --border: #333333;
+          --card: #111111;
+          --muted-foreground: #999999;
+        }
+      </style>
+    `
+
+    function afterFrames(count: number, fn: () => void) {
+      let remaining = count
+      const tick = () => {
+        remaining -= 1
+        if (remaining <= 0) fn()
+        else requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }
+
+    it("waits for a delayed short-preview track clear lasting more than 3 frames after visibility restore", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface>
+          <div data-testid="community-message-scroller" style="height:300px;overflow:auto;">
+            <div data-message-rows>
+              <div data-msg-id="m-short">
+                <div data-html-preview data-expanded="true" data-testid="short-delayed" data-html-preview-status="ready" style="position:relative;width:300px;">
+                  <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px 14px 6px 6px;"></div>
+                  <iframe style="display:block;width:100%;height:240px;opacity:1;border:0;"></iframe>
+                  <div data-slot="html-preview-scrollbar" style="position:absolute;inset:0 0 0 auto;width:10px;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+      const scroller = host.querySelector<HTMLElement>('[data-testid="community-message-scroller"]')!
+      const preview = host.querySelector<HTMLElement>('[data-testid="short-delayed"]')!
+      const overlay = preview.querySelector<HTMLElement>('[data-slot="message-block-action-bar-overlay"]')!
+      let sawHidden = false
+      let scheduledRestoreClear = false
+      let trackRemovedInCallback = false
+      let removedBeforeDark = false
+      let sawDark = false
+      const darkObserver = new MutationObserver(() => {
+        if (document.documentElement.classList.contains("dark")) sawDark = true
+      })
+      darkObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+      const observer = new MutationObserver(() => {
+        if (scroller.style.display === "none") {
+          sawHidden = true
+        } else if (sawHidden && !scheduledRestoreClear) {
+          scheduledRestoreClear = true
+          afterFrames(10, () => {
+            const track = preview.querySelector('[data-slot="html-preview-scrollbar"]')
+            const wasConnected = track !== null && track.isConnected
+            track?.remove()
+            overlay.style.paddingRight = "6px"
+            if (wasConnected && track !== null && !track.isConnected) {
+              trackRemovedInCallback = true
+              removedBeforeDark = !sawDark && !document.documentElement.classList.contains("dark")
+            }
+          })
+        }
+      })
+      observer.observe(scroller, { attributes: true, attributeFilter: ["style"] })
+      try {
+        const report = await runUniversalStoryAudit({
+          storyId: "html-preview-delayed-settle",
+          root: host,
+          skipViewportPerturbations: true,
+          skipKeyboardFocusGeometryCheck: true,
+          skipBrokenImageCheck: true,
+          skipRoundedChildCornerClipCheck: true,
+        })
+        expect(sawHidden).toBe(true)
+        expect(trackRemovedInCallback).toBe(true)
+        expect(removedBeforeDark).toBe(true)
+        expect(sawDark).toBe(true)
+        expect(preview.querySelector('[data-slot="html-preview-scrollbar"]')).toBeNull()
+        expect(window.getComputedStyle(overlay).paddingRight).toBe("6px")
+        expect(report.themeParity.checked).toBe(true)
+        expect(report.themeParity.parityViolations).toEqual([])
+      } finally {
+        observer.disconnect()
+        darkObserver.disconnect()
+      }
+    })
+
+    it("still fails strict padding parity on a persistent dark-only 8px regression", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <style>
+          .dark [data-testid="dark-pad-reg"] [data-slot="message-block-action-bar-overlay"] {
+            padding-right: 14px !important;
+          }
+        </style>
+        <div data-storybook-product-surface data-message-block-actions="enabled">
+          <div data-html-preview data-expanded="true" data-testid="dark-pad-reg" data-html-preview-status="ready" style="position:relative;width:300px;">
+            <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px;"></div>
+            <iframe style="display:block;width:100%;height:200px;opacity:1;border:0;"></iframe>
+          </div>
+        </div>
+      `
+      const report = await runUniversalStoryAudit({
+        storyId: "html-preview-dark-padding-regression",
+        root: host,
+        skipViewportPerturbations: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+      })
+      expect(report.themeParity.parityViolations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "padding",
+            property: "padding-right",
+            lightValue: "6px",
+            darkValue: "14px",
+          }),
+        ]),
+      )
+    })
+
+    it("fails clearly when an expected visible preview reports error or times out", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface>
+          <div data-html-preview data-testid="preview-err" data-html-preview-status="error" style="width:300px;height:120px;">Error</div>
+        </div>
+      `
+      const errReport = await runUniversalStoryAudit({
+        storyId: "html-preview-error",
+        root: host,
+        htmlPreviewSettleTimeoutMs: 500,
+        skipViewportPerturbations: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+      })
+      expect(errReport.themeParity.parityViolations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "html-preview-readiness", selector: 'div[data-testid="preview-err"]' }),
+        ]),
+      )
+
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface>
+          <div data-html-preview data-expanded="true" data-testid="preview-stuck" data-html-preview-status="ready" style="position:relative;width:300px;">
+            <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px 14px 6px 6px;"></div>
+            <iframe style="display:block;width:100%;height:200px;opacity:1;border:0;"></iframe>
+            <div data-slot="html-preview-scrollbar" style="position:absolute;inset:0 0 0 auto;width:10px;"></div>
+          </div>
+        </div>
+      `
+      const timeoutReport = await runUniversalStoryAudit({
+        storyId: "html-preview-timeout",
+        root: host,
+        htmlPreviewSettleTimeoutMs: 80,
+        skipViewportPerturbations: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+      })
+      expect(timeoutReport.themeParity.parityViolations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "html-preview-readiness", selector: 'div[data-testid="preview-stuck"]' }),
+        ]),
+      )
+    })
+
+    it("fails clearly when a preview overlay element is replaced between light and dark captures", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface data-message-block-actions="enabled">
+          <div data-html-preview data-expanded="true" data-testid="preview-replace" data-html-preview-status="ready" style="position:relative;width:300px;">
+            <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px;"></div>
+            <iframe style="display:block;width:100%;height:200px;opacity:1;border:0;"></iframe>
+          </div>
+        </div>
+      `
+      const preview = host.querySelector<HTMLElement>('[data-testid="preview-replace"]')!
+      let replaced = false
+      const observer = new MutationObserver(() => {
+        if (!replaced && document.documentElement.classList.contains("dark")) {
+          replaced = true
+          const oldOverlay = preview.querySelector('[data-slot="message-block-action-bar-overlay"]')
+          const nextOverlay = document.createElement("div")
+          nextOverlay.setAttribute("data-slot", "message-block-action-bar-overlay")
+          nextOverlay.style.cssText = "position:absolute;inset:0;padding:6px;"
+          oldOverlay?.replaceWith(nextOverlay)
+        }
+      })
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+      try {
+        const report = await runUniversalStoryAudit({
+          storyId: "html-preview-overlay-replaced",
+          root: host,
+          skipViewportPerturbations: true,
+          skipKeyboardFocusGeometryCheck: true,
+          skipBrokenImageCheck: true,
+          skipRoundedChildCornerClipCheck: true,
+        })
+        expect(replaced).toBe(true)
+        expect(report.themeParity.parityViolations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: "html-preview-readiness",
+              property: "overlay",
+              selector: 'div[data-testid="preview-replace"]',
+            }),
+          ]),
+        )
+      } finally {
+        observer.disconnect()
+      }
+    })
+
+    it("allows capped tall overflow previews with a track and skips hidden or offscreen lazy placeholders", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface data-message-block-actions="enabled">
+          <div data-html-preview data-expanded="true" data-testid="tall-capped" data-html-preview-status="ready" style="position:relative;width:300px;">
+            <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px 14px 6px 6px;"></div>
+            <iframe style="display:block;width:100%;height:2000px;opacity:1;border:0;"></iframe>
+            <div data-slot="html-preview-scrollbar" style="position:absolute;inset:0 0 0 auto;width:10px;"></div>
+          </div>
+          <div data-html-preview data-testid="collapsed-overflow" data-html-preview-status="ready" style="position:relative;width:300px;">
+            <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px 14px 6px 6px;"></div>
+            <iframe style="display:block;width:100%;height:300px;opacity:1;border:0;"></iframe>
+            <div data-slot="html-preview-scrollbar" style="position:absolute;inset:0 0 0 auto;width:10px;"></div>
+          </div>
+          <div data-html-preview data-testid="hidden-lazy" data-html-preview-status="loading" style="display:none;width:300px;height:120px;"></div>
+          <div data-html-preview data-testid="offscreen-lazy" data-html-preview-status="loading" style="position:absolute;top:5000px;width:300px;height:120px;"></div>
+        </div>
+      `
+      const report = await runUniversalStoryAudit({
+        storyId: "html-preview-tall-and-lazy",
+        root: host,
+        htmlPreviewSettleTimeoutMs: 150,
+        skipViewportPerturbations: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+      })
+      expect(report.themeParity.parityViolations).toEqual([])
+    })
+
+    it("fails when an action-enabled preview lacks a visible overlay in both captures and preserves legitimate opt-outs", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface>
+          <div data-message-rows>
+            <div data-msg-id="m-missing">
+              <div data-html-preview data-expanded="true" data-testid="missing-both-row" data-html-preview-status="ready" style="position:relative;width:300px;">
+                <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+              </div>
+            </div>
+          </div>
+          <div data-message-block-actions="enabled">
+            <div data-html-preview data-expanded="true" data-testid="missing-both-direct" data-html-preview-status="ready" style="position:relative;width:300px;">
+              <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+            </div>
+            <div data-html-preview data-expanded="true" data-testid="hidden-both-direct" data-html-preview-status="ready" style="position:relative;width:300px;">
+              <div data-slot="message-block-action-bar-overlay" style="position:absolute;inset:0;padding:6px;opacity:0;"></div>
+              <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+            </div>
+          </div>
+        </div>
+      `
+      const missingReport = await runUniversalStoryAudit({
+        storyId: "html-preview-missing-both-overlays",
+        root: host,
+        htmlPreviewSettleTimeoutMs: 60,
+        skipViewportPerturbations: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+      })
+      const expectedNegatives: Array<[string, string]> = [
+        ['div[data-testid="missing-both-row"]', "expected action-bar overlay missing"],
+        ['div[data-testid="missing-both-direct"]', "expected action-bar overlay missing"],
+        ['div[data-testid="hidden-both-direct"]', "expected action-bar overlay hidden"],
+      ]
+      for (const [selector, reason] of expectedNegatives) {
+        expect(missingReport.themeParity.parityViolations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: "html-preview-readiness",
+              property: "readiness",
+              selector,
+              lightValue: reason,
+              darkValue: "not-checked",
+              detail: `HTML preview failed to settle before light capture (${reason})`,
+            }),
+            expect.objectContaining({
+              kind: "html-preview-readiness",
+              property: "readiness",
+              selector,
+              lightValue: "settled",
+              darkValue: reason,
+              detail: `HTML preview failed to settle before dark capture (${reason})`,
+            }),
+          ]),
+        )
+      }
+
+      host.innerHTML = `
+        ${themeTokenStyle}
+        <div data-storybook-product-surface>
+          <div data-html-preview data-expanded="true" data-testid="default-off" data-html-preview-status="ready" style="position:relative;width:300px;">
+            <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+          </div>
+          <div data-message-rows>
+            <div data-msg-id="m-optouts">
+              <div data-share-card-width="520">
+                <div data-html-preview data-expanded="true" data-testid="share-opt-out" data-html-preview-status="ready" style="position:relative;width:300px;">
+                  <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+                </div>
+              </div>
+              <div data-slot="dialog-description">
+                <div data-html-preview data-expanded="true" data-testid="dialog-opt-out" data-html-preview-status="ready" style="position:relative;width:300px;">
+                  <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div data-message-block-actions="enabled">
+            <div data-message-block-actions="disabled">
+              <div data-html-preview data-expanded="true" data-testid="explicit-opt-out" data-html-preview-status="ready" style="position:relative;width:300px;">
+                <iframe style="display:block;width:100%;height:180px;opacity:1;border:0;"></iframe>
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+      const optOutReport = await runUniversalStoryAudit({
+        storyId: "html-preview-opt-outs",
+        root: host,
+        skipViewportPerturbations: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+      })
+      expect(optOutReport.themeParity.parityViolations).toEqual([])
     })
   })
 })

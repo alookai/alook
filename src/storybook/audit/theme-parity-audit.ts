@@ -8,6 +8,7 @@ export type ThemeParityViolationKind =
   | "layout-size"
   | "semantic-border-collapse"
   | "semantic-bg-collapse"
+  | "html-preview-readiness"
 
 export type ThemeParityViolation = {
   kind: ThemeParityViolationKind
@@ -679,5 +680,185 @@ export function compareThemeParitySnapshots(
     }
   }
 
+  return violations
+}
+
+const HTML_PREVIEW_MAX_EXPANDED_HEIGHT_PX = 2000
+const HTML_PREVIEW_LAZY_MARGIN_PX = 600
+const HTML_PREVIEW_STABLE_FRAMES = 3
+const HTML_PREVIEW_ACTIONS_OPT_OUT = [
+  "[data-share-card]",
+  "[data-share-card-source]",
+  "[data-share-card-width]",
+  '[data-slot="dialog-description"]',
+  '[data-message-block-actions="disabled"]',
+].join(", ")
+const HTML_PREVIEW_ACTIONS_ENABLED = [
+  '[data-message-block-actions="enabled"]',
+  "[data-message-rows] [data-msg-id]",
+  "[data-thread-opener]",
+].join(", ")
+const nextFrame = () => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()) })
+
+function htmlPreviewExpectsActions(preview: HTMLElement): boolean {
+  const enabled = preview.closest(HTML_PREVIEW_ACTIONS_ENABLED)
+  if (!enabled) return false
+  const optOut = preview.closest(HTML_PREVIEW_ACTIONS_OPT_OUT)
+  return !optOut || (optOut !== enabled && optOut.contains(enabled))
+}
+
+function isPreviewNearViewport(preview: HTMLElement): boolean {
+  const rect = preview.getBoundingClientRect()
+  const scroller = preview.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    ?? preview.closest("[data-message-list-content]")?.parentElement
+    ?? null
+  const bounds = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  return rect.bottom >= bounds.top - HTML_PREVIEW_LAZY_MARGIN_PX
+    && rect.top <= bounds.bottom + HTML_PREVIEW_LAZY_MARGIN_PX
+}
+
+function previewViolation(
+  preview: Element,
+  property: string,
+  lightValue: string,
+  darkValue: string,
+  detail: string,
+): ThemeParityViolation {
+  return { kind: "html-preview-readiness", property, selector: describeElement(preview), lightValue, darkValue, detail }
+}
+
+export type SettledHtmlPreviews = {
+  tracked: Set<HTMLElement>
+  overlays: Map<HTMLElement, Element | null>
+  violations: ThemeParityViolation[]
+}
+
+export async function settleHtmlPreviewsForParity(
+  root: HTMLElement,
+  stage: "light" | "dark",
+  timeoutMs: number,
+  previouslyTracked?: ReadonlySet<HTMLElement>,
+): Promise<SettledHtmlPreviews> {
+  const tracked = new Set<HTMLElement>(previouslyTracked)
+  for (const preview of root.querySelectorAll<HTMLElement>("[data-html-preview]")) {
+    if (!isElementVisibleForParity(preview, window.getComputedStyle(preview))) continue
+    const status = preview.getAttribute("data-html-preview-status")
+    if (!preview.querySelector("iframe") && status !== "error" && !isPreviewNearViewport(preview)) continue
+    tracked.add(preview)
+  }
+  const overlays = new Map<HTMLElement, Element | null>()
+  const violations: ThemeParityViolation[] = []
+  if (tracked.size === 0) return { tracked, overlays, violations }
+
+  const stability = new Map<HTMLElement, { sig: string; overlay: Element | null; count: number }>()
+  const pending = new Map<HTMLElement, string>()
+  const deadline = performance.now() + Math.max(0, timeoutMs)
+
+  while (true) {
+    pending.clear()
+    let hasError = false
+    for (const preview of tracked) {
+      if (!preview.isConnected || !isElementVisibleForParity(preview, window.getComputedStyle(preview))) {
+        stability.delete(preview); pending.set(preview, "preview disconnected or hidden"); continue
+      }
+      const status = preview.getAttribute("data-html-preview-status")
+      if (status === "error") {
+        stability.delete(preview); pending.set(preview, "status=error"); hasError = true; continue
+      }
+      if (status !== "ready") {
+        stability.delete(preview); pending.set(preview, `status=${status ?? "missing"}`); continue
+      }
+      const iframe = preview.querySelector<HTMLIFrameElement>("iframe")
+      if (!iframe || !iframe.isConnected) {
+        stability.delete(preview); pending.set(preview, "iframe not mounted"); continue
+      }
+      const iframeStyle = window.getComputedStyle(iframe)
+      const iframeHeight = iframe.getBoundingClientRect().height
+      if (!isElementVisibleForParity(iframe, iframeStyle) || (Number.parseFloat(iframeStyle.opacity) || 0) < 0.99) {
+        stability.delete(preview); pending.set(preview, "iframe not revealed"); continue
+      }
+      const hasTrack = preview.querySelector('[data-slot="html-preview-scrollbar"]') !== null
+      if (preview.hasAttribute("data-expanded") && iframeHeight < HTML_PREVIEW_MAX_EXPANDED_HEIGHT_PX - 1 && hasTrack) {
+        stability.delete(preview)
+        pending.set(preview, `scrollbar track present at expanded height ${Math.round(iframeHeight)}px`)
+        continue
+      }
+      const expectsActions = htmlPreviewExpectsActions(preview)
+      const overlay = preview.querySelector('[data-slot="message-block-action-bar-overlay"]')
+      if (expectsActions) {
+        if (!overlay || !overlay.isConnected) {
+          stability.delete(preview); pending.set(preview, "expected action-bar overlay missing"); continue
+        }
+        if (!isElementVisibleForParity(overlay, window.getComputedStyle(overlay))) {
+          stability.delete(preview); pending.set(preview, "expected action-bar overlay hidden"); continue
+        }
+      }
+      const sig = `${Math.round(iframeHeight)}:${hasTrack ? 1 : 0}:${overlay ? window.getComputedStyle(overlay).paddingRight : "none"}`
+      const prev = stability.get(preview)
+      const count = prev && prev.sig === sig && prev.overlay === overlay ? prev.count + 1 : 1
+      stability.set(preview, { sig, overlay, count })
+      if (count < HTML_PREVIEW_STABLE_FRAMES) pending.set(preview, `stabilizing (${count}/${HTML_PREVIEW_STABLE_FRAMES})`)
+    }
+    if (pending.size === 0 || hasError || performance.now() >= deadline) break
+    await nextFrame()
+  }
+
+  for (const preview of tracked) {
+    const reason = pending.get(preview)
+    if (reason) {
+      violations.push(
+        previewViolation(
+          preview,
+          "readiness",
+          stage === "light" ? reason : "settled",
+          stage === "dark" ? reason : "not-checked",
+          `HTML preview failed to settle before ${stage} capture (${reason})`,
+        ),
+      )
+    } else {
+      overlays.set(preview, stability.get(preview)?.overlay ?? null)
+    }
+  }
+  return { tracked, overlays, violations }
+}
+
+export function checkHtmlPreviewOverlayContinuity(
+  light: SettledHtmlPreviews,
+  dark: SettledHtmlPreviews,
+  lightSnap: ThemeParitySnapshot,
+  darkSnap: ThemeParitySnapshot,
+): ThemeParityViolation[] {
+  const violations: ThemeParityViolation[] = []
+  for (const [preview, lightOverlay] of light.overlays.entries()) {
+    const expectsActions = htmlPreviewExpectsActions(preview)
+    const darkOverlay = dark.overlays.get(preview) ?? null
+    if (lightOverlay !== darkOverlay) {
+      const detail = darkOverlay === null
+        ? "HTML preview action-bar overlay disappeared between light and dark captures"
+        : lightOverlay === null
+          ? "HTML preview action-bar overlay appeared between light and dark captures"
+          : "HTML preview action-bar overlay element was replaced between light and dark captures"
+      violations.push(previewViolation(preview, "overlay", lightOverlay ? "present" : "missing", darkOverlay ? "present" : "missing", detail))
+      continue
+    }
+    if (expectsActions && lightOverlay === null) {
+      violations.push(previewViolation(preview, "overlay", "missing", "missing", "Expected HTML preview action-bar overlay missing in both light and dark captures"))
+      continue
+    }
+    if (lightOverlay !== null) {
+      const lv = lightSnap.elements.get(lightOverlay)?.visible === true
+      const dv = darkSnap.elements.get(lightOverlay)?.visible === true
+      if (expectsActions && (!lv || !dv)) {
+        violations.push(previewViolation(preview, "overlay", lv ? "visible" : "hidden", dv ? "visible" : "hidden", "Expected HTML preview action-bar overlay must be visible in both light and dark captures"))
+      } else if (lv !== dv) {
+        violations.push(previewViolation(preview, "overlay", lv ? "visible" : "hidden", dv ? "visible" : "hidden", "HTML preview action-bar overlay visibility changed between light and dark captures"))
+      }
+    }
+  }
+  for (const [preview, darkOverlay] of dark.overlays.entries()) {
+    if (!light.overlays.has(preview) && darkOverlay !== null) {
+      violations.push(previewViolation(preview, "overlay", "missing", "present", "HTML preview appeared between light and dark captures"))
+    }
+  }
   return violations
 }

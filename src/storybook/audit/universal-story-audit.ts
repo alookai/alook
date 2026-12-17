@@ -18,8 +18,10 @@ import {
 } from "./story-audit-collectors"
 import {
   captureThemeParitySnapshot,
+  checkHtmlPreviewOverlayContinuity,
   compareThemeParitySnapshots,
   installThemeParityTransitionFreeze,
+  settleHtmlPreviewsForParity,
   type ThemeParityViolation,
   type ThemeParityViolationKind,
 } from "./theme-parity-audit"
@@ -153,6 +155,7 @@ export type UniversalAuditOptions = {
   skipRoundedChildCornerClipCheck?: boolean
   skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
+  htmlPreviewSettleTimeoutMs?: number
   maxHitTestSamples?: number
   maxKeyboardFocusSamples?: number
   mountDurationMs?: number
@@ -167,6 +170,8 @@ const REQUIRED_THEME_TOKENS = [
   "--card",
   "--muted-foreground",
 ] as const
+
+const HTML_PREVIEW_DEFAULT_SETTLE_TIMEOUT_MS = 4_000
 
 const INTERACTIVE_SELECTOR = [
   "button:not(:disabled)",
@@ -646,10 +651,14 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       let lightParitySnapshot: ReturnType<typeof captureThemeParitySnapshot> | null = null
       let darkParitySnapshot: ReturnType<typeof captureThemeParitySnapshot> | null = null
       let initialParityViolations: ThemeParityViolation[] = []
+      const previewViolations: ThemeParityViolation[] = []
+      const previewTimeoutMs = options.htmlPreviewSettleTimeoutMs ?? HTML_PREVIEW_DEFAULT_SETTLE_TIMEOUT_MS
 
       const releaseFreeze = installThemeParityTransitionFreeze()
       try {
         await waitAnimationFrames(1)
+        const lightPreviews = await settleHtmlPreviewsForParity(root, "light", previewTimeoutMs)
+        previewViolations.push(...lightPreviews.violations)
         lightParitySnapshot = captureThemeParitySnapshot(root, surface)
 
         docEl.classList.add("dark")
@@ -657,8 +666,20 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
         docEl.setAttribute("data-tn-mode", "dark")
         await waitAnimationFrames(2)
 
+        const darkPreviews = await settleHtmlPreviewsForParity(root, "dark", previewTimeoutMs, lightPreviews.tracked)
+        previewViolations.push(...darkPreviews.violations)
         darkParitySnapshot = captureThemeParitySnapshot(root, surface)
-        initialParityViolations = compareThemeParitySnapshots(lightParitySnapshot, darkParitySnapshot)
+
+        if (lightPreviews.violations.length === 0 && darkPreviews.violations.length === 0) {
+          previewViolations.push(
+            ...checkHtmlPreviewOverlayContinuity(lightPreviews, darkPreviews, lightParitySnapshot, darkParitySnapshot),
+          )
+        }
+
+        initialParityViolations = [
+          ...previewViolations,
+          ...compareThemeParitySnapshots(lightParitySnapshot, darkParitySnapshot),
+        ]
       } finally {
         releaseFreeze()
       }
@@ -700,11 +721,14 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
 
         if (needsReversibilityCheck && lightParitySnapshot && darkParitySnapshot) {
           const lightAfterRestore = captureThemeParitySnapshot(root, surface)
-          themeParity.parityViolations = compareThemeParitySnapshots(
-            lightParitySnapshot,
-            darkParitySnapshot,
-            lightAfterRestore,
-          )
+          themeParity.parityViolations = [
+            ...previewViolations,
+            ...compareThemeParitySnapshots(
+              lightParitySnapshot,
+              darkParitySnapshot,
+              lightAfterRestore,
+            ),
+          ]
         } else {
           themeParity.parityViolations = initialParityViolations
         }

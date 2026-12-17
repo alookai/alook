@@ -11,7 +11,7 @@ type MockTimeline = {
 }
 
 let createMockTimeline: () => MockTimeline
-let currentTimeline: MockTimeline
+let currentTimeline: MockTimeline | undefined
 let onCompleteCb: (() => void) | null = null
 let clearSpy = vi.fn()
 let shouldFailLoad = false
@@ -44,6 +44,7 @@ describe("useConnectMachineReplay lifecycle", () => {
 
   beforeEach(() => {
     shouldFailLoad = false
+    currentTimeline = undefined
     onCompleteCb = null
     clearSpy = vi.fn()
     reducedMotionMatches = false
@@ -114,13 +115,16 @@ describe("useConnectMachineReplay lifecycle", () => {
     expect(figure).toHaveAttribute("data-demo-status", "static")
     emitIntersection(true)
 
-    await waitFor(() => expect(figure).toHaveAttribute("data-demo-status", "playing"))
-    expect(currentTimeline.play).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(figure).toHaveAttribute("data-demo-status", "playing")
+      expect(currentTimeline?.play).toHaveBeenCalledTimes(1)
+    })
+    const timeline = currentTimeline!
 
     // Manual pause -> button flips to Play, and offscreen/onscreen respects manual pause
     fireEvent.click(screen.getByRole("button", { name: "Pause Connect a machine replay" }))
     expect(figure).toHaveAttribute("data-demo-status", "paused")
-    expect(currentTimeline.pause).toHaveBeenCalled()
+    expect(timeline.pause).toHaveBeenCalled()
 
     emitIntersection(false)
     emitIntersection(true)
@@ -131,15 +135,15 @@ describe("useConnectMachineReplay lifecycle", () => {
     expect(figure).toHaveAttribute("data-demo-status", "playing")
 
     // Offscreen IntersectionObserver pauses automatically, returning onscreen resumes
-    const pauseCount = currentTimeline.pause.mock.calls.length
+    const pauseCount = timeline.pause.mock.calls.length
     emitIntersection(false)
     expect(figure).toHaveAttribute("data-demo-status", "paused")
-    expect(currentTimeline.pause.mock.calls.length).toBeGreaterThan(pauseCount)
+    expect(timeline.pause.mock.calls.length).toBeGreaterThan(pauseCount)
 
-    const playCount = currentTimeline.play.mock.calls.length
+    const playCount = timeline.play.mock.calls.length
     emitIntersection(true)
     expect(figure).toHaveAttribute("data-demo-status", "playing")
-    expect(currentTimeline.play.mock.calls.length).toBeGreaterThan(playCount)
+    expect(timeline.play.mock.calls.length).toBeGreaterThan(playCount)
 
     // Visibility change pauses when hidden and resumes when visible
     setDocumentHidden(true)
@@ -162,14 +166,14 @@ describe("useConnectMachineReplay lifecycle", () => {
     act(() => { onCompleteCb?.() })
     expect(figure).toHaveAttribute("data-demo-status", "ended")
     fireEvent.click(screen.getByRole("button", { name: "Play Connect a machine replay" }))
-    expect(currentTimeline.restart).toHaveBeenCalledTimes(1)
+    expect(timeline.restart).toHaveBeenCalledTimes(1)
     expect(figure).toHaveAttribute("data-demo-status", "playing")
 
     fireEvent.click(screen.getByRole("button", { name: "Replay Connect a machine" }))
-    expect(currentTimeline.restart).toHaveBeenCalledTimes(2)
+    expect(timeline.restart).toHaveBeenCalledTimes(2)
 
     unmount()
-    expect(currentTimeline.kill).toHaveBeenCalled()
+    expect(timeline.kill).toHaveBeenCalled()
   })
 
   it("keeps button and playback synced when collapsed during in-flight load and re-expanded", async () => {
@@ -180,13 +184,15 @@ describe("useConnectMachineReplay lifecycle", () => {
     // Collapse immediately before dynamic import microtask resolves
     rerender(<FaqConnectMachineReplay active={false} />)
 
-    await waitFor(() => expect(currentTimeline?.progress).toHaveBeenCalledWith(0.001, false))
-    expect(figure).toHaveAttribute("data-demo-status", "paused")
-    expect(screen.getByRole("button", { name: "Play Connect a machine replay" })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(currentTimeline?.progress).toHaveBeenCalledWith(0.001, false)
+      expect(figure).toHaveAttribute("data-demo-status", "paused")
+      expect(screen.getByRole("button", { name: "Play Connect a machine replay" })).toBeInTheDocument()
+    })
 
     // Re-expand -> timeline plays AND button flips to Pause
     rerender(<FaqConnectMachineReplay active={true} />)
-    expect(currentTimeline.play).toHaveBeenCalled()
+    expect(currentTimeline?.play).toHaveBeenCalled()
     expect(figure).toHaveAttribute("data-demo-status", "playing")
     expect(screen.getByRole("button", { name: "Pause Connect a machine replay" })).toBeInTheDocument()
   })
@@ -207,7 +213,7 @@ describe("useConnectMachineReplay lifecycle", () => {
 
     // Toggle reduced motion ON mid-session -> kills timeline and clears inline styles
     setReducedMotion(true)
-    expect(currentTimeline.kill).toHaveBeenCalled()
+    expect(currentTimeline?.kill).toHaveBeenCalled()
     expect(clearSpy).toHaveBeenCalledTimes(1)
     expect(figure).toHaveAttribute("data-demo-status", "static")
   })
