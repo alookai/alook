@@ -437,26 +437,30 @@ export function useComposerController(
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable
     if (!editor || currentEditable === active) return
-    // On mobile viewports or hidden mobile surfaces, defer ProseMirror's
-    // `setEditable` past paint (rAF -> macrotask) so its `DOMObserver.stopped()`
-    // / `Selection.from()` read never forces a synchronous UpdateLayoutTree
-    // against a freshly mutated mobile shell.
+    // On real viewports, defer ProseMirror's `setEditable` past transition paint
+    // frames so its `DOMObserver.stopped()` / `Selection.from()` read never
+    // forces a synchronous UpdateLayoutTree against a mutated shell.
     const isMobileViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 640
     if (
       isMobileViewport
       || (!active && editor.view?.dom?.closest?.("[hidden], [data-mobile-page-active='false']") != null)
     ) {
+      let secondFrameId: number | null = null
       let postFrameTimer: ReturnType<typeof setTimeout> | null = null
-      const frameId = window.requestAnimationFrame(() => {
-        postFrameTimer = setTimeout(() => {
-          postFrameTimer = null
-          if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== active) {
-            editor.setEditable(active, false)
-          }
-        }, 0)
+      const firstFrameId = window.requestAnimationFrame(() => {
+        secondFrameId = window.requestAnimationFrame(() => {
+          secondFrameId = null
+          postFrameTimer = setTimeout(() => {
+            postFrameTimer = null
+            if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== active) {
+              editor.setEditable(active, false)
+            }
+          }, isMobileViewport ? 60 : 0)
+        })
       })
       return () => {
-        window.cancelAnimationFrame(frameId)
+        window.cancelAnimationFrame(firstFrameId)
+        if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
         if (postFrameTimer !== null) clearTimeout(postFrameTimer)
       }
     }

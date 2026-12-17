@@ -81,11 +81,12 @@ export function useStaggeredMobileInert(isMobileDetail: boolean): {
   })
   // Returning to list hides `main` immediately (~0 recalc), so rail+userBar
   // clear `inert` on frame 0 (stage 2) and sidebar clears on frame 1 (stage 3).
-  // Entering detail starts at stage 0 so frame 0 paints `main` and frame 1
-  // finishes message-list expansion before rail (frame 2) and sidebar (frame 3)
-  // toggle `inert`.
+  // Entering detail on a real mobile viewport (< 640px) starts at stage 0 so
+  // frame 0 paints `main` and frame 1 expands rows before rail (frame 2) and
+  // sidebar (frame 3) toggle `inert`; non-mobile viewports settle immediately.
   if (state.target !== isMobileDetail) {
-    setState({ target: isMobileDetail, stage: isMobileDetail ? 0 : 2 })
+    const isNarrowViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 640
+    setState({ target: isMobileDetail, stage: isMobileDetail ? (isNarrowViewport ? 0 : 3) : 2 })
   }
   useEffect(() => {
     if (state.stage >= 3) return
@@ -107,14 +108,24 @@ export function useStaggeredMobileInert(isMobileDetail: boolean): {
 // Defer offscreen overscan rows by one animation frame after a warm scope
 // switch (or warm mobile remount when `deferInitial` is true), keeping 100% of
 // visible viewport rows painted on frame 0 and full overscan from frame 1 onward.
-export function useWarmSwitchDeferredOverscan(scopeKey: string, deferInitial = false): boolean {
-  const [settledScope, setSettledScope] = useState<string | null>(() => (deferInitial ? null : scopeKey))
+export function useWarmSwitchDeferredOverscan(scopeKey: string, deferFrames: 0 | 1 | 2 = 0): boolean {
+  const [settledScope, setSettledScope] = useState<string | null>(() => (deferFrames > 0 ? null : scopeKey))
   const overscanReady = settledScope === scopeKey
   useEffect(() => {
     if (overscanReady) return
-    const frameId = window.requestAnimationFrame(() => setSettledScope(scopeKey))
-    return () => window.cancelAnimationFrame(frameId)
-  }, [overscanReady, scopeKey])
+    let secondFrameId: number | null = null
+    const firstFrameId = window.requestAnimationFrame(() => {
+      if (deferFrames < 2) { setSettledScope(scopeKey); return }
+      secondFrameId = window.requestAnimationFrame(() => {
+        secondFrameId = null
+        setSettledScope(scopeKey)
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(firstFrameId)
+      if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
+    }
+  }, [deferFrames, overscanReady, scopeKey])
   return overscanReady
 }
 

@@ -39,6 +39,7 @@ export type ScrollBridgeControl = {
   shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
   getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
   isInitialTailPending?: () => boolean
+  onBeforeVirtualizerScroll?: () => void
 }
 
 function leadingStateOf(items: FlatItem[]): "hidden" | "loading" | "hero" | null {
@@ -714,6 +715,7 @@ function createScrollEngine(
     syncIndicators(true)
   }
 
+  let activePreScroll: (() => void) | null = null
   const scrollBridgeControl: ScrollBridgeControl = {
     writeFencedScrollTop(top, behavior) {
       const root = getRoot()
@@ -745,18 +747,10 @@ function createScrollEngine(
       if (!root) return
       const geo = readGeometry(root)
       if (geo.clientHeight <= 0 || geo.clientWidth <= 0) return
-      if (isUpwardScrollAwayFromTail(root, lastGeometry, geo)) {
-        detach(true, "user")
-        snapshotGeometry(root, geo)
-        return
-      }
-      const maxScroll = Math.max(0, geo.scrollHeight - geo.clientHeight)
-      const target = Math.max(0, maxScroll - state.tailOffsetPx)
-      if (Math.abs(geo.scrollTop - target) > 0.5) {
-        writeScrollTopToRoot(root, target, false, true, geo)
-      } else {
-        snapshotGeometry(root, geo)
-      }
+      if (isUpwardScrollAwayFromTail(root, lastGeometry, geo)) { detach(true, "user"); snapshotGeometry(root, geo); return }
+      const target = Math.max(0, Math.max(0, geo.scrollHeight - geo.clientHeight) - state.tailOffsetPx)
+      if (Math.abs(geo.scrollTop - target) > 0.5) writeScrollTopToRoot(root, target, false, true, geo)
+      else snapshotGeometry(root, geo)
       recordSyncedLayout(root, prevFirstKey, prevTailKey)
     },
     shouldAdjustScrollPositionOnItemSizeChange(item, delta, scrollOffset) {
@@ -785,12 +779,8 @@ function createScrollEngine(
       if (prevFirstKey === null || currentFirstKey === null || prevFirstKey === currentFirstKey) return null
       return state.anchor.anchorKey ?? state.anchor.anchorId
     },
-    isInitialTailPending() {
-      return !entryResolved
-        && pendingInitialResizeSync
-        && !props.initialPositionMessageId
-        && !props.scrollToMessageId
-    },
+    isInitialTailPending() { return !entryResolved && pendingInitialResizeSync && !props.initialPositionMessageId && !props.scrollToMessageId },
+    onBeforeVirtualizerScroll() { activePreScroll?.() },
   }
 
   return {
@@ -1144,7 +1134,9 @@ function createScrollEngine(
           flushScrollBookkeeping()
         })
       }
+      let scrollHandledInPrePass = false
       const onScroll = () => {
+        if (scrollHandledInPrePass) { scrollHandledInPrePass = false; return }
         readingAnchorRetryCount = 0
         if (!props.visible) return
         const geo = readGeometry(root)
@@ -1269,6 +1261,11 @@ function createScrollEngine(
       const onPointerUp = (ev: PointerEvent) => { const entry = activePointers.get(ev.pointerId); if (!entry) return; activePointers.delete(ev.pointerId); if ((entry.draggedUp || entry.draggedDown) && activePointers.size === 0) tryReattach(entry.draggedDown, true) }
       const onBlur = () => { activeTouch = null; activePointers.clear() }
 
+      activePreScroll = () => {
+        if (!alive || !root.isConnected) return
+        scrollHandledInPrePass = false; onScroll(); scrollHandledInPrePass = true
+        queueMicrotask(() => { scrollHandledInPrePass = false })
+      }
       const ac = new AbortController()
       const opts = { signal: ac.signal }
       const passive = { passive: true, signal: ac.signal }
@@ -1367,7 +1364,7 @@ function createScrollEngine(
       if (pendingReadReady) scheduleFrame()
 
       return () => {
-        alive = false
+        alive = false; activePreScroll = null; scrollHandledInPrePass = false
         ac.abort()
         ro.disconnect(); mo.disconnect(); footerMo?.disconnect()
         activeTouch = null; activePointers.clear(); clearSmoothSnapTimer(); cancelScrollBookkeeping()

@@ -726,7 +726,6 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
         anchor={pointAnchor}
         positionMethod="fixed"
         disableAnchorTracking
-        finalFocus={false}
         data-alook-profile-card-popover=""
         aria-label={`${name} profile`}
         side="right"

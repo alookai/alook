@@ -174,48 +174,54 @@ describe("useStaggeredMobileInert", () => {
   })
 
   it("starts settled on cold mount and staggers rail then sidebar across frames on transitions", () => {
-    const { callbacks, cancelSpy, flush } = stubRaf()
+    const prevWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+    try {
+      const { callbacks, cancelSpy, flush } = stubRaf()
 
-    function InertHarness({ detail }: { detail: boolean }) {
-      const { railInert, sidebarInert } = useStaggeredMobileInert(detail)
-      return createElement("div", {
-        "data-testid": "inert-state",
-        "data-rail": String(railInert),
-        "data-sidebar": String(sidebarInert),
-      })
+      function InertHarness({ detail }: { detail: boolean }) {
+        const { railInert, sidebarInert } = useStaggeredMobileInert(detail)
+        return createElement("div", {
+          "data-testid": "inert-state",
+          "data-rail": String(railInert),
+          "data-sidebar": String(sidebarInert),
+        })
+      }
+
+      const view = render(createElement(InertHarness, { detail: true }))
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
+      expect(callbacks.size).toBe(0)
+
+      view.rerender(createElement(InertHarness, { detail: false }))
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
+
+      act(flush)
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+      view.rerender(createElement(InertHarness, { detail: true }))
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+      act(flush)
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+      act(flush)
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+      act(flush)
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
+
+      view.rerender(createElement(InertHarness, { detail: false }))
+      view.unmount()
+      expect(cancelSpy).toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth })
     }
-
-    const view = render(createElement(InertHarness, { detail: true }))
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
-    expect(callbacks.size).toBe(0)
-
-    view.rerender(createElement(InertHarness, { detail: false }))
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
-
-    act(flush)
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
-
-    view.rerender(createElement(InertHarness, { detail: true }))
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
-
-    act(flush)
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
-
-    act(flush)
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
-
-    act(flush)
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
-    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
-
-    view.rerender(createElement(InertHarness, { detail: false }))
-    view.unmount()
-    expect(cancelSpy).toHaveBeenCalled()
   })
 })

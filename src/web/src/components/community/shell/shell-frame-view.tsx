@@ -353,8 +353,6 @@ export function ShellFrameView({
     userBarActiveExtension,
   ])
   const userBarClearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
-  const [allowMeMobilePage, setAllowMeMobilePage] = useState(breakpoint === "mobile")
-  if (breakpoint === "mobile" && !allowMeMobilePage) setAllowMeMobilePage(true)
   const main = useMemo(() => {
     const content = mainKind === "dm-route" ? (
       <CommunityChunkErrorBoundary
@@ -371,12 +369,12 @@ export function ShellFrameView({
     ) : mainKind === "keep" ? children : (
       <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
     )
-    const isMeDetail = allowMeMobilePage && mainKind !== "dm-route" && surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
+    const isMeDetail = mainKind !== "dm-route" && surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
     const meDetailParentPath = modulePlan.route === "me-thread-detail" ? workThreadsHref() : "/c/me"
     return isMeDetail
-      ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
+      ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath} desktopPassthrough>{content}</MobilePage>
       : content
-  }, [allowMeMobilePage, children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>

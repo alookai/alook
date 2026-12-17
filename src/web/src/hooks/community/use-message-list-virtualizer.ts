@@ -165,8 +165,8 @@ export function useMessageListVirtualizer({
   const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
   const compactInitialRowLimit = useCompactInitialWindow(Boolean(compactOverscan), scopeKey)
-  const deferMobileWarmOverscan = initialObserved.hasObserved && initialObserved.rect.width > 0 && initialObserved.rect.width < 640
-  const warmSwitchOverscanReady = useWarmSwitchDeferredOverscan(scopeKey, deferMobileWarmOverscan)
+  const warmDeferFrames: 0 | 1 | 2 = typeof window !== "undefined" && window.innerWidth > 0 ? (window.innerWidth < 640 ? 1 : initialObserved.hasObserved ? 2 : 0) : 0
+  const warmSwitchOverscanReady = useWarmSwitchDeferredOverscan(scopeKey, warmDeferFrames)
   // On warm tail mounts with a verified viewport rect, defer attaching
   // scrollElement by one frame so `_willUpdate()` skips synchronous reads.
   const [scrollElementAttached, setScrollElementAttached] = useState(() => {
@@ -510,7 +510,10 @@ export function useMessageListVirtualizer({
           cb(currentTop, false)
         }
       }
-      const unsub = observeElementOffset(instance, (offset) => cb(offset, false))
+      const unsub = observeElementOffset(instance, (offset, isScrolling) => {
+        if (isScrolling) scrollBridgeControlRef.current?.onBeforeVirtualizerScroll?.()
+        cb(offset, false)
+      })
       return () => {
         if (syncOffsetCbRef.current === cb) syncOffsetCbRef.current = null
         unsub?.()
@@ -528,6 +531,7 @@ export function useMessageListVirtualizer({
       const root = getScrollElement()
       const adjustment = options.adjustments ?? 0
       const target = adjustment !== 0 && root ? root.scrollTop + adjustment : offset + adjustment
+      if (adjustment === 0 && instance.scrollOffset !== null && Math.abs(instance.scrollOffset - target) <= 0.5) return
       if (adjustment === 0 && root && Math.abs(root.scrollTop - target) <= 0.5) {
         return
       }
@@ -547,15 +551,16 @@ export function useMessageListVirtualizer({
     [getScrollElement],
   )
 
+  const frameRowLimit = compactInitialRowLimit ?? (!warmSwitchOverscanReady ? 6 : null)
   const rangeExtractor = useCallback(
     (range: Range) => {
       let base: number[]
-      if (compactInitialRowLimit !== null && range.count > compactInitialRowLimit) {
+      if (frameRowLimit !== null && range.count > frameRowLimit) {
         const visibleStart = Math.max(0, range.startIndex)
         const visibleEnd = Math.min(range.count - 1, range.endIndex)
         const topAnchored = hasInitialPositionTarget || (visibleStart === 0 && visibleEnd < range.count - 1)
-        const from = topAnchored ? visibleStart : Math.max(visibleStart, visibleEnd - compactInitialRowLimit + 1)
-        const to = topAnchored ? Math.min(visibleEnd, visibleStart + compactInitialRowLimit - 1) : visibleEnd
+        const from = topAnchored ? visibleStart : Math.max(visibleStart, visibleEnd - frameRowLimit + 1)
+        const to = topAnchored ? Math.min(visibleEnd, visibleStart + frameRowLimit - 1) : visibleEnd
         base = []
         for (let idx = from; idx <= to; idx += 1) base.push(idx)
       } else {
@@ -577,7 +582,7 @@ export function useMessageListVirtualizer({
       }
       return merged
     },
-    [compactInitialRowLimit, hasInitialPositionTarget, pinnedIndexes],
+    [frameRowLimit, hasInitialPositionTarget, pinnedIndexes],
   )
 
   const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
@@ -680,7 +685,7 @@ export function useMessageListVirtualizer({
               const cacheKey = (heightCacheRef.current.resolveItemCacheKey ?? defaultResolveItemCacheKey)(item)
               const cached = cacheKey !== null && widthBucket !== undefined ? getCached?.(scopeKeyRef.current, cacheKey, widthBucket) : undefined
               const m = cached === undefined && isActivelyScrolled ? virtualizer.measurementsCache[idx] : undefined
-              const isFarOffscreen = Boolean(m && (m.end <= scrollOffset! - 80 || m.start >= scrollOffset! + observedRect!.height + 80))
+              const isFarOffscreen = Boolean(m && (m.end <= scrollOffset! - 260 || m.start >= scrollOffset! + observedRect!.height + 80))
               if (cached !== undefined && cached > 0) size = cached
               else if ((!isFirstRowBatchForScope && idx >= prevItemsRef.current.length) || isFarOffscreen) {
                 size = heightCacheRef.current.resolveItemSize(scopeKeyRef.current, item, widthBucket)
