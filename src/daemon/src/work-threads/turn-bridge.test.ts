@@ -550,10 +550,10 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
 
   it("marks multi-line and >200-char/multi-byte Bash commands non-read-only in TurnStreamBridge so NO_REPLY turns are never dropped (P1-1)", () => {
     const cases = [
-      { command: "$ALOOK_CLI channel history --target /Alook#5620/general --limit 5\n$ALOOK_CLI message send --target /Alook#5620/general --stdin <<< 'done'" },
+      { command: "$ALOOK_CLI channel history --target /demo#1234/general --limit 5\n$ALOOK_CLI message send --target /demo#1234/general --stdin <<< 'done'" },
       { command: "git status\nrm -rf ./dist" },
       { command: `$ALOOK_CLI inbox pull ${"--opt ".repeat(40)}--ack a7f2` },
-      { command: `rg ${"中".repeat(175)} && rm -rf /tmp/x` },
+      { command: `rg ${"\u2014".repeat(175)} && rm -rf /tmp/x` },
       { command: "find . -fprint /tmp/out" },
       { command: "git diff --output=/tmp/patch" },
     ];

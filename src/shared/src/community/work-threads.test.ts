@@ -253,10 +253,10 @@ describe("work-threads inline HTML prompt & rules", () => {
   });
 
   it("fails closed on multi-line, >200-char truncated, find file-writing, and git diff --output commands (P1-1)", () => {
-    const multiLineCli = "$ALOOK_CLI channel history --target /Alook#5620/general --limit 5\n$ALOOK_CLI message send --target /Alook#5620/general --stdin <<< 'done'";
+    const multiLineCli = "$ALOOK_CLI channel history --target /demo#1234/general --limit 5\n$ALOOK_CLI message send --target /demo#1234/general --stdin <<< 'done'";
     const multiLineRm = "git status\nrm -rf ./dist";
     const over200Ack = `$ALOOK_CLI inbox pull ${"--flag ".repeat(35)}--ack a7f2`;
-    const over200Chain = `$ALOOK_CLI channel history --target /Alook#5620/${"a".repeat(180)} && rm -rf /tmp/x`;
+    const over200Chain = `$ALOOK_CLI channel history --target /demo#1234/${"a".repeat(180)} && rm -rf /tmp/x`;
 
     for (const rawCmd of [
       multiLineCli,
