@@ -5,6 +5,7 @@ import * as crypto from "node:crypto";
 export interface EnsurePrivateDirOptions {
   label?: string;
   allowMissing?: boolean;
+  rejectWritable?: boolean;
   createError?: (reason: "not_dir" | "owner" | "writable" | "mode", defaultMessage: string) => Error;
 }
 
@@ -15,11 +16,13 @@ export function ensurePrivateDir(dir: string, options: EnsurePrivateDirOptions =
   };
   const verify = (stat: fs.Stats, tighten: boolean): void => {
     if (stat.isSymbolicLink() || !stat.isDirectory()) fail("not_dir", `refusing non-directory ${label}: ${dir}`);
-    if (process.platform === "win32") return;
-    if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+    if (process.platform === "win32" || typeof process.getuid !== "function") return;
+    if (stat.uid !== process.getuid()) {
       fail("owner", `${label} is not owned by current user: ${dir}`);
     }
-    if ((stat.mode & 0o022) !== 0) fail("writable", `refusing group/world-writable ${label}: ${dir}`);
+    if (options.rejectWritable && (stat.mode & 0o022) !== 0) {
+      fail("writable", `refusing group/world-writable ${label}: ${dir}`);
+    }
     if ((stat.mode & 0o077) !== 0) {
       if (!tighten) fail("mode", `${label} failed 0700 ownership check: ${dir}`);
       fs.chmodSync(dir, 0o700);

@@ -118,7 +118,7 @@ async function prepareUnixSocketPath(
     return false;
   }
   try {
-    ensurePrivateDir(parentDir, { label: "local bridge parent dir" });
+    ensurePrivateDir(parentDir, { label: "local bridge parent dir", rejectWritable: true });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code) throw err;
     logger?.warn(err instanceof Error ? err.message : String(err), { socketPath });

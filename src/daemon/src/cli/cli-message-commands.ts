@@ -174,6 +174,7 @@ export async function resolvePrivateAttachmentDownloadBaseDir(
   const dir = pathMod.resolve(root, "downloads");
   const opts = {
     label: "download root",
+    rejectWritable: true,
     createError: (reason: string, msg: string) =>
       new CliError(
         reason === "not_dir"

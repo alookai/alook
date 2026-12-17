@@ -84,7 +84,7 @@ function parseBearer(authHeader: string | undefined): string | null {
   return token.length > 0 && !/[\r\n]/.test(token) ? token : null;
 }
 
-const VOUCHER_DIR_OPTS = { label: "voucher path" } as const;
+const VOUCHER_DIR_OPTS = { label: "voucher path", rejectWritable: true } as const;
 
 function writeVoucherFileStrict(voucherFile: string, voucher: string): void {
   fs.writeFileSync(voucherFile, voucher, { mode: 0o600, flag: "wx" });

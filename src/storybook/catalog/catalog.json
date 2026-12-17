@@ -668,7 +668,8 @@
       "application": "Web",
       "candidates": [
         "SignInEmailField",
-        "SignInOtpField"
+        "SignInOtpField",
+        "SignInPasswordField"
       ],
       "kind": "composition",
       "examples": [
