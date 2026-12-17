@@ -34,11 +34,11 @@ const mocks = vi.hoisted(() => ({
   createDm: vi.fn(),
   toastApiError: vi.fn(),
   registry: null as {
-    accountId: string
+    accountId: string | null
     runtime: {
       ws: ReturnType<typeof createCommunityWsStore>
       ui: {
-        get: () => { uiHandlers: { navigatePath: (href: string) => void } }
+        get: () => { uiHandlers: { navigatePath?: (href: string) => void } }
         actions: { setCurrentChannelId: (id: string | null) => void }
       }
     }
@@ -949,8 +949,9 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     const { patchWorkThreadCacheSafe } = await import("@/lib/community/ws/work-events")
     const { createCommunityDbRegistry, registerCommunityDbRegistry } = await import("@/lib/community-db/collections")
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    mocks.registry = createCommunityDbRegistry(client, "u-owner")
-    registerCommunityDbRegistry(mocks.registry)
+    const registry = createCommunityDbRegistry(client, "u-owner")
+    mocks.registry = registry
+    registerCommunityDbRegistry(registry)
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
     mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
       { channelId: "wt-1", title: "Run 1", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
