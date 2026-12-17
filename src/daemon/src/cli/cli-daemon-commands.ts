@@ -44,7 +44,7 @@ export function registerDaemonCommands(program: Command): void {
   );
 
   silentCommand(daemon, "start", "start the daemon (connects to server, manages agent lifecycles)")
-    .option("--machine-key <key>", "machine key for first-time pairing")
+    .option("--machine-key <key>", "machine key for first-time pairing (or ALOOK_MACHINE_KEY env)")
     .option("--id <machineId>", "restart a previously paired machine by id")
     .option("--server-url <url>", "server HTTP URL (or ALOOK_SERVER_URL; defaults to production)")
     .option("--ws-url <url>", "server WebSocket URL (or ALOOK_SERVER_WS_URL; defaults to production)")
@@ -52,9 +52,11 @@ export function registerDaemonCommands(program: Command): void {
     .option("--foreground", "run in the current process and tee daemon logs to the terminal")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const machineKey = localOpts.machineKey as string | undefined;
+      const explicitMachineKey = localOpts.machineKey as string | undefined;
       const id = localOpts.id as string | undefined;
-      if ((!machineKey && !id) || (machineKey && id)) {
+      const envMachineKey = !id ? process.env.ALOOK_MACHINE_KEY?.trim() || undefined : undefined;
+      const machineKey = explicitMachineKey ?? envMachineKey;
+      if ((!machineKey && !id) || (explicitMachineKey && id)) {
         throw new CliError("daemon start requires exactly one of --machine-key <key> or --id <machineId>");
       }
       const { daemonStart, daemonStartById } = await import("./daemon-start.js");

@@ -2,9 +2,10 @@ import { SELF_HOSTED_SERVICES } from "./service-topology.js";
 import type { DevPortProfile } from "@alook/shared";
 import { spawn, execSync, type ChildProcess } from "child_process";
 import { join } from "path";
-import { openSync, mkdirSync, closeSync } from "fs";
+import { openSync, closeSync } from "fs";
 import { resolveMode } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
+import { ensurePrivateDir } from "./secrets.js";
 import { writePids, readPids, isAlive, clearPids } from "./pid.js";
 import { wranglerProcess } from "./wrangler.js";
 
@@ -18,7 +19,7 @@ const isDevMode =
 
 function logDir(): string {
   const dir = join(SELF_HOSTED_DIR, "logs");
-  mkdirSync(dir, { recursive: true });
+  ensurePrivateDir(dir);
   return dir;
 }
 
@@ -110,18 +111,25 @@ export async function startServices(ports: DevPortProfile, opts: StartOptions = 
   const foreground = opts.foreground ?? false;
   console.log(`Starting services${foreground ? " (foreground)" : ""}...`);
 
-  const persistTo = ["--persist-to", join(SELF_HOSTED_DIR, "web", ".wrangler", "state")];
+  ensurePrivateDir(SELF_HOSTED_DIR);
+  const persistStateDir = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
+  ensurePrivateDir(persistStateDir);
+  const persistTo = ["--persist-to", persistStateDir];
+  const enableDebugInspector = process.env.ALOOK_SELF_HOSTED_DEBUG === "1";
   const processes = SELF_HOSTED_SERVICES.map((service) => {
     const extraApiFlags = service.key === "api" ? ["--infer-origin-from-routes=false"] : [];
+    const inspectorFlags = enableDebugInspector
+      ? ["--inspector-port", String(service.inspectorPort)]
+      : [];
     if (isDevMode) {
       const args = service.key === "web"
         ? ["next", "dev", "--port", String(ports.web)]
-        : ["wrangler", "dev", "--local", "--port", String(ports[service.key]), ...extraApiFlags, ...persistTo];
+        : ["wrangler", "dev", "--local", "--port", String(ports[service.key]), ...inspectorFlags, ...extraApiFlags, ...persistTo];
       return { service, command: "npx", args, cwd: join(process.env.ALOOK_PROJECT_ROOT!, "src", service.directory) };
     }
     return {
       service,
-      ...wranglerProcess(["dev", "--local", "--port", String(ports[service.key]), ...extraApiFlags, ...persistTo]),
+      ...wranglerProcess(["dev", "--local", "--port", String(ports[service.key]), ...inspectorFlags, ...extraApiFlags, ...persistTo]),
       cwd: join(SELF_HOSTED_DIR, service.directory),
     };
   });

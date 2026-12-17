@@ -83,6 +83,64 @@ function parseBearer(authHeader: string | undefined): string | null {
   return token.length > 0 && !/[\r\n]/.test(token) ? token : null;
 }
 
+function assertPrivateDir(dirPath: string): void {
+  let existing: fs.Stats | null = null;
+  try {
+    existing = fs.lstatSync(dirPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error(`CredentialBroker: refusing non-directory voucher path: ${dirPath}`);
+    }
+    if (process.platform !== "win32") {
+      if (typeof process.getuid === "function" && existing.uid !== process.getuid()) {
+        throw new Error(`CredentialBroker: voucher directory not owned by current user: ${dirPath}`);
+      }
+      if ((existing.mode & 0o022) !== 0) {
+        throw new Error(`CredentialBroker: refusing group/world-writable voucher directory: ${dirPath}`);
+      }
+      if ((existing.mode & 0o077) !== 0) {
+        fs.chmodSync(dirPath, 0o700);
+      }
+    }
+    return;
+  }
+  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    fs.chmodSync(dirPath, 0o700);
+  }
+  const created = fs.lstatSync(dirPath);
+  if (created.isSymbolicLink() || !created.isDirectory()) {
+    throw new Error(`CredentialBroker: refusing non-directory voucher path: ${dirPath}`);
+  }
+  if (
+    process.platform !== "win32"
+    && ((created.mode & 0o077) !== 0
+      || (typeof process.getuid === "function" && created.uid !== process.getuid()))
+  ) {
+    throw new Error(`CredentialBroker: voucher directory failed 0700 ownership check: ${dirPath}`);
+  }
+}
+
+function writeVoucherFileStrict(voucherFile: string, voucher: string): void {
+  fs.writeFileSync(voucherFile, voucher, { mode: 0o600, flag: "wx" });
+  if (process.platform !== "win32") {
+    fs.chmodSync(voucherFile, 0o600);
+  }
+}
+
+function removeDirectoryIfReal(dirPath: string): void {
+  try {
+    const stat = fs.lstatSync(dirPath);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+    fs.rmSync(dirPath, { recursive: true, force: true });
+  } catch {
+    // ignore missing or already removed
+  }
+}
+
 export class CredentialBroker {
   private readonly registrations = new Map<string, InternalRegistration>();
   private readonly voucherPrefix: string;
@@ -97,16 +155,20 @@ export class CredentialBroker {
     this.voucherPrefix = config.voucherPrefix ?? "vch_";
     this.clientLabel = config.clientLabel ?? "cli";
     this.headerNames = config.headerNames ?? DEFAULT_HEADER_NAMES;
-    this.voucherDir = config.voucherDir ?? path.join(os.tmpdir(), "agent-vouchers");
+    this.voucherDir = config.voucherDir ?? path.join(os.homedir(), ".alook", "vouchers");
   }
 
   mint(agentId: string, launchId: string, capabilities: Capability[], runnerKey: string): VoucherRegistration {
     if (!runnerKey) throw new Error("CredentialBroker.mint: runnerKey is required (per-agent tier-2 credential)");
     const voucher = randomVoucher(this.voucherPrefix);
+    assertPrivateDir(this.voucherDir);
     const dir = path.join(this.voucherDir, sanitizeIdSegment(agentId));
-    fs.mkdirSync(dir, { recursive: true });
-    const voucherFile = path.join(dir, `${sanitizeIdSegment(launchId)}.token`);
-    fs.writeFileSync(voucherFile, voucher, { mode: 0o600 });
+    assertPrivateDir(dir);
+    const voucherFile = path.join(
+      dir,
+      `${sanitizeIdSegment(launchId)}-${crypto.randomBytes(6).toString("hex")}.token`,
+    );
+    writeVoucherFileStrict(voucherFile, voucher);
 
     this.registrations.set(voucher, {
       agentId,
@@ -130,10 +192,11 @@ export class CredentialBroker {
     // Keep each clone voucher in its own isolated directory outside `<voucherDir>/<agentId>`
     // so `dirname(ALOOK_PROXY_TOKEN_FILE)` never exposes the main bot's or other bots' vouchers.
     const cloneRootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-clones`);
+    assertPrivateDir(cloneRootDir);
     const dir = path.join(cloneRootDir, launchId);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    assertPrivateDir(dir);
     const voucherFile = path.join(dir, "voucher.token");
-    fs.writeFileSync(voucherFile, voucher, { mode: 0o600 });
+    writeVoucherFileStrict(voucherFile, voucher);
     const defaultCloneCaps: Capability[] = ["read", "attach", "server", "friend", "profile"];
     const allowedSet = allowedCapabilities ? new Set(allowedCapabilities) : null;
     const capabilities: Capability[] = allowedSet
@@ -156,10 +219,11 @@ export class CredentialBroker {
     const voucher = randomVoucher(this.voucherPrefix);
     const launchId = `work-${sanitizeIdSegment(channelId)}-${crypto.randomBytes(4).toString("hex")}`;
     const rootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-work-threads`);
+    assertPrivateDir(rootDir);
     const dir = path.join(rootDir, launchId);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    assertPrivateDir(dir);
     const voucherFile = path.join(dir, "voucher.token");
-    fs.writeFileSync(voucherFile, voucher, { mode: 0o600 });
+    writeVoucherFileStrict(voucherFile, voucher);
     const capabilities: Capability[] = ["read", "attach", "send", "server", "friend", "profile"];
     const workThread: WorkThreadVoucherIdentity = { channelId };
     this.registrations.set(voucher, {
@@ -180,7 +244,7 @@ export class CredentialBroker {
     try {
       fs.rmSync(reg.voucherFile, { force: true });
       if (reg.clone || reg.workThread) {
-        fs.rmSync(path.dirname(reg.voucherFile), { recursive: true, force: true });
+        removeDirectoryIfReal(path.dirname(reg.voucherFile));
       }
     } catch {
       // ignore
@@ -229,11 +293,7 @@ export class CredentialBroker {
       for (const entry of fs.readdirSync(rootDir)) {
         if (!entry.startsWith(prefix)) continue;
         if (!/^[0-9a-f]{8}$/.test(entry.slice(prefix.length))) continue;
-        try {
-          fs.rmSync(path.join(rootDir, entry), { recursive: true, force: true });
-        } catch {
-          // ignore
-        }
+        removeDirectoryIfReal(path.join(rootDir, entry));
       }
     } catch {
       // ignore missing rootDir

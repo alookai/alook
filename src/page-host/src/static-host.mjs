@@ -837,11 +837,16 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     if (invalidateMatch && request.method === "POST") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
       const artifactId = invalidateMatch[1];
-      const prev = await readR2Json(env.PAGES_BUCKET, `pages/${artifactId}/public.json`);
-      await Promise.all([
-        env.PAGES_BUCKET.delete(`pages/${artifactId}/public.json`).catch(() => {}),
-        prev?.tokenHash ? env.PAGES_BUCKET.delete(`pages/_public/${prev.tokenHash}.json`).catch(() => {}) : Promise.resolve(),
-      ]);
+      let prev;
+      try {
+        prev = await readR2Json(env.PAGES_BUCKET, `pages/${artifactId}/public.json`);
+        await Promise.all([
+          env.PAGES_BUCKET.delete(`pages/${artifactId}/public.json`),
+          prev?.tokenHash ? env.PAGES_BUCKET.delete(`pages/_public/${prev.tokenHash}.json`) : Promise.resolve(),
+        ]);
+      } catch {
+        return json({ error: "Failed to invalidate public share" }, 503);
+      }
       await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
       return json({ invalidated: true });
     }

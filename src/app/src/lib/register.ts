@@ -1,7 +1,7 @@
 import { createInterface } from "readline";
-import { DEV_PASSWORD } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { join } from "path";
+import { getOrCreateOwnerPassword } from "./secrets.js";
 
 interface SignupResult {
   sessionCookie: string;
@@ -38,7 +38,7 @@ export async function collectEmail(): Promise<string> {
 export async function registerUser(baseURL: string, email: string): Promise<SignupResult> {
   const { userInfo } = await import("os");
   const name = userInfo().username || "User";
-  const password = DEV_PASSWORD;
+  const password = getOrCreateOwnerPassword();
 
   let res = await fetch(`${baseURL}/api/auth/sign-up/email`, {
     method: "POST",

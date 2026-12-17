@@ -1,7 +1,66 @@
-import { existsSync, writeFileSync, readFileSync } from "fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "fs";
 import { randomBytes } from "crypto";
-import { join } from "path";
+import { dirname, join } from "path";
 import { SELF_HOSTED_DIR } from "./constants.js";
+
+export function ensurePrivateDir(dirPath: string): void {
+  mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    chmodSync(dirPath, 0o700);
+  }
+}
+
+function writePrivateFile(filePath: string, content: string): void {
+  ensurePrivateDir(dirname(filePath));
+  writeFileSync(filePath, content, { mode: 0o600 });
+  if (process.platform !== "win32") {
+    chmodSync(filePath, 0o600);
+  }
+}
+
+export function getOrCreateOwnerPassword(dirPath: string = SELF_HOSTED_DIR): string {
+  ensurePrivateDir(dirPath);
+  const passwordPath = join(dirPath, ".owner-password");
+  let stat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    stat = lstatSync(passwordPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (stat) {
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`Refusing non-regular owner password file: ${passwordPath}`);
+    }
+    if (process.platform !== "win32") {
+      chmodSync(passwordPath, 0o600);
+    }
+    const existing = readFileSync(passwordPath, "utf-8").trim();
+    if (existing.length > 0) return existing;
+  }
+
+  const password = randomBytes(32).toString("base64url");
+  const tmpPath = `${passwordPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmpPath, `${password}\n`, { mode: 0o600, flag: "wx" });
+    if (process.platform !== "win32") {
+      chmodSync(tmpPath, 0o600);
+    }
+    renameSync(tmpPath, passwordPath);
+  } catch (err) {
+    try { unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+  return password;
+}
 
 function generateSecret(): string {
   return randomBytes(32).toString("base64");
@@ -32,10 +91,11 @@ function syncWorkerVars(filePath: string, encryptionKey: string, emptyKeys: stri
       content = setKey(content, key, "");
     }
   }
-  writeFileSync(filePath, content, { mode: 0o600 });
+  writePrivateFile(filePath, content);
 }
 
 export function ensureSecrets(webPort: number): void {
+  ensurePrivateDir(SELF_HOSTED_DIR);
   const webVars = join(SELF_HOSTED_DIR, "web", ".dev.vars");
   const apiDir = join(SELF_HOSTED_DIR, "api");
   const apiVars = join(apiDir, ".dev.vars");
@@ -54,16 +114,18 @@ export function ensureSecrets(webPort: number): void {
       `GOOGLE_CLIENT_ID=`,
       `GOOGLE_CLIENT_SECRET=`,
     ].join("\n");
-    writeFileSync(webVars, `${content}\n`, { mode: 0o600 });
+    writePrivateFile(webVars, `${content}\n`);
     console.log("Generated web secrets");
   } else {
     const existingKey = extractKey(webVars, "ENCRYPTION_KEY");
     if (!existingKey) {
-      writeFileSync(
+      writePrivateFile(
         webVars,
         setKey(readFileSync(webVars, "utf-8"), "ENCRYPTION_KEY", generateSecret()),
-        { mode: 0o600 },
       );
+    } else if (process.platform !== "win32") {
+      ensurePrivateDir(dirname(webVars));
+      chmodSync(webVars, 0o600);
     }
   }
 
@@ -77,7 +139,7 @@ export function ensureSecrets(webPort: number): void {
     apiContent = setKey(apiContent, "BETTER_AUTH_SECRET", authSecret);
     apiContent = setKey(apiContent, "BETTER_AUTH_URL", authUrl);
     apiContent = setKey(apiContent, "ENCRYPTION_KEY", encryptionKey);
-    writeFileSync(apiVars, apiContent, { mode: 0o600 });
+    writePrivateFile(apiVars, apiContent);
   }
 
   syncWorkerVars(emailVars, encryptionKey);

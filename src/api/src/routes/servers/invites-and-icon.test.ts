@@ -193,7 +193,7 @@ describe("community/servers invites and icon routes", () => {
     expect(cancel).toHaveBeenCalledOnce()
 
     const form = new FormData()
-    form.append("file", new File([new Uint8Array([1, 2, 3])], "icon.png", { type: "image/png" }))
+    form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "icon.png", { type: "image/png" }))
     const waitUntil = vi.fn()
     mockUpdateServerIconIfCurrent.mockResolvedValueOnce({ id: "srv_1" })
     const uploadRes = await app.request(

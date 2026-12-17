@@ -693,8 +693,9 @@ export async function daemonReconnect(
 }
 
 function spawnBlockedRunner(): ChildProcess {
+  const { ALOOK_MACHINE_KEY: _dropMachineKey, ...childEnv } = withoutNpmExecPackage(process.env);
   return spawn(process.execPath, daemonProcessArguments("run"), {
-    env: withoutNpmExecPackage(process.env),
+    env: childEnv,
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });

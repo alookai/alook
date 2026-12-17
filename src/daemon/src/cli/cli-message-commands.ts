@@ -164,6 +164,44 @@ function assertSafeDownloadSegment(value: string, label: string): string {
   return value;
 }
 
+export async function resolvePrivateAttachmentDownloadBaseDir(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const fs = await import("fs");
+  const os = await import("os");
+  const pathMod = await import("path");
+  const root = env.ALOOK_DATA_DIR?.trim() || pathMod.join(os.homedir(), ".alook");
+  const dir = pathMod.resolve(root, "downloads");
+  let existing: import("fs").Stats | null = null;
+  try {
+    existing = fs.lstatSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new CliError("message attachment download: refusing symlinked or non-directory download root");
+    }
+    if (process.platform !== "win32") {
+      if (typeof process.getuid === "function" && existing.uid !== process.getuid()) {
+        throw new CliError("message attachment download: download root is not owned by current user");
+      }
+      if ((existing.mode & 0o022) !== 0) {
+        throw new CliError("message attachment download: refusing group/world-writable download root");
+      }
+      if ((existing.mode & 0o077) !== 0) {
+        fs.chmodSync(dir, 0o700);
+      }
+    }
+    return dir;
+  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    fs.chmodSync(dir, 0o700);
+  }
+  return dir;
+}
+
 export async function resolveDefaultAttachmentDownloadPath(
   baseDir: string,
   agent: string,
@@ -187,9 +225,12 @@ async function cmdAttachmentDownload(opts: Record<string, unknown>): Promise<unk
   if (!id) throw new CliError("message attachment download: --id <id> is required");
 
   const outFlag = opts.out as string | undefined;
-  const os = await import("os");
   const pathMod = await import("path");
-  const destPath = outFlag ?? await resolveDefaultAttachmentDownloadPath(os.tmpdir(), agent, id);
+  const destPath = outFlag ?? await resolveDefaultAttachmentDownloadPath(
+    await resolvePrivateAttachmentDownloadBaseDir(),
+    agent,
+    id,
+  );
 
   const result = await api.attachmentDownload({ agentId: agent, id, destPath });
   if (!outFlag) {
@@ -203,6 +244,16 @@ async function cmdAttachmentDownload(opts: Record<string, unknown>): Promise<unk
     const renamed = pathMod.join(destDir, safeName);
     if (renamed !== destPath) {
       try {
+        const destDirStat = await fs.lstat(destDir);
+        if (destDirStat.isSymbolicLink() || !destDirStat.isDirectory()) {
+          return { ...result, path: destPath };
+        }
+        try {
+          const targetStat = await fs.lstat(renamed);
+          if (targetStat.isSymbolicLink()) return { ...result, path: destPath };
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") return { ...result, path: destPath };
+        }
         await fs.rename(destPath, renamed);
         return { ...result, path: renamed };
       } catch {
@@ -297,7 +348,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
 
   silentCommand(attachment, "download", "download an attachment you can read by id to disk, including your own unsent uploads")
     .option("--id <id>", "attachment id (from inbox pull / channel history / send response)")
-    .option("--out <path>", "explicit output path (default: /tmp/alook-attachments/<agent>/<id>/<filename>)")
+    .option("--out <path>", "explicit output path (default: ~/.alook/downloads/alook-attachments/<agent>/<id>/<filename>)")
     .addHelpText(
       "after",
       [

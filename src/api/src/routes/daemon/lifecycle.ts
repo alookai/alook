@@ -128,10 +128,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
       activateLog.error("activate failed", {
         err: err instanceof Error ? err.message : String(err),
       })
-      return c.json(
-        { error: err instanceof Error ? `activate failed: ${err.message}` : "activate failed" },
-        500,
-      )
+      return c.json({ error: "activate failed" }, 500)
     }
   })
   .get("/identity", requireDaemonAuth(), (c) => {

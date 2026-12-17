@@ -153,6 +153,21 @@ describe("daemon command contract", () => {
     }));
   });
 
+  it("accepts ALOOK_MACHINE_KEY from env when --machine-key is omitted", async () => {
+    const prev = process.env.ALOOK_MACHINE_KEY;
+    process.env.ALOOK_MACHINE_KEY = "cmt_from_env";
+    try {
+      await main(["daemon", "start", "--server-url", "http://server", "--ws-url", "ws://server"]);
+      expect(mockDaemonStart).toHaveBeenLastCalledWith(expect.objectContaining({
+        machineKey: "cmt_from_env",
+        foreground: false,
+      }));
+    } finally {
+      if (prev === undefined) delete process.env.ALOOK_MACHINE_KEY;
+      else process.env.ALOOK_MACHINE_KEY = prev;
+    }
+  });
+
   it("restarts a paired machine by id without accepting a machine key", async () => {
     await main(["daemon", "start", "--id", "cm_saved_machine", "--base-dir", "/tmp/alook-daemon"]);
     expect(mockDaemonStartById).toHaveBeenCalledWith({

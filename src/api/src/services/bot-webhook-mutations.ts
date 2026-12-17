@@ -184,6 +184,13 @@ export async function executeCreateBotWebhook(
         error: `${meta.label} Encrypt Key or Verification Token is required`,
       }
     }
+    if (encryptKey && !verificationToken) {
+      return {
+        ok: false,
+        status: 400,
+        error: `${meta.label} Verification Token is required when Encrypt Key is configured`,
+      }
+    }
     config.region = resolveFeishuRegion(body.provider, body.feishuRegion)
     config.feishuAppId = appId
     outboundCreds = {
@@ -454,12 +461,31 @@ export async function executeUpdateBotWebhook(
           error: `${meta.label} Encrypt Key or Verification Token is required`,
         }
       }
+      if (nextCreds.encryptKey && !nextCreds.verificationToken) {
+        return {
+          ok: false,
+          status: 400,
+          error: `${meta.label} Verification Token is required when Encrypt Key is configured`,
+        }
+      }
       try {
         nextOutboundCredsEnc = await encryptOutboundImCreds(env, nextCreds)
         hasOutboundCredsEnc = true
       } catch {
         return { ok: false, status: 503, error: "credential encryption service unavailable" }
       }
+      if (
+        body.feishuEncryptKey !== undefined
+        || body.feishuVerificationToken !== undefined
+        || body.feishuAppId !== undefined
+      ) {
+        nextConfig.feishuVerifiedAtMs = null
+        hasConfig = true
+      }
+    }
+    if (body.feishuRegion !== undefined && body.feishuRegion !== existing.config.region) {
+      nextConfig.feishuVerifiedAtMs = null
+      hasConfig = true
     }
     if (body.rotateCredentials === true) {
       newToken = newBotWebhookToken()

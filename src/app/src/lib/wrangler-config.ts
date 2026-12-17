@@ -44,6 +44,13 @@ function setDevPort(tomlPath: string, port: number): void {
   writeFileSync(tomlPath, content);
 }
 
+function removeInspectorPort(tomlPath: string): void {
+  let content = deduplicateDevSection(readFileSync(tomlPath, "utf-8"));
+  if (!content.includes("inspector_port")) return;
+  content = content.replace(/^[ \t]*inspector_port\s*=\s*\d+[ \t]*\r?\n?/gm, "");
+  writeFileSync(tomlPath, content);
+}
+
 function setInspectorPort(tomlPath: string, inspectorPort: number): void {
   let content = deduplicateDevSection(readFileSync(tomlPath, "utf-8"));
   if (content.includes("inspector_port")) {
@@ -101,9 +108,14 @@ export function patchWranglerConfigs(ports: DevPortProfile): void {
   apiContent = setVar(apiContent, "NODE_ENV", "development");
   writeFileSync(apiToml, apiContent);
 
+  const enableDebugInspector = process.env.ALOOK_SELF_HOSTED_DEBUG === "1";
   for (const service of SELF_HOSTED_SERVICES) {
     const config = join(SELF_HOSTED_DIR, service.directory, "wrangler.toml");
     if (service.key !== "web" && service.key !== "api") setDevPort(config, ports[service.key]);
-    setInspectorPort(config, service.inspectorPort);
+    if (enableDebugInspector) {
+      setInspectorPort(config, service.inspectorPort);
+    } else {
+      removeInspectorPort(config);
+    }
   }
 }

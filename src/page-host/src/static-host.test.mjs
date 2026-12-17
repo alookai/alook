@@ -697,6 +697,58 @@ describe("static HTML page host", () => {
     expect(Buffer.from(await bundleFavicon.arrayBuffer())).toEqual(customFavicon);
   });
 
+  it("propagates R2 delete failure as 503 on /alook/invalidate and omits clipboard-read in public shell allow", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_revfail12345";
+    const token = "C".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+        body: makeZip([{ name: "index.html", data: "<!doctype html><h1>Public</h1>" }]),
+      }),
+      env,
+    );
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash, title: "Demo" }),
+      }),
+      env,
+    );
+
+    const shellHtml = await (await handleStaticPageHostRequest(new Request(`https://alook.page/${token}`), env)).text();
+    expect(shellHtml).toContain('allow="clipboard-write; fullscreen"');
+    expect(shellHtml).not.toContain("clipboard-read");
+
+    const origDelete = bucket.delete.bind(bucket);
+    bucket.delete = async () => {
+      throw new Error("R2 transient failure");
+    };
+    const failRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/invalidate/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}` },
+      }),
+      env,
+    );
+    expect(failRes.status).toBe(503);
+
+    bucket.delete = origDelete;
+    const okRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/invalidate/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}` },
+      }),
+      env,
+    );
+    expect(okRes.status).toBe(200);
+  });
+
   it("routes worker.mjs default.fetch through the static page host", async () => {
     const { default: worker } = await import("./worker.mjs");
     const response = await worker.fetch(new Request("https://page.alook.ai/__health"), makeEnv(createMemoryR2()));

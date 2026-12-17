@@ -67,7 +67,12 @@ function normalizeAuthPathname(request: Request): string {
 
 function isServerOnlyAuthRequest(request: Request, isProd: boolean): boolean {
   const pathname = normalizeAuthPathname(request)
-  if (pathname === "/api/auth/email-otp/check-verification-otp") return true
+  if (
+    pathname === "/api/auth/email-otp/check-verification-otp"
+    || pathname === "/api/auth/update-user"
+  ) {
+    return true
+  }
   if (isProd && PROD_DISABLED_AUTH_PATHS.has(pathname)) return true
   return (
     pathname === SERVER_ONLY_AUTH_PREFIX

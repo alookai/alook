@@ -609,9 +609,35 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         },
         update: {
           before: async (data) => {
-            const partial = data as { name?: unknown }
-            if (typeof partial.name !== "string") return
-            return { data: { ...data, name: sanitizeCommunityName(partial.name) } }
+            const partial = data as { name?: unknown; image?: unknown }
+            const next: Record<string, unknown> = { ...data }
+            let changed = false
+            if (typeof partial.name === "string") {
+              next.name = sanitizeCommunityName(partial.name)
+              changed = true
+            }
+            if ("image" in partial && partial.image !== undefined && partial.image !== null) {
+              const raw = typeof partial.image === "string" ? partial.image.trim() : ""
+              const isLocalAvatar =
+                raw.length <= 256
+                && /^\/api\/community\/(?:users|bots)\/[A-Za-z0-9_-]+\/avatar(?:\?v=\d+)?$/.test(raw)
+              let isAllowedOAuthAvatar = false
+              if (!isLocalAvatar && raw.length > 0 && raw.length <= 512) {
+                try {
+                  const parsed = new URL(raw)
+                  isAllowedOAuthAvatar =
+                    parsed.protocol === "https:"
+                    && (parsed.hostname === "avatars.githubusercontent.com"
+                      || parsed.hostname === "lh3.googleusercontent.com")
+                } catch {}
+              }
+              if (!isLocalAvatar && !isAllowedOAuthAvatar) {
+                delete next.image
+                changed = true
+              }
+            }
+            if (!changed) return
+            return { data: next }
           },
         },
       },
@@ -623,7 +649,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               const db = primaryDbImpl(env.DB)
               target = await queries.user.getUserInternal(db, session.userId)
             } catch {
-              return { data: session }
+              return false as unknown as { data: typeof session }
             }
             if (!target || target.isBot === true) {
               return false as unknown as { data: typeof session }

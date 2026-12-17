@@ -32,6 +32,7 @@ import type {
  * dev` instance instead of a deployed server. The credential + verification
  * path is real.
  */
+import * as crypto from "node:crypto";
 import * as fs from "fs";
 import * as path from "path";
 import type {
@@ -546,10 +547,26 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     const contentType = res.headers.get("content-type") || "application/octet-stream";
     const size = Number(res.headers.get("content-length") ?? "0");
     const buf = Buffer.from(await res.arrayBuffer());
-    fs.mkdirSync(path.dirname(req.destPath), { recursive: true });
-    const tmp = `${req.destPath}.tmp`;
+    const destDir = path.dirname(req.destPath);
+    fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+    const dirStat = fs.lstatSync(destDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new Error(`attachmentDownload: refusing symlinked destination directory: ${destDir}`);
+    }
     try {
-      fs.writeFileSync(tmp, buf);
+      const destStat = fs.lstatSync(req.destPath);
+      if (destStat.isSymbolicLink()) {
+        throw new Error(`attachmentDownload: refusing symlinked destination file: ${req.destPath}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    const tmp = `${req.destPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+    try {
+      fs.writeFileSync(tmp, buf, { mode: 0o600, flag: "wx" });
+      if (process.platform !== "win32") {
+        fs.chmodSync(tmp, 0o600);
+      }
       fs.renameSync(tmp, req.destPath);
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch {  }

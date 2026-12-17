@@ -74,15 +74,20 @@ describe("saved daemon discovery", () => {
 });
 
 describe("daemon lifecycle", () => {
-  it("pairs against the local HTTP and WS services in the app-owned base dir", () => {
+  it("pairs via ALOOK_MACHINE_KEY env without passing --machine-key in argv", () => {
     spawnSync.mockReturnValue(result("daemon started\n"));
     expect(pairAndStartDaemon("cmt_pairing", { web: 15210, wsDo: 15212 })).toBe(true);
     expect(spawnSync).toHaveBeenCalledWith("node", expect.arrayContaining([
-      "daemon", "start", "--machine-key", "cmt_pairing",
+      "daemon", "start",
       "--server-url", "http://localhost:15210",
       "--ws-url", "ws://localhost:15212",
       "--base-dir", daemonBaseDir,
-    ]), expect.any(Object));
+    ]), expect.objectContaining({
+      env: expect.objectContaining({ ALOOK_MACHINE_KEY: "cmt_pairing" }),
+    }));
+    const argv = spawnSync.mock.calls[0]![1] as string[];
+    expect(argv).not.toContain("--machine-key");
+    expect(argv).not.toContain("cmt_pairing");
   });
 
   it("starts saved but stopped machines and skips live ones", () => {

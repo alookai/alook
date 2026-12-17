@@ -179,8 +179,11 @@ export function handleClientFocusSet(
 
     let authorizedServerId: string | null = null
     if (requestedServerId) {
+      const primaryDb = typeof context.env.DB.withSession === "function"
+        ? createPrimaryDb(context.env.DB)
+        : db
       const member = await withD1Retry(
-        () => queries.communityMember.getMember(db, requestedServerId, state.userId),
+        () => queries.communityMember.getMember(primaryDb, requestedServerId, state.userId),
         { route: "ws-do:focus-server-member" },
       )
       if (member) authorizedServerId = requestedServerId
@@ -396,6 +399,44 @@ export async function evictRevokedFocusForControlEvents(
     return
   }
 
+  const hasRevocation =
+    revokedServerIds.size > 0
+    || leftServerIds.size > 0
+    || revokedChannelIds.size > 0
+    || recheckFocusedChannels
+  const releaseBarriers: Array<() => void> = []
+  if (hasRevocation) {
+    const waitPrev: Promise<void>[] = []
+    for (const ws of userSockets) {
+      const focusState = getSocketFocusState(ws)
+      focusState.seq += 1
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      releaseBarriers.push(release)
+      const prev = focusState.chain.catch(() => { })
+      waitPrev.push(prev)
+      focusState.chain = prev.then(() => gate)
+    }
+    await Promise.all(waitPrev)
+  }
+
+  try {
+    await applyRevokedFocusEviction(context, targetUserId, userSockets, revokedServerIds, leftServerIds, joinedServerIds, revokedChannelIds, recheckFocusedChannels)
+  } finally {
+    for (const release of releaseBarriers) release()
+  }
+}
+
+async function applyRevokedFocusEviction(
+  context: WsDurableContext,
+  targetUserId: string,
+  userSockets: WebSocket[],
+  revokedServerIds: Set<string>,
+  leftServerIds: Set<string>,
+  joinedServerIds: Set<string>,
+  revokedChannelIds: Set<string>,
+  recheckFocusedChannels: boolean,
+): Promise<void> {
   const candidateChannelIds = new Set<string>()
   let hasAffectedServerFocus = false
   for (const ws of userSockets) {

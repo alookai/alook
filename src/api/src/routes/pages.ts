@@ -717,6 +717,15 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!existing) {
       return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
     }
+    if (!parsed.data.publicAccess && !isMarkdownBackedPageType(existing.type)) {
+      const invalidated = await invalidatePageHostAccess(c.env, existing.artifactId)
+      if (!invalidated) {
+        return Response.json(
+          { error: "Failed to revoke public share" },
+          { status: 503, headers: PRIVATE_NO_STORE_HEADERS },
+        )
+      }
+    }
     const nextToken = parsed.data.publicAccess ? randomBytes(32).toString("base64url") : null
     const updated = await queries.communityPage.setPagePublicShareToken(db, pageId, human.userId, nextToken)
     if (!updated) {
@@ -729,8 +738,6 @@ export const pagesRoutes = new Hono<AppEnv>()
     } else if (parsed.data.publicAccess && updated.publicShareToken) {
       const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)
       await syncPageHostPublicShare(c.env, updated.artifactId, tokenHash)
-    } else if (!parsed.data.publicAccess) {
-      await invalidatePageHostAccess(c.env, updated.artifactId)
     }
     return Response.json(
       sharePayload(c.env.ALOOK_PUBLIC_SHARE_ORIGIN, c.req.url, updated.publicShareToken),
