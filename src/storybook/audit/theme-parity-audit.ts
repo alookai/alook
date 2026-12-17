@@ -299,7 +299,7 @@ function hasElementRunningAnimation(el: Element): boolean {
   if (typeof el.getAnimations !== "function") return false
   const own = el.getAnimations()
   if (own.some((anim) => anim.playState === "running")) return true
-  if (el.closest("number-flow-react")) return true
+  if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
   return false
 }
 
@@ -316,7 +316,7 @@ function isAllowedDarkNeonGlow(el: Element): boolean {
 function isLiveTimeDrivenElement(el: Element): boolean {
   // INT-6: Continuous ticking or async demo surfaces whose dimensions/opacity
   // evolve over wall-clock time independently of Light/Dark theme state.
-  if (el.closest("number-flow-react")) return true
+  if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
   if (el.classList.contains("ot-pct") || el.closest(".ot-pct")) return true
   if (el.closest("[data-share-card-width]")) return true
   if (el.closest('[data-testid="landing-hero-papers"], [data-testid="landing-closing-avatars"]')) return true

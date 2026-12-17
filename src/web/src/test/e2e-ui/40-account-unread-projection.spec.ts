@@ -608,11 +608,9 @@ test.describe("account unread projection", () => {
       await seedDmMessage("alice", dmId, firstDmBody)
       await expect(homeBadge).toBeVisible({ timeout: 20_000 })
       const readHomeBadgeDigits = () => homeBadge.evaluate((element) => {
-        const flow = element.querySelector("number-flow-react")
-        if (!flow?.shadowRoot) return element.textContent?.trim() ?? ""
-        const chars = [...flow.shadowRoot.querySelectorAll<HTMLElement>(
-          '[part~="integer"] > [part~="digit"]:not([inert]) .digit__num:not([inert])',
-        )]
+        const ticker = element.querySelector('[data-slot="number-ticker"]')
+        if (!ticker) return element.textContent?.trim() ?? ""
+        const chars = [...ticker.querySelectorAll<HTMLElement>('[data-ticker-part="active"]')]
         return chars.map((char) => char.textContent).join("")
       })
       await expect.poll(readHomeBadgeDigits).toBe("1")

@@ -73,32 +73,43 @@ export function readScrollControlStateInPage({ channelId }) {
     mode = 'error'
   }
 
-  const nf = btn.querySelector('number-flow-react')
-  const numberFlowVisible = Boolean(nf && isVisible(nf))
+  const ticker = btn.querySelector('[data-slot="number-ticker"]') ?? btn.querySelector('number-flow-react')
+  const numberFlowVisible = Boolean(ticker && isVisible(ticker))
   let renderedCount = null
   let shadowTextRaw = null
   let activeAnimations = 0
   let maxAnimationStartTime = null
 
-  if (nf && nf.shadowRoot) {
-    const parts = [...nf.shadowRoot.querySelectorAll(
-      '.section:not([inert]) > .digit:not([inert]) > .digit__num:not([inert]), ' +
-      '.section:not([inert]) > .symbol:not([inert]) > .symbol__value:not([inert])',
-    )].map(node => node.textContent ?? '').join('')
+  if (ticker) {
+    let parts = ''
+    let anims = []
+    if (ticker.matches('[data-slot="number-ticker"]')) {
+      parts = [...ticker.querySelectorAll('[data-ticker-part="active"]')]
+        .map(node => node.textContent ?? '')
+        .join('')
+      if (typeof ticker.getAnimations === 'function') {
+        anims = ticker.getAnimations({ subtree: true })
+      }
+    } else if (ticker.shadowRoot) {
+      parts = [...ticker.shadowRoot.querySelectorAll(
+        '.section:not([inert]) > .digit:not([inert]) > .digit__num:not([inert]), ' +
+        '.section:not([inert]) > .symbol:not([inert]) > .symbol__value:not([inert])',
+      )].map(node => node.textContent ?? '').join('')
+      if (typeof ticker.shadowRoot.getAnimations === 'function') {
+        anims = ticker.shadowRoot.getAnimations()
+      }
+    }
     shadowTextRaw = parts
     const normalized = parts.replaceAll(',', '').trim()
     if (/^\d+$/.test(normalized)) {
       renderedCount = Number(normalized)
     }
-    if (typeof nf.shadowRoot.getAnimations === 'function') {
-      const anims = nf.shadowRoot.getAnimations()
-      const running = anims.filter(a => a.playState === 'running')
-      activeAnimations = running.length
-      for (const anim of anims) {
-        if (typeof anim.startTime === 'number' && Number.isFinite(anim.startTime)) {
-          if (maxAnimationStartTime === null || anim.startTime > maxAnimationStartTime) {
-            maxAnimationStartTime = anim.startTime
-          }
+    const running = anims.filter(a => a.playState === 'running' || a.pending)
+    activeAnimations = running.length
+    for (const anim of anims) {
+      if (typeof anim.startTime === 'number' && Number.isFinite(anim.startTime)) {
+        if (maxAnimationStartTime === null || anim.startTime > maxAnimationStartTime) {
+          maxAnimationStartTime = anim.startTime
         }
       }
     }
@@ -177,7 +188,36 @@ export async function installScrollBenchObserver(page) {
       }).observe({ type: 'long-animation-frame', buffered: false })
     } catch {}
 
-    const onAnimationsStart = () => { store.tickerTracking.animationsStartCount += 1 }
+    const readTickerAnimationStats = (ticker) => {
+      let runningCount = 0
+      let maxStartTime = null
+      const anims = ticker?.matches?.('[data-slot="number-ticker"]')
+        ? (typeof ticker.getAnimations === 'function' ? ticker.getAnimations({ subtree: true }) : [])
+        : (ticker?.shadowRoot && typeof ticker.shadowRoot.getAnimations === 'function' ? ticker.shadowRoot.getAnimations() : [])
+      for (const anim of anims) {
+        if (anim.playState === 'running' || anim.pending) runningCount += 1
+        if (typeof anim.startTime === 'number' && Number.isFinite(anim.startTime)) {
+          if (maxStartTime === null || anim.startTime > maxStartTime) {
+            maxStartTime = anim.startTime
+          }
+        }
+      }
+      return { runningCount, maxStartTime }
+    }
+
+    const onAnimationsStart = () => {
+      store.tickerTracking.animationsStartCount += 1
+      const stats = readTickerAnimationStats(store.tickerTracking.element)
+      if (stats.runningCount > 0) {
+        store.tickerTracking.waapiActiveSeen = true
+      }
+      if (
+        stats.maxStartTime !== null
+        && (store.tickerTracking.maxStartTime === null || stats.maxStartTime > store.tickerTracking.maxStartTime)
+      ) {
+        store.tickerTracking.maxStartTime = stats.maxStartTime
+      }
+    }
     const onAnimationsFinish = () => { store.tickerTracking.animationsFinishCount += 1 }
 
     const findNumberFlow = (channelId) => {
@@ -185,7 +225,10 @@ export async function installScrollBenchObserver(page) {
         .filter(s => s.getAttribute('data-channel-id') === channelId && !s.closest('[data-testid="community-thread-split-panel"]'))
       const surface = surfaces[0]
       if (!surface) return null
-      return surface.querySelector('[data-testid="community-scroll-to-present"] number-flow-react')
+      return (
+        surface.querySelector('[data-testid="community-scroll-to-present"] [data-slot="number-ticker"]')
+        ?? surface.querySelector('[data-testid="community-scroll-to-present"] number-flow-react')
+      )
     }
 
     const detachTickerListener = () => {
@@ -194,23 +237,6 @@ export async function installScrollBenchObserver(page) {
         store.tickerTracking.element.removeEventListener('animationsfinish', onAnimationsFinish)
         store.tickerTracking.element = null
       }
-    }
-
-    const readShadowAnimationStats = (nf) => {
-      let runningCount = 0
-      let maxStartTime = null
-      if (nf?.shadowRoot && typeof nf.shadowRoot.getAnimations === 'function') {
-        const anims = nf.shadowRoot.getAnimations()
-        for (const anim of anims) {
-          if (anim.playState === 'running') runningCount += 1
-          if (typeof anim.startTime === 'number' && Number.isFinite(anim.startTime)) {
-            if (maxStartTime === null || anim.startTime > maxStartTime) {
-              maxStartTime = anim.startTime
-            }
-          }
-        }
-      }
-      return { runningCount, maxStartTime }
     }
 
     const bindTickerListenersOnce = (channelId) => {
@@ -236,20 +262,25 @@ export async function installScrollBenchObserver(page) {
       const nf = store.tickerTracking.element?.isConnected
         ? store.tickerTracking.element
         : (targetChannel ? findNumberFlow(targetChannel) : null)
-      const stats = readShadowAnimationStats(nf)
-      const startTimeAdvanced = stats.maxStartTime !== null && (
+      const stats = readTickerAnimationStats(nf)
+      const bestMaxStartTime =
+        stats.maxStartTime !== null
+        && (store.tickerTracking.maxStartTime === null || stats.maxStartTime > store.tickerTracking.maxStartTime)
+          ? stats.maxStartTime
+          : store.tickerTracking.maxStartTime
+      const startTimeAdvanced = bestMaxStartTime !== null && (
         store.tickerTracking.baselineMaxStartTime === null
-        || stats.maxStartTime > store.tickerTracking.baselineMaxStartTime
+        || bestMaxStartTime > store.tickerTracking.baselineMaxStartTime
       )
-      const waapiActiveSeen = stats.runningCount > 0 || startTimeAdvanced
+      const waapiActiveSeen = store.tickerTracking.waapiActiveSeen || stats.runningCount > 0 || startTimeAdvanced
       store.tickerTracking.waapiActiveSeen = waapiActiveSeen
-      store.tickerTracking.maxStartTime = stats.maxStartTime
+      store.tickerTracking.maxStartTime = bestMaxStartTime
       const snapshot = {
         animationsStartCount: store.tickerTracking.animationsStartCount,
         animationsFinishCount: store.tickerTracking.animationsFinishCount,
         waapiActiveSeen,
         activeAnimationsAtStop: stats.runningCount,
-        maxStartTime: stats.maxStartTime,
+        maxStartTime: bestMaxStartTime,
       }
       detachTickerListener()
       store.tickerTracking.prepared = false
@@ -265,7 +296,7 @@ export async function installScrollBenchObserver(page) {
     window.__SCROLL_BENCH__ = {
       prepareTicker(channelId) {
         const nf = bindTickerListenersOnce(channelId)
-        const stats = readShadowAnimationStats(nf)
+        const stats = readTickerAnimationStats(nf)
         store.tickerTracking.baselineMaxStartTime = stats.maxStartTime
         store.tickerTracking.prepared = true
         return { bound: Boolean(nf), baselineMaxStartTime: stats.maxStartTime }
@@ -781,11 +812,11 @@ export function assertVisibleScrollTicker(state, contextLabel) {
     throw new Error(`${contextLabel}: expected scroll-to-present mode="scroll", got mode="${state.mode}" (aria-label="${state.ariaLabel}")`)
   }
   if (!state.numberFlowVisible) {
-    throw new Error(`${contextLabel}: <number-flow-react> is not visible inside scroll-to-present button`)
+    throw new Error(`${contextLabel}: number ticker is not visible inside scroll-to-present button`)
   }
   if (state.ariaCount === null || state.renderedCount === null || state.renderedCount !== state.ariaCount) {
     throw new Error(
-      `${contextLabel}: visible Shadow DOM count (${state.renderedCount}, raw="${state.shadowTextRaw}") ` +
+      `${contextLabel}: visible ticker count (${state.renderedCount}, raw="${state.shadowTextRaw}") ` +
       `does not match aria-label count (${state.ariaCount})`,
     )
   }

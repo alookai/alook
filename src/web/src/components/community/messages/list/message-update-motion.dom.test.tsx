@@ -96,7 +96,11 @@ it("animates arrivals and changed reactions without replaying history or a confi
     view.rerender(scene([old, counted, peer]))
     expect(chip("🎉")).toBe(reactionChip)
     expect(chip("🎉")).toHaveAccessibleName(/2 reactions/)
-    expect(effects.map(effect => effect.target)).toEqual([reactionChip])
+    const tickerEffects = effects.filter(effect => effect.target.closest('[data-slot="number-ticker"]'))
+    const nonTickerEffects = effects.filter(effect => !effect.target.closest('[data-slot="number-ticker"]'))
+    expect(nonTickerEffects.map(effect => effect.target)).toEqual([reactionChip])
+    expect(tickerEffects.length).toBeGreaterThan(0)
+    expect(tickerEffects.every(effect => reactionChip?.contains(effect.target))).toBe(true)
     effects.length = 0
 
     view.rerender(scene([old, counted, peer, local]))

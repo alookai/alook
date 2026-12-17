@@ -1,7 +1,15 @@
 "use client"
 
-import NumberFlow, { type Value } from "@number-flow/react"
+import { useNumberTicker } from "@/hooks/use-number-ticker"
 import { cn } from "@/lib/utils"
+
+export interface NumberTickerProps {
+  value: number
+  decimals?: number
+  compact?: boolean
+  className?: string
+  duration?: number
+}
 
 export function NumberTicker({
   value,
@@ -9,30 +17,35 @@ export function NumberTicker({
   compact = false,
   className,
   duration,
-}: {
-  value: Value
+}: NumberTickerProps) {
+  const { formatted, tokens, hostRef, trackRef } = useNumberTicker({
+    value,
+    decimals,
+    compact,
+    duration,
+  })
 
-  decimals?: number
-
-  compact?: boolean
-  className?: string
-  duration?: number
-}) {
   return (
-    <NumberFlow
-      value={value}
-      isolate
-      {...(duration === undefined ? {} : {
-        transformTiming: { duration, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-        opacityTiming: { duration: Math.min(duration, 160), easing: "ease-out" },
-      })}
-      format={{
-        notation: compact ? "compact" : "standard",
-        compactDisplay: "short",
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      }}
-      className={cn("tabular-nums", className)}
-    />
+    <span
+      ref={hostRef}
+      role="img"
+      data-slot="number-ticker"
+      aria-label={formatted}
+      className={cn("inline-flex items-center leading-none tabular-nums", className)}
+    >
+      <span ref={trackRef} aria-hidden="true" className="inline-flex items-center">
+        {tokens.map((token) => (
+          <span
+            key={token.key}
+            data-ticker-slot={token.key}
+            className="relative inline-flex h-[1.15em] items-center justify-center overflow-y-clip leading-none"
+          >
+            <span data-ticker-part="active" className="inline-block leading-none">
+              {token.char}
+            </span>
+          </span>
+        ))}
+      </span>
+    </span>
   )
 }
