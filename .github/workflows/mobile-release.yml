@@ -27,6 +27,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_release:
+        description: Replace the GitHub Release APK on main (requires android or play_upload)
+        required: true
+        default: false
+        type: boolean
 
 concurrency:
   group: mobile-release-${{ github.ref }}
@@ -527,13 +532,17 @@ jobs:
           retention-days: 14
 
       - name: Resolve GitHub release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.publish_release == true
         id: release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.version.outputs.value }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Manual Release publication requires refs/heads/main"
+            exit 1
+          fi
           for attempt in {1..30}; do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               exit 0
@@ -545,14 +554,14 @@ jobs:
           exit 1
 
       - name: Attach APK to GitHub release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.publish_release == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.version.outputs.value }}
         run: gh release upload "$TAG" "${{ steps.apk.outputs.path }}#${{ steps.apk.outputs.name }}" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Append Android download to release body
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.publish_release == true
         env:
           APK_NAME: ${{ steps.apk.outputs.name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -623,7 +632,7 @@ jobs:
 
   sync-release-manifest:
     needs: build-android
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.publish_release == true
     permissions:
       contents: read
       id-token: write

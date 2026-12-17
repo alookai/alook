@@ -1403,6 +1403,34 @@ jobs:
           git diff --exit-code -- src-tauri/Cargo.lock
           apk_path=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)
           test -n "$apk_path"
+      - name: Run Android app unit tests
+        working-directory: src/desktop/src-tauri/gen/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testArm64DebugUnitTest
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          executed = skipped = failures = errors = 0
+          for report in Path("app/build/test-results/testArm64DebugUnitTest").glob("TEST-*.xml"):
+              suite = ET.parse(report).getroot()
+              cases = suite.findall("testcase")
+              counts = [len(cases), len(suite.findall("testcase/skipped")),
+                        len(suite.findall("testcase/failure")), len(suite.findall("testcase/error"))]
+              if suite.tag != "testsuite" or not cases or counts != [
+                  int(suite.attrib[key]) for key in ("tests", "skipped", "failures", "errors")
+              ]:
+                  raise SystemExit(f"Invalid Android app test report: {report}")
+              executed += counts[0] - counts[1]
+              skipped += counts[1]
+              failures += counts[2]
+              errors += counts[3]
+          print(f"Android app tests: {executed=}, {skipped=}, {failures=}, {errors=}")
+          if executed < 1 or failures or errors:
+              raise SystemExit("Expected executed Android app tests without failures or errors")
+          PY
 
   ui-e2e-build:
     name: Web static export and Blog OpenNext artifacts

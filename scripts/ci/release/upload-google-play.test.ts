@@ -144,7 +144,7 @@ describe("verified bundle to Google Play internal draft", () => {
     ["The query parameter changesNotSentForReview must not be set", "Google requires omitting changesNotSentForReview for this edit.", true],
     ["Please set the query parameter changesNotSentForReview to true", "Google requires changesNotSentForReview=true for this edit.", true],
     ["Changes are sent for review automatically. The query parameter changesNotSentForReview must not be set.", "Google requires omitting changesNotSentForReview for this edit.", false],
-    ["Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true", "Google requires changesNotSentForReview=true for this edit.", false],
+    ["Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true", "Google requires changesNotSentForReview=true for this edit.", true],
   ])("explains the Google parameter instruction without retrying: %s", async (instruction, hint, sensitiveSuffix) => {
     const token = "SECRET_HINT_TOKEN_54"
     const { request, calls } = fixture({}, 6, Response.json({ error: { code: 400, status: "INVALID_ARGUMENT",
@@ -161,6 +161,97 @@ describe("verified bundle to Google Play internal draft", () => {
     expect(calls.some(call => call.options.method === "DELETE")).toBe(false)
     for (const excluded of [token, "Bearer", "private@example.test", "https://private.test", "/private/context"]) {
       expect(JSON.stringify(progress) + error.message).not.toContain(excluded)
+    }
+  })
+
+  const instruction = "Please set the query parameter changesNotSentForReview to true"
+  const full = "Changes cannot be sent for review automatically. " + instruction
+  const rejection = (message: string, status = 400) => Response.json({
+    error: { code: 400, message, details: [{ metadata: "excluded-metadata" }] },
+  }, { status })
+
+  function retryFixture(message: string, second?: () => Response, overrides = {}) {
+    const { request } = fixture(overrides)
+    let attempts = 0
+    return vi.fn(async (url: string, options: RequestInit) => {
+      if (url.includes(":commit")) {
+        if (++attempts === 1) return rejection(message)
+        if (second) return second()
+      }
+      return request(url, options)
+    })
+  }
+
+  it.each([instruction, instruction + ".", full, full + "."])("retries only the same commit for %s", async message => {
+    const request = retryFixture(message)
+    const result = await uploadDraft(receipt, bytes, "offline-token", request)
+    expect(result).toMatchObject({ committed: true, readback: true, retriedWithChangesNotSentForReview: true })
+    const calls = request.mock.calls
+    const commit = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/ai.alook.android/edits/write-edit:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+    expect(calls.filter(([url]) => url.includes(":commit")).map(([url, options]) =>
+      [url, options.method, options.body])).toEqual([
+      [commit, "POST", undefined], [commit + "&changesNotSentForReview=true", "POST", undefined],
+    ])
+    expect(calls.filter(([url]) => url.includes("/upload/"))).toHaveLength(1)
+    expect(calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1)
+    expect(calls.filter(([, options]) => options.method === "DELETE").map(([url]) => url)).toEqual([expect.stringMatching(/\/read-edit$/)])
+  })
+
+  it.each([
+    [5, 400, instruction], [6, 403, full], [6, 400, instruction + ".."], [6, 400, full + "\n"],
+    [6, 400, " " + instruction], [6, 400, instruction + ": context"], [6, 400, full + " extra"],
+  ] as const)("rejects an ineligible response at %i with HTTP %i and %s", async (index, status, message) => {
+    const { request, calls } = fixture({}, index, rejection(message, status))
+    await expect(uploadDraft(receipt, bytes, "offline-token", request)).rejects.toThrow(`HTTP ${status}`)
+    expect(calls.filter(call => call.url.includes(":commit"))).toHaveLength(index === 6 ? 1 : 0)
+    expect(calls.at(-1)?.options.method).toBe(index === 6 ? "POST" : "DELETE")
+  })
+
+  it.each([
+    [() => { throw new Error("timeout") }, "timeout"],
+    [() => Response.json({ id: "wrong" }), "different committed edit"],
+  ] as const)("keeps a second ambiguous commit unknown on %s", async (second, reason) => {
+    const request = retryFixture(instruction, second)
+    const progress = {}
+    await expect(uploadDraft(receipt, bytes, "offline-token", request, progress)).rejects.toThrow(reason)
+    expect(progress).toMatchObject({ commitState: "unknown", retriedWithChangesNotSentForReview: true,
+      httpErrors: [{ httpStatus: 400, stage: "commit-draft" }] })
+    expect(request).toHaveBeenCalledTimes(8)
+    expect(request.mock.calls.at(-1)?.[0]).toContain("&changesNotSentForReview=true")
+  })
+
+  it.each(["success", "second rejection", "readback failure"])("writes the retry receipt on %s", async outcome => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-play-retry-"))
+    const bundle = join(dir, "bundle.aab"), input = join(dir, "bundle.json"), output = join(dir, "result.json")
+    const request = retryFixture(full, outcome === "second rejection" ? () => rejection(full) : undefined,
+      outcome === "readback failure" ? { 8: { track: "internal", releases: [] } } : {})
+    try {
+      writeFileSync(bundle, bytes)
+      writeFileSync(input, JSON.stringify({ ...receipt, path: bundle }))
+      vi.stubGlobal("fetch", request)
+      vi.stubEnv("GOOGLE_PLAY_ACCESS_TOKEN", "offline-token")
+      const operation = main([input, output])
+      if (outcome === "success") await operation
+      else await expect(operation).rejects.toThrow(outcome === "second rejection" ? "HTTP 400" : "readback")
+      const raw = readFileSync(output, "utf8")
+      expect(raw).not.toMatch(/offline-token|excluded-metadata|Please set/)
+      const result = JSON.parse(raw)
+      expect(result).toMatchObject({ retriedWithChangesNotSentForReview: true,
+        committed: outcome !== "second rejection", readback: outcome === "success" })
+      const diagnosis = { httpStatus: 400, stage: "commit-draft", messageHint: "Google requires changesNotSentForReview=true for this edit." }
+      if (outcome === "second rejection") {
+        expect(result).toMatchObject({ success: false, commitState: "unknown", httpErrors: [diagnosis, diagnosis] })
+      } else if (outcome === "readback failure") {
+        expect(result).toMatchObject({ success: false, stage: "readback", commitState: "confirmed", httpErrors: [diagnosis] })
+      }
+      const calls = request.mock.calls
+      expect(calls.filter(([url]) => url.includes(":commit"))).toHaveLength(2)
+      expect(calls.filter(([, options]) => options.method === "DELETE").map(([url]) => url))
+        .toEqual(outcome === "second rejection" ? [] : [expect.stringMatching(/\/read-edit$/)])
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -290,23 +381,34 @@ describe("actual Mobile Release job admission", () => {
     ["workflow_dispatch", { ios: false, android: true }, false, true],
     ["workflow_dispatch", { ios: true, android: false, play_upload: false }, true, false],
     ["workflow_dispatch", { ios: false, android: false, play_upload: true }, false, true],
+    ["workflow_dispatch", { ios: false, publish_release: true }, false, false],
   ])("admits requested platforms for %s %j", (event_name, inputs, ios, android) => {
     expect(condition("build-ios")({ event_name }, inputs)).toBe(ios)
     expect(condition("build-android")({ event_name }, inputs)).toBe(android)
   })
 
   it.each([
-    ["push", {}, [true, true, true]],
-    ["workflow_dispatch", { ios: false, android: true, play_upload: false }, [false, false, false]],
-    ["workflow_dispatch", { ios: false, android: true, play_upload: true }, [false, false, false]],
-  ])("protects public Release writes for %s %j", (event_name, inputs, expected) => {
-    const operations = ["Resolve GitHub release", "Attach APK to GitHub release", "Append Android download to release body"]
-    const admitted = operations.map(name => {
+    ["push", {}, true, true],
+    ["workflow_dispatch", { android: true, play_upload: false }, false, false],
+    ["workflow_dispatch", { android: true, play_upload: true }, false, true],
+    ["workflow_dispatch", { play_upload: true, publish_release: false }, false, true],
+    ["workflow_dispatch", { android: true, publish_release: true }, true, false],
+    ["workflow_dispatch", { play_upload: true, publish_release: true }, true, true],
+  ])("separates Release and Play admission for %s %j", (event_name, inputs, publish, play) => {
+    expect(condition("build-android")({ event_name }, inputs)).toBe(true)
+    expect(condition("sync-release-manifest")({ event_name }, inputs)).toBe(publish)
+    const admitted = (name: string) => {
       const step = workflow.split(`      - name: ${name}\n`)[1].split("      - name:")[0]
       const expression = step.match(/^        if: (.+)$/m)?.[1]
-      const run = new Function("github", "inputs", `return ${expression ?? "true"}`)
-      return run({ event_name }, inputs)
-    })
-    expect(admitted).toEqual(expected)
+      const run = new Function("github", "inputs", "always", `return ${expression ?? "true"}`)
+      return run({ event_name }, inputs, () => true)
+    }
+    for (const name of ["Resolve GitHub release", "Attach APK to GitHub release", "Append Android download to release body"]) {
+      expect(admitted(name), name).toBe(publish)
+    }
+    for (const name of ["Verify Google Play authentication inputs", "Authenticate Google Play upload",
+      "Upload and confirm Google Play internal draft", "Upload Google Play result receipt"]) {
+      expect(admitted(name), name).toBe(play)
+    }
   })
 })

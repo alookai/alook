@@ -6,6 +6,10 @@ const packageName = "ai.alook.android"
 const editsUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}/edits`
 const uploadUrl = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${packageName}/edits`
 
+const withholdInstruction = "Please set the query parameter changesNotSentForReview to true"
+const withholdPrefix = "Changes cannot be sent for review automatically. "
+class WithholdReviewError extends Error {}
+
 export async function uploadDraft(receipt, bytes, token, request = fetch, progress = {}) {
   if (!token) throw new Error("Missing Google Play access token")
   if (receipt.package !== packageName || !Number.isSafeInteger(receipt.versionCode) || receipt.versionCode < 1 ||
@@ -26,7 +30,7 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
       const error = payload?.error
       const instructions = [
         ["The query parameter changesNotSentForReview must not be set", "Google requires omitting changesNotSentForReview for this edit.", "Changes are sent for review automatically. "],
-        ["Please set the query parameter changesNotSentForReview to true", "Google requires changesNotSentForReview=true for this edit.", "Changes cannot be sent for review automatically. "],
+        [withholdInstruction, "Google requires changesNotSentForReview=true for this edit.", withholdPrefix],
       ].filter(([instruction]) => typeof error?.message === "string" && error.message.includes(instruction))
       if (instructions.length === 1 && [instructions[0][0], instructions[0][2] + instructions[0][0]].some(instruction =>
         error.message.startsWith(instruction) && /^[.:\s]?$/.test(error.message.slice(instruction.length, instruction.length + 1)))) {
@@ -44,7 +48,10 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
       progress.httpErrors ??= []
       progress.httpErrors.push(failure)
       const detail = [failure.googleStatus, ...(failure.reasons ?? []), failure.messageHint].filter(Boolean).join(", ")
-      throw new Error(`Google Play ${method} failed with HTTP ${response.status} at ${progress.stage}${detail ? ` (${detail})` : ""}`)
+      const exactInstruction = [withholdInstruction, withholdPrefix + withholdInstruction]
+        .some(text => error?.message === text || error?.message === text + ".")
+      const Failure = response.status === 400 && exactInstruction ? WithholdReviewError : Error
+      throw new Failure(`Google Play ${method} failed with HTTP ${response.status} at ${progress.stage}${detail ? ` (${detail})` : ""}`)
     }
     return response.status === 204 ? {} : response.json()
   }
@@ -81,7 +88,15 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
     await api("PUT", `${path(editId)}/tracks/internal`, track)
     progress.stage = "commit-draft"
     progress.commitState = "unknown"
-    const committed = await api("POST", `${path(editId)}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW`)
+    const commitUrl = `${path(editId)}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW`
+    let committed
+    try {
+      committed = await api("POST", commitUrl)
+    } catch (error) {
+      if (!(error instanceof WithholdReviewError)) throw error
+      progress.retriedWithChangesNotSentForReview = true
+      committed = await api("POST", commitUrl + "&changesNotSentForReview=true")
+    }
     if (committed.id !== editId) throw new Error("Google Play returned a different committed edit")
     progress.committed = true
     progress.commitState = "confirmed"
@@ -96,7 +111,8 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
     progress.stage = "confirmed"
     progress.readback = true
     return { package: packageName, track: "internal", status: "draft", versionCode: receipt.versionCode,
-      sha256: receipt.sha256, editId, committed: true, readback: true }
+      sha256: receipt.sha256, editId, committed: true, readback: true,
+      ...(progress.retriedWithChangesNotSentForReview && { retriedWithChangesNotSentForReview: true }) }
   } catch (error) {
     originalError = error
     throw error
