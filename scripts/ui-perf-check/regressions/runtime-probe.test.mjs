@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe, runWorkThreadsProbe } from '../runtime-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMemberProfileCardProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe, runServerRailFolderProbe, runWorkThreadsProbe } from '../runtime-probe.mjs'
 import { scrollVirtualSidebarTo, seedWorkThreads } from '../probes/work-threads-probe.mjs'
 import { buildHeavyWorkTurnPayload, connectWorkMockDaemon, pairPerfWorkMachine, PERF_HEAVY_TOOL_COUNT, PERF_STREAM_FRAME_COUNT, PERF_WORK_MACHINE_HOST, runHeavyWorkTurnExpandAndScrollProbe } from '../probes/work-threads-stream-probe.mjs'
 
@@ -987,4 +987,123 @@ test('connectWorkMockDaemon acks machine:heartbeat, survives post-open error, re
     }),
     /perf-tool-04 missing/,
   )
+})
+
+test('runServerRailFolderProbe warms up, traces K expand/collapse cycles, and leaves folder collapsed', async () => {
+  const events = []
+  let expanded = false
+  const makeLoc = selector => ({
+    first() { return this },
+    async count() { return 1 },
+    async getAttribute(name) {
+      if (name === 'aria-expanded') return expanded ? 'true' : 'false'
+      return null
+    },
+    async click() {
+      expanded = !expanded
+      events.push(`click:${selector}:expanded=${expanded}`)
+    },
+    async waitFor({ state }) {
+      events.push(`waitFor:${selector}:${state}`)
+    },
+  })
+  const page = {
+    locator: makeLoc,
+    async waitForTimeout(ms) { events.push(`wait:${ms}`) },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+
+  await runServerRailFolderProbe({
+    page,
+    cdp: {},
+    dataset: { railFolder: { id: 'fld-1', name: 'PerfCheck Folder', serverIds: ['s1', 's2'] } },
+    coveredSurfaces,
+    scenarioTraces,
+    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: makeTraceRecorder(events),
+    cycles: 2,
+    transitionWaitMs: 240,
+  })
+
+  assert.equal(coveredSurfaces.has('server_rail_folder_toggle'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'server_rail_folder_toggle')
+  assert.equal(expanded, false)
+
+  const traceStart = events.indexOf('trace:start:server_rail_folder_toggle')
+  const traceEnd = events.indexOf('trace:end:server_rail_folder_toggle')
+  assert.ok(traceStart > 0)
+  const traced = events.slice(traceStart + 1, traceEnd)
+  assert.equal(traced.filter(e => e.includes('expanded=true')).length, 2)
+  assert.equal(traced.filter(e => e.includes('expanded=false')).length, 2)
+  assert.equal(traced.filter(e => e === 'wait:240').length, 4)
+})
+
+test('runMemberProfileCardProbe opens ProfileCard from message author, traces K cycles, runs 4-cycle leak probe, and cleans up', async () => {
+  const events = []
+  let cardOpen = false
+  const makeLoc = selector => ({
+    first() { return this },
+    async count() { return 1 },
+    async isVisible() {
+      if (selector.includes('community-profile-card')) return cardOpen
+      return true
+    },
+    async click() {
+      if (selector.includes('data-message-author-line')) cardOpen = true
+      events.push(`click:${selector}`)
+    },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  const page = {
+    locator: makeLoc,
+    keyboard: {
+      async press(key) {
+        if (key === 'Escape') cardOpen = false
+        events.push(`press:${key}`)
+      },
+    },
+    mouse: {
+      async click(x, y) {
+        cardOpen = false
+        events.push(`mouse.click:${x},${y}`)
+      },
+    },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const leakProbes = []
+  let sampleIdx = 0
+
+  await runMemberProfileCardProbe({
+    page,
+    cdp: {},
+    coveredSurfaces,
+    scenarioTraces,
+    leakProbes,
+    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: makeTraceRecorder(events),
+    sampleCdpMetricsFn: async () => {
+      sampleIdx += 1
+      return { domNodes: 420, jsEventListeners: 85, jsHeapUsedMb: 22 }
+    },
+    cycles: 3,
+  })
+
+  assert.equal(coveredSurfaces.has('member_profile_card'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'member_profile_card')
+  assert.equal(sampleIdx, 4)
+  assert.equal(leakProbes.length, 1)
+  assert.equal(leakProbes[0].cycleName, 'member_profile_card_open_close')
+  assert.equal(leakProbes[0].hazards.length, 0)
+  assert.equal(cardOpen, false)
+
+  const traceStart = events.indexOf('trace:start:member_profile_card')
+  const traceEnd = events.indexOf('trace:end:member_profile_card')
+  assert.ok(traceStart > 0)
+  const traced = events.slice(traceStart + 1, traceEnd)
+  assert.equal(traced.filter(e => e.includes('data-message-author-line')).length, 3)
+  assert.equal(traced.filter(e => e === 'press:Escape').length, 3)
 })

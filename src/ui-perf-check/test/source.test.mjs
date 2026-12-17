@@ -54,7 +54,7 @@ export function Indicator({ open }: { open: boolean }) {
   return (
     <div>
       <span className={cn("w-1 transition-all duration-150", open ? "h-2.5" : "h-0")} />
-      <span className="transition-[width,opacity] duration-150" />
+      <span className="transition-[transform,opacity] duration-150" />
       <span className="transition-transform transition-opacity duration-150" />
     </div>
   )
@@ -158,4 +158,79 @@ test('analyzeSourceTree scans override maps and filters test/story files', () =>
   assert.equal(tree.filesScanned, 2)
   assert.equal(tree.hazards.length, 1)
   assert.equal(tree.hazards[0].ruleId, 'ts-transition-all-class')
+})
+
+test('catches non-composited Tailwind transition-[...], [transition:...], and inline JSX style transitions while allowing GPU/cheap utilities', () => {
+  const tsx = `
+import { cn } from "@/lib/utils"
+export function Transitions({ active }: { active: boolean }) {
+  return (
+    <div>
+      <span className="transition-[transform,opacity] transition-colors transition-opacity duration-150" />
+      <span className="motion-reduce:transition-[height] transition-[color,border-radius,transform]" />
+      <span className="transition-[height] duration-150" />
+      <span className={[active ? "transition-[color,box-shadow,transform]" : "transition-colors"].join(" ")} />
+      <span className={cn("grid transition-[grid-template-rows,opacity]")} />
+      <span className="[transition:transform_200ms_ease,height_150ms]" />
+      <span style={{ transition: "opacity 150ms ease, filter 200ms ease" }} />
+      <span style={{ transitionProperty: "grid-template-rows, opacity" }} />
+      <span style={{ transition: "transform 150ms ease, opacity 150ms ease" }} />
+    </div>
+  )
+}
+const motionConfig = { transition: { duration: 0.4, ease: "easeOut" } }
+`
+  const res = analyzeSourceContent('ui/components/transitions.tsx', tsx)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [
+      ['ts-non-composited-transition-class', 'transition-[height]', ['height']],
+      ['ts-non-composited-transition-class', 'transition-[color,box-shadow,transform]', ['box-shadow']],
+      ['ts-non-composited-transition-class', 'transition-[grid-template-rows,opacity]', ['grid-template-rows']],
+      ['ts-non-composited-transition-class', '[transition:transform_200ms_ease,height_150ms]', ['height']],
+      ['ts-non-composited-transition-class', 'style:transition=opacity 150ms ease, filter 200ms ease', ['filter']],
+      ['ts-non-composited-transition-class', 'style:transitionProperty=grid-template-rows, opacity', ['grid-template-rows']],
+    ],
+  )
+})
+
+test('enforces shrinking multiset legacyNonCompositedTransitionClasses allowlist and flags stale entries in analyzeSourceTree', () => {
+  const files = {
+    'ui/a.tsx': 'export const A = () => <div className="transition-[height]" />',
+    'ui/b.tsx': 'export const B = () => <div className="transition-[color,box-shadow]" />',
+  }
+
+  const exact = analyzeSourceTree('/repo', files, {
+    legacyNonCompositedTransitionClasses: [
+      'ui/a.tsx::transition-[height]',
+      'ui/b.tsx::transition-[color,box-shadow]',
+    ],
+  })
+  assert.equal(exact.hazards.length, 0)
+
+  const stale = analyzeSourceTree('/repo', files, {
+    legacyNonCompositedTransitionClasses: [
+      'ui/a.tsx::transition-[height]',
+      'ui/b.tsx::transition-[color,box-shadow]',
+      'ui/c.tsx::transition-[filter]',
+    ],
+  })
+  assert.deepEqual(
+    stale.hazards.map(h => [h.ruleId, h.target]),
+    [['ts-stale-legacy-transition-allowlist', 'ui/c.tsx::transition-[filter]']],
+  )
+
+  const duplicated = analyzeSourceTree(
+    '/repo',
+    {
+      'ui/a.tsx': 'export const A = () => <><div className="transition-[height]" /><div className="transition-[height]" /></>',
+    },
+    {
+      legacyNonCompositedTransitionClasses: ['ui/a.tsx::transition-[height]'],
+    },
+  )
+  assert.deepEqual(
+    duplicated.hazards.map(h => [h.ruleId, h.allowKey]),
+    [['ts-non-composited-transition-class', 'ui/a.tsx::transition-[height]']],
+  )
 })

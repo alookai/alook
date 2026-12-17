@@ -141,6 +141,167 @@ export async function runOfflineMachineAlertProbe({
   leakProbes.push(analyzeNavigationLeak({ cycleName: 'offline_machine_alert_open_close', samples: alertSamples }))
 }
 
+export async function runServerRailFolderProbe({
+  page,
+  cdp,
+  dataset,
+  coveredSurfaces,
+  scenarioTraces,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withAlookCdpTrace,
+  cycles = 2,
+  transitionWaitMs = 240,
+}) {
+  const folderId = dataset?.railFolder?.id
+  if (!folderId) return
+
+  const folderSelector = `[data-testid="community-server-folder-${folderId}"]`
+  const folderBtn = page.locator(folderSelector).first()
+  if ((await folderBtn.count()) === 0) return
+
+  const expandedBtn = page.locator(`${folderSelector}[aria-expanded="true"]`).first()
+  const collapsedBtn = page.locator(`${folderSelector}[aria-expanded="false"]`).first()
+
+  const waitTransition = async () => {
+    if (transitionWaitMs > 0) await page.waitForTimeout(transitionWaitMs)
+    await settleFramesFn(page, 2)
+  }
+
+  const ensureCollapsed = async () => {
+    if ((await folderBtn.getAttribute('aria-expanded')) === 'true') {
+      await folderBtn.click()
+      await collapsedBtn.waitFor({ state: 'visible', timeout: 5000 })
+      await waitTransition()
+    }
+  }
+
+  try {
+    await ensureCollapsed()
+
+    await folderBtn.click()
+    await expandedBtn.waitFor({ state: 'visible', timeout: 5000 })
+    await waitTransition()
+    await folderBtn.click()
+    await collapsedBtn.waitFor({ state: 'visible', timeout: 5000 })
+    await waitTransition()
+
+    coveredSurfaces.add('server_rail_folder_toggle')
+    const { analysis } = await withCdpTraceFn(
+      cdp,
+      page,
+      'server_rail_folder_toggle',
+      async () => {
+        for (let c = 0; c < cycles; c++) {
+          await folderBtn.click()
+          await expandedBtn.waitFor({ state: 'visible', timeout: 5000 })
+          await waitTransition()
+          await folderBtn.click()
+          await collapsedBtn.waitFor({ state: 'visible', timeout: 5000 })
+          await waitTransition()
+        }
+      },
+      { beforeRetry: ensureCollapsed },
+    )
+    scenarioTraces.push(analysis)
+  } finally {
+    await ensureCollapsed().catch(() => {})
+  }
+}
+
+export async function runMemberProfileCardProbe({
+  page,
+  cdp,
+  coveredSurfaces,
+  scenarioTraces,
+  leakProbes,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withAlookCdpTrace,
+  sampleCdpMetricsFn = sampleCdpMetrics,
+  cycles = 3,
+}) {
+  const authorBtn = page.locator('[data-testid="community-message-scroller"] [data-message-author-line] button:visible').first()
+  if ((await authorBtn.count()) === 0) return
+
+  const clickAuthor = async () => {
+    const point = typeof page.evaluate === 'function'
+      ? await page.evaluate(() => {
+          const scroller = document.querySelector('[data-testid="community-message-scroller"]')
+          if (!scroller) return null
+          const sr = scroller.getBoundingClientRect()
+          const buttons = Array.from(scroller.querySelectorAll('[data-message-author-line] button'))
+          for (const btn of buttons) {
+            const b = btn.getBoundingClientRect()
+            if (b.width > 4 && b.height > 4 && b.top >= sr.top + 8 && b.bottom <= sr.bottom - 8) {
+              return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }
+            }
+          }
+          return null
+        })
+      : null
+    if (point) {
+      await page.mouse.click(point.x, point.y)
+    } else {
+      await authorBtn.click()
+    }
+  }
+
+  const profileCard = page.locator('[data-testid="community-profile-card"]').first()
+
+  const closeCard = async () => {
+    await page.keyboard.press('Escape')
+    const closedByEsc = await profileCard.waitFor({ state: 'hidden', timeout: 2500 }).then(() => true, () => false)
+    if (!closedByEsc && (await profileCard.isVisible().catch(() => false))) {
+      await page.mouse.click(4, 4)
+      await profileCard.waitFor({ state: 'hidden', timeout: 5000 })
+    }
+    await settleFramesFn(page, 2)
+  }
+
+  const ensureCardClosed = async () => {
+    if (await profileCard.isVisible().catch(() => false)) {
+      await closeCard()
+    }
+  }
+
+  try {
+    await ensureCardClosed()
+
+    await clickAuthor()
+    await profileCard.waitFor({ state: 'visible', timeout: 8000 })
+    await settleFramesFn(page, 2)
+    await closeCard()
+
+    coveredSurfaces.add('member_profile_card')
+    const { analysis } = await withCdpTraceFn(
+      cdp,
+      page,
+      'member_profile_card',
+      async () => {
+        for (let c = 0; c < cycles; c++) {
+          await clickAuthor()
+          await profileCard.waitFor({ state: 'visible', timeout: 8000 })
+          await settleFramesFn(page, 3)
+          await closeCard()
+        }
+      },
+      { beforeRetry: ensureCardClosed },
+    )
+    scenarioTraces.push(analysis)
+
+    const profileSamples = []
+    for (let c = 1; c <= 4; c++) {
+      await clickAuthor()
+      await profileCard.waitFor({ state: 'visible', timeout: 8000 })
+      await closeCard()
+      const m = await sampleCdpMetricsFn(cdp)
+      profileSamples.push({ cycle: c, ...m })
+    }
+    leakProbes.push(analyzeNavigationLeak({ cycleName: 'member_profile_card_open_close', samples: profileSamples }))
+  } finally {
+    await ensureCardClosed().catch(() => {})
+  }
+}
+
 export async function runMobileViewportNavigation({
   page,
   cdp,

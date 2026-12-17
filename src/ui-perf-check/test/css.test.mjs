@@ -159,3 +159,96 @@ test('catches non-composited properties in @keyframes while allowing transform/o
     ['@keyframes bad-motion'],
   )
 })
+
+test('catches non-composited CSS transition and transition-property declarations while allowing GPU/cheap properties and reduced-motion resets', () => {
+  const css = `
+.good {
+  transition: transform 200ms ease, opacity 150ms ease, color 120ms ease, background-color 120ms ease, border-color 120ms ease, border-radius 150ms ease;
+}
+.good-none {
+  transition-property: none !important;
+}
+.bad-height {
+  transition: height 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.bad-filter {
+  transition: opacity 150ms ease, filter 200ms ease;
+}
+.bad-grid {
+  transition-property: grid-template-rows, opacity;
+}
+.bad-shadow {
+  transition: box-shadow 150ms ease-out;
+}
+.bad-padding-inset {
+  transition: padding 220ms ease, inset 220ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bad-height { transition: height 0ms; }
+}
+`
+  const res = analyzeCssContent('ui/components/rail.module.css', css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-transition-property', '.bad-height', ['height']],
+      ['css-non-composited-transition-property', '.bad-filter', ['filter']],
+      ['css-non-composited-transition-property', '.bad-grid', ['grid-template-rows']],
+      ['css-non-composited-transition-property', '.bad-shadow', ['box-shadow']],
+      ['css-non-composited-transition-property', '.bad-padding-inset', ['inset', 'padding']],
+    ],
+  )
+})
+
+test('enforces shrinking multiset legacyNonCompositedTransitions allowlist and rejects stale or extra entries in analyzeCssTree', () => {
+  const files = {
+    'ui/a.css': `
+.folder { transition: height 220ms ease; }
+.card { transition: box-shadow 150ms ease; }
+`,
+  }
+  const exact = analyzeCssTree('/repo', files, {
+    legacyNonCompositedTransitions: [
+      'ui/a.css::.folder::height',
+      'ui/a.css::.card::box-shadow',
+    ],
+  })
+  assert.equal(exact.hazards.length, 0)
+
+  const stale = analyzeCssTree('/repo', files, {
+    legacyNonCompositedTransitions: [
+      'ui/a.css::.folder::height',
+      'ui/a.css::.card::box-shadow',
+      'ui/a.css::.removed::filter',
+    ],
+  })
+  assert.deepEqual(
+    stale.hazards.map(h => [h.ruleId, h.target]),
+    [['css-stale-legacy-transition-allowlist', 'ui/a.css::.removed::filter']],
+  )
+
+  const expanded = analyzeCssTree(
+    '/repo',
+    {
+      'ui/a.css': `
+.folder { transition: height 220ms ease; }
+.folder { transition: height 220ms ease; }
+.card { transition: box-shadow 150ms ease, filter 120ms ease; }
+`,
+    },
+    {
+      legacyNonCompositedTransitions: [
+        'ui/a.css::.folder::height',
+        'ui/a.css::.card::box-shadow',
+      ],
+    },
+  )
+  assert.deepEqual(
+    expanded.hazards.map(h => [h.ruleId, h.allowKey ?? h.target]),
+    [
+      ['css-non-composited-transition-property', 'ui/a.css::.folder::height'],
+      ['css-non-composited-transition-property', 'ui/a.css::.card::box-shadow,filter'],
+      ['css-stale-legacy-transition-allowlist', 'ui/a.css::.card::box-shadow'],
+    ],
+  )
+})

@@ -9,7 +9,9 @@ export {
   analyzeCssContent,
   analyzeCssTree,
   discoverCssFiles,
+  extractTransitionProperties,
   isProductionCssFile,
+  NON_COMPOSITED_TRANSITION_PROPERTIES,
   parseCss,
 } from './analyzers/css.mjs'
 

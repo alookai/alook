@@ -147,8 +147,23 @@ test('seedDataset idempotently reuses slugified servers and recovers docsPageId 
             servers: [
               { id: 'srv_a', name: 'PerfCheck-Alpha', discriminator: '1001' },
               { id: 'srv_b', name: 'PerfCheck-Beta', discriminator: '1002' },
+              { id: 'srv_fa', name: 'PerfCheck-Folder-Alpha', discriminator: '1003' },
+              { id: 'srv_fb', name: 'PerfCheck-Folder-Beta', discriminator: '1004' },
             ],
           })
+        }
+        if (req.method === 'GET' && path === '/api/community/users/me/server-folders') {
+          return send(200, {
+            folders: mode === 'pages'
+              ? [{ id: 'fld_existing', name: 'PerfCheck Folder', servers: [{ id: 'srv_fa' }, { id: 'srv_fb' }] }]
+              : [],
+            topOrder: [],
+          })
+        }
+        if (req.method === 'PATCH' && path === '/api/community/users/me/server-rail') {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+          const cmd = body.commands?.[0]
+          return send(200, { createdFolderIds: { [cmd.clientId]: 'fld_created' } })
         }
         if (req.method === 'POST' && path === '/api/community/servers') {
           createdServers.push(Buffer.concat(chunks).toString('utf8'))
@@ -173,6 +188,9 @@ test('seedDataset idempotently reuses slugified servers and recovers docsPageId 
               { id: 'ch_b_beta', name: 'beta-dense', type: 'text' },
             ],
           })
+        }
+        if (req.method === 'GET' && (path === '/api/community/servers/srv_fa/channels' || path === '/api/community/servers/srv_fb/channels')) {
+          return send(200, { channels: [] })
         }
         if (req.method === 'GET' && path.endsWith('/members')) {
           return send(200, { members: [{ userId: 'u_owner' }, { userId: 'u_p1' }, { userId: 'u_p2' }] })
@@ -231,6 +249,8 @@ test('seedDataset idempotently reuses slugified servers and recovers docsPageId 
       assert.equal(createdServers.length, 0, `expected zero duplicate server creates (${mode})`)
       assert.equal(dataset.serverA.id, 'srv_a')
       assert.equal(dataset.serverB.id, 'srv_b')
+      assert.equal(dataset.railFolder.id, mode === 'pages' ? 'fld_existing' : 'fld_created')
+      assert.deepEqual(dataset.railFolder.serverIds, ['srv_fa', 'srv_fb'])
       assert.equal(dataset.offlineMachineId, 'cm_offline_1')
       assert.equal(dataset.serverA.docsPageId, 'page_doc_50kb')
     } finally {

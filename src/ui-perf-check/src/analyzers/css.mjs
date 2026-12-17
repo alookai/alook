@@ -358,6 +358,75 @@ function parseDeclarations(bodyText, bodyStartOffset, fullClean) {
 }
 
 const BROAD_TRANSITION_ALL_PROPS = new Set(['all'])
+export const NON_COMPOSITED_TRANSITION_PROPERTIES = new Set([
+  'height',
+  'width',
+  'min-height',
+  'max-height',
+  'min-width',
+  'max-width',
+  'block-size',
+  'inline-size',
+  'min-block-size',
+  'max-block-size',
+  'min-inline-size',
+  'max-inline-size',
+  'grid-template-rows',
+  'grid-template-columns',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'padding-block',
+  'padding-block-start',
+  'padding-block-end',
+  'padding-inline',
+  'padding-inline-start',
+  'padding-inline-end',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'margin-block',
+  'margin-block-start',
+  'margin-block-end',
+  'margin-inline',
+  'margin-inline-start',
+  'margin-inline-end',
+  'inset',
+  'inset-block',
+  'inset-block-start',
+  'inset-block-end',
+  'inset-inline',
+  'inset-inline-start',
+  'inset-inline-end',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'flex-basis',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'border-width',
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-block-width',
+  'border-inline-width',
+  'font-size',
+  'line-height',
+  'letter-spacing',
+  'filter',
+  'backdrop-filter',
+  'box-shadow',
+  'background-position',
+  'background-size',
+  'offset-distance',
+])
 const NON_COMPOSITED_KEYFRAME_PROPS = new Set([
   'box-shadow',
   'offset-distance',
@@ -460,28 +529,46 @@ function countHasOccurrences(selector) {
   return matches ? matches.length : 0
 }
 
-function extractTransitionProperties(property, value) {
-  if (/^none$/i.test(value) || /^initial$/i.test(value) || /^unset$/i.test(value) || /^inherit$/i.test(value)) {
+export function buildAllowlistBudget(entries = []) {
+  const budget = new Map()
+  for (const entry of entries ?? []) {
+    const key = String(entry)
+    budget.set(key, (budget.get(key) ?? 0) + 1)
+  }
+  return budget
+}
+
+export function extractTransitionProperties(property, value) {
+  const cleanValue = String(value ?? '').replace(/\s*!important\s*$/i, '').trim()
+  if (
+    !cleanValue ||
+    /^(?:none|initial|unset|inherit|revert|revert-layer)$/i.test(cleanValue)
+  ) {
     return []
   }
   if (property === 'transition-property') {
-    return value.split(',').map(p => p.trim().toLowerCase()).filter(Boolean)
+    return cleanValue.split(',').map(p => p.trim().toLowerCase()).filter(Boolean)
   }
-  const items = splitTopLevel(value, ',').map(p => p.text.trim()).filter(Boolean)
+  const items = splitTopLevel(cleanValue, ',').map(p => p.text.trim()).filter(Boolean)
   const props = []
   for (const item of items) {
     const tokens = item.split(/\s+/).filter(Boolean)
     let foundProp = null
+    let varFallback = null
     for (const tok of tokens) {
       if (/^[0-9.]+m?s$/i.test(tok)) continue
       if (/^(?:ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|normal|allow-discrete)$/i.test(tok)) continue
       if (/^(?:cubic-bezier|steps|linear)\(/i.test(tok)) continue
-      if (/^var\(/i.test(tok)) { foundProp = tok; break }
+      if (/^var\(/i.test(tok)) {
+        if (!varFallback) varFallback = tok
+        continue
+      }
       foundProp = tok.toLowerCase()
       break
     }
-    if (foundProp && foundProp !== 'none') props.push(foundProp)
-    else if (!foundProp && tokens.length > 0) props.push('all')
+    const resolved = foundProp ?? varFallback
+    if (resolved && resolved !== 'none') props.push(resolved)
+    else if (!resolved && tokens.length > 0) props.push('all')
   }
   return props
 }
@@ -492,6 +579,10 @@ export function analyzeCssContent(filePath, content, options = {}) {
   const hotListPatterns = options.hotListSelectorPatterns ?? []
   const hotListLabel = options.hotListLabel ?? 'hot virtualized list rows'
   const legacyKeyframes = new Set(options.legacyNonCompositedKeyframes ?? [])
+  const legacyTransitionBudget =
+    options._legacyTransitionBudget instanceof Map
+      ? options._legacyTransitionBudget
+      : buildAllowlistBudget(options.legacyNonCompositedTransitions)
   const hazards = []
   const hasSelectors = []
 
@@ -573,22 +664,44 @@ export function analyzeCssContent(filePath, content, options = {}) {
     }
 
     if (!inReducedMotion) {
+      const ruleSelector = rule.selectors.map(s => s.selector).join(', ')
       for (const decl of rule.declarations) {
         if (decl.property === 'transition' || decl.property === 'transition-property') {
           const props = extractTransitionProperties(decl.property, decl.value)
-          const offending = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))
-          if (offending.length > 0) {
+          const offendingAll = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))
+          if (offendingAll.length > 0) {
             hazards.push({
               ruleId: 'css-transition-all',
               category: 'compositor-pipeline',
               severity: 'error',
               file: filePath,
               line: decl.line,
-              selector: rule.selectors.map(s => s.selector).join(', '),
+              selector: ruleSelector,
               declaration: `${decl.property}: ${decl.value}`,
-              offendingProperties: [...new Set(offending)],
+              offendingProperties: [...new Set(offendingAll)],
               reason: 'Broad "transition: all" (or implicit-all shorthand) animates layout geometry on unrelated reflows/resizes; specify explicit properties instead.',
             })
+          }
+          const nonComposited = [...new Set(props.filter(p => NON_COMPOSITED_TRANSITION_PROPERTIES.has(p)))].sort()
+          if (nonComposited.length > 0) {
+            const allowKey = `${filePath}::${ruleSelector}::${nonComposited.join(',')}`
+            const remaining = legacyTransitionBudget.get(allowKey) ?? 0
+            if (remaining > 0) {
+              legacyTransitionBudget.set(allowKey, remaining - 1)
+            } else {
+              hazards.push({
+                ruleId: 'css-non-composited-transition-property',
+                category: 'compositor-pipeline',
+                severity: 'error',
+                file: filePath,
+                line: decl.line,
+                selector: ruleSelector,
+                declaration: `${decl.property}: ${decl.value}`,
+                offendingProperties: nonComposited,
+                allowKey,
+                reason: `Transition on non-composited CSS property (${nonComposited.join(', ')}) forces main-thread layout/paint every frame; animate transform/opacity instead.`,
+              })
+            }
           }
         }
       }
@@ -617,14 +730,32 @@ export function analyzeCssTree(root, override = null, options = {}) {
   const containerDeclarations = []
   let totalRules = 0
 
+  const legacyTransitionBudget = buildAllowlistBudget(options.legacyNonCompositedTransitions)
+  const perFileOptions = { ...options, _legacyTransitionBudget: legacyTransitionBudget }
+
   for (const relPath of files) {
     const content = override ? override[relPath] : readFileSync(resolve(root, relPath), 'utf8')
-    const result = analyzeCssContent(relPath, content, options)
+    const result = analyzeCssContent(relPath, content, perFileOptions)
     totalRules += result.ruleCount
     hazards.push(...result.hazards)
     hasSelectors.push(...result.hasSelectors)
     containerQueries.push(...result.containerQueries)
     containerDeclarations.push(...result.containerDeclarations)
+  }
+
+  for (const [allowKey, remaining] of legacyTransitionBudget.entries()) {
+    if (remaining <= 0) continue
+    const file = allowKey.split('::')[0] || '<config>'
+    hazards.push({
+      ruleId: 'css-stale-legacy-transition-allowlist',
+      category: 'compositor-pipeline',
+      severity: 'error',
+      file,
+      line: 1,
+      target: allowKey,
+      unusedCount: remaining,
+      reason: `Legacy non-composited CSS transition allowlist entry "${allowKey}" has ${remaining} unused slot(s); remove it so the ratchet only shrinks.`,
+    })
   }
 
   return {

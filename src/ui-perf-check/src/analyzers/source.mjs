@@ -1,6 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import ts from 'typescript'
+import {
+  buildAllowlistBudget,
+  extractTransitionProperties,
+  NON_COMPOSITED_TRANSITION_PROPERTIES,
+} from './css.mjs'
 
 export function isProductionUiSourceFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|\.open-next|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|dom\.test|stories|d)\.[cm]?[jt]sx?$/i.test(relPath)
@@ -141,11 +146,165 @@ function collectClassStringsFromExpr(expr, out) {
     const callee = expr.expression.getText()
     if (/^(?:cn|clsx|twMerge|cx|cva)$/.test(callee)) {
       for (const arg of expr.arguments) collectClassStringsFromExpr(arg, out)
+    } else if (
+      ts.isPropertyAccessExpression(expr.expression) &&
+      /^(?:join|filter|concat|trim)$/.test(expr.expression.name.text)
+    ) {
+      collectClassStringsFromExpr(expr.expression.expression, out)
+      if (expr.expression.name.text === 'concat') {
+        for (const arg of expr.arguments) collectClassStringsFromExpr(arg, out)
+      }
     }
   }
 }
 
 const TAILWIND_TRANSITION_ALL_RE = /(?:^|\s)(?:[a-z0-9_[\]:/-]+:)?transition-all(?=\s|$)/g
+const TAILWIND_ARBITRARY_TRANSITION_RE = /(?:^|\s)((?:[a-z0-9_[\]:/-]+:)?transition-\[([^\]\s]+)\])(?=\s|$)/gi
+const TAILWIND_ARBITRARY_TRANSITION_PROP_RE = /(?:^|\s)((?:[a-z0-9_[\]:/-]+:)?\[(transition(?:-property)?):([^\]]+)\])(?=\s|$)/gi
+
+function isReducedMotionVariant(token) {
+  return /(?:^|:)motion-reduce:/i.test(token)
+}
+
+function collectStaticStringValues(expr, out) {
+  if (!expr) return
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    out.push({ node: expr, text: expr.text })
+    return
+  }
+  if (ts.isParenthesizedExpression(expr)) {
+    collectStaticStringValues(expr.expression, out)
+    return
+  }
+  if (ts.isConditionalExpression(expr)) {
+    collectStaticStringValues(expr.whenTrue, out)
+    collectStaticStringValues(expr.whenFalse, out)
+  }
+}
+
+function collectInlineStyleTransitions(expr, out) {
+  if (!expr) return
+  if (ts.isJsxExpression(expr) && expr.expression) {
+    collectInlineStyleTransitions(expr.expression, out)
+    return
+  }
+  if (ts.isParenthesizedExpression(expr)) {
+    collectInlineStyleTransitions(expr.expression, out)
+    return
+  }
+  if (ts.isConditionalExpression(expr)) {
+    collectInlineStyleTransitions(expr.whenTrue, out)
+    collectInlineStyleTransitions(expr.whenFalse, out)
+    return
+  }
+  if (ts.isObjectLiteralExpression(expr)) {
+    for (const prop of expr.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        collectInlineStyleTransitions(prop.expression, out)
+        continue
+      }
+      if (!ts.isPropertyAssignment(prop)) continue
+      const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null
+      if (key !== 'transition' && key !== 'transitionProperty') continue
+      const values = []
+      collectStaticStringValues(prop.initializer, values)
+      for (const item of values) {
+        out.push({
+          propName: key,
+          cssProperty: key === 'transitionProperty' ? 'transition-property' : 'transition',
+          node: item.node,
+          value: item.text,
+        })
+      }
+    }
+  }
+}
+
+function reportTransitionProperties({
+  filePath,
+  line,
+  classToken,
+  label,
+  props,
+  hazards,
+  seenAll,
+  legacyTransitionClassBudget,
+}) {
+  if (props.includes('all')) {
+    const key = `${line}:${classToken}`
+    if (!seenAll.has(key)) {
+      seenAll.add(key)
+      hazards.push({
+        ruleId: 'ts-transition-all-class',
+        category: 'compositor-pipeline',
+        severity: 'error',
+        file: filePath,
+        line,
+        classToken,
+        reason: `${label} "${classToken}" transitions all CSS properties including layout geometry; specify explicit GPU-composited properties instead.`,
+      })
+    }
+  }
+  const nonComposited = [...new Set(props.filter(p => NON_COMPOSITED_TRANSITION_PROPERTIES.has(p)))].sort()
+  if (nonComposited.length === 0) return
+  const allowKey = `${filePath}::${classToken}`
+  const remaining = legacyTransitionClassBudget.get(allowKey) ?? 0
+  if (remaining > 0) {
+    legacyTransitionClassBudget.set(allowKey, remaining - 1)
+    return
+  }
+  hazards.push({
+    ruleId: 'ts-non-composited-transition-class',
+    category: 'compositor-pipeline',
+    severity: 'error',
+    file: filePath,
+    line,
+    classToken,
+    offendingProperties: nonComposited,
+    allowKey,
+    reason: `${label} "${classToken}" transitions non-composited CSS property (${nonComposited.join(', ')}), forcing main-thread layout/paint every frame; animate transform/opacity instead.`,
+  })
+}
+
+function inspectTransitionTextLiteral(filePath, sf, node, text, hazards, seenAll, legacyTransitionClassBudget) {
+  if (!text.includes('transition')) return
+  const line = lineOf(sf, node)
+
+  for (const match of text.matchAll(TAILWIND_ARBITRARY_TRANSITION_RE)) {
+    const token = match[1]
+    if (isReducedMotionVariant(token)) continue
+    const props = match[2]
+      .split(',')
+      .map(part => part.replaceAll('_', ' ').trim().toLowerCase())
+      .filter(Boolean)
+    reportTransitionProperties({
+      filePath,
+      line,
+      classToken: token,
+      label: 'Tailwind',
+      props,
+      hazards,
+      seenAll,
+      legacyTransitionClassBudget,
+    })
+  }
+
+  for (const match of text.matchAll(TAILWIND_ARBITRARY_TRANSITION_PROP_RE)) {
+    const token = match[1]
+    if (isReducedMotionVariant(token)) continue
+    const props = extractTransitionProperties(match[2].toLowerCase(), match[3].replaceAll('_', ' '))
+    reportTransitionProperties({
+      filePath,
+      line,
+      classToken: token,
+      label: 'Tailwind arbitrary property',
+      props,
+      hazards,
+      seenAll,
+      legacyTransitionClassBudget,
+    })
+  }
+}
 
 function containsDirectCall(fnNode, targetFnNames) {
   const found = []
@@ -339,6 +498,10 @@ export function analyzeSourceContent(filePath, content, options = {}) {
         : ts.ScriptKind.TS
   const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind)
   const rootContainerRe = buildRootContainerRegex(options.extraRootContainerRefs ?? [])
+  const legacyTransitionClassBudget =
+    options._legacyTransitionClassBudget instanceof Map
+      ? options._legacyTransitionClassBudget
+      : buildAllowlistBudget(options.legacyNonCompositedTransitionClasses)
 
   const hazards = []
   const seenClassHazards = new Set()
@@ -523,6 +686,41 @@ export function analyzeSourceContent(filePath, content, options = {}) {
       }
     }
 
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      inspectTransitionTextLiteral(
+        filePath,
+        sf,
+        node,
+        node.text,
+        hazards,
+        seenClassHazards,
+        legacyTransitionClassBudget,
+      )
+    }
+
+    if (ts.isJsxAttribute(node) && node.name.getText() === 'style' && node.initializer) {
+      const styleTransitions = []
+      collectInlineStyleTransitions(node.initializer, styleTransitions)
+      for (const entry of styleTransitions) {
+        reportTransitionProperties({
+          filePath,
+          line: lineOf(sf, entry.node),
+          classToken: `style:${entry.propName}=${entry.value}`,
+          label: 'Inline style',
+          props: extractTransitionProperties(entry.cssProperty, entry.value),
+          hazards,
+          seenAll: seenClassHazards,
+          legacyTransitionClassBudget,
+        })
+      }
+    }
+
     if (ts.isJsxAttribute(node) && node.name.getText() === 'className' && node.initializer) {
       const classStrings = []
       collectClassStringsFromExpr(node.initializer, classStrings)
@@ -597,13 +795,31 @@ export function analyzeSourceTree(root, override = null, options = {}) {
   const resizeObservers = []
   const layoutReadSites = []
 
+  const legacyTransitionClassBudget = buildAllowlistBudget(options.legacyNonCompositedTransitionClasses)
+  const perFileOptions = { ...options, _legacyTransitionClassBudget: legacyTransitionClassBudget }
+
   for (const relPath of files) {
     const content = override ? override[relPath] : readFileSync(resolve(root, relPath), 'utf8')
-    const result = analyzeSourceContent(relPath, content, options)
+    const result = analyzeSourceContent(relPath, content, perFileOptions)
     hazards.push(...result.hazards)
     mutationObservers.push(...result.mutationObservers)
     resizeObservers.push(...result.resizeObservers)
     layoutReadSites.push(...result.layoutReadSites)
+  }
+
+  for (const [allowKey, remaining] of legacyTransitionClassBudget.entries()) {
+    if (remaining <= 0) continue
+    const file = allowKey.split('::')[0] || '<config>'
+    hazards.push({
+      ruleId: 'ts-stale-legacy-transition-allowlist',
+      category: 'compositor-pipeline',
+      severity: 'error',
+      file,
+      line: 1,
+      target: allowKey,
+      unusedCount: remaining,
+      reason: `Legacy non-composited transition class allowlist entry "${allowKey}" has ${remaining} unused slot(s); remove it so the ratchet only shrinks.`,
+    })
   }
 
   return {
