@@ -26,6 +26,7 @@ const config: StorybookConfig = {
       alias: [
         { find: "@/app/public-utilities.css", replacement: resolve(here, "../preview/empty.css") },
         { find: "@/app/community-utilities.css", replacement: resolve(here, "../preview/empty.css") },
+        { find: "@/app/tools/tools-utilities.css", replacement: resolve(here, "../preview/empty.css") },
         { find: "@", replacement: resolve(here, "../../web/src") },
         { find: "@blog", replacement: resolve(here, "../../web/blog/src") },
         ...aliases,

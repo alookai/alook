@@ -2,10 +2,13 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @reference "./tailwind-theme.css";
 @source not "../components/community";
+@source not "../components/tools";
+@source not "../lib/tools";
 @source not "./c";
 @source not "./demo";
 @source not "./brand-visual";
 @source not "./(public-community)";
+@source not "./tools";
 @source not "../test";
 @source not "../**/*.test.*";
 @source not "../../blog";

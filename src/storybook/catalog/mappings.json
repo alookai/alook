@@ -4815,6 +4815,11 @@
     "examples": [],
     "reason": "Server request-cookie/session redirect boundary returns children and has no independent visual content; the actual sign-in UI is separately mounted."
   },
+  "src/web/src/app/tools/layout.tsx": {
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Route layout wrapper attaches tools-utilities.css and returns children with no independent visual chrome; each /tools page has its own public page story."
+  },
   "src/web/src/app/layout.tsx": {
     "kind": "environment",
     "examples": [],

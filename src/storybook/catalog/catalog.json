@@ -11,7 +11,7 @@
     "composition": 445,
     "environment": 24,
     "direct": 201,
-    "nonvisual": 31
+    "nonvisual": 32
   },
   "entries": [
     {
@@ -1645,6 +1645,16 @@
         }
       ],
       "reason": "The authored story mounts CodexConfigGeneratorPage directly; Global/Project/Profile scopes, 6-check TOML validator and Auto-Fix, 7-layer precedence CLI builder, and ?embed=1 mode are covered by DOM tests."
+    },
+    {
+      "source": "src/web/src/app/tools/layout.tsx",
+      "application": "Web",
+      "candidates": [
+        "ToolsLayout"
+      ],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Route layout wrapper attaches tools-utilities.css and returns children with no independent visual chrome; each /tools page has its own public page story."
     },
     {
       "source": "src/web/src/app/tools/mcp-config-converter/page.tsx",

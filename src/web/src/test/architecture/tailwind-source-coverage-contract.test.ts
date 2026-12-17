@@ -35,7 +35,7 @@ function listTsFiles(dir: string): string[] {
 }
 
 function listPublicAppFiles(): string[] {
-  const excludedTopDirs = new Set(["c", "demo", "brand-visual", "(public-community)", "api"])
+  const excludedTopDirs = new Set(["c", "demo", "brand-visual", "(public-community)", "api", "tools"])
   const results: string[] = []
   for (const entry of readdirSync(appDir, { withFileTypes: true })) {
     const full = path.join(appDir, entry.name)
@@ -295,6 +295,73 @@ describe("Tailwind v4 @source coverage contract", () => {
       expect(source, `${relPath} must import community-preview.css`).toContain('@/app/community-preview.css')
       expect(source, `${relPath} must not load a second @layer utilities sheet`).not.toContain("community-utilities.css")
     }
+  })
+
+  it("isolates /tools Tailwind utilities out of public-utilities.css into tools-utilities.css with 100% coverage", async () => {
+    const publicUtilitiesPath = path.join(appDir, "public-utilities.css")
+    const toolsUtilitiesPath = path.join(appDir, "tools/tools-utilities.css")
+    const toolsLayoutPath = path.join(appDir, "tools/layout.tsx")
+
+    const publicCompiled = await compileEntryStylesheet(publicUtilitiesPath, webRoot)
+    const toolsCompiled = await compileEntryStylesheet(toolsUtilitiesPath, webRoot)
+
+    // Verify /tools layout imports public-utilities.css BEFORE tools-utilities.css (never community-utilities.css)
+    // so tools-utilities.css always wins cascade order on /tools/* without responsive/variant inversion.
+    const toolsLayoutSource = readFileSync(toolsLayoutPath, "utf8")
+    const publicImportIdx = toolsLayoutSource.indexOf('@/app/public-utilities.css')
+    const toolsImportIdx = toolsLayoutSource.indexOf('@/app/tools/tools-utilities.css')
+    expect(publicImportIdx, "tools/layout.tsx must import public-utilities.css first").toBeGreaterThanOrEqual(0)
+    expect(toolsImportIdx, "tools/layout.tsx must import tools-utilities.css after public-utilities.css").toBeGreaterThan(publicImportIdx)
+    expect(toolsLayoutSource).not.toContain("community-utilities.css")
+
+    // Tools-only utilities must NOT leak into shared public-utilities.css (/ and /sign-in)
+    const toolsOnlyCandidates = [
+      "max-w-295", // lib/tools/tool-shared.ts (TOOL_CONTAINER_CLASS) & components/tools/tool-page-shell.tsx
+      "lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]", // components/tools/tool-page-shell.tsx (TOOL_SPLIT_CLASS)
+      "sm:h-118", // components/tools/tool-page-shell.tsx (ToolOutputPanel scroll viewport)
+    ]
+    for (const candidate of toolsOnlyCandidates) {
+      expect(
+        publicCompiled.candidates.has(candidate),
+        `public-utilities.css must exclude /tools candidate ${candidate}`,
+      ).toBe(false)
+      expect(
+        toolsCompiled.candidates.has(candidate),
+        `tools-utilities.css missing /tools candidate ${candidate}`,
+      ).toBe(true)
+    }
+    expect(publicCompiled.built, "public-utilities.css must not emit .max-w-295").not.toContain(".max-w-295")
+    expect(publicCompiled.built, "public-utilities.css must not emit minmax(0,26rem)").not.toContain("minmax(0,26rem)")
+    expect(toolsCompiled.built, "tools-utilities.css missing .max-w-295").toContain(".max-w-295 {")
+    expect(toolsCompiled.built, "tools-utilities.css missing minmax(0,26rem)").toContain("minmax(0,26rem)")
+
+    // 100% of runtime-reachable /tools UI/class files (app/layout.tsx, app/tools/**, components/**, lib/tools/**)
+    // must be covered inside tools-utilities.css itself so responsive variants never invert across stylesheets.
+    // Dynamic imports inside lib/theme/ (lazy /c theme pack decorations) and pure non-tools hooks/lib modules are excluded.
+    const themeLibRoot = path.join(srcRoot, "lib/theme") + path.sep
+    const toolsLibRoot = path.join(srcRoot, "lib/tools") + path.sep
+    const componentsRoot = path.join(srcRoot, "components") + path.sep
+    const animateIconsRoot = path.join(srcRoot, "components/icons/animateicons") + path.sep
+    const toolsReachableFiles = walkReachableSourceFiles(
+      [path.join(appDir, "layout.tsx"), ...listTsFiles(path.join(appDir, "tools"))],
+      { skipDynamicInsidePrefix: themeLibRoot },
+    ).filter(
+      (file) =>
+        file !== path.join(appDir, "fonts.ts") &&
+        !file.startsWith(animateIconsRoot) &&
+        (file.startsWith(appDir + path.sep) ||
+          file.startsWith(componentsRoot) ||
+          file.startsWith(toolsLibRoot)),
+    )
+    await expectZeroUnscannedUtilities(
+      toolsUtilitiesPath,
+      toolsCompiled,
+      toolsReachableFiles,
+      "tools-utilities.css",
+    )
+
+    expectValidExplicitSources(toolsUtilitiesPath)
+    expectNoPublicLeakage(toolsCompiled.built, "tools-utilities.css")
   })
 
   it("explicitly emits all referenced @theme and Tailwind root tokens in utility-free globals.css", async () => {
