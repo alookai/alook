@@ -51,8 +51,11 @@ export function computeCloneExpiryAt(
   }
   if (maxLifetimeMs > 0) {
     const createdMs = Date.parse(clone.createdAt);
-    if (Number.isFinite(createdMs)) {
-      deadline = Math.min(deadline, createdMs + maxLifetimeMs);
+    const baselineMs = clone.recoveredAt !== undefined && Number.isFinite(clone.recoveredAt)
+      ? Math.max(Number.isFinite(createdMs) ? createdMs : 0, clone.recoveredAt)
+      : createdMs;
+    if (Number.isFinite(baselineMs) && baselineMs > 0) {
+      deadline = Math.min(deadline, baselineMs + maxLifetimeMs);
     }
   }
   return Number.isFinite(deadline) ? deadline : null;

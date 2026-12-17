@@ -153,6 +153,23 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "local_only", handler: "clonesManage" },
   },
   {
+    id: "local.clones.deleted",
+    methods: ["GET"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/deleted$`),
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "clonesManage" },
+  },
+  {
+    id: "local.clones.recover",
+    methods: ["POST"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/([^/]+)/recover$`),
+    params: (match) => ({ handle: decodeSegment(match[1]!) }),
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "clonesManage" },
+  },
+  {
     id: "local.clones.delete",
     methods: ["DELETE"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/([^/]+)$`),

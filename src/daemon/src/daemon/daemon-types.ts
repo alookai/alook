@@ -145,6 +145,10 @@ export interface CreateDaemonOptions {
   activityReassertMs?: number;
   /** Override local clone idle hibernation timeout (primarily for tests; default 15m). */
   cloneIdleTimeoutMs?: number;
+  /** Override local clone soft-delete TTL before hard-delete GC (primarily for tests; default 72h). */
+  cloneSoftDeleteTtlMs?: number;
+  /** Override periodic soft-delete hard-delete GC sweep interval (primarily for tests; default 30m). */
+  cloneSoftDeleteGcIntervalMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
   onAuthRejected?: () => void;
   /** Optional machine metadata surfaced in the ready frame. */

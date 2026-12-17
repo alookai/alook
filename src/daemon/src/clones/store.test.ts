@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLONE_HANDLE_RE, inferSenderRole, readEntriesFromFile, type MsgIndexEntry } from "./jsonl-log.js";
 import { LocalClonesError, LocalClonesStore, extractMentionTargets } from "./store.js";
 
@@ -1171,5 +1171,60 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
     expect(store.checkAlignment("bot-r2", cloneA.handle, rootAfterSeq, false)).toMatchObject({ blocked: true, unreadCount: 1 });
     store.closeAll();
+  });
+
+  it("soft-deletes with 72h handle reservation, recovers with preserved session/threads, and hard-deletes expired clones on load/lazy/disk GC", () => {
+    const dir = makeStateDir();
+    const TTL_MS = 10_000;
+    let fakeNow = Date.parse("2026-12-18T00:00:00.000Z");
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    try {
+      const store1 = new LocalClonesStore(dir, { maxClonesPerAgent: 1, softDeleteTtlMs: TTL_MS });
+      const c1 = store1.createClone("bot-sd", "Elwira#8700", "Soft delete target");
+      store1.setCloneExternalSessionId("bot-sd", c1.handle, "sess_keep_42", "claude");
+      const threadSeq = Number(appendMsg(store1, "bot-sd", "Elwira#8700", "root").message.seq.slice(1));
+      appendMsg(store1, "bot-sd", "Elwira#8700", `@${c1.handle} join thread`, { threadSeq });
+
+      expect(store1.softDeleteClone("bot-sd", c1.handle, fakeNow)?.deletedAt).toBe(fakeNow);
+      expect(store1.getClone("bot-sd", c1.handle)).toBeNull();
+      expect(store1.listClones("bot-sd")).toEqual([]);
+      expect(store1.listMembers("bot-sd", { handle: "Elwira#8700", name: "Elwira", online: true }).map((m) => m.handle)).toEqual(["Elwira#8700"]);
+      expect(store1.listDeletedClones("bot-sd", fakeNow)).toEqual([
+        { handle: c1.handle, purpose: "Soft delete target", createdAt: c1.createdAt, deletedAt: new Date(fakeNow).toISOString(), expiresAt: new Date(fakeNow + TTL_MS).toISOString() },
+      ]);
+      expect(appendMsg(store1, "bot-sd", "Elwira#8700", `@${c1.handle} @everyone ignored`, { threadSeq }).wakeTargets).toEqual([]);
+
+      const c2 = store1.createClone("bot-sd", "Elwira#8700", "Active replacement");
+      expect(c2.handle).not.toBe(c1.handle);
+      expect(() => store1.recoverClone("bot-sd", c1.handle, fakeNow)).toThrow(/maximum concurrent clones/);
+      expect(() => store1.recoverClone("bot-sd", c2.handle, fakeNow)).toThrow(/already active/);
+
+      store1.deleteClone("bot-sd", c2.handle);
+      store1.closeAll();
+
+      fakeNow += 5_000;
+      const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 1, softDeleteTtlMs: TTL_MS });
+      expect(store2.listDeletedClones("bot-sd", fakeNow).map((c) => c.handle)).toEqual([c1.handle]);
+      expect(store2.recoverClone("bot-sd", c1.handle, fakeNow)).toMatchObject({
+        handle: c1.handle, externalSessionId: "sess_keep_42", backendId: "claude", recoveredAt: fakeNow,
+      });
+      expect(store2.listDeletedClones("bot-sd", fakeNow)).toEqual([]);
+      expect(store2.issueUnreadBatch("bot-sd", c1.handle, { isMain: false }).messages).toEqual([]);
+      expect(appendMsg(store2, "bot-sd", "Elwira#8700", "new side-thread work", { threadSeq }).wakeTargets).toEqual([c1.handle]);
+
+      const cUnref = store2.createClone("bot-gc", "Elwira#8700", "Never mentioned");
+      store2.softDeleteClone("bot-gc", cUnref.handle, fakeNow);
+      const gcInternals = (store2 as unknown as { agents: Map<string, { usedHandles: Set<string> }> }).agents.get("bot-gc")!;
+      expect(gcInternals.usedHandles.has(cUnref.handle.toLowerCase())).toBe(true);
+      store2.closeAll();
+
+      fakeNow += TTL_MS;
+      const store3 = new LocalClonesStore(dir, { maxClonesPerAgent: 1, softDeleteTtlMs: TTL_MS });
+      expect(store3.purgeAllExpiredDeletedClones(fakeNow)).toEqual([{ agentId: "bot-gc", handles: [cUnref.handle], hasRemainingClones: false }]);
+      expect(() => store3.recoverClone("bot-gc", cUnref.handle, fakeNow)).toThrow(/not found or expired/);
+      store3.closeAll();
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
