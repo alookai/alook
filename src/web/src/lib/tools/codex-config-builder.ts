@@ -7,7 +7,7 @@ export type CodexOs = "unix" | "windows"
 export type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 export type CodexApprovalPolicy = "untrusted" | "on-request" | "on-failure" | "never"
 export type CodexReasoningEffort = "low" | "medium" | "high" | "xhigh"
-export type CodexConfig = {
+export type CodexTomlConfig = {
   scope: CodexScope; os: CodexOs; profileName: string; model: string; reasoningEffort: CodexReasoningEffort; sandboxMode: CodexSandboxMode; approvalPolicy: CodexApprovalPolicy
   webSearch: boolean; historyPersistence: "save-all" | "none"; historyMaxBytes: number; projectDocMaxBytes: number; fallbackFilenames: string[]
   useCustomProvider: boolean; providerId: string; providerName: string; providerBaseUrl: string; providerEnvKey: string
@@ -40,12 +40,12 @@ export const CODEX_PRECEDENCE_LAYERS = [
   { rank: 7, name: "CLI -c overrides", location: "codex -c key=value", detail: "Highest priority: single-run TOML overrides passed directly on the command line." },
 ] as const
 
-export const DEFAULT_CODEX_CONFIG: CodexConfig = {
+export const DEFAULT_CODEX_CONFIG: CodexTomlConfig = {
   scope: "global", os: "unix", profileName: "review", model: "gpt-5.2-codex", reasoningEffort: "medium", sandboxMode: "workspace-write", approvalPolicy: "on-request",
   webSearch: true, historyPersistence: "save-all", historyMaxBytes: 1048576, projectDocMaxBytes: 32768, fallbackFilenames: ["AGENTS.md"],
   useCustomProvider: false, providerId: "openrouter", providerName: "OpenRouter", providerBaseUrl: "https://openrouter.ai/api/v1", providerEnvKey: "OPENROUTER_API_KEY",
 }
-export const CODEX_PRESETS: ReadonlyArray<{ id: string; label: string; description: string; config: CodexConfig }> = [
+export const CODEX_PRESETS: ReadonlyArray<{ id: string; label: string; description: string; config: CodexTomlConfig }> = [
   { id: "daily-coding", label: "Daily Workspace Coding", description: "Balanced workspace-write Codex sandbox, on-request approval, and AGENTS.md fallback.", config: DEFAULT_CODEX_CONFIG },
   { id: "readonly-reviewer", label: "Safe Read-Only Reviewer", description: "Read-only Codex CLI sandbox with untrusted approval for PR audits and triage.", config: { ...DEFAULT_CODEX_CONFIG, scope: "profile", profileName: "pr-review", reasoningEffort: "high", sandboxMode: "read-only", approvalPolicy: "untrusted", webSearch: false } },
   { id: "openrouter-gateway", label: "Custom OpenRouter / Gateway (Responses API)", description: "Custom [model_providers.*] using wire_api = \"responses\" and env_key (no plaintext keys).", config: { ...DEFAULT_CODEX_CONFIG, model: "openai/gpt-5.2-codex", useCustomProvider: true } },
@@ -62,7 +62,7 @@ export function getCodexFilePath(scope: CodexScope, os: CodexOs, profileName: st
   return { path: os === "windows" ? "%USERPROFILE%\\.codex\\config.toml" : "~/.codex/config.toml", filename: "config.toml", launchCmd: "codex" }
 }
 
-export function buildCodexToml(config: CodexConfig): { toml: string; strippedKeys: string[] } {
+export function buildCodexToml(config: CodexTomlConfig): { toml: string; strippedKeys: string[] } {
   const strippedKeys: string[] = []
   const lines = [
     CODEX_SCHEMA_HEADER, `model = ${escToml(config.model.trim() || "gpt-5.2-codex")}`, `model_reasoning_effort = ${escToml(config.reasoningEffort)}`,
@@ -174,8 +174,8 @@ export function buildCodexCliOverride(o: { profile?: string; model?: string; rea
   return ["codex", ...(o.profile?.trim() ? [`--profile ${safeId(o.profile, "review")}`] : []), ...(o.model?.trim() ? [`-c model=${escToml(o.model.trim())}`] : []), ...(o.reasoningEffort ? [`-c model_reasoning_effort=${escToml(o.reasoningEffort)}`] : []), ...(o.sandboxMode ? [`-c sandbox_mode=${escToml(o.sandboxMode)}`] : []), ...(o.approvalPolicy ? [`-c approval_policy=${escToml(o.approvalPolicy)}`] : []), ...(o.webSearch !== undefined ? [`-c tools.web_search=${o.webSearch ? "true" : "false"}`] : [])].join(" \\\n  ")
 }
 
-export const encodeCodexConfigToHash = (config: CodexConfig) => encodeHashConfig(config)
-export function decodeCodexConfigFromHash(hash: string): CodexConfig | null {
+export const encodeCodexConfigToHash = (config: CodexTomlConfig) => encodeHashConfig(config)
+export function decodeCodexConfigFromHash(hash: string): CodexTomlConfig | null {
   const r = decodeHashConfig(hash)
   if (!r) return null
   return { ...DEFAULT_CODEX_CONFIG, scope: r.scope === "project" || r.scope === "profile" ? r.scope : "global", os: r.os === "windows" ? "windows" : "unix", profileName: typeof r.profileName === "string" ? r.profileName : "review", model: typeof r.model === "string" ? r.model : DEFAULT_CODEX_CONFIG.model, reasoningEffort: VALID_ENUMS.model_reasoning_effort.includes(String(r.reasoningEffort)) ? (r.reasoningEffort as CodexReasoningEffort) : "medium", sandboxMode: VALID_ENUMS.sandbox_mode.includes(String(r.sandboxMode)) ? (r.sandboxMode as CodexSandboxMode) : "workspace-write", approvalPolicy: VALID_ENUMS.approval_policy.includes(String(r.approvalPolicy)) ? (r.approvalPolicy as CodexApprovalPolicy) : "on-request", webSearch: typeof r.webSearch === "boolean" ? r.webSearch : true, useCustomProvider: typeof r.useCustomProvider === "boolean" ? r.useCustomProvider : false }

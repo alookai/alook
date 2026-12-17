@@ -84,7 +84,7 @@ export function ClaudeGuardrailsWorkbench() {
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
                     <span>Try:</span>
                     {SIMULATOR_SAMPLES.map((cmd) => (
-                      <button key={cmd} type="button" onClick={() => setSimInput(cmd)} className={`font-mono text-xs underline-offset-4 transition-colors hover:text-foreground hover:underline ${simInput === cmd ? "font-semibold text-foreground underline" : ""}`}>
+                      <button key={cmd} type="button" onClick={() => setSimInput(cmd)} className={`rounded-sm font-mono text-xs underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${simInput === cmd ? "font-semibold text-foreground underline" : ""}`}>
                         {cmd}
                       </button>
                     ))}

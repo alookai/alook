@@ -7,7 +7,7 @@ export type OpenCodeOsPath = "unix" | "windows" | "project"
 export type OpenCodePerm = "allow" | "ask" | "deny"
 type OpenCodeMcpServer = { id: string; type: "local" | "remote"; command: string; url: string; oauth: boolean; disabled: boolean }
 type OpenCodeAgentCfg = { id: "build" | "plan" | "review"; label: string; enabled: boolean; edit: OpenCodePerm; bash: OpenCodePerm }
-export type OpenCodeConfig = { format: OpenCodeFormat; osPath: OpenCodeOsPath; model: string; autoupdate: boolean; serverPort: number; providerIds: string[]; agents: OpenCodeAgentCfg[]; mcpServers: OpenCodeMcpServer[] }
+export type OpenCodeToolConfig = { format: OpenCodeFormat; osPath: OpenCodeOsPath; model: string; autoupdate: boolean; serverPort: number; providerIds: string[]; agents: OpenCodeAgentCfg[]; mcpServers: OpenCodeMcpServer[] }
 export type MergeProvenanceEntry = { path: string; source: "global" | "project" | "merged"; preview: string }
 
 export const OPENCODE_CONFIG_URL = toolUrl("opencode-config-generator")
@@ -26,9 +26,9 @@ export const OPENCODE_PROVIDERS = [
 
 const BASE_AGENTS: OpenCodeAgentCfg[] = [{ id: "build", label: "Build", enabled: true, edit: "allow", bash: "ask" }, { id: "plan", label: "Plan", enabled: true, edit: "deny", bash: "deny" }, { id: "review", label: "Review", enabled: true, edit: "deny", bash: "ask" }]
 const BASE_MCP: OpenCodeMcpServer[] = [{ id: "context7", type: "local", command: "npx -y @upstash/context7-mcp", url: "", oauth: false, disabled: false }, { id: "linear", type: "remote", command: "", url: "https://mcp.linear.app/mcp", oauth: true, disabled: false }]
-export const DEFAULT_OPENCODE_CONFIG: OpenCodeConfig = { format: "json", osPath: "unix", model: "anthropic/claude-sonnet-4-5", autoupdate: true, serverPort: 4096, providerIds: [], agents: BASE_AGENTS, mcpServers: [BASE_MCP[0]] }
+export const DEFAULT_OPENCODE_CONFIG: OpenCodeToolConfig = { format: "json", osPath: "unix", model: "anthropic/claude-sonnet-4-5", autoupdate: true, serverPort: 4096, providerIds: [], agents: BASE_AGENTS, mcpServers: [BASE_MCP[0]] }
 
-export const OPENCODE_PRESETS: ReadonlyArray<{ id: string; label: string; description: string; config: OpenCodeConfig }> = [
+export const OPENCODE_PRESETS: ReadonlyArray<{ id: string; label: string; description: string; config: OpenCodeToolConfig }> = [
   { id: "standard", label: "Anthropic / OpenAI Standard", description: "Clean opencode.json with schema header, Build/Plan/Review agents, and local Context7 MCP.", config: DEFAULT_OPENCODE_CONFIG },
   { id: "hybrid-ollama", label: "OpenRouter + Local Ollama Hybrid", description: "Routes cloud models via OpenRouter and local weights via Ollama using env vars.", config: { ...DEFAULT_OPENCODE_CONFIG, format: "jsonc", model: "openrouter/anthropic/claude-sonnet-4-5", providerIds: ["openrouter", "ollama"], mcpServers: BASE_MCP } },
   { id: "team-safe", label: "Team Shared Repo Config (Safe Permissions)", description: "Project opencode.jsonc with conservative ask/deny permissions and autoupdate off.", config: { ...DEFAULT_OPENCODE_CONFIG, format: "jsonc", osPath: "project", autoupdate: false, agents: [{ id: "build", label: "Build", enabled: true, edit: "ask", bash: "ask" }, { id: "plan", label: "Plan", enabled: true, edit: "deny", bash: "deny" }, { id: "review", label: "Review", enabled: true, edit: "deny", bash: "deny" }] } },
@@ -68,7 +68,7 @@ export function stripJsoncToJson(raw: string): { json: string; removedComments: 
   catch (err) { return { json: out, removedComments, removedTrailingCommas, error: err instanceof Error ? err.message : "Invalid JSON syntax" } }
 }
 
-export function buildOpenCodeConfig(config: OpenCodeConfig): string {
+export function buildOpenCodeConfig(config: OpenCodeToolConfig): string {
   const doc: Record<string, unknown> = { $schema: OPENCODE_SCHEMA_URL, model: config.model.trim() || "anthropic/claude-sonnet-4-5", autoupdate: config.autoupdate, server: { port: Math.max(1024, Math.min(65535, Math.round(config.serverPort || 4096))) } }
   const provs = OPENCODE_PROVIDERS.filter((p) => config.providerIds.includes(p.id))
   if (provs.length) doc.providers = Object.fromEntries(provs.map((s) => [s.id, { package: s.pkg, env: [s.envVar], settings: { baseURL: s.baseURL }, models: { [s.modelId]: { name: s.modelId } } }]))
@@ -161,8 +161,8 @@ export function mergeOpenCodeConfigs(globalRaw: string, projectRaw: string) {
   return { mergedJson: `${JSON.stringify(res.merged, null, 2)}\n`, entries: res.entries }
 }
 
-export const encodeOpenCodeConfigToHash = (c: OpenCodeConfig) => encodeHashConfig({ format: c.format, osPath: c.osPath, model: c.model, autoupdate: c.autoupdate, serverPort: c.serverPort, providerIds: c.providerIds })
-export function decodeOpenCodeConfigFromHash(hash: string): OpenCodeConfig | null {
+export const encodeOpenCodeConfigToHash = (c: OpenCodeToolConfig) => encodeHashConfig({ format: c.format, osPath: c.osPath, model: c.model, autoupdate: c.autoupdate, serverPort: c.serverPort, providerIds: c.providerIds })
+export function decodeOpenCodeConfigFromHash(hash: string): OpenCodeToolConfig | null {
   const r = decodeHashConfig(hash)
   return r ? { ...DEFAULT_OPENCODE_CONFIG, format: r.format === "jsonc" ? "jsonc" : "json", osPath: r.osPath === "windows" || r.osPath === "project" ? r.osPath : "unix", model: typeof r.model === "string" ? r.model : DEFAULT_OPENCODE_CONFIG.model, autoupdate: typeof r.autoupdate === "boolean" ? r.autoupdate : true, serverPort: typeof r.serverPort === "number" ? r.serverPort : 4096, providerIds: Array.isArray(r.providerIds) ? r.providerIds.map(String) : [] } : null
 }

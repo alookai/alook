@@ -112,7 +112,7 @@ export function ToolStep({ step, title, hint, status = "active", action, childre
 export function ToolAdvancedDisclosure({ label, summary, defaultOpen, children }: { label: string; summary: string; defaultOpen?: boolean; children: ReactNode }) {
   return (
     <details open={defaultOpen} className="group border-t border-border">
-      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground sm:px-5`}>
+      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-b-2xl px-4 py-3 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground sm:px-5`}>
         <span className="text-foreground">{label}</span>
         <span className="inline-flex min-w-0 items-center gap-2">
           <span className="truncate font-mono text-xs text-muted-foreground">{summary}</span>
@@ -221,7 +221,7 @@ export function ToolShareButton({ fallbackUrl, getHash, testId }: { fallbackUrl:
 export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: { label: string; snippet: string; testId: string; copied: boolean; onCopy: () => void }) {
   return (
     <details className="group border-t border-border">
-      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-4 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground`}>
+      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-b-2xl px-4 py-2.5 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground`}>
         <span className="inline-flex items-center gap-2"><Code2Icon className="size-3.5" aria-hidden="true" /><span>{label}</span></span>
         <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>

@@ -13,7 +13,7 @@ import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { CODEX_APPROVAL_POLICIES, CODEX_CONFIG_URL, CODEX_FALLBACK_CHOICES, CODEX_PRECEDENCE_LAYERS, CODEX_PRESETS, CODEX_REASONING_LEVELS, CODEX_SANDBOX_MODES, CODEX_VALIDATION_SAMPLES, DEFAULT_CODEX_CONFIG, autoFixCodexToml, buildCodexCliOverride, buildCodexEmbedCode, buildCodexToml, decodeCodexConfigFromHash, encodeCodexConfigToHash, getCodexFilePath, validateCodexToml, type CodexApprovalPolicy, type CodexConfig, type CodexExtractedProfile, type CodexOs, type CodexReasoningEffort, type CodexSandboxMode, type CodexScope } from "@/lib/tools/codex-config-builder"
+import { CODEX_APPROVAL_POLICIES, CODEX_CONFIG_URL, CODEX_FALLBACK_CHOICES, CODEX_PRECEDENCE_LAYERS, CODEX_PRESETS, CODEX_REASONING_LEVELS, CODEX_SANDBOX_MODES, CODEX_VALIDATION_SAMPLES, DEFAULT_CODEX_CONFIG, autoFixCodexToml, buildCodexCliOverride, buildCodexEmbedCode, buildCodexToml, decodeCodexConfigFromHash, encodeCodexConfigToHash, getCodexFilePath, validateCodexToml, type CodexApprovalPolicy, type CodexTomlConfig, type CodexExtractedProfile, type CodexOs, type CodexReasoningEffort, type CodexSandboxMode, type CodexScope } from "@/lib/tools/codex-config-builder"
 import { pluralize } from "@/lib/tools/tool-shared"
 import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
 
@@ -25,7 +25,7 @@ const SHORT_PRESET: Record<string, string> = { "daily-coding": "Daily Coding", "
 export function CodexConfigBuilderWorkbench() {
   const urlHash = useUrlConfigHash()
   const [mode, setMode] = useState<"build" | "validate" | "precedence">("build")
-  const [userConfig, setUserConfig] = useState<CodexConfig | null>(null)
+  const [userConfig, setUserConfig] = useState<CodexTomlConfig | null>(null)
   const [activePresetId, setActivePresetId] = useState<string | null>(CODEX_PRESETS[0].id)
   const [rawToml, setRawToml] = useState<string>(CODEX_VALIDATION_SAMPLES[0].content)
   const [validateScope, setValidateScope] = useState<"global" | "project">(CODEX_VALIDATION_SAMPLES[0].scope)
@@ -41,7 +41,7 @@ export function CodexConfigBuilderWorkbench() {
   const validation = useMemo(() => validateCodexToml(rawToml, validateScope), [rawToml, validateScope])
   const cliCommand = useMemo(() => buildCodexCliOverride({ profile: cliProfile, model: config.model, reasoningEffort: config.reasoningEffort, sandboxMode: config.sandboxMode, approvalPolicy: config.approvalPolicy, webSearch: config.webSearch }), [cliProfile, config.model, config.reasoningEffort, config.sandboxMode, config.approvalPolicy, config.webSearch])
 
-  const updateConfig = (fn: (prev: CodexConfig) => CodexConfig) => { setActivePresetId(null); setUserConfig((prev) => fn(prev ?? decodeCodexConfigFromHash(urlHash) ?? DEFAULT_CODEX_CONFIG)) }
+  const updateConfig = (fn: (prev: CodexTomlConfig) => CodexTomlConfig) => { setActivePresetId(null); setUserConfig((prev) => fn(prev ?? decodeCodexConfigFromHash(urlHash) ?? DEFAULT_CODEX_CONFIG)) }
   const toggleFallback = (name: string) => updateConfig((p) => ({ ...p, fallbackFilenames: p.fallbackFilenames.includes(name) ? p.fallbackFilenames.filter((x) => x !== name) : [...p.fallbackFilenames, name] }))
   const shareButton = <ToolShareButton fallbackUrl={CODEX_CONFIG_URL} getHash={() => encodeCodexConfigToHash(config)} testId="codex-share-btn" />
   const bridge = (<><span>Got Codex CLI tuned on your machine? Connect local Codex alongside teammates&apos; Claude Code and OpenCode agents in one shared Alook room — zero token markup and local privacy filtering.</span><Link href="/agents/codex" className={TOOL_BRIDGE_LINK_CLASS}>Connect Codex on Alook<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>)

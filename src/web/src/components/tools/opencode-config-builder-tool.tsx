@@ -17,7 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { DEFAULT_OPENCODE_CONFIG, OPENCODE_CONFIG_URL, OPENCODE_LINT_SAMPLES, OPENCODE_MERGE_SAMPLES, OPENCODE_OS_PATHS, OPENCODE_PRESETS, OPENCODE_PROVIDERS, autoFixOpenCodeConfig, buildOpenCodeConfig, buildOpenCodeEmbedCode, decodeOpenCodeConfigFromHash, encodeOpenCodeConfigToHash, lintOpenCodeConfig, mergeOpenCodeConfigs, stripJsoncToJson, type OpenCodeConfig, type OpenCodeFormat, type OpenCodeOsPath, type OpenCodePerm } from "@/lib/tools/opencode-config-builder"
+import { DEFAULT_OPENCODE_CONFIG, OPENCODE_CONFIG_URL, OPENCODE_LINT_SAMPLES, OPENCODE_MERGE_SAMPLES, OPENCODE_OS_PATHS, OPENCODE_PRESETS, OPENCODE_PROVIDERS, autoFixOpenCodeConfig, buildOpenCodeConfig, buildOpenCodeEmbedCode, decodeOpenCodeConfigFromHash, encodeOpenCodeConfigToHash, lintOpenCodeConfig, mergeOpenCodeConfigs, stripJsoncToJson, type OpenCodeToolConfig, type OpenCodeFormat, type OpenCodeOsPath, type OpenCodePerm } from "@/lib/tools/opencode-config-builder"
 import { pluralize } from "@/lib/tools/tool-shared"
 import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
 
@@ -30,7 +30,7 @@ const PERMS: readonly OpenCodePerm[] = ["allow", "ask", "deny"]
 export function OpenCodeConfigBuilderWorkbench() {
   const urlHash = useUrlConfigHash()
   const [mode, setMode] = useState<"build" | "lint" | "merge">("build")
-  const [userConfig, setUserConfig] = useState<OpenCodeConfig | null>(null), [activePresetId, setActivePresetId] = useState<string | null>(OPENCODE_PRESETS[0].id)
+  const [userConfig, setUserConfig] = useState<OpenCodeToolConfig | null>(null), [activePresetId, setActivePresetId] = useState<string | null>(OPENCODE_PRESETS[0].id)
   const [newMcp, setNewMcp] = useState<{ id: string; type: "local" | "remote"; target: string }>({ id: "", type: "local", target: "" })
   const [lintRaw, setLintRaw] = useState<string>(OPENCODE_LINT_SAMPLES[0].content), [activeSampleId, setActiveSampleId] = useState<string | null>(OPENCODE_LINT_SAMPLES[0].id)
   const [mergeInputs, setMergeInputs] = useState({ global: OPENCODE_MERGE_SAMPLES.global, project: OPENCODE_MERGE_SAMPLES.project })
@@ -41,7 +41,7 @@ export function OpenCodeConfigBuilderWorkbench() {
   const outputPath = (OPENCODE_OS_PATHS.find((p) => p.id === config.osPath) ?? OPENCODE_OS_PATHS[0]).pathFor(config.format)
   const lintReport = useMemo(() => lintOpenCodeConfig(lintRaw), [lintRaw]), mergeResult = useMemo(() => mergeOpenCodeConfigs(mergeInputs.global, mergeInputs.project), [mergeInputs])
 
-  const updateConfig = (fn: (prev: OpenCodeConfig) => OpenCodeConfig) => { setActivePresetId(null); setUserConfig((prev) => fn(prev ?? decodeOpenCodeConfigFromHash(urlHash) ?? DEFAULT_OPENCODE_CONFIG)) }
+  const updateConfig = (fn: (prev: OpenCodeToolConfig) => OpenCodeToolConfig) => { setActivePresetId(null); setUserConfig((prev) => fn(prev ?? decodeOpenCodeConfigFromHash(urlHash) ?? DEFAULT_OPENCODE_CONFIG)) }
   const toggleProvider = (id: string) => updateConfig((p) => ({ ...p, providerIds: p.providerIds.includes(id) ? p.providerIds.filter((x) => x !== id) : [...p.providerIds, id] }))
   const setPerm = (agentId: "build" | "plan" | "review", field: "edit" | "bash", val: OpenCodePerm) => updateConfig((p) => ({ ...p, agents: p.agents.map((a) => a.id === agentId ? { ...a, [field]: val } : a) }))
   const addMcp = () => {
