@@ -1122,6 +1122,16 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/bot-token-usage-dialogs.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Detail dialogs for bot, machine, agent, and model token usage"
+      }
+    ],
+    "reason": "Extracted detail dialog components mounted directly inside BotTokenUsagePanel when a leaderboard row is selected."
+  },
   "src/web/src/components/community/bots/bot-token-usage-panel-lazy.tsx": {
     "kind": "composition",
     "examples": [
@@ -1132,6 +1142,26 @@
     ],
     "reason": "Thin dynamic-import and inline chunk-error boundary wrapper around BotTokenUsagePanel with no standalone UI surface."
   },
+  "src/web/src/components/community/bots/bot-token-usage-series-chart.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Interactive daily usage series chart inside BotTokenUsagePanel"
+      }
+    ],
+    "reason": "Extracted interactive daily usage chart subcomponent composed directly inside BotTokenUsagePanel and its detail dialogs."
+  },
+  "src/web/src/components/community/bots/bot-token-usage-series-primitives.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Token mix share bar, tooltips, and summary pills inside InteractiveUsageChart"
+      }
+    ],
+    "reason": "Extracted presentation primitives composed directly inside InteractiveUsageChart."
+  },
   "src/web/src/components/community/bots/bot-token-usage-skeleton.tsx": {
     "kind": "composition",
     "examples": [
@@ -1141,6 +1171,16 @@
       }
     ],
     "reason": "Extracted synchronous loading skeleton for BotTokenUsagePanel with identical layout geometry."
+  },
+  "src/web/src/components/community/bots/bot-token-usage-ui.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Shared leaderboard row, rank badge, step meter, and metric cell primitives"
+      }
+    ],
+    "reason": "Extracted shared UI primitives composed directly inside BotTokenUsagePanel and BotUsageDetailDialogs."
   },
   "src/web/src/components/community/bots/bug-report-dialog.tsx": {
     "kind": "composition",

@@ -324,3 +324,107 @@ export function useSkeletonRevealMotion({
     detachAndCancel(activeAnimationRef)
   }, [])
 }
+
+/**
+ * Retains a closing composer context tray snapshot (reply bar / pending
+ * attachments) inside a non-layout GPU exit overlay while it tucks smoothly
+ * behind the composer pill via WAAPI (`transform` + `opacity` only).
+ * Skipped in non-WAAPI runtimes (JSDOM) and cancelled immediately if the tray
+ * reopens or unmounts.
+ */
+export function useComposerTrayExit<T>({
+  active,
+  snapshotKey,
+  snapshot,
+  scopeKey,
+  durationMs = 140,
+}: {
+  active: boolean
+  snapshotKey: string
+  snapshot: T | null
+  scopeKey?: string
+  durationMs?: number
+}): {
+  exiting: T | null
+  exitingRef: RefObject<HTMLDivElement | null>
+} {
+  const [trayState, setTrayState] = useState<{
+    scopeKey: string | undefined
+    active: boolean
+    key: string
+    lastSnapshot: T | null
+    exiting: T | null
+  }>({
+    scopeKey,
+    active,
+    key: snapshotKey,
+    lastSnapshot: active ? snapshot : null,
+    exiting: null,
+  })
+  const exitingRef = useRef<HTMLDivElement | null>(null)
+  const activeAnimationRef = useRef<TrackedAnimation | null>(null)
+
+  if (trayState.scopeKey !== scopeKey) {
+    setTrayState({
+      scopeKey,
+      active,
+      key: snapshotKey,
+      lastSnapshot: active ? snapshot : null,
+      exiting: null,
+    })
+  } else if (trayState.active !== active || (active && trayState.key !== snapshotKey)) {
+    const canAnimate = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function"
+    setTrayState({
+      scopeKey,
+      active,
+      key: snapshotKey,
+      lastSnapshot: active ? snapshot : null,
+      exiting: !active && trayState.active && canAnimate ? trayState.lastSnapshot : null,
+    })
+  }
+
+  const exiting = active || trayState.scopeKey !== scopeKey ? null : trayState.exiting
+
+  useLayoutEffect(() => {
+    if (active || !exiting) {
+      detachAndCancel(activeAnimationRef)
+      return
+    }
+    const element = exitingRef.current
+    if (!element || typeof element.animate !== "function") return
+    const reduced = isReducedMotion()
+    const animation = reduced
+      ? element.animate(
+          [{ opacity: 1 }, { opacity: 0 }],
+          { duration: 110, easing: "ease-out", fill: "forwards" },
+        )
+      : element.animate(
+          [
+            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+            { opacity: 0, transform: "translate3d(0, 10px, 0) scale(0.985)" },
+          ],
+          { duration: durationMs, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" },
+        )
+    trackAnimation(activeAnimationRef, animation, element, reduced ? "opacity" : "transform, opacity")
+    const onDone = () => {
+      animation.removeEventListener?.("finish", onDone)
+      animation.removeEventListener?.("cancel", onDone)
+      setTrayState((current) => (current.exiting === exiting ? { ...current, exiting: null } : current))
+    }
+    animation.addEventListener?.("finish", onDone, { once: true })
+    animation.addEventListener?.("cancel", onDone, { once: true })
+    return () => {
+      animation.removeEventListener?.("finish", onDone)
+      animation.removeEventListener?.("cancel", onDone)
+    }
+  }, [active, durationMs, exiting])
+
+  useEffect(() => () => {
+    detachAndCancel(activeAnimationRef)
+  }, [])
+
+  return {
+    exiting,
+    exitingRef,
+  }
+}

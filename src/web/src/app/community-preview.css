@@ -281,6 +281,28 @@
   }
 }
 
+@keyframes community-composer-tray-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.community-composer-tray-enter {
+  transform-origin: bottom center;
+  animation: community-composer-tray-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .community-composer-tray-enter {
+    animation: alook-reduced-fade-in 120ms ease-out backwards;
+  }
+}
+
 /* ── Server Rail connected folder-tab indicator ── */
 [data-community-rail] {
   position: relative;
