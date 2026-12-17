@@ -647,130 +647,69 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
 
   it("enforces maxBytes before ackPulled batch ack so unseen messages beyond max/maxBytes are never acked", async () => {
     const env = makeEnv()
-    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({
-      anchorChannelIds: ["ch_1"],
-      topLevelServerChannels: [],
-      dmAndGroupChannels: [],
-    })
-    mockLoadUserNotificationSettingLookup.mockResolvedValue({
-      byServerId: new Map(),
-      byChannelId: new Map(),
-    })
+    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({ anchorChannelIds: ["ch_1"], topLevelServerChannels: [], dmAndGroupChannels: [] })
+    mockLoadUserNotificationSettingLookup.mockResolvedValue({ byServerId: new Map(), byChannelId: new Map() })
     mockCountMarksForUser.mockResolvedValue(0)
     mockListByMessageIds.mockResolvedValue([])
     mockGetChannel.mockResolvedValue({ id: "ch_1", type: "text", serverId: "s_1" })
     mockGetChannelForMember.mockResolvedValue({ id: "ch_1", type: "text", serverId: "s_1" })
     mockBumpReadCursor.mockResolvedValue(true)
 
-    const rows = [
-      { id: "m1", channelId: "ch_1", seq: 1, authorId: "u_a", content: "a".repeat(80), createdAt: "2026-12-17T01:00:00.000Z" },
-      { id: "m2", channelId: "ch_1", seq: 2, authorId: "u_a", content: "b".repeat(80), createdAt: "2026-12-17T01:01:00.000Z" },
-      { id: "m3", channelId: "ch_1", seq: 3, authorId: "u_a", content: "c".repeat(80), createdAt: "2026-12-17T01:02:00.000Z" },
-    ]
-    const hydrated = rows.map((r) => ({
-      seq: `#${r.seq}`,
-      channel: "/s#0001/gen",
-      sender: "@alice#0001",
-      content: { text: r.content },
-      time: r.createdAt,
+    const rows = [1, 2, 3].map((seq) => ({
+      id: `m${seq}`, channelId: "ch_1", seq, authorId: "u_a",
+      content: String.fromCharCode(96 + seq).repeat(80), createdAt: `2026-12-17T01:0${seq}:00.000Z`,
     }))
+    const hydrated = rows.map((r) => ({ seq: `#${r.seq}`, channel: "/s#0001/gen", sender: "@alice#0001", content: { text: r.content }, time: r.createdAt }))
     const singleWireBytes = new TextEncoder().encode(JSON.stringify(hydrated[0])).byteLength
-
-    // 1. Legacy pull (ackPulled omitted): never acks
-    mockListUnreadMessagesForAgent.mockResolvedValueOnce(rows.slice(0, 2))
-    mockToAgentMessages.mockResolvedValueOnce(hydrated.slice(0, 2))
-    const legacyRes = await app.request(
-      "https://alook.ai/api/community/users/me/inbox/pull",
-      {
+    const postPull = async (body: Record<string, unknown>, dbRows = rows.slice(0, 2), hydratedRows = hydrated.slice(0, 2)) => {
+      mockListUnreadMessagesForAgent.mockResolvedValueOnce(dbRows)
+      mockToAgentMessages.mockResolvedValueOnce(hydratedRows)
+      const res = await app.request("https://alook.ai/api/community/users/me/inbox/pull", {
         method: "POST",
         headers: { Authorization: "Bearer crk_valid", "Content-Type": "application/json" },
-        body: JSON.stringify({ max: 20 }),
-      },
-      env,
-    )
-    expect(legacyRes.status).toBe(200)
-    const legacyBody = (await legacyRes.json()) as Record<string, unknown>
-    expect(legacyBody.hasMore).toBe(false)
-    expect(legacyBody.ackApplied).toBeUndefined()
+        body: JSON.stringify(body),
+      }, env)
+      expect(res.status).toBe(200)
+      return (await res.json()) as {
+        messages: Array<{ seq: string }>; hasMore: boolean;
+        ackCursors?: Array<{ channel: string; channelId: string; seq: number }>;
+        ackApplied?: Array<{ channel: string; channelId: string; seq: number }>;
+        ackFailed?: unknown[];
+      }
+    }
+
+    // 1. Legacy pull (ackPulled omitted): never acks
+    const legacy = await postPull({ max: 20 })
+    expect(legacy.hasMore).toBe(false)
+    expect(legacy.ackApplied).toBeUndefined()
     expect(mockBumpReadCursor).not.toHaveBeenCalled()
 
     // 2. ackPulled: true with max: 2 and 3 rows (hasMore: true): acks ONLY seq #2, never #3
-    mockListUnreadMessagesForAgent.mockResolvedValueOnce(rows)
-    mockToAgentMessages.mockResolvedValueOnce(hydrated.slice(0, 2))
-    const maxCapRes = await app.request(
-      "https://alook.ai/api/community/users/me/inbox/pull",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_valid", "Content-Type": "application/json" },
-        body: JSON.stringify({ max: 2, ackPulled: true }),
-      },
-      env,
-    )
-    expect(maxCapRes.status).toBe(200)
-    const maxCapBody = (await maxCapRes.json()) as {
-      messages: unknown[]
-      hasMore: boolean
-      ackApplied?: Array<{ channel: string; seq: number }>
-      ackFailed?: unknown[]
-    }
-    expect(maxCapBody.messages).toHaveLength(2)
-    expect(maxCapBody.hasMore).toBe(true)
-    expect(maxCapBody.ackApplied).toEqual([{ channel: "/s#0001/gen", channelId: "ch_1", seq: 2 }])
-    expect(maxCapBody.ackFailed).toEqual([])
+    const maxCap = await postPull({ max: 2, ackPulled: true }, rows, hydrated.slice(0, 2))
+    expect(maxCap.messages).toHaveLength(2)
+    expect(maxCap.hasMore).toBe(true)
+    expect(maxCap.ackApplied).toEqual([{ channel: "/s#0001/gen", channelId: "ch_1", seq: 2 }])
+    expect(maxCap.ackFailed).toEqual([])
     expect(mockBumpReadCursor).toHaveBeenCalledTimes(1)
     expect(mockBumpReadCursor).toHaveBeenCalledWith(expect.anything(), "b_1", { channelId: "ch_1" }, 2)
     mockBumpReadCursor.mockClear()
 
     // 3. ackPulled: true with maxBytes fitting only 1 message: returns 1, hasMore: true, acks ONLY seq #1
-    mockListUnreadMessagesForAgent.mockResolvedValueOnce(rows.slice(0, 2))
-    mockToAgentMessages.mockResolvedValueOnce(hydrated.slice(0, 2))
-    const byteCapRes = await app.request(
-      "https://alook.ai/api/community/users/me/inbox/pull",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_valid", "Content-Type": "application/json" },
-        body: JSON.stringify({ max: 20, maxBytes: singleWireBytes + 5, ackPulled: true }),
-      },
-      env,
-    )
-    expect(byteCapRes.status).toBe(200)
-    const byteCapBody = (await byteCapRes.json()) as {
-      messages: Array<{ seq: string }>
-      hasMore: boolean
-      ackApplied?: Array<{ channel: string; seq: number }>
-      ackCursors?: Array<{ channel: string; seq: number }>
-    }
-    expect(byteCapBody.messages.map((m) => m.seq)).toEqual(["#1"])
-    expect(byteCapBody.hasMore).toBe(true)
-    expect(byteCapBody.ackCursors).toEqual([{ channel: "/s#0001/gen", channelId: "ch_1", seq: 1 }])
-    expect(byteCapBody.ackApplied).toEqual([{ channel: "/s#0001/gen", channelId: "ch_1", seq: 1 }])
+    const byteCap = await postPull({ max: 20, maxBytes: singleWireBytes + 5, ackPulled: true })
+    expect(byteCap.messages.map((m) => m.seq)).toEqual(["#1"])
+    expect(byteCap.hasMore).toBe(true)
+    expect(byteCap.ackCursors).toEqual([{ channel: "/s#0001/gen", channelId: "ch_1", seq: 1 }])
+    expect(byteCap.ackApplied).toEqual([{ channel: "/s#0001/gen", channelId: "ch_1", seq: 1 }])
     expect(mockBumpReadCursor).toHaveBeenCalledTimes(1)
     expect(mockBumpReadCursor).toHaveBeenCalledWith(expect.anything(), "b_1", { channelId: "ch_1" }, 1)
     mockBumpReadCursor.mockClear()
 
-    // 4. First message alone exceeds maxBytes: returns messages: [], hasMore: true, and acks NOTHING
-    mockListUnreadMessagesForAgent.mockResolvedValueOnce(rows.slice(0, 1))
-    mockToAgentMessages.mockResolvedValueOnce(hydrated.slice(0, 1))
-    const oversizeRes = await app.request(
-      "https://alook.ai/api/community/users/me/inbox/pull",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_valid", "Content-Type": "application/json" },
-        body: JSON.stringify({ max: 20, maxBytes: 16, ackPulled: true }),
-      },
-      env,
-    )
-    expect(oversizeRes.status).toBe(200)
-    const oversizeBody = (await oversizeRes.json()) as {
-      messages: unknown[]
-      hasMore: boolean
-      ackApplied?: unknown[]
-      ackFailed?: unknown[]
-    }
-    expect(oversizeBody.messages).toEqual([])
-    expect(oversizeBody.hasMore).toBe(true)
-    expect(oversizeBody.ackApplied).toEqual([])
-    expect(oversizeBody.ackFailed).toEqual([])
+    // 4. First message alone exceeds maxBytes: returns messages: [], hasMore: true, acks NOTHING
+    const oversize = await postPull({ max: 20, maxBytes: 16, ackPulled: true }, rows.slice(0, 1), hydrated.slice(0, 1))
+    expect(oversize.messages).toEqual([])
+    expect(oversize.hasMore).toBe(true)
+    expect(oversize.ackApplied).toEqual([])
+    expect(oversize.ackFailed).toEqual([])
     expect(mockBumpReadCursor).not.toHaveBeenCalled()
   })
 })

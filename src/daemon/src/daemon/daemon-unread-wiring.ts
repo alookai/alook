@@ -196,11 +196,8 @@ export interface DaemonUnreadDeliveryDeps {
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
 }
 
-interface StashedServerAckedBatch {
-  messages: Message[];
-  ackCursors: Array<{ channel: string; channelId: string; seq: number }>;
-  ackApplied: Cursor[];
-}
+interface AckCursorEntry { channel: string; channelId: string; seq: number }
+interface StashedServerAckedBatch { messages: Message[]; ackCursors: AckCursorEntry[]; ackApplied: Cursor[] }
 
 const MAX_STASHED_SERVER_ACKED_MESSAGES = 64;
 
@@ -209,11 +206,20 @@ function messageDedupeKey(message: Pick<Message, "channel" | "seq">): string {
   return `${normalizeChannelKey(message.channel)}::${seq ?? message.seq}`;
 }
 
-function mergeAckCursorLists(
-  a: ReadonlyArray<{ channel: string; channelId: string; seq: number }>,
-  b: ReadonlyArray<{ channel: string; channelId: string; seq: number }>,
-): Array<{ channel: string; channelId: string; seq: number }> {
-  const byKey = new Map<string, { channel: string; channelId: string; seq: number }>();
+function dedupeMessages(a: readonly Message[], b: readonly Message[]): Message[] {
+  const seen = new Set<string>();
+  const out: Message[] = [];
+  for (const msg of [...a, ...b]) {
+    const k = messageDedupeKey(msg);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(msg);
+  }
+  return out;
+}
+
+function mergeAckCursorLists(a: readonly AckCursorEntry[], b: readonly AckCursorEntry[]): AckCursorEntry[] {
+  const byKey = new Map<string, AckCursorEntry>();
   for (const item of [...a, ...b]) {
     const key = normalizeChannelKey(item.channel);
     const prev = byKey.get(key);
@@ -229,40 +235,26 @@ function mergeAckCursorLists(
 }
 
 export interface PrepareUnreadDeliveryController {
-  (
-    agentId: string,
-    message: AgentMsg,
-    context?: UnreadDeliveryContext,
-  ): Promise<PreparedUnreadDelivery>;
+  (agentId: string, message: AgentMsg, context?: UnreadDeliveryContext): Promise<PreparedUnreadDelivery>;
   clearAgent(agentId: string): void;
   hasStashed(agentId: string): boolean;
 }
 
-export function createPrepareUnreadDelivery(
-  deps: DaemonUnreadDeliveryDeps,
-): PrepareUnreadDeliveryController {
+export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): PrepareUnreadDeliveryController {
   const unacceptedServerAckedByAgent = new Map<string, StashedServerAckedBatch>();
 
   const stashServerAcked = (
     agentId: string,
     messages: readonly Message[],
-    ackCursors: ReadonlyArray<{ channel: string; channelId: string; seq: number }>,
+    ackCursors: readonly AckCursorEntry[],
     ackApplied: readonly Cursor[],
   ): void => {
     const prev = unacceptedServerAckedByAgent.get(agentId);
-    const seen = new Set<string>();
-    const combined: Message[] = [];
-    for (const msg of [...(prev?.messages ?? []), ...messages]) {
-      const k = messageDedupeKey(msg);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      combined.push(msg);
-    }
-    const capped = combined.length > MAX_STASHED_SERVER_ACKED_MESSAGES
-      ? combined.slice(-MAX_STASHED_SERVER_ACKED_MESSAGES)
-      : combined;
+    const combined = dedupeMessages(prev?.messages ?? [], messages);
     unacceptedServerAckedByAgent.set(agentId, {
-      messages: capped,
+      messages: combined.length > MAX_STASHED_SERVER_ACKED_MESSAGES
+        ? combined.slice(-MAX_STASHED_SERVER_ACKED_MESSAGES)
+        : combined,
       ackCursors: mergeAckCursorLists(prev?.ackCursors ?? [], ackCursors),
       ackApplied: mergeCursorsMaxSeq(prev?.ackApplied ?? [], ackApplied),
     });
@@ -297,13 +289,7 @@ export function createPrepareUnreadDelivery(
           "x-client": "daemon",
         },
         body: JSON.stringify(
-          autoAck
-            ? {
-                max: MAX_INLINE_UNREAD_MESSAGES,
-                maxBytes: MAX_INLINE_UNREAD_BYTES,
-                ackPulled: true,
-              }
-            : { max: MAX_INLINE_UNREAD_MESSAGES + 1 },
+          autoAck ? { max: MAX_INLINE_UNREAD_MESSAGES, maxBytes: MAX_INLINE_UNREAD_BYTES, ackPulled: true } : { max: MAX_INLINE_UNREAD_MESSAGES + 1 },
         ),
         signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
       };
@@ -339,167 +325,147 @@ export function createPrepareUnreadDelivery(
     }
   };
 
-  const prepare: PrepareUnreadDeliveryController = Object.assign(
-    async (agentId: string, message: AgentMsg, context?: UnreadDeliveryContext): Promise<PreparedUnreadDelivery> => {
-      const channel = deps.getChannel();
-      const epoch = channel?.modelSeenGeneration(agentId) ?? 0;
-      const launchId = message.unreadLaunchId;
-      const autoAck = context?.delivery === "prompt";
-      const isCurrentEpoch = () => !deps.isStopping() && (deps.getChannel()?.modelSeenGeneration(agentId) ?? 0) === epoch;
-      const onUnacceptedDrop = (retryable: boolean) => {
+  const prepare = async (
+    agentId: string,
+    message: AgentMsg,
+    context?: UnreadDeliveryContext,
+  ): Promise<PreparedUnreadDelivery> => {
+    const channel = deps.getChannel();
+    const epoch = channel?.modelSeenGeneration(agentId) ?? 0;
+    const launchId = message.unreadLaunchId;
+    const autoAck = context?.delivery === "prompt";
+    const isCurrentEpoch = () => !deps.isStopping() && (deps.getChannel()?.modelSeenGeneration(agentId) ?? 0) === epoch;
+    const onUnacceptedDrop = (retryable: boolean) => {
+      if (!isCurrentEpoch()) return;
+      deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
+    };
+    const fallbackResult = (text: string): PreparedUnreadDelivery => ({
+      kind: "deliver" as const,
+      text,
+      includeWakeFooter: true,
+      onAccepted: () => {
         if (!isCurrentEpoch()) return;
-        deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
-      };
-      const fallbackResult = (text: string): PreparedUnreadDelivery => ({
-        kind: "deliver" as const,
-        text,
-        includeWakeFooter: true,
+        deps.getChannel()?.recordAccepted(agentId, epoch, { fallback: true, launchId });
+      },
+      onReturned: onUnacceptedDrop,
+      onRejected: onUnacceptedDrop,
+    });
+    try {
+      if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
+      const pullToken = deps.getChannel()?.beginInboxPull(agentId);
+      // Never request a second server-side ackPulled batch while an unaccepted
+      // server-acked batch is still stashed; keeps stashed size <= 20 on retries.
+      const hasStashedBeforePull = (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
+      const requestAutoAck = autoAck && !hasStashedBeforePull;
+      const pull = await pullAgentInboxForDelivery(agentId, requestAutoAck);
+      if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
+      const stashed = unacceptedServerAckedByAgent.get(agentId);
+      if (!pull && !stashed) return fallbackResult(message.text);
+
+      const effectivePull: InboxPullResponse = pull ?? { messages: [], hasMore: true, markedCount: 0 };
+      const newlyAckedCursors = requestAutoAck && Array.isArray(effectivePull.ackApplied) && effectivePull.ackApplied.length > 0
+        ? effectivePull.ackApplied
+        : [];
+      if (newlyAckedCursors.length > 0 && effectivePull.messages.length > 0) {
+        const appliedIdx = createMaxSeqIndex();
+        accumulateMaxSeq(appliedIdx, newlyAckedCursors);
+        const idByChannel = new Map((effectivePull.ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]));
+        const newlyAcked = effectivePull.messages.filter((msg) => {
+          const seq = parsePositiveSeq(msg.seq);
+          if (seq === null) return false;
+          const k = normalizeChannelKey(msg.channel);
+          return lookupMaxSeq(appliedIdx, k, idByChannel.get(k)) >= seq;
+        });
+        if (newlyAcked.length > 0) {
+          stashServerAcked(agentId, newlyAcked, effectivePull.ackCursors ?? [], newlyAckedCursors);
+        }
+      }
+
+      const activeStash = unacceptedServerAckedByAgent.get(agentId);
+      const stashedKeySet = new Set((activeStash?.messages ?? []).map(messageDedupeKey));
+      const mergedMessages = dedupeMessages(activeStash?.messages ?? [], effectivePull.messages);
+      const mergedAckCursors = mergeAckCursorLists(activeStash?.ackCursors ?? [], effectivePull.ackCursors ?? []);
+      const alreadyAckedCursors = mergeCursorsMaxSeq(activeStash?.ackApplied ?? [], newlyAckedCursors);
+
+      // Fresh prompt turns never deduplicate against prior-turn inCurrentTurn beacons,
+      // eliminating any race with late-draining command_accepted events during the HTTP await.
+      const filteredMessages = autoAck
+        ? mergedMessages
+        : deps.inboxAckBeacons.filterUndeliveredMessages(agentId, mergedMessages, mergedAckCursors);
+      const formatted = formatInlinedUnreadWakePrompt(
+        {
+          ...effectivePull,
+          messages: filteredMessages,
+          ...(mergedAckCursors.length > 0 ? { ackCursors: mergedAckCursors } : {}),
+        },
+        {
+          fallbackText: message.text,
+          ...(alreadyAckedCursors.length > 0 ? { alreadyAckedCursors } : {}),
+          issueAckBeacon: () => deps.inboxAckBeacons.allocateId(agentId),
+        },
+      );
+      const freshWatchdogCursors = formatted.kind === "inlined"
+        ? formatted.ackCursors.filter(
+            (cursor) => !deps.inboxAckBeacons.hasPendingCursor(agentId, cursor.channel, cursor.seq, cursor.channelId),
+          )
+        : [];
+      if (newlyAckedCursors.length > 0) {
+        deps.inboxAckBeacons.consumeAcknowledgedCursors(agentId, newlyAckedCursors);
+      }
+      if (formatted.kind === "empty") {
+        return {
+          kind: "skip",
+          onSkipped: () => {
+            if (isCurrentEpoch()) deps.getChannel()?.recordSkipped(agentId, epoch, launchId, pullToken?.dirtyVersion);
+          },
+        };
+      }
+      if (formatted.kind === "fallback") return fallbackResult(formatted.text);
+      const deliveredServerAcked = stashedKeySet.size > 0
+        ? formatted.inlinedMessages.filter((m) => stashedKeySet.has(messageDedupeKey(m)))
+        : [];
+      return {
+        kind: "deliver",
+        text: formatted.text,
+        includeWakeFooter: false,
+        inlinedMessages: formatted.inlinedMessages,
         onAccepted: () => {
           if (!isCurrentEpoch()) return;
-          deps.getChannel()?.recordAccepted(agentId, epoch, { fallback: true, launchId });
+          const hasRemainingStash = clearStashedMessages(agentId, formatted.inlinedMessages);
+          const followWatchdog = deps.getFollowWatchdog();
+          for (const cursor of freshWatchdogCursors) {
+            followWatchdog?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
+          }
+          if (formatted.ackBeaconId && formatted.unackedCursors.length > 0) {
+            deps.inboxAckBeacons.commitAccepted(agentId, formatted.ackBeaconId, formatted.unackedCursors);
+          }
+          deps.getChannel()?.recordAccepted(agentId, epoch, {
+            truncated: formatted.truncated && !hasRemainingStash,
+            launchId,
+            dirtyVersion: pullToken?.dirtyVersion,
+          });
+          if (hasRemainingStash) {
+            deps.getChannel()?.recordReturned(agentId, epoch, { retryable: true, launchId });
+          }
         },
-        onReturned: onUnacceptedDrop,
+        onReturned: (retryable) => {
+          // Re-stash server-acked messages even if an epoch bump raced this retryable return,
+          // as long as the daemon is not stopping and the bot has not been removed.
+          if (retryable && deliveredServerAcked.length > 0 && !deps.isStopping() && deps.getEnrolledKey(agentId)) {
+            stashServerAcked(agentId, deliveredServerAcked, mergedAckCursors, alreadyAckedCursors);
+          }
+          if (!isCurrentEpoch()) return;
+          if (formatted.ackBeaconId) deps.inboxAckBeacons.rollbackBeacon(agentId, formatted.ackBeaconId);
+          deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
+        },
         onRejected: onUnacceptedDrop,
-      });
-      try {
-        if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
-        const pullToken = deps.getChannel()?.beginInboxPull(agentId);
-        // Never request a second server-side ackPulled batch while an unaccepted
-        // server-acked batch is still stashed; keeps stashed size <= 20 so retries
-        // can never over-ack beyond the inline cap and strand messages in memory.
-        const hasStashedBeforePull = (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
-        const requestAutoAck = autoAck && !hasStashedBeforePull;
-        const pull = await pullAgentInboxForDelivery(agentId, requestAutoAck);
-        if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
-        const stashed = unacceptedServerAckedByAgent.get(agentId);
-        if (!pull && !stashed) return fallbackResult(message.text);
-
-        const effectivePull: InboxPullResponse = pull ?? {
-          messages: [],
-          hasMore: true,
-          markedCount: 0,
-        };
-        const newlyAckedCursors = requestAutoAck && Array.isArray(effectivePull.ackApplied) && effectivePull.ackApplied.length > 0
-          ? effectivePull.ackApplied
-          : [];
-        const newlyAckedMessages: Message[] = [];
-        if (newlyAckedCursors.length > 0 && effectivePull.messages.length > 0) {
-          const appliedIdx = createMaxSeqIndex();
-          accumulateMaxSeq(appliedIdx, newlyAckedCursors);
-          const idByChannel = new Map(
-            (effectivePull.ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]),
-          );
-          for (const msg of effectivePull.messages) {
-            const seq = parsePositiveSeq(msg.seq);
-            if (seq === null) continue;
-            const k = normalizeChannelKey(msg.channel);
-            if (lookupMaxSeq(appliedIdx, k, idByChannel.get(k)) >= seq) {
-              newlyAckedMessages.push(msg);
-            }
-          }
-          if (newlyAckedMessages.length > 0) {
-            stashServerAcked(agentId, newlyAckedMessages, effectivePull.ackCursors ?? [], newlyAckedCursors);
-          }
-        }
-
-        const activeStash = unacceptedServerAckedByAgent.get(agentId);
-        const stashedKeySet = new Set((activeStash?.messages ?? []).map(messageDedupeKey));
-        const mergedMessages: Message[] = [];
-        const seenKeys = new Set<string>();
-        for (const msg of [...(activeStash?.messages ?? []), ...effectivePull.messages]) {
-          const key = messageDedupeKey(msg);
-          if (seenKeys.has(key)) continue;
-          seenKeys.add(key);
-          mergedMessages.push(msg);
-        }
-        const mergedAckCursors = mergeAckCursorLists(activeStash?.ackCursors ?? [], effectivePull.ackCursors ?? []);
-        const alreadyAckedCursors = mergeCursorsMaxSeq(activeStash?.ackApplied ?? [], newlyAckedCursors);
-
-        // Fresh prompt turns never deduplicate against prior-turn inCurrentTurn beacons,
-        // eliminating any race with late-draining command_accepted events during the HTTP await.
-        const filteredMessages = autoAck
-          ? mergedMessages
-          : deps.inboxAckBeacons.filterUndeliveredMessages(agentId, mergedMessages, mergedAckCursors);
-        const formatted = formatInlinedUnreadWakePrompt(
-          {
-            ...effectivePull,
-            messages: filteredMessages,
-            ...(mergedAckCursors.length > 0 ? { ackCursors: mergedAckCursors } : {}),
-          },
-          {
-            fallbackText: message.text,
-            ...(alreadyAckedCursors.length > 0 ? { alreadyAckedCursors } : {}),
-            issueAckBeacon: () => deps.inboxAckBeacons.allocateId(agentId),
-          },
-        );
-        const freshWatchdogCursors = formatted.kind === "inlined"
-          ? formatted.ackCursors.filter(
-              (cursor) => !deps.inboxAckBeacons.hasPendingCursor(agentId, cursor.channel, cursor.seq, cursor.channelId),
-            )
-          : [];
-        if (newlyAckedCursors.length > 0) {
-          deps.inboxAckBeacons.consumeAcknowledgedCursors(agentId, newlyAckedCursors);
-        }
-        if (formatted.kind === "empty") {
-          return {
-            kind: "skip",
-            onSkipped: () => {
-              if (isCurrentEpoch()) deps.getChannel()?.recordSkipped(agentId, epoch, launchId, pullToken?.dirtyVersion);
-            },
-          };
-        }
-        if (formatted.kind === "fallback") return fallbackResult(formatted.text);
-        const deliveredServerAcked = stashedKeySet.size > 0
-          ? formatted.inlinedMessages.filter((m) => stashedKeySet.has(messageDedupeKey(m)))
-          : [];
-        return {
-          kind: "deliver",
-          text: formatted.text,
-          includeWakeFooter: false,
-          inlinedMessages: formatted.inlinedMessages,
-          onAccepted: () => {
-            if (!isCurrentEpoch()) return;
-            const hasRemainingStash = clearStashedMessages(agentId, formatted.inlinedMessages);
-            const followWatchdog = deps.getFollowWatchdog();
-            for (const cursor of freshWatchdogCursors) {
-              followWatchdog?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
-            }
-            if (formatted.ackBeaconId && formatted.unackedCursors.length > 0) {
-              deps.inboxAckBeacons.commitAccepted(agentId, formatted.ackBeaconId, formatted.unackedCursors);
-            }
-            deps.getChannel()?.recordAccepted(agentId, epoch, {
-              truncated: formatted.truncated && !hasRemainingStash,
-              launchId,
-              dirtyVersion: pullToken?.dirtyVersion,
-            });
-            if (hasRemainingStash) {
-              deps.getChannel()?.recordReturned(agentId, epoch, { retryable: true, launchId });
-            }
-          },
-          onReturned: (retryable) => {
-            // Re-stash server-acked messages even if an epoch bump raced this retryable return,
-            // as long as the daemon is not stopping and the bot has not been removed.
-            if (retryable && deliveredServerAcked.length > 0 && !deps.isStopping() && deps.getEnrolledKey(agentId)) {
-              stashServerAcked(agentId, deliveredServerAcked, mergedAckCursors, alreadyAckedCursors);
-            }
-            if (!isCurrentEpoch()) return;
-            if (formatted.ackBeaconId) deps.inboxAckBeacons.rollbackBeacon(agentId, formatted.ackBeaconId);
-            deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
-          },
-          onRejected: onUnacceptedDrop,
-        };
-      } catch {
-        return fallbackResult(message.text);
-      }
-    },
-    {
-      clearAgent(agentId: string) {
-        unacceptedServerAckedByAgent.delete(agentId);
-      },
-      hasStashed(agentId: string) {
-        return (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
-      },
-    },
-  );
-  return prepare;
+      };
+    } catch {
+      return fallbackResult(message.text);
+    }
+  };
+  return Object.assign(prepare, {
+    clearAgent(agentId: string) { unacceptedServerAckedByAgent.delete(agentId); },
+    hasStashed(agentId: string) { return (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0; },
+  });
 }

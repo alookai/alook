@@ -1601,130 +1601,81 @@ describe("createDaemon — merge local clones working status and token usage int
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-p1-3-"));
     cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const cloneSessions: ControlledDaemonSession[] = [];
     const parentSessions: ControlledDaemonSession[] = [];
+    const noopLog = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child() { return this; } } as never;
     let failParentOpen = true;
+    let cloneIdx = 0;
 
     const sessionFactory: SessionFactory = async ({ ctx }) => {
       fs.mkdirSync(ctx.workingDirectory, { recursive: true });
       const preMinted = ctx.credentialProxy?.preMintedVoucher;
       if (preMinted?.clone) {
-        const s = new ControlledDaemonSession(
-          `clone-${cloneSessions.length + 1}`,
-          ctx.workingDirectory,
-          ctx.standingPrompt,
-          preMinted.voucherFile,
-          true,
-        );
-        cloneSessions.push(s);
-        return s as unknown as DaemonAgentSession;
+        return new ControlledDaemonSession(`clone-${++cloneIdx}`, ctx.workingDirectory, ctx.standingPrompt, preMinted.voucherFile, true) as unknown as DaemonAgentSession;
       }
+      const voucherFile = broker.mint(ctx.agentId, ctx.launchId ?? "l-p", ["read", "send"], "rk-p").voucherFile;
+      const s = new ControlledDaemonSession(failParentOpen ? "parent-fail" : `parent-${parentSessions.length + 1}`, ctx.workingDirectory, ctx.standingPrompt, voucherFile, false);
       if (failParentOpen) {
-        const voucherFile = broker.mint(ctx.agentId, ctx.launchId ?? "l-p-fail", ["read", "send"], "rk-p").voucherFile;
-        const failing = new ControlledDaemonSession(
-          "parent-fail",
-          ctx.workingDirectory,
-          ctx.standingPrompt,
-          voucherFile,
-          false,
-        );
-        failing.start = async () => ({
+        s.start = async () => ({
           status: "rejected",
           reason: "failed_to_start",
           error: { category: "process", code: "failed_to_start", message: "simulated cold-spawn failure", retryable: false },
         }) as never;
-        return failing as unknown as DaemonAgentSession;
+        return s as unknown as DaemonAgentSession;
       }
-      const voucherFile = broker.mint(ctx.agentId, ctx.launchId ?? "l-p", ["read", "send"], "rk-p").voucherFile;
-      const s = new ControlledDaemonSession(
-        `parent-${parentSessions.length + 1}`,
-        ctx.workingDirectory,
-        ctx.standingPrompt,
-        voucherFile,
-        false,
-      );
       parentSessions.push(s);
       return s as unknown as DaemonAgentSession;
     };
 
     const cfg = makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5" } });
     const manager = new AgentProcessManager({
-      driverFor: () => ({
-        id: "codex-cli",
-        capabilities: { sessionLifetime: "persistent", midTurnDelivery: "steer" },
-      } as never),
+      driverFor: () => ({ id: "codex-cli", capabilities: { sessionLifetime: "persistent", midTurnDelivery: "steer" } } as never),
       sessionFactory,
       baseContextFor: (agentId) => ({
         agentId,
         workingDirectory: path.join(tmpDir, "workdirs", agentId),
         standingPrompt: "parent prompt",
         prompt: "",
-        credentialProxy: {
-          broker,
-          proxyUrl: "http://127.0.0.1:1",
-          runnerKey: "rk-p",
-          capabilities: ["read", "send"],
-        },
+        credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk-p", capabilities: ["read", "send"] },
         config: { runtimeConfig: cfg },
       }),
-      logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child: function () { return this; } } as never,
+      logger: noopLog,
     });
     manager.start();
     cleanups.push(() => manager.stopAll());
-
     manager.register("bot-cold");
 
-    const daemonLocalClones = createDaemonLocalCloneRuntime({
+    const { runtime } = createDaemonLocalCloneRuntime({
       stateRootDir: path.join(tmpDir, "state"),
       broker,
       capabilities: ["read", "send"],
       workdirFor: (id) => path.join(tmpDir, "workdirs", id),
       daemonSessionFactory: sessionFactory,
-      getBot: () => ({
-        id: "bot-cold",
-        name: "HelperBot",
-        discriminator: "0001",
-        runtime: "codex-cli",
-        modelName: "gpt-5",
-      }),
+      getBot: () => ({ id: "bot-cold", name: "HelperBot", discriminator: "0001", runtime: "codex-cli", modelName: "gpt-5" }),
       getEnrolledKey: () => "rk-p",
       deliverLocalMessage: async () => false,
       getManager: () => manager,
-      log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child: function () { return this; } } as never,
+      log: noopLog,
     });
-    cleanups.push(() => daemonLocalClones.runtime.closeAll());
+    cleanups.push(() => runtime.closeAll());
 
-    const c1 = await daemonLocalClones.runtime.createClone("bot-cold", "Cold-spawn reporter");
-    // 1. Main is cold (status === "idle") and cold spawn FAILS -> report MUST remain unread in LocalClonesStore!
-    daemonLocalClones.runtime.sendMessage(
-      "bot-cold",
-      { isMain: false, cloneHandle: c1.handle },
-      { threadSeq: null, text: "@HelperBot#0001 critical report must survive cold-spawn crash" },
-    );
+    const c1 = await runtime.createClone("bot-cold", "Cold-spawn reporter");
+    // 1. Cold main + failed spawn -> report MUST remain unread in LocalClonesStore
+    runtime.sendMessage("bot-cold", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@HelperBot#0001 critical report must survive cold-spawn crash" });
     await new Promise((r) => setTimeout(r, 40));
     expect(parentSessions).toHaveLength(0);
-    expect(daemonLocalClones.runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true)).toMatchObject({
-      blocked: true,
-      unreadCount: 1,
-    });
-    const pulled = daemonLocalClones.runtime.pullInbox("bot-cold", { isMain: true });
-    expect(pulled.messages.map((m) => m.content.text)).toEqual(["@HelperBot#0001 critical report must survive cold-spawn crash"]);
+    expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true)).toMatchObject({ blocked: true, unreadCount: 1 });
+    expect(runtime.pullInbox("bot-cold", { isMain: true }).messages.map((m) => m.content.text)).toEqual(["@HelperBot#0001 critical report must survive cold-spawn crash"]);
 
-    // 2. Now bring main online as a live warm-idle session (status === "running" && !working) -> autoAck: true (no beacon)!
+    // 2. Live warm-idle main (status === "running" && !turnActive) -> autoAck: true (no beacon)
     failParentOpen = false;
     manager.deliver("bot-cold", { id: "warmup-1", text: "warmup" });
     await vi.waitFor(() => expect(parentSessions).toHaveLength(1));
-    await vi.waitFor(() => expect(manager.snapshot().agents["bot-cold"]?.status).toBe("running"));
-    await vi.waitFor(() => expect(manager.snapshot().agents["bot-cold"]?.turnActive).toBe(false));
+    await vi.waitFor(() => expect(manager.snapshot().agents["bot-cold"]).toMatchObject({ status: "running", turnActive: false }));
 
-    daemonLocalClones.runtime.sendMessage(
-      "bot-cold",
-      { isMain: false, cloneHandle: c1.handle },
-      { threadSeq: null, text: "@HelperBot#0001 warm-idle report" },
-    );
+    runtime.sendMessage("bot-cold", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@HelperBot#0001 warm-idle report" });
     await vi.waitFor(() => expect(parentSessions[0]!.sentPrompts).toHaveLength(2));
     expect(parentSessions[0]!.sentPrompts[1]).toContain("warm-idle report");
     expect(/\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[0]!.sentPrompts[1]!)).toBeNull();
-    expect(daemonLocalClones.runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true).blocked).toBe(false);
+    expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true).blocked).toBe(false);
   });
 });

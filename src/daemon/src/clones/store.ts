@@ -834,14 +834,22 @@ export class LocalClonesStore {
   private pruneSatisfiedBeacons(state: AgentLocalState, mKey: string): void {
     const beacons = state.beacons.get(mKey);
     if (!beacons) return;
-    const remaining = beacons.filter((b) => {
-      for (const [threadSeq, seq] of b.cursors) {
-        if ((state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0) < seq) return true;
-      }
-      return false;
-    });
+    const remaining = beacons.filter((b) =>
+      [...b.cursors].some(([threadSeq, seq]) => (state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0) < seq),
+    );
     if (remaining.length === 0) state.beacons.delete(mKey);
     else state.beacons.set(mKey, remaining);
+  }
+
+  private static setMaxSeq(map: Map<string, number>, key: string, seq: number): number {
+    const prev = map.get(key) ?? 0;
+    if (seq > prev) map.set(key, seq);
+    return prev;
+  }
+
+  private static setOrDeleteSeq(map: Map<string, number>, key: string, seq: number): void {
+    if (seq > 0) map.set(key, seq);
+    else map.delete(key);
   }
 
   /** Prepare an unread wake batch (`autoAck: true` advances cursors on commit; else issues `[ack:lxxx]`). */
@@ -862,17 +870,13 @@ export class LocalClonesStore {
     const batch: MsgIndexEntry[] = [];
     let batchBytes = 0;
     for (const entry of unread) {
-      if (batch.length >= limit) break;
-      if (batch.length > 0 && batchBytes + entry.length > maxBytes) break;
+      if (batch.length >= limit || (batch.length > 0 && batchBytes + entry.length > maxBytes)) break;
       batch.push(entry);
       batchBytes += entry.length;
     }
-    const hasMore = batch.length < unread.length;
-    const rows = readEntriesFromFile(state.filePath, batch);
     const maxSeqByThread = new Map<number | null, number>();
     for (const entry of batch) {
-      const prev = maxSeqByThread.get(entry.threadSeq) ?? 0;
-      if (entry.seq > prev) maxSeqByThread.set(entry.threadSeq, entry.seq);
+      if (entry.seq > (maxSeqByThread.get(entry.threadSeq) ?? 0)) maxSeqByThread.set(entry.threadSeq, entry.seq);
     }
 
     const autoAck = options.autoAck === true;
@@ -881,20 +885,18 @@ export class LocalClonesStore {
     const prevCursors = new Map<string, number>();
     let committed = false;
     return {
-      messages: rows.map(toWireMessage),
-      hasMore,
+      messages: readEntriesFromFile(state.filePath, batch).map(toWireMessage),
+      hasMore: batch.length < unread.length,
       ackBeaconId,
       commitDelivery: () => {
         if (!options.isMain && !state.clones.has(mKey)) return;
         for (const [threadSeq, seq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
-          const prev = state.deliveredSeqs.get(cKey) ?? 0;
-          if (!prevDelivered.has(cKey)) prevDelivered.set(cKey, prev);
-          if (seq > prev) state.deliveredSeqs.set(cKey, seq);
+          const prevDel = LocalClonesStore.setMaxSeq(state.deliveredSeqs, cKey, seq);
+          if (!prevDelivered.has(cKey)) prevDelivered.set(cKey, prevDel);
           if (autoAck) {
-            const prevCur = state.cursors.get(cKey) ?? 0;
+            const prevCur = LocalClonesStore.setMaxSeq(state.cursors, cKey, seq);
             if (!prevCursors.has(cKey)) prevCursors.set(cKey, prevCur);
-            if (seq > prevCur) state.cursors.set(cKey, seq);
           }
         }
         if (autoAck) this.pruneSatisfiedBeacons(state, mKey);
@@ -904,14 +906,9 @@ export class LocalClonesStore {
         if (!committed || (!options.isMain && !state.clones.has(mKey))) return;
         for (const [threadSeq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
-          if (autoAck && prevCursors.has(cKey)) {
-            const prevCur = prevCursors.get(cKey)!;
-            if (prevCur > 0) state.cursors.set(cKey, prevCur);
-            else state.cursors.delete(cKey);
-          }
+          if (autoAck && prevCursors.has(cKey)) LocalClonesStore.setOrDeleteSeq(state.cursors, cKey, prevCursors.get(cKey)!);
           const floor = Math.max(prevDelivered.get(cKey) ?? 0, state.cursors.get(cKey) ?? 0);
-          if (floor > 0) state.deliveredSeqs.set(cKey, floor);
-          else state.deliveredSeqs.delete(cKey);
+          LocalClonesStore.setOrDeleteSeq(state.deliveredSeqs, cKey, floor);
         }
         committed = false;
       },
@@ -929,68 +926,41 @@ export class LocalClonesStore {
     const beaconApplied = typeof options.ack === "string" && options.ack.trim().length > 0
       ? this.ackBeacon(agentId, memberHandle, options.ack, options.isMain)
       : null;
-    const ackedLocalBeacon = beaconApplied !== null;
 
     const unread = this.collectUnreadEntries(state, memberHandle, options.isMain, true);
     const limit = Math.min(100, Math.max(1, options.max ?? 50));
-    const hasMore = unread.length > limit;
     const batch = unread.slice(0, limit);
-    const rows = readEntriesFromFile(state.filePath, batch);
-
     const appliedByChannel = new Map<string, number>();
-    for (const c of beaconApplied ?? []) {
-      const prev = appliedByChannel.get(c.channel) ?? 0;
-      if (c.seq > prev) appliedByChannel.set(c.channel, c.seq);
-    }
+    for (const c of beaconApplied ?? []) LocalClonesStore.setMaxSeq(appliedByChannel, c.channel, c.seq);
 
     for (const entry of batch) {
       const cKey = cursorKey(mKey, entry.threadSeq);
-      const prev = state.cursors.get(cKey) ?? 0;
-      if (entry.seq > prev) state.cursors.set(cKey, entry.seq);
-      const prevDel = state.deliveredSeqs.get(cKey) ?? 0;
-      if (entry.seq > prevDel) state.deliveredSeqs.set(cKey, entry.seq);
-      const ch = formatLocalChannelRef(entry.threadSeq);
-      const prevApplied = appliedByChannel.get(ch) ?? 0;
-      if (entry.seq > prevApplied) appliedByChannel.set(ch, entry.seq);
+      LocalClonesStore.setMaxSeq(state.cursors, cKey, entry.seq);
+      LocalClonesStore.setMaxSeq(state.deliveredSeqs, cKey, entry.seq);
+      LocalClonesStore.setMaxSeq(appliedByChannel, formatLocalChannelRef(entry.threadSeq), entry.seq);
     }
-    // Prune any beacons whose cursors are now completely satisfied.
     this.pruneSatisfiedBeacons(state, mKey);
 
-    const ackApplied: Cursor[] = [...appliedByChannel.entries()].map(([channel, seq]) => ({ channel, seq }));
     return {
-      messages: rows.map(toWireMessage),
-      hasMore,
+      messages: readEntriesFromFile(state.filePath, batch).map(toWireMessage),
+      hasMore: unread.length > limit,
       markedCount: 0,
-      ackApplied,
+      ackApplied: [...appliedByChannel.entries()].map(([channel, seq]) => ({ channel, seq })),
       ackFailed: [],
-      ackedLocalBeacon,
+      ackedLocalBeacon: beaconApplied !== null,
     };
   }
 
-  /**
-   * Permanently deletes an agent's in-memory state AND persisted JSONL history.
-   * Called ONLY on `bot:removed`.
-   */
+  /** Permanently deletes an agent's in-memory state and persisted JSONL history (called on `bot:removed`). */
   wipeAgent(agentId: string): void {
-    const filePath = this.agentFilePath(agentId);
-    const clonesPath = this.clonesFilePath(agentId);
+    const paths = [this.agentFilePath(agentId), this.clonesFilePath(agentId)];
     this.agents.delete(agentId);
-    try {
-      fs.rmSync(filePath, { force: true });
-    } catch {
-      // ignore
-    }
-    try {
-      fs.rmSync(clonesPath, { force: true });
-    } catch {
-      // ignore
+    for (const file of paths) {
+      try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
     }
   }
 
-  /**
-   * Clears in-memory active clones on daemon shutdown while keeping persisted
-   * per-bot JSONL chat histories intact on disk.
-   */
+  /** Clears in-memory active clones on daemon shutdown while keeping persisted JSONL histories intact. */
   closeAll(): void {
     this.agents.clear();
   }

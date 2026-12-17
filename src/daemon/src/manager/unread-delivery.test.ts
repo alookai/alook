@@ -181,14 +181,11 @@ describe("unreadDelivery", () => {
       { channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 5 },
     ];
 
-    // All confirmed acked -> no beacon, no --ack footer, still keeps hasMore hint when truncated.
+    // All confirmed acked -> no beacon, no --ack footer, keeps hasMore hint when truncated.
     let issuedFor: unknown = null;
     const allAcked = formatInlinedUnreadWakePrompt(
       { messages: [mA, mB], hasMore: true, markedCount: 0, ackCursors },
-      {
-        alreadyAckedCursors: ackCursors,
-        issueAckBeacon: (cursors) => { issuedFor = cursors; return "xxxx"; },
-      },
+      { alreadyAckedCursors: ackCursors, issueAckBeacon: (c) => { issuedFor = c; return "xxxx"; } },
     );
     expect(allAcked.kind).toBe("inlined");
     if (allAcked.kind !== "inlined") return;
@@ -198,36 +195,25 @@ describe("unreadDelivery", () => {
     expect(allAcked.text).not.toContain("--ack");
     expect(allAcked.text).toContain("Run `inbox pull` to read the rest.");
 
-    // Partial ack (only ch-a confirmed; ch-b failed) -> issues beacon ONLY for ch-b.
+    // Partial ack (only ch-a confirmed) -> issues beacon ONLY for ch-b.
     let partialCursors: unknown = null;
     const partial = formatInlinedUnreadWakePrompt(
       { messages: [mA, mB], hasMore: false, markedCount: 0, ackCursors },
-      {
-        alreadyAckedCursors: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 10 }],
-        issueAckBeacon: (cursors) => { partialCursors = cursors; return "b7e2"; },
-      },
+      { alreadyAckedCursors: [ackCursors[0]!], issueAckBeacon: (c) => { partialCursors = c; return "b7e2"; } },
     );
     expect(partial.kind).toBe("inlined");
     if (partial.kind !== "inlined") return;
     expect(partial.ackBeaconId).toBe("b7e2");
-    expect(partialCursors).toEqual([{ channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 5 }]);
+    expect(partialCursors).toEqual([ackCursors[1]]);
     expect(partial.text).toContain("[ack:b7e2]");
     expect(partial.text).toContain("inbox pull --ack b7e2");
 
-    // Never drops an already-server-acked message at the client byte cap (old-server rollouts without maxBytes).
+    // Never drops an already-server-acked message at client byte cap; matches local clone no-ack tail.
     const bigAcked = msg(11, "z".repeat(400), "/Alook#5620/ch-a");
+    const bigCursor = [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 11 }];
     const kept = formatInlinedUnreadWakePrompt(
-      {
-        messages: [bigAcked],
-        hasMore: false,
-        markedCount: 0,
-        ackCursors: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 11 }],
-      },
-      {
-        maxBytes: 128,
-        alreadyAckedCursors: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 11 }],
-        issueAckBeacon: () => "nope",
-      },
+      { messages: [bigAcked], hasMore: false, markedCount: 0, ackCursors: bigCursor },
+      { maxBytes: 128, alreadyAckedCursors: bigCursor, issueAckBeacon: () => "nope" },
     );
     expect(kept.kind).toBe("inlined");
     if (kept.kind !== "inlined") return;
@@ -237,14 +223,10 @@ describe("unreadDelivery", () => {
       "If any unread message addresses you, pause your current work immediately to reply and help first, then resume. Otherwise stay silent or continue your work (already marked read, no ack needed).";
     expect(kept.text).toContain(expectedNoAckTail);
     expect(kept.text).not.toContain("no tool calls needed");
-
-    // Local clone unread formatter matches the exact same already-marked-read tail when !ackBeaconId && !hasMore.
-    const localNoAck = formatLocalUnreadPrompt([mA], false, null);
-    expect(localNoAck).toContain(expectedNoAckTail);
-    expect(localNoAck).not.toContain("[ack:");
-    const localMore = formatLocalUnreadPrompt([mA], true, null);
-    expect(localMore).toContain("More unread remain. Run `inbox pull` to read the rest.");
-    expect(localMore).not.toContain("already marked read");
+    expect(formatLocalUnreadPrompt([mA], false, null)).toContain(expectedNoAckTail);
+    expect(formatLocalUnreadPrompt([mA], false, null)).not.toContain("[ack:");
+    expect(formatLocalUnreadPrompt([mA], true, null)).toContain("More unread remain. Run `inbox pull` to read the rest.");
+    expect(formatLocalUnreadPrompt([mA], true, null)).not.toContain("already marked read");
   });
 
   it("createPrepareUnreadDelivery: drains overlapping >20 stashed messages via defensive follow-up wake and falls back on malformed pull payload", async () => {
@@ -252,134 +234,75 @@ describe("unreadDelivery", () => {
     const acceptedCalls: Array<Record<string, unknown>> = [];
     const returnedCalls: Array<Record<string, unknown>> = [];
     let nextBody: unknown = null;
-    const beacons = new InboxAckBeaconStore();
     const prepare = createPrepareUnreadDelivery({
-      serverUrl: "http://127.0.0.1:1",
-      useProxyUpstreamPool: true,
-      stopSignal: new AbortController().signal,
-      proxy: {
-        fetchUpstream: vi.fn(async () =>
-          nextBody === null
-            ? new Response("boom", { status: 500 })
-            : new Response(JSON.stringify(nextBody), { status: 200 })),
-      },
-      inboxAckBeacons: beacons,
+      serverUrl: "http://127.0.0.1:1", useProxyUpstreamPool: true, stopSignal: new AbortController().signal,
+      proxy: { fetchUpstream: vi.fn(async () => nextBody === null ? new Response("boom", { status: 500 }) : new Response(JSON.stringify(nextBody), { status: 200 })) },
+      inboxAckBeacons: new InboxAckBeaconStore(),
       log: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as never,
-      isStopping: () => false,
-      getEnrolledKey: () => "rk_test",
+      isStopping: () => false, getEnrolledKey: () => "rk_test", getFollowWatchdog: () => null,
       getChannel: () => ({
-        modelSeenGeneration: () => epoch,
-        beginInboxPull: () => ({ dirtyVersion: 1 }),
+        modelSeenGeneration: () => epoch, beginInboxPull: () => ({ dirtyVersion: 1 }), recordSkipped: () => {},
         recordAccepted: (_id: string, _ep: number, meta: Record<string, unknown>) => acceptedCalls.push(meta),
         recordReturned: (_id: string, _ep: number, meta: Record<string, unknown>) => returnedCalls.push(meta),
-        recordSkipped: () => {},
       } as never),
-      getFollowWatchdog: () => null,
     });
+    const pullBody = (messages: ReturnType<typeof msg>[], ch: string, chId: string, seq: number, acked = true) => ({
+      messages, hasMore: false, markedCount: 0, ackCursors: [{ channel: ch, channelId: chId, seq }],
+      ...(acked ? { ackApplied: [{ channel: ch, channelId: chId, seq }] } : {}),
+    });
+    const runPrompt = async (id: string, launchId?: string, text = id) => {
+      const res = await prepare("a1", { id, text, includeWakeFooter: true, ...(launchId ? { unreadLaunchId: launchId } : {}) }, { delivery: "prompt" });
+      expect(res.kind).toBe("deliver");
+      return res as Extract<typeof res, { kind: "deliver" }>;
+    };
 
     // 1. Malformed non-object JSON payload falls back cleanly.
     nextBody = ["not-an-object"];
-    const malformed = await prepare("a1", { id: "m0", text: "fallback-text", includeWakeFooter: true }, { delivery: "prompt" });
-    expect(malformed.kind).toBe("deliver");
-    if (malformed.kind === "deliver") expect(malformed.text).toBe("fallback-text");
+    expect((await runPrompt("m0", undefined, "fallback-text")).text).toBe("fallback-text");
 
-    // 2. Overlap race: Turn 1 pulls #1..#15 (ackPulled), accepted; epoch bumps; Turn 2 pulls #16..#30 (ackPulled);
-    //    then Turn 1's late retryable return merges #1..#15 back into stash (30 total) -> Turn 2 onAccepted leaves 15
-    //    remaining in stash and schedules a defensive recordReturned follow-up wake to drain them without stranding!
+    // 2. Overlap race (>20 stashed): late retryable return merges batch1+batch2 -> defensive follow-up wake drains remainder.
     const batch1 = Array.from({ length: 15 }, (_, i) => msg(i + 1, `b1-${i + 1}`, "/Alook#5620/ch-ov"));
     const batch2 = Array.from({ length: 15 }, (_, i) => msg(i + 16, `b2-${i + 16}`, "/Alook#5620/ch-ov"));
-    nextBody = {
-      messages: batch1,
-      hasMore: false,
-      markedCount: 0,
-      ackCursors: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 15 }],
-      ackApplied: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 15 }],
-    };
-    const p1 = await prepare("a1", { id: "m1", text: "w1", includeWakeFooter: true, unreadLaunchId: "l1" }, { delivery: "prompt" });
-    expect(p1.kind).toBe("deliver");
-    if (p1.kind !== "deliver") return;
+    nextBody = pullBody(batch1, "/Alook#5620/ch-ov", "ch_ov", 15);
+    const p1 = await runPrompt("m1", "l1");
     p1.onAccepted?.();
     expect(prepare.hasStashed("a1")).toBe(false);
 
     epoch = 1;
-    nextBody = {
-      messages: batch2,
-      hasMore: false,
-      markedCount: 0,
-      ackCursors: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 30 }],
-      ackApplied: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 30 }],
-    };
-    const p2 = await prepare("a1", { id: "m2", text: "w2", includeWakeFooter: true, unreadLaunchId: "l2" }, { delivery: "prompt" });
-    expect(p2.kind).toBe("deliver");
-    if (p2.kind !== "deliver") return;
-
-    // Late retryable return from epoch 0 merges batch1 into the active stash alongside batch2 (30 msgs stashed).
+    nextBody = pullBody(batch2, "/Alook#5620/ch-ov", "ch_ov", 30);
+    const p2 = await runPrompt("m2", "l2");
     p1.onReturned?.(true);
     expect(prepare.hasStashed("a1")).toBe(true);
-
-    // Turn 2 accepts batch2 (15 msgs) -> 15 msgs from batch1 remain in stash -> defensive follow-up wake!
     p2.onAccepted?.();
     expect(prepare.hasStashed("a1")).toBe(true);
     expect(acceptedCalls.at(-1)?.truncated).toBe(false);
     expect(returnedCalls.at(-1)).toMatchObject({ retryable: true, launchId: "l2" });
 
-    // Re-stash duplicate key to verify dedup inside stashServerAcked before draining via HTTP 500 fallback.
+    // Duplicate re-stash + HTTP 500 drains stash; clearing stash before onAccepted exercises !prev early return.
     p1.onReturned?.(true);
     nextBody = null;
-    const p3 = await prepare("a1", { id: "m3", text: "w3", includeWakeFooter: true, unreadLaunchId: "l3" }, { delivery: "prompt" });
-    expect(p3.kind).toBe("deliver");
-    if (p3.kind !== "deliver") return;
+    const p3 = await runPrompt("m3", "l3");
     expect(p3.text).toContain("b1-1");
     expect(p3.text).toContain("b1-15");
-    // Clearing stash before onAccepted exercises the defensive !prev early return in clearStashedMessages.
     prepare.clearAgent("a1");
     p3.onAccepted?.();
     expect(prepare.hasStashed("a1")).toBe(false);
 
-    // 3. Non-positive/malformed seq message alongside valid acked message is safely ignored without crashing.
-    const badSeqMsg = { ...msg(1, "bad-seq", "/Alook#5620/ch-ov"), seq: "not-a-seq" };
-    nextBody = {
-      messages: [badSeqMsg, msg(31, "good-31", "/Alook#5620/ch-ov")],
-      hasMore: false,
-      markedCount: 0,
-      ackCursors: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 31 }],
-      ackApplied: [{ channel: "/Alook#5620/ch-ov", channelId: "ch_ov", seq: 31 }],
-    };
-    const p4 = await prepare("a1", { id: "m4", text: "w4", includeWakeFooter: true, unreadLaunchId: "l4" }, { delivery: "prompt" });
-    expect(p4.kind).toBe("deliver");
-    if (p4.kind === "deliver") {
-      expect(p4.text).toContain("good-31");
-      p4.onAccepted?.();
-    }
+    // 3. Non-positive/malformed seq alongside valid acked msg is safely ignored.
+    nextBody = pullBody([{ ...msg(1, "bad-seq", "/Alook#5620/ch-ov"), seq: "not-a-seq" }, msg(31, "good-31", "/Alook#5620/ch-ov")], "/Alook#5620/ch-ov", "ch_ov", 31);
+    const p4 = await runPrompt("m4", "l4");
+    expect(p4.text).toContain("good-31");
+    p4.onAccepted?.();
     prepare.clearAgent("a1");
 
-    // 4. Channel rename (same channelId, new channel ref) between stashed retryable batch and next pull
-    //    preserves both channel-ref mappings, emits a beacon ONLY for the new unacked message, and clears
-    //    the stash completely on onAccepted() with zero infinite replay!
+    // 4. Channel rename (same channelId, new ref) between retryable stash & next pull clears stash with zero infinite replay.
     returnedCalls.length = 0;
-    nextBody = {
-      messages: [msg(1, "before-rename", "/Alook#5620/old-name")],
-      hasMore: false,
-      markedCount: 0,
-      ackCursors: [{ channel: "/Alook#5620/old-name", channelId: "ch_ren", seq: 1 }],
-      ackApplied: [{ channel: "/Alook#5620/old-name", channelId: "ch_ren", seq: 1 }],
-    };
-    const p5 = await prepare("a1", { id: "m5", text: "w5", includeWakeFooter: true, unreadLaunchId: "l5" }, { delivery: "prompt" });
-    expect(p5.kind).toBe("deliver");
-    if (p5.kind !== "deliver") return;
-    p5.onReturned?.(true);
+    nextBody = pullBody([msg(1, "before-rename", "/Alook#5620/old-name")], "/Alook#5620/old-name", "ch_ren", 1);
+    (await runPrompt("m5", "l5")).onReturned?.(true);
     expect(prepare.hasStashed("a1")).toBe(true);
 
-    // Channel renamed to /Alook#5620/new-name (same channelId "ch_ren"), msg #2 arrives (read-only pull because stash non-empty).
-    nextBody = {
-      messages: [msg(2, "after-rename", "/Alook#5620/new-name")],
-      hasMore: false,
-      markedCount: 0,
-      ackCursors: [{ channel: "/Alook#5620/new-name", channelId: "ch_ren", seq: 2 }],
-    };
-    const p6 = await prepare("a1", { id: "m6", text: "w6", includeWakeFooter: true, unreadLaunchId: "l6" }, { delivery: "prompt" });
-    expect(p6.kind).toBe("deliver");
-    if (p6.kind !== "deliver") return;
+    nextBody = pullBody([msg(2, "after-rename", "/Alook#5620/new-name")], "/Alook#5620/new-name", "ch_ren", 2, false);
+    const p6 = await runPrompt("m6", "l6");
     expect(p6.text).toContain("before-rename");
     expect(p6.text).toContain("after-rename");
     expect(p6.text).toMatch(/\[ack:[a-z0-9]{4}\]/);

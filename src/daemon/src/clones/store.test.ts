@@ -1048,143 +1048,68 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     store.closeAll();
   });
 
+  function appendMsg(
+    store: LocalClonesStore,
+    agentId: string,
+    mainHandle: string,
+    text: string,
+    opts: { sender?: string; threadSeq?: number | null } = {},
+  ) {
+    const senderHandle = opts.sender ?? mainHandle;
+    return store.appendMessage(agentId, {
+      senderHandle,
+      isMain: senderHandle === mainHandle,
+      mainHandle,
+      threadSeq: opts.threadSeq ?? null,
+      text,
+    });
+  }
+
   it("enforces mention-only root wake, unread, and 409 isolation while keeping history readable and side threads intact", () => {
     const store = new LocalClonesStore(makeStateDir());
-    const mainHandle = "Elwira#8700";
-    const cloneA = store.createClone("bot-root", mainHandle, "Task A");
-    const cloneB = store.createClone("bot-root", mainHandle, "Task B");
+    const main = "Elwira#8700";
+    const cloneA = store.createClone("bot-root", main, "Task A");
+    const cloneB = store.createClone("bot-root", main, "Task B");
 
-    // 1. Root message mentioning ONLY cloneA -> wakes ONLY cloneA (never cloneB)
-    const rA = store.appendMessage("bot-root", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: `@${cloneA.handle} start task A`,
-    });
-    expect(rA.wakeTargets).toEqual([cloneA.handle]);
+    // 1–2. Targeted root mention wakes ONLY target; unmentioned & invalid @handle drop silently
+    expect(appendMsg(store, "bot-root", main, `@${cloneA.handle} start task A`).wakeTargets).toEqual([cloneA.handle]);
+    expect(appendMsg(store, "bot-root", main, "general root note without mention").wakeTargets).toEqual([]);
+    expect(appendMsg(store, "bot-root", main, "@Elwira#8700#9999 deleted clone mention").wakeTargets).toEqual([]);
 
-    // 2. Unmentioned root message & invalid/deleted @handle -> wakes ZERO clones (never falls back to broadcast)
-    const rUnmentioned = store.appendMessage("bot-root", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "general root note without mention",
-    });
-    expect(rUnmentioned.wakeTargets).toEqual([]);
-
-    const rInvalid = store.appendMessage("bot-root", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "@Elwira#8700#9999 deleted clone mention",
-    });
-    expect(rInvalid.wakeTargets).toEqual([]);
-
-    // 3. Clone A sends 20KB report to @main on root -> wakes ONLY main (NOT cloneB)
-    const bigReport = `@${mainHandle} DONE:\n${"x".repeat(20_000)}`;
-    const rReport = store.appendMessage("bot-root", {
-      senderHandle: cloneA.handle,
-      isMain: false,
-      mainHandle,
-      threadSeq: null,
-      text: bigReport,
-    });
-    expect(rReport.wakeTargets).toEqual([mainHandle]);
-
-    // Clone B has 0 unread and 0 alignment block on root despite Clone A's 20KB report
-    expect(store.checkAlignment("bot-root", cloneB.handle, null, false)).toMatchObject({
-      blocked: false,
-      unreadCount: 0,
-    });
+    // 3. Clone A sends 20KB report to @main -> wakes ONLY main; Clone B has 0 unread & 0 alignment block
+    expect(appendMsg(store, "bot-root", main, `@${main} DONE:\n${"x".repeat(20_000)}`, { sender: cloneA.handle }).wakeTargets).toEqual([main]);
+    expect(store.checkAlignment("bot-root", cloneB.handle, null, false)).toMatchObject({ blocked: false, unreadCount: 0 });
     expect(store.issueUnreadBatch("bot-root", cloneB.handle, { isMain: false }).messages).toHaveLength(0);
     expect(store.pullInbox("bot-root", cloneB.handle, { isMain: false }).messages).toHaveLength(0);
 
-    // 4. Main later mentions Clone B on root -> Clone B wakes and sees ONLY its own mention (NOT Clone A's 20KB report)
-    const rB = store.appendMessage("bot-root", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: `@${cloneB.handle} start task B`,
-    });
-    expect(rB.wakeTargets).toEqual([cloneB.handle]);
-    expect(store.checkAlignment("bot-root", cloneB.handle, null, false)).toMatchObject({
-      blocked: true,
-      unreadCount: 1,
-    });
+    // 4. Main mentions Clone B -> sees ONLY its own mention; autoAck advances cursor only on commitDelivery
+    expect(appendMsg(store, "bot-root", main, `@${cloneB.handle} start task B`).wakeTargets).toEqual([cloneB.handle]);
+    expect(store.checkAlignment("bot-root", cloneB.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 1 });
     const batchB = store.issueUnreadBatch("bot-root", cloneB.handle, { isMain: false, autoAck: true });
     expect(batchB.ackBeaconId).toBeNull();
     expect(batchB.messages.map((m) => m.content.text)).toEqual([`@${cloneB.handle} start task B`]);
-    // Before commitDelivery, cursor hasn't advanced yet; after commitDelivery, both delivered & cursor advance!
     expect(store.checkAlignment("bot-root", cloneB.handle, null, false).blocked).toBe(true);
     batchB.commitDelivery();
     expect(store.checkAlignment("bot-root", cloneB.handle, null, false).blocked).toBe(false);
 
-    // 5. @everyone on root wakes ALL clones and triggers unread + 409 alignment for both
-    const rAll = store.appendMessage("bot-root", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "@everyone pause and sync",
-    });
-    expect(rAll.wakeTargets).toEqual([cloneA.handle, cloneB.handle]);
-    expect(store.checkAlignment("bot-root", cloneB.handle, null, false)).toMatchObject({
-      blocked: true,
-      unreadCount: 1,
-    });
-
-    // 6. channel history on root remains fully readable to every clone
-    const history = store.readHistory("bot-root", { threadSeq: null, limit: 20 });
-    expect(history.items).toHaveLength(6);
+    // 5–6. @everyone wakes all clones; root channel history remains readable to all
+    expect(appendMsg(store, "bot-root", main, "@everyone pause and sync").wakeTargets).toEqual([cloneA.handle, cloneB.handle]);
+    expect(store.checkAlignment("bot-root", cloneB.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 1 });
+    expect(store.readHistory("bot-root", { threadSeq: null, limit: 20 }).items).toHaveLength(6);
     store.closeAll();
   });
 
   it("preserves rootMentions (including spaced display names) and rootEveryone across JSONL compaction", () => {
-    const dir = makeStateDir();
-    const store = new LocalClonesStore(dir, { maxMessagesPerAgent: 8 });
-    const mainHandle = "Evan You#6524";
-    const cloneA = store.createClone("bot-cmp", mainHandle, "Spaced A");
-    const cloneB = store.createClone("bot-cmp", mainHandle, "Spaced B");
+    const store = new LocalClonesStore(makeStateDir(), { maxMessagesPerAgent: 8 });
+    const main = "Evan You#6524";
+    const cloneA = store.createClone("bot-cmp", main, "Spaced A");
+    const cloneB = store.createClone("bot-cmp", main, "Spaced B");
 
-    // Seed filler messages then targeted root messages right before compaction triggers (> 8 messages).
-    for (let i = 0; i < 6; i += 1) {
-      store.appendMessage("bot-cmp", {
-        senderHandle: mainHandle,
-        isMain: true,
-        mainHandle,
-        threadSeq: null,
-        text: `unmentioned filler ${i}`,
-      });
-    }
-    store.appendMessage("bot-cmp", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: `ping @${cloneA.handle} after compaction`,
-    });
-    store.appendMessage("bot-cmp", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "@everyone broadcast after compaction",
-    });
-    // 9th message triggers compactJsonlFile()
-    store.appendMessage("bot-cmp", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "post-compact unmentioned",
-    });
+    for (let i = 0; i < 6; i += 1) appendMsg(store, "bot-cmp", main, `unmentioned filler ${i}`);
+    appendMsg(store, "bot-cmp", main, `ping @${cloneA.handle} after compaction`);
+    appendMsg(store, "bot-cmp", main, "@everyone broadcast after compaction");
+    appendMsg(store, "bot-cmp", main, "post-compact unmentioned"); // 9th msg triggers compactJsonlFile()
 
-    // After compaction: Clone A sees its spaced-name mention + @everyone (NOT unmentioned fillers);
-    // Clone B sees ONLY @everyone (NOT Clone A's mention or unmentioned fillers).
     expect(store.checkAlignment("bot-cmp", cloneA.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 2 });
     expect(store.checkAlignment("bot-cmp", cloneB.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 1 });
     expect(store.pullInbox("bot-cmp", cloneA.handle, { isMain: false }).messages.map((m) => m.content.text)).toEqual([
@@ -1198,50 +1123,26 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
   });
 
   it("Claudette P2-1 + Cecilia P2-2: revertDelivery restores autoAck cursors & deliveredSeqs, and root mentions enforce exact punctuation/case/prefix boundaries", () => {
-    const dir = makeStateDir();
-    const store = new LocalClonesStore(dir);
-    const mainHandle = "Elwira#8700";
-    const cloneA = store.createClone("bot-r2", mainHandle, "Worker A");
-    const cloneB = store.createClone("bot-r2", mainHandle, "Worker B");
+    const store = new LocalClonesStore(makeStateDir());
+    const main = "Elwira#8700";
+    const cloneA = store.createClone("bot-r2", main, "Worker A");
+    const cloneB = store.createClone("bot-r2", main, "Worker B");
 
     // 1. Punctuation, case-insensitive, and partial-prefix boundaries across wake, checkAlignment, and pullInbox
-    const colon = store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
-      text: `@${cloneA.handle}: colon boundary`,
-    });
-    const parens = store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
-      text: `ping (@${cloneA.handle}) parens boundary`,
-    });
-    const lower = store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
-      text: `ping @${cloneA.handle.toLowerCase()} lowercase`,
-    });
-    const suffixAlpha = store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
-      text: `not a hit @${cloneA.handle}extra`,
-    });
-    const suffixDigit = store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
-      text: `not a hit @${cloneA.handle}5`,
-    });
-
-    expect(colon.wakeTargets).toEqual([cloneA.handle]);
-    expect(parens.wakeTargets).toEqual([cloneA.handle]);
-    expect(lower.wakeTargets).toEqual([cloneA.handle]);
-    expect(suffixAlpha.wakeTargets).toEqual([]);
-    expect(suffixDigit.wakeTargets).toEqual([]);
-
+    const hitTexts = [`@${cloneA.handle}: colon boundary`, `ping (@${cloneA.handle}) parens boundary`, `ping @${cloneA.handle.toLowerCase()} lowercase`];
+    for (const t of hitTexts) expect(appendMsg(store, "bot-r2", main, t).wakeTargets).toEqual([cloneA.handle]);
+    for (const t of [`not a hit @${cloneA.handle}extra`, `not a hit @${cloneA.handle}5`]) {
+      expect(appendMsg(store, "bot-r2", main, t).wakeTargets).toEqual([]);
+    }
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 3 });
     expect(store.checkAlignment("bot-r2", cloneB.handle, null, false)).toMatchObject({ blocked: false, unreadCount: 0 });
     expect(store.pullInbox("bot-r2", cloneB.handle, { isMain: false }).messages).toEqual([]);
 
-    // 2. Claudette P2-1: revertDelivery() restores BOTH cursors and deliveredSeqs when autoAck: true
-    //    (covering uncommitted no-op, revert back to 0, revert back to prevCur > 0, and partial beacon pruning).
+    // 2. Claudette P2-1: revertDelivery restores cursors + deliveredSeqs (uncommitted no-op, revert to 0, revert to >0, partial beacon pruning)
     const autoBatch = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true });
     expect(autoBatch.ackBeaconId).toBeNull();
     expect(autoBatch.messages).toHaveLength(3);
-    autoBatch.revertDelivery(); // no-op before commit
+    autoBatch.revertDelivery(); // uncommitted no-op
     autoBatch.commitDelivery();
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
     expect(store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true }).messages).toHaveLength(0);
@@ -1253,36 +1154,20 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(reissued.ackBeaconId).toMatch(/^l[0-9a-f]{3}$/);
     reissued.commitDelivery();
     reissued.revertDelivery();
-    expect(store.pullInbox("bot-r2", cloneA.handle, { isMain: false }).messages.map((m) => m.content.text)).toEqual([
-      `@${cloneA.handle}: colon boundary`,
-      `ping (@${cloneA.handle}) parens boundary`,
-      `ping @${cloneA.handle.toLowerCase()} lowercase`,
-    ]);
+    expect(store.pullInbox("bot-r2", cloneA.handle, { isMain: false }).messages.map((m) => m.content.text)).toEqual(hitTexts);
 
-    // Now cursor on root is > 0; add a new root msg + side-thread msg so we test:
-    // (a) autoAck revert back to prevCur > 0, and
-    // (b) pruneSatisfiedBeacons retaining a beacon whose side-thread cursor is still unsatisfied.
-    const rootAfter = store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: null,
-      text: `@${cloneA.handle} root-after`,
-    });
+    // Cursor is now > 0: test autoAck revert back to prevCur > 0 & partial multi-thread beacon pruning
+    const rootAfter = appendMsg(store, "bot-r2", main, `@${cloneA.handle} root-after`);
     const autoFromPositive = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: true });
     autoFromPositive.commitDelivery();
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
     autoFromPositive.revertDelivery();
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false)).toMatchObject({ blocked: true, unreadCount: 1 });
 
-    // Add side-thread msg -> issue non-autoAck beacon covering root + side-thread, then commit an autoAck batch
-    // that only satisfies root (max: 1) -> multi-thread beacon must remain partially unsatisfied!
     const rootAfterSeq = Number(rootAfter.message.seq.slice(1));
-    store.appendMessage("bot-r2", {
-      senderHandle: mainHandle, isMain: true, mainHandle, threadSeq: rootAfterSeq,
-      text: `@${cloneA.handle} side-thread-msg`,
-    });
-    const multiBeacon = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: false });
-    expect(multiBeacon.ackBeaconId).toMatch(/^l[0-9a-f]{3}$/);
-    const rootOnlyAuto = store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, max: 1, autoAck: true });
-    rootOnlyAuto.commitDelivery();
+    appendMsg(store, "bot-r2", main, `@${cloneA.handle} side-thread-msg`, { threadSeq: rootAfterSeq });
+    expect(store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, autoAck: false }).ackBeaconId).toMatch(/^l[0-9a-f]{3}$/);
+    store.issueUnreadBatch("bot-r2", cloneA.handle, { isMain: false, max: 1, autoAck: true }).commitDelivery();
     expect(store.checkAlignment("bot-r2", cloneA.handle, null, false).blocked).toBe(false);
     expect(store.checkAlignment("bot-r2", cloneA.handle, rootAfterSeq, false)).toMatchObject({ blocked: true, unreadCount: 1 });
     store.closeAll();

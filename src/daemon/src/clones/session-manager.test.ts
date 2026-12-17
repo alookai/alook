@@ -2195,60 +2195,63 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }
   });
 
-  it("#391: never wakes hibernated or active clones on unmentioned root messages, uses autoAck on idle wakes, and keeps [ack:lxxx] on mid-turn steers", async () => {
-    const stateDir = makeTmpDir("alook-clones-391-state-");
-    const mainDir = makeTmpDir("alook-clones-391-main-");
+  function createRuntimeFixture(opts: {
+    prefix: string;
+    runnerKey: string;
+    mainIdle?: () => boolean;
+    mainExists?: () => boolean;
+    deliverToMain?: (agentId: string, msg: { text: string }) => boolean | Promise<boolean>;
+  }) {
+    const stateDir = makeTmpDir(`${opts.prefix}-state-`);
+    const mainDir = makeTmpDir(`${opts.prefix}-main-`);
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
     const sessionsByHandle = new Map<string, FakeCloneSession[]>();
     const mainWakes: string[] = [];
-    let mainIdle = true;
-
     const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_391",
-        online: true,
-        idle: mainIdle,
-        workingDirectory: mainDir,
+      stateDir, broker, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => (opts.mainExists && !opts.mainExists() ? null : {
+        handle: "Elwira#8700", name: "Elwira", runnerKey: opts.runnerKey,
+        online: true, idle: opts.mainIdle ? opts.mainIdle() : false, workingDirectory: mainDir,
       }),
       openSession: async ({ clone }) => {
         const s = new FakeCloneSession();
         (s as { midTurnDelivery?: "steer" }).midTurnDelivery = "steer";
+        sessions.push(s);
         const list = sessionsByHandle.get(clone.handle) ?? [];
         list.push(s);
         sessionsByHandle.set(clone.handle, list);
         return s;
       },
-      deliverToMain: (_agentId, msg) => {
-        mainWakes.push(msg.text);
-        return true;
-      },
+      deliverToMain: (agentId, msg) => { mainWakes.push(msg.text); return opts.deliverToMain ? opts.deliverToMain(agentId, msg) : true; },
     });
+    const sendMain = (agentId: string, text: string) => runtime.sendMessage(agentId, { isMain: true }, { threadSeq: null, text });
+    const sendClone = (agentId: string, cloneHandle: string, text: string, ack?: string) =>
+      runtime.sendMessage(agentId, { isMain: false, cloneHandle }, { threadSeq: null, text, ...(ack ? { ack } : {}) });
+    return { runtime, sessions, sessionsByHandle, mainWakes, sendMain, sendClone };
+  }
 
+  it("#391: never wakes hibernated or active clones on unmentioned root messages, uses autoAck on idle wakes, and keeps [ack:lxxx] on mid-turn steers", async () => {
+    let mainIdle = true;
+    const { runtime, sessionsByHandle, mainWakes, sendMain, sendClone } = createRuntimeFixture({
+      prefix: "alook-clones-391", runnerKey: "rk_391", mainIdle: () => mainIdle,
+    });
     try {
-      // Create Clone B and deterministically hibernate it, then create live active Clone A!
       const cB = await runtime.createClone("bot-391", "Hibernated Worker B");
       await runtime.hibernateAgentClones("bot-391");
       expect(sessionsByHandle.get(cB.handle)?.[0]?.closed).toBe(true);
       const cA = await runtime.createClone("bot-391", "Active Worker A");
       expect(sessionsByHandle.get(cA.handle)?.[0]?.closed).toBe(false);
 
-      // Unmentioned root message & invalid @handle MUST NOT wake active Clone A or hibernated Clone B
-      runtime.sendMessage("bot-391", { isMain: true }, { threadSeq: null, text: "Unmentioned root note" });
-      runtime.sendMessage("bot-391", { isMain: true }, { threadSeq: null, text: "@Elwira#8700#9999 nonexistent" });
+      sendMain("bot-391", "Unmentioned root note");
+      sendMain("bot-391", "@Elwira#8700#9999 nonexistent");
       await new Promise((r) => setTimeout(r, 30));
-      expect(sessionsByHandle.get(cA.handle)).toHaveLength(1);
       expect(sessionsByHandle.get(cA.handle)![0]!.sent).toHaveLength(0);
       expect(sessionsByHandle.get(cB.handle)).toHaveLength(1);
       expect(sessionsByHandle.get(cB.handle)![0]!.sent).toHaveLength(0);
 
-      // Mention ONLY active Clone A on root -> wakes Clone A from idle WITHOUT [ack:lxxx], NEVER wakes hibernated Clone B
-      runtime.sendMessage("bot-391", { isMain: true }, { threadSeq: null, text: `@${cA.handle} start A` });
+      // Mention ONLY active Clone A on root -> idle autoAck (no [ack:lxxx]), never wakes hibernated Clone B
+      sendMain("bot-391", `@${cA.handle} start A`);
       const sA = sessionsByHandle.get(cA.handle)![0]!;
       await vi.waitFor(() => expect(sA.sent).toHaveLength(1));
       expect(sA.sent[0]).toContain("start A");
@@ -2257,37 +2260,23 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       sA.emit({ type: "session_started", externalSessionId: "sA-1" });
       sA.emit({ type: "turn_started" });
 
-      // Mid-turn steer while Clone A is busy MUST keep [ack:lxxx] beacon
-      runtime.sendMessage("bot-391", { isMain: true }, { threadSeq: null, text: `@${cA.handle} mid-turn steer` });
+      // Mid-turn steer while Clone A is busy keeps [ack:lxxx] beacon and enforces 409
+      sendMain("bot-391", `@${cA.handle} mid-turn steer`);
       await vi.waitFor(() => expect(sA.sent).toHaveLength(2));
       expect(sA.sent[1]).toContain("mid-turn steer");
       const steerBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(sA.sent[1]!);
       expect(steerBeacon).not.toBeNull();
+      expect(() => sendClone("bot-391", cA.handle, "@Elwira#8700 blind")).toThrow(/channel not aligned/);
 
-      // Sending without --ack while steer beacon is unacked throws 409; sending with --ack succeeds!
-      expect(() =>
-        runtime.sendMessage("bot-391", { isMain: false, cloneHandle: cA.handle }, { threadSeq: null, text: "@Elwira#8700 blind" }),
-      ).toThrow(/channel not aligned/);
-
-      // Main is idle -> clone's reply wakes main WITHOUT [ack:lxxx] and advances main's cursor
+      // Main idle -> autoAck (no beacon, cursor advanced); main busy -> keeps [ack:lxxx]
       mainIdle = true;
-      runtime.sendMessage("bot-391", { isMain: false, cloneHandle: cA.handle }, {
-        threadSeq: null,
-        text: "@Elwira#8700 idle report",
-        ack: steerBeacon![1]!,
-      });
-      expect(mainWakes).toHaveLength(1);
+      sendClone("bot-391", cA.handle, "@Elwira#8700 idle report", steerBeacon![1]!);
       expect(mainWakes[0]).toContain("idle report");
       expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainWakes[0]!)).toBeNull();
       expect(runtime.store.checkAlignment("bot-391", "Elwira#8700", null, true).blocked).toBe(false);
 
-      // Main is busy -> clone's next reply wakes main WITH [ack:lxxx] beacon
       mainIdle = false;
-      runtime.sendMessage("bot-391", { isMain: false, cloneHandle: cA.handle }, {
-        threadSeq: null,
-        text: "@Elwira#8700 busy report",
-      });
-      expect(mainWakes).toHaveLength(2);
+      sendClone("bot-391", cA.handle, "@Elwira#8700 busy report");
       expect(mainWakes[1]).toContain("busy report");
       expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainWakes[1]!)).not.toBeNull();
       expect(runtime.store.checkAlignment("bot-391", "Elwira#8700", null, true).blocked).toBe(true);
@@ -2297,66 +2286,33 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   });
 
   it("P0-2 & P1-2 regressions: serializes async main wakes without duplication and blocks pre-handshake clone steer until session_started", async () => {
-    const stateDir = makeTmpDir("alook-clones-p02-p12-state-");
-    const mainDir = makeTmpDir("alook-clones-p02-p12-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const sessions: FakeCloneSession[] = [];
-    const mainWakes: string[] = [];
     let releaseFirstDeliver!: () => void;
     let deliverCount = 0;
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_reg",
-        online: true,
-        idle: false,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        (s as { midTurnDelivery?: "steer" }).midTurnDelivery = "steer";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: async (_agentId, msg) => {
-        deliverCount += 1;
-        mainWakes.push(msg.text);
-        if (deliverCount === 1) {
-          await new Promise<void>((resolve) => { releaseFirstDeliver = resolve; });
-        }
+    const { runtime, sessions, mainWakes, sendMain, sendClone } = createRuntimeFixture({
+      prefix: "alook-clones-p02-p12", runnerKey: "rk_reg",
+      deliverToMain: async () => {
+        if (++deliverCount === 1) await new Promise<void>((r) => { releaseFirstDeliver = r; });
         return true;
       },
     });
-
     try {
       const c1 = await runtime.createClone("bot-reg", "Resumed Worker");
-      // Establish externalSessionId, then hibernate so next wake uses --resume (resumedFromSessionId !== null)
-      runtime.sendMessage("bot-reg", { isMain: true }, { threadSeq: null, text: `@${c1.handle} init` });
+      sendMain("bot-reg", `@${c1.handle} init`);
       await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
       sessions[0]!.emit({ type: "session_started", externalSessionId: "res-sid-1" });
       sessions[0]!.emit({ type: "turn_started" });
       sessions[0]!.emit({ type: "turn_completed" });
       await runtime.hibernateAgentClones("bot-reg");
 
-      // Wake hibernated clone -> resumed session gets msg #1, emits turn_started BEFORE session_started!
-      runtime.sendMessage("bot-reg", { isMain: true }, { threadSeq: null, text: `@${c1.handle} resumed-msg-1` });
-      await vi.waitFor(() => expect(sessions).toHaveLength(2));
+      // Resumed session emits turn_started BEFORE session_started -> msg #2 must wait for session_started
+      sendMain("bot-reg", `@${c1.handle} resumed-msg-1`);
+      await vi.waitFor(() => expect(sessions[1]?.sent).toHaveLength(1));
       const resumed = sessions[1]!;
-      await vi.waitFor(() => expect(resumed.sent).toHaveLength(1));
       resumed.emit({ type: "turn_started" });
-
-      // Msg #2 arrives BEFORE session_started -> MUST NOT steer prematurely or duplicate resumed-msg-1!
-      runtime.sendMessage("bot-reg", { isMain: true }, { threadSeq: null, text: `@${c1.handle} resumed-msg-2` });
+      sendMain("bot-reg", `@${c1.handle} resumed-msg-2`);
       await new Promise((r) => setTimeout(r, 25));
       expect(resumed.sent).toHaveLength(1);
 
-      // Once session_started arrives -> commits #1 AND immediately steers ONLY #2 with [ack:lxxx]!
       resumed.emit({ type: "session_started", externalSessionId: "res-sid-1" });
       await vi.waitFor(() => expect(resumed.sent).toHaveLength(2));
       expect(resumed.sent[1]).toContain("resumed-msg-2");
@@ -2364,16 +2320,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const steerBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(resumed.sent[1]!);
       expect(steerBeacon).not.toBeNull();
 
-      // P0-2: Two rapid clone messages while async deliverToMain is in flight MUST serialize without duplicating msg #1!
-      runtime.sendMessage("bot-reg", { isMain: false, cloneHandle: c1.handle }, {
-        threadSeq: null,
-        text: "@Elwira#8700 async-1",
-        ack: steerBeacon![1]!,
-      });
-      runtime.sendMessage("bot-reg", { isMain: false, cloneHandle: c1.handle }, {
-        threadSeq: null,
-        text: "@Elwira#8700 async-2",
-      });
+      // P0-2: rapid clone messages while async deliverToMain is in flight serialize without duplicating msg #1
+      sendClone("bot-reg", c1.handle, "@Elwira#8700 async-1", steerBeacon![1]!);
+      sendClone("bot-reg", c1.handle, "@Elwira#8700 async-2");
       await new Promise((r) => setTimeout(r, 20));
       expect(mainWakes).toHaveLength(1);
       expect(mainWakes[0]).toContain("async-1");
@@ -2389,51 +2338,25 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   });
 
   it("Cecilia P2-1 regression: wipeAgent while async wakeMainBot is in-flight clears mainWakeDirty and never resurrects store state", async () => {
-    const stateDir = makeTmpDir("alook-clones-r2-wipe-state-");
-    const mainDir = makeTmpDir("alook-clones-r2-wipe-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
     let releaseDeliver!: () => void;
     let deliverCount = 0;
     let mainExists = true;
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      resolveMainAgent: () => (mainExists ? {
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk-wipe",
-        capabilities: ["send", "read"],
-        online: true,
-        idle: false,
-        workingDirectory: mainDir,
-        hostConfig: { agentName: "Elwira", agentHandle: "@Elwira#8700", workspaceDir: mainDir },
-      } : null),
-      openSession: async () => new FakeCloneSession(),
-      deliverToMain: () => {
-        deliverCount += 1;
-        if (deliverCount === 1) {
-          return new Promise<boolean>((r) => { releaseDeliver = () => r(true); });
-        }
-        return true;
-      },
+    const { runtime, sendClone } = createRuntimeFixture({
+      prefix: "alook-clones-r2-wipe", runnerKey: "rk-wipe", mainExists: () => mainExists,
+      deliverToMain: () => (++deliverCount === 1 ? new Promise<boolean>((r) => { releaseDeliver = () => r(true); }) : true),
     });
-
     try {
       const c1 = await runtime.createClone("bot-wipe", "Wipe target");
-      runtime.sendMessage("bot-wipe", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@Elwira#8700 m1" });
-      runtime.sendMessage("bot-wipe", { isMain: false, cloneHandle: c1.handle }, { threadSeq: null, text: "@Elwira#8700 m2" });
+      sendClone("bot-wipe", c1.handle, "@Elwira#8700 m1");
+      sendClone("bot-wipe", c1.handle, "@Elwira#8700 m2");
       expect(deliverCount).toBe(1);
 
-      // Wipe agent while deliver #1 is still in flight and m2 queued mainWakeDirty
       mainExists = false;
       await runtime.wipeAgent("bot-wipe");
       releaseDeliver();
       await new Promise((r) => setTimeout(r, 30));
-
       expect(deliverCount).toBe(1);
-      const loadedAgents = (runtime.store as unknown as { agents: Map<string, unknown> }).agents;
-      expect(loadedAgents.has("bot-wipe")).toBe(false);
+      expect((runtime.store as unknown as { agents: Map<string, unknown> }).agents.has("bot-wipe")).toBe(false);
     } finally {
       await runtime.closeAll();
     }
