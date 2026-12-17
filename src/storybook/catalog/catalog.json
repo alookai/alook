@@ -4084,8 +4084,10 @@
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
+        "ComposerTrayExitOverlay",
         "ComposerView",
-        "PendingAttachmentChip"
+        "PendingAttachmentChip",
+        "ReplyPreviewContent"
       ],
       "kind": "composition",
       "examples": [
@@ -12012,6 +12014,12 @@
       "id": "web-business-composer-attachments--mixed-aspect-ratios",
       "title": "Web/Business/Composer attachments",
       "name": "Mixed Aspect Ratios",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--reply-and-attachments",
+      "title": "Web/Business/Composer attachments",
+      "name": "Reply And Attachments",
       "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
     },
     {
