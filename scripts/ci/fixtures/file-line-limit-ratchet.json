@@ -5,11 +5,11 @@
   "maxLinesByFile": {
     "src/shared/src/community/bot-webhook.ts": 1494,
     "src/shared/src/community/cli-contract.ts": 1714,
-    "src/shared/src/db/queries/community/agent-inbox.ts": 1026,
+    "src/shared/src/db/queries/community/agent-inbox.ts": 1023,
     "src/shared/src/db/queries/community/bot.ts": 1401,
     "src/shared/src/db/queries/community/channel.ts": 2606,
     "src/shared/src/db/queries/community/friendship.ts": 1584,
-    "src/shared/src/db/queries/community/message.ts": 1177,
+    "src/shared/src/db/queries/community/message.ts": 1167,
     "src/web/eslint.config.mjs": 1489,
     "src/web/src/components/community/bots/bot-token-usage-chart.tsx": 1729,
     "src/web/src/components/community/bots/bot-token-usage-model.ts": 1117,

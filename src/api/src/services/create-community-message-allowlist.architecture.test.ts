@@ -23,6 +23,8 @@ const ALLOWLIST = [
   "src/services/automation-invite.ts",
   // Shared canonical sender used by the Automation message doors.
   "src/services/automation-message.ts",
+  // Owner-only third-party bot DM system log mirrored into owner↔bot DM.
+  "src/services/bot-dm-system-event.ts",
   // Atomic-by-compensation "message+thread" primitive.
   "src/services/create-channels.ts",
   // Group DM lifecycle system messages (created, invited, renamed, left/kicked/handoff).

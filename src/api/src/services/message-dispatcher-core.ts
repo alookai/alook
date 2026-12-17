@@ -337,6 +337,9 @@ export async function resolveAudienceAndWake(
         return allowed(id) && Boolean(state?.hasAttention)
       })
   const browserExcludedBotUserIds = new Set<string>()
+  if (core.authorResourceProfile?.kind === "bot") {
+    browserExcludedBotUserIds.add(core.message.authorId)
+  }
   for (const [userId, state] of eligibility) {
     if (state.isBot) browserExcludedBotUserIds.add(userId)
   }

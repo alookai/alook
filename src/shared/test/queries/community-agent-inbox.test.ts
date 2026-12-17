@@ -1094,6 +1094,7 @@ describe("listMessagesBySeq", () => {
       await db.insert(communityChannel).values([{ id: "target", type: "dm" }, { id: "other", type: "dm" }]).run();
       await db.insert(communityMessage).values([
         ...[0, 1, 3, 5, 7, 9].map(seq => ({ id: `target-${seq}`, seq, authorId: "author", channelId: "target" })),
+        { id: "target-sys-6", seq: 6, authorId: "author", channelId: "target", type: "system", content: "Received DM from @Alice#1234: hi" },
         { id: "other-5", seq: 5, authorId: "author", channelId: "other" },
       ]).run();
       const scope = { channelId: "target" };

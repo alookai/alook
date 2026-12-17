@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatImSenderLabel, privateEventFromAuditEvent } from "./private-events"
+import { formatImSenderLabel, mutedSystemEventFromMessage, privateEventFromAuditEvent } from "./private-events"
 
 describe("privateEventFromAuditEvent", () => {
   it("maps schedule wake triggers into Schedule private events", () => {
@@ -259,5 +259,84 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-11-30T06:05:00.000Z",
       payload: { text: "hello" },
     })).toBeNull()
+  })
+
+  it("parses bot third-party DM system logs with single/multi-word handles, empty previews, and leaves unrelated system events untouched", () => {
+    expect(mutedSystemEventFromMessage({
+      id: "dm-sys-1",
+      authorName: "Alli",
+      content: "Received DM from @Peggy#3021: Hey, is v0.1.101 ready today?",
+      createdAt: "2026-12-17T04:34:00.000Z",
+    })).toEqual({
+      id: "dm-sys-1",
+      eventKind: "system",
+      source: "DM",
+      summary: "Hey, is v0.1.101 ready today?",
+      summaryTitle: "from @Peggy#3021: Hey, is v0.1.101 ready today?",
+      systemIcon: "alook-dm",
+      dmPeer: {
+        direction: "from",
+        name: "Peggy",
+        discriminator: "3021",
+        fullHandle: "@Peggy#3021",
+      },
+      createdAt: "2026-12-17T04:34:00.000Z",
+    })
+
+    expect(mutedSystemEventFromMessage({
+      id: "dm-sys-2",
+      authorName: "Alli",
+      content: "Sent DM to @Evan You#6524: Need a quick UI check",
+      createdAt: "2026-12-17T04:39:00.000Z",
+    })).toEqual({
+      id: "dm-sys-2",
+      eventKind: "system",
+      source: "DM",
+      summary: "Need a quick UI check",
+      summaryTitle: "to @Evan You#6524: Need a quick UI check",
+      systemIcon: "alook-dm",
+      dmPeer: {
+        direction: "to",
+        name: "Evan You",
+        discriminator: "6524",
+        fullHandle: "@Evan You#6524",
+      },
+      createdAt: "2026-12-17T04:39:00.000Z",
+    })
+
+    expect(mutedSystemEventFromMessage({
+      id: "dm-sys-3",
+      authorName: "Alli",
+      content: "Received DM from @Toni#6453",
+      createdAt: "2026-12-17T04:40:00.000Z",
+    })).toEqual({
+      id: "dm-sys-3",
+      eventKind: "system",
+      source: "DM",
+      summary: "",
+      summaryTitle: "from @Toni#6453",
+      systemIcon: "alook-dm",
+      dmPeer: {
+        direction: "from",
+        name: "Toni",
+        discriminator: "6453",
+        fullHandle: "@Toni#6453",
+      },
+      createdAt: "2026-12-17T04:40:00.000Z",
+    })
+
+    expect(mutedSystemEventFromMessage({
+      id: "grp-sys-1",
+      authorName: "Alice",
+      content: "Created the group",
+      createdAt: "2026-12-17T04:41:00.000Z",
+    })).toEqual({
+      id: "grp-sys-1",
+      eventKind: "system",
+      source: "Alice",
+      summary: "Created the group",
+      systemIcon: "users",
+      createdAt: "2026-12-17T04:41:00.000Z",
+    })
   })
 })

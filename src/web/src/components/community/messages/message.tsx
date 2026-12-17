@@ -918,7 +918,13 @@ function MessageImpl(props: MessageProps) {
   }
 
   if (props.m.type === "system") {
-    return <MutedSystemEventRow event={mutedSystemEventFromMessage(props.m)} avatarSize={props.hideAvatar ? 0 : props.avatarSize} />
+    return (
+      <MutedSystemEventRow
+        event={mutedSystemEventFromMessage(props.m)}
+        avatarSize={props.hideAvatar ? 0 : props.avatarSize}
+        onOpenProfile={props.readOnly ? undefined : props.onOpenProfile}
+      />
+    )
   }
 
   if (overlayHost) {

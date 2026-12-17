@@ -453,7 +453,7 @@ export async function buildLocalMachineWakeCommands(
       route: "message-dispatcher:local-wake-attention",
     }),
   ])
-  if (!message) return []
+  if (!message || message.type === "system") return []
 
   const channel = await withD1Retry(() => queries.communityChannel.getChannel(db, message.channelId), {
     route: "message-dispatcher:local-wake-channel",

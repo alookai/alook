@@ -1,9 +1,10 @@
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDER_META, parseNameAndTag, type BotWebhookProvider } from "@alook/shared"
 import type { AuditEvent } from "@/lib/community/models/audit"
 import type { Msg } from "@/lib/community/models/message"
 
 export type PrivateEventKind = "schedule" | "webhook" | "im" | "system"
 export type SystemEventIconKind =
+  | "alook-dm"
   | "thread"
   | "users"
   | "user-plus"
@@ -11,6 +12,13 @@ export type SystemEventIconKind =
   | "pencil"
   | "message"
   | "check"
+
+type PrivateEventDmPeer = {
+  direction: "from" | "to"
+  name: string
+  discriminator: string
+  fullHandle: string
+}
 
 export type PrivateEventItem = {
   id: string
@@ -20,6 +28,7 @@ export type PrivateEventItem = {
   summaryTitle?: string
   provider?: string
   systemIcon?: SystemEventIconKind
+  dmPeer?: PrivateEventDmPeer
   createdAt: string
   repeatCount?: number
 }
@@ -163,16 +172,46 @@ function classifySystemEventIcon(
   if (/^Removed | left the group/i.test(content) && !/^Removed \S+ on \//i.test(content)) {
     return "user-minus"
   }
-  if (/^Sent message to /i.test(content)) return "message"
+  if (/^(?:Sent message to|Sent DM to|Received DM from) /i.test(content)) return "message"
   if (/^(Marked|Added|Removed|Tagged) /i.test(content)) return "check"
   if (/^(Renamed|Cleared|Created|Updated|Deleted) /i.test(content)) return "pencil"
   return "user-plus"
 }
 
+const BOT_DM_LOG_RE = /^(?:Received|Sent) DM (from|to) @([^:\n]+#\d{4,})(?::\s*(.*))?$/i
+
 export function mutedSystemEventFromMessage(
   m: Pick<Msg, "id" | "content" | "authorName" | "createdAt" | "systemKind">,
 ): PrivateEventItem {
   const rawContent = cleanText(m.content, 240)
+  const dmLogMatch = BOT_DM_LOG_RE.exec(rawContent)
+  if (dmLogMatch) {
+    const direction = dmLogMatch[1]!.toLowerCase() === "to" ? "to" : "from"
+    const rawHandle = dmLogMatch[2]!.trim()
+    const parsed = parseNameAndTag(rawHandle)
+    const preview = (dmLogMatch[3] ?? "").trim()
+    if (parsed) {
+      const fullHandle = `@${parsed.name}#${parsed.discriminator}`
+      const summaryTitle = preview
+        ? `${direction} ${fullHandle}: ${preview}`
+        : `${direction} ${fullHandle}`
+      return {
+        id: m.id,
+        eventKind: "system",
+        source: "DM",
+        summary: preview,
+        summaryTitle,
+        systemIcon: "alook-dm",
+        dmPeer: {
+          direction,
+          name: parsed.name,
+          discriminator: parsed.discriminator,
+          fullHandle,
+        },
+        createdAt: m.createdAt ?? "",
+      }
+    }
+  }
   const rawActor = cleanText(m.authorName, 60)
   const actor = rawActor && rawActor.toLowerCase() !== "unknown" ? rawActor : ""
   const source = actor

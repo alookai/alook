@@ -57,6 +57,7 @@ const MESSAGE_CHANNEL = {
   seq: 7,
   authorId: "u_human",
   channelId: "ch_1",
+  type: "default",
 };
 
 const BOT_READY: {
@@ -222,6 +223,15 @@ describe("buildUnreadWakeCommand", () => {
     if (result.state !== "ready") throw new Error("expected ready");
     if (result.command.type !== "agent:wake") throw new Error("expected agent:wake");
     expect(result.command.unreadNotice.channel).toBe("/srv_1/general/#3");
+  });
+
+  it("skip: never wakes bots for type=system messages", async () => {
+    seedHappyPath({ message: { type: "system" } });
+
+    const result = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+
+    expect(result).toEqual({ state: "skip", reason: "invalid_message_scope" });
+    expect(mockInsertBotAuditWakeTrigger).not.toHaveBeenCalled();
   });
 
   it("ready: config.model maps every non-empty binding model to named and null to default", async () => {

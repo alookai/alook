@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen } from "@testing-library/react"
+import { Message } from "./message"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage, privateEventFromAuditEvent, type PrivateEventItem } from "@/lib/community/private-events"
+import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
+import type { Msg } from "@/lib/community/models/message"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 
 beforeAll(() => {
@@ -278,5 +281,63 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(rows[1]?.querySelector('[data-canonical-text="/Alook#5620/general#42"]')).not.toBeNull()
     expect(rows[2]?.querySelector('[data-canonical-text="/.group/ab12cd34#5"]')).not.toBeNull()
     expect(rows[3]?.textContent).toContain("/.dm/alice#1234#18")
+  })
+
+  it("renders bot third-party DM logs with full-color AlookLogoMark, clickable MentionPill, readOnly guard, and burst folding", () => {
+    const onOpenProfile = vi.fn()
+    const dmMsg = {
+      id: "dm-log-1",
+      seq: 3,
+      type: "system" as const,
+      authorId: "bot-alli",
+      authorName: "Alli",
+      content: "Sent DM to @Evan You#6524: Need a quick UI check",
+      createdAt: "2026-12-17T04:39:00.000Z",
+      grouped: false,
+    }
+    const queryClient = new QueryClient()
+    const { container, rerender } = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={dmMsg} onOpenProfile={onOpenProfile} />
+      </CommunityTestProvider>,
+    )
+
+    const alookProvider = container.querySelector('[data-private-event-provider="alook"]')
+    expect(alookProvider).not.toBeNull()
+    expect(alookProvider?.className).not.toContain("grayscale")
+    expect(alookProvider?.querySelector('[data-alook-mark="true"]')).not.toBeNull()
+
+    const pill = container.querySelector('button[data-slot="mention-pill"]')
+    expect(pill).not.toBeNull()
+    expect(pill?.textContent).toBe("@Evan You")
+    expect(pill?.getAttribute("data-canonical-text")).toBe("@Evan You#6524")
+
+    fireEvent.click(pill!)
+    expect(onOpenProfile).toHaveBeenCalledTimes(1)
+    expect(onOpenProfile).toHaveBeenCalledWith("Evan You", expect.anything(), "6524")
+
+    rerender(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={dmMsg} onOpenProfile={onOpenProfile} readOnly />
+      </CommunityTestProvider>,
+    )
+    expect(container.querySelector('button[data-slot="mention-pill"]')).toBeNull()
+    expect(container.querySelector('span[data-slot="mention-pill"]')?.textContent).toBe("@Evan You")
+
+    const burst: Msg[] = [1, 2, 3, 4].map((seq) => ({
+      id: `dm-burst-${seq}`,
+      seq,
+      type: "system",
+      authorId: "bot-alli",
+      authorName: "Alli",
+      content: `Received DM from @Peggy#3021: Update ${seq}`,
+      createdAt: `2026-12-17T04:4${seq}:00.000Z`,
+    }))
+    const flat = flattenMessageItems(burst, undefined, false, false, false, "owner-1")
+    const fold = flat.find((item) => item.kind === "private_event_fold")
+    expect(fold?.kind).toBe("private_event_fold")
+    if (fold?.kind === "private_event_fold") {
+      expect(fold.count).toBe(2)
+    }
   })
 })
