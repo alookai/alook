@@ -120,4 +120,20 @@ describe("blog-reading.css table layout contract", () => {
     expect(fiveColTable.get("line-height")).toBe("1.5")
     expect(fiveColCells.get("padding")).toBe("0.5rem 0.625rem")
   })
+
+  it("renders a mobile-only sticky scroll cue on wide tables without transition-all", () => {
+    const mobileRules = parseScopedRules(extractScopeBody(css, "@media (max-width: 639px)"))
+    const cue = mergedDeclarationsFor(
+      mobileRules,
+      ":scope .blog-table-scroll:has(> table tr > :nth-child(3))::before",
+    )
+    expect(cue.get("content")).toBe('"Scroll →"')
+    expect(cue.get("position")).toBe("sticky")
+    expect(cue.get("left")).toBe("0")
+    expect(cue.get("pointer-events")).toBe("none")
+    expect(cue.get("color")).toBe("var(--tn-muted)")
+    for (const rule of [...rules, ...mobileRules]) {
+      expect(rule.declarations.get("transition") ?? "").not.toMatch(/\ball\b/)
+    }
+  })
 })

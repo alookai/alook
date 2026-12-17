@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 export type BlogMdxOptions = {
-  remarkPlugins: string[]
+  remarkPlugins: Array<string | [string, ...unknown[]]>
   rehypePlugins: Array<string | [string, ...unknown[]]>
 }
 
@@ -14,7 +14,7 @@ export function createBlogMdxOptions(imageManifestHash?: string): BlogMdxOptions
 		? [imagePluginPath, { manifestHash: imageManifestHash }]
 		: imagePluginPath;
 	return {
-		remarkPlugins: [require.resolve("remark-gfm")],
+		remarkPlugins: [[require.resolve("remark-gfm"), { singleTilde: false }]],
 		rehypePlugins: [
 			imagePlugin,
 			"rehype-slug",

@@ -95,6 +95,11 @@ describe("AiAgentCostCalculatorPage", () => {
     // Links to /pricing and /blog/human-agent-collaboration + closing Usage tracking preview CTA
     expect(container.querySelector('a[href="/pricing"]')).not.toBeNull()
     expect(container.querySelector('a[href="/blog/human-agent-collaboration"]')).not.toBeNull()
+    const exploreRow = screen.getByText("Explore more tools & guides:").parentElement
+    expect(exploreRow).not.toBeNull()
+    expect(exploreRow).toHaveClass("flex-wrap", "items-center", "gap-x-4", "gap-y-2")
+    expect(exploreRow?.textContent).not.toContain("·")
+    expect(exploreRow?.querySelector('a[href="/tools"]')).not.toBeNull()
     const usageCta = screen.getByTestId("usage-tracking-cta")
     expect(usageCta).toHaveTextContent("track real agent usage automatically")
     expect(usageCta).toHaveTextContent("42.8M")
