@@ -2,6 +2,7 @@
 
 import type { ComponentProps } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 import { CommunityChunkErrorBoundary } from "../shell/community-chunk-error-boundary"
 import type { BotTokenUsagePanel as BotTokenUsagePanelComponent } from "./bot-token-usage-chart"
 import { BotTokenUsageSkeleton } from "./bot-token-usage-skeleton"
@@ -11,7 +12,7 @@ type BotTokenUsagePanelProps = ComponentProps<typeof BotTokenUsagePanelComponent
 const panel = createPreloadableLazy(
   () => import("./bot-token-usage-chart").then(mod => mod.BotTokenUsagePanel),
   () => <BotTokenUsageSkeleton />,
-  { view: true },
+  { view: ViewRecovery },
 )
 
 export function preloadBotTokenUsagePanel(): void {

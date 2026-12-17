@@ -133,7 +133,10 @@ describe("verify-community-budget", () => {
     expect(() => measureCommunityBuildOutput(nextDir)).toThrow(/client-reference manifest yielded 0 JS chunks/)
   })
 
-  it("rejects drizzle-orm and SQLiteTable leaks in both Wave 1 and Wave 2 /c compiled JS chunks", () => {
+  it.each([
+    ["block", "m=>{return{Component:m.CommunityAuthenticatedEntry}}"],
+    ["projection", "m=>m.CommunityAuthenticatedEntry"],
+  ])("rejects drizzle-orm and SQLiteTable leaks in Wave 1 and Wave 2 with a %s callback", (_, callback) => {
     const wave1WithDrizzle = createMockCommunityNextDir({
       chunks: {
         "community.css": "body{margin:0}",
@@ -147,7 +150,7 @@ describe("verify-community-budget", () => {
     const wave2WithDrizzle = createMockCommunityNextDir({
       chunks: {
         "community.css": "body{margin:0}",
-        "c-shell.js": `function boot(a){return a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js","static/chunks/w2-db.js"].map(b)).then(()=>a(1)))}];`,
+        "c-shell.js": `function boot(a){return a.A(605205).then(${callback})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js","static/chunks/w2-db.js"].map(b)).then(()=>a(1)))}];`,
         "w2-clean.js": "console.log('clean')",
         "w2-db.js": "const a = 'drizzle-orm'; const b = 'SQLiteTable';",
       },
@@ -161,7 +164,7 @@ describe("verify-community-budget", () => {
     const wave2Clean = createMockCommunityNextDir({
       chunks: {
         "community.css": "body{margin:0}",
-        "c-shell.js": `function boot(a){return a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js"].map(b)).then(()=>a(1)))}];`,
+        "c-shell.js": `function boot(a){return a.A(605205).then(${callback})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js"].map(b)).then(()=>a(1)))}];`,
         "w2-clean.js": "console.log('clean authenticated entry')",
       },
     })

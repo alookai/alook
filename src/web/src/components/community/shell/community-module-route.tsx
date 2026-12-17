@@ -2,6 +2,7 @@
 
 import { useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 import { useMemo } from "react"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import { normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
@@ -15,14 +16,14 @@ import { CommunityServerRouteContext } from "@/contexts/community/route-frame"
 
 const loadMeRoutesBundle = () => import("./community-me-routes-bundle")
 
-const FriendsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.FriendsRoute), undefined, { view: true }).Component
-const BotsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.BotsRoute), undefined, { view: true }).Component
-const MachinesRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MachinesRoute), undefined, { view: true }).Component
-const WorkThreadsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.WorkThreadsRoute), undefined, { view: true }).Component
-const MessageRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MessageRoute), undefined, { view: true }).Component
-const PrivacyRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.PrivacyRoute), undefined, { view: true }).Component
-const ScheduleRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ScheduleRoute), undefined, { view: true }).Component
-const ServerSettingsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ServerSettingsRoute), undefined, { view: true }).Component
+const FriendsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.FriendsRoute), undefined, { view: ViewRecovery }).Component
+const BotsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.BotsRoute), undefined, { view: ViewRecovery }).Component
+const MachinesRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MachinesRoute), undefined, { view: ViewRecovery }).Component
+const WorkThreadsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.WorkThreadsRoute), undefined, { view: ViewRecovery }).Component
+const MessageRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MessageRoute), undefined, { view: ViewRecovery }).Component
+const PrivacyRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.PrivacyRoute), undefined, { view: ViewRecovery }).Component
+const ScheduleRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ScheduleRoute), undefined, { view: ViewRecovery }).Component
+const ServerSettingsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ServerSettingsRoute), undefined, { view: ViewRecovery }).Component
 
 export function CommunityModuleRoute({ href, routeCommitted }: { href: string; routeCommitted: boolean }) {
   const target = normalizeCommunityHref(href)

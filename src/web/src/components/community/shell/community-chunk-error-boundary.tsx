@@ -1,7 +1,7 @@
 "use client"
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
-import { ViewRecovery } from "@/lib/lazy-feedback"
+import { ViewRecovery } from "@/lib/view-recovery"
 import {
   discoverDocumentUpdate,
   isChunkLoadError,

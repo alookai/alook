@@ -2,6 +2,7 @@
 
 import { MobilePage } from "./mobile-page"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
@@ -45,7 +46,7 @@ import { getLoadedDmRoute } from "./dm-route-cache"
 
 const LazyDmRoute = createPreloadableLazy(
   () => import("./community-me-routes-bundle").then(m => m.DmRoute),
-  undefined, { view: true },
+  undefined, { view: ViewRecovery },
 ).Component
 
 function DmRouteSlot({ fallback, ...props }: {

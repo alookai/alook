@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createPreloadableLazy } from "./preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 
 describe("createPreloadableLazy", () => {
   it("recovers both mounted consumers when one retries a shared rejected load", async () => {
@@ -86,7 +87,7 @@ describe("foreground loading deadlines", () => {
   afterEach(() => { vi.useRealTimers() })
 
   it("bounds hydration without removing server content before the deadline", async () => {
-    const server = createPreloadableLazy(async () => LoadedPanel, undefined, { view: true })
+    const server = createPreloadableLazy(async () => LoadedPanel, undefined, { view: ViewRecovery })
     await server.preload()
     const node = document.createElement("div")
     node.innerHTML = renderToString(<server.Component label="Server" />)
@@ -94,7 +95,7 @@ describe("foreground loading deadlines", () => {
     const original = screen.getByText("Server")
     const gate = Promise.withResolvers<typeof LoadedPanel>()
     const loader = vi.fn(async () => LoadedPanel).mockReturnValueOnce(gate.promise)
-    const client = createPreloadableLazy(loader, undefined, { view: true })
+    const client = createPreloadableLazy(loader, undefined, { view: ViewRecovery })
     let root!: ReturnType<typeof hydrateRoot>
     try {
       await act(async () => { root = hydrateRoot(node, <client.Component label="Server" />) })

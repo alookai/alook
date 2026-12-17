@@ -2,6 +2,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
@@ -61,11 +62,11 @@ const loadChannelSecondarySurfacesBundle = () => import("../shell/community-me-r
 
 const LazyForumChannelSurface = createPreloadableLazy(
   () => loadChannelSecondarySurfacesBundle().then(m => m.ForumChannelSurface),
-  undefined, { view: true },
+  undefined, { view: ViewRecovery },
 ).Component
 const LazyThreadSplitParentSurface = createPreloadableLazy(
   () => loadChannelSecondarySurfacesBundle().then(m => m.ThreadSplitParentSurface),
-  undefined, { view: true },
+  undefined, { view: ViewRecovery },
 ).Component
 
 function ForumSurfaceFallback() {

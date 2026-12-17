@@ -1,6 +1,7 @@
 "use client"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
 import { Activity, useState } from "react"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar-skeleton"
@@ -10,7 +11,7 @@ import { useCommunityRouteFrame } from "./community-route-context"
 const MeSidebar = createPreloadableLazy(
   () => import("./community-me-routes-bundle").then(m => m.MeSidebar),
   () => <DmSidebarSkeleton />,
-  { view: true },
+  { view: ViewRecovery },
 ).Component
 
 export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: { visible?: boolean; href?: string; routeCommitted?: boolean }) {

@@ -4,6 +4,7 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { createElement, lazy, Suspense, useEffect, useEffectEvent, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
 import { discoverDocumentUpdate, isChunkLoadError } from "./business-schema-lifecycle"
 import { LazyFeedback, LazyRenderBoundary, type LoadControl } from "./lazy-feedback"
+import type { ViewRecovery } from "./view-recovery"
 
 const ignoreUpdates = () => () => {}
 
@@ -93,7 +94,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
 export type PreloadableLazyOptions = {
   errorFallback?: (retry: () => void) => ReactNode
   silent?: boolean
-  view?: boolean
+  view?: typeof ViewRecovery
   label?: string
   loadingLabel?: string
 }
@@ -107,7 +108,7 @@ export function createPreloadableLazy<P extends object>(
   type Props = P & { loadControl?: LoadControl }
   function LazyComponent({ loadControl = {}, hydrationView, ...props }: Props & { hydrationView?: ComponentType<P> }) {
     const { active = true, scope, onFailure } = loadControl
-    const { value: loaded, phase, retry } = resource.useResource(active, onFailure, scope, loadControl.onSlow, options?.view)
+    const { value: loaded, phase, retry } = resource.useResource(active, onFailure, scope, loadControl.onSlow, Boolean(options?.view))
     const hydrated = useHydratedClient()
     const value = !hydrated && active && !loaded ? hydrationView : loaded
     const [shown, setShown] = useState(false)
@@ -142,7 +143,7 @@ export function createPreloadableLazy<P extends object>(
     // request. A rejected type belongs only to this mounted view.
     const [hydrationView] = useState(() => lazy(async () => ({ default: await resource.preload() })))
     const [failed, setFailed] = useState(false)
-    if (failed) return <LazyFeedback control={props.loadControl ?? {}} phase="failed" view retry={() => setFailed(false)} />
+    if (failed) return <LazyFeedback control={props.loadControl ?? {}} phase="failed" view={options?.view} retry={() => setFailed(false)} />
     return <>
       <HydrationStatus control={props.loadControl} fail={() => {
         props.loadControl?.onFailure?.()
