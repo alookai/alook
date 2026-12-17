@@ -12001,6 +12001,12 @@
       "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
     },
     {
+      "id": "web-business-composer-attachments--reply-and-attachments",
+      "title": "Web/Business/Composer attachments",
+      "name": "Reply And Attachments",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
+    },
+    {
       "id": "web-business-composer-suggestions--mentions",
       "title": "Web/Business/Composer suggestions",
       "name": "Mentions",

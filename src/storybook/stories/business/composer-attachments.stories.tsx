@@ -151,3 +151,108 @@ export const MixedAspectRatios: Story = {
     variant: "ratios",
   },
 }
+
+function ComposerReplyAndAttachmentsPlayground() {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [replyOpen, setReplyOpen] = useState(false)
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
+  const [draft, setDraft] = useState("")
+  const [multiline, setMultiline] = useState(false)
+  const canSend = draft.trim().length > 0 || pendingFiles.length > 0
+
+  return (
+    <BusinessFixtures>
+      <div className="mx-auto flex min-h-96 max-w-2xl flex-col justify-between gap-4 py-4">
+        <div className="flex flex-wrap items-center gap-2 px-3">
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-reply"
+            onClick={() => setReplyOpen((open) => !open)}
+          >
+            {replyOpen ? "Close reply" : "Open reply"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-attachments"
+            onClick={() => setPendingFiles((files) => (files.length > 0 ? [] : createSamplePendingFiles("ratios").slice(0, 2)))}
+          >
+            {pendingFiles.length > 0 ? "Clear files" : "Add files"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-draft"
+            onClick={() => setDraft((text) => (text ? "" : "专注 GSEO 增长，马上安排"))}
+          >
+            {draft ? "Clear draft" : "Fill draft"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="toggle-multiline"
+            onClick={() => {
+              setMultiline((multi) => !multi)
+              setDraft((text) => text || "第一行输入内容")
+            }}
+          >
+            {multiline ? "Single line" : "Multiline"}
+          </Button>
+        </div>
+
+        <ComposerView
+          isForumThreadBody={false}
+          dragging={false}
+          onDragEnter={fn()}
+          onDragLeave={fn()}
+          onDragOver={fn()}
+          onDrop={fn()}
+          mentionPopup={EMPTY_MENTION_STATE}
+          mentionPresentation={{ status: "ready" }}
+          channelRefPopup={EMPTY_CHANNEL_REF_STATE}
+          replyingTo={replyOpen ? {
+            authorName: "Gus",
+            text: "专注 GSEO 增长、外链与 gefei 增长策略，把这段细节补全一下",
+          } : undefined}
+          onCancelReply={() => setReplyOpen(false)}
+          pendingFiles={pendingFiles}
+          removePendingFile={(index) => {
+            setPendingFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))
+          }}
+          fileInputRef={fileInputRef}
+          onFileSelect={fn()}
+          editor={null}
+          editorContent={
+            <div className="min-h-6 text-base chat-input-line-height">
+              {draft ? (
+                multiline ? (
+                  <>
+                    <p>{draft}</p>
+                    <p>第二行验证多行输入时按钮与圆角对齐</p>
+                    <p>第三行保持底部同心圆角无多余空隙</p>
+                  </>
+                ) : (
+                  <span>{draft}</span>
+                )
+              ) : (
+                <span className="text-muted-foreground">Message /general</span>
+              )}
+            </div>
+          }
+          hideAttach={false}
+          showSend={true}
+          sendDisabled={!canSend}
+          memesTriggerVisible={true}
+          onSelectMeme={fn()}
+          onSend={fn()}
+          onUploadFile={fn()}
+        />
+      </div>
+    </BusinessFixtures>
+  )
+}
+
+export const ReplyAndAttachments: Story = {
+  render: () => <ComposerReplyAndAttachmentsPlayground />,
+}

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import {
   animateExpandReveal,
+  useComposerTrayExit,
   useExpandRevealMotion,
   useSkeletonRevealMotion,
   useSplitPanelRevealMotion,
@@ -408,6 +409,119 @@ describe("useSplitPanelRevealMotion", () => {
       view.unmount()
     } finally {
       env.restore()
+    }
+  })
+})
+
+describe("useComposerTrayExit", () => {
+  it("runs pure-GPU WAAPI exit on open -> close, detaches both listeners on finish, and handles inline snapshot objects without looping", () => {
+    const env = stubMotionEnvironment(false)
+    try {
+      function Probe({ active, label }: { active: boolean; label: string }) {
+        const { exiting, exitingRef } = useComposerTrayExit({
+          active,
+          snapshotKey: active ? label : "",
+          snapshot: active ? { label } : null,
+        })
+        return exiting
+          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting.label)
+          : null
+      }
+
+      const view = render(createElement(Probe, { active: true, label: "first" }))
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      expect(env.animate).not.toHaveBeenCalled()
+
+      // Inline snapshot updates with same or updated key while active must not trigger exit animation or loop
+      view.rerender(createElement(Probe, { active: true, label: "first" }))
+      view.rerender(createElement(Probe, { active: true, label: "updated" }))
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      expect(env.animate).not.toHaveBeenCalled()
+
+      // Closing triggers GPU-only transform + opacity WAAPI exit
+      view.rerender(createElement(Probe, { active: false, label: "" }))
+      expect(view.getByTestId("tray-exit")).toHaveTextContent("updated")
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]?.[0]).toEqual([
+        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+        { opacity: 0, transform: "translate3d(0, 10px, 0) scale(0.985)" },
+      ])
+      expect(env.listeners.get("finish")?.size).toBe(2)
+      expect(env.listeners.get("cancel")?.size).toBe(2)
+
+      act(() => {
+        env.emit("finish")
+      })
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+      view.unmount()
+    } finally {
+      env.restore()
+    }
+  })
+
+  it("uses opacity-only fallback under prefers-reduced-motion and cancels immediately on rapid reopen or unmount", () => {
+    const env = stubMotionEnvironment(true)
+    try {
+      function Probe({ active }: { active: boolean }) {
+        const { exiting, exitingRef } = useComposerTrayExit({
+          active,
+          snapshotKey: active ? "snap" : "",
+          snapshot: active ? "snap" : null,
+        })
+        return exiting
+          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting)
+          : null
+      }
+
+      const view = render(createElement(Probe, { active: true }))
+      view.rerender(createElement(Probe, { active: false }))
+      expect(view.getByTestId("tray-exit")).toBeInTheDocument()
+      expect(env.animate).toHaveBeenCalledWith(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { duration: 110, easing: "ease-out", fill: "forwards" },
+      )
+
+      // Rapid reopen cancels in-flight exit immediately
+      view.rerender(createElement(Probe, { active: true }))
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+
+      // Unmount while exiting cancels cleanly
+      view.rerender(createElement(Probe, { active: false }))
+      expect(view.getByTestId("tray-exit")).toBeInTheDocument()
+      view.unmount()
+      expect(env.cancel).toHaveBeenCalledTimes(2)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+    } finally {
+      env.restore()
+    }
+  })
+
+  it("skips exit ghost when Element.prototype.animate is unavailable", () => {
+    const originalAnimate = Element.prototype.animate
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: undefined })
+    try {
+      function Probe({ active }: { active: boolean }) {
+        const { exiting, exitingRef } = useComposerTrayExit({
+          active,
+          snapshotKey: active ? "snap" : "",
+          snapshot: active ? "snap" : null,
+        })
+        return exiting
+          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting)
+          : null
+      }
+      const view = render(createElement(Probe, { active: true }))
+      view.rerender(createElement(Probe, { active: false }))
+      expect(view.queryByTestId("tray-exit")).toBeNull()
+      view.unmount()
+    } finally {
+      Object.defineProperty(Element.prototype, "animate", { configurable: true, value: originalAnimate })
     }
   })
 })

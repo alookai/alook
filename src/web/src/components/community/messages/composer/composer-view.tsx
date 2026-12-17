@@ -49,6 +49,7 @@ import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-typ
 import { ComposerSendButton } from "./composer-send-button"
 import type { SelectedMeme } from "./memes-popover-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useComposerTrayExit } from "@/hooks/use-surface-continuity-motion"
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
@@ -299,9 +300,16 @@ export function ComposerView({
       onMouseDown={preserveEditorFocusOnMouseDown}
     />
   )
-  const composerRadius = replyingTo || pendingFiles.length > 0
-    ? "rounded-b-(--community-composer-top-radius)"
-    : "rounded-(--community-composer-top-radius)"
+  const composerRadius = "rounded-(--community-composer-top-radius)"
+  const hasContextTray = Boolean(replyingTo) || pendingFiles.length > 0
+  const traySnapshotKey = hasContextTray
+    ? `${replyingTo?.authorName ?? ""}\0${replyingTo?.text ?? ""}\0${pendingFiles.map((f, i) => `${f.draftId ?? i}:${f.file.name}:${f.thumbnailUrl ?? ""}:${f.preparing ? 1 : 0}:${f.preparationFailed ? 1 : 0}`).join("\x1f")}`
+    : ""
+  const { exiting: exitingTray, exitingRef: exitingTrayRef } = useComposerTrayExit({
+    active: hasContextTray,
+    snapshotKey: traySnapshotKey,
+    snapshot: hasContextTray ? { replyingTo, pendingFiles } : null,
+  })
 
   return (
     <div
@@ -330,7 +338,12 @@ export function ComposerView({
 
       {replyingTo && (
         <div
-          className="alook-float-up-enter pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground"
+          data-slot="composer-reply-bar"
+          className={`community-composer-tray-enter pointer-events-auto relative z-0 flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
+            pendingFiles.length > 0
+              ? "rounded-t-(--community-composer-top-radius) border-b-0"
+              : "mb-1.5 rounded-(--community-composer-top-radius) shadow-(--e1)"
+          }`}
         >
           <div
             data-slot="composer-reply-preview"
@@ -356,7 +369,9 @@ export function ComposerView({
       {pendingFiles.length > 0 && (
         <div
           data-slot="composer-pending-attachments"
-          className={`alook-float-up-enter pointer-events-auto grid grid-cols-2 items-start gap-2 border-x border-b border-border/40 bg-muted px-3 py-2 sm:flex sm:flex-wrap sm:px-4 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
+          className={`community-composer-tray-enter pointer-events-auto relative z-0 mb-1.5 grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
+            replyingTo ? "rounded-b-(--community-composer-top-radius)" : "rounded-(--community-composer-top-radius)"
+          }`}
         >
           {pendingFiles.map((pendingFile, index) => (
             <PendingAttachmentChip
@@ -371,12 +386,76 @@ export function ComposerView({
 
       <div
         data-slot="community-composer-base"
-        className={`pointer-events-auto relative ${
+        className={`pointer-events-auto relative z-1 ${
           isForumThreadBody
             ? "bg-transparent ring-0"
             : "bg-muted shadow-(--e1) ring-1 ring-border/40 transition-shadow focus-within:ring-2 focus-within:ring-ring/60"
         } ${composerRadius}`}
       >
+        {exitingTray && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-full overflow-hidden pb-1.5"
+          >
+            <div ref={exitingTrayRef} className="origin-bottom">
+              {exitingTray.replyingTo && (
+                <div
+                  data-slot="composer-reply-bar-exit"
+                  className={`flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
+                    exitingTray.pendingFiles.length > 0
+                      ? "rounded-t-(--community-composer-top-radius) border-b-0"
+                      : "rounded-(--community-composer-top-radius) shadow-(--e1)"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 truncate">
+                    Replying to{" "}
+                    <span className="font-medium text-foreground">
+                      {exitingTray.replyingTo.authorName}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="text-foreground/70">{exitingTray.replyingTo.text}</span>
+                  </div>
+                  <span className="ml-auto grid size-6 shrink-0 place-items-center rounded-full sm:size-4">
+                    <X className="size-3.5" />
+                  </span>
+                </div>
+              )}
+              {exitingTray.pendingFiles.length > 0 && (
+                <div
+                  data-slot="composer-pending-attachments-exit"
+                  className={`grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
+                    exitingTray.replyingTo ? "rounded-b-(--community-composer-top-radius)" : "rounded-(--community-composer-top-radius)"
+                  }`}
+                >
+                  {exitingTray.pendingFiles.map((pendingFile, index) => (
+                    <div
+                      key={pendingFile.draftId ?? index}
+                      className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs sm:min-h-9.5 sm:gap-2 sm:px-3 sm:py-2"
+                    >
+                      {pendingFile.file.type.startsWith("image/") && pendingFile.thumbnailUrl && !pendingFile.preparing && !pendingFile.preparationFailed ? (
+                        <img
+                          src={pendingFile.thumbnailUrl}
+                          alt=""
+                          className="size-5 shrink-0 rounded-xs object-cover"
+                        />
+                      ) : pendingFile.file.type.startsWith("image/") ? (
+                        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-foreground sm:max-w-30 sm:flex-none">
+                        {pendingFile.file.name}
+                      </span>
+                      <span className="grid size-6 shrink-0 place-items-center rounded-full sm:size-4">
+                        <X className="size-3" />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {dragging && (
           <div
             className={`alook-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}

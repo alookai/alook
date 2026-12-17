@@ -1211,4 +1211,134 @@ describe("ComposerView", () => {
     expect(desktopRule).toBeDefined()
     expect(desktopRule).toContain("max-width: 240px")
   })
+
+  it("keeps full composer pill radius across reply, attachment, combined, dragging, and forum states while floating the context tray", () => {
+    const files: PendingFile[] = Array.from({ length: 6 }, (_, index) => ({
+      draftId: `f-${index}`,
+      file: new File(["x"], `very-long-attachment-filename-${index}-${"a".repeat(40)}.png`, { type: "image/png" }),
+      thumbnailUrl: index === 0 ? "blob:thumb" : null,
+      thumbnailBlob: null,
+      preparationFailed: index === 5,
+    }))
+    const longReply = { authorName: "Gus", text: "专注 GSEO 增长、外链与 gefei ".repeat(20) }
+
+    const view = render(createElement(ComposerView, baseProps({
+      replyingTo: longReply,
+      onCancelReply: vi.fn(),
+      showSend: true,
+      sendDisabled: false,
+    })))
+    const composerBase = view.container.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
+    const replyBar = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar"]')!
+    expect(composerBase).toHaveClass("rounded-(--community-composer-top-radius)", "z-1")
+    expect(composerBase.className).not.toContain("rounded-b-(--community-composer-top-radius)")
+    expect(replyBar).toHaveClass("community-composer-tray-enter", "mb-1.5", "rounded-(--community-composer-top-radius)", "shadow-(--e1)")
+    expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toHaveClass("min-w-0", "flex-1", "truncate")
+    expect(view.getByRole("button", { name: "Cancel reply" })).toHaveClass("shrink-0")
+
+    // Both Reply + 6 Pending Attachments (with failed chip): fuse Reply top + Attachments bottom, composer stays intact pill
+    view.rerender(createElement(ComposerView, baseProps({
+      replyingTo: longReply,
+      onCancelReply: vi.fn(),
+      pendingFiles: files,
+      dragging: true,
+      showSend: true,
+      sendDisabled: false,
+    })))
+    const stackedReply = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar"]')!
+    const stackedAttach = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')!
+    expect(stackedReply).toHaveClass("rounded-t-(--community-composer-top-radius)", "border-b-0")
+    expect(stackedReply.className).not.toContain("mb-1.5")
+    expect(stackedAttach).toHaveClass("mb-1.5", "rounded-b-(--community-composer-top-radius)", "shadow-(--e1)")
+    expect(stackedAttach.parentElement).toBe(composerBase.parentElement)
+    expect(composerBase).toHaveClass("rounded-(--community-composer-top-radius)")
+    expect(view.container.querySelectorAll('[data-slot="composer-pending-attachment-chip"]')).toHaveLength(6)
+    expect(view.getByRole("alert")).toHaveClass("basis-full", "text-destructive")
+    expect(view.getAllByRole("button", { name: "Remove file" })).toHaveLength(6)
+
+    // Switch Reply+Attachments -> Attachments-only: full rounded tray, no spurious exit ghost
+    view.rerender(createElement(ComposerView, baseProps({
+      pendingFiles: files.slice(0, 2),
+      showSend: true,
+      sendDisabled: false,
+    })))
+    const soloAttach = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')!
+    expect(soloAttach).toHaveClass("mb-1.5", "rounded-(--community-composer-top-radius)", "shadow-(--e1)")
+    expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).toBeNull()
+    expect(view.container.querySelector('[data-slot="composer-pending-attachments-exit"]')).toBeNull()
+
+    // Forum thread body with attachments keeps frameless base and rounded attachment tray
+    view.rerender(createElement(ComposerView, baseProps({
+      isForumThreadBody: true,
+      pendingFiles: files.slice(0, 1),
+    })))
+    expect(composerBase).toHaveClass("bg-transparent", "ring-0", "rounded-(--community-composer-top-radius)")
+    expect(view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')).toHaveClass("mb-1.5", "rounded-(--community-composer-top-radius)")
+  })
+
+  it("renders non-colliding aria-hidden exit ghost on close in WAAPI runtimes and cancels immediately on rapid reopen", () => {
+    const cancel = vi.fn()
+    const listeners = new Map<string, Set<() => void>>()
+    const animate = vi.fn(() => ({
+      cancel,
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        const set = listeners.get(type) ?? new Set<() => void>()
+        set.add(cb)
+        listeners.set(type, set)
+      }),
+      removeEventListener: vi.fn((type: string, cb: () => void) => {
+        listeners.get(type)?.delete(cb)
+      }),
+    }) as unknown as Animation)
+    const originalAnimate = Element.prototype.animate
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate })
+    try {
+      const reply = { authorName: "Ada", text: "Close smoothly" }
+      const pending: PendingFile[] = [
+        { draftId: "p1", file: new File(["a"], "clip.png", { type: "image/png" }), thumbnailUrl: null, thumbnailBlob: null },
+      ]
+      const view = render(createElement(ComposerView, baseProps({
+        replyingTo: reply,
+        pendingFiles: pending,
+        onCancelReply: vi.fn(),
+        showSend: true,
+        sendDisabled: false,
+      })))
+
+      // Close full tray -> live slots unmount immediately; exit ghost uses distinct -exit slots inside aria-hidden clip
+      view.rerender(createElement(ComposerView, baseProps({ showSend: true, sendDisabled: true })))
+      expect(view.container.querySelector('[data-slot="composer-reply-bar"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="composer-pending-attachments"]')).toBeNull()
+
+      const replyExit = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar-exit"]')
+      const attachExit = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments-exit"]')
+      expect(replyExit).not.toBeNull()
+      expect(attachExit).not.toBeNull()
+      expect(replyExit?.closest('[aria-hidden="true"]')).toHaveClass("pointer-events-none", "overflow-hidden", "bottom-full")
+      expect(animate).toHaveBeenCalledTimes(1)
+
+      // Rapid reopen cancels in-flight exit ghost cleanly
+      view.rerender(createElement(ComposerView, baseProps({
+        replyingTo: reply,
+        onCancelReply: vi.fn(),
+        showSend: true,
+        sendDisabled: true,
+      })))
+      expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="composer-reply-bar"]')).not.toBeNull()
+      expect(cancel).toHaveBeenCalledTimes(1)
+
+      // Close again and let WAAPI finish -> exit ghost removes itself
+      view.rerender(createElement(ComposerView, baseProps({ showSend: true, sendDisabled: true })))
+      expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).not.toBeNull()
+      act(() => {
+        for (const cb of [...(listeners.get("finish") ?? [])]) cb()
+      })
+      expect(view.container.querySelector('[data-slot="composer-reply-bar-exit"]')).toBeNull()
+      view.unmount()
+    } finally {
+      Object.defineProperty(Element.prototype, "animate", { configurable: true, value: originalAnimate })
+    }
+  })
 })
