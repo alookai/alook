@@ -536,16 +536,27 @@ describe("reconcileBotActivityFromRunningAgents", () => {
   // The reconciler only clears "stuck" system-driven bot-activity pills to
   // Idle when the bot isn't in the daemon's runningAgents list. Owner-set
   // custom statuses (not matching the known bot presets) are left alone.
-  it("returns [] when no bots are bound to the machine", async () => {
-    const db: any = {
+  it("returns [] when no bots are bound to the machine and reports non-running custom-status bots via outNonRunningBotIds", async () => {
+    const makeDb = (rows: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }>): any => ({
       select: vi.fn(() => ({
         from: vi.fn(() => ({
-          innerJoin: vi.fn(() => ({ where: vi.fn(() => Promise.resolve([])) })),
+          leftJoin: vi.fn(() => ({ where: vi.fn(() => Promise.resolve(rows)) })),
         })),
       })),
-    };
-    const changed = await q.reconcileBotActivityFromRunningAgents(db, "cm_1", ["bot_a"]);
+    });
+    expect(await q.reconcileBotActivityFromRunningAgents(makeDb([]), "cm_1", ["bot_a"])).toEqual([]);
+
+    const changed = await q.reconcileBotActivityFromRunningAgents(
+      makeDb([
+        { userId: "bot_running", statusEmoji: "⚡", statusText: "Working" },
+        { userId: "bot_custom", statusEmoji: "🎧", statusText: "Vibing" },
+        { userId: "bot_no_profile", statusEmoji: null, statusText: null },
+      ]),
+      "cm_1",
+      ["bot_running"],
+    );
     expect(changed).toEqual([]);
+    expect(changed.nonRunningBotIds).toEqual(["bot_custom", "bot_no_profile"]);
   });
 });
 

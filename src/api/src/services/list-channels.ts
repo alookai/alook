@@ -320,11 +320,12 @@ export async function listGlobalRecentChannelsForCli(
 
   const readableDmSet = new Set(readableDmIds)
   const groupDmById = new Map(groupDms.map((g) => [g.id, g]))
+  const workThreadIdSet = new Set(workThreads.map((wt) => wt.channelId))
   const visibleAnchorIds = [
     ...visibleTopLevelById.keys(),
     ...groupDmById.keys(),
     ...readableDmSet,
-    ...workThreads.map((wt) => wt.channelId),
+    ...workThreadIdSet,
   ]
   const unreadMentions = visibleAnchorIds.length > 0
     ? await retry(() => queries.communityMention.listUnreadMentions(db, userId, { limit, visibleAnchorChannelIds: visibleAnchorIds }))
@@ -333,7 +334,7 @@ export async function listGlobalRecentChannelsForCli(
 
   const participatingById = new Map(participatingThreads.map((t) => [t.id, t]))
   const missingMentionThreadIds = [...unreadMentionIds].filter(
-    (id) => !participatingById.has(id) && !visibleTopLevelById.has(id) && !groupDmById.has(id) && !readableDmSet.has(id),
+    (id) => !participatingById.has(id) && !visibleTopLevelById.has(id) && !groupDmById.has(id) && !readableDmSet.has(id) && !workThreadIdSet.has(id),
   )
   const extraThreads = missingMentionThreadIds.length > 0
     ? await retry(() => queries.communityChannelList.listActiveThreadsByIds(db, missingMentionThreadIds))

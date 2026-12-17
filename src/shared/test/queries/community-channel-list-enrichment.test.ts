@@ -165,4 +165,19 @@ describe("community channel-list enrichment queries", () => {
     const seqs = await listMessageSeqsByIds(handle.db, ["op_1", "op_2"]);
     expect([seqs.get("op_1"), seqs.get("op_2")]).toEqual([397, 398]);
   });
+
+  it("caps unread count at the 200-seq scan window on high-backlog channels", async () => {
+    handle.sqlite.exec(`INSERT INTO community_channel (id, server_id, name, type, created_at, last_message_at) VALUES ('ch_huge', 'srv_1', 'huge', 'text', '2026-01-01T00:00:00.000Z', '2026-01-02T01:00:00.000Z');`);
+    const ins = handle.sqlite.prepare(
+      `INSERT INTO community_message (id, channel_id, author_id, seq, content, type, created_at) VALUES (?, 'ch_huge', 'u_alice', ?, 'msg', 'default', '2026-01-02T00:01:00.000Z')`,
+    );
+    for (let seq = 1; seq <= 205; seq += 1) ins.run(`hm_${seq}`, seq);
+    handle.sqlite.exec(`
+      INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('ch_huge', 205);
+      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
+      VALUES ('rs_huge', 'u_me', 'ch_huge', '2026-01-02T00:00:00.000Z', 'hm_1', 1);
+    `);
+    const map = await enrichChannelListMetadata(handle.db, "u_me", [{ id: "ch_huge", ref: "/Alook#5620/huge", type: "text", serverId: "srv_1" }]);
+    expect(map.get("ch_huge")?.unread).toBe(200);
+  });
 });

@@ -27,6 +27,7 @@ import {
   mockListChannelMemberUserIds,
   mockLogWarn,
   mockRateLimitFetch,
+  mockReconcileBotActivityFromRunningAgents,
   mockRecordBotModelObservation,
   mockStubFetch,
   mockTouchBotRefreshContext,
@@ -880,6 +881,26 @@ describe("WebSocketDurableObject", () => {
           runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: ["bot_1"],
         }))
         expect(await activityPosts()).toContainEqual({ botIds: ["bot_inactive", "bot_stopped"], state: null })
+
+        // Cold Machine DO (empty telemetryCache) + custom-status bot (activityChanges=[]): nonRunningBotIds clears stale User DO activity
+        const cold = createMachineDO()
+        const coldWs = createMachineSocket()
+        cold.getWebSockets.mockReturnValue([coldWs])
+        mockStubFetch.mockClear()
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce(
+          Object.assign([], { nonRunningBotIds: ["bot_custom_cold"] }),
+        )
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: { id: "cm_1", userId: "u_1", status: "online", availableRuntimes: [{ id: "codex-cli" }], daemonVersion: "0.1.80" },
+          priorStatus: "online",
+          priorAvailableRuntimes: [{ id: "codex-cli" }],
+          priorDaemonVersion: "0.1.80",
+        })
+        await cold.durable.webSocketMessage(coldWs as any, JSON.stringify({
+          type: "ready", hostname: "host-1", platform: "darwin", arch: "arm64", daemonVersion: "0.1.80",
+          runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: [],
+        }))
+        expect(await activityPosts()).toContainEqual({ botIds: ["bot_custom_cold"], state: null })
       })
 
       it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {

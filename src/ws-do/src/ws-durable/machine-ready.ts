@@ -262,7 +262,7 @@ export async function handleReadyFrame(
     const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
       db,
       machine.id,
-      ready.runningAgents
+      ready.runningAgents,
     )
     const reconcileNowMs = Date.now()
     for (const { botUserId, statusEmoji, statusText } of activityChanges) {
@@ -282,6 +282,7 @@ export async function handleReadyFrame(
     const runningSet = new Set(ready.runningAgents)
     const staleBotIds = [...new Set([
       ...activityChanges.map((change) => change.botUserId),
+      ...(activityChanges.nonRunningBotIds ?? []),
       ...clearedCachedBotIds.filter((botId) => !runningSet.has(botId)),
     ])]
     if (staleBotIds.length > 0) {
