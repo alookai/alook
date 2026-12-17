@@ -21,6 +21,7 @@ export const WORKERD_RUNTIME_PROJECTS = new Set([
 // `node_modules/typescript` across 1,500+ files (8.5x slower, causing 60s shard
 // timeouts) while contributing 0% coverage.
 export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
+  "scripts/ci/contracts/actor-egress-contract.test.ts",
   "scripts/ci/contracts/cli-cold-start-contract.test.ts",
   "scripts/ci/contracts/community-architecture-contract.test.ts",
   "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",

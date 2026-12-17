@@ -35,9 +35,9 @@ import {
   type SummarizedReaction,
 } from "./reaction";
 import { accountReadStateRevisionBuilder, type AccountReadState } from "./read-state";
+import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
-  hiddenBotIdsFromServerProfileRows,
   parseResourceProfileRows,
   resolveAndParseResourceProfiles,
   type JoinedResourceProfileRow,
@@ -279,8 +279,8 @@ export async function batchReadEntryCore(
     : undefined;
   const peerProfile = peerIdx >= 0
     ? ((await resolveAndParseResourceProfiles(db, results[peerIdx] as JoinedResourceProfileRow[], {
+        kind: "dm",
         viewerId: input.viewerId,
-        serverId: null,
       }))[0] ?? null)
     : undefined;
 
@@ -314,6 +314,8 @@ export async function batchEnrichEntryMessages(
     childChannelType: string | null;
     initialProfileIds: readonly string[];
     serverId?: string | null;
+    channelType?: string | null;
+    profileScope?: ActorVisibilityScope;
     openerReplyTo?: { parentChannelId: string; replyToId: string };
     newBoundary?: { afterSeq: number; isWorkThread: boolean };
   },
@@ -477,12 +479,11 @@ export async function batchEnrichEntryMessages(
     : [];
   const initialProfiles = rawProfileRows.length === 0
     ? []
-    : input.serverId
-      ? parseResourceProfileRows(rawProfileRows, hiddenBotIdsFromServerProfileRows(rawProfileRows))
-      : await resolveAndParseResourceProfiles(db, rawProfileRows, {
-          viewerId: input.viewerId,
-          serverId: null,
-        });
+    : await resolveAndParseResourceProfiles(
+        db,
+        rawProfileRows,
+        input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
+      );
   const openerReplyRows = openerReplyIdx >= 0
     ? mapParsedMessages(results[openerReplyIdx] as RawBatchedMessageRow[])
     : [];

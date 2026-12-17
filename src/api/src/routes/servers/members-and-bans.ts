@@ -1,7 +1,8 @@
-import { ASSIGNABLE_ROLES, canonicalCommunityUserImage, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, formatHandle, isAssignableRole, isHiddenServerBotRow, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, pickMaskedBotStatus, WS_EVENTS } from "@alook/shared"
+import { ASSIGNABLE_ROLES, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, isAssignableRole, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastToUserSafe,
@@ -12,7 +13,6 @@ import {
 import {
   buildMemberPaginatedResponse,
   encodeMemberSearchCursor,
-  mapMemberForApi,
   parseBoundedInt,
   parseMemberCursor,
   parseMemberSearchCursor,
@@ -23,7 +23,7 @@ import {
   requireServerAdmin,
   requireServerMember,
 } from "../../services/permissions"
-import { fetchOnlineUserIds, toMemberStatus } from "../../services/presence"
+import { fetchOnlineUserIds } from "../../services/presence"
 import { addOwnedBotToServer } from "../../services/server-domain"
 import type { AppEnv } from "../../types"
 import {
@@ -121,10 +121,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
         }),
       { route: "community/servers/members:search" },
     )
+    const egress = getActorEgress(c, db, authUser.userId)
     const members = await annotateRestrictedPrivateChannelMembers(db, {
       serverId,
       privateAccessChannel: excludeFilter.privateAccessChannel,
-      members: page.members.map((r) => mapMemberForApi(r, authUser.userId)),
+      members: page.members.map((r) => egress.projectServerMember(r)),
     })
     const nextCursor = page.cursor
       ? encodeMemberSearchCursor({
@@ -186,15 +187,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
         page.members.map((r) => r.userId),
         serverId,
       )
-      const members = page.members.map((r) => {
-        const masked = isHiddenServerBotRow(r) ? pickMaskedBotStatus(r.userId) : null
-        return {
-          handle: formatHandle(r.userName ?? "", r.discriminator ?? "0000"),
-          role: r.role ?? "member",
-          online: onlineSet.has(r.userId),
-          status: toMemberStatus(masked ?? r),
-        }
-      })
+      const members = projectServerCliMembers(page.members, onlineSet)
       const cursorOut = page.cursor ? `${page.cursor.joinedAt}|${page.cursor.id}` : undefined
       return c.json({ members, hasMore: page.hasMore, cursor: cursorOut }, 200)
     }
@@ -230,10 +223,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
           }),
         { route: "community/servers/members:list-search" },
       )
+      const egress = getActorEgress(c, db, actor.userId)
       const members = await annotateRestrictedPrivateChannelMembers(db, {
         serverId,
         privateAccessChannel: excludeFilter.privateAccessChannel,
-        members: page.members.map((r) => mapMemberForApi(r, actor.userId)),
+        members: page.members.map((r) => egress.projectServerMember(r)),
       })
       const nextCursor = page.cursor
         ? encodeMemberSearchCursor({
@@ -279,10 +273,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       }),
     ])
     const envelope = buildMemberPaginatedResponse(page.members, page.hasMore)
+    const egress = getActorEgress(c, db, actor.userId)
     const members = await annotateRestrictedPrivateChannelMembers(db, {
       serverId,
       privateAccessChannel: excludeFilter.privateAccessChannel,
-      members: envelope.members.map((r) => mapMemberForApi(r, actor.userId, { botGating: true })),
+      members: envelope.members.map((r) => egress.projectServerMember(r, { botGating: true })),
     })
     return c.json(
       parseCommunityServerMembersRead(
@@ -458,18 +453,22 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     const rows = await withD1Retry(() => queries.communityBan.listServerBans(db, serverId), {
       route: "community/servers/bans:list",
     })
-    const bans = rows.map((row) => ({
-      userId: row.userId,
-      name: row.userName ?? "Deleted user",
-      discriminator: row.userDiscriminator ?? "0000",
-      avatar: canonicalCommunityUserImage(row.userId, row.userImage, row.userAvatarVersion),
-      avatarVersion: row.userAvatarVersion ?? 0,
-      isBot: row.userIsBot === true && row.ownerHideMyBots === false,
-      reason: row.reason,
-      bannedBy: row.bannedBy,
-      bannedByName: row.bannedByName ?? "Deleted user",
-      createdAt: row.createdAt,
-    }))
+    const egress = getActorEgress(c, db, authUser.userId)
+    const bans = rows.map((row) =>
+      egress.projectServerBan({
+        userId: row.userId,
+        name: row.userName,
+        discriminator: row.userDiscriminator,
+        image: row.userImage,
+        avatarVersion: row.userAvatarVersion,
+        userIsBot: row.userIsBot,
+        ownerHideMyBots: row.ownerHideMyBots,
+        reason: row.reason,
+        bannedBy: row.bannedBy,
+        bannedByName: row.bannedByName,
+        createdAt: row.createdAt,
+      }),
+    )
     return c.json({ serverId, bans }, 200)
   })
   .post("/:id/bans", requireHumanAuth(), async (c) => {
@@ -523,11 +522,13 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     }
 
     const targetIsBot = targetUser.isBot === true
-    const hiddenBanBots = targetIsBot
-      ? await queries.communityUserProfile.resolveHiddenBotIdsInServer(db, serverId, [
+    const egress = getActorEgress(c, db, authUser.userId)
+    const targetBotHidden = targetIsBot
+      ? await egress.isBotHidden(
+          { kind: "server", serverId, viewerId: authUser.userId },
           { id: targetUser.id, isBot: true, ownerUserId: targetUser.ownerUserId },
-        ])
-      : new Set<string>()
+        )
+      : false
     const botIdsToCascade = targetIsBot
       ? []
       : await queries.communityMember.listOwnerBotsInServer(db, serverId, targetUserId)
@@ -562,21 +563,20 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
 
     return c.json(
       {
-        ban: {
-          userId: result.ban.userId,
-          name: targetUser.name,
-          discriminator: targetUser.discriminator,
-          avatar: canonicalCommunityUserImage(
-            targetUser.id,
-            targetUser.image,
-            targetUser.avatarVersion,
-          ),
-          avatarVersion: targetUser.avatarVersion ?? 0,
-          isBot: targetIsBot && !hiddenBanBots.has(targetUser.id),
-          reason: result.ban.reason,
-          bannedBy: result.ban.bannedBy,
-          createdAt: result.ban.createdAt,
-        },
+        ban: egress.projectServerBan(
+          {
+            userId: result.ban.userId,
+            name: targetUser.name,
+            discriminator: targetUser.discriminator,
+            image: targetUser.image,
+            avatarVersion: targetUser.avatarVersion,
+            isBot: targetIsBot,
+            reason: result.ban.reason,
+            bannedBy: result.ban.bannedBy,
+            createdAt: result.ban.createdAt,
+          },
+          { hiddenOverride: targetBotHidden },
+        ),
       },
       201,
     )

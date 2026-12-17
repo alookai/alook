@@ -1,4 +1,5 @@
 import type { AUTOMATION_SETUP_PERMISSIONS } from "@alook/shared"
+import type { ActorEgressGateway } from "./services/actor-egress"
 
 export interface ApiEnv {
   DB: D1Database
@@ -120,6 +121,7 @@ export interface RequestVariables {
   automationAuth?: ApiAutomationAuthContext
   automationSetupAuth?: ApiAutomationSetupContext
   automationExpiryAuth?: ApiAutomationExpiryContext
+  actorEgress?: ActorEgressGateway
 }
 
 export interface AppEnv {

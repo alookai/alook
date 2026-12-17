@@ -5,7 +5,7 @@ import {
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearWorkStateOnMachineOffline } from "./machine-work"
-import { broadcastToAudience } from "./presence-typing"
+import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import {
@@ -176,13 +176,12 @@ export async function markIdentityOffline(
           }
           await Promise.allSettled(
             clearedBots.map(({ botUserId }) =>
-              broadcastToAudience(context, botUserId, {
-                type: WS_EVENTS.STATUS_UPDATE,
-                userId: botUserId,
-                statusEmoji: null,
-                statusText: null,
-                isBot: true,
-              }, { ownerUserId: identity.userId }),
+              broadcastBotStatusUpdate(
+                context,
+                botUserId,
+                { statusEmoji: null, statusText: null },
+                identity.userId,
+              ),
             ),
           )
         } else {

@@ -17,7 +17,8 @@ import {
   resetHarness,
 } from "./test-harness"
 import { broadcastWakeTyping } from "./machine-control"
-import { broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
+import { sendPresenceSnapshot } from "./presence-typing"
+import { broadcastBotStatusUpdate, filterPresenceSnapshotBots } from "./ws-actor-egress"
 
 describe("Hide My Bots WS-DO security regression suite", () => {
   beforeEach(() => resetHarness())
@@ -253,7 +254,7 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       }
     }) as typeof env.WS_DO.get
 
-    await broadcastToAudience(
+    await broadcastBotStatusUpdate(
       {
         env,
         ctx: (durable as unknown as { ctx: never }).ctx,
@@ -262,11 +263,8 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       } as never,
       "bot_1",
       {
-        type: WS_EVENTS.STATUS_UPDATE,
-        userId: "bot_1",
         statusEmoji: "⚡",
         statusText: "Working on it",
-        isBot: true,
       },
     )
 
@@ -308,7 +306,7 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       }
     }) as typeof env.WS_DO.get
 
-    await broadcastToAudience(
+    await broadcastBotStatusUpdate(
       {
         env,
         ctx: (durable as unknown as { ctx: never }).ctx,
@@ -317,13 +315,10 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       } as never,
       "bot_1",
       {
-        type: WS_EVENTS.STATUS_UPDATE,
-        userId: "bot_1",
         statusEmoji: "⚡",
         statusText: "Working on it",
-        isBot: true,
       },
-      { ownerUserId: "owner_only_u" },
+      "owner_only_u",
     )
 
     expect(targetedDoNames.some((n) => n.includes("owner_only_u"))).toBe(true)
@@ -412,5 +407,30 @@ describe("Hide My Bots WS-DO security regression suite", () => {
 
     // 1:1 DM still broadcasts via channelRoom
     expect(dispatches.some((d) => d.doName === "room:channel:dm_owner" && d.url.endsWith("/room/typing"))).toBe(true)
+  })
+
+  it("P2-1: filterPresenceSnapshotBots enforces explicit discriminated mode (direct_allowlist vs pre_filtered_server)", () => {
+    const statuses = [
+      { userId: "bot_visible", statusEmoji: "⚡", statusText: "Active" },
+      { userId: "bot_hidden", statusEmoji: "🤖", statusText: "Secret" },
+      { userId: "viewer_u", statusEmoji: null, statusText: "Self" },
+    ]
+    const direct = filterPresenceSnapshotBots({
+      viewerId: "viewer_u",
+      candidateBotIds: ["bot_visible", "bot_hidden", "viewer_u"],
+      botStatuses: statuses,
+      mode: { kind: "direct_allowlist", revealedBotIds: new Set(["bot_visible"]) },
+    })
+    expect(direct.scopeUserIds).toEqual(["bot_visible"])
+    expect(direct.botStatuses.map((s) => s.userId)).toEqual(["bot_visible"])
+
+    const server = filterPresenceSnapshotBots({
+      viewerId: "viewer_u",
+      candidateBotIds: ["bot_visible", "bot_hidden", "viewer_u"],
+      botStatuses: statuses,
+      mode: { kind: "pre_filtered_server" },
+    })
+    expect(server.scopeUserIds).toEqual(["bot_visible", "bot_hidden"])
+    expect(server.botStatuses.map((s) => s.userId)).toEqual(["bot_visible", "bot_hidden"])
   })
 })

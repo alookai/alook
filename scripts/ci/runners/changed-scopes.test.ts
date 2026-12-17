@@ -1836,6 +1836,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/api/src/routes/health.ts",
       [
+        "scripts/ci/contracts/actor-egress-contract.test.ts",
         "scripts/ci/contracts/canonical-ref-contract.test.ts",
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",

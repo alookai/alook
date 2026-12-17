@@ -1,7 +1,8 @@
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, formatHandle, isDmRef, isGroupDm, isHiddenServerBotRow, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, pickMaskedBotStatus, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, isDmRef, isGroupDm, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { createActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe, fanOutBotFollowUnfollowed, fanOutToUsers } from "../../services/fanout"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "../../services/group-dm"
@@ -9,7 +10,7 @@ import { parseBoundedInt } from "../../services/member-dto"
 import { readCommunityMembers } from "../../services/member-read"
 import { postChannelSystemMessage } from "../../services/message-create"
 import { requireChannelAccess } from "../../services/permissions"
-import { fetchOnlineUserIds, toMemberStatus } from "../../services/presence"
+import { fetchOnlineUserIds } from "../../services/presence"
 import { resolveMessageTarget, resolveTargetForMember } from "../../services/resolve-ref"
 import type { ApiWsDoEnv } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
@@ -35,17 +36,7 @@ async function hydrateBotMembers(
     rows.map((r) => r.userId),
     serverId,
   )
-  return rows.map((r) => {
-    const maskedStatus = isHiddenServerBotRow(r) ? pickMaskedBotStatus(r.userId) : null
-    return {
-      handle: formatHandle(r.userName ?? "", r.discriminator ?? "0000"),
-      role: r.role ?? "member",
-      online: onlineSet.has(r.userId),
-      status: maskedStatus
-        ? { emoji: maskedStatus.statusEmoji, text: maskedStatus.statusText }
-        : toMemberStatus(r),
-    }
-  })
+  return projectServerCliMembers(rows, onlineSet)
 }
 
 async function handleBotChannelMember(
@@ -86,30 +77,23 @@ async function handleBotChannelMember(
 
   if (isGroupDm(channel.type) || isWorkThread(channel.type)) {
     const groupMembers = await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)
-    const [onlineSet, hiddenBotIds] = await Promise.all([
+    const members = await createActorEgress(db, botUserId).projectCliGroupMembers(
+      groupMembers.map((m) => ({
+        id: m.userId,
+        name: m.name,
+        discriminator: m.discriminator,
+        role: m.userId === channel.creatorId ? "owner" : "member",
+        isBot: m.isBot,
+        ownerUserId: m.ownerUserId,
+        statusEmoji: m.statusEmoji,
+        statusText: m.statusText,
+      })),
       fetchOnlineUserIds(
         env,
         groupMembers.map((m) => m.userId),
         `group:${channelId}`,
       ),
-      queries.communityUserProfile.resolveHiddenBotIdsForViewer(
-        db,
-        botUserId,
-        groupMembers.map((m) => ({ id: m.userId, isBot: m.isBot, ownerUserId: m.ownerUserId })),
-        { alwaysHideNonFriends: true },
-      ),
-    ])
-    const members: CommunityCliServerMember[] = groupMembers.map((m) => {
-      const maskedStatus = m.isBot && hiddenBotIds.has(m.userId) ? pickMaskedBotStatus(m.userId) : null
-      return {
-        handle: formatHandle(m.name ?? "", m.discriminator ?? "0000"),
-        role: m.userId === channel.creatorId ? "owner" : "member",
-        online: onlineSet.has(m.userId),
-        status: maskedStatus
-          ? { emoji: maskedStatus.statusEmoji, text: maskedStatus.statusText }
-          : toMemberStatus(m),
-      }
-    })
+    )
     return Response.json({ visibility: "private", members, hasMore: false })
   }
 
@@ -122,32 +106,27 @@ async function handleBotChannelMember(
           ? queries.communityUserProfile.getProfilesByUserIds(db, userIds)
           : Promise.resolve([]),
       ])
-      const [onlineSet, hiddenBotIds] = await Promise.all([
+      const profileByUser = new Map(userProfiles.map((p) => [p.userId, p]))
+      const members = await createActorEgress(db, botUserId).projectCliGroupMembers(
+        users.map((u) => {
+          const profile = profileByUser.get(u.id)
+          return {
+            id: u.id,
+            name: u.name,
+            discriminator: u.discriminator,
+            role: "member",
+            isBot: u.isBot,
+            ownerUserId: u.ownerUserId,
+            statusEmoji: profile?.statusEmoji ?? null,
+            statusText: profile?.statusText ?? null,
+          }
+        }),
         fetchOnlineUserIds(
           env,
           users.map((u) => u.id),
           `group-thread:${channelId}`,
         ),
-        queries.communityUserProfile.resolveHiddenBotIdsForViewer(db, botUserId, users, {
-          alwaysHideNonFriends: true,
-        }),
-      ])
-      const profileByUser = new Map(userProfiles.map((p) => [p.userId, p]))
-      const members: CommunityCliServerMember[] = users.map((u) => {
-        const profile = profileByUser.get(u.id)
-        const masked = u.isBot && hiddenBotIds.has(u.id) ? pickMaskedBotStatus(u.id) : null
-        return {
-          handle: formatHandle(u.name ?? "", u.discriminator ?? "0000"),
-          role: "member",
-          online: onlineSet.has(u.id),
-          status: masked
-            ? { emoji: masked.statusEmoji, text: masked.statusText }
-            : toMemberStatus({
-                statusEmoji: profile?.statusEmoji ?? null,
-                statusText: profile?.statusText ?? null,
-              }),
-        }
-      })
+      )
       return Response.json({ visibility: "private", members, hasMore: false })
     }
     const members = await hydrateBotMembers(db, env, channel.serverId, userIds)

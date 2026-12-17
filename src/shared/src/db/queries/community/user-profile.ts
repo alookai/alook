@@ -1,5 +1,8 @@
-import { projectCommunityResourceProfile } from "../../../community/resources";
-import { isHiddenServerBotRow } from "../../../community/status-presets";
+import {
+  isHiddenServerBotRow,
+  projectCommunityResourceProfile,
+  type ActorVisibilityScope,
+} from "../../../community/actor-egress";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { runBatch } from "../../batch";
@@ -31,11 +34,36 @@ export type BotMaskOptions = {
   preloadedViewerServerIds?: readonly string[];
 };
 
-export type ResourceProfileMask = {
-  viewerId: string;
-  serverId?: string | null;
-  alwaysHideNonFriends?: boolean;
-};
+export async function resolveHiddenBotIds(
+  db: Database,
+  scope: ActorVisibilityScope,
+  candidates: readonly BotMaskCandidate[],
+): Promise<Set<string>> {
+  if (scope.kind === "owner_self" || scope.kind === "work_thread") {
+    const allowedOwner = scope.kind === "owner_self" ? scope.ownerUserId : scope.viewerId;
+    return new Set(
+      candidates
+        .filter((c) => c.isBot === true && c.id !== allowedOwner && c.ownerUserId !== allowedOwner)
+        .map((c) => c.id),
+    );
+  }
+  if (scope.kind === "broadcast_group_dm") {
+    return new Set(candidates.filter((c) => c.isBot === true).map((c) => c.id));
+  }
+  if (scope.kind === "broadcast_server") {
+    return resolveHiddenBotIdsInServer(db, scope.serverId, candidates);
+  }
+  if (scope.kind === "server") {
+    const filtered = scope.revealToOwner && scope.viewerId
+      ? candidates.filter((c) => c.id !== scope.viewerId && c.ownerUserId !== scope.viewerId)
+      : candidates;
+    return resolveHiddenBotIdsInServer(db, scope.serverId, filtered);
+  }
+  return resolveHiddenBotIdsForViewer(db, scope.viewerId, candidates, {
+    alwaysHideNonFriends: scope.kind !== "viewer" || scope.alwaysHideNonFriends,
+    preloadedViewerServerIds: scope.kind === "viewer" ? scope.preloadedViewerServerIds : undefined,
+  });
+}
 
 /**
  * Uniform per-server bot masking: inside `serverId`, a bot is hidden for
@@ -166,34 +194,6 @@ export async function resolveHiddenBotIdsForViewer(
     if (!visible) hidden.add(bot.id);
   }
   return hidden;
-}
-
-export async function resolveHiddenBotIdsByUserIds(
-  db: Database,
-  viewerId: string,
-  userIds: readonly string[],
-  opts?: BotMaskOptions,
-): Promise<Set<string>> {
-  const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
-  if (uniqueIds.length === 0) return new Set();
-  const rows = (
-    await db
-      .select({ id: user.id, isBot: user.isBot, ownerUserId: user.ownerUserId })
-      .from(user)
-      .where(inArray(user.id, jsonTextSet(db, uniqueIds)))
-  ).filter((row) => row.isBot === true);
-  if (rows.length === 0) return new Set();
-  return resolveHiddenBotIdsForViewer(db, viewerId, rows, opts);
-}
-
-export async function isBotHiddenForViewer(
-  db: Database,
-  viewerId: string,
-  botId: string,
-  opts?: BotMaskOptions,
-): Promise<boolean> {
-  if (!botId) return false;
-  return (await resolveHiddenBotIdsByUserIds(db, viewerId, [botId], opts)).has(botId);
 }
 
 /**
@@ -614,7 +614,7 @@ export function hiddenBotIdsFromServerProfileRows(rows: readonly JoinedResourceP
 
 export function parseResourceProfileRows(
   rows: readonly JoinedResourceProfileRow[],
-  hiddenBotIds?: ReadonlySet<string>,
+  hiddenBotIds: ReadonlySet<string>,
 ) {
   return rows.map((row) =>
     projectCommunityResourceProfile({
@@ -624,7 +624,7 @@ export function parseResourceProfileRows(
       image: row.image,
       avatarVersion: row.avatarVersion,
       isBot: row.isBot,
-      revealBot: row.isBot && !hiddenBotIds?.has(row.id),
+      revealBot: row.isBot && !hiddenBotIds.has(row.id),
       ownerUserId: row.ownerUserId,
       includeOwnerForAll: true,
       aboutMe: row.aboutMe,
@@ -636,31 +636,41 @@ export function parseResourceProfileRows(
   );
 }
 
+function serverIdForScope(scope: ActorVisibilityScope): string | null {
+  return scope.kind === "server" || scope.kind === "broadcast_server" ? scope.serverId : null;
+}
+
 export async function resolveAndParseResourceProfiles(
   db: Database,
   rows: readonly JoinedResourceProfileRow[],
-  mask?: ResourceProfileMask,
+  scope: ActorVisibilityScope,
 ) {
   if (rows.length === 0) return [];
-  const hiddenBotIds = !mask
-    ? undefined
-    : mask.serverId
-      ? hiddenBotIdsFromServerProfileRows(rows)
-      : rows.some((r) => r.isBot)
-        ? await resolveHiddenBotIdsForViewer(db, mask.viewerId, rows, {
-            alwaysHideNonFriends: mask.alwaysHideNonFriends,
-          })
-        : undefined;
+  let hiddenBotIds: Set<string>;
+  if (scope.kind === "server" || scope.kind === "broadcast_server") {
+    hiddenBotIds = hiddenBotIdsFromServerProfileRows(rows);
+    if (scope.kind === "server" && scope.revealToOwner && scope.viewerId) {
+      for (const row of rows) {
+        if (row.id === scope.viewerId || row.ownerUserId === scope.viewerId) {
+          hiddenBotIds.delete(row.id);
+        }
+      }
+    }
+  } else {
+    hiddenBotIds = rows.some((r) => r.isBot)
+      ? await resolveHiddenBotIds(db, scope, rows)
+      : new Set<string>();
+  }
   return parseResourceProfileRows(rows, hiddenBotIds);
 }
 
 export async function getResourceProfiles(
   db: Database,
   userIds: readonly string[],
-  mask?: ResourceProfileMask,
+  scope: ActorVisibilityScope,
 ) {
   const uniqueIds = [...new Set(userIds)];
   if (uniqueIds.length === 0) return [];
-  const rows = await buildResourceProfilesQuery(db, uniqueIds, mask?.serverId);
-  return resolveAndParseResourceProfiles(db, rows, mask);
+  const rows = await buildResourceProfilesQuery(db, uniqueIds, serverIdForScope(scope));
+  return resolveAndParseResourceProfiles(db, rows, scope);
 }

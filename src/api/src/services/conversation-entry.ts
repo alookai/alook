@@ -5,6 +5,8 @@ import {
   CommunityConversationEntryReadSchema,
   CommunityThreadsReadSchema,
   FORUM_ARCHIVE_TAG,
+  scopeForChannel,
+  type ActorVisibilityScope,
   type CommunityConversationEntryRead,
   type CommunityResourceProfile,
 } from "@alook/shared"
@@ -41,14 +43,14 @@ interface SeedableProfileReader {
 
 function createCommunityResourceProfileReader(
   db: Database,
-  mask?: { viewerId: string; serverId?: string | null },
+  scope: ActorVisibilityScope,
 ): SeedableProfileReader {
   const pending = new Map<string, Promise<CommunityResourceProfile | undefined>>()
   const read: ApiResourceProfileReader = async (userIds) => {
     const ids = [...new Set(userIds)]
     const missing = ids.filter((id) => !pending.has(id))
     if (missing.length) {
-      const batch = readCommunityResourceProfiles(db, missing, mask).then(
+      const batch = readCommunityResourceProfiles(db, missing, scope).then(
         (profiles) => new Map(profiles.map((profile) => [profile.id, profile])),
       )
       for (const id of missing) {
@@ -387,10 +389,10 @@ export async function readCommunityConversationEntry(
   if (channel.archived && !archivedPost) {
     return { ok: false, status: 403, error: "channel is archived" }
   }
-  const profileReader = createCommunityResourceProfileReader(db, {
-    viewerId,
-    serverId: channel.serverId ?? null,
-  })
+  const profileReader = createCommunityResourceProfileReader(
+    db,
+    scopeForChannel(viewerId, channel),
+  )
   const readProfiles = profileReader.read
   const hasExplicitAnchor = Boolean(window.anchorId || window.anchorSeq !== undefined)
   const isForumFeedEntry = target.access.channel.type === "forum" && !hasExplicitAnchor

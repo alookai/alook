@@ -14,8 +14,10 @@ import { createDb, queries } from "@alook/shared/db"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { prepareNativeD1BatchStatement } from "../../../shared/test/helpers/native-batch-prepare"
 import { app } from "../app"
+import { createActorEgress } from "../services/actor-egress"
 import { splitBotProfileAudience } from "../services/fanout"
 import { buildBotAvatarObjectKey } from "../services/media-cleanup"
+import { hydrateBrowserMessage, loadCommittedMessageCore } from "../services/message-dispatcher-core"
 import type { ApiEnv } from "../types"
 
 const TEST_SECRET = "hide-my-bot-security-secret-7885"
@@ -1417,5 +1419,322 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       .prepare("SELECT user_id AS userId FROM community_channel_member WHERE channel_id = 'ch_priv_ownbot' AND relation = 'access' ORDER BY user_id")
       .all() as Array<{ userId: string }>).map((r) => r.userId)
     expect(remainingMembers).toEqual(["bot_stealth", "owner_u"])
+  })
+
+  it("closes #387 Guardrail #3: Group DM messages/entry/item/side-thread masking (-2 D1 queries), POST /users/me/group-dms fail-closed masking, and GET /posters owner vs non-owner parity", async () => {
+    const preset = pickMaskedBotStatus("bot_stealth")
+
+    // Seed outsider_u into srv_open (where owner_u has hide_my_bots = 0), so outsider_u and
+    // bot_stealth share an unrelated open server while remaining NON-friends in Group DM gdm12345.
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+      VALUES ('sm_open_outsider', 'srv_open', 'outsider_u', 'member', 1, '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at)
+      VALUES ('msg_gdm_bot_1', 'bot_stealth', 'hello group', 'gdm12345', 'default', 120, '2026-12-16T00:05:00Z');
+      INSERT OR REPLACE INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, creator_id, created_at)
+      VALUES ('gdm_th_egress', NULL, 'gdm12345', 'msg_gdm_bot_1', 'GDM Side Thread Egress', 'thread', 'outsider_u', '2026-12-16T00:06:00Z');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('gth_e1', 'gdm_th_egress', 'outsider_u', 'notify', '2026-12-16T00:06:00Z'),
+        ('gth_e2', 'gdm_th_egress', 'bot_stealth', 'notify', '2026-12-16T00:06:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at)
+      VALUES ('msg_gdm_th_bot_1', 'bot_stealth', 'hello group thread', 'gdm_th_egress', 'default', 1, '2026-12-16T00:07:00Z');
+    `)
+
+    const assertBotProfileMasked = (profiles: Array<Record<string, unknown>>, label: string) => {
+      const botProfile = profiles.find((p) => p.id === "bot_stealth")
+      expect(botProfile, `${label}: bot_stealth profile present`).toBeDefined()
+      expect(botProfile, `${label}: masked human fields`).toMatchObject({
+        id: "bot_stealth",
+        kind: "human",
+        aboutMe: "",
+        avatar: "/api/community/users/bot_stealth/avatar?v=3",
+        statusEmoji: preset.statusEmoji,
+        statusText: preset.statusText,
+      })
+      expect(botProfile?.ownerUserId, `${label}: no ownerUserId`).toBeUndefined()
+      expect(botProfile?.botRuntime, `${label}: no botRuntime`).toBeUndefined()
+    }
+
+    // 1a. GET /channels/gdm12345/messages masks non-friend bot even with shared open server AND executes 0 server-member lookups!
+    d1Wrap.sqlLog.length = 0
+    const gdmMsgsRes = await callApi("/api/community/channels/gdm12345/messages", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(gdmMsgsRes.status).toBe(200)
+    const gdmMsgsBody = (await gdmMsgsRes.json()) as { profiles: Array<Record<string, unknown>> }
+    assertBotProfileMasked(gdmMsgsBody.profiles, "GET /channels/gdm12345/messages")
+    const serverMemberVisibilityQueriesOnGdm = d1Wrap.sqlLog.filter(
+      (s) => s.includes('from "community_server_member"') || s.includes("FROM community_server_member"),
+    )
+    expect(serverMemberVisibilityQueriesOnGdm).toHaveLength(0)
+
+    // 1b. GET /channels/gdm12345/messages?entry=1 (conversation-entry) masks non-friend bot!
+    const gdmEntryRes = await callApi("/api/community/channels/gdm12345/messages?entry=1", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(gdmEntryRes.status).toBe(200)
+    const gdmEntryBody = (await gdmEntryRes.json()) as {
+      profiles: Array<Record<string, unknown>>
+    }
+    assertBotProfileMasked(gdmEntryBody.profiles, "GET /channels/gdm12345/messages?entry=1")
+
+    // 1c. GET /messages/msg_gdm_bot_1 masks non-friend bot!
+    const gdmItemRes = await callApi("/api/community/messages/msg_gdm_bot_1", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(gdmItemRes.status).toBe(200)
+    const gdmItemBody = (await gdmItemRes.json()) as { profiles: Array<Record<string, unknown>> }
+    assertBotProfileMasked(gdmItemBody.profiles, "GET /messages/msg_gdm_bot_1")
+
+    // 1d. Group DM side-thread (serverId: null, type: 'thread') masks non-friend bot on message history & entry!
+    const gdmThRes = await callApi("/api/community/channels/gdm_th_egress/messages", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(gdmThRes.status).toBe(200)
+    const gdmThBody = (await gdmThRes.json()) as { profiles: Array<Record<string, unknown>> }
+    assertBotProfileMasked(gdmThBody.profiles, "GET /channels/gdm_th_egress/messages")
+
+    const gdmThEntryRes = await callApi("/api/community/channels/gdm_th_egress/messages?entry=1", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(gdmThEntryRes.status).toBe(200)
+    const gdmThEntryBody = (await gdmThEntryRes.json()) as {
+      profiles: Array<Record<string, unknown>>
+    }
+    assertBotProfileMasked(gdmThEntryBody.profiles, "GET /channels/gdm_th_egress/messages?entry=1")
+
+    // 2. POST /users/me/group-dms + projectGroupDmConversation fail-closed masking for non-friends!
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_owner_outsider', 'owner_u', 'outsider_u', 'accepted', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
+    `)
+    const createGroupRes = await callApi("/api/community/users/me/group-dms", {
+      method: "POST",
+      headers: headersFor("tok-owner"),
+      body: JSON.stringify({ memberIds: ["outsider_u", "bot_stealth"], name: "Stealth Group" }),
+    })
+    expect(createGroupRes.status).toBe(201)
+    const createdGroupBody = (await createGroupRes.json()) as {
+      conversation: {
+        id: string
+        memberPreviews: Array<Record<string, unknown>>
+      }
+    }
+    // Owner sees own bot in creation response.
+    expect(
+      createdGroupBody.conversation.memberPreviews.find((p) => p.id === "bot_stealth"),
+    ).toMatchObject({ id: "bot_stealth", kind: "bot", ownedByViewer: true })
+
+    // Direct gateway projection for non-friend outsider_u MUST mask bot_stealth (never fail-open!).
+    const gdmDb = createDb(env.DB)
+    const gdmRowsForOutsider = await queries.communityGroupDm.listGroupDMs(gdmDb, "outsider_u")
+    const createdRowForOutsider = gdmRowsForOutsider.find(
+      (g) => g.id === createdGroupBody.conversation.id,
+    )
+    expect(createdRowForOutsider).toBeDefined()
+    const projectedForOutsider = await createActorEgress(gdmDb, "outsider_u").projectGroupDmConversation(
+      createdRowForOutsider!,
+    )
+    assertBotProfileMasked(
+      projectedForOutsider.memberPreviews as unknown as Array<Record<string, unknown>>,
+      "projectGroupDmConversation(outsider_u)",
+    )
+
+    // 3. GET /channels/:id/posters: hidden bot masks as "human" for non-owners, reveals as "bot" for owner,
+    //    and non-hidden bot reveals as "bot" for everyone!
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_channel (id, server_id, name, type, topic, position, creator_id, message_count, archived, bot_default_permission, created_at)
+      VALUES ('ch_open', 'srv_open', 'open-general', 'text', '', 1, 'admin_u', 0, 0, 'write', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_by, added_at)
+      VALUES ('cp_stealth_pub', 'ch_pub', 'bot_stealth', 'poster', 'admin_u', '2026-12-16T00:00:00Z'),
+             ('cp_stealth_open', 'ch_open', 'bot_stealth', 'poster', 'owner_u', '2026-12-16T00:00:00Z');
+    `)
+    const postersAdminRes = await callApi("/api/community/channels/ch_pub/posters", {
+      headers: headersFor("tok-admin"),
+    })
+    expect(postersAdminRes.status).toBe(200)
+    const postersAdmin = (await postersAdminRes.json()) as {
+      posters: Array<{ userId: string; kind: string }>
+    }
+    expect(postersAdmin.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("human")
+
+    const postersOwnerRes = await callApi("/api/community/channels/ch_pub/posters", {
+      headers: headersFor("tok-owner"),
+    })
+    expect(postersOwnerRes.status).toBe(200)
+    const postersOwner = (await postersOwnerRes.json()) as {
+      posters: Array<{ userId: string; kind: string }>
+    }
+    expect(postersOwner.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("bot")
+
+    const postersOpenRes = await callApi("/api/community/channels/ch_open/posters", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(postersOpenRes.status).toBe(200)
+    const postersOpen = (await postersOpenRes.json()) as {
+      posters: Array<{ userId: string; kind: string }>
+    }
+    expect(postersOpen.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("bot")
+  })
+
+  it("closes R1 review P1s: Group DM GET /pins masking (0 server-member queries), hydrateBrowserMessage DM/work_thread scopes, and projectChannelMemberProfiles server ordering", async () => {
+    const preset = pickMaskedBotStatus("bot_stealth")
+    const db = createDb(env.DB)
+
+    // P1-1: Group DM GET /channels/:id/pins masks non-friend bot even with shared open server AND executes 0 server-member queries!
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+      VALUES ('sm_open_outsider_r2', 'srv_open', 'outsider_u', 'member', 1, '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at)
+      VALUES ('msg_gdm_pin_bot', 'bot_stealth', 'pinned group bot msg', 'gdm12345', 'default', 130, '2026-12-16T00:08:00Z');
+      INSERT OR REPLACE INTO community_pin (id, channel_id, message_id, pinned_by, created_at)
+      VALUES ('pin_gdm_bot', 'gdm12345', 'msg_gdm_pin_bot', 'outsider_u', '2026-12-16T00:08:05Z');
+    `)
+    d1Wrap.sqlLog.length = 0
+    const gdmPinsRes = await callApi("/api/community/channels/gdm12345/pins", {
+      headers: headersFor("tok-outsider"),
+    })
+    expect(gdmPinsRes.status).toBe(200)
+    const gdmPinsBody = (await gdmPinsRes.json()) as {
+      resources?: { profiles?: Array<Record<string, unknown>> }
+    }
+    const gdmPinBot = (gdmPinsBody.resources?.profiles ?? []).find((p) => p.id === "bot_stealth")
+    expect(gdmPinBot).toBeDefined()
+    expect(gdmPinBot).toMatchObject({
+      id: "bot_stealth",
+      kind: "human",
+      aboutMe: "",
+      statusEmoji: preset.statusEmoji,
+      statusText: preset.statusText,
+    })
+    expect(gdmPinBot?.ownerUserId).toBeUndefined()
+    const pinServerMemberQueries = d1Wrap.sqlLog.filter(
+      (s) => s.includes('from "community_server_member"') || s.includes("FROM community_server_member"),
+    )
+    expect(pinServerMemberQueries).toHaveLength(0)
+
+    // P1-2 + Claudette Addendum 1: hydrateBrowserMessage across 1:1 DM & work_thread topologies!
+    sqlite.exec(`
+      INSERT OR REPLACE INTO user (id, name, discriminator, email, "emailVerified", image, "avatarVersion", "isBot", "ownerUserId", "createdAt", "updatedAt")
+      VALUES ('bot_stealth_2', 'StealthBotTwo', '6012', 'bot2@alook.test', 1, 'avatars/bot2.png', 1, 1, 'owner_u', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_user_profile (user_id, about_me, status_emoji, status_text)
+      VALUES ('bot_stealth_2', 'Second secret bio', '🤖', 'Running bot 2');
+
+      -- 1:1 DM between non-friend outsider_u and bot_stealth
+      INSERT OR REPLACE INTO community_channel (id, server_id, name, type, creator_id, created_at)
+      VALUES ('dm_outsider_stealth', NULL, '', 'dm', 'outsider_u', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('dm_os_1', 'dm_outsider_stealth', 'outsider_u', 'access', '2026-12-16T00:00:00Z'),
+        ('dm_os_2', 'dm_outsider_stealth', 'bot_stealth', 'access', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at) VALUES
+        ('msg_dm_os_bot', 'bot_stealth', 'bot dm hello', 'dm_outsider_stealth', 'default', 1, '2026-12-16T00:01:00Z'),
+        ('msg_dm_os_reply', 'outsider_u', 'replying to hidden bot', 'dm_outsider_stealth', 'default', 2, '2026-12-16T00:02:00Z');
+      UPDATE community_message SET reply_to_id = 'msg_dm_os_bot' WHERE id = 'msg_dm_os_reply';
+
+      -- 1:1 DM between two humans (owner_u <-> outsider_u) where outsider_u replies to a message referencing bot_stealth
+      INSERT OR REPLACE INTO community_channel (id, server_id, name, type, creator_id, created_at)
+      VALUES ('dm_owner_outsider', NULL, '', 'dm', 'owner_u', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('dm_oo_1', 'dm_owner_outsider', 'owner_u', 'access', '2026-12-16T00:00:00Z'),
+        ('dm_oo_2', 'dm_owner_outsider', 'outsider_u', 'access', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at) VALUES
+        ('msg_dm_hh_ref', 'bot_stealth', 'prior bot event', 'dm_owner_outsider', 'default', 1, '2026-12-16T00:02:00Z'),
+        ('msg_dm_hh_mention', 'outsider_u', 'replying in human-human dm', 'dm_owner_outsider', 'default', 2, '2026-12-16T00:03:00Z');
+      UPDATE community_message SET reply_to_id = 'msg_dm_hh_ref' WHERE id = 'msg_dm_hh_mention';
+
+      -- 1:1 DM between owner_u and own bot_stealth
+      INSERT OR REPLACE INTO community_channel (id, server_id, name, type, creator_id, created_at)
+      VALUES ('dm_owner_stealth', NULL, '', 'dm', 'owner_u', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('dm_ow_1', 'dm_owner_stealth', 'owner_u', 'access', '2026-12-16T00:00:00Z'),
+        ('dm_ow_2', 'dm_owner_stealth', 'bot_stealth', 'access', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at) VALUES
+        ('msg_dm_ow_bot', 'bot_stealth', 'owner bot hello', 'dm_owner_stealth', 'default', 1, '2026-12-16T00:01:00Z'),
+        ('msg_dm_ow_reply', 'owner_u', 'replying to my own bot', 'dm_owner_stealth', 'default', 2, '2026-12-16T00:02:00Z');
+      UPDATE community_message SET reply_to_id = 'msg_dm_ow_bot' WHERE id = 'msg_dm_ow_reply';
+
+      -- Owner workbench thread where owner_u replies to bot_stealth_2 while bot_stealth is also a member
+      INSERT OR REPLACE INTO community_channel (id, server_id, name, type, creator_id, created_at)
+      VALUES ('wt_owner_bots', NULL, 'Work Thread', 'work_thread', 'owner_u', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('wt_m2', 'wt_owner_bots', 'bot_stealth', 'access', '2026-12-16T00:00:00Z'),
+        ('wt_m1', 'wt_owner_bots', 'owner_u', 'access', '2026-12-16T00:00:00Z'),
+        ('wt_m3', 'wt_owner_bots', 'bot_stealth_2', 'access', '2026-12-16T00:00:00Z');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at) VALUES
+        ('msg_wt_bot2', 'bot_stealth_2', 'bot2 work update', 'wt_owner_bots', 'default', 1, '2026-12-16T00:01:00Z'),
+        ('msg_wt_owner_reply', 'owner_u', 'checking bot2 work', 'wt_owner_bots', 'default', 2, '2026-12-16T00:02:00Z');
+      UPDATE community_message SET reply_to_id = 'msg_wt_bot2' WHERE id = 'msg_wt_owner_reply';
+    `)
+
+    // 2a. Non-friend human replies to hidden bot in 1:1 DM -> bot_stealth MUST be masked!
+    const dmNonFriendReplyCore = await loadCommittedMessageCore(db, "msg_dm_os_reply", { joinedParticipantUserIds: [] })
+    const dmNonFriendReplyHydrated = await hydrateBrowserMessage(db, dmNonFriendReplyCore, BUSINESS_SCHEMA_VERSION)
+    const dmNonFriendBot = dmNonFriendReplyHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")
+    expect(dmNonFriendBot).toMatchObject({ id: "bot_stealth", kind: "human", aboutMe: "" })
+    expect(dmNonFriendBot?.ownerUserId).toBeUndefined()
+
+    // 2b. Bot sends message in 1:1 DM with NO distinct peer in contentUserIds -> fails closed (masked)!
+    const dmOrphanBotCore = await loadCommittedMessageCore(db, "msg_dm_os_bot", { joinedParticipantUserIds: [] })
+    const dmOrphanBotHydrated = await hydrateBrowserMessage(
+      db,
+      { ...dmOrphanBotCore, contentUserIds: ["bot_stealth"] },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    const dmOrphanBot = dmOrphanBotHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")
+    expect(dmOrphanBot).toMatchObject({ id: "bot_stealth", kind: "human", aboutMe: "" })
+    expect(dmOrphanBot?.ownerUserId).toBeUndefined()
+
+    // 2c. Human B (non-friend) mentions Human A's hidden bot in A<->B 1:1 DM -> shared frame MUST mask bot_stealth!
+    const dmHhCore = await loadCommittedMessageCore(db, "msg_dm_hh_mention", { joinedParticipantUserIds: [] })
+    const dmHhHydrated = await hydrateBrowserMessage(db, dmHhCore, BUSINESS_SCHEMA_VERSION)
+    const dmHhBot = dmHhHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")
+    expect(dmHhBot).toMatchObject({ id: "bot_stealth", kind: "human", aboutMe: "" })
+    expect(dmHhBot?.ownerUserId).toBeUndefined()
+
+    // 2d. Owner replies to own bot in owner<->ownBot 1:1 DM -> own bot stays revealed!
+    const dmOwnerCore = await loadCommittedMessageCore(db, "msg_dm_ow_reply", { joinedParticipantUserIds: [] })
+    const dmOwnerHydrated = await hydrateBrowserMessage(db, dmOwnerCore, BUSINESS_SCHEMA_VERSION)
+    expect(dmOwnerHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
+      id: "bot_stealth",
+      kind: "bot",
+      ownerUserId: "owner_u",
+    })
+
+    // 2e. work_thread: owner replies to own bot_stealth_2 when another bot_stealth is first in contentUserIds
+    //     -> bot_stealth_2 MUST stay kind: "bot" (uses channel.creatorId, never peerRecipientId); missing creatorId fails closed!
+    const wtCore = await loadCommittedMessageCore(db, "msg_wt_owner_reply", { joinedParticipantUserIds: [] })
+    const wtHydrated = await hydrateBrowserMessage(db, wtCore, BUSINESS_SCHEMA_VERSION)
+    expect(wtHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth_2")).toMatchObject({
+      id: "bot_stealth_2",
+      kind: "bot",
+      ownerUserId: "owner_u",
+    })
+    const wtNoCreatorHydrated = await hydrateBrowserMessage(
+      db,
+      { ...wtCore, channel: { ...wtCore.channel, creatorId: null } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(wtNoCreatorHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth_2")?.kind).toBe("human")
+
+    // Claudette Addendum 2: projectChannelMemberProfiles on a server channel MUST branch on scope.kind === "server" FIRST
+    // and fail closed when serverMember is hidden OR missing, even if row.isBot === true!
+    const serverProjected = await createActorEgress(db, "stranger_u").projectChannelMemberProfiles({
+      channel: { serverId: "srv_hidden", type: "text" },
+      users: [
+        { id: "bot_stealth", name: "StealthBot", discriminator: "6011", image: "avatars/bot.png", avatarVersion: 3, isBot: true, ownerUserId: "owner_u" },
+        { id: "bot_missing_sm", name: "GhostBot", discriminator: "6013", image: "avatars/ghost.png", avatarVersion: 1, isBot: true, ownerUserId: "owner_u" },
+        { id: "bot_open_sm", name: "OpenBot", discriminator: "6014", image: "avatars/open.png", avatarVersion: 1, isBot: true, ownerUserId: "owner_u" },
+      ],
+      memberByUser: new Map([
+        ["bot_stealth", { userIsBot: true, userOwnerUserId: "owner_u", ownerHideMyBots: true, statusEmoji: "🤖", statusText: "Secret" }],
+        ["bot_open_sm", { userIsBot: true, userOwnerUserId: "owner_u", ownerHideMyBots: false, statusEmoji: "⚡", statusText: "Open" }],
+      ]),
+      userProfileByUser: new Map(),
+    })
+    expect(serverProjected.find((p) => p.id === "bot_stealth")).toMatchObject({ id: "bot_stealth", kind: "human" })
+    expect(serverProjected.find((p) => p.id === "bot_stealth")?.ownerUserId).toBeUndefined()
+    expect(serverProjected.find((p) => p.id === "bot_missing_sm")).toMatchObject({ id: "bot_missing_sm", kind: "human" })
+    expect(serverProjected.find((p) => p.id === "bot_missing_sm")?.ownerUserId).toBeUndefined()
+    expect(serverProjected.find((p) => p.id === "bot_open_sm")).toMatchObject({ id: "bot_open_sm", kind: "bot" })
   })
 })

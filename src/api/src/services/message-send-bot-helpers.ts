@@ -114,9 +114,10 @@ export async function prepareBotDecisionCard(
   let explicitMentionedUserIds: string[] = []
 
   if (target.kind === "dm") {
-    const profiles = await withD1Retry(() => readCommunityResourceProfiles(db, [target.otherUserId]), {
-      route: "decision-card:dm-peer",
-    })
+    const profiles = await withD1Retry(
+      () => readCommunityResourceProfiles(db, [target.otherUserId], { kind: "dm", viewerId: "" }),
+      { route: "decision-card:dm-peer" },
+    )
     const peer = profiles[0]
     const handle =
       peer?.name && peer.discriminator

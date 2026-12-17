@@ -1,4 +1,4 @@
-import { createLogger, pickMaskedBotStatus, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import { createLogger, projectSplitBotProfileEvents, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import {
   broadcastCommunityDeliveries,
@@ -357,46 +357,19 @@ export async function broadcastSplitBotProfileUpdate(
 ): Promise<void> {
   const { visible, hiddenOnly } = audience
     ?? (await splitBotProfileAudience(deps.db, profile.id, profile.ownerUserId))
-  const base = {
-    type: WS_EVENTS.PROFILE_UPDATE,
-    userId: profile.id,
-    name: profile.name,
-    discriminator: profile.discriminator,
-    aboutMe: profile.aboutMe,
-    bannerColor: profile.bannerColor,
-  }
-  const maskedStatus = profile.status ? pickMaskedBotStatus(profile.id) : null
+  const events = projectSplitBotProfileEvents(profile)
   await Promise.all([
     visible.length > 0
-      ? broadcastToRecipients(deps, visible, {
-          ...base,
-          kind: "bot",
-          ownerUserId: profile.ownerUserId,
-        })
+      ? broadcastToRecipients(deps, visible, events.visibleProfile)
       : Promise.resolve(),
     hiddenOnly.length > 0
-      ? broadcastToRecipients(deps, hiddenOnly, {
-          ...base,
-          aboutMe: "",
-          kind: "human",
-          ownerUserId: null,
-        })
+      ? broadcastToRecipients(deps, hiddenOnly, events.hiddenProfile)
       : Promise.resolve(),
-    profile.status && visible.length > 0
-      ? broadcastToRecipients(deps, visible, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: profile.id,
-          statusEmoji: profile.status.statusEmoji,
-          statusText: profile.status.statusText,
-        })
+    events.visibleStatus && visible.length > 0
+      ? broadcastToRecipients(deps, visible, events.visibleStatus)
       : Promise.resolve(),
-    maskedStatus && hiddenOnly.length > 0
-      ? broadcastToRecipients(deps, hiddenOnly, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: profile.id,
-          statusEmoji: maskedStatus.statusEmoji,
-          statusText: maskedStatus.statusText,
-        })
+    events.hiddenStatus && hiddenOnly.length > 0
+      ? broadcastToRecipients(deps, hiddenOnly, events.hiddenStatus)
       : Promise.resolve(),
   ])
 }

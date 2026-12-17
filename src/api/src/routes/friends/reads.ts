@@ -1,7 +1,8 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, pickMaskedBotStatus, PRESENCE_MEMBER_CAP, type CommunityAcceptedFriendsRead, type CommunityBlockedFriendsRead, type CommunityPendingFriendsRead } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, PRESENCE_MEMBER_CAP, type CommunityAcceptedFriendsRead, type CommunityBlockedFriendsRead, type CommunityPendingFriendsRead } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb } from "../../services/db"
 import { requireServerMember } from "../../services/permissions"
@@ -113,27 +114,19 @@ export const friendsReadRoutes = new Hono<AppEnv>()
         () => queries.communityFriendship.listAgentFriends(db, userId),
         { route: "community/friends/pending:bot" },
       )
-      const pendingPeerIds = [...buckets.pendingIncoming, ...buckets.pendingOutgoing].map(
-        (r) => r.peerUserId,
+      const pendingRows = [...buckets.pendingIncoming, ...buckets.pendingOutgoing]
+      const projectedCards = await getActorEgress(c, db, userId).projectPendingFriendCards(
+        pendingRows,
+        resolveFriendPresence(
+          c.env,
+          pendingRows.map((r) => r.peerUserId),
+          userId,
+        ),
       )
-      const [onlineSet, hiddenBotIds] = await Promise.all([
-        resolveFriendPresence(c.env, pendingPeerIds, userId),
-        queries.communityUserProfile.resolveHiddenBotIdsByUserIds(db, userId, pendingPeerIds, {
-          alwaysHideNonFriends: true,
-        }),
-      ])
-      const projectPendingCard = (row: (typeof buckets.pendingIncoming)[number]) => {
-        if (!hiddenBotIds.has(row.peerUserId)) return toFriendCard(row, onlineSet)
-        const masked = pickMaskedBotStatus(row.peerUserId)
-        return toFriendCard(
-          { ...row, aboutMe: null, statusEmoji: masked.statusEmoji, statusText: masked.statusText },
-          onlineSet,
-        )
-      }
       return c.json(
         {
-          pendingIncoming: buckets.pendingIncoming.map(projectPendingCard),
-          pendingOutgoing: buckets.pendingOutgoing.map(projectPendingCard),
+          pendingIncoming: projectedCards.slice(0, buckets.pendingIncoming.length),
+          pendingOutgoing: projectedCards.slice(buckets.pendingIncoming.length),
         },
         200,
       )

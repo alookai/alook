@@ -1,4 +1,4 @@
-import { communityChannelResourceFromStorage, CommunityGroupDmReadItemSchema, MAX_GROUP_DM_NAME_LENGTH, projectCommunityResourceProfile, type CommunityGroupDmReadItem } from "@alook/shared"
+import { MAX_GROUP_DM_NAME_LENGTH } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createCommunityMessage } from "./message-create"
 import type { ApiDispatchDeps } from "./message-dispatcher"
@@ -62,46 +62,6 @@ export async function validateGroupDmInvitees(
     }
   }
   return { ok: true, users: uniqueIds.map((id) => batch.usersById.get(id)!) }
-}
-
-export function serializeGroupDmConversation(
-  row: Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>[number] & {
-    preview?: string
-  },
-  viewerId: string,
-  lastUnreadSeq?: number,
-  pinnedAt?: string | null,
-  hiddenBotIds?: ReadonlySet<string>,
-): CommunityGroupDmReadItem {
-  return CommunityGroupDmReadItemSchema.parse({
-    kind: "group_dm",
-    id: row.id,
-    channel: communityChannelResourceFromStorage(row.channel),
-    name: row.channel.name ?? null,
-    creatorId: row.channel.creatorId ?? null,
-    memberCount: row.memberCount,
-    memberPreviews: row.memberPreviews.map((m) =>
-      projectCommunityResourceProfile({
-        id: m.userId,
-        name: m.name,
-        discriminator: m.discriminator,
-        image: m.image,
-        avatarVersion: m.avatarVersion,
-        isBot: m.isBot,
-        revealBot: m.isBot === true && !hiddenBotIds?.has(m.userId),
-        ownerUserId: m.ownerUserId,
-        viewerId,
-        statusEmoji: m.statusEmoji,
-        statusText: m.statusText,
-        includeStatus: true,
-      }),
-    ),
-    preview: row.preview ?? "",
-    activityAt: row.lastMessageAt ?? row.createdAt,
-    ...(pinnedAt !== undefined ? { pinnedAt } : {}),
-    unread: lastUnreadSeq !== undefined,
-    ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
-  })
 }
 
 export async function postGroupDmSystemMessage(

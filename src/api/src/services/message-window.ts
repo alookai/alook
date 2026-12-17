@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, FORUM_ARCHIVE_TAG, MAX_MESSAGE_PAGE_SIZE, type CommunityContract, type CommunityMessagePosition, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, FORUM_ARCHIVE_TAG, MAX_MESSAGE_PAGE_SIZE, scopeForChannel, type CommunityContract, type CommunityMessagePosition, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveMessagePageRefs } from "./channel-ref-target"
 import {
@@ -225,6 +225,7 @@ export function communityMessagesReadFromPage(
 interface ApiEnrichMessageScope {
   channelId: string
   serverId?: string | null
+  channelType?: string | null
   isDm?: boolean
   isWorkThread?: boolean
   isForum?: boolean
@@ -351,6 +352,7 @@ async function enrichMessages(
                 childChannelType: scope.isForum ? "thread" : null,
                 initialProfileIds,
                 serverId: scope.serverId ?? null,
+                channelType: scope.channelType ?? null,
                 ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
                 ...(entryOptions?.newBoundary ? { newBoundary: entryOptions.newBoundary } : {}),
               }),
@@ -367,6 +369,7 @@ async function enrichMessages(
                 childChannelType: scope.isForum ? "thread" : null,
                 initialProfileIds,
                 serverId: scope.serverId ?? null,
+                channelType: scope.channelType ?? null,
               }),
             { route: "community/messages:batch-enrich" },
           ),
@@ -622,7 +625,10 @@ async function enrichMessages(
   )
   const relatedMessages = context.relatedMessages ?? []
   let profiles: CommunityResourceProfile[]
-  const profileMask = { viewerId: userId, serverId: scope.serverId ?? null }
+  const profileScope = scopeForChannel(userId, {
+    serverId: scope.serverId ?? null,
+    type: scope.channelType ?? null,
+  })
   if ((canEntryBatch || canBatch) && !readProfiles) {
     const initialById = new Map(initialProfiles.map((profile) => [profile.id, profile]))
     profiles = await readCommunityMessageProfiles(
@@ -632,7 +638,7 @@ async function enrichMessages(
         const missingIds = requiredIds.filter((id) => !initialById.has(id))
         const extraProfiles =
           missingIds.length > 0
-            ? await readCommunityResourceProfiles(db, missingIds, profileMask)
+            ? await readCommunityResourceProfiles(db, missingIds, profileScope)
             : []
         const merged = new Map(initialById)
         for (const profile of extraProfiles) merged.set(profile.id, profile)
@@ -645,8 +651,7 @@ async function enrichMessages(
     profiles = await readCommunityMessageProfiles(
       db,
       [...messages, ...relatedMessages],
-      readProfiles,
-      profileMask,
+      readProfiles ?? profileScope,
     )
   }
   return {
@@ -697,6 +702,7 @@ export async function readCommunityMessageWindow(
   const scope = {
     channelId,
     serverId: target.access?.channel?.serverId ?? null,
+    channelType: target.access?.channel?.type ?? target.target.kind,
     isDm: target.isDm,
     isWorkThread: target.target.kind === "work_thread",
     isForum: target.target.kind === "forum",

@@ -1,4 +1,4 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, WS_EVENTS, type CommunityContract } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, scopeForChannel, WS_EVENTS, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -47,12 +47,15 @@ async function handleHumanGet(
   if (!message) return Response.json({ error: "message not found" }, { status: 404 })
 
   let messageServerId: string | null = null
+  let messageChannelType: string | null = null
   if (typeof (db as unknown as { select?: unknown })?.select === "function") {
     const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
     if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
     messageServerId = auth.value.channel?.serverId ?? null
+    messageChannelType = auth.value.channel?.type ?? null
   } else {
     const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
+    messageChannelType = channelType ?? null
     if (channelType === "dm") {
       const auth = await requireDMAccess(db, message.channelId, userId)
       if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
@@ -72,7 +75,10 @@ async function handleHumanGet(
     }
   }
 
-  const profileMask = { viewerId: userId, serverId: messageServerId }
+  const profileScope = scopeForChannel(userId, {
+    serverId: messageServerId,
+    type: messageChannelType,
+  })
   const { prefetchedProfiles, ...payload } = await readCommunityMessageResource(
     db,
     userId,
@@ -81,6 +87,8 @@ async function handleHumanGet(
     {
       ...(message.authorId ? { authorProfileIds: [message.authorId] } : {}),
       serverId: messageServerId,
+      channelType: messageChannelType,
+      profileScope,
     },
   )
   const prefetchedById = new Map((prefetchedProfiles ?? []).map((p) => [p.id, p]))
@@ -91,15 +99,14 @@ async function handleHumanGet(
       ? async (ids) => {
           const missing = ids.filter((id) => !prefetchedById.has(id))
           const fetched =
-            missing.length > 0 ? await readCommunityResourceProfiles(db, missing, profileMask) : []
+            missing.length > 0 ? await readCommunityResourceProfiles(db, missing, profileScope) : []
           const byId = new Map(prefetchedById)
           for (const profile of fetched) byId.set(profile.id, profile)
           return ids
             .map((id) => byId.get(id))
             .filter((p): p is NonNullable<typeof p> => p !== undefined)
         }
-      : undefined,
-    profileMask,
+      : profileScope,
   )
   return writeCommunityContractJson(
     CommunityMessageReadSchema.parse({

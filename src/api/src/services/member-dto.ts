@@ -1,12 +1,8 @@
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
-  CommunityResourceProfileSchema,
-  isHiddenServerBotRow,
-  projectCommunityUserFields,
   resolveAttachmentMediaUrls,
   type CommunityMessageAttachment,
   type CommunityMessageResource,
-  type CommunityResourceProfile,
 } from "@alook/shared"
 
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -98,77 +94,6 @@ export function parseMemberSearchCursor(
     return { name: value.name, id: value.id }
   } catch {
     return null
-  }
-}
-
-export interface ApiMemberRow {
-  id: string
-  userId: string
-  role: string | null
-  userName: string | null
-  userImage: string | null
-  userAvatarVersion: number
-  discriminator: string | null
-  statusEmoji: string | null
-  statusText: string | null
-  userIsBot?: boolean
-  userOwnerUserId?: string | null
-  ownerHideMyBots?: boolean | null
-}
-
-export type ApiMappedMember = Pick<
-  CommunityResourceProfile,
-  "name" | "discriminator" | "avatar" | "avatarVersion"
-> &
-  Required<Pick<CommunityResourceProfile, "statusEmoji" | "statusText">> & {
-    id: string
-    userId: string
-    status: "online" | "offline"
-    sub: string
-    role: string
-    isCreator?: boolean
-    source?: string
-    isBot?: true
-    ownerUserId?: string
-  }
-
-export function mapMemberForApi(
-  row: ApiMemberRow,
-  viewerUserId: string,
-  opts?: {
-    botGating?: boolean
-    isCreator?: boolean
-    source?: string
-  },
-): ApiMappedMember {
-  const display = CommunityResourceProfileSchema.shape.name.parse(row.userName)
-  const projected = projectCommunityUserFields({
-    id: row.userId,
-    isBot: row.userIsBot,
-    revealBot: row.userIsBot === true && !isHiddenServerBotRow(row),
-    image: row.userImage,
-    avatarVersion: row.userAvatarVersion,
-    statusEmoji: row.statusEmoji,
-    statusText: row.statusText,
-    ownerUserId: row.userOwnerUserId,
-    viewerId: viewerUserId,
-  })
-  const isOwnBot = Boolean(opts?.botGating) && projected.ownedByViewer === true
-  return {
-    id: row.id,
-    userId: row.userId,
-    name: display,
-    discriminator: CommunityResourceProfileSchema.shape.discriminator.parse(row.discriminator),
-    avatar: projected.avatar,
-    avatarVersion: row.userAvatarVersion,
-    status: row.userId === viewerUserId ? "online" : "offline",
-    sub: "",
-    role: row.role ?? "member",
-    statusEmoji: projected.statusEmoji,
-    statusText: projected.statusText,
-    ...(opts?.isCreator !== undefined ? { isCreator: opts.isCreator } : {}),
-    ...(opts?.source !== undefined ? { source: opts.source } : {}),
-    ...(isOwnBot ? { isBot: true as const, ownerUserId: projected.ownerUserId! } : {}),
   }
 }
 

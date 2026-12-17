@@ -203,7 +203,7 @@ it.each([false, true])("keeps current actual DB profile facts on first native co
     if (name) frames.push(name)
   } }, createElement(Consumer)), { container, wrapper: ({ children }) => createElement(CommunityTestProvider, { client, registry, userId: "viewer", retainOwner: true }, children) })
   sqlite.exec("UPDATE user SET name='After',avatarVersion=2 WHERE id='former'; UPDATE community_user_profile SET about_me='After about',banner_color='blue',status_emoji=null,status_text=null WHERE user_id='former'")
-  const [fresh] = await queries.communityUserProfile.getResourceProfiles(db, ["former"])
+  const [fresh] = await queries.communityUserProfile.getResourceProfiles(db, ["former"], { kind: "viewer", viewerId: "viewer" })
   if (!fresh || fresh.aboutMe === undefined || fresh.bannerColor === undefined || fresh.statusEmoji === undefined || fresh.statusText === undefined) throw new Error("Actual DB profile facts missing")
   await act(async () => {
     projectCommunityWsEventToDb(client, { type: "community:profile.update", userId: fresh.id, name: fresh.name, discriminator: fresh.discriminator, aboutMe: fresh.aboutMe!, bannerColor: fresh.bannerColor!, kind: "human", ownerUserId: null })

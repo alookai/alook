@@ -1,11 +1,8 @@
-import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, projectCommunityResourceProfile, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
+import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { createActorEgress } from "./actor-egress"
 import { groupAttachments } from "./member-dto"
-import {
-  loadApiMessageContext,
-  mapMessageForWs,
-  readCommunityMessageProfiles,
-} from "./message-payload"
+import { loadApiMessageContext, mapMessageForWs } from "./message-payload"
 
 export interface ApiCommittedMessageStructuralOutcome {
   joinedParticipantUserIds?: string[]
@@ -492,46 +489,13 @@ export async function hydrateBrowserMessage(
   }
   const allMessages = [messageInput.message, ...(relatedContext.relatedMessages ?? [])]
   const requiredProfileIds = communityMessageProfileIds(allMessages)
-  const isGroupDmSurface = !channel.serverId && (channel.type === "group_dm" || channel.type === "thread")
-  let profiles: CommunityResourceProfile[]
-  if (
-    core.authorResourceProfile
-    && requiredProfileIds.length === 1
-    && requiredProfileIds[0] === core.authorResourceProfile.id
-  ) {
-    let authorProfile = core.authorResourceProfile
-    const shouldMaskAuthor =
-      authorProfile.kind === "bot"
-      && (isGroupDmSurface
-        || (Boolean(channel.serverId)
-          && (await queries.communityUserProfile.resolveHiddenBotIdsInServer(db, channel.serverId, [
-            { id: authorProfile.id, isBot: true, ownerUserId: authorProfile.ownerUserId ?? null },
-          ])).has(authorProfile.id)))
-    if (shouldMaskAuthor) {
-      authorProfile = projectCommunityResourceProfile({
-        id: authorProfile.id,
-        name: authorProfile.name,
-        discriminator: authorProfile.discriminator,
-        image: authorProfile.avatar,
-        avatarVersion: authorProfile.avatarVersion,
-        isBot: true,
-        revealBot: false,
-        bannerColor: authorProfile.bannerColor ?? null,
-      })
-    }
-    profiles = [authorProfile]
-  } else {
-    profiles = await readCommunityMessageProfiles(
-      db,
-      allMessages,
-      undefined,
-      channel.serverId
-        ? { viewerId: "", serverId: channel.serverId }
-        : isGroupDmSurface
-          ? { viewerId: "", alwaysHideNonFriends: true }
-          : undefined,
-    )
-  }
+  const profiles = await createActorEgress(db, "").projectCommittedMessageProfiles({
+    channel,
+    authorId: message.authorId,
+    authorResourceProfile: core.authorResourceProfile,
+    requiredProfileIds,
+    contentUserIds: core.contentUserIds,
+  })
   const messageResult = validateCommunityWsEvent({ ...messageInput, profiles }, contract)
   if (!messageResult.ok || messageResult.event.type !== WS_EVENTS.MESSAGE_CREATE) {
     throw new Error("Invalid committed message event")

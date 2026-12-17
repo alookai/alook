@@ -623,6 +623,15 @@
   ],
   "ci_contract_tests": [
     {
+      "file": "scripts/ci/contracts/actor-egress-contract.test.ts",
+      "prefixes": [
+        "src/api/src/",
+        "src/ws-do/src/",
+        "src/shared/src/community/actor-egress.ts",
+        "src/shared/src/db/queries/community/user-profile.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/adversarial-url-fixture-contract.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/src/native_command_guard.rs",

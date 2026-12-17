@@ -1,13 +1,13 @@
-import { communityChannelResourceFromStorage, CommunityMemberRelationSchema, MAX_GROUP_DM_MEMBERS, parseCommunityDmsRead, projectCommunityResourceProfile, WS_EVENTS, type CommunityDmConversationItem } from "@alook/shared"
+import { MAX_GROUP_DM_MEMBERS, parseCommunityDmsRead, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastDeliveriesSafe, broadcastToUserSafe } from "../../services/fanout"
 import {
   parseGroupDmName,
   postGroupDmSystemMessage,
-  serializeGroupDmConversation,
   validateGroupDmInvitees,
 } from "../../services/group-dm"
 import { requireChannelAccess } from "../../services/permissions"
@@ -97,82 +97,15 @@ export const usersDmsRoutes = new Hono<AppEnv>()
     )
     const pinnedAtByChannelId = new Map(pinnedRows.map((row) => [row.channelId, row.pinnedAt]))
 
-    const botCandidates = [
-      ...rows
-        .filter((r) => r.otherUserIsBot === true)
-        .map((r) => ({ id: r.otherUserId, isBot: true, ownerUserId: r.otherUserOwnerUserId ?? null })),
-      ...groupRows.flatMap((g) =>
-        g.memberPreviews
-          .filter((m) => m.isBot === true)
-          .map((m) => ({ id: m.userId, isBot: true, ownerUserId: m.ownerUserId ?? null })),
-      ),
-    ]
-    const hiddenBotIds =
-      botCandidates.length > 0
-        ? await queries.communityUserProfile.resolveHiddenBotIdsForViewer(
-            db,
-            auth.userId,
-            botCandidates,
-            { alwaysHideNonFriends: true },
-          )
-        : new Set<string>()
-
-    const dmConversations: CommunityDmConversationItem[] = rows.map((r) => ({
-      id: r.id,
-      channel: communityChannelResourceFromStorage(r.channel),
-      profile: projectCommunityResourceProfile({
-        id: r.otherUserId,
-        name: r.otherUserName,
-        discriminator: r.otherUserDiscriminator,
-        image: r.otherUserImage,
-        avatarVersion: r.otherUserAvatarVersion,
-        isBot: r.otherUserIsBot,
-        revealBot: r.otherUserIsBot === true && !hiddenBotIds.has(r.otherUserId),
-        ownerUserId: r.otherUserOwnerUserId,
-        viewerId: auth.userId,
-        statusEmoji: r.otherUserStatusEmoji,
-        statusText: r.otherUserStatusText,
-        includeStatus: true,
-      }),
-      memberships: [
-          CommunityMemberRelationSchema.parse({
-            channelId: r.id,
-            userId: auth.userId,
-            relation: "access",
-            source: r.selfSource,
-            isCreator: r.channel?.creatorId === auth.userId,
-            role: null,
-            memberId: null,
-          }),
-          CommunityMemberRelationSchema.parse({
-            channelId: r.id,
-            userId: r.otherUserId,
-            relation: "access",
-            source: r.peerSource,
-            isCreator: r.channel?.creatorId === r.otherUserId,
-            role: null,
-            memberId: null,
-          }),
-        ],
-        userId: r.otherUserId,
-        preview: "",
-        activityAt: r.lastMessageAt ?? r.createdAt,
-        pinnedAt: pinnedAtByChannelId.get(r.id) ?? null,
-        unread: unreadByChannelId.has(r.id),
-        ...(unreadByChannelId.has(r.id) ? { lastUnreadSeq: unreadByChannelId.get(r.id) } : {}),
-    }))
-
-    const groupConversations: CommunityDmConversationItem[] = groupRows.map((g) =>
-      serializeGroupDmConversation(
-        g,
-        auth.userId,
-        unreadGroupByChannelId.get(g.id),
-        pinnedAtByChannelId.get(g.id) ?? null,
-        hiddenBotIds,
-      ),
-    )
-
-    const conversations = [...dmConversations, ...groupConversations].sort((a, b) => {
+    const conversations = (
+      await getActorEgress(c, db, auth.userId).projectDmAndGroupConversations({
+        dmRows: rows,
+        groupRows,
+        unreadByChannelId,
+        unreadGroupByChannelId,
+        pinnedAtByChannelId,
+      })
+    ).sort((a, b) => {
       const aPinned = Boolean(a.pinnedAt)
       const bPinned = Boolean(b.pinnedAt)
       if (aPinned !== bPinned) return aPinned ? -1 : 1
@@ -290,22 +223,19 @@ export const usersDmsRoutes = new Hono<AppEnv>()
       created.id,
     )
     const lastMessageAt = sysMsg?.createdAt ?? created.lastMessageAt
-    const conversation = serializeGroupDmConversation(
-      {
-        id: created.id,
-        channel: {
-          ...created,
-          lastMessageAt,
-          messageCount: sysMsg ? (created.messageCount ?? 0) + 1 : created.messageCount,
-        },
-        memberCount: membersWithMeta.length,
-        memberPreviews: membersWithMeta.slice(0, 4),
+    const conversation = await getActorEgress(c, db, creatorId).projectGroupDmConversation({
+      id: created.id,
+      channel: {
+        ...created,
         lastMessageAt,
-        createdAt: created.createdAt,
-        preview: sysMsg?.content ?? "",
+        messageCount: sysMsg ? (created.messageCount ?? 0) + 1 : created.messageCount,
       },
-      creatorId,
-    )
+      memberCount: membersWithMeta.length,
+      memberPreviews: membersWithMeta.slice(0, 4),
+      lastMessageAt,
+      createdAt: created.createdAt,
+      preview: sysMsg?.content ?? "",
+    })
 
     return c.json({ conversation }, 201)
   })

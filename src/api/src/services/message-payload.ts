@@ -1,4 +1,4 @@
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type ActorVisibilityScope, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
 
@@ -76,6 +76,8 @@ export interface ApiMessageContextOptions {
   replyTarget?: { replyIds: readonly string[]; channelIds: readonly string[] }
   authorProfileIds?: readonly string[]
   serverId?: string | null
+  channelType?: string | null
+  profileScope?: ActorVisibilityScope
 }
 
 export type ApiResourceProfileReader = (
@@ -85,9 +87,9 @@ export type ApiResourceProfileReader = (
 export function readCommunityResourceProfiles(
   db: Database,
   userIds: readonly string[],
-  mask?: { viewerId: string; serverId?: string | null; alwaysHideNonFriends?: boolean },
+  scope: ActorVisibilityScope,
 ) {
-  return queries.communityUserProfile.getResourceProfiles(db, userIds, mask)
+  return queries.communityUserProfile.getResourceProfiles(db, userIds, scope)
 }
 
 function resolveReply(
@@ -364,6 +366,8 @@ export async function loadApiMessageContext(
       replyChannelIds: options.replyTarget.channelIds,
       authorProfileIds: options.authorProfileIds,
       serverId: options.serverId,
+      channelType: options.channelType,
+      profileScope: options.profileScope,
     })
     attachments = batched.attachments
     rootReactionsByMessage = batched.reactionsByMessage
@@ -379,6 +383,8 @@ export async function loadApiMessageContext(
             includeReactions: includeRootReactions,
             authorProfileIds: options.authorProfileIds,
             serverId: options.serverId,
+            channelType: options.channelType,
+            profileScope: options.profileScope,
           })
         : Promise.resolve({
             attachments: [] as MessageAttachmentRow[],
@@ -531,10 +537,12 @@ export async function loadApiMessageContext(
 export async function readCommunityMessageProfiles(
   db: Database,
   messages: readonly CommunityMessageResource[],
-  readProfiles?: ApiResourceProfileReader,
-  mask?: { viewerId: string; serverId?: string | null; alwaysHideNonFriends?: boolean },
+  source: ApiResourceProfileReader | ActorVisibilityScope,
 ) {
-  const reader = readProfiles ?? ((ids: readonly string[]) => readCommunityResourceProfiles(db, ids, mask))
+  const reader =
+    typeof source === "function"
+      ? source
+      : (ids: readonly string[]) => readCommunityResourceProfiles(db, ids, source)
   const requiredIds = communityMessageProfileIds(messages)
   const profiles = CommunityMessageResourcesSchema.shape.profiles.parse(
     await reader(requiredIds),

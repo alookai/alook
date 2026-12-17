@@ -1,6 +1,5 @@
 import {
   CommunityPresenceResultSchema,
-  type CommunityCliMemberStatus,
   type CommunityPresenceResult,
   type FriendCard,
 } from "@alook/shared"
@@ -91,13 +90,6 @@ export async function fetchOnlineUserIds(
   label: string,
 ): Promise<Set<string>> {
   return new Set((await fetchUserPresence(env, userIds, label))?.online ?? [])
-}
-
-export function toMemberStatus(row: {
-  statusEmoji: string | null
-  statusText: string | null
-}): CommunityCliMemberStatus {
-  return { emoji: row.statusEmoji ?? null, text: row.statusText ?? "" }
 }
 
 export async function resolveFriendPresence(

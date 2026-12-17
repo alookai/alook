@@ -2,6 +2,7 @@ import { CACHE_REVALIDATE, communityBotAvatarUrl, communityUserAvatarUrl, create
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"
 import {
   ensureAvatarAliasPresent,
@@ -36,14 +37,15 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
     ) {
       return c.json({ error: "not found" }, 404)
     }
-    const hiddenBotIds = await withD1Retry(
+    const isHidden = await withD1Retry(
       () =>
-        queries.communityUserProfile.resolveHiddenBotIdsForViewer(db, authUser.userId, [
+        getActorEgress(c, db, authUser.userId).isBotHidden(
+          { kind: "viewer", viewerId: authUser.userId },
           { id: botId, isBot: true, ownerUserId: state.ownerUserId },
-        ]),
+        ),
       { route: "community/bots/avatar:visibility" },
     )
-    if (hiddenBotIds.has(botId)) {
+    if (isHidden) {
       return c.json({ error: "not found" }, 404)
     }
 

@@ -30,6 +30,7 @@ import {
   type ReactionSampleRow,
   type SummarizedReaction,
 } from "./reaction";
+import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
   resolveAndParseResourceProfiles,
@@ -150,6 +151,8 @@ export async function batchLoadMessageContext(
     replyChannelIds?: readonly string[];
     authorProfileIds?: readonly string[];
     serverId?: string | null;
+    channelType?: string | null;
+    profileScope?: ActorVisibilityScope;
   },
 ): Promise<{
   attachments: BatchedAttachmentRow[];
@@ -205,10 +208,11 @@ export async function batchLoadMessageContext(
     ? mapParsedMessages(results[replyIdx] as RawBatchedMessageRow[])
     : [];
   const rawProfiles = profileIdx >= 0 ? (results[profileIdx] as JoinedResourceProfileRow[]) : [];
-  const initialProfiles = await resolveAndParseResourceProfiles(db, rawProfiles, {
-    viewerId: input.viewerId,
-    serverId: input.serverId,
-  });
+  const initialProfiles = await resolveAndParseResourceProfiles(
+    db,
+    rawProfiles,
+    input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
+  );
 
   return { attachments, reactionsByMessage, replyRows, initialProfiles };
 }
@@ -230,6 +234,8 @@ export async function batchEnrichChannelMessages(
     childChannelType: string | null;
     initialProfileIds: readonly string[];
     serverId?: string | null;
+    channelType?: string | null;
+    profileScope?: ActorVisibilityScope;
   },
 ) {
   const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
@@ -310,10 +316,11 @@ export async function batchEnrichChannelMessages(
   const latestSeqRows = results[latestSeqIdx] as Array<{ maxSeq: number | null }>;
   const latestSeq = latestSeqRows[0]?.maxSeq ?? 0;
   const rawProfiles = profileIdx >= 0 ? (results[profileIdx] as JoinedResourceProfileRow[]) : [];
-  const initialProfiles = await resolveAndParseResourceProfiles(db, rawProfiles, {
-    viewerId: input.viewerId,
-    serverId: input.serverId,
-  });
+  const initialProfiles = await resolveAndParseResourceProfiles(
+    db,
+    rawProfiles,
+    input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
+  );
 
   return {
     attachments,
@@ -345,6 +352,7 @@ export async function batchReadResourceBundle(
     contextReplyToIds?: readonly string[];
     profileServerId?: string | null;
     alwaysHideNonFriendBots?: boolean;
+    profileScope?: ActorVisibilityScope;
   },
 ) {
   const uniqueAllowedIds = [...new Set(input.allowedChannelIds.filter((id) => id.length > 0))];
@@ -478,11 +486,14 @@ export async function batchReadResourceBundle(
     ? (results[dmPeerIdx] as Array<{ channelId: string; userId: string }>)
     : [];
   const rawProfiles = profileIdx >= 0 ? (results[profileIdx] as JoinedResourceProfileRow[]) : [];
-  const initialProfiles = await resolveAndParseResourceProfiles(db, rawProfiles, {
-    viewerId: input.viewerId,
-    serverId: input.profileServerId,
-    alwaysHideNonFriends: input.alwaysHideNonFriendBots,
-  });
+  const initialProfiles = await resolveAndParseResourceProfiles(
+    db,
+    rawProfiles,
+    input.profileScope
+      ?? (input.profileServerId
+        ? { kind: "server", serverId: input.profileServerId, viewerId: input.viewerId }
+        : { kind: "viewer", viewerId: input.viewerId, alwaysHideNonFriends: input.alwaysHideNonFriendBots }),
+  );
   const contextAttachments = attIdx >= 0 ? (results[attIdx] as BatchedAttachmentRow[]) : [];
   const contextReactionsByMessage = aggIdx >= 0 && sampleIdx >= 0
     ? foldSummarizedReactions(
