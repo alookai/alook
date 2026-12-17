@@ -207,6 +207,45 @@ describe("work-threads inline HTML prompt & rules", () => {
         { kind: "text", text: "NO_REPLY" },
       ],
     })).toBe(false);
+
+    // #8133: trailing newlines, whitespace, BOM/ZWSP, backticks, search tools, and read-only CLI commands stay silent
+    for (const rawSentinel of ["NO_REPLY\n\n", "\n  NO_REPLY  \r\n\t", "`NO_REPLY`\n\n", "\uFEFFNO_REPLY\n\n", "**NO_REPLY**\n"]) {
+      expect(isSilentCompletedWorkTurn({
+        status: "completed",
+        finalText: rawSentinel,
+        blocks: [
+          { kind: "reasoning", text: "Checked context; no reply needed." },
+          { kind: "tool_call", callId: "s1", name: "Grep", category: "search", target: "NO_REPLY", status: "completed" },
+          { kind: "tool_call", callId: "c1", name: "Bash", category: "command", target: "$ALOOK_CLI channel history --target /Alook#5620/gus-uiux --limit 10", status: "completed" },
+          { kind: "tool_call", callId: "c2", name: "Bash", category: "command", target: "$ALOOK_CLI inbox pull", status: "completed" },
+          { kind: "text", text: rawSentinel },
+        ],
+      })).toBe(true);
+    }
+
+    // Mutating commands (including inbox pull --ack and shell chaining) remain non-silent
+    for (const mutatingCmd of [
+      "$ALOOK_CLI message send --target /Alook#5620/general --stdin",
+      "$ALOOK_CLI inbox pull --ack a7f2",
+      "$ALOOK_CLI channel history --target /Alook#5620/general && touch /tmp/x",
+      "rm -rf /tmp/foo",
+    ]) {
+      expect(isSilentCompletedWorkTurn({
+        status: "completed",
+        finalText: "NO_REPLY\n\n",
+        blocks: [
+          { kind: "tool_call", callId: "m1", name: "Bash", category: "command", target: mutatingCmd, status: "completed" },
+          { kind: "text", text: "NO_REPLY\n\n" },
+        ],
+      })).toBe(false);
+    }
+
+    // Real prose mentioning NO_REPLY inside a sentence is never treated as silent
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "The agent returned NO_REPLY earlier.",
+      blocks: [{ kind: "text", text: "The agent returned NO_REPLY earlier." }],
+    })).toBe(false);
   });
 
   it("rejects shell injection payloads in model, effort, runtime, and externalSessionId (RedTeam #10)", () => {

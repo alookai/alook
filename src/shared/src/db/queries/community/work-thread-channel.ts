@@ -260,6 +260,28 @@ export async function listAccessibleWorkThreadsForUser(
 ): Promise<Array<{ channelId: string; title: string; updatedAt: string }>> {
   const allowedCreatorId = await resolveWorkThreadAllowedCreatorId(db, userId);
   if (!allowedCreatorId) return [];
+  if (allowedCreatorId === userId) {
+    return db
+      .select({
+        channelId: communityChannel.id,
+        title: communityChannel.name,
+        updatedAt: workThreadMeta.updatedAt,
+      })
+      .from(workThreadMeta)
+      .innerJoin(
+        communityChannel,
+        and(
+          eq(communityChannel.id, workThreadMeta.channelId),
+          eq(communityChannel.type, "work_thread"),
+          eq(communityChannel.creatorId, userId),
+        ),
+      )
+      .where(and(
+        eq(workThreadMeta.ownerUserId, userId),
+        isNull(workThreadMeta.archivedAt),
+      ))
+      .orderBy(desc(workThreadMeta.updatedAt));
+  }
   return db
     .select({
       channelId: communityChannel.id,

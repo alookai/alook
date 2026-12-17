@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useMemo, useRef, useState } from "react"
-import type { WorkToolCallBlock, WorkTurnBlock, WorkTurnTerminalStatus } from "@alook/shared"
+import { isSilentWorkReplyText, type WorkToolCallBlock, type WorkTurnBlock, type WorkTurnTerminalStatus } from "@alook/shared"
 import { SquareSlash, Wrench } from "lucide-react"
 import { AlertCircle, Brain, Check, ChevronRight, FileText, Pencil, RotateCcw, Search, Terminal } from "@/components/icons/lucide"
 import { MessageBody } from "@/components/community/messages/markdown/message-body"
@@ -460,7 +460,9 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   const effectiveWorkspaceCwd = workspaceCwd ?? retryContext?.workspaceCwd ?? null
   const formattedTurnDuration = formatTurnDuration(durationMs)
 
-  const normalizedFallbackText = fallbackText ? stripLeadingBlankLines(fallbackText) : ""
+  const normalizedFallbackText = fallbackText && !isSilentWorkReplyText(fallbackText)
+    ? stripLeadingBlankLines(fallbackText)
+    : ""
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">

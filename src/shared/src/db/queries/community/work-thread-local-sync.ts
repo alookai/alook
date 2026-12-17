@@ -14,6 +14,7 @@ import {
   clampWorkTurnEmbed,
   hasWorkTurnEmbed,
   isSilentCompletedWorkTurn,
+  sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkAttachmentRef,
@@ -490,6 +491,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
   let assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
 
   if (hasAssistantPayload) {
+    const sanitized = sanitizeWorkTurnSilentSentinel(stripWorkTurnBlocksDetails(input.blocks), input.finalText);
     const embed: WorkTurnEmbed = clampWorkTurnEmbed({
       kind: "work_turn",
       turnId: input.turnId,
@@ -500,7 +502,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
       error: clampedError,
       ...(input.usage ? { usage: input.usage } : {}),
       ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-      blocks: stripWorkTurnBlocksDetails(input.blocks),
+      blocks: sanitized.blocks,
     });
     const assistantMessageId = nanoid();
     const retention = planWorkTurnMetaRetention(db, {
@@ -517,7 +519,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         authorId: existing.ownerUserId,
         authorKind: "bot",
         channelId: input.channelId,
-        content: input.finalText,
+        content: sanitized.finalText,
         type: "default",
         embeds: JSON.stringify([embed]),
         ...(assistantAttachmentIds.length > 0 ? { attachmentIds: assistantAttachmentIds } : {}),

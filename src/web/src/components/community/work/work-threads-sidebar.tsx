@@ -29,6 +29,7 @@ import {
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { tid } from "@/lib/community/testids"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
+import { useWorkThreadAttentionScopes } from "@/lib/community-db/work-thread-attention"
 import { toastApiError } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
 import { WorkRunningBars } from "./work-running-bars"
@@ -586,7 +587,19 @@ export function WorkThreadsSidebar({
     : null
   const activeDraftInScratch = isDraftActive && activeDraftProjectId === null
 
-  const { unreadChannelIds, markThreadSeen } = useWorkThreadUnread(threads, activeChannelId)
+  const { unreadChannelIds: localUnreadChannelIds, markThreadSeen } = useWorkThreadUnread(threads, activeChannelId)
+  const attentionScopes = useWorkThreadAttentionScopes()
+  const unreadChannelIds = useMemo<ReadonlySet<string>>(() => {
+    let extra: Set<string> | null = null
+    for (const scope of attentionScopes) {
+      if (scope.needsInput || scope.channelId === activeChannelId) continue
+      if (!(scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0)) continue
+      if (localUnreadChannelIds.has(scope.channelId)) continue
+      if (!extra) extra = new Set(localUnreadChannelIds)
+      extra.add(scope.channelId)
+    }
+    return extra ?? localUnreadChannelIds
+  }, [activeChannelId, attentionScopes, localUnreadChannelIds])
   const activeThreadsAll = useMemo(() => threads.filter((t) => !t.archivedAt), [threads])
 
   const onSelectThreadRef = useLatestRef(onSelectThread)

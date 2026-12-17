@@ -1,4 +1,4 @@
-import type { WorkTextBlock, WorkToolCallBlock, WorkTurnBlock } from "@alook/shared"
+import { isSilentWorkReplyText, type WorkTextBlock, type WorkToolCallBlock, type WorkTurnBlock } from "@alook/shared"
 
 const MAX_THOUGHT_LINE_LENGTH = 84
 const MAX_INLINE_TARGET_LENGTH = 56
@@ -116,7 +116,7 @@ export function partitionTurnBlocks(blocks: readonly WorkTurnBlock[]): WorkTurnS
       pushWork(block, i)
       continue
     }
-    if (block.text.trim().length === 0) continue
+    if (block.text.trim().length === 0 || isSilentWorkReplyText(block.text)) continue
     if (i > lastWorkIdx || isSubstantiveIntermediateReply(block.text)) {
       pushProse(block, i)
     } else {
@@ -148,7 +148,7 @@ export function formatWorkTurnCopyText(
   const visible = extractVisibleFinalText(blocks)
   if (visible) return visible
   const segments = partitionTurnBlocks(blocks)
-  if (segments.length === 0 && fallbackText?.trim()) {
+  if (segments.length === 0 && fallbackText?.trim() && !isSilentWorkReplyText(fallbackText)) {
     return fallbackText.trim()
   }
   return ""

@@ -157,5 +157,19 @@ describe("work-turn-presentation", () => {
       expect(formatWorkTurnCopyText(blocks, "fallback")).toBe(`${headingReply}\n\nFinal verified summary.`)
       expect(formatWorkTurnCopyText([], "  fallback text  ")).toBe("fallback text")
     })
+
+    it("ignores standalone NO_REPLY sentinel blocks and fallbackText across partitioning and copy text", () => {
+      const blocks: WorkTurnBlock[] = [
+        makeTool("e1", "edit", { target: "src/a.ts" }),
+        { kind: "text", text: "NO_REPLY\n\n" },
+        { kind: "text", text: "  `NO_REPLY` \r\n" },
+      ]
+      const segments = partitionTurnBlocks(blocks)
+      expect(segments.map((s) => s.kind)).toEqual(["work"])
+      expect(extractVisibleFinalText(blocks)).toBe("")
+      expect(formatWorkTurnCopyText(blocks, "NO_REPLY\n\n")).toBe("")
+      expect(formatWorkTurnCopyText([], "NO_REPLY\n\n")).toBe("")
+      expect(formatWorkTurnCopyText([], "`NO_REPLY`\n\n")).toBe("")
+    })
   })
 })
