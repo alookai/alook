@@ -40,7 +40,6 @@
     "src/web/src/components/community/bots/bot-list-controller.ts": 3,
     "src/web/src/components/community/bots/bot-memberships-sheet.tsx": 1,
     "src/web/src/components/community/bots/bot-pii-view.tsx": 1,
-    "src/web/src/components/community/bots/bot-token-usage-chart.tsx": 2,
     "src/web/src/components/community/bots/create-bot-sheet.tsx": 2,
     "src/web/src/components/community/bots/edit-bot-sheet.tsx": 1,
     "src/web/src/components/community/bots/model-field.tsx": 1,
