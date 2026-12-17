@@ -1,0 +1,43 @@
+name: IndexNow Sitemap Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate sitemap and print URLs without submitting to IndexNow"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    - cron: "30 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow-sitemap-sync
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: Submit sitemap URLs to IndexNow
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Sync sitemap.xml to IndexNow
+        env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN}" = "true" ]; then
+            node scripts/seo/submit-indexnow.mjs --dry-run
+          else
+            node scripts/seo/submit-indexnow.mjs
+          fi

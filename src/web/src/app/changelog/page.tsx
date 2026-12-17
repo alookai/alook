@@ -11,7 +11,7 @@ import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import landing from "@/components/home/landing-page.module.css";
 import styles from "./changelog.module.css";
 
-const CHANGELOG_TITLE = "Changelog — Alook";
+const CHANGELOG_TITLE = "Alook Changelog — Product Updates & Release History";
 const CHANGELOG_DESCRIPTION =
   "Track recent Alook releases across web, desktop, mobile, and the local agent connector, including workspace features, privacy filters, and CLI updates.";
 

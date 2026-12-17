@@ -76,11 +76,13 @@ describe("Agents marketing pages", () => {
     expect(relatedSection?.querySelector('a[href="/chatgpt-group-chat"]')).not.toBeNull()
     expect(relatedSection?.querySelector('a[href="/tools/agents-md-generator"]')).not.toBeNull()
     expect(relatedSection?.querySelector('a[href="/tools/mcp-config-converter"]')).not.toBeNull()
+    expect(relatedSection?.querySelector('a[href="/blog/remote-control-claude-code-and-codex-from-phone"]')).not.toBeNull()
   })
 
   it("links agent detail pages to relevant offline tools and cross-zone alternatives guides", () => {
     const expectedLinks: readonly [string, readonly string[]][] = [
-      ["claude-code", ["/tools/claude-code-session-viewer", "/tools/agents-md-generator"]],
+      ["claude-code", ["/tools/claude-code-session-viewer", "/tools/agents-md-generator", "/blog/remote-control-claude-code-and-codex-from-phone"]],
+      ["codex", ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/blog/remote-control-claude-code-and-codex-from-phone"]],
       ["cursor", ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/tools/skill-md-generator"]],
       ["opencode", ["/tools/skill-md-generator"]],
       ["grok", ["/blog/grok-bot-alternatives"]],

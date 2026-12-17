@@ -324,6 +324,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-12-16",
     sources: [
+      { label: "7 Best OpenClaw alternatives", href: "/blog/openclaw-alternatives" },
       { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
       { label: "Alook Pricing", href: "/pricing" },
       { label: "Alook Use Cases", href: "/usecases" },

@@ -54,6 +54,12 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
       title: "AGENTS.md & CLAUDE.md generator",
       description: "Generate and audit shared repo instruction files locally in your browser.",
     },
+    {
+      href: "/blog/remote-control-claude-code-and-codex-from-phone",
+      badge: "Guide",
+      title: "Remote control Claude Code from phone",
+      description: "Steer local Claude Code sessions from mobile and fix Remote Control errors.",
+    },
   ],
   codex: [
     {
@@ -73,6 +79,12 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
       badge: "Free tool",
       title: "MCP config converter",
       description: "Convert Codex config.toml MCP servers to Claude Code, Cursor, or OpenCode.",
+    },
+    {
+      href: "/blog/remote-control-claude-code-and-codex-from-phone",
+      badge: "Guide",
+      title: "Remote control Codex CLI from phone",
+      description: "Steer local Codex CLI sessions from your phone without SSH or port forwarding.",
     },
   ],
   cursor: [
