@@ -1112,6 +1112,26 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/bot-token-usage-panel-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Retryable preloadable lazy loader wrapper for BotTokenUsagePanel"
+      }
+    ],
+    "reason": "Thin dynamic-import and inline chunk-error boundary wrapper around BotTokenUsagePanel with no standalone UI surface."
+  },
+  "src/web/src/components/community/bots/bot-token-usage-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-community-shell--bots-empty",
+        "region": "Standalone Bot Usage loading skeleton used by BotListView and BotTokenUsagePanelSlot"
+      }
+    ],
+    "reason": "Extracted synchronous loading skeleton for BotTokenUsagePanel with identical layout geometry."
+  },
   "src/web/src/components/community/bots/bug-report-dialog.tsx": {
     "kind": "composition",
     "examples": [

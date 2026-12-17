@@ -11,7 +11,17 @@ const mocks = vi.hoisted(() => ({
   rememberCommunity: vi.fn(),
   capturedModContexts: [] as unknown[],
   capturedServerContexts: [] as unknown[],
+  recoverChunkLoad: vi.fn(async () => false),
+  reloadLatestBuild: vi.fn(async () => undefined),
 }))
+vi.mock("@/lib/business-schema-lifecycle", async (original) => {
+  const mod = await original<typeof import("@/lib/business-schema-lifecycle")>()
+  return {
+    ...mod,
+    recoverChunkLoadErrorFromServiceWorker: () => mocks.recoverChunkLoad(),
+    reloadBusinessDocumentForLatestBuild: () => mocks.reloadLatestBuild(),
+  }
+})
 vi.mock("next/navigation", () => ({ useRouter: () => ({push: vi.fn(), replace: vi.fn()}), useSearchParams: () => new URLSearchParams("old=1") }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({id: "viewer"}) }))
 vi.mock("@/lib/community/navigation/last-me-location", () => ({isRememberableMeLocation: () => true, setLastMeLocation: (...args: unknown[]) => mocks.rememberMe(...args)}))
@@ -233,6 +243,48 @@ describe("shared module delivery and committed route memory", () => {
       navView.unmount()
     } finally {
       vi.doUnmock("./community-me-routes-bundle")
+      consoleError.mockRestore()
+    }
+  })
+
+  it("triggers SW stale-build recovery only on chunk load errors and routes Reload through SW-aware build reload", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const onError = vi.fn()
+      function ThrowChunk(): never {
+        throw new Error("ChunkLoadError: Failed to load chunk /_next/static/chunks/1qm0vhunugxtv.js from module 533567")
+      }
+      const chunkView = render(
+        <CommunityChunkErrorBoundary resetKey="chunk" onError={onError}>
+          <ThrowChunk />
+        </CommunityChunkErrorBoundary>,
+      )
+      expect(chunkView.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+      expect(onError).toHaveBeenCalledOnce()
+      expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error)
+      expect(mocks.recoverChunkLoad).toHaveBeenCalledOnce()
+
+      fireEvent.click(chunkView.getByRole("button", { name: "Reload" }))
+      expect(mocks.reloadLatestBuild).toHaveBeenCalledOnce()
+      chunkView.unmount()
+
+      mocks.recoverChunkLoad.mockClear()
+      mocks.reloadLatestBuild.mockClear()
+
+      function ThrowRuntime(): never {
+        throw new TypeError("Cannot read properties of undefined (reading 'days')")
+      }
+      const runtimeView = render(
+        <CommunityChunkErrorBoundary resetKey="runtime">
+          <ThrowRuntime />
+        </CommunityChunkErrorBoundary>,
+      )
+      expect(runtimeView.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+      expect(mocks.recoverChunkLoad).not.toHaveBeenCalled()
+      fireEvent.click(runtimeView.getByRole("button", { name: "Reload" }))
+      expect(mocks.reloadLatestBuild).toHaveBeenCalledOnce()
+      runtimeView.unmount()
+    } finally {
       consoleError.mockRestore()
     }
   })
