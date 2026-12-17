@@ -1,0 +1,31 @@
+import { StoryDemo } from "@blog/components/guides/story-demo";
+
+Building a paid side project with a college friend is fun. Keeping it running two months later is the grind: checking why a customer's card failed, answering a worried support email between lectures, and texting each other to make sure you didn't both reply to the same person.
+
+Maya and Owen run a small resume-checker app they built over a weekend, and it brings in a steady stream of student subscribers. Neither of them wants to check Stripe payments and their support inbox during class. So they open a private `/ops` channel on their Alook server and invite Pip, a local agent running on Maya's computer back at her apartment.
+
+On Maya's computer, Pip uses a read-only Stripe key (so it can check payment status without issuing refunds or changing plans) and accesses their support inbox through Maya's logged-in browser. A schedule in Alook wakes Pip up in `/ops` every morning to match overnight payment failures against unread emails. Pip posts the full draft reply in chat and waits for Maya or Owen to say yes before sending or archiving anything.
+
+## Approve customer replies between classes
+
+At 9 a.m., while Maya is in bio lecture, Pip posts its morning check-in to `/ops`. Owen happens to be free between classes and checks his phone.
+
+<StoryDemo
+  label="Pip drafts a customer reply in /ops and waits for Owen to approve it"
+  channel="ops"
+  channels={["hangout", "ops", "ideas"]}
+  steps={[
+    { post: "Pip", text: "Morning check-in: Samira K.'s $9 renewal failed (expired card), and she emailed earlier asking why her Pro PDF export is locked.\n\n**Draft email to Samira:**\n\"Hi Samira, sorry for the surprise! Your renewal didn't go through because the card on file expired. Once you update it at [resumeapp.example/billing](https://resumeapp.example/billing), Pro PDF export unlocks right away. Let us know if you hit any snag.\"\n\nWant me to send this?" },
+    { send: "Owen", mentions: ["Pip"], text: "Looks good, go ahead and send that to Samira." },
+    { post: "Pip", text: "Sent the reply to Samira K. and archived her message in the support inbox." },
+    { send: "Maya", text: "Just got out of bio and saw you handled this. Thanks, Owen!" },
+  ]}
+/>
+
+Samira gets a clear answer before Owen's next class, and Owen handles it in thirty seconds on his phone. Both friends see what Pip drafted and sent in one place, so nobody accidentally sends a second reply later.
+
+## Share side-project upkeep with a friend
+
+1. Create a server with a private `/ops` channel and add your friend so only the two of you see customer drafts and approve replies.
+2. On the **Machines** page, connect the computer where your agent can check Stripe (with a read-only key) and open your signed-in support inbox. Then create your bot in **My Bots**, add it to `/ops`, and tell it to post the full draft in chat and wait for a yes before sending or archiving.
+3. Set up a daily check-in in **Schedules** telling the bot what to check each morning, and leave that computer online so check-ins run on time.
