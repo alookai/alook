@@ -19,13 +19,13 @@ import {
   type PanelImperativeHandle,
   type PanelSize,
 } from "react-resizable-panels"
-import { useDeferredMobileChromeReveal } from "@/hooks/use-deferred-mount"
 import { AppSurface } from "@/components/ui/app-surface"
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
+import { useStaggeredMobileInert } from "@/hooks/use-deferred-mount"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunitySurface } from "@/lib/community/navigation/community-route"
 import { cn } from "@/lib/utils"
@@ -709,7 +709,7 @@ export function CommunityShellLayout({
   const isDesktop = breakpoint === "desktop"
   const isMobileList = breakpoint === "mobile" && surface === "list"
   const isMobileDetail = breakpoint === "mobile" && surface === "detail"
-  const hideMobileChrome = useDeferredMobileChromeReveal(isMobileDetail, isMobileList)
+  const { railInert: mobileRailInert, sidebarInert: mobileSidebarInert } = useStaggeredMobileInert(isMobileDetail)
   const isInitial = breakpoint === "unknown"
   const isInitialDetail = isInitial && surface === "detail"
   const sidebarMobileActive = breakpoint === "mobile" || (isInitial && surface === "list")
@@ -753,12 +753,11 @@ export function CommunityShellLayout({
         <div
           data-community-rail
           {...shellScopeDomProps}
-          inert={isMobileDetail || isInitialDetail}
+          inert={mobileRailInert || isInitialDetail}
           aria-hidden={isMobileDetail || isInitialDetail || undefined}
           className={cn(
             shellScopeDomProps?.className,
             "flex min-h-0",
-            hideMobileChrome && "max-sm:[content-visibility:hidden]",
             isInitialDetail && "invisible sm:visible sm:contents",
           )}
         >
@@ -844,11 +843,10 @@ export function CommunityShellLayout({
                 ref={sidebarPanelRef}
                 data-slot="community-sidebar-panel-content"
                 data-community-mobile-surface={isMobileList ? "list" : undefined}
-                inert={isMobileDetail}
+                inert={mobileSidebarInert}
                 aria-hidden={isMobileDetail || undefined}
                 className={cn(
                   "relative z-1 flex min-h-0 min-w-0 flex-1 flex-col",
-                  isMobileDetail && "max-sm:[content-visibility:hidden]",
                   isInitialDetail && "max-sm:hidden",
                 )}
               >
@@ -857,7 +855,7 @@ export function CommunityShellLayout({
               {SidebarFooter && (
                 <div
                   data-slot="community-sidebar-decoration-footer"
-                  inert={isMobileDetail}
+                  inert={mobileSidebarInert}
                   aria-hidden={isMobileDetail || undefined}
                   className={cn(
                     "relative z-1 shrink-0",
@@ -924,14 +922,13 @@ export function CommunityShellLayout({
             ref={userBarOverlayRef}
             data-slot="community-user-bar-overlay"
             {...shellScopeDomProps}
-            inert={isMobileDetail}
+            inert={mobileRailInert}
             aria-hidden={isMobileDetail || undefined}
             className={cn(
               shellScopeDomProps?.className,
               "absolute bottom-0 left-0 z-10",
               isDesktop && "w-(--community-desktop-user-bar-width)",
               isInitial && "w-[calc(100%+3.5rem)] sm:w-(--community-desktop-user-bar-width)",
-              hideMobileChrome && "max-sm:[content-visibility:hidden]",
               isInitialDetail && "max-sm:hidden",
 
             )}

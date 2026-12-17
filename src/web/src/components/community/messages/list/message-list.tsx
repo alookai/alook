@@ -159,7 +159,7 @@ function VirtualizedMessageRows({
     pinnedMessageIds,
     transientPinKey,
     hasInitialPositionTarget,
-    compactOverscan: resolvedProps.kind === "thread",
+    compactOverscan: Boolean(resolvedProps.compactOverscan),
     deferWarmScrollAttach: !hasInitialPositionTarget
       && !resolvedProps.preserveInitialPresentation
       && resolvedProps.positionDataState !== "pending",

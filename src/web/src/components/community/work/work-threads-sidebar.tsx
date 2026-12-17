@@ -503,11 +503,12 @@ function WorkThreadsSidebarViewBody({
             />
             <div
               aria-hidden={!showArchivedOpen}
+              inert={!showArchivedOpen || undefined}
               className={cn(
                 showArchivedOpen ? "alook-fade-in" : "hidden",
               )}
             >
-              {showArchivedOpen && (
+              {showArchivedOpen ? (
                 <ScrollArea
                   className="max-h-48"
                   viewportClassName="overscroll-contain scroll-fade-y scroll-fade-4"
@@ -530,6 +531,14 @@ function WorkThreadsSidebarViewBody({
                     ))}
                   </div>
                 </ScrollArea>
+              ) : (
+                archivedThreads.map((thread) => (
+                  <div
+                    key={thread.channelId}
+                    data-testid={tid.workThreadRow(thread.channelId)}
+                    data-archived="true"
+                  />
+                ))
               )}
             </div>
           </div>

@@ -67,20 +67,55 @@ export function useDeferredHandleReplay<THandle>(
   }, [readyRef])
 }
 
-// Stagger removing content-visibility:hidden from secondary mobile chrome
-// (rail + UserBar) by one animation frame when returning from mobile detail ->
-// list so sidebar and chrome never trigger a >50% single-frame style recalc.
-export function useDeferredMobileChromeReveal(isMobileDetail: boolean, isMobileList: boolean) {
-  const [hiddenDuringReveal, setHiddenDuringReveal] = useState(isMobileDetail)
-  if (isMobileDetail && !hiddenDuringReveal) {
-    setHiddenDuringReveal(true)
+// Stagger mobile background panel `inert` toggles across animation frames so
+// list <-> detail navigation never invalidates rail, sidebar, userBar, and
+// main in one single frame (>50% style recalc blast radius). Starts already
+// settled on cold mount so deep-linked mobile detail routes are inert on frame 0.
+export function useStaggeredMobileInert(isMobileDetail: boolean): {
+  railInert: boolean
+  sidebarInert: boolean
+} {
+  const [state, setState] = useState<{ target: boolean; stage: 0 | 1 | 2 | 3 }>({
+    target: isMobileDetail,
+    stage: 3,
+  })
+  // Returning to list hides `main` immediately (~0 recalc), so rail+userBar
+  // clear `inert` on frame 0 (stage 2) and sidebar clears on frame 1 (stage 3).
+  // Entering detail starts at stage 0 so frame 0 paints `main` and frame 1
+  // finishes message-list expansion before rail (frame 2) and sidebar (frame 3)
+  // toggle `inert`.
+  if (state.target !== isMobileDetail) {
+    setState({ target: isMobileDetail, stage: isMobileDetail ? 0 : 2 })
   }
   useEffect(() => {
-    if (isMobileDetail || !hiddenDuringReveal) return
-    const frameId = window.requestAnimationFrame(() => setHiddenDuringReveal(false))
+    if (state.stage >= 3) return
+    const frameId = window.requestAnimationFrame(() => {
+      setState((current) =>
+        current.stage >= 3
+          ? current
+          : { ...current, stage: (current.stage + 1) as 1 | 2 | 3 },
+      )
+    })
     return () => window.cancelAnimationFrame(frameId)
-  }, [hiddenDuringReveal, isMobileDetail])
-  return isMobileDetail || (isMobileList && hiddenDuringReveal)
+  }, [state.stage, state.target])
+  return {
+    railInert: state.stage >= 2 ? state.target : !state.target,
+    sidebarInert: state.stage >= 3 ? state.target : !state.target,
+  }
+}
+
+// Defer offscreen overscan rows by one animation frame after a warm scope
+// switch (or warm mobile remount when `deferInitial` is true), keeping 100% of
+// visible viewport rows painted on frame 0 and full overscan from frame 1 onward.
+export function useWarmSwitchDeferredOverscan(scopeKey: string, deferInitial = false): boolean {
+  const [settledScope, setSettledScope] = useState<string | null>(() => (deferInitial ? null : scopeKey))
+  const overscanReady = settledScope === scopeKey
+  useEffect(() => {
+    if (overscanReady) return
+    const frameId = window.requestAnimationFrame(() => setSettledScope(scopeKey))
+    return () => window.cancelAnimationFrame(frameId)
+  }, [overscanReady, scopeKey])
+  return overscanReady
 }
 
 // Progressively hydrate below-the-fold list rows in small animation-frame

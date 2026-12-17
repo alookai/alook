@@ -36,7 +36,7 @@ export type ScrollBridgeControl = {
   getAnchorId: () => string | null
   getJumpTargetKey: () => string | null
   notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
-  shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number) => boolean
+  shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
   getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
   isInitialTailPending?: () => boolean
 }
@@ -480,9 +480,7 @@ function createScrollEngine(
       lastGeometry = { ...geo, scrollTop: writtenTop }
       return
     }
-    if (writeFence?.smooth) {
-      writeFence = null
-    }
+    if (writeFence?.smooth) writeFence = null
     lastGeometry = geo
   }
 
@@ -761,17 +759,16 @@ function createScrollEngine(
       }
       recordSyncedLayout(root, prevFirstKey, prevTailKey)
     },
-    shouldAdjustScrollPositionOnItemSizeChange(item, delta) {
+    shouldAdjustScrollPositionOnItemSizeChange(item, delta, scrollOffset) {
       const root = getRoot()
       if (!root) return false
       const change = takePreviewResize(root, item.index, delta)
-      if (!props.visible || Math.abs(delta) < 0.5) return false
-      const currentScrollTop = root.scrollTop
-      if (state.mode === "following" && lastGeometry && currentScrollTop < lastGeometry.scrollTop - 1) detach(true, "user")
-      if (state.mode !== "detached" || (props.virtualizerBridge?.getViewportHeight?.() ?? lastGeometry?.clientHeight ?? root.clientHeight) <= 0) return false
+      if (state.mode !== "detached" || !props.visible || Math.abs(delta) < 0.5 || (props.virtualizerBridge?.getViewportHeight?.() ?? lastGeometry?.clientHeight ?? root.clientHeight) <= 0) return false
+      const cutoffOffset = (props.virtualizerBridge?.getListTopOffset() ?? 0) - (scrollBookkeepingNeedsAnchor ? 0 : Math.max(0, state.anchor?.viewportOffset ?? 0))
+      const currentScrollTop = writeFence || scrollOffset == null || Math.abs(item.end - (scrollOffset - cutoffOffset)) <= 8 ? root.scrollTop : scrollOffset
       const currentFirstKey = firstMessageKeyOf(props.items)
       if (prevFirstKey !== null && currentFirstKey !== null && prevFirstKey !== currentFirstKey) return false
-      const anchorCutoff = currentScrollTop - (props.virtualizerBridge?.getListTopOffset() ?? 0) + (scrollBookkeepingNeedsAnchor ? 0 : Math.max(0, state.anchor?.viewportOffset ?? 0))
+      const anchorCutoff = currentScrollTop - cutoffOffset
       if (item.end <= anchorCutoff + 0.5) return true
       if (!change || !state.anchor || manualOriginEpoch !== epoch || !readReady || !props.active || props.entryChanged) return false
       if (props.dataState !== "ready" || props.presentPending || props.isFetchingOlder || props.isFetchingNewer) return false

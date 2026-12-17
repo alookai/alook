@@ -97,6 +97,7 @@ export type MessageListProps = {
   hoverCapable?: boolean
   embedded?: boolean
   secondary?: boolean
+  compactOverscan?: boolean
   workAgentRuntime?: string | null
 }
 

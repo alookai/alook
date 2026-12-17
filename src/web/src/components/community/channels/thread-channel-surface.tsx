@@ -335,6 +335,7 @@ export function ThreadChannelSurface({
             onOpenContextSeq: controller.openContextSeq,
             channel: displayName,
             kind: "thread",
+            compactOverscan: Boolean(splitActions),
             pinnedIds: controller.pinnedIds,
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,

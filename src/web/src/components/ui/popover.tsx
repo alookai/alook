@@ -121,6 +121,8 @@ function PopoverContent({
   alignOffset,
   collisionPadding,
   collisionAvoidance,
+  positionMethod,
+  disableAnchorTracking,
   finalFocus,
   ref,
   render,
@@ -133,6 +135,8 @@ function PopoverContent({
   alignOffset?: number
   collisionPadding?: PopoverPrimitive.Positioner.Props["collisionPadding"]
   collisionAvoidance?: PopoverPrimitive.Positioner.Props["collisionAvoidance"]
+  positionMethod?: PopoverPrimitive.Positioner.Props["positionMethod"]
+  disableAnchorTracking?: PopoverPrimitive.Positioner.Props["disableAnchorTracking"]
 }) {
   const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
   const popupRef = React.useRef<HTMLDivElement>(null)
@@ -154,6 +158,8 @@ function PopoverContent({
         alignOffset={alignOffset}
         collisionPadding={collisionPadding}
         collisionAvoidance={collisionAvoidance}
+        positionMethod={positionMethod}
+        disableAnchorTracking={disableAnchorTracking}
         style={{ zIndex: 60 }}
       >
         <PopoverPrimitive.Popup

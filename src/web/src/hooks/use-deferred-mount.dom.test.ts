@@ -2,10 +2,30 @@ import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import {
-  useDeferredMobileChromeReveal,
   useDeferredMount,
   useProgressiveRenderLimit,
+  useStaggeredMobileInert,
+  useWarmSwitchDeferredOverscan,
 } from "./use-deferred-mount"
+
+function stubRaf() {
+  const callbacks = new Map<number, FrameRequestCallback>()
+  let nextId = 1
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    const id = nextId++
+    callbacks.set(id, cb)
+    return id
+  })
+  const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    callbacks.delete(id)
+  })
+  const flush = () => {
+    const batch = [...callbacks.entries()]
+    callbacks.clear()
+    for (const [, cb] of batch) cb(performance.now())
+  }
+  return { callbacks, cancelSpy, flush }
+}
 
 function Harness({ defer }: { defer: boolean }) {
   const { mounted, focusRequested, activateNow } = useDeferredMount(defer)
@@ -37,32 +57,17 @@ describe("useDeferredMount", () => {
   it("defers across two animation frames plus post-frame idle delay and cancels pending timers on unmount", () => {
     vi.useFakeTimers()
     try {
-      const callbacks = new Map<number, FrameRequestCallback>()
-      let nextId = 1
-      vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-        const id = nextId++
-        callbacks.set(id, cb)
-        return id
-      })
-      const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-        callbacks.delete(id)
-      })
+      const { callbacks, cancelSpy, flush } = stubRaf()
 
       const view = render(createElement(Harness, { defer: true }))
       expect(screen.getByTestId("state")).toHaveAttribute("data-mounted", "false")
       expect(callbacks.size).toBe(1)
 
-      const flushOne = () => {
-        const batch = [...callbacks.entries()]
-        callbacks.clear()
-        for (const [, cb] of batch) cb(performance.now())
-      }
-
-      act(flushOne)
+      act(flush)
       expect(screen.getByTestId("state")).toHaveAttribute("data-mounted", "false")
       expect(callbacks.size).toBe(1)
 
-      act(flushOne)
+      act(flush)
       // Still deferred until the post-frame macrotask runs after paint
       expect(screen.getByTestId("state")).toHaveAttribute("data-mounted", "false")
 
@@ -78,8 +83,8 @@ describe("useDeferredMount", () => {
 
       // Unmounting while post-frame timer is pending cancels cleanly without mounting
       const cancelledAfterFrames = render(createElement(Harness, { defer: true }))
-      act(flushOne)
-      act(flushOne)
+      act(flush)
+      act(flush)
       cancelledAfterFrames.unmount()
       act(() => {
         vi.advanceTimersByTime(500)
@@ -100,46 +105,31 @@ describe("useDeferredMount", () => {
   })
 })
 
-describe("useDeferredMobileChromeReveal", () => {
+describe("useWarmSwitchDeferredOverscan", () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it("defers revealing mobile chrome by one animation frame on detail -> list and re-hides immediately on list -> detail", () => {
-    const callbacks = new Map<number, FrameRequestCallback>()
-    let nextId = 1
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextId++
-      callbacks.set(id, cb)
-      return id
-    })
-    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      callbacks.delete(id)
-    })
+  it("enables overscan immediately on initial mount and defers by one frame across warm scope switches", () => {
+    const { callbacks, cancelSpy, flush } = stubRaf()
 
-    function ChromeHarness({ detail, list }: { detail: boolean; list: boolean }) {
-      const hidden = useDeferredMobileChromeReveal(detail, list)
-      return createElement("div", { "data-testid": "chrome", "data-hidden": String(hidden) })
+    function OverscanHarness({ scopeKey }: { scopeKey: string }) {
+      const ready = useWarmSwitchDeferredOverscan(scopeKey)
+      return createElement("div", { "data-testid": "overscan", "data-ready": String(ready) })
     }
 
-    const view = render(createElement(ChromeHarness, { detail: true, list: false }))
-    expect(screen.getByTestId("chrome")).toHaveAttribute("data-hidden", "true")
+    const view = render(createElement(OverscanHarness, { scopeKey: "ch-a" }))
+    expect(screen.getByTestId("overscan")).toHaveAttribute("data-ready", "true")
+    expect(callbacks.size).toBe(0)
 
-    view.rerender(createElement(ChromeHarness, { detail: false, list: true }))
-    expect(screen.getByTestId("chrome")).toHaveAttribute("data-hidden", "true")
+    view.rerender(createElement(OverscanHarness, { scopeKey: "ch-b" }))
+    expect(screen.getByTestId("overscan")).toHaveAttribute("data-ready", "false")
     expect(callbacks.size).toBe(1)
 
-    act(() => {
-      const batch = [...callbacks.entries()]
-      callbacks.clear()
-      for (const [, cb] of batch) cb(performance.now())
-    })
-    expect(screen.getByTestId("chrome")).toHaveAttribute("data-hidden", "false")
+    act(flush)
+    expect(screen.getByTestId("overscan")).toHaveAttribute("data-ready", "true")
 
-    view.rerender(createElement(ChromeHarness, { detail: true, list: false }))
-    expect(screen.getByTestId("chrome")).toHaveAttribute("data-hidden", "true")
-
-    view.rerender(createElement(ChromeHarness, { detail: false, list: true }))
+    view.rerender(createElement(OverscanHarness, { scopeKey: "ch-c" }))
     view.unmount()
     expect(cancelSpy).toHaveBeenCalled()
   })
@@ -151,16 +141,7 @@ describe("useProgressiveRenderLimit", () => {
   })
 
   it("hydrates filtered results in animation-frame chunks, resets on query change, and expands on demand", () => {
-    const callbacks = new Map<number, FrameRequestCallback>()
-    let nextId = 1
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextId++
-      callbacks.set(id, cb)
-      return id
-    })
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      callbacks.delete(id)
-    })
+    const { flush } = stubRaf()
 
     function LimitHarness({ query, total }: { query: string; total: number }) {
       const { effectiveLimit, expandBy } = useProgressiveRenderLimit(query, total, 4, 8, 4, 3)
@@ -175,11 +156,7 @@ describe("useProgressiveRenderLimit", () => {
     const view = render(createElement(LimitHarness, { query: "pr", total: 15 }))
     expect(screen.getByTestId("limit")).toHaveAttribute("data-limit", "4")
 
-    act(() => {
-      const batch = [...callbacks.entries()]
-      callbacks.clear()
-      for (const [, cb] of batch) cb(performance.now())
-    })
+    act(flush)
     expect(screen.getByTestId("limit")).toHaveAttribute("data-limit", "8")
 
     fireEvent.click(screen.getByTestId("limit"))
@@ -188,5 +165,57 @@ describe("useProgressiveRenderLimit", () => {
     view.rerender(createElement(LimitHarness, { query: "prfl", total: 15 }))
     expect(screen.getByTestId("limit")).toHaveAttribute("data-limit", "4")
     view.unmount()
+  })
+})
+
+describe("useStaggeredMobileInert", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("starts settled on cold mount and staggers rail then sidebar across frames on transitions", () => {
+    const { callbacks, cancelSpy, flush } = stubRaf()
+
+    function InertHarness({ detail }: { detail: boolean }) {
+      const { railInert, sidebarInert } = useStaggeredMobileInert(detail)
+      return createElement("div", {
+        "data-testid": "inert-state",
+        "data-rail": String(railInert),
+        "data-sidebar": String(sidebarInert),
+      })
+    }
+
+    const view = render(createElement(InertHarness, { detail: true }))
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
+    expect(callbacks.size).toBe(0)
+
+    view.rerender(createElement(InertHarness, { detail: false }))
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
+
+    act(flush)
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+    view.rerender(createElement(InertHarness, { detail: true }))
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+    act(flush)
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+    act(flush)
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+    act(flush)
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
+    expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "true")
+
+    view.rerender(createElement(InertHarness, { detail: false }))
+    view.unmount()
+    expect(cancelSpy).toHaveBeenCalled()
   })
 })
