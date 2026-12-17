@@ -125,6 +125,7 @@ export function createWebhookFilterDraft(
 }
 
 export function isPayloadFilterDraftDirty(current: WebhookFilterDraft, initial: WebhookFilterDraft): boolean {
+  if (current.payloadRules.length === 0 && initial.payloadRules.length === 0) return false
   if (current.payloadMatch !== initial.payloadMatch || current.payloadRules.length !== initial.payloadRules.length) {
     return true
   }
@@ -142,11 +143,15 @@ export const isWebhookFilterDraftDirty = (current: WebhookFilterDraft, initial: 
 
 export function serializeWebhookFilterDraft(
   draft: WebhookFilterDraft,
+  options?: { validatePayload?: boolean; validateCoalesce?: boolean },
 ):
   | { ok: true; payloadFilter: BotWebhookPayloadFilter | null; coalesce: BotWebhookCoalesce | null }
   | { ok: false; error: string } {
+  const validatePayload = options?.validatePayload ?? true
+  const validateCoalesce = options?.validateCoalesce ?? true
+
   let payloadFilter: BotWebhookPayloadFilter | null = null
-  if (draft.payloadRules.length > 0) {
+  if (validatePayload && draft.payloadRules.length > 0) {
     const rules: BotWebhookPayloadFilterRule[] = []
     for (let i = 0; i < draft.payloadRules.length; i += 1) {
       const row = draft.payloadRules[i]!
@@ -173,7 +178,7 @@ export function serializeWebhookFilterDraft(
   let coalesce: BotWebhookCoalesce | null = null
   const trimmedWindow = draft.coalesceWindowSec.trim()
   const trimmedKeyPath = draft.coalesceKeyPath.trim()
-  if (trimmedWindow || trimmedKeyPath) {
+  if (validateCoalesce && (trimmedWindow || trimmedKeyPath)) {
     if (!trimmedWindow) {
       return { ok: false, error: `Enter a cooldown (${BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC}–${BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC}s) to group duplicates.` }
     }

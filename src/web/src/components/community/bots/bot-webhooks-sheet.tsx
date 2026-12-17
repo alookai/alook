@@ -749,8 +749,10 @@ function TriggerForm({
         const trimmedEncryptKey = feishuEncryptKey.trim()
         const allowedSenders = isIm ? parseAllowedSendersInput(allowedSendersText) : undefined
         const eventFilter = !isIm ? parseEventFilterInput(eventFilterText) : null
+        const payloadFilterDirty = !isIm && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
+        const coalesceDirty = !isIm && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
         const serializedFilters = !isIm
-          ? serializeWebhookFilterDraft(filterDraft)
+          ? serializeWebhookFilterDraft(filterDraft, { validatePayload: !webhook || payloadFilterDirty, validateCoalesce: !webhook || coalesceDirty })
           : ({ ok: true as const, payloadFilter: null, coalesce: null })
         if (!serializedFilters.ok) {
           setError(serializedFilters.error)
@@ -800,12 +802,8 @@ function TriggerForm({
           const updatePayload: BotWebhookUpdateInput = {
             ...commonFields,
             ...(!isIm && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
-            ...(!isIm && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
-              ? { payloadFilter: serializedFilters.payloadFilter }
-              : {}),
-            ...(!isIm && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
-              ? { coalesce: serializedFilters.coalesce }
-              : {}),
+            ...(payloadFilterDirty ? { payloadFilter: serializedFilters.payloadFilter } : {}),
+            ...(coalesceDirty ? { coalesce: serializedFilters.coalesce } : {}),
             ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0
               ? { signingSecret: trimmedSecret }
               : {}),

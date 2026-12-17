@@ -220,4 +220,51 @@ describe("BotWebhookFilterFields", () => {
     expect(within(badges).getByText("60s cooldown")).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookEventFilters("im_1"))).toBeNull()
   })
+
+  it("ignores match mode difference when both drafts have 0 rules and skips untouched sections during partial serialization", () => {
+    const empty = createWebhookFilterDraft()
+    expect(isPayloadFilterDraftDirty({ ...empty, payloadMatch: "any" }, empty)).toBe(false)
+    expect(isWebhookFilterDraftDirty({ ...empty, payloadMatch: "any" }, empty)).toBe(false)
+
+    // UI flow: add rule -> toggle to Any rule -> remove back to 0 rules reports clean
+    function TrackingHarness() {
+      const [eventFilterText, setEventFilterText] = useState("")
+      const [draft, setDraft] = useState<WebhookFilterDraft>(empty)
+      return (
+        <>
+          <output data-testid="payload-dirty">
+            {String(isPayloadFilterDraftDirty(draft, empty))}
+          </output>
+          <BotWebhookFilterFields
+            provider="github"
+            eventFilterText={eventFilterText}
+            onEventFilterChange={setEventFilterText}
+            draft={draft}
+            onChange={setDraft}
+            disabled={false}
+          />
+        </>
+      )
+    }
+    const view = render(<TrackingHarness />)
+    expect(view.getByTestId("payload-dirty")).toHaveTextContent("false")
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterMatch("any")))
+    expect(view.getByTestId("payload-dirty")).toHaveTextContent("true")
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
+    expect(view.getByTestId("payload-dirty")).toHaveTextContent("false")
+
+    // Untouched CLI empty-string eq/neq rule is skipped when validatePayload is false
+    const cliEmptyRuleDraft = createWebhookFilterDraft({
+      payloadFilter: { match: "all", rules: [{ path: "release.body", op: "neq", value: "" }] },
+      coalesce: { windowSec: 60, keyPath: null },
+    })
+    expect(
+      serializeWebhookFilterDraft(cliEmptyRuleDraft, { validatePayload: false, validateCoalesce: true }),
+    ).toEqual({
+      ok: true,
+      payloadFilter: null,
+      coalesce: { windowSec: 60, keyPath: null },
+    })
+  })
 })

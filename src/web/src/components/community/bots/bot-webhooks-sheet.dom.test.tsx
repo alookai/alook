@@ -1060,5 +1060,47 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_empty")))
     expect(view.getByTestId(tid.botWebhookEventFilterToggle)).toHaveAttribute("aria-expanded", "false")
     expect(view.queryByTestId(tid.botWebhookPayloadFilterAdd)).toBeNull()
+
+    // Adding a rule, toggling match to Any, and deleting back to 0 rules must not stay dirty
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterMatch("any")))
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+  })
+
+  it("allows unrelated edit submits when untouched payloadFilter has a CLI-created empty-string rule", async () => {
+    const cliWebhook = webhookItem({
+      id: "wh_cli_empty_val",
+      name: "Release Watch",
+      provider: "github",
+      payloadFilter: {
+        match: "all",
+        rules: [{ path: "release.body", op: "neq", value: "" }],
+      },
+      coalesce: { windowSec: 60, keyPath: "release.id" },
+    })
+    mocks.webhooks = [cliWebhook]
+    mocks.updateWebhook.mockResolvedValue({
+      webhook: { ...cliWebhook, name: "Release Watch Renamed" },
+    })
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_cli_empty_val")))
+    fireEvent.change(view.getByTestId(tid.botWebhookNameInput), {
+      target: { value: "Release Watch Renamed" },
+    })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_cli_empty_val", {
+        name: "Release Watch Renamed",
+      }),
+    )
+    expect(view.queryByRole("alert")).toBeNull()
   })
 })
