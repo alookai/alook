@@ -1,4 +1,8 @@
-import { ALOOK_PUBLIC_LOGO_SVG } from "@alook/shared/public-share-constants"
+import { Buffer } from "node:buffer"
+import {
+  ALOOK_PUBLIC_FAVICON_ICO_BASE64,
+  ALOOK_PUBLIC_LOGO_SVG,
+} from "@alook/shared/public-share-constants"
 import { app } from "./app"
 import {
   isServerTimingEnabled,
@@ -9,6 +13,9 @@ import { maintainAccounts } from "./services/account-maintenance/maintain"
 import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
+const PUBLIC_SHARE_FAVICON_ICO = new Uint8Array(
+  Buffer.from(ALOOK_PUBLIC_FAVICON_ICO_BASE64, "base64"),
+)
 const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})(?:\/assets\/([A-Za-z0-9._-]+))?$/
 const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})(?:\/assets\/[A-Za-z0-9._-]+)?$/
 const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
@@ -54,10 +61,12 @@ async function handlePublicShareHost(
     })
   }
   if (pathname === "/favicon.ico" && isReadMethod) {
-    return new Response(null, {
-      status: 204,
+    return new Response(request.method === "HEAD" ? null : PUBLIC_SHARE_FAVICON_ICO, {
+      status: 200,
       headers: {
+        "Content-Type": "image/x-icon",
         "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
       },
     })
   }

@@ -1,6 +1,11 @@
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { ALOOK_LOGO_SVG, renderPublicSharePageResponse, renderPublicShareUnavailableResponse } from "./public-shell.mjs";
+import {
+  ALOOK_FAVICON_ICO,
+  ALOOK_LOGO_SVG,
+  renderPublicSharePageResponse,
+  renderPublicShareUnavailableResponse,
+} from "./public-shell.mjs";
 import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
 const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
@@ -514,6 +519,17 @@ async function handleDelete(env, artifactId) {
   return json({ deleted: true });
 }
 
+function faviconResponse(method) {
+  return new Response(method === "HEAD" ? null : ALOOK_FAVICON_ICO, {
+    status: 200,
+    headers: {
+      "content-type": "image/x-icon",
+      "cache-control": "public, max-age=86400",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 async function handlePublicShareHost(request, url, env, ctx) {
   const bucket = env.PAGES_BUCKET;
   if (request.method === "GET" && url.pathname === "/robots.txt") {
@@ -523,7 +539,7 @@ async function handlePublicShareHost(request, url, env, ctx) {
     });
   }
   if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/favicon.ico") {
-    return new Response(null, { status: 204, headers: { "cache-control": "public, max-age=86400" } });
+    return faviconResponse(request.method);
   }
   if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/alook.svg") {
     return new Response(request.method === "HEAD" ? null : ALOOK_LOGO_SVG, {
@@ -632,6 +648,10 @@ async function handleContentHost(request, url, env, ctx, origins) {
   }
   const artifactId = artifactIdFromHostname(url.hostname);
   if (!artifactId) return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
+
+  if (url.pathname === "/favicon.ico") {
+    return faviconResponse(request.method);
+  }
 
   if (!isAllowedDirectFrameRequest(request, origins, url.origin)) {
     return new Response("Forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });

@@ -10,6 +10,7 @@ import {
   PUBLIC_BADGE_CSS,
   PUBLIC_BADGE_HTML,
   PUBLIC_BADGE_SCRIPT,
+  PUBLIC_FAVICON_HTML,
 } from "./public-doc-html"
 
 const ALOOK_HOME_URL = "https://alook.ai"
@@ -106,15 +107,15 @@ function commonHeaders(csp: string): Record<string, string> {
 
 export function renderPublicPageUnavailableResponse(status = 404): Response {
   const nonce = randomBytes(18).toString("base64url")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>Page unavailable · Alook</title><style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="state" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageUnavailable}"><span class="state-icon" aria-hidden="true">&#128274;</span><div><h1>Page unavailable</h1><p>This page is unavailable or sharing is turned off.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self' https://alook.ai; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>Page unavailable · Alook</title><style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="state" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageUnavailable}"><span class="state-icon" aria-hidden="true">&#128274;</span><div><h1>Page unavailable</h1><p>This page is unavailable or sharing is turned off.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self' https://alook.ai; img-src 'self' https://alook.ai data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   return new Response(html, { status, headers: commonHeaders(csp) })
 }
 
 export function renderPublicPageRateLimitedResponse(retryAfterSec: number): Response {
   const nonce = randomBytes(18).toString("base64url")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>Too many requests · Alook</title><style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="state"><span class="state-icon" aria-hidden="true">!</span><div><h1>Please try again shortly</h1><p>Too many page opens in a short time. Wait a moment and reload.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self' https://alook.ai; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>Too many requests · Alook</title><style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="state"><span class="state-icon" aria-hidden="true">!</span><div><h1>Please try again shortly</h1><p>Too many page opens in a short time. Wait a moment and reload.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self' https://alook.ai; img-src 'self' https://alook.ai data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   return new Response(html, {
     status: 429,
     headers: { ...commonHeaders(csp), "Retry-After": String(retryAfterSec) },
@@ -183,14 +184,14 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
   armFallback();
 })();`
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageFrame}" title="${escapedTitle}" src="${escapeHtml(input.directUrl)}" sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true">${ALOOK_PUBLIC_LOGO_SVG}</div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${viewerScript}${PUBLIC_BADGE_SCRIPT}</script></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageFrame}" title="${escapedTitle}" src="${escapeHtml(input.directUrl)}" sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true">${ALOOK_PUBLIC_LOGO_SVG}</div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${viewerScript}${PUBLIC_BADGE_SCRIPT}</script></body></html>`
 
   const csp = [
     "default-src 'none'",
     `script-src 'nonce-${nonce}'`,
     `style-src 'nonce-${nonce}'`,
     "font-src 'self' https://alook.ai",
-    "img-src 'self' data:",
+    "img-src 'self' https://alook.ai data:",
     "connect-src 'self'",
     `frame-src ${input.contentOrigin}`,
     "form-action 'none'",

@@ -374,6 +374,7 @@ describe("GET /p/:token public share route", () => {
       if (shareType === "page") {
         expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9_-]+'/)
         expect(csp).toMatch(/style-src 'nonce-[A-Za-z0-9_-]+'/)
+        expect(csp).toContain("img-src 'self' https://alook.ai data:")
       } else {
         expect(csp).toContain("script-src 'sha256-")
         expect(csp).toContain("style-src 'sha256-")
@@ -381,10 +382,8 @@ describe("GET /p/:token public share route", () => {
       }
 
       const html = await res.text()
-      if (shareType !== "page") {
-        expect(html).toContain('<link rel="icon" type="image/svg+xml" href="https://alook.ai/alook.svg">')
-        expect(html).toContain('<link rel="icon" href="https://alook.ai/favicon.ico">')
-      }
+      expect(html).toContain('<link rel="icon" type="image/svg+xml" href="https://alook.ai/alook.svg">')
+      expect(html).toContain('<link rel="icon" href="https://alook.ai/favicon.ico">')
       expect(html).toContain(PUBLIC_BADGE_HTML)
       expect(html).toContain('id="alook-badge-clip"')
       expect(html).not.toContain('<img src="/alook.svg"')
@@ -397,16 +396,24 @@ describe("GET /p/:token public share route", () => {
     },
   )
 
-  it("includes font-src CSP and shared badge on unavailable and rate-limited page shells", async () => {
+  it("includes font-src CSP, favicon, and shared badge on unavailable and rate-limited page shells", async () => {
     const unavailable = await app.request("https://alook.page/p/short", {}, makeEnv())
     expect(unavailable.status).toBe(404)
     expect(unavailable.headers.get("content-security-policy")).toContain("font-src 'self' https://alook.ai")
-    expect(await unavailable.text()).toContain(PUBLIC_BADGE_HTML)
+    expect(unavailable.headers.get("content-security-policy")).toContain("img-src 'self' https://alook.ai data:")
+    const unavailableHtml = await unavailable.text()
+    expect(unavailableHtml).toContain('<link rel="icon" type="image/svg+xml" href="https://alook.ai/alook.svg">')
+    expect(unavailableHtml).toContain('<link rel="icon" href="https://alook.ai/favicon.ico">')
+    expect(unavailableHtml).toContain(PUBLIC_BADGE_HTML)
 
     mocks.rate.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 })
     const limited = await app.request(`https://alook.page/p/${validToken}`, {}, makeEnv())
     expect(limited.status).toBe(429)
     expect(limited.headers.get("content-security-policy")).toContain("font-src 'self' https://alook.ai")
-    expect(await limited.text()).toContain(PUBLIC_BADGE_HTML)
+    expect(limited.headers.get("content-security-policy")).toContain("img-src 'self' https://alook.ai data:")
+    const limitedHtml = await limited.text()
+    expect(limitedHtml).toContain('<link rel="icon" type="image/svg+xml" href="https://alook.ai/alook.svg">')
+    expect(limitedHtml).toContain('<link rel="icon" href="https://alook.ai/favicon.ico">')
+    expect(limitedHtml).toContain(PUBLIC_BADGE_HTML)
   })
 })
