@@ -4,11 +4,27 @@ import remarkGfm from "remark-gfm"
 import remarkBreaks from "remark-breaks"
 import type { Root } from "mdast"
 import { formatHandle } from "./discriminator"
-import type { MentionCandidate, MentionType } from "./community-mentions"
+import {
+  isMentionEndBoundary,
+  isMentionStartBoundary,
+  type MentionCandidate,
+  type MentionType,
+} from "./community-mentions"
 import remarkCjkFriendly from "remark-cjk-friendly"
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough"
 import remarkMath from "remark-math"
 import { chatSyntaxPlugin, type MentionNode } from "./chat-syntax-plugin"
+import {
+  AUTOLINK_START_RE,
+  collectTopLevelFencedCodeBlock,
+  findMatchingBacktickClose,
+  getCodeFenceOpener,
+  isHorizontalSpace,
+  matchSimpleLink,
+  skipLeadingIndent,
+  skipLiteralBracket,
+  splitLfLinesFailClosed,
+} from "./chat-markdown-scan"
 
 // Disable legacy CommonMark constructs that frequently misparse ordinary chat
 // prose and pasted code:
@@ -47,8 +63,153 @@ export const chatMarkdownProcessor = unified()
   .use(remarkMath, { singleDollarTextMath: false })
   .freeze()
 
-function parsedMentions(content: string): MentionNode[] {
-  if (!content.includes("@")) return []
+const DISCRIMINATOR_CANDIDATE_RE = /#\d{4}/
+const EMAIL_LOCAL_CHAR_RE = /[A-Za-z0-9._+-]/
+const CONTAINER_PREFIX_RE = /^(?:>|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$))/
+
+function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
+  if (line.includes("\\") || line.includes("<") || line.includes("|")) return false
+  const n = line.length
+  let lastMentionEnd = -1
+  let sawEmailInToken = false
+  let nextHash = -2
+  let nextAt = -2
+  let i = 0
+
+  while (i < n) {
+    const c = line.charCodeAt(i)
+    if (c <= 32) {
+      sawEmailInToken = false
+      i += 1
+      continue
+    }
+    if (c === 96) {
+      let run = 0
+      while (i + run < n && line.charCodeAt(i + run) === 96) run += 1
+      const closeEnd = findMatchingBacktickClose(line, i + run, run)
+      if (closeEnd === -1) return false
+      i = closeEnd
+      continue
+    }
+    if (c === 91) {
+      if (i > 0 && line.charCodeAt(i - 1) === 33) return false
+      const link = matchSimpleLink(line, i)
+      if (link) { i = link.end; continue }
+      const litEnd = skipLiteralBracket(line, i)
+      if (litEnd === -1) return false
+      i = litEnd
+      continue
+    }
+    if ((c === 104 || c === 72 || c === 119 || c === 87) && AUTOLINK_START_RE.test(line.slice(i, i + 8))) {
+      let end = i + 4
+      while (end < n && line.charCodeAt(end) > 32) {
+        const ch = line.charCodeAt(end)
+        if (ch === 64 || ch === 96 || ch === 91) return false
+        end += 1
+      }
+      i = end
+      continue
+    }
+    if (c === 64) {
+      if (i === lastMentionEnd || sawEmailInToken) return false
+      const prev = i > 0 ? line[i - 1]! : ""
+      const prevIsEmailLocal = prev.length > 0 && EMAIL_LOCAL_CHAR_RE.test(prev)
+      if (prevIsEmailLocal) sawEmailInToken = true
+      if (prev === "_") return false
+      if (prev !== "/" && isMentionStartBoundary(line.slice(Math.max(0, i - 2), i))) {
+        if (nextHash !== -1 && nextHash <= i) nextHash = line.indexOf("#", i + 1)
+        if (nextAt !== -1 && nextAt <= i) nextAt = line.indexOf("@", i + 1)
+        const hash = nextHash
+        if (hash !== -1 && (nextAt === -1 || hash < nextAt) && hash > i + 1 && !isHorizontalSpace(line.charCodeAt(hash - 1))) {
+          let d = hash + 1
+          while (d < n && line.charCodeAt(d) >= 48 && line.charCodeAt(d) <= 57) d += 1
+          if (d - (hash + 1) >= 4) {
+            const name = line.slice(i + 1, hash)
+            if (name.includes("[") || name.includes("]") || name.includes("`")) return false
+            if (d < n && line.charCodeAt(d) === 95) return false
+            if (isMentionEndBoundary(line.slice(d, d + 2))) {
+              if (prevIsEmailLocal && name.includes(".")) return false
+              mentions.push({ type: "mention", value: `@${name}`, everyone: false, discriminator: line.slice(hash + 1, d) })
+              lastMentionEnd = d
+              i = d
+              continue
+            }
+            if (AUTOLINK_START_RE.test(line.slice(d, d + 8))) return false
+          }
+        }
+        if (line.startsWith("@everyone", i)) {
+          const endPos = i + 9
+          if (endPos < n && line.charCodeAt(endPos) === 95) return false
+          if (isMentionEndBoundary(line.slice(endPos, endPos + 2))) {
+            if (endPos < n && (line.charCodeAt(endPos) === 64 || (line.charCodeAt(endPos) === 46 && prevIsEmailLocal))) {
+              return false
+            }
+            mentions.push({ type: "mention", value: "@everyone", everyone: true })
+            lastMentionEnd = -1
+            i = endPos
+            continue
+          }
+          if (AUTOLINK_START_RE.test(line.slice(endPos, endPos + 8))) return false
+        }
+      }
+    }
+    i += 1
+  }
+  return true
+}
+
+function scanChatMentionsFast(content: string): MentionNode[] | null {
+  if (content.includes("$$") || content.includes("[^") || content.includes("[[> ")) return null
+  const lines = splitLfLinesFailClosed(content)
+  if (!lines) return null
+
+  let lastAtLine = lines.length - 1
+  while (lastAtLine > 0 && !lines[lastAtLine]!.includes("@")) lastAtLine -= 1
+
+  const mentions: MentionNode[] = []
+  let idx = 0
+  while (idx <= lastAtLine) {
+    const line = lines[idx]!
+    const indent = skipLeadingIndent(line, 0, line.length)
+    if ((line.includes("```") || line.includes("~~~")) && CONTAINER_PREFIX_RE.test(line.slice(indent))) {
+      return null
+    }
+    const fence = getCodeFenceOpener(line, indent)
+    if (fence) {
+      if (indent > 0) return null
+      idx = collectTopLevelFencedCodeBlock(lines, idx + 1, fence.charCode, fence.len)
+      continue
+    }
+    if (line.includes("@")) {
+      if (!scanMentionLine(line, mentions)) return null
+    } else if (line.includes("\\")) {
+      return null
+    } else if (line.includes("`") || line.includes("[")) {
+      for (let i = 0; i < line.length; ) {
+        const c = line.charCodeAt(i)
+        if (c === 96) {
+          let run = 0
+          while (i + run < line.length && line.charCodeAt(i + run) === 96) run += 1
+          const closeEnd = findMatchingBacktickClose(line, i + run, run)
+          if (closeEnd === -1) return null
+          i = closeEnd
+        } else if (c === 91) {
+          const link = matchSimpleLink(line, i)
+          if (link) { i = link.end; continue }
+          const litEnd = skipLiteralBracket(line, i)
+          if (litEnd === -1) return null
+          i = litEnd
+        } else {
+          i += 1
+        }
+      }
+    }
+    idx += 1
+  }
+  return mentions
+}
+
+function parsedMentionsViaAst(content: string): MentionNode[] {
   const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
   const mentions: MentionNode[] = []
   function visit(node: { type: string; children?: unknown[] }): void {
@@ -61,7 +222,10 @@ function parsedMentions(content: string): MentionNode[] {
   return mentions
 }
 
-const DISCRIMINATOR_CANDIDATE_RE = /#\d{4}/
+function parsedMentions(content: string): MentionNode[] {
+  if (!content.includes("@")) return []
+  return scanChatMentionsFast(content) ?? parsedMentionsViaAst(content)
+}
 
 export function detectChatMentionType(content: string): MentionType | undefined {
   if (!content.includes("@everyone")) return undefined

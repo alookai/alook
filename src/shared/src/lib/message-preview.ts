@@ -17,7 +17,23 @@ import {
 } from "../community/forward"
 import { truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
-import { replaceHtmlPreviewMarkers, type HtmlPreviewAttachment } from "./html-preview"
+import {
+  AUTOLINK_START_RE,
+  collectTopLevelFencedCodeBlock,
+  findMatchingBacktickClose,
+  getCodeFenceOpener,
+  isHorizontalSpace,
+  matchSimpleLink,
+  skipLeadingIndent,
+  skipLiteralBracket,
+  splitLfLinesFailClosed,
+} from "./chat-markdown-scan"
+import {
+  isHtmlPreviewFile,
+  MAX_HTML_PREVIEW_BYTES,
+  replaceHtmlPreviewMarkers,
+  type HtmlPreviewAttachment,
+} from "./html-preview"
 import { REDACTED } from "./redaction"
 
 export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
@@ -131,13 +147,12 @@ function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 }
 
-function skipHorizontalSpaces(input: string, pos: number, end: number): number {
-  while (pos < end && (input[pos] === " " || input[pos] === "\t")) pos += 1
-  return pos
+function isAsciiAlphaNum(code: number): boolean {
+  return isAsciiLetter(code) || (code >= 48 && code <= 57)
 }
 
 function skipOptionalBracketArg(input: string, pos: number, end: number): number | null {
-  const start = skipHorizontalSpaces(input, pos, end)
+  const start = skipLeadingIndent(input, pos, end)
   if (start >= end || input[start] !== "[") return pos
   let i = start + 1
   while (i < end) {
@@ -155,7 +170,7 @@ function skipOptionalBracketArg(input: string, pos: number, end: number): number
 }
 
 function skipBalancedGroup(input: string, pos: number, end: number, depth: number): number | null {
-  let i = skipHorizontalSpaces(input, pos, end)
+  let i = skipLeadingIndent(input, pos, end)
   if (i >= end || input[i] !== "{") return null
   let level = 0
   while (i < end) {
@@ -225,7 +240,7 @@ function unwrapKatexSegment(
         const afterColor = skipBalancedGroup(input, afterOpt, end, depth)
         if (afterColor === null) return null
         state.hasStylingMacro = true
-        i = skipHorizontalSpaces(input, afterColor, end)
+        i = skipLeadingIndent(input, afterColor, end)
         continue
       }
       if (KATEX_ONE_COLOR_BODY_MACROS.has(macro) || KATEX_TWO_COLOR_BODY_MACROS.has(macro)) {
@@ -236,7 +251,7 @@ function unwrapKatexSegment(
           cursor = skipBalancedGroup(input, cursor, end, depth)
           if (cursor === null) return null
         }
-        cursor = skipHorizontalSpaces(input, cursor, end)
+        cursor = skipLeadingIndent(input, cursor, end)
         if (cursor >= end || input[cursor] !== "{") return null
         state.hasStylingMacro = true
         const afterBody = unwrapKatexSegment(input, cursor + 1, end, true, depth + 1, inTextMode, state)
@@ -245,7 +260,7 @@ function unwrapKatexSegment(
         continue
       }
       if (KATEX_TEXT_MACROS.has(macro) || KATEX_MATH_STYLE_MACROS.has(macro)) {
-        const cursor = skipHorizontalSpaces(input, i, end)
+        const cursor = skipLeadingIndent(input, i, end)
         if (cursor >= end || input[cursor] !== "{") return null
         state.hasStylingMacro = true
         const nextTextMode = inTextMode || KATEX_TEXT_MACROS.has(macro)
@@ -256,13 +271,13 @@ function unwrapKatexSegment(
       }
       if (KATEX_SIZE_MACROS.has(macro)) {
         state.hasStylingMacro = true
-        i = skipHorizontalSpaces(input, i, end)
+        i = skipLeadingIndent(input, i, end)
         continue
       }
       const symbol = KATEX_SYMBOL_MACROS[macro]
       if (symbol !== undefined) {
         state.out.push(symbol)
-        i = skipHorizontalSpaces(input, i, end)
+        i = skipLeadingIndent(input, i, end)
         continue
       }
       return null
@@ -325,6 +340,316 @@ function attachmentText(attachment: HtmlPreviewAttachment): string {
   return attachment.name ? `${label}: ${attachment.name}` : label
 }
 
+const PREVIEW_PLAIN_TRIGGER_RE = /[*_`[\\&\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFEFF]|~~|\|\||\$\$|<[^><\s]+[:@]/
+const PREVIEW_INLINE_BAIL_RE = /[\\|]|\$\$|!\[|<[^><\s]+[:@]|&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/
+const PREVIEW_TASK_LIST_PREFIX_RE = /^\[[ xX]\][ \t]+(?=\S)/
+const PREVIEW_NESTED_BLOCK_RE = /^(?:```|~~~|\$\$|>|#{1,6}(?:[ \t]|$)|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$))/
+const PREVIEW_COLON_TABLE_SEP_RE = /^:?-+:?$/
+const UNICODE_LETTER_OR_DIGIT_RE = /^[\p{L}\p{N}]$/u
+const DELIM_INNER_DISALLOWED_RE = /[*~`\\[<@]|\$\$|https?:\/\/|www\./i
+
+function isThematicBreak(line: string, indent: number): boolean {
+  if (indent >= line.length) return false
+  const marker = line.charCodeAt(indent)
+  if (marker !== 45 && marker !== 42 && marker !== 95) return false
+  let count = 0
+  for (let i = indent; i < line.length; i += 1) {
+    const c = line.charCodeAt(i)
+    if (c === marker) count += 1
+    else if (!isHorizontalSpace(c)) return false
+  }
+  return count >= 3
+}
+
+function isColonTableSep(line: string, indent: number): boolean {
+  if (!line.includes(":")) return false
+  let end = line.length
+  while (end > indent && isHorizontalSpace(line.charCodeAt(end - 1))) end -= 1
+  return PREVIEW_COLON_TABLE_SEP_RE.test(line.slice(indent, end))
+}
+
+function matchAtxHeading(line: string, indent: number): string | null {
+  let h = 0
+  while (indent + h < line.length && h < 7 && line.charCodeAt(indent + h) === 35) h += 1
+  if (h < 1 || h > 6) return null
+  const after = indent + h
+  if (after < line.length && !isHorizontalSpace(line.charCodeAt(after))) return null
+  return line.slice(skipLeadingIndent(line, after))
+}
+
+function matchOrderedList(line: string, indent: number): { num: string; body: string } | null {
+  let d = indent
+  while (d < line.length && d - indent < 9 && line.charCodeAt(d) >= 48 && line.charCodeAt(d) <= 57) d += 1
+  if (d === indent || d >= line.length) return null
+  const delim = line.charCodeAt(d)
+  if (delim !== 46 && delim !== 41) return null
+  const after = d + 1
+  if (after < line.length && !isHorizontalSpace(line.charCodeAt(after))) return null
+  return { num: line.slice(indent, d), body: line.slice(skipLeadingIndent(line, after)) }
+}
+
+function hasLineBlockTrigger(content: string): boolean {
+  let i = 0
+  const n = content.length
+  while (i < n) {
+    const p = skipLeadingIndent(content, i, n)
+    if (p < n) {
+      const c = content.charCodeAt(p)
+      if (c === 35 || c === 62 || c === 45 || c === 43 || c === 124 || c === 58) return true
+      if (c >= 48 && c <= 57) {
+        let d = p
+        while (d < n && d - p < 9 && content.charCodeAt(d) >= 48 && content.charCodeAt(d) <= 57) d += 1
+        if (d < n && (content.charCodeAt(d) === 46 || content.charCodeAt(d) === 41)) {
+          const after = d + 1
+          if (after === n || isHorizontalSpace(content.charCodeAt(after)) || content.charCodeAt(after) === 10 || content.charCodeAt(after) === 13) {
+            return true
+          }
+        }
+      }
+    }
+    while (i < n && content.charCodeAt(i) !== 10 && content.charCodeAt(i) !== 13) i += 1
+    if (i < n && content.charCodeAt(i) === 13) i += 1
+    if (i < n && content.charCodeAt(i) === 10) i += 1
+  }
+  return false
+}
+
+function stripTrailingAtxHashes(text: string): string {
+  let end = text.length
+  while (end > 0 && isHorizontalSpace(text.charCodeAt(end - 1))) end -= 1
+  let h = end
+  while (h > 0 && text.charCodeAt(h - 1) === 35) h -= 1
+  return h < end && (h === 0 || isHorizontalSpace(text.charCodeAt(h - 1))) ? text.slice(0, h).trim() : text.slice(0, end).trim()
+}
+
+function isLetterOrDigitAt(text: string, index: number, backward: boolean): boolean {
+  const code = text.charCodeAt(index)
+  if (code < 128) return isAsciiAlphaNum(code)
+  let ch = text[index]!
+  if (backward && code >= 0xdc00 && code <= 0xdfff && index > 0 && text.charCodeAt(index - 1) >= 0xd800 && text.charCodeAt(index - 1) <= 0xdbff) {
+    ch = text.slice(index - 1, index + 1)
+  } else if (!backward && code >= 0xd800 && code <= 0xdbff && index + 1 < text.length && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
+    ch = text.slice(index, index + 2)
+  }
+  return UNICODE_LETTER_OR_DIGIT_RE.test(ch)
+}
+
+function findSimpleDelimitedClose(text: string, openPos: number, delim: string): number {
+  const len = delim.length
+  const ch = text.charCodeAt(openPos)
+  if (openPos + len >= text.length || !isLetterOrDigitAt(text, openPos + len, false)) return -1
+  const closeIdx = text.indexOf(delim, openPos + len)
+  if (closeIdx <= 0 || !isLetterOrDigitAt(text, closeIdx - 1, true)) return -1
+  if (closeIdx + len < text.length && text.charCodeAt(closeIdx + len) === ch) return -1
+  return DELIM_INNER_DISALLOWED_RE.test(text.slice(openPos + len, closeIdx)) ? -1 : closeIdx
+}
+
+function projectInlineFast(text: string): string | null {
+  if (text.length === 0) return ""
+  if (PREVIEW_INLINE_BAIL_RE.test(text)) return null
+  if (!/[*_`[~]/.test(text)) return text
+
+  const n = text.length
+  let nextHash = -2
+  let out = ""
+  let plainStart = 0
+  let i = 0
+  const flush = (end: number) => { if (end > plainStart) out += text.slice(plainStart, end) }
+
+  while (i < n) {
+    const c = text.charCodeAt(i)
+    if (c === 96) {
+      let run = 0
+      while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
+      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      if (closeEnd === -1) return null
+      flush(i)
+      let inner = text.slice(i + run, closeEnd - run)
+      if (inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ") && inner.trim().length > 0) inner = inner.slice(1, -1)
+      out += inner
+      i = closeEnd
+      plainStart = i
+      continue
+    }
+    if (c === 91) {
+      const link = matchSimpleLink(text, i)
+      if (link) {
+        flush(i)
+        out += link.label
+        i = link.end
+        plainStart = i
+        continue
+      }
+      const litEnd = skipLiteralBracket(text, i)
+      if (litEnd === -1) return null
+      i = litEnd
+      continue
+    }
+    if ((c === 104 || c === 72 || c === 119 || c === 87) && AUTOLINK_START_RE.test(text.slice(i, i + 8))) {
+      let end = i + 4
+      while (end < n && text.charCodeAt(end) > 32) {
+        const ch = text.charCodeAt(end)
+        if (ch === 42 || ch === 95 || ch === 126 || ch === 96 || ch === 91 || ch === 93) return null
+        end += 1
+      }
+      i = end
+      continue
+    }
+    if (c === 42 || (c === 126 && i + 1 < n && text.charCodeAt(i + 1) === 126)) {
+      let run = 0
+      while (i + run < n && text.charCodeAt(i + run) === c) run += 1
+      if (run > 2) return null
+      const closeIdx = findSimpleDelimitedClose(text, i, c === 42 ? (run === 2 ? "**" : "*") : "~~")
+      if (closeIdx === -1) return null
+      const rendered = projectInlineFast(text.slice(i + run, closeIdx))
+      if (rendered === null) return null
+      flush(i)
+      out += rendered
+      i = closeIdx + run
+      plainStart = i
+      continue
+    }
+    if (c === 95) {
+      if (!isAsciiAlphaNum(i > 0 ? text.charCodeAt(i - 1) : -1) || !isAsciiAlphaNum(i + 1 < n ? text.charCodeAt(i + 1) : -1)) return null
+    } else if (c === 64) {
+      if (nextHash !== -1 && nextHash <= i) nextHash = text.indexOf("#", i + 1)
+      if (nextHash !== -1) {
+        for (let k = i + 1; k < nextHash; k += 1) {
+          const ch = text.charCodeAt(k)
+          if (ch === 64) break
+          if (ch === 42 || ch === 95 || ch === 126 || ch === 96 || ch === 91 || ch === 93) return null
+        }
+      }
+    }
+    i += 1
+  }
+  flush(n)
+  return out
+}
+
+function projectMarkdownPreviewFast(
+  content: string,
+  attachments?: readonly HtmlPreviewAttachment[],
+): string | null {
+  if (content.length === 0) return ""
+  if (content.includes("\0")) return null
+  if (
+    content.includes("[alook-html-preview]")
+    && attachments?.some((a) => Boolean(a.id) && isHtmlPreviewFile(a.name, a.contentType) && (a.sizeBytes == null || a.sizeBytes <= MAX_HTML_PREVIEW_BYTES))
+  ) {
+    return null
+  }
+  if (!PREVIEW_PLAIN_TRIGGER_RE.test(content) && !hasLineBlockTrigger(content)) return content
+
+  const lines = splitLfLinesFailClosed(content)
+  if (!lines) return null
+
+  const out: string[] = []
+  let idx = 0
+  let prevWasParagraph = false
+  let prevWasBlockquote = false
+  let prevWasList = false
+  let prevListIndent = -1
+  const resetBlocks = () => { prevWasParagraph = false; prevWasList = false; prevListIndent = -1 }
+
+  while (idx < lines.length) {
+    const line = lines[idx]!
+    if (line.trim().length === 0) {
+      resetBlocks()
+      prevWasBlockquote = false
+      idx += 1
+      continue
+    }
+
+    const indent = skipLeadingIndent(line, 0, line.length)
+    const firstCode = indent < line.length ? line.charCodeAt(indent) : -1
+    if (prevWasBlockquote && firstCode !== 62) return null
+
+    const fence = getCodeFenceOpener(line, indent)
+    if (fence) {
+      if (indent > 0) return null
+      const info = line.slice(indent + fence.len)
+      if (info.includes("\\") || info.includes("&")) return null
+      const bodyLines: string[] = []
+      idx = collectTopLevelFencedCodeBlock(lines, idx + 1, fence.charCode, fence.len, bodyLines)
+      const lang = info.replace(/^[ \t]+/, "").split(/[ \t]+/, 1)[0]?.toLowerCase() ?? ""
+      out.push(lang === "mermaid" ? "Diagram" : `Code: ${bodyLines.join("\n")}`)
+      resetBlocks()
+      continue
+    }
+
+    if (isColonTableSep(line, indent)) return null
+    if (isThematicBreak(line, indent)) { resetBlocks(); idx += 1; continue }
+
+    if (firstCode === 35) {
+      const headingBody = matchAtxHeading(line, indent)
+      if (headingBody !== null) {
+        const rendered = projectInlineFast(stripTrailingAtxHashes(headingBody))
+        if (rendered === null) return null
+        if (rendered) out.push(rendered)
+        resetBlocks()
+        idx += 1
+        continue
+      }
+    }
+
+    if (firstCode === 62) {
+      let inner = line.slice(indent + 1)
+      if (inner.startsWith(" ")) inner = inner.slice(1)
+      const innerIndent = skipLeadingIndent(inner, 0, inner.length)
+      if (
+        PREVIEW_NESTED_BLOCK_RE.test(inner.slice(innerIndent))
+        || isThematicBreak(inner, innerIndent)
+        || isColonTableSep(inner, innerIndent)
+      ) {
+        return null
+      }
+      const rendered = projectInlineFast(inner)
+      if (rendered === null) return null
+      if (rendered) out.push(rendered)
+      resetBlocks()
+      prevWasBlockquote = true
+      idx += 1
+      continue
+    }
+
+    const isUnordered =
+      (firstCode === 45 || firstCode === 42 || firstCode === 43)
+      && (indent + 1 === line.length || isHorizontalSpace(line.charCodeAt(indent + 1)))
+    const ordered = isUnordered ? null : matchOrderedList(line, indent)
+    if (isUnordered || (ordered && (!prevWasParagraph || (ordered.num === "1" && ordered.body.trim().length > 0)))) {
+      if ((prevWasList && indent !== prevListIndent) || line.slice(0, indent).includes("\t")) return null
+      const rawInner = isUnordered ? line.slice(skipLeadingIndent(line, indent + 1)) : ordered!.body
+      if (
+        rawInner.trim().length === 0
+        || rawInner.startsWith("[\t")
+        || /^\[[ xX]\][ \t]*$/.test(rawInner)
+        || PREVIEW_NESTED_BLOCK_RE.test(rawInner)
+        || isThematicBreak(rawInner, 0)
+      ) {
+        return null
+      }
+      const rendered = projectInlineFast(rawInner.replace(PREVIEW_TASK_LIST_PREFIX_RE, ""))
+      if (rendered === null) return null
+      if (rendered) out.push(rendered)
+      prevWasParagraph = false
+      prevWasList = true
+      prevListIndent = indent
+      idx += 1
+      continue
+    }
+
+    if (prevWasList) return null
+    const rendered = projectInlineFast(line)
+    if (rendered === null) return null
+    if (rendered) out.push(rendered)
+    prevWasParagraph = true
+    idx += 1
+  }
+
+  return out.join(" ")
+}
+
 export function messagePreviewText(message: MessagePreviewInput): string {
   if (message.approval) return "Friend request"
   if (message.botCreation) return "Bot creation request"
@@ -340,9 +665,17 @@ export function messagePreviewText(message: MessagePreviewInput): string {
   }
   const forwarded = message.forwarded ?? extractForwardedMessageFromEmbeds(message.embeds).card
   const content = message.content ?? ""
-  const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
-  const selected = replaceHtmlPreviewMarkers(tree, { text: content, attachments: message.attachments })
-  const text = readableNode(tree as TextNode)
+  const fastText = projectMarkdownPreviewFast(content, message.attachments)
+  let text: string
+  let selected: Map<string, HtmlPreviewAttachment>
+  if (fastText !== null) {
+    text = fastText
+    selected = new Map()
+  } else {
+    const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
+    selected = replaceHtmlPreviewMarkers(tree, { text: content, attachments: message.attachments })
+    text = readableNode(tree as TextNode)
+  }
   if (forwarded) {
     const cleanComment = text.replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
     const forwardSummary = formatForwardedMessagePreview(forwarded).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
