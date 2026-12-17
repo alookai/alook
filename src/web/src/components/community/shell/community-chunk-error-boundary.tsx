@@ -4,9 +4,9 @@ import { Component, type ErrorInfo, type ReactNode } from "react"
 import { AlertCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import {
+  discoverDocumentUpdate,
   isChunkLoadError,
-  recoverChunkLoadErrorFromServiceWorker,
-  reloadBusinessDocumentForLatestBuild,
+  reloadForLatestDocument,
 } from "@/lib/business-schema-lifecycle"
 
 type CommunityChunkErrorBoundaryProps = {
@@ -48,7 +48,7 @@ export class CommunityChunkErrorBoundary extends Component<
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     this.props.onError?.(error, errorInfo)
     if (isChunkLoadError(error)) {
-      void recoverChunkLoadErrorFromServiceWorker()
+      void discoverDocumentUpdate()
     }
   }
 
@@ -58,7 +58,7 @@ export class CommunityChunkErrorBoundary extends Component<
   }
 
   private handleReload = () => {
-    void reloadBusinessDocumentForLatestBuild()
+    void reloadForLatestDocument()
   }
 
   override render() {

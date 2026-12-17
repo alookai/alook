@@ -8,6 +8,10 @@ export type WorkThreadPromptRestorePayload = {
 const pendingPromptRestores = new Map<string, WorkThreadPromptRestorePayload>()
 const promptRestoreListeners = new Map<string, Set<(payload: WorkThreadPromptRestorePayload) => boolean>>()
 
+export function hasPendingWorkThreadPromptRestores(): boolean {
+  return pendingPromptRestores.size > 0
+}
+
 export function clearWorkThreadPromptRestores(): void {
   pendingPromptRestores.clear()
 }

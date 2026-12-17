@@ -12,6 +12,7 @@ import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import {
@@ -20,6 +21,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { hasFailedForumTitleDraftWrite, readForumTitleDraft, writeForumTitleDraft } from "@/lib/community/forum-title-draft"
 import { onEnterSubmit } from "@/lib/ime"
 import { toastApiError } from "@/lib/api/client"
 import { MAX_CHANNEL_NAME_LENGTH, type MentionType } from "@alook/shared"
@@ -76,30 +78,6 @@ export type NewForumThread = {
   attachments?: UploadFileResult[]
   mentionType?: MentionType
   onCreated?: () => void
-}
-
-function forumTitleDraftKey(forumChannelId: string): string {
-  return `c-forum-title:${forumChannelId}`
-}
-
-function readForumTitleDraft(forumChannelId: string): string {
-  if (typeof sessionStorage === "undefined") return ""
-  try {
-    return sessionStorage.getItem(forumTitleDraftKey(forumChannelId)) ?? ""
-  } catch {
-    return ""
-  }
-}
-
-function writeForumTitleDraft(forumChannelId: string, value: string): void {
-  if (typeof sessionStorage === "undefined") return
-  try {
-    const key = forumTitleDraftKey(forumChannelId)
-    if (value) sessionStorage.setItem(key, value)
-    else sessionStorage.removeItem(key)
-  } catch {
-    // Ignore storage quota / privacy mode failures.
-  }
 }
 
 export function CreateForumThread({
@@ -183,6 +161,7 @@ export function CreateForumThread({
   })
   const isSubmitting = command.isPending
   const dirty = title.trim().length > 0 || bodyHasContent
+  useAutoReloadBlocker(() => dirty || isSubmitting || hasFailedForumTitleDraftWrite(forumChannelId))
   const closeGuard = useUnsavedCloseGuard({
     dirty,
     disabled: isSubmitting,

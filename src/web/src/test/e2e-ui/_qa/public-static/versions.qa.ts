@@ -1,7 +1,9 @@
 import { expect, test } from "../../_fixtures/case-fixture"
 import { createHash } from "node:crypto"
-import { composerEditable } from "../../_fixtures/actions"
+import { composerEditable, gotoAfterUserWsAuth } from "../../_fixtures/actions"
+import { proxyCommunityWebSockets } from "../../_fixtures/community-ws-proxy"
 import { tid } from "../../_fixtures/testids"
+import { WEB_URL } from "../../_setup/paths"
 import {
   attachQa, createQaPhaseOwner, executingWorkerIdentity,
   expectReleasePrecache, observeCandidate, ownD1WsProbe, ownedBusiness,
@@ -142,5 +144,107 @@ test("real legacy N page adopts the verified same-protocol Nplus1 build without 
     changedRevisionStatus: changedKeys.length ? "actual emitted revisions, complete native keys and bound bytes differ" : "NOT_PROVEN: this real pair has no same-URL changed body",
   })
   await candidate.close()
+  await phase.close()
+})
+
+// NOTE: Earlier builds prior to this fix also emit `<meta name="alook-web-build">`.
+// Therefore, `N` in the dual-release QA manifest MUST be explicitly built with
+// this fix to exercise `fixed -> next` (distinct from `old -> fixed`, where
+// already-open tabs running pre-fix bundles retain their old Reload/deferral code).
+test("modern two-build pair preserves unsent attachment in a visible dirty tab while updating only the accepting hidden clean tab without manual update", async ({ caseActors, caseResources }, testInfo) => {
+  const phase = createQaPhaseOwner(caseResources, testInfo)
+  await phase.switchTo("N")
+  const manifest = requiredQaManifest()
+  const from = manifest.releases.N, to = manifest.releases.Nplus1
+  expect(to.mainBuildId).not.toBe(from.mainBuildId)
+  const actors = await caseActors(["alice"])
+  const serverId = await actors.seed.seedServer("alice", `modern-sw-qa-${Date.now()}`)
+  const channelId = await actors.seed.seedChannel("alice", serverId, "modern-sw-qa")
+  const { page: dirtyTab, context } = await actors.asNaturalUser("alice", { width: 1280, height: 900 })
+  await proxyCommunityWebSockets(context)
+  await gotoAfterUserWsAuth(dirtyTab, `${WEB_URL}/c/channels/${serverId}/${channelId}`)
+  await rootWorker(dirtyTab)
+
+  const initialBuild = await dirtyTab.locator('meta[name="alook-web-build"]').getAttribute("content")
+  test.skip(!initialBuild, "Requires a modern build-stamped N release in the dual-release QA manifest")
+  expect(initialBuild).toBe(from.mainBuildId)
+
+  const probeWorker = (page: import("@playwright/test").Page) => page.evaluate(() => new Promise<{ schemaVersion: number; buildId?: string } | null>(resolve => {
+    const controller = navigator.serviceWorker.controller
+    if (!controller) { resolve(null); return }
+    const channel = new MessageChannel()
+    const timer = setTimeout(() => finish(null), 1500)
+    const finish = (value: { schemaVersion: number; buildId?: string } | null) => {
+      clearTimeout(timer)
+      channel.port1.close()
+      channel.port2.close()
+      resolve(value)
+    }
+    channel.port1.onmessage = event => finish(event.data)
+    controller.postMessage({ type: "alook:worker-version" }, [channel.port2])
+  }))
+
+  const beforeIdentity = await executingWorkerIdentity(dirtyTab, caseResources, testInfo, "activated")
+  expect(beforeIdentity.sha256).toBe(from.swSha256)
+  const beforeProbe = await probeWorker(dirtyTab)
+  expect(beforeProbe?.buildId).toBe(from.mainBuildId)
+
+  await dirtyTab.getByTestId(tid.composerFileInput).setInputFiles({
+    name: "pending-note.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("keep unsent attachment"),
+  })
+  await expect(dirtyTab.getByText("pending-note.txt")).toBeVisible()
+
+  const cleanTab = await context.newPage()
+  await cleanTab.goto(`${WEB_URL}/c/me`)
+  await expect(cleanTab.locator('meta[name="alook-web-build"]')).toHaveAttribute("content", from.mainBuildId)
+  await expect.poll(() => cleanTab.evaluate(() => document.visibilityState)).toBe("visible")
+  await cleanTab.evaluate(() => {
+    const events: Array<{ hidden: boolean; visibility: string; trusted: boolean }> = []
+    Reflect.set(window, "__alookQaVisibilityEvents", events)
+    document.addEventListener("visibilitychange", event => {
+      events.push({ hidden: document.hidden, visibility: document.visibilityState, trusted: event.isTrusted })
+    })
+  })
+
+  await phase.switchTo("Nplus1")
+  // Trigger passive update discovery on the visible clean tab without calling updateRoot manually,
+  // then switch focus to the dirty tab so cleanTab naturally transitions to hidden.
+  await cleanTab.evaluate(() => { window.dispatchEvent(new Event("online")) })
+  await dirtyTab.bringToFront()
+  await expect.poll(() => dirtyTab.evaluate(() => document.visibilityState)).toBe("visible")
+  await expect.poll(() => cleanTab.evaluate(() => {
+    const events = (Reflect.get(window, "__alookQaVisibilityEvents") as Array<{ hidden: boolean; visibility: string; trusted: boolean }> | undefined) ?? []
+    return document.hidden && events.some(event => event.hidden && event.visibility === "hidden" && event.trusted)
+  })).toBe(true)
+
+  await expect(cleanTab.locator('meta[name="alook-web-build"]')).toHaveAttribute("content", to.mainBuildId, { timeout: 30_000 })
+  await expect(dirtyTab.locator('meta[name="alook-web-build"]')).toHaveAttribute("content", from.mainBuildId)
+  await expect(dirtyTab.getByText("pending-note.txt")).toBeVisible()
+
+  const afterIdentity = await executingWorkerIdentity(cleanTab, caseResources, testInfo, "activated")
+  expect(afterIdentity.sha256).toBe(to.swSha256)
+  expect(afterIdentity.versionId).not.toBe(beforeIdentity.versionId)
+  const afterProbe = await probeWorker(cleanTab)
+  expect(afterProbe?.buildId).toBe(to.mainBuildId)
+
+  // Verify the updated clean route is usable after returning to the foreground.
+  await cleanTab.bringToFront()
+  await expect.poll(() => cleanTab.evaluate(() => document.visibilityState)).toBe("visible")
+  expect(new URL(cleanTab.url()).pathname).toBe("/c/me")
+  await expect(cleanTab.getByTestId(tid.userBarName)).toHaveText(actors.userName("alice"))
+  await expect(cleanTab.getByTestId(tid.userSettingsOpen)).toBeVisible()
+
+  await attachQa(testInfo, "modern-two-build-hidden-clean-vs-dirty-attachment", {
+    releaseRequirement: "N must be a build containing this fix (alook-web-build alone also exists on earlier pre-fix builds); distinguishes fixed->next from old->fixed.",
+    fromBuildId: from.mainBuildId,
+    toBuildId: to.mainBuildId,
+    beforeWorker: { sha256: beforeIdentity.sha256, versionId: beforeIdentity.versionId, probe: beforeProbe },
+    afterWorker: { sha256: afterIdentity.sha256, versionId: afterIdentity.versionId, probe: afterProbe },
+    cleanTabBuild: await cleanTab.locator('meta[name="alook-web-build"]').getAttribute("content"),
+    dirtyTabBuild: await dirtyTab.locator('meta[name="alook-web-build"]').getAttribute("content"),
+  })
+  await cleanTab.close()
   await phase.close()
 })

@@ -11,10 +11,10 @@ import type { QueryClient } from "@tanstack/react-query"
 
 export function retireCommunityAccount(
   registry: CommunityDbRegistry,
-  options?: { clearLocalStorage?: boolean },
+  options?: { clearLocalStorage?: boolean; clearAttachmentSessions?: boolean },
 ) {
   registry.runtime.lifecycle.setState((state) => state.active ? { active: false, generation: state.generation + 1 } : state)
-  if (registry.accountId) clearComposerAttachmentSessionsForAccount(registry.accountId)
+  if (registry.accountId && (options?.clearAttachmentSessions ?? true)) clearComposerAttachmentSessionsForAccount(registry.accountId)
   if (options?.clearLocalStorage ?? true) clearAccountLocalStorage(registry.accountId)
   registry.runtime.transport.send = null
   runWorkAccountResetHooks(registry.queryClient)

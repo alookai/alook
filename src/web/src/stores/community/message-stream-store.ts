@@ -1,5 +1,6 @@
 import { createStore } from "@tanstack/store"
 import { scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
+import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import {
   getOutboxRetryPayload,
   reduceMessageOverlay,
@@ -50,6 +51,7 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     entries.set(key, { scope, state: transition.state })
     setState((state) => ({ ...state, ...{ entries, nextOrdinal: current.nextOrdinal + 1 } }))
     executeEffects(transition.effects)
+    notifyAutoReloadBlockerChanged()
     return true
   },
 

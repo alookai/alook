@@ -1,26 +1,32 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { createStore } from "@tanstack/store"
 import { BUSINESS_UPDATE_MARKER, CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateMarker, businessUpdateUrl, isCurrentBusinessDocument, probeBusinessIdentity, type BusinessDocumentIdentity } from "./service-worker/business-upgrade"
+import { isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged, registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe, subscribeAutoReloadBlockerChanges } from "./service-worker/auto-reload-guard"
+import { addEventTargetListener, captureDocumentRoute, restoreAttemptMarker, runDiscoverDocumentUpdate, runReloadForLatestDocument, tryGuardedCanonicalUnregister, withDeadline, writeAttemptMarker, type RecoveryHooks } from "./service-worker/document-recovery"
+import { isChunkLoadError, isValidWebBuildId } from "./service-worker/document-update-probe"
+import { createFailedRecoveryPoller } from "./service-worker/failed-recovery-poller"
 import { WEB_BUILD_ID } from "./web-build"
 
 const WORKER_READY_DEADLINE_MS = 300_000
+const PASSIVE_HIDDEN_READY_DEADLINE_MS = 10_000
 const UPDATING_POLL_INTERVAL_MS = 5_000
 const FAILED_RECOVERY_POLL_INTERVAL_MS = 15_000
 const PASSIVE_RECHECK_COOLDOWN_MS = 1_000
 const VISIBILITY_RESUME_GRACE_MS = 5_000
 const SW_OPERATION_TIMEOUT_MS = 10_000
+const CANONICAL_DOCUMENT_PROBE_TIMEOUT_MS = 5_000
 const OWNER_RETIRE_TIMEOUT_MS = 30_000
 const NAVIGATION_WATCHDOG_MS = 4_500
 const LOCATION_REPLACE_WATCHDOG_MS = 4_500
 const MANUAL_RELOAD_SW_TIMEOUT_MS = 1_500
-const CHUNK_SW_PROBE_TIMEOUT_MS = 2_500
-const CHUNK_LOAD_ERROR_PATTERN =
-  /\bChunkLoadError\b|Loading (?:CSS )?chunk\b|Failed to load chunk\b|Failed to fetch dynamically imported module\b|Importing a module script failed\b|error loading dynamically imported module\b/i
+
+export { isChunkLoadError, isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged, registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe }
 
 type UpdateState = {
   phase: "current" | "updating" | "failed"
   expectedVersion: number
   expectedBuildId?: string
+  availableBuildId?: string
   preparing?: true
   ready?: true
 }
@@ -36,25 +42,35 @@ let lastAutoRecoveredMarker: string | null = null
 let cancelWatchdog = () => {}
 let cancelActiveWait = () => {}
 let stopFailedRecoveryPoller: (() => void) | null = null
+let lastLifecyclePhase: UpdateState["phase"] = "current"
 const attemptKey = "alook:business-schema-update-attempt"
+
+class PassiveUpdateCancelledError extends Error {
+  constructor(public readonly escalatedSchemaVersion: number | null = null) {
+    super("Passive hidden document update cancelled")
+    this.name = "PassiveUpdateCancelledError"
+  }
+}
 
 function isDocumentVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden"
 }
 
-function addEventTargetListener(
-  target: { addEventListener?: EventTarget["addEventListener"]; removeEventListener?: EventTarget["removeEventListener"] } | undefined,
-  type: string,
-  listener: EventListener,
-  options?: AddEventListenerOptions,
-): () => void {
-  if (!target || typeof target.addEventListener !== "function" || typeof target.removeEventListener !== "function") {
-    return () => {}
-  }
-  target.addEventListener(type, listener, options)
-  return () => {
-    target.removeEventListener?.(type, listener, options)
-  }
+function canAutoUpdateHiddenDocument(): boolean {
+  return typeof document !== "undefined"
+    && document.visibilityState === "hidden"
+    && isCurrentBusinessDocument()
+    && isDocumentCleanForAutoUpdate()
+}
+
+function restoreCurrentPhasePreservingAvailable() {
+  businessSchemaLifecycle.setState((current) => ({
+    phase: "current",
+    expectedVersion: BUSINESS_SCHEMA_VERSION,
+    ...(current.availableBuildId && current.availableBuildId !== WEB_BUILD_ID
+      ? { availableBuildId: current.availableBuildId }
+      : {}),
+  }))
 }
 
 export function refreshServiceWorkerRegistration(
@@ -97,221 +113,109 @@ function clearFailedRecoveryPoller() {
 
 function startFailedRecoveryPoller() {
   if (stopFailedRecoveryPoller) return
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator) || !isCurrentBusinessDocument()) return
-  const container = navigator.serviceWorker
-  if (!container) return
-
-  let disposed = false
-  let polling = false
-  let pollTimer: ReturnType<typeof setTimeout> | undefined
-  let watchedRegistration: ServiceWorkerRegistration | null = null
-  let watchedInstalling: ServiceWorker | null = null
-  let removeUpdateFound = () => {}
-  let removeInstallingState = () => {}
-
-  const clearPoll = () => {
-    if (pollTimer !== undefined) {
-      clearTimeout(pollTimer)
-      pollTimer = undefined
-    }
-  }
-
-  const detachRegistration = () => {
-    removeUpdateFound()
-    removeUpdateFound = () => {}
-    removeInstallingState()
-    removeInstallingState = () => {}
-    watchedInstalling = null
-    watchedRegistration = null
-  }
-
-  const schedulePoll = () => {
-    clearPoll()
-    if (disposed || !isDocumentVisible() || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return
-    pollTimer = setTimeout(() => {
-      pollTimer = undefined
-      void runPoll(true)
-    }, FAILED_RECOVERY_POLL_INTERVAL_MS)
-  }
-
-  const probeAndRecover = async (registration: ServiceWorkerRegistration): Promise<boolean> => {
-    if (disposed || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return false
-    const waiting = registration.waiting
-    if (waiting) {
-      const waitingIdentity = await probeBusinessIdentity(waiting, WORKER_VERSION_PROBE)
-      if (disposed || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return false
-      if (waitingIdentity && waiting === registration.waiting && recoverBusinessSchemaUpdate(waitingIdentity)) {
-        return true
-      }
-    }
-    const worker = container.controller ?? registration.active
-    if (!worker) return false
-    const identity = await probeBusinessIdentity(worker, WORKER_VERSION_PROBE)
-    if (disposed || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return false
-    if (identity && worker === (container.controller ?? registration.active) && recoverBusinessSchemaUpdate(identity)) {
-      return true
-    }
-    return false
-  }
-
-  const onRegistrationState = () => {
-    void runPoll(false)
-  }
-
-  const attachInstalling = (registration: ServiceWorkerRegistration) => {
-    if (watchedInstalling === (registration.installing ?? null)) return
-    removeInstallingState()
-    watchedInstalling = registration.installing ?? null
-    removeInstallingState = addEventTargetListener(watchedInstalling ?? undefined, "statechange", onRegistrationState)
-  }
-
-  const attachRegistration = (registration: ServiceWorkerRegistration) => {
-    if (watchedRegistration === registration) {
-      attachInstalling(registration)
-      return
-    }
-    detachRegistration()
-    watchedRegistration = registration
-    removeUpdateFound = addEventTargetListener(registration, "updatefound", () => {
-      attachInstalling(registration)
-      if (registration.waiting) onRegistrationState()
-    })
-    attachInstalling(registration)
-  }
-
-  const runPoll = async (refresh: boolean) => {
-    if (disposed || polling || !isDocumentVisible() || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return
-    clearPoll()
-    polling = true
-    try {
-      const getRegistration = container.getRegistration
-      if (typeof getRegistration !== "function") return
-      const registration = await withDeadline(
-        Promise.resolve(getRegistration.call(container)),
-        SW_OPERATION_TIMEOUT_MS,
-      ).catch(() => undefined)
-      if (disposed || !registration || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return
-      attachRegistration(registration)
-      if (refresh) {
-        await refreshServiceWorkerRegistration(registration).catch(() => undefined)
-      }
-      if (disposed || businessSchemaLifecycle.get().phase !== "failed" || !isCurrentBusinessDocument()) return
-      await probeAndRecover(registration)
-    } finally {
-      polling = false
-      if (!disposed && businessSchemaLifecycle.get().phase === "failed" && isDocumentVisible() && isCurrentBusinessDocument()) {
-        schedulePoll()
-      }
-    }
-  }
-
-  const onVisibilityChange = () => {
-    if (disposed) return
-    if (!isDocumentVisible()) {
-      clearPoll()
-      return
-    }
-    void runPoll(true)
-  }
-
-  const onFocus = () => {
-    if (disposed || !isDocumentVisible()) return
-    void runPoll(true)
-  }
-
-  const onPageHide = (event: Event) => {
-    if ((event as PageTransitionEvent).persisted) {
-      clearPoll()
-      return
-    }
-    clearFailedRecoveryPoller()
-  }
-
-  const onPageShow = () => {
-    if (disposed || !isDocumentVisible()) return
-    void runPoll(true)
-  }
-
-  const removeControllerChange = addEventTargetListener(container, "controllerchange", onRegistrationState)
-  const removeVisibilityChange = addEventTargetListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", onVisibilityChange)
-  const removeFocus = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "focus", onFocus)
-  const removePageHide = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "pagehide", onPageHide)
-  const removePageShow = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "pageshow", onPageShow)
-
-  stopFailedRecoveryPoller = () => {
-    disposed = true
-    clearPoll()
-    detachRegistration()
-    removeControllerChange()
-    removeVisibilityChange()
-    removeFocus()
-    removePageHide()
-    removePageShow()
-  }
-
-  if (isDocumentVisible()) schedulePoll()
+  stopFailedRecoveryPoller = createFailedRecoveryPoller({
+    pollIntervalMs: FAILED_RECOVERY_POLL_INTERVAL_MS,
+    swOperationTimeoutMs: SW_OPERATION_TIMEOUT_MS,
+    isDocumentVisible,
+    isFailedPhase: () => businessSchemaLifecycle.get().phase === "failed",
+    refreshRegistration: (registration) => refreshServiceWorkerRegistration(registration),
+    recover: recoverBusinessSchemaUpdate,
+    onStop: clearFailedRecoveryPoller,
+  })
 }
 
-function failStalledNavigation(currentAttempt: number, expectedVersion: number) {
+type WatchdogOptions = {
+  deferred?: boolean
+  marker?: string
+  previousMarker?: string | null
+  restoreCurrentOnFail?: boolean
+  boundRoute?: string | null
+}
+
+function failStalledNavigation(currentAttempt: number, expectedVersion: number, passiveHiddenOnly = false, options?: WatchdogOptions) {
   if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
   const state = businessSchemaLifecycle.get()
   if (state.phase !== "updating") return
+  if ((passiveHiddenOnly || options?.restoreCurrentOnFail) && !schemaRetirement) {
+    restoreAttemptMarker(attemptKey, options?.marker, options?.previousMarker)
+    restoreCurrentPhasePreservingAvailable()
+    return
+  }
   businessSchemaLifecycle.setState(current => {
     const { ready: _ready, ...rest } = current
     return { ...rest, phase: "failed", expectedVersion: Math.max(expectedVersion, current.expectedVersion) }
   })
 }
 
-function armLocationReplaceWatchdog(currentAttempt: number, expectedVersion: number) {
+function armLocationReplaceWatchdog(currentAttempt: number, expectedVersion: number, passiveHiddenOnly = false, options?: WatchdogOptions) {
   clearNavigationWatchdog()
-  const onPageHide = () => { clearNavigationWatchdog() }
+  const onPageHide = () => {
+    clearNavigationWatchdog()
+    if (options?.deferred && currentAttempt === attempt && (!options.boundRoute || schemaRetirement || captureDocumentRoute() === options.boundRoute)) {
+      void retireOwners(currentAttempt).catch(() => undefined)
+    }
+  }
   const removePageHide = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "pagehide", onPageHide, { once: true })
   const timer = setTimeout(() => {
     clearNavigationWatchdog()
-    failStalledNavigation(currentAttempt, expectedVersion)
+    failStalledNavigation(currentAttempt, expectedVersion, passiveHiddenOnly, options)
   }, LOCATION_REPLACE_WATCHDOG_MS)
-  cancelWatchdog = () => {
-    clearTimeout(timer)
-    removePageHide()
-  }
+  cancelWatchdog = () => { clearTimeout(timer); removePageHide() }
 }
 
-function armNavigationWatchdog(currentAttempt: number, nextHref: string, expectedVersion: number) {
+function armNavigationWatchdog(currentAttempt: number, nextHref: string, expectedVersion: number, passiveHiddenOnly = false, options?: WatchdogOptions) {
   clearNavigationWatchdog()
-  const onPageHide = () => { clearNavigationWatchdog() }
+  const onPageHide = () => {
+    clearNavigationWatchdog()
+    if (options?.deferred && currentAttempt === attempt && (!options.boundRoute || schemaRetirement || captureDocumentRoute() === options.boundRoute)) {
+      void retireOwners(currentAttempt).catch(() => undefined)
+    }
+  }
   const removePageHide = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "pagehide", onPageHide, { once: true })
   const timer = setTimeout(() => {
     clearNavigationWatchdog()
     if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
     const state = businessSchemaLifecycle.get()
     if (state.phase !== "updating") return
+    if (options?.boundRoute && !schemaRetirement && captureDocumentRoute() !== options.boundRoute) {
+      restoreAttemptMarker(attemptKey, options.marker, options.previousMarker)
+      restoreCurrentPhasePreservingAvailable()
+      return
+    }
+    if (passiveHiddenOnly && !schemaRetirement && !canAutoUpdateHiddenDocument()) {
+      restoreAttemptMarker(attemptKey, options?.marker, options?.previousMarker)
+      restoreCurrentPhasePreservingAvailable()
+      return
+    }
     try {
       if (typeof window.location.replace === "function") {
         window.location.replace(nextHref)
-        armLocationReplaceWatchdog(currentAttempt, expectedVersion)
+        armLocationReplaceWatchdog(currentAttempt, expectedVersion, passiveHiddenOnly, options)
         return
       }
     } catch { }
-    failStalledNavigation(currentAttempt, expectedVersion)
+    failStalledNavigation(currentAttempt, expectedVersion, passiveHiddenOnly, options)
   }, NAVIGATION_WATCHDOG_MS)
-  cancelWatchdog = () => {
-    clearTimeout(timer)
-    removePageHide()
-  }
+  cancelWatchdog = () => { clearTimeout(timer); removePageHide() }
 }
 
 businessSchemaLifecycle.subscribe(() => {
   const phase = businessSchemaLifecycle.get().phase
+  const previousPhase = lastLifecyclePhase
+  lastLifecyclePhase = phase
   if (phase === "current") {
-    attempt += 1
-    retiring = false
-    lastAutoRecoveredMarker = null
-    for (const owner of owners) {
-      if (!owner.registered) owners.delete(owner)
+    if (previousPhase !== "current") {
+      attempt += 1
+      schemaRetirement = true
+      retiring = false
+      lastAutoRecoveredMarker = null
+      for (const owner of owners) {
+        if (!owner.registered) owners.delete(owner)
+      }
+      clearNavigationWatchdog()
+      clearActiveWait()
+      clearFailedRecoveryPoller()
     }
-    clearNavigationWatchdog()
-    clearActiveWait()
-    clearFailedRecoveryPoller()
     return
   }
   if (phase === "failed") {
@@ -411,10 +315,67 @@ export function requestBusinessSchemaUpdate(expectedVersion: number = BUSINESS_S
   return error
 }
 
-export function requestDocumentBuildUpdate(buildId: string) {
-  if (!isCurrentBusinessDocument() || buildId === WEB_BUILD_ID || !/^[a-zA-Z0-9_-]{1,128}$/.test(buildId)) return
+export function noteAvailableDocumentBuild(buildId: string) {
+  if (!isCurrentBusinessDocument() || !isValidWebBuildId(buildId) || buildId === WEB_BUILD_ID) return
+  if (businessSchemaLifecycle.get().availableBuildId === buildId) return
+  businessSchemaLifecycle.setState(state => ({ ...state, availableBuildId: buildId }))
+}
+
+export function maybeAutoUpdateHiddenDocument(): boolean {
   const state = businessSchemaLifecycle.get()
-  if (state.phase === "current") void updateDocument(BUSINESS_SCHEMA_VERSION, false, buildId, false)
+  if (state.phase !== "current" || !state.availableBuildId || state.availableBuildId === WEB_BUILD_ID) return false
+  if (!canAutoUpdateHiddenDocument()) return false
+  requestDocumentBuildUpdate(state.availableBuildId, { passiveHiddenOnly: true })
+  return true
+}
+
+const recoveryHooks: RecoveryHooks = {
+  attemptKey,
+  swOperationTimeoutMs: SW_OPERATION_TIMEOUT_MS,
+  manualReloadSwTimeoutMs: MANUAL_RELOAD_SW_TIMEOUT_MS,
+  canonicalProbeTimeoutMs: CANONICAL_DOCUMENT_PROBE_TIMEOUT_MS,
+  refreshRegistration: (registration, options) => refreshServiceWorkerRegistration(registration, options),
+  onSchemaUpdate: (schemaVersion) => { requestBusinessSchemaUpdate(schemaVersion) },
+  onAvailableBuild: noteAvailableDocumentBuild,
+  onExplicitBuildReload: (buildId, options) => {
+    requestDocumentBuildUpdate(buildId, {
+      explicitRetry: true,
+      alreadyRefreshed: options?.alreadyRefreshed,
+      boundRoute: options?.boundRoute,
+    })
+  },
+}
+
+export function discoverDocumentUpdate(): Promise<void> {
+  return runDiscoverDocumentUpdate(recoveryHooks)
+}
+
+export function reloadForLatestDocument(): Promise<void> {
+  return runReloadForLatestDocument(recoveryHooks)
+}
+
+export function requestDocumentBuildUpdate(
+  buildId: string,
+  options?: { explicitRetry?: boolean; passiveHiddenOnly?: boolean; alreadyRefreshed?: boolean; boundRoute?: string | null },
+) {
+  if (!isCurrentBusinessDocument() || buildId === WEB_BUILD_ID || !isValidWebBuildId(buildId)) return
+  const passiveHiddenOnly = Boolean(options?.passiveHiddenOnly)
+  if (passiveHiddenOnly && !canAutoUpdateHiddenDocument()) return
+  const explicitRetry = Boolean(options?.explicitRetry) && !passiveHiddenOnly
+  const mode = passiveHiddenOnly
+    ? { passiveHiddenOnly: true, deferRetirement: true, requireProbe: false, alreadyRefreshed: false, boundRoute: null }
+    : explicitRetry
+      ? {
+          passiveHiddenOnly: false,
+          deferRetirement: true,
+          requireProbe: true,
+          alreadyRefreshed: Boolean(options?.alreadyRefreshed),
+          boundRoute: options?.boundRoute ?? captureDocumentRoute(),
+        }
+      : undefined
+  const state = businessSchemaLifecycle.get()
+  if (state.phase === "current") void updateDocument(BUSINESS_SCHEMA_VERSION, explicitRetry, buildId, false, mode)
+  else if (explicitRetry && !schemaRetirement) void updateDocument(BUSINESS_SCHEMA_VERSION, true, buildId, false, mode)
   else if (!schemaRetirement && state.expectedBuildId !== buildId) businessSchemaLifecycle.setState(() => ({ ...state, expectedBuildId: buildId }))
 }
 
@@ -450,137 +411,11 @@ export function retryBusinessSchemaUpdate() {
 export function reloadBusinessSchemaUpdate() {
   const state = businessSchemaLifecycle.get()
   if (!isCurrentBusinessDocument() || state.phase === "current") return
+  if (!schemaRetirement && state.expectedVersion <= BUSINESS_SCHEMA_VERSION) {
+    void reloadForLatestDocument()
+    return
+  }
   void forceReloadDocument(state.expectedVersion, state.expectedBuildId)
-}
-
-export function isChunkLoadError(error: unknown, depth = 0): boolean {
-  if (depth > 3 || !error || typeof error !== "object") return false
-  const { name, message, cause } = error as { name?: unknown; message?: unknown; cause?: unknown }
-  if (name === "ChunkLoadError") return true
-  if (typeof message === "string" && CHUNK_LOAD_ERROR_PATTERN.test(message)) return true
-  return cause !== undefined && cause !== error && isChunkLoadError(cause, depth + 1)
-}
-
-function isNewerWorkerIdentity(identity: BusinessDocumentIdentity): boolean {
-  return identity.schemaVersion !== BUSINESS_SCHEMA_VERSION
-    || (Boolean(identity.buildId) && identity.buildId !== WEB_BUILD_ID)
-}
-
-function hasAttemptedBusinessUpdate(marker: string): boolean {
-  if (!isCurrentBusinessDocument()) return false
-  try {
-    if (sessionStorage.getItem(attemptKey) === marker) return true
-  } catch { }
-  try {
-    return new URL(window.location.href).searchParams.get(BUSINESS_UPDATE_MARKER) === marker
-  } catch {
-    return false
-  }
-}
-
-async function waitForInstallingWorker(registration: ServiceWorkerRegistration, timeoutMs: number): Promise<void> {
-  if (registration.waiting) return
-  const installing = registration.installing
-  if (!installing || typeof installing.addEventListener !== "function") return
-  await withDeadline(new Promise<void>(resolve => {
-    const finish = () => {
-      remove()
-      resolve()
-    }
-    const onStateChange = () => {
-      if (registration.waiting || installing.state === "installed" || installing.state === "activated" || installing.state === "redundant") {
-        finish()
-      }
-    }
-    const remove = addEventTargetListener(installing, "statechange", onStateChange)
-    onStateChange()
-  }), timeoutMs).catch(() => undefined)
-}
-
-async function probeRegistrationNewerIdentity(
-  container: ServiceWorkerContainer,
-  registration: ServiceWorkerRegistration,
-): Promise<BusinessDocumentIdentity | null> {
-  const waiting = registration.waiting
-  if (waiting) {
-    const waitingIdentity = await probeBusinessIdentity(waiting, WORKER_VERSION_PROBE, 1_500)
-    if (waitingIdentity && waiting === registration.waiting && isNewerWorkerIdentity(waitingIdentity)) {
-      return waitingIdentity
-    }
-  }
-  const worker = container.controller ?? registration.active
-  if (!worker) return null
-  const identity = await probeBusinessIdentity(worker, WORKER_VERSION_PROBE, 1_500)
-  if (identity && worker === (container.controller ?? registration.active) && isNewerWorkerIdentity(identity)) {
-    return identity
-  }
-  return null
-}
-
-async function probeLatestWorkerIdentity(forceRefresh: boolean): Promise<BusinessDocumentIdentity | null> {
-  if (!isCurrentBusinessDocument() || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null
-  const container = navigator.serviceWorker
-  if (!container || typeof container.getRegistration !== "function") return null
-  const registration = await withDeadline(
-    Promise.resolve(container.getRegistration()),
-    CHUNK_SW_PROBE_TIMEOUT_MS,
-  ).catch(() => undefined)
-  if (!registration || !isCurrentBusinessDocument()) return null
-  if (!forceRefresh) {
-    const existing = await probeRegistrationNewerIdentity(container, registration)
-    if (existing) return existing
-  }
-  await refreshServiceWorkerRegistration(registration, { force: true, timeoutMs: CHUNK_SW_PROBE_TIMEOUT_MS }).catch(() => undefined)
-  if (!isCurrentBusinessDocument()) return null
-  await waitForInstallingWorker(registration, CHUNK_SW_PROBE_TIMEOUT_MS)
-  if (!isCurrentBusinessDocument()) return null
-  return probeRegistrationNewerIdentity(container, registration)
-}
-
-export async function recoverChunkLoadErrorFromServiceWorker(): Promise<boolean> {
-  if (!isCurrentBusinessDocument() || businessSchemaLifecycle.get().phase !== "current") return false
-  const identity = await probeLatestWorkerIdentity(false)
-  if (!identity || !isCurrentBusinessDocument() || businessSchemaLifecycle.get().phase !== "current") return false
-  if (identity.schemaVersion !== BUSINESS_SCHEMA_VERSION) {
-    const expected = Math.max(BUSINESS_SCHEMA_VERSION, identity.schemaVersion)
-    if (
-      hasAttemptedBusinessUpdate(businessUpdateMarker(expected))
-      || (identity.buildId ? hasAttemptedBusinessUpdate(businessUpdateMarker(expected, identity.buildId)) : false)
-    ) {
-      return false
-    }
-    requestBusinessSchemaUpdate(expected)
-    return true
-  }
-  if (identity.buildId && identity.buildId !== WEB_BUILD_ID) {
-    if (hasAttemptedBusinessUpdate(businessUpdateMarker(BUSINESS_SCHEMA_VERSION, identity.buildId))) return false
-    requestDocumentBuildUpdate(identity.buildId)
-    return true
-  }
-  return false
-}
-
-export async function reloadBusinessDocumentForLatestBuild(): Promise<void> {
-  if (isCurrentBusinessDocument()) {
-    const state = businessSchemaLifecycle.get()
-    if (state.phase !== "current") {
-      reloadBusinessSchemaUpdate()
-      return
-    }
-    const identity = await probeLatestWorkerIdentity(true)
-    if (identity && isCurrentBusinessDocument()) {
-      if (identity.schemaVersion !== BUSINESS_SCHEMA_VERSION) {
-        const expected = Math.max(BUSINESS_SCHEMA_VERSION, identity.schemaVersion)
-        void updateDocument(expected, true, identity.buildId, true)
-        return
-      }
-      if (identity.buildId && identity.buildId !== WEB_BUILD_ID) {
-        void updateDocument(BUSINESS_SCHEMA_VERSION, true, identity.buildId, false)
-        return
-      }
-    }
-  }
-  globalThis.location?.reload?.()
 }
 
 async function forceReloadDocument(expectedVersion: number, expectedBuildId?: string) {
@@ -629,8 +464,31 @@ async function forceReloadDocument(expectedVersion: number, expectedBuildId?: st
   }
 }
 
-async function updateDocument(expectedVersion: number, explicitRetry: boolean, expectedBuildId?: string, invalidatePersisted = true) {
+type SameSchemaUpdateMode = {
+  passiveHiddenOnly: boolean
+  deferRetirement: boolean
+  requireProbe: boolean
+  alreadyRefreshed: boolean
+  boundRoute: string | null
+}
+
+async function updateDocument(expectedVersion: number, explicitRetry: boolean, expectedBuildId?: string, invalidatePersisted = true, mode?: SameSchemaUpdateMode) {
+  const passiveHiddenOnly = Boolean(mode?.passiveHiddenOnly)
+  const deferRetirement = Boolean(mode?.deferRetirement)
+  const requireProbe = Boolean(mode?.requireProbe)
+  const alreadyRefreshed = Boolean(mode?.alreadyRefreshed)
   if (!isCurrentBusinessDocument()) return
+  if (passiveHiddenOnly && !canAutoUpdateHiddenDocument()) return
+  const boundRoute = mode?.boundRoute !== undefined ? mode.boundRoute : captureDocumentRoute()
+  const assertRouteBound = () => {
+    if (requireProbe && !schemaRetirement && (!boundRoute || captureDocumentRoute() !== boundRoute || !isCurrentBusinessDocument())) {
+      throw new PassiveUpdateCancelledError()
+    }
+  }
+  const assertPassiveClean = () => {
+    assertRouteBound()
+    if (passiveHiddenOnly && !schemaRetirement && !canAutoUpdateHiddenDocument()) throw new PassiveUpdateCancelledError()
+  }
   clearNavigationWatchdog()
   clearActiveWait()
   clearFailedRecoveryPoller()
@@ -638,8 +496,16 @@ async function updateDocument(expectedVersion: number, explicitRetry: boolean, e
   schemaRetirement = invalidatePersisted
   retiring = false
   let failedMarker: string | null = null
-  businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion, ...(expectedBuildId ? { expectedBuildId } : {}), ...(!invalidatePersisted ? { preparing: true as const } : {}) }))
+  const preservedAvailable = businessSchemaLifecycle.get().availableBuildId
+  businessSchemaLifecycle.setState(() => ({
+    phase: "updating",
+    expectedVersion,
+    ...(expectedBuildId ? { expectedBuildId } : {}),
+    ...(preservedAvailable && preservedAvailable !== WEB_BUILD_ID ? { availableBuildId: preservedAvailable } : {}),
+    ...(!invalidatePersisted ? { preparing: true as const } : {}),
+  }))
   try {
+    assertPassiveClean()
     const marker = new URL(window.location.href).searchParams.get(BUSINESS_UPDATE_MARKER)
     let previous: string | null = marker
     try { previous = sessionStorage.getItem(attemptKey) ?? marker } catch { }
@@ -651,73 +517,176 @@ async function updateDocument(expectedVersion: number, explicitRetry: boolean, e
       throw new BusinessSchemaMismatch(expectedVersion)
     }
     if (!("serviceWorker" in navigator)) {
-      await withDeadline(retireOwners(currentAttempt), OWNER_RETIRE_TIMEOUT_MS)
+      assertPassiveClean()
+      if (!(deferRetirement && !schemaRetirement)) await withDeadline(retireOwners(currentAttempt), OWNER_RETIRE_TIMEOUT_MS)
       if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-      businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion, ...(expectedBuildId ? { expectedBuildId } : {}), ready: true as const }))
+      assertPassiveClean()
+      const currentAvailable = businessSchemaLifecycle.get().availableBuildId
+      businessSchemaLifecycle.setState(() => ({
+        phase: "updating", expectedVersion,
+        ...(expectedBuildId ? { expectedBuildId } : {}),
+        ...(currentAvailable && currentAvailable !== WEB_BUILD_ID ? { availableBuildId: currentAvailable } : {}),
+        ...(passiveHiddenOnly && !schemaRetirement ? { preparing: true as const } : {}),
+        ready: true as const,
+      }))
       const url = new URL(window.location.href)
       if (explicitRetry) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
       const next = businessUpdateUrl(url.href, expectedVersion, expectedBuildId)
       if (!next) throw new BusinessSchemaMismatch(expectedVersion)
-      try { sessionStorage.setItem(attemptKey, businessUpdateMarker(expectedVersion, expectedBuildId)) } catch { }
-      window.location.replace(next)
-      armLocationReplaceWatchdog(currentAttempt, expectedVersion)
+      assertPassiveClean()
+      const nextMarker = businessUpdateMarker(expectedVersion, expectedBuildId)
+      const prevMarker = writeAttemptMarker(attemptKey, nextMarker)
+      try {
+        window.location.replace(next)
+      } catch (replaceError) {
+        if (deferRetirement && !schemaRetirement) restoreAttemptMarker(attemptKey, nextMarker, prevMarker)
+        throw replaceError
+      }
+      armLocationReplaceWatchdog(currentAttempt, expectedVersion, passiveHiddenOnly, deferRetirement && !schemaRetirement ? { deferred: true, marker: nextMarker, previousMarker: prevMarker, restoreCurrentOnFail: true, boundRoute: requireProbe ? boundRoute : null } : undefined)
       return
     }
     let registration = await withDeadline(navigator.serviceWorker.getRegistration(), SW_OPERATION_TIMEOUT_MS)
     if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-    registration ??= await withDeadline(navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }), SW_OPERATION_TIMEOUT_MS)
-    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-    await refreshServiceWorkerRegistration(registration, { force: true, timeoutMs: SW_OPERATION_TIMEOUT_MS })
-    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-    registration.waiting?.postMessage({ type: "SKIP_WAITING" })
-    let current = await currentWorker(registration)
-    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-    failedMarker = businessUpdateMarker(current.version, current.buildId)
-    await withDeadline(retireOwners(currentAttempt), OWNER_RETIRE_TIMEOUT_MS)
-    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-    while (current.version < businessSchemaLifecycle.get().expectedVersion
-      || current.worker !== (navigator.serviceWorker.controller ?? registration.active)) {
-      failedMarker = null
-      current = await currentWorker(registration)
-      if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-      failedMarker = businessUpdateMarker(current.version, current.buildId)
-      await withDeadline(retireOwners(currentAttempt), OWNER_RETIRE_TIMEOUT_MS)
+    assertPassiveClean()
+    if (!registration) {
+      if (passiveHiddenOnly && !schemaRetirement) throw new PassiveUpdateCancelledError()
+      registration = await withDeadline(navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }), SW_OPERATION_TIMEOUT_MS)
       if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
     }
+    const shouldRefresh = (!alreadyRefreshed || schemaRetirement)
+      && (!passiveHiddenOnly || schemaRetirement || (!registration.waiting && !(navigator.serviceWorker.controller ?? registration.active)))
+    if (shouldRefresh) {
+      await refreshServiceWorkerRegistration(registration, { force: true, timeoutMs: SW_OPERATION_TIMEOUT_MS }).catch(async (error) => {
+        if (registration.waiting) return
+        if ((passiveHiddenOnly || (deferRetirement && requireProbe)) && !schemaRetirement) {
+          const activeWorker = navigator.serviceWorker.controller ?? registration.active
+          if (activeWorker) {
+            if (passiveHiddenOnly) return
+            const activeIdentity = await probeBusinessIdentity(activeWorker, WORKER_VERSION_PROBE)
+            if (activeIdentity && activeWorker === (navigator.serviceWorker.controller ?? registration.active)) {
+              const target = businessSchemaLifecycle.get()
+              const matchesSchema = activeIdentity.schemaVersion >= target.expectedVersion
+              const matchesBuild = Boolean(activeIdentity.buildId)
+                && activeIdentity.buildId !== WEB_BUILD_ID
+                && (!target.expectedBuildId || activeIdentity.buildId === target.expectedBuildId)
+              if (matchesSchema && matchesBuild) return
+            }
+          }
+        }
+        throw error
+      })
+      if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+      assertPassiveClean()
+    }
+    if (schemaRetirement) registration.waiting?.postMessage({ type: "SKIP_WAITING" })
+    const expectedRoute = requireProbe && !schemaRetirement ? boundRoute : null
+    let current = await currentWorker(registration, passiveHiddenOnly && !schemaRetirement, expectedRoute)
+    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+    assertPassiveClean()
+    failedMarker = businessUpdateMarker(current.version, current.buildId)
+    const shouldDeferRetire = deferRetirement && !schemaRetirement
+    if (!shouldDeferRetire) await withDeadline(retireOwners(currentAttempt), OWNER_RETIRE_TIMEOUT_MS)
+    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+    assertPassiveClean()
+    while (current.version < businessSchemaLifecycle.get().expectedVersion
+      || (!schemaRetirement && businessSchemaLifecycle.get().expectedBuildId && current.buildId !== businessSchemaLifecycle.get().expectedBuildId)
+      || current.worker !== (navigator.serviceWorker.controller ?? registration.active)) {
+      failedMarker = null
+      assertPassiveClean()
+      current = await currentWorker(registration, passiveHiddenOnly && !schemaRetirement, requireProbe && !schemaRetirement ? boundRoute : null)
+      if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+      assertPassiveClean()
+      failedMarker = businessUpdateMarker(current.version, current.buildId)
+      if (!(deferRetirement && !schemaRetirement)) await withDeadline(retireOwners(currentAttempt), OWNER_RETIRE_TIMEOUT_MS)
+      if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+      assertPassiveClean()
+    }
+    assertPassiveClean()
     expectedVersion = current.version
     expectedBuildId = current.buildId
-    businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion, ...(expectedBuildId ? { expectedBuildId } : {}), ready: true as const }))
+    const latestAvailable = businessSchemaLifecycle.get().availableBuildId
+    businessSchemaLifecycle.setState(() => ({
+      phase: "updating", expectedVersion,
+      ...(expectedBuildId ? { expectedBuildId } : {}),
+      ...(latestAvailable && latestAvailable !== WEB_BUILD_ID ? { availableBuildId: latestAvailable } : {}),
+      ...(passiveHiddenOnly && !schemaRetirement ? { preparing: true as const } : {}),
+      ready: true as const,
+    }))
     const next = new URL(window.location.href)
     if (explicitRetry) next.searchParams.delete(BUSINESS_UPDATE_MARKER)
     const nextHref = businessUpdateUrl(next.href, expectedVersion, expectedBuildId)
     if (!nextHref) throw new BusinessSchemaMismatch(expectedVersion)
-    try { sessionStorage.setItem(attemptKey, businessUpdateMarker(expectedVersion, expectedBuildId)) } catch { }
+    assertPassiveClean()
+    const requestMarker = businessUpdateMarker(expectedVersion, expectedBuildId)
+    const deferNow = deferRetirement && !schemaRetirement
+    if (!deferNow) writeAttemptMarker(attemptKey, requestMarker)
     const channel = new MessageChannel()
     const navigated = await withDeadline(new Promise<boolean>((resolve) => {
-      channel.port1.onmessage = event => {
-        channel.port1.close()
-        channel.port2.close()
-        resolve(event.data?.navigating === true)
-      }
+      channel.port1.onmessage = event => { channel.port1.close(); channel.port2.close(); resolve(event.data?.navigating === true) }
       current.worker.postMessage({ type: CURRENT_DOCUMENT_REQUEST, schemaVersion: expectedVersion, ...(expectedBuildId ? { buildId: expectedBuildId } : {}), explicitRetry }, [channel.port2])
     }), SW_OPERATION_TIMEOUT_MS).catch(() => false).finally(() => { channel.port1.close(); channel.port2.close() })
     if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+    assertRouteBound()
     if (navigated) {
-      armNavigationWatchdog(currentAttempt, nextHref, expectedVersion)
+      const prevMarker = deferNow ? writeAttemptMarker(attemptKey, requestMarker) : undefined
+      armNavigationWatchdog(currentAttempt, nextHref, expectedVersion, passiveHiddenOnly, deferNow ? { deferred: true, marker: requestMarker, previousMarker: prevMarker, restoreCurrentOnFail: true, boundRoute: requireProbe ? boundRoute : null } : undefined)
       return
     }
-    if (typeof registration.unregister === "function") {
-      await withDeadline(registration.unregister(), 5_000).catch(() => undefined)
+    if (passiveHiddenOnly && !schemaRetirement) throw new PassiveUpdateCancelledError()
+    if (requireProbe && !schemaRetirement) {
+      const fallback = await tryGuardedCanonicalUnregister({
+        container: navigator.serviceWorker,
+        originalRegistration: registration,
+        boundController: current.worker,
+        boundRoute,
+        hooks: recoveryHooks,
+        allowActivateWaiting: false,
+        excludeBuildId: expectedBuildId,
+      })
+      if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
+      assertRouteBound()
+      if (fallback.outcome === "unregistered" && typeof window.location.replace === "function") {
+        const liveMarker = businessUpdateMarker(expectedVersion, fallback.liveBuild)
+        const prevMarker = writeAttemptMarker(attemptKey, liveMarker)
+        try {
+          window.location.replace(fallback.nextHref)
+        } catch {
+          restoreAttemptMarker(attemptKey, liveMarker, prevMarker)
+          restoreCurrentPhasePreservingAvailable()
+          return
+        }
+        armLocationReplaceWatchdog(currentAttempt, expectedVersion, false, { deferred: true, marker: liveMarker, previousMarker: prevMarker, restoreCurrentOnFail: true, boundRoute })
+        return
+      }
+      if (fallback.outcome === "same-build" && typeof globalThis.location?.reload === "function") {
+        globalThis.location.reload()
+        armLocationReplaceWatchdog(currentAttempt, expectedVersion, false, { deferred: true, restoreCurrentOnFail: true, boundRoute })
+        return
+      }
+      if (fallback.outcome !== "escalated") restoreCurrentPhasePreservingAvailable()
+      return
     }
+    if (typeof registration.unregister === "function") await withDeadline(registration.unregister(), 5_000).catch(() => undefined)
     if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
     if (typeof window.location.replace === "function") {
       window.location.replace(nextHref)
-      armLocationReplaceWatchdog(currentAttempt, expectedVersion)
+      armLocationReplaceWatchdog(currentAttempt, expectedVersion, passiveHiddenOnly)
       return
     }
     throw new BusinessSchemaMismatch(expectedVersion)
-  } catch {
+  } catch (error) {
     if (currentAttempt === attempt && isCurrentBusinessDocument()) {
+      if ((passiveHiddenOnly || (deferRetirement && requireProbe)) && !schemaRetirement) {
+        const escalated = error instanceof PassiveUpdateCancelledError ? error.escalatedSchemaVersion : null
+        restoreCurrentPhasePreservingAvailable()
+        if (escalated !== null) requestBusinessSchemaUpdate(escalated)
+        return
+      }
+      if (error instanceof PassiveUpdateCancelledError && error.escalatedSchemaVersion !== null) {
+        restoreCurrentPhasePreservingAvailable()
+        requestBusinessSchemaUpdate(error.escalatedSchemaVersion)
+        return
+      }
       if (failedMarker) lastAutoRecoveredMarker = failedMarker
       businessSchemaLifecycle.setState(state => {
         const { ready: _ready, ...rest } = state
@@ -729,13 +698,13 @@ async function updateDocument(expectedVersion: number, explicitRetry: boolean, e
   }
 }
 
-async function currentWorker(registration: ServiceWorkerRegistration): Promise<{ worker: ServiceWorker; version: number; buildId?: string }> {
+async function currentWorker(registration: ServiceWorkerRegistration, passiveHiddenOnly = false, expectedRoute: string | null = null): Promise<{ worker: ServiceWorker; version: number; buildId?: string }> {
   return new Promise((resolve, reject) => {
     let checking = false
     let pending = false
     let finished = false
     let installing: ServiceWorker | null = null
-    let remainingDeadlineMs = WORKER_READY_DEADLINE_MS
+    let remainingDeadlineMs = passiveHiddenOnly ? PASSIVE_HIDDEN_READY_DEADLINE_MS : WORKER_READY_DEADLINE_MS
     let deadlineStartedAt: number | null = null
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined
     let pollTimer: ReturnType<typeof setTimeout> | undefined
@@ -757,6 +726,7 @@ async function currentWorker(registration: ServiceWorkerRegistration): Promise<{
 
     const pauseTimers = () => {
       clearPoll()
+      if (passiveHiddenOnly && !schemaRetirement) return
       if (deadlineStartedAt !== null) {
         remainingDeadlineMs = Math.max(0, remainingDeadlineMs - Math.max(0, Date.now() - deadlineStartedAt))
         deadlineStartedAt = null
@@ -769,6 +739,7 @@ async function currentWorker(registration: ServiceWorkerRegistration): Promise<{
     let removeVisibilityChange = () => {}
     let removeFocus = () => {}
     let removePageHide = () => {}
+    let removeBlockerChange = () => {}
 
     const cleanup = () => {
       if (finished) return
@@ -782,57 +753,129 @@ async function currentWorker(registration: ServiceWorkerRegistration): Promise<{
       removeVisibilityChange()
       removeFocus()
       removePageHide()
+      removeBlockerChange()
       cancelActiveWait = () => {}
+    }
+
+    const abortPassiveIfNeeded = (): boolean => {
+      if (expectedRoute && !schemaRetirement && captureDocumentRoute() !== expectedRoute) {
+        cleanup()
+        reject(new PassiveUpdateCancelledError())
+        return true
+      }
+      if (passiveHiddenOnly && !schemaRetirement && !canAutoUpdateHiddenDocument()) {
+        cleanup()
+        reject(new PassiveUpdateCancelledError())
+        return true
+      }
+      return false
     }
 
     const armDeadline = (minGraceMs = 0) => {
       clearDeadline()
-      if (finished || !isDocumentVisible()) return
+      if (finished) return
+      if (!(passiveHiddenOnly && !schemaRetirement) && !isDocumentVisible()) return
       const delay = Math.max(remainingDeadlineMs, minGraceMs)
       remainingDeadlineMs = delay
       deadlineStartedAt = Date.now()
       deadlineTimer = setTimeout(() => {
         cleanup()
-        reject(new Error("Update unavailable"))
+        reject(passiveHiddenOnly && !schemaRetirement ? new PassiveUpdateCancelledError() : new Error("Update unavailable"))
       }, delay)
     }
 
     const schedulePoll = () => {
       clearPoll()
-      if (finished || !isDocumentVisible()) return
+      if (finished || (passiveHiddenOnly && !schemaRetirement) || !isDocumentVisible()) return
       pollTimer = setTimeout(() => {
         pollTimer = undefined
         void pollUpdate()
       }, UPDATING_POLL_INTERVAL_MS)
     }
 
+    const escalateSchema = (version: number): boolean => {
+      schemaRetirement = true
+      businessSchemaLifecycle.setState(current => {
+        const { preparing: _preparing, ...rest } = current
+        return { ...rest, expectedVersion: Math.max(version, current.expectedVersion) }
+      })
+      if (passiveHiddenOnly) {
+        cleanup()
+        reject(new PassiveUpdateCancelledError(version))
+        return true
+      }
+      return false
+    }
+
     const check = async () => {
       if (finished) return
       if (!isCurrentBusinessDocument()) { cleanup(); reject(new Error("Document left business routes")); return }
+      if (abortPassiveIfNeeded()) return
       if (checking) { pending = true; return }
       checking = true
       do {
         pending = false
-        registration.waiting?.postMessage({ type: "SKIP_WAITING" })
+        const waiting = registration.waiting
+        if (waiting) {
+          if (schemaRetirement) {
+            waiting.postMessage({ type: "SKIP_WAITING" })
+          } else {
+            const waitingIdentity = await probeBusinessIdentity(waiting, WORKER_VERSION_PROBE)
+            if (finished) return
+            if (!isCurrentBusinessDocument()) { cleanup(); reject(new Error("Document left business routes")); return }
+            if (abortPassiveIfNeeded()) return
+            if (waitingIdentity && waiting === registration.waiting) {
+              if (waitingIdentity.schemaVersion > BUSINESS_SCHEMA_VERSION) {
+                if (escalateSchema(waitingIdentity.schemaVersion)) return
+                waiting.postMessage({ type: "SKIP_WAITING" })
+              } else {
+                const state = businessSchemaLifecycle.get()
+                if (waitingIdentity.schemaVersion >= state.expectedVersion
+                  && waitingIdentity.buildId && waitingIdentity.buildId !== WEB_BUILD_ID) {
+                  if (waitingIdentity.buildId !== state.expectedBuildId) {
+                    businessSchemaLifecycle.setState(current => ({
+                      ...current,
+                      expectedBuildId: waitingIdentity.buildId,
+                      availableBuildId: waitingIdentity.buildId,
+                    }))
+                  }
+                  waiting.postMessage({ type: "SKIP_WAITING" })
+                }
+              }
+            }
+          }
+        }
         const worker = navigator.serviceWorker.controller ?? registration.active
         const identity = worker ? await probeBusinessIdentity(worker, WORKER_VERSION_PROBE) : null
         if (finished) return
         if (!isCurrentBusinessDocument()) { cleanup(); reject(new Error("Document left business routes")); return }
-        if (worker && identity !== null && identity.schemaVersion >= businessSchemaLifecycle.get().expectedVersion
-          && (schemaRetirement || !!identity.buildId && identity.buildId !== WEB_BUILD_ID)
-          && worker === (navigator.serviceWorker.controller ?? registration.active)) {
-          cleanup(); resolve({ worker, version: identity.schemaVersion, ...(identity.buildId ? { buildId: identity.buildId } : {}) }); return
+        if (abortPassiveIfNeeded()) return
+        if (worker && identity !== null && worker === (navigator.serviceWorker.controller ?? registration.active)) {
+          if (identity.schemaVersion > BUSINESS_SCHEMA_VERSION && !schemaRetirement) {
+            if (escalateSchema(identity.schemaVersion)) return
+          }
+          const latest = businessSchemaLifecycle.get()
+          const matchesSchema = identity.schemaVersion >= latest.expectedVersion
+          const matchesBuild = schemaRetirement
+            || (Boolean(identity.buildId)
+              && identity.buildId !== WEB_BUILD_ID
+              && (!latest.expectedBuildId || identity.buildId === latest.expectedBuildId))
+          if (matchesSchema && matchesBuild) {
+            cleanup(); resolve({ worker, version: identity.schemaVersion, ...(identity.buildId ? { buildId: identity.buildId } : {}) }); return
+          }
         }
       } while (pending)
       checking = false
     }
 
     const pollUpdate = async () => {
-      if (finished || !isDocumentVisible()) return
+      if (finished || (passiveHiddenOnly && !schemaRetirement) || !isDocumentVisible()) return
       if (!isCurrentBusinessDocument()) { cleanup(); reject(new Error("Document left business routes")); return }
+      if (abortPassiveIfNeeded()) return
       clearPoll()
       await refreshServiceWorkerRegistration(registration).catch(() => undefined)
       if (finished) return
+      if (abortPassiveIfNeeded()) return
       await check()
       if (!finished && isDocumentVisible()) schedulePoll()
     }
@@ -847,6 +890,13 @@ async function currentWorker(registration: ServiceWorkerRegistration): Promise<{
 
     const onVisibilityChange = () => {
       if (finished) return
+      if (passiveHiddenOnly && !schemaRetirement) {
+        if (isDocumentVisible()) {
+          cleanup()
+          reject(new PassiveUpdateCancelledError())
+        }
+        return
+      }
       if (!isDocumentVisible()) {
         pauseTimers()
         return
@@ -856,7 +906,7 @@ async function currentWorker(registration: ServiceWorkerRegistration): Promise<{
     }
 
     const onFocus = () => {
-      if (finished || !isDocumentVisible()) return
+      if (finished || (passiveHiddenOnly && !schemaRetirement) || !isDocumentVisible()) return
       if (deadlineStartedAt === null) armDeadline(VISIBILITY_RESUME_GRACE_MS)
       void pollUpdate()
     }
@@ -871,17 +921,16 @@ async function currentWorker(registration: ServiceWorkerRegistration): Promise<{
     removeVisibilityChange = addEventTargetListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", onVisibilityChange)
     removeFocus = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "focus", onFocus)
     removePageHide = addEventTargetListener(typeof window !== "undefined" ? window : undefined, "pagehide", pauseTimers)
+    if (passiveHiddenOnly) {
+      removeBlockerChange = subscribeAutoReloadBlockerChanges(() => {
+        if (!finished) abortPassiveIfNeeded()
+      })
+    }
 
     watchInstalling()
-    if (!finished && isDocumentVisible()) {
+    if (!finished && ((passiveHiddenOnly && !schemaRetirement) || isDocumentVisible())) {
       armDeadline()
       schedulePoll()
     }
   })
-}
-
-async function withDeadline<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try { return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Update unavailable")), milliseconds) })]) }
-  finally { clearTimeout(timer) }
 }

@@ -15,7 +15,8 @@ import { fullResourceBundleFixture, serverResourceFixture } from "@/test/communi
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
 import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } from "@/lib/community-db/sync"
-import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate, requestDocumentBuildUpdate } from "@/lib/business-schema-lifecycle"
+import { businessSchemaLifecycle, maybeAutoUpdateHiddenDocument, noteAvailableDocumentBuild, registerBusinessSchemaOwner, requestBusinessSchemaUpdate, requestDocumentBuildUpdate } from "@/lib/business-schema-lifecycle"
+import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useApplicationOwner, type ApplicationOwner } from "@/lib/application-owner"
 import { FileDownloadButton } from "@/components/runtime/file-download-button"
@@ -282,5 +283,101 @@ describe("actual native community account provider", () => {
     seedAccountLocalStorage("A")
     await act(async () => { await expect(logout()).rejects.toThrow("Cannot log out") }); expect(registry.runtime.lifecycle.get().active).toBe(true); expect(registry.queryClient.getQueryData(["private"])).toEqual({ private: "A" })
     expectAccountLocalStoragePreserved("A")
+  })
+  it.each(["negative-reply", "timeout", "visibility-change"] as const)("keeps real QueryProvider mounted and retryable after passive hidden same-schema %s", async scenario => {
+    const mounted = render(<App />)
+    await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true))
+    await waitFor(() => expect(restoring).toBe(false))
+    await act(async () => { await registry.preload() })
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "hidden"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    class FakeChannel {
+      port1 = { onmessage: null as ((event: { data: unknown }) => void) | null, close: vi.fn() }
+      port2 = { postMessage: (data: unknown) => this.port1.onmessage?.({ data }), close: vi.fn() }
+    }
+    vi.stubGlobal("MessageChannel", FakeChannel)
+    const base = window
+    const replace = vi.fn()
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/channels/s1/c1", origin: "https://alook.test", replace, reload, assign } : Reflect.get(target, key, target)
+    } }))
+    let replyMode: "negative" | "timeout" | "hold-probe" | "succeed" =
+      scenario === "negative-reply" ? "negative" : scenario === "timeout" ? "timeout" : "hold-probe"
+    let releaseProbe: (() => void) | undefined
+    let navCalls = 0
+    const worker = {
+      postMessage: (message: { type: string }, ports?: Array<{ postMessage(data: unknown): void }>) => {
+        if (message.type === WORKER_VERSION_PROBE) {
+          if (replyMode === "hold-probe") {
+            releaseProbe = () => ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
+            return
+          }
+          ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
+          return
+        }
+        if (message.type === CURRENT_DOCUMENT_REQUEST) {
+          navCalls += 1
+          if (replyMode === "negative") ports?.[0]?.postMessage({ navigating: false })
+          else if (replyMode === "succeed") ports?.[0]?.postMessage({ navigating: true })
+        }
+      },
+    }
+    const registration = Object.assign(new EventTarget(), {
+      active: worker,
+      waiting: null,
+      installing: null,
+      update: vi.fn(async () => undefined),
+      unregister: vi.fn(async () => true),
+    })
+    vi.stubGlobal("navigator", {
+      serviceWorker: Object.assign(new EventTarget(), {
+        controller: worker,
+        getRegistration: vi.fn(async () => registration),
+      }),
+    })
+    try {
+      await act(async () => {
+        noteAvailableDocumentBuild("next-build")
+        expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      if (scenario === "timeout") {
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      } else if (scenario === "visibility-change") {
+        visibility = "visible"
+        await act(async () => {
+          document.dispatchEvent(new Event("visibilitychange"))
+          releaseProbe?.()
+          await vi.advanceTimersByTimeAsync(0)
+        })
+      }
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "next-build" })
+      expect(registry.runtime.lifecycle.get().active).toBe(true)
+      expect(mounted.container.textContent).toContain("A")
+      expect(sessionStorage.getItem("alook:business-schema-update-attempt")).toBeNull()
+      expect(registration.unregister).not.toHaveBeenCalled()
+
+      // A later hidden+clean attempt for the same build succeeds and retires only on pagehide.
+      replyMode = "succeed"
+      visibility = "hidden"
+      const callsBefore = navCalls
+      await act(async () => {
+        expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(navCalls).toBe(callsBefore + 1)
+      expect(registry.runtime.lifecycle.get().active).toBe(true)
+      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+      expect(registry.runtime.lifecycle.get().active).toBe(false)
+    } finally {
+      mounted.unmount()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vi.useRealTimers()
+    }
   })
 })

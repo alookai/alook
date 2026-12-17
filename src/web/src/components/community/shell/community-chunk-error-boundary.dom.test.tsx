@@ -1,0 +1,78 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen } from "@/test/react-dom-harness"
+
+const mocks = vi.hoisted(() => ({
+  discoverDocumentUpdate: vi.fn(async () => undefined),
+  reloadForLatestDocument: vi.fn(async () => undefined),
+}))
+
+vi.mock("@/lib/business-schema-lifecycle", async (original) => {
+  const mod = await original<typeof import("@/lib/business-schema-lifecycle")>()
+  return {
+    ...mod,
+    discoverDocumentUpdate: () => mocks.discoverDocumentUpdate(),
+    reloadForLatestDocument: () => mocks.reloadForLatestDocument(),
+  }
+})
+
+import type { ReactNode } from "react"
+import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
+
+function Thrower({ error }: { error: Error }): ReactNode {
+  throw error
+}
+
+afterEach(() => {
+  vi.clearAllMocks()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe("CommunityChunkErrorBoundary", () => {
+  it("triggers discovery-only probe on chunk-load errors without auto-reloading", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const rawReload = vi.fn()
+    vi.stubGlobal("location", { reload: rawReload })
+    const chunkError = Object.assign(new Error("Failed to fetch dynamically imported module"), { name: "ChunkLoadError" })
+
+    render(
+      <CommunityChunkErrorBoundary resetKey="k1">
+        <Thrower error={chunkError} />
+      </CommunityChunkErrorBoundary>,
+    )
+
+    expect(screen.getByText("Couldn't load this view")).toBeVisible()
+    expect(mocks.discoverDocumentUpdate).toHaveBeenCalledOnce()
+    expect(mocks.reloadForLatestDocument).not.toHaveBeenCalled()
+    expect(rawReload).not.toHaveBeenCalled()
+  })
+
+  it("does not trigger discovery on non-chunk errors", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    render(
+      <CommunityChunkErrorBoundary resetKey="k1">
+        <Thrower error={new TypeError("Unexpected null state")} />
+      </CommunityChunkErrorBoundary>,
+    )
+
+    expect(screen.getByText("Couldn't load this view")).toBeVisible()
+    expect(mocks.discoverDocumentUpdate).not.toHaveBeenCalled()
+  })
+
+  it("calls reloadForLatestDocument when clicking Reload instead of raw location.reload", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const rawReload = vi.fn()
+    vi.stubGlobal("location", { reload: rawReload })
+
+    render(
+      <CommunityChunkErrorBoundary resetKey="k1">
+        <Thrower error={new Error("Loading chunk 7 failed")} />
+      </CommunityChunkErrorBoundary>,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+    expect(mocks.reloadForLatestDocument).toHaveBeenCalledOnce()
+    expect(rawReload).not.toHaveBeenCalled()
+  })
+})

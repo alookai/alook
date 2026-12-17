@@ -1,4 +1,5 @@
 import { createStore } from "@tanstack/store"
+import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import type React from "react"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import type { Attachment, FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
@@ -226,6 +227,7 @@ export function createCommunityStore() {
   setPendingReply: (reply) => {
     if (samePendingReply(get().pendingReply, reply)) return
     setState((state) => ({ ...state, ...{ pendingReply: reply } }))
+    if (reply !== null) notifyAutoReloadBlockerChanged()
   },
 
   registerUiHandlers: (handlers) => {

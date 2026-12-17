@@ -5,7 +5,7 @@ import { ServiceWorkerRegistration } from "./service-worker-registration"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUMENT_UPDATE_AVAILABLE, DOCUMENT_VERSION_PROBE, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
-import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { businessSchemaLifecycle, registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe, registerBusinessSchemaOwner, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
 beforeAll(async () => {
@@ -179,6 +179,86 @@ it("degrades cleanly to inline reload and retry fallback when the lazy overlay c
   } finally {
     vi.doUnmock("./business-schema-update-overlay")
     vi.resetModules()
+    errorSpy.mockRestore()
+  }
+})
+
+it("hides Reload now when ready and guards same-schema lazy-overlay error fallback against unguarded unregister while keeping mandatory schema force reload", async () => {
+  vi.stubEnv("NODE_ENV", "development")
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  vi.useFakeTimers()
+  const replace = vi.fn()
+  const reload = vi.fn()
+  const base = window
+  vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+    return key === "location" ? { href: "https://alook.test/c/me", origin: "https://alook.test", replace, reload } : Reflect.get(target, key, target)
+  } }))
+  const unregister = vi.fn(async () => true)
+  const silentWorker = { postMessage: vi.fn() }
+  const registration = Object.assign(new EventTarget(), {
+    active: silentWorker,
+    waiting: null,
+    installing: null,
+    update: vi.fn(async () => undefined),
+    unregister,
+  })
+  vi.stubGlobal("navigator", {
+    serviceWorker: Object.assign(new EventTarget(), {
+      controller: silentWorker,
+      getRegistration: vi.fn(async () => registration),
+    }),
+  })
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline") }))
+  vi.resetModules()
+  vi.doMock("./business-schema-update-overlay", () => {
+    throw new Error("ChunkLoadError: Loading chunk failed (404)")
+  })
+  try {
+    const [{ ServiceWorkerRegistration: IsolatedRegistration }, isolated] = await Promise.all([
+      import("./service-worker-registration"),
+      import("@/lib/business-schema-lifecycle"),
+    ])
+    const view = render(<IsolatedRegistration />)
+    try {
+      // Same-schema update with ready=true hides Reload now in the error fallback.
+      await act(async () => {
+        isolated.requestDocumentBuildUpdate("next-build", { explicitRetry: true })
+        isolated.businessSchemaLifecycle.setState((cur) => ({ ...cur, preparing: undefined, ready: true }))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByText("Updating…")).toBeVisible()
+      expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+
+      // Same-schema update with ready=false exposes Reload now, but routes through guarded reloadForLatestDocument (no unregister offline/silent).
+      await act(async () => {
+        isolated.businessSchemaLifecycle.setState((cur) => {
+          const { ready: _ready, preparing: _prep, ...rest } = cur
+          return rest
+        })
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      expect(unregister).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+
+      // Mandatory schema change still uses forceReloadDocument (unregisters silent worker and calls location.replace).
+      await act(async () => {
+        isolated.requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+      expect(unregister).toHaveBeenCalledOnce()
+      expect(replace).toHaveBeenCalledOnce()
+    } finally {
+      window.dispatchEvent(new Event("pagehide"))
+      view.unmount()
+    }
+  } finally {
+    vi.doUnmock("./business-schema-update-overlay")
+    vi.resetModules()
+    vi.useRealTimers()
     errorSpy.mockRestore()
   }
 })
@@ -534,5 +614,183 @@ describe("public asset service worker registration", () => {
     await mount()
     expect(warn).toHaveBeenCalledWith("Public asset service worker registration unavailable")
     expect(screen.getByText("Online app content")).toBeVisible()
+  })
+
+  it("recovers from initial register() rejection on online reconnect without duplicate updatefound listeners", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const worker = { postMessage: (_message: { type: string }, ports?: MessagePort[]) => {
+      ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+    } }
+    const addListener = vi.fn()
+    const registration = Object.assign(new EventTarget(), {
+      active: worker,
+      waiting: null,
+      installing: null,
+      update: vi.fn(async () => {}),
+    })
+    const origAdd = registration.addEventListener.bind(registration)
+    registration.addEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      addListener(type)
+      return origAdd(type, listener, options)
+    }
+    const register = vi.fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(registration)
+    const container = Object.assign(new EventTarget(), { controller: worker, register })
+    vi.stubGlobal("navigator", { serviceWorker: container })
+    const base = window
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+    } }))
+
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await waitFor(() => expect(register).toHaveBeenCalledTimes(1))
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        window.dispatchEvent(new Event("focus"))
+      })
+      await waitFor(() => expect(register).toHaveBeenCalledTimes(2))
+      expect(addListener.mock.calls.filter(([type]) => type === "updatefound")).toHaveLength(1)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("runs a visible-only 10-minute periodic update check and clears it when hidden or unmounted", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "visible"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const worker = { postMessage: (_message: { type: string }, ports?: MessagePort[]) => {
+      ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+    } }
+    const update = vi.fn(async () => {})
+    const registration = Object.assign(new EventTarget(), { active: worker, waiting: null, installing: null, update })
+    const container = Object.assign(new EventTarget(), {
+      controller: worker,
+      register: vi.fn(async () => registration),
+      getRegistration: vi.fn(async () => registration),
+    })
+    vi.stubGlobal("navigator", { serviceWorker: container })
+    const base = window
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+    } }))
+
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(update).not.toHaveBeenCalled()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
+      expect(update).toHaveBeenCalledTimes(1)
+
+      visibility = "hidden"
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        await vi.advanceTimersByTimeAsync(1_200_000)
+      })
+      expect(update).toHaveBeenCalledTimes(1)
+
+      view.unmount()
+      visibility = "visible"
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_200_000)
+      })
+      expect(update).toHaveBeenCalledTimes(1)
+    } finally {
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vi.useRealTimers()
+    }
+  })
+
+  it("records same-schema availableBuildId with zero UI, auto-updates only when hidden and clean, and keeps dirty controllerchange deferred", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "visible"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    let dirty = true
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => dirty)
+    const retired = vi.fn(async () => {})
+    const unregisterOwner = registerBusinessSchemaOwner(retired)
+    const requests: string[] = []
+    let activeBuild = WEB_BUILD_ID
+    const waiting = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
+      requests.push(`waiting:${message.type}`)
+      if (message.type === WORKER_VERSION_PROBE) {
+        ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
+      } else if (message.type === "SKIP_WAITING") {
+        activeBuild = "next-build"
+        registration.waiting = null
+        container.dispatchEvent(new Event("controllerchange"))
+      }
+    } }
+    const active = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
+      requests.push(`active:${message.type}`)
+      ports?.[0]?.postMessage(message.type === WORKER_VERSION_PROBE
+        ? { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: activeBuild }
+        : { navigating: true })
+    } }
+    const registration = Object.assign(new EventTarget(), {
+      active,
+      waiting: waiting as typeof waiting | null,
+      installing: null,
+      update: vi.fn(async () => {}),
+    })
+    const container = Object.assign(new EventTarget(), {
+      controller: active,
+      register: vi.fn(async () => registration),
+      getRegistration: vi.fn(async () => registration),
+    })
+    vi.stubGlobal("navigator", { serviceWorker: container })
+    const base = window
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+    } }))
+    sessionStorage.clear()
+
+    const view = render(<><ServiceWorkerRegistration /><span>Online app content</span></>)
+    try {
+      await waitFor(() => expect(businessSchemaLifecycle.get()).toMatchObject({
+        phase: "current",
+        availableBuildId: "next-build",
+      }))
+      expect(screen.queryByRole("status")).not.toBeInTheDocument()
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+      expect(retired).not.toHaveBeenCalled()
+
+      // Hidden while dirty: still deferred
+      visibility = "hidden"
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+      expect(businessSchemaLifecycle.get().phase).toBe("current")
+      expect(retired).not.toHaveBeenCalled()
+
+      // Dirty tab receives controllerchange after another tab activates the worker: never forces retirement
+      activeBuild = "next-build"
+      await act(async () => { container.dispatchEvent(new Event("controllerchange")) })
+      expect(retired).not.toHaveBeenCalled()
+      expect(businessSchemaLifecycle.get().phase).toBe("current")
+
+      // Clean and hidden: triggers passive hidden update; owners stay live until pagehide
+      dirty = false
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+      await waitFor(() => expect(requests).toContain(`active:${CURRENT_DOCUMENT_REQUEST}`))
+      expect(retired).not.toHaveBeenCalled()
+      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+      expect(retired).toHaveBeenCalledExactlyOnceWith(false)
+    } finally {
+      window.dispatchEvent(new Event("pagehide"))
+      view.unmount()
+      removeProbe()
+      removeBlocker()
+      unregisterOwner()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
   })
 })

@@ -26,8 +26,8 @@ vi.mock("@/lib/business-schema-lifecycle", async (original) => {
   const mod = await original<typeof import("@/lib/business-schema-lifecycle")>()
   return {
     ...mod,
-    recoverChunkLoadErrorFromServiceWorker: () => lifecycleMocks.recoverChunkLoad(),
-    reloadBusinessDocumentForLatestBuild: () => lifecycleMocks.reloadLatestBuild(),
+    discoverDocumentUpdate: () => lifecycleMocks.recoverChunkLoad(),
+    reloadForLatestDocument: () => lifecycleMocks.reloadLatestBuild(),
   }
 })
 

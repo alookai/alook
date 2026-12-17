@@ -18,8 +18,8 @@ vi.mock("@/lib/business-schema-lifecycle", async (original) => {
   const mod = await original<typeof import("@/lib/business-schema-lifecycle")>()
   return {
     ...mod,
-    recoverChunkLoadErrorFromServiceWorker: () => mocks.recoverChunkLoad(),
-    reloadBusinessDocumentForLatestBuild: () => mocks.reloadLatestBuild(),
+    discoverDocumentUpdate: () => mocks.recoverChunkLoad(),
+    reloadForLatestDocument: () => mocks.reloadLatestBuild(),
   }
 })
 vi.mock("next/navigation", () => ({ useRouter: () => ({push: vi.fn(), replace: vi.fn()}), useSearchParams: () => new URLSearchParams("old=1") }))

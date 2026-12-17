@@ -3,6 +3,7 @@
 import { createElement, forwardRef, memo, useImperativeHandle, useRef, type RefObject } from "react"
 import { isMobile } from "@alook/shared"
 import { PlusCircle, Sticker } from "@/components/icons/lucide"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
 import { tid } from "@/lib/community/testids"
@@ -124,6 +125,8 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
     const editorReadyRef = useRef(false)
+    const hasReplyTarget = Boolean(props.replyingTo)
+    useAutoReloadBlocker(() => !mounted || !editorReadyRef.current || pendingActionsRef.current.length > 0 || hasReplyTarget)
 
     useImperativeHandle(
       ref,

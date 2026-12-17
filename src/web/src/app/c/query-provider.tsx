@@ -30,12 +30,14 @@ import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
 import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-lifecycle"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
+import { isCommunityAccountCleanForAutoReload } from "@/lib/community/auto-reload-cleanliness"
+import { hasPendingWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
 import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
-import { registerBusinessSchemaOwner } from "@/lib/business-schema-lifecycle"
+import { registerAutoReloadCleanlinessProbe, registerBusinessSchemaOwner } from "@/lib/business-schema-lifecycle"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { discardCommunityRestoreReplacements, restoreCommunityCollections } from "@/lib/community-db/sync"
 import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
@@ -140,12 +142,21 @@ function ScopedQueryProvider({
     if (!communityDb.confirmAuthentication()) return
     void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "community" || query.queryKey[1] !== "db" }).catch(() => undefined)
   }, [communityDb, queryClient, session.data?.user.id, session.error, session.isPending])
-  useLayoutEffect(() => registerBusinessSchemaOwner(async invalidatePersisted => {
-    if (!invalidatePersisted) persister.stopPersisting()
-    restoreGate.release()
-    retireCommunityAccount(communityDb, { clearLocalStorage: false })
-    if (invalidatePersisted) await communityDb.retireDisk()
-  }), [communityDb, persister, restoreGate])
+  useLayoutEffect(() => {
+    const unregisterOwner = registerBusinessSchemaOwner(async invalidatePersisted => {
+      if (!invalidatePersisted) persister.stopPersisting()
+      restoreGate.release()
+      retireCommunityAccount(communityDb, { clearLocalStorage: false, clearAttachmentSessions: invalidatePersisted })
+      if (invalidatePersisted) await communityDb.retireDisk()
+    })
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() =>
+      isCommunityAccountCleanForAutoReload(communityDb, hasPendingWorkThreadPromptRestores),
+    )
+    return () => {
+      unregisterProbe()
+      unregisterOwner()
+    }
+  }, [communityDb, persister, restoreGate])
   const identityRetired = useRef(false)
   const identityChanged = isRejectedSession(session.error) || !session.isPending && !session.error && session.data?.user.id !== userId
   useEffect(() => {
