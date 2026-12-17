@@ -6,7 +6,7 @@ import styles from "./landing-page.module.css"
 
 /** One cut-paper piece. It can be picked up and dropped anywhere, like paper
  * on a desk (Gus #2439): it lifts while held and stays where it lands. */
-export function CollagePiece({ className, children }: { className: string; children: ReactNode }) {
+function CollagePiece({ className, children }: { className: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; x: number; y: number; dx: number; dy: number } | null>(null)
   const offset = useRef({ x: 0, y: 0 })
