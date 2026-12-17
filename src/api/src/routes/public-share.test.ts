@@ -378,7 +378,8 @@ describe("GET /p/:token public share route", () => {
       } else {
         expect(csp).toContain("script-src 'sha256-")
         expect(csp).toContain("style-src 'sha256-")
-        expect(csp).toContain("img-src 'self' https: http:")
+        expect(csp).toContain("img-src 'self' https: data: blob:")
+        expect(csp).not.toContain("http:")
       }
 
       const html = await res.text()

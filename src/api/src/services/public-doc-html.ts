@@ -349,7 +349,7 @@ const PUBLIC_DOC_CSP = [
   `script-src ${PUBLIC_DOC_SCRIPT_HASH}`,
   `style-src ${EDITORIAL_CSS_HASH}`,
   "font-src 'self' https://alook.ai",
-  "img-src 'self' https: http: data:",
+  "img-src 'self' https: data: blob:",
   "form-action 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",

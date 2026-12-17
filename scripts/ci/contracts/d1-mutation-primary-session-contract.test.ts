@@ -253,6 +253,8 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
   "src/api/src/routes/daemon/lifecycle.ts:GET:/follow":
     "Daemon follow-state reconciliation immediately after follow/unfollow writes requires primary",
+  "src/api/src/routes/daemon/lifecycle.ts:GET:/work-threads/:channelId":
+    "Live primary machine-bound work-thread authorization immediately after POST /api/work/threads or delete requires primary",
   "src/api/src/routes/native-oauth-web.ts:GET:/callback":
     "Writes native OAuth handoff/failure state to D1 inside GET callback",
   "src/api/src/routes/native-oauth-web.ts:GET:/start":

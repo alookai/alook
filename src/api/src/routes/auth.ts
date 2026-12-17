@@ -85,7 +85,7 @@ function resolveExpectedTurnstileHostname(env: ApiEnv): string | null {
   const raw = env.BETTER_AUTH_URL?.trim()
   if (!raw) return null
   try {
-    return new URL(raw).hostname.toLowerCase() || null
+    return new URL(raw).hostname.toLowerCase().replace(/\.+$/, "") || null
   } catch {
     return null
   }
@@ -135,7 +135,7 @@ async function verifyTurnstileToken(input: {
     if (payload.success === true) {
       if (input.isProd) {
         const returnedHost = typeof payload.hostname === "string"
-          ? payload.hostname.trim().toLowerCase()
+          ? payload.hostname.trim().toLowerCase().replace(/\.+$/, "")
           : ""
         if (!input.expectedHostname || !returnedHost || returnedHost !== input.expectedHostname) {
           return { ok: false, reason: "hostname_mismatch" }

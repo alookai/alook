@@ -2,6 +2,8 @@ mod commands;
 mod current_listener;
 #[cfg(desktop)]
 mod daemon_commands;
+#[cfg(desktop)]
+mod daemon_pair_guard;
 #[cfg(any(desktop, test))]
 mod desktop_chrome;
 #[cfg(desktop)]

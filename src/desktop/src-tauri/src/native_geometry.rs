@@ -108,6 +108,9 @@ fn logical_viewport_size(width: u32, height: u32, scale_factor: f64) -> Result<(
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn native_geometry_snapshot(window: WebviewWindow) -> Result<GeometrySnapshot, String> {
+    if crate::native_command_guard::is_main_window_tainted() {
+        return Err("untrusted_geometry_caller".into());
+    }
     let url = window.url().map_err(|_| "geometry_document_unavailable")?;
     if !caller_allowed(window.label(), &url, tauri::is_dev()) {
         return Err("untrusted_geometry_caller".into());

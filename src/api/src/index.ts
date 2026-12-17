@@ -23,8 +23,18 @@ const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"
 const DAEMON_LATEST_VERSION_PATH = "/api/daemon/latest-version"
 
+function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.+$/, "")
+}
+
 function isLocalHostname(hostname: string): boolean {
-  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
+  const normalized = normalizeHostname(hostname)
+  return normalized === "localhost" || normalized.endsWith(".localhost") || normalized.startsWith("127.")
+}
+
+function isPublicShareHost(hostname: string): boolean {
+  const normalized = normalizeHostname(hostname)
+  return PUBLIC_SHARE_HOSTS.has(normalized) || normalized.endsWith(".alook.page")
 }
 
 async function handlePublicShareHost(
@@ -33,7 +43,7 @@ async function handlePublicShareHost(
   env: ApiEnv,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  if (request.headers.get("x-forwarded-proto") === "http" && !isLocalHostname(url.hostname.toLowerCase())) {
+  if (request.headers.get("x-forwarded-proto") === "http" && !isLocalHostname(url.hostname)) {
     const httpsUrl = new URL(url.toString())
     httpsUrl.protocol = "https:"
     return new Response(null, { status: 301, headers: { Location: httpsUrl.toString() } })
@@ -182,7 +192,7 @@ const worker: ExportedHandler<ApiEnv> = {
     sanitized.headers.delete("X-Alook-Internal")
 
     const url = new URL(sanitized.url)
-    if (PUBLIC_SHARE_HOSTS.has(url.hostname.toLowerCase())) {
+    if (isPublicShareHost(url.hostname)) {
       return await handlePublicShareHost(sanitized, url, env, ctx)
     }
 

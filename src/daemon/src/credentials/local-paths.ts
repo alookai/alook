@@ -6,7 +6,9 @@ export const LOCAL_PII_PATH = "/__alook/local/pii";
 export const LOCAL_CLONES_PATH = "/__alook/local/clones";
 
 export const LOCAL_BRIDGE_PATH_ENV = "ALOOK_LOCAL_BRIDGE_PATH";
+const LOCAL_BRIDGE_TOKEN_PATH_ENV = "ALOOK_LOCAL_BRIDGE_TOKEN_PATH";
 const LOCAL_BRIDGE_SOCKET_FILENAME = "local-bridge.sock";
+const LOCAL_BRIDGE_TOKEN_FILENAME = "local-bridge.token";
 const WINDOWS_LOCAL_BRIDGE_PIPE_PREFIX = "\\\\.\\pipe\\alook-daemon-bridge-";
 
 export function resolveLocalBridgePath(options?: {
@@ -26,4 +28,22 @@ export function resolveLocalBridgePath(options?: {
     return `${WINDOWS_LOCAL_BRIDGE_PIPE_PREFIX}${digest}`;
   }
   return path.join(dir, LOCAL_BRIDGE_SOCKET_FILENAME);
+}
+
+export function resolveLocalBridgeTokenPath(options: {
+  socketPath: string;
+  explicitTokenPath?: string;
+  daemonDataDir?: string;
+  env?: NodeJS.ProcessEnv;
+}): string | null {
+  const explicit = options.explicitTokenPath?.trim();
+  if (explicit) return explicit;
+  const envOverride = (options.env ?? process.env)[LOCAL_BRIDGE_TOKEN_PATH_ENV]?.trim();
+  if (envOverride) return envOverride;
+  if (options.socketPath.startsWith("\\\\.\\pipe\\")) {
+    const dir = options.daemonDataDir?.trim();
+    return dir ? path.join(dir, LOCAL_BRIDGE_TOKEN_FILENAME) : null;
+  }
+  const parentDir = path.dirname(options.socketPath);
+  return parentDir ? path.join(parentDir, LOCAL_BRIDGE_TOKEN_FILENAME) : null;
 }

@@ -577,7 +577,7 @@ fn valid_machine_key(machine_key: &str) -> bool {
 }
 
 #[cfg(desktop)]
-fn valid_machine_id(machine_id: &str) -> bool {
+pub(crate) fn valid_machine_id(machine_id: &str) -> bool {
     let Some(value) = machine_id.strip_prefix("cm_") else {
         return false;
     };
@@ -947,6 +947,21 @@ pub async fn daemon_pair(
     let _pair_guard = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT)
         .ok_or_else(|| "A daemon pairing request is already in progress.".to_string())?;
     let args = daemon_pair_args(&machine_key, machine_id.as_deref(), tauri::is_dev())?;
+    let data_dir = crate::local_bridge::resolve_daemon_data_dir();
+    let existing = crate::daemon_pair_guard::resolve_existing_paired_daemons(data_dir.as_deref());
+    if let crate::daemon_pair_guard::PairConfirmationPolicy::RequireNativeConfirmation {
+        existing_count,
+    } = crate::daemon_pair_guard::evaluate_pair_confirmation(&existing, machine_id.as_deref())
+    {
+        if !crate::daemon_pair_guard::confirm_additional_daemon_pairing(&window, existing_count)
+            .await
+        {
+            return Ok(CommandResult {
+                success: false,
+                message: "Daemon pairing cancelled".to_string(),
+            });
+        }
+    }
     let output = run_daemon(&args).await?;
     if output.success {
         Ok(CommandResult {
@@ -1443,5 +1458,4 @@ mod tests {
         assert_eq!(error, "process timed out");
         assert!(started.elapsed() < Duration::from_secs(1));
     }
-
 }

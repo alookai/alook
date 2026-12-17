@@ -1,0 +1,89 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ApiEnv } from "./types"
+
+const mocks = vi.hoisted(() => ({
+  appFetch: vi.fn(),
+}))
+
+vi.mock("./app", () => ({
+  app: {
+    fetch: (...args: unknown[]) => mocks.appFetch(...args),
+  },
+}))
+
+import worker from "./index"
+
+function makeEnv(): ApiEnv {
+  return {} as unknown as ApiEnv
+}
+
+function makeCtx(): ExecutionContext {
+  return {
+    waitUntil: vi.fn(),
+    passThroughOnException: vi.fn(),
+  } as unknown as ExecutionContext
+}
+
+describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.appFetch.mockResolvedValue(Response.json({ ok: true, routed: "app" }, { status: 200 }))
+  })
+
+  it.each([
+    ["POST", "https://alook.page/api/auth/email-otp/send-verification-otp"],
+    ["POST", "https://alook.page./api/auth/email-otp/send-verification-otp"],
+    ["POST", "https://alook.page../api/auth/email-otp/send-verification-otp"],
+    ["GET", "https://alook.page./api/health"],
+    ["GET", "https://alook.page../api/health"],
+    ["POST", "https://sub.alook.page./api/auth/email-otp/send-verification-otp"],
+    ["POST", "https://alook.page.localhost./api/auth/email-otp/send-verification-otp"],
+  ])("blocks %s %s as public share host with 404 and never routes to Better Auth or app", async (method, targetUrl) => {
+    const res = await worker.fetch!(
+      new Request(targetUrl, {
+        method,
+        ...(method === "POST"
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: "user@example.test", type: "sign-in" }),
+            }
+          : {}),
+      }),
+      makeEnv(),
+      makeCtx(),
+    )
+
+    expect(res.status).toBe(404)
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    await expect(res.json()).resolves.toEqual({ error: "Not found" })
+    expect(mocks.appFetch).not.toHaveBeenCalled()
+  })
+
+  it("handles trailing-dot public share static routes while still routing first-party alook.ai to app", async () => {
+    const robots = await worker.fetch!(
+      new Request("https://alook.page./robots.txt", { method: "GET" }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(robots.status).toBe(200)
+    expect(await robots.text()).toBe("User-agent: *\nDisallow: /\n")
+    expect(mocks.appFetch).not.toHaveBeenCalled()
+
+    const root = await worker.fetch!(
+      new Request("https://alook.page./", { method: "GET" }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(root.status).toBe(302)
+    expect(root.headers.get("location")).toBe("https://alook.ai/")
+    expect(mocks.appFetch).not.toHaveBeenCalled()
+
+    const health = await worker.fetch!(
+      new Request("https://alook.ai/api/health", { method: "GET" }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(health.status).toBe(200)
+    expect(mocks.appFetch).toHaveBeenCalledTimes(1)
+  })
+})

@@ -231,7 +231,33 @@ class MainActivity : TauriActivity() {
         }
         val isDebug = isDebugBuild()
         val trustedOrigins = AndroidNativeBridge.allowedOriginRules(isDebug)
+        // Defense-in-depth alongside RustWebView blocking JS interface registration
+        // for "ipc" and neutered Ipc.kt: remove any frame-blind "ipc" JS interface and
+        // install an origin- and main-frame-verified WebMessageListener for window.ipc.
+        webView.removeJavascriptInterface("ipc")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            val rustWebView = webView as? RustWebView
+            if (rustWebView != null) {
+                WebViewCompat.addWebMessageListener(
+                    webView,
+                    "ipc",
+                    trustedOrigins,
+                ) { view, message, sourceOrigin, isMainFrame, _ ->
+                    if (isDestroyed || isFinishing || mainWebView !== view) return@addWebMessageListener
+                    val payload = message.data ?: return@addWebMessageListener
+                    val currentUrl = view.url ?: return@addWebMessageListener
+                    if (!AndroidNativeBridge.shouldDispatchMainFrameIpc(
+                            isMainFrame = isMainFrame,
+                            sourceOrigin = sourceOrigin.toString(),
+                            currentUrl = currentUrl,
+                            isDebug = isDebug,
+                        )
+                    ) {
+                        return@addWebMessageListener
+                    }
+                    Rust.ipc(rustWebView.id, currentUrl, payload)
+                }
+            }
             WebViewCompat.addWebMessageListener(
                 webView,
                 AndroidNativeBridge.BRIDGE_NAME,

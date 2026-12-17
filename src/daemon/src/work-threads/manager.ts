@@ -49,6 +49,12 @@ import {
 
 const FORCE_STOP_MS = 3_000;
 const SUBAGENT_DETAIL_FLUSH_MS = 500;
+const AUTHORIZED_THREAD_TTL_MS = 5 * 60_000;
+
+export type WorkThreadAuthResult =
+  | { status: "authorized"; cwd: string | null }
+  | { status: "unauthorized" }
+  | { status: "unavailable" };
 
 export type { WorkSession };
 export type OpenWorkSessionFn = (input: OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>) => Promise<OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>>;
@@ -58,6 +64,7 @@ export interface WorkThreadManagerOpts {
   sendFrame: (frame: WorkUplinkFrame) => void;
   scratchRootDir?: string; guidesDir?: string; cliCredential?: WorkThreadCliCredential;
   isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn;
+  verifyWorkThread?: (channelId: string) => Promise<WorkThreadAuthResult>;
   onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
   maxSessions?: number; idleTimeoutMs?: number; stopGraceMs?: number; streamFlushMs?: number;
@@ -75,6 +82,7 @@ export class WorkThreadManager {
   private readonly localWin: LocalWinCoordinator;
   private readonly turnControlHost: WorkTurnControlHost;
   private readonly sessions = new Map<string, ManagedThread>();
+  private readonly authorizedThreads = new Map<string, { cwd: string | null; verifiedAt: number }>();
   private readonly ownerHandles = new Map<string, string>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly pendingStartTurns = new Map<string, Set<string>>();
@@ -131,6 +139,44 @@ export class WorkThreadManager {
   checkCwd(cwd: string): Promise<WorkCwdCheckResult> { return checkWorkCwd(cwd); }
 
   listDirs(prefix: string): Promise<WorkListDirsResult> { return listWorkDirs(prefix); }
+
+  async authorizeLocalSend(
+    channelId: string,
+    requestedCwd: string | null | undefined,
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    if (this.closing) return { ok: false, status: 503, error: "Daemon is shutting down" };
+    const normalizedRequested = requestedCwd?.trim() || null;
+    const cached = this.authorizedThreads.get(channelId);
+    if (
+      cached
+      && this.now() - cached.verifiedAt < AUTHORIZED_THREAD_TTL_MS
+      && cached.cwd === normalizedRequested
+    ) {
+      return { ok: true };
+    }
+    if (!this.opts.verifyWorkThread) {
+      return { ok: false, status: 403, error: "Work thread is not authorized on this machine" };
+    }
+    let verified: WorkThreadAuthResult;
+    try {
+      verified = await this.opts.verifyWorkThread(channelId);
+    } catch {
+      return { ok: false, status: 503, error: "Unable to verify work thread authorization" };
+    }
+    if (verified.status === "unauthorized") {
+      this.authorizedThreads.delete(channelId);
+      return { ok: false, status: 403, error: "Work thread is not authorized on this machine" };
+    }
+    if (verified.status === "unavailable") {
+      return { ok: false, status: 503, error: "Unable to verify work thread authorization" };
+    }
+    const serverCwd = verified.cwd?.trim() || null;
+    this.authorizedThreads.set(channelId, { cwd: serverCwd, verifiedAt: this.now() });
+    if (normalizedRequested !== serverCwd) {
+      return { ok: false, status: 403, error: "Work thread directory mismatch" };
+    }
+    return { ok: true };
+  }
 
   handleLocalSend(req: LocalBridgeWorkSendRequest) {
     return executeLocalWorkSend(this.localHost(), this.localWin, req);
@@ -227,6 +273,9 @@ export class WorkThreadManager {
       return;
     }
     if (cmd.type === "work:session_close") {
+      if (cmd.cleanupScratch === true) {
+        this.authorizedThreads.delete(cmd.channelId);
+      }
       return this.serialize(cmd.channelId, () =>
         this.closeSession(cmd.channelId, "owner_request", { cleanupScratch: cmd.cleanupScratch === true }),
       );
@@ -234,6 +283,10 @@ export class WorkThreadManager {
     if (cmd.type === "work:stop") return handleWorkStop(this.turnControlHost, cmd.channelId, cmd.turnId);
     if (cmd.type === "work:steer") return this.handleSteer(cmd);
     if (cmd.type === "work:respond") return this.handleRespond(cmd);
+    this.authorizedThreads.set(cmd.channelId, {
+      cwd: cmd.cwd?.trim() || null,
+      verifiedAt: this.now(),
+    });
     if (this.localWin.isKnownLocalTurn(cmd.channelId, cmd.turnId)) {
       this.localWin.ackSync(cmd.channelId, cmd.turnId);
       return;

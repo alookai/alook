@@ -1,4 +1,54 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::WebviewWindow;
+
+pub(crate) struct MainWindowTaint {
+    tainted: AtomicBool,
+}
+
+impl MainWindowTaint {
+    pub(crate) const fn new() -> Self {
+        Self {
+            tainted: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn is_tainted(&self) -> bool {
+        self.tainted.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn clear(&self) {
+        self.tainted.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn observe_page_load(&self, url: &url::Url, development: bool) {
+        if is_ignored_taint_url(url) {
+            return;
+        }
+        if !caller_allowed("main", url, development) {
+            self.tainted.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+static MAIN_WINDOW_TAINT: MainWindowTaint = MainWindowTaint::new();
+
+fn is_ignored_taint_url(url: &url::Url) -> bool {
+    url.as_str() == "about:blank"
+        || crate::webview_recovery::is_bootstrap_url(url)
+        || crate::webview_recovery::is_recovery_url(url)
+}
+
+pub(crate) fn observe_main_page_load(url: &url::Url, development: bool) {
+    MAIN_WINDOW_TAINT.observe_page_load(url, development);
+}
+
+pub(crate) fn is_main_window_tainted() -> bool {
+    MAIN_WINDOW_TAINT.is_tainted()
+}
+
+pub(crate) fn clear_main_window_taint() {
+    MAIN_WINDOW_TAINT.clear();
+}
 
 fn matches_path_segment(path: &str, prefix: &str) -> bool {
     path == prefix
@@ -110,9 +160,26 @@ pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
         && !is_denied_content_path(url.path())
 }
 
+pub(crate) fn caller_allowed_with_taint(
+    label: &str,
+    url: &url::Url,
+    development: bool,
+    main_tainted: bool,
+) -> bool {
+    if label == "main" && main_tainted {
+        return false;
+    }
+    caller_allowed(label, url, development)
+}
+
 pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
     let url = window.url().map_err(|_| "untrusted_caller")?;
-    if caller_allowed(window.label(), &url, tauri::is_dev()) {
+    if caller_allowed_with_taint(
+        window.label(),
+        &url,
+        tauri::is_dev(),
+        is_main_window_tainted(),
+    ) {
         Ok(())
     } else {
         Err("untrusted_caller")
@@ -295,5 +362,84 @@ mod tests {
         assert!(is_denied_content_path("/c/foo%3f/%2e%2e/preview"));
         assert!(!is_denied_content_path("/c/me"));
         assert!(!is_denied_content_path("/bootstrap"));
+    }
+
+    #[test]
+    fn sticky_main_window_taint_blocks_history_replace_state_after_preview_load() {
+        let taint = super::MainWindowTaint::new();
+        let app_url = url::Url::parse("https://alook.ai/c/channels/ch_1").unwrap();
+        let preview_url =
+            url::Url::parse("https://alook.ai/c/preview/channels/ch_1/attachments/att_1?preview=html")
+                .unwrap();
+        let bootstrap_url = url::Url::parse("http://alook-recovery.localhost/bootstrap").unwrap();
+        let recovery_url = url::Url::parse("http://alook-recovery.localhost/network-error").unwrap();
+        let blank_url = url::Url::parse("about:blank").unwrap();
+
+        // Normal startup / recovery URLs and trusted app routes never taint the window.
+        taint.observe_page_load(&blank_url, false);
+        taint.observe_page_load(&bootstrap_url, false);
+        taint.observe_page_load(&recovery_url, false);
+        taint.observe_page_load(&app_url, false);
+        assert!(!taint.is_tainted());
+        assert!(super::caller_allowed_with_taint(
+            "main",
+            &app_url,
+            false,
+            taint.is_tainted()
+        ));
+
+        // Top-level navigation to a denied content path taints the window stickily.
+        taint.observe_page_load(&preview_url, false);
+        assert!(taint.is_tainted());
+        assert!(!super::caller_allowed_with_taint(
+            "main",
+            &preview_url,
+            false,
+            taint.is_tainted()
+        ));
+
+        // Even if JS rewrites window.url() via history.replaceState to /c/channels/...,
+        // or triggers another page load, the sticky taint MUST keep blocking IPC.
+        assert!(!super::caller_allowed_with_taint(
+            "main",
+            &app_url,
+            false,
+            taint.is_tainted()
+        ));
+        taint.observe_page_load(&app_url, false);
+        assert!(taint.is_tainted());
+        assert!(!super::caller_allowed_with_taint(
+            "main",
+            &app_url,
+            false,
+            taint.is_tainted()
+        ));
+
+        // Only an explicit Rust-initiated shell reload clears the taint.
+        taint.clear();
+        assert!(!taint.is_tainted());
+        assert!(super::caller_allowed_with_taint(
+            "main",
+            &app_url,
+            false,
+            taint.is_tainted()
+        ));
+    }
+
+    #[test]
+    fn sticky_main_window_taint_marks_public_share_api_and_foreign_origins() {
+        for bad in [
+            "https://alook.ai/p/share-token",
+            "https://alook.ai/api/community/channels/c1/attachments/a1?preview=html",
+            "https://art-abc123.alook.page/index.html",
+            "https://alook.ai./c/channels/ch_1",
+            "https://alook.ai../c/channels/ch_1",
+            "https://evil.example/c/channels/ch_1",
+        ] {
+            let taint = super::MainWindowTaint::new();
+            let bad_url = url::Url::parse(bad).unwrap();
+            taint.observe_page_load(&bad_url, false);
+            assert!(taint.is_tainted(), "expected taint for {bad}");
+        }
     }
 }

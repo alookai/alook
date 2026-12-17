@@ -18,6 +18,8 @@ const WAKE_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_WAKE_FRAMES: usize = 32;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_BRIDGE_TOKEN_BYTES: usize = 512;
+const LOCAL_BRIDGE_TOKEN_FILENAME: &str = "local-bridge.token";
 #[cfg(any(windows, test))]
 const WINDOWS_PIPE_PREFIX: &str = r"\\.\pipe\alook-daemon-bridge-";
 
@@ -107,7 +109,7 @@ fn non_empty_env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn resolve_daemon_data_dir() -> Option<PathBuf> {
+pub(crate) fn resolve_daemon_data_dir() -> Option<PathBuf> {
     if let Some(dir) = non_empty_env("ALOOK_DATA_DIR") {
         return Some(PathBuf::from(dir));
     }
@@ -138,12 +140,51 @@ fn resolve_bridge_endpoint() -> Option<String> {
     }
 }
 
-pub(crate) fn format_http_request(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
+fn resolve_bridge_token_path(endpoint: &str) -> Option<PathBuf> {
+    if let Some(override_path) = non_empty_env("ALOOK_LOCAL_BRIDGE_TOKEN_PATH") {
+        return Some(PathBuf::from(override_path));
+    }
+    if endpoint.starts_with(r"\\.\pipe\") {
+        return resolve_daemon_data_dir().map(|dir| dir.join(LOCAL_BRIDGE_TOKEN_FILENAME));
+    }
+    std::path::Path::new(endpoint)
+        .parent()
+        .map(|dir| dir.join(LOCAL_BRIDGE_TOKEN_FILENAME))
+}
+
+fn sanitize_bridge_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_BRIDGE_TOKEN_BYTES {
+        return None;
+    }
+    if trimmed.bytes().any(|b| !(0x21..=0x7e).contains(&b)) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub(crate) fn read_bridge_token_for_endpoint(endpoint: &str) -> Option<String> {
+    let token_path = resolve_bridge_token_path(endpoint)?;
+    let raw = std::fs::read_to_string(token_path).ok()?;
+    sanitize_bridge_token(&raw)
+}
+
+pub(crate) fn format_http_request(
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    bearer_token: Option<&str>,
+) -> Vec<u8> {
     let mut request = String::new();
     request.push_str(method);
     request.push(' ');
     request.push_str(path);
     request.push_str(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    if let Some(token) = bearer_token.and_then(sanitize_bridge_token) {
+        request.push_str("Authorization: Bearer ");
+        request.push_str(&token);
+        request.push_str("\r\n");
+    }
     if let Some(payload) = body {
         request.push_str("Content-Type: application/json\r\n");
         request.push_str(&format!("Content-Length: {}\r\n", payload.len()));
@@ -312,7 +353,8 @@ async fn send_ipc_http(
 }
 
 pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalBridgeStatus {
-    let request = format_http_request("GET", "/v1/health", None);
+    let token = read_bridge_token_for_endpoint(endpoint);
+    let request = format_http_request("GET", "/v1/health", None, token.as_deref());
     let Some(response) = send_ipc_http(endpoint, request, timeout).await else {
         return LocalBridgeStatus::unavailable();
     };
@@ -363,7 +405,8 @@ pub(crate) async fn push_wakes_at(
     if payload.len() > MAX_BODY_BYTES {
         return LocalBridgePushResult::undelivered();
     }
-    let request = format_http_request("POST", "/v1/wake", Some(&payload));
+    let token = read_bridge_token_for_endpoint(endpoint);
+    let request = format_http_request("POST", "/v1/wake", Some(&payload), token.as_deref());
     let Some(response) = send_ipc_http(endpoint, request, timeout).await else {
         return LocalBridgePushResult::undelivered();
     };
@@ -759,5 +802,70 @@ mod tests {
                 .await,
             LocalBridgePushResult::undelivered()
         );
+    }
+
+    #[test]
+    fn format_http_request_attaches_sanitized_bearer_token_and_rejects_header_injection() {
+        let with_token = String::from_utf8(format_http_request(
+            "GET",
+            "/v1/health",
+            None,
+            Some("deadbeef1234"),
+        ))
+        .unwrap();
+        assert!(with_token.contains("Authorization: Bearer deadbeef1234\r\n"));
+
+        let injected = String::from_utf8(format_http_request(
+            "GET",
+            "/v1/health",
+            None,
+            Some("bad\r\nX-Injected: 1"),
+        ))
+        .unwrap();
+        assert!(!injected.contains("Authorization:"));
+        assert!(!injected.contains("X-Injected:"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_socket_sends_bearer_token_from_token_file_and_treats_401_as_unavailable() {
+        let (path, handle) = spawn_unix_mock_server(|req| async move {
+            if req.contains("Authorization: Bearer secret_bridge_token_64\r\n") {
+                http_json(
+                    200,
+                    r#"{"ok":true,"protocolVersion":1,"machineId":"cm_auth_ok","ownerUserId":"u_1"}"#,
+                )
+            } else {
+                http_json(401, r#"{"error":"unauthorized"}"#)
+            }
+        })
+        .await;
+
+        let endpoint = path.to_string_lossy().into_owned();
+        let token_path = path.parent().unwrap().join(LOCAL_BRIDGE_TOKEN_FILENAME);
+        let _ = std::fs::remove_file(&token_path);
+
+        // Without token file -> 401 -> unavailable (clean cloud fallback for older Desktop clients).
+        assert_eq!(
+            fetch_health_at(&endpoint, STATUS_TIMEOUT).await,
+            LocalBridgeStatus::unavailable()
+        );
+
+        // With matching token file -> 200 OK.
+        std::fs::write(&token_path, "secret_bridge_token_64\n").unwrap();
+        let status = fetch_health_at(&endpoint, STATUS_TIMEOUT).await;
+        assert_eq!(
+            status,
+            LocalBridgeStatus {
+                available: true,
+                protocol_version: Some(1),
+                machine_id: Some("cm_auth_ok".to_string()),
+                owner_user_id: Some("u_1".to_string()),
+            }
+        );
+
+        handle.abort();
+        let _ = std::fs::remove_file(&token_path);
+        let _ = std::fs::remove_file(&path);
     }
 }

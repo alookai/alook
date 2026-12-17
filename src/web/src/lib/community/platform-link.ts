@@ -97,7 +97,7 @@ export function matchPlatformLink(href: string | undefined): PlatformLinkMatch |
 
   if (url.protocol !== "http:" && url.protocol !== "https:") return null
 
-  const host = url.hostname.toLowerCase().replace(/\.$/, "")
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "")
   if (isLocalDevelopmentHost(host)) return { kind: "local", label: "Local" }
 
   const definition = PLATFORM_DEFINITIONS.find(({ domains }) =>

@@ -152,6 +152,7 @@ describe("static HTML page host", () => {
     const zip = makeZip([
       { name: "site/index.html", data: "<!doctype html><title>Quarterly Report</title><h1>Hi</h1>", deflate: true },
       { name: "site/app.js", data: "window.__ok = true;", deflate: true },
+      { name: "site/diagram.svg", data: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', deflate: true },
     ]);
 
     const imp = await handleStaticPageHostRequest(
@@ -199,6 +200,18 @@ describe("static HTML page host", () => {
     expect(jsRes.status).toBe(200);
     expect(jsRes.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect(jsRes.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+
+    const svgUrl = openData.directUrl.replace(/index\.html$/, "diagram.svg");
+    const svgRes = await handleStaticPageHostRequest(
+      new Request(svgUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+      env,
+    );
+    expect(svgRes.status).toBe(200);
+    expect(svgRes.headers.get("content-type")).toBe("image/svg+xml");
+    expect(svgRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(svgRes.headers.get("content-security-policy")).toBe(
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors https://alook.ai https://alook.page",
+    );
 
     const evilRes = await handleStaticPageHostRequest(
       new Request(openData.directUrl, {
@@ -359,6 +372,11 @@ describe("static HTML page host", () => {
     const unavailableHtml = await unavailableRes.text();
     expect(unavailableHtml).toContain('<link rel="icon" type="image/svg+xml" href="/alook.svg">');
     expect(unavailableHtml).toContain('<link rel="icon" href="/favicon.ico">');
+
+    // Trailing-dot FQDN (alook.page.) routes to public share host rather than falling into content host.
+    const trailingDotRes = await handleStaticPageHostRequest(new Request(`https://alook.page./${token}`), env);
+    expect(trailingDotRes.status).toBe(200);
+    expect(await trailingDotRes.text()).toContain("Launch Demo");
 
     await handleStaticPageHostRequest(
       new Request(`https://page.alook.ai/alook/invalidate/${artifactId}`, {

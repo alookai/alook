@@ -11,7 +11,37 @@ val alookToolchain = Properties().apply {
     rootProject.file("gradle.properties").inputStream().use { load(it) }
 }
 
+val generatedWebView = file("src/main/java/ai/alook/android/generated/RustWebView.kt")
+val generatedIpc = file("src/main/java/ai/alook/android/generated/Ipc.kt")
 val generatedWebViewClient = file("src/main/java/ai/alook/android/generated/RustWebViewClient.kt")
+val originalDocumentStartScriptCall =
+    """WebViewCompat.addDocumentStartJavaScript(this, script, setOf("*"));"""
+val restrictedDocumentStartScriptCall =
+    """WebViewCompat.addDocumentStartJavaScript(this, script, AndroidNativeBridge.allowedOriginRules((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0));"""
+val blockedIpcJavascriptInterfaceOverride = "\n\n" + """
+    override fun addJavascriptInterface(obj: Any, name: String) {
+        if (name == "ipc") return
+        super.addJavascriptInterface(obj, name)
+    }
+""".trim('\n')
+val originalIpcDispatch = """
+    @JavascriptInterface
+    fun postMessage(message: String?) {
+        message?.let {m ->
+            // we're not using WebView::getUrl() here because it needs to be executed on the main thread
+            // and it would slow down the Ipc
+            // so instead we track the current URL on the webview client
+            Rust.ipc(webView.id, webViewClient.currentUrl, m)
+        }
+    }
+""".trim('\n')
+val neuteredIpcDispatch = """
+    @JavascriptInterface
+    fun postMessage(@Suppress("UNUSED_PARAMETER") message: String?) {
+        // Neutered: main-frame IPC is routed exclusively through MainActivity's
+        // origin- and main-frame-verified WebViewCompat.addWebMessageListener("ipc").
+    }
+""".trim('\n')
 val modernErrorFallback = """
         } else {
             super.onReceivedError(view, request, error)
@@ -106,6 +136,53 @@ fun wireGeneratedWebViewRecovery(sourceFile: File) {
         source = source.substring(0, classEnd) + legacyAndSslRecoveryDispatch + source.substring(classEnd)
     }
     sourceFile.writeText(source)
+}
+
+fun wireGeneratedWebViewSecurity(webViewFile: File, ipcFile: File) {
+    var webViewSource = webViewFile.readText()
+    val originalCount = webViewSource.occurrencesOf(originalDocumentStartScriptCall)
+    val restrictedCount = webViewSource.occurrencesOf(restrictedDocumentStartScriptCall)
+    if (originalCount + restrictedCount != 1) {
+        throw GradleException("Wry RustWebView document-start script injection changed")
+    }
+    webViewSource = webViewSource.replace(originalDocumentStartScriptCall, restrictedDocumentStartScriptCall)
+    if (!webViewSource.contains("if (name == \"ipc\") return")) {
+        val classEnd = webViewSource.lastIndexOf("\n}")
+        if (classEnd < 0) {
+            throw GradleException("Wry RustWebView class boundary is missing")
+        }
+        webViewSource = webViewSource.substring(0, classEnd) + blockedIpcJavascriptInterfaceOverride + webViewSource.substring(classEnd)
+    }
+    webViewFile.writeText(webViewSource)
+
+    var ipcSource = ipcFile.readText()
+    val originalIpcCount = ipcSource.occurrencesOf(originalIpcDispatch)
+    val neuteredIpcCount = ipcSource.occurrencesOf(neuteredIpcDispatch)
+    if (originalIpcCount + neuteredIpcCount != 1) {
+        throw GradleException("Wry Ipc.kt postMessage dispatch changed")
+    }
+    ipcSource = ipcSource.replace(originalIpcDispatch, neuteredIpcDispatch)
+    ipcFile.writeText(ipcSource)
+}
+
+fun verifyGeneratedWebViewSecurity(webViewFile: File, ipcFile: File) {
+    val webViewSource = webViewFile.readText()
+    if (webViewSource.occurrencesOf(originalDocumentStartScriptCall) != 0) {
+        throw GradleException("Generated RustWebView still exposes wildcard document-start scripts")
+    }
+    if (webViewSource.occurrencesOf(restrictedDocumentStartScriptCall) != 1) {
+        throw GradleException("Generated RustWebView missing origin-restricted document-start scripts")
+    }
+    if (webViewSource.occurrencesOf(blockedIpcJavascriptInterfaceOverride.trim()) != 1) {
+        throw GradleException("Generated RustWebView missing addJavascriptInterface(\"ipc\") block")
+    }
+    val ipcSource = ipcFile.readText()
+    if (ipcSource.contains("Rust.ipc(")) {
+        throw GradleException("Generated Ipc.kt still dispatches frame-blind Rust.ipc()")
+    }
+    if (ipcSource.occurrencesOf(neuteredIpcDispatch) != 1) {
+        throw GradleException("Generated Ipc.kt missing neutered postMessage stub")
+    }
 }
 
 fun verifyGeneratedWebViewRecovery(sourceFile: File) {
@@ -249,6 +326,7 @@ listOf(
         doLast {
             synchronized(project) {
                 wireGeneratedWebViewRecovery(generatedWebViewClient)
+                wireGeneratedWebViewSecurity(generatedWebView, generatedIpc)
             }
         }
     }
@@ -256,6 +334,7 @@ listOf(
         mustRunAfter("rustBuild$variant")
         doLast {
             verifyGeneratedWebViewRecovery(generatedWebViewClient)
+            verifyGeneratedWebViewSecurity(generatedWebView, generatedIpc)
         }
     }
     tasks.matching { it.name == "compile${variant}Kotlin" }.configureEach {

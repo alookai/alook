@@ -160,4 +160,67 @@ class AndroidNativeBridgeTest {
         assertFalse(tracker.isActive)
         assertFalse(tracker.onEnd("dangling"))
     }
+
+    @Test
+    fun mainFrameIpcGateBlocksSubframesOpaqueOriginsEmbeddedPagesAndDeniedPaths() {
+        assertTrue(
+            AndroidNativeBridge.shouldDispatchMainFrameIpc(
+                isMainFrame = true,
+                sourceOrigin = "https://alook.ai",
+                currentUrl = "https://alook.ai/c/channels/ch_1",
+                isDebug = false,
+            ),
+        )
+        // Valid main-frame routes containing unescaped query/fragment chars must still pass.
+        assertTrue(
+            AndroidNativeBridge.shouldDispatchMainFrameIpc(
+                isMainFrame = true,
+                sourceOrigin = "https://alook.ai",
+                currentUrl = "https://alook.ai/c/me?q=a b|c#frag with space",
+                isDebug = false,
+            ),
+        )
+        // Subframes MUST be rejected even on the trusted origin.
+        assertFalse(
+            AndroidNativeBridge.shouldDispatchMainFrameIpc(
+                isMainFrame = false,
+                sourceOrigin = "https://alook.ai",
+                currentUrl = "https://alook.ai/c/channels/ch_1",
+                isDebug = false,
+            ),
+        )
+        // Sandboxed opaque null origins and embedded Alook Pages MUST be rejected.
+        for (badOrigin in listOf("null", "https://art-abc123.alook.page", "https://alook.page", "https://evil.example")) {
+            assertFalse(
+                "accepted origin $badOrigin",
+                AndroidNativeBridge.shouldDispatchMainFrameIpc(
+                    isMainFrame = true,
+                    sourceOrigin = badOrigin,
+                    currentUrl = "https://alook.ai/c/channels/ch_1",
+                    isDebug = false,
+                ),
+            )
+        }
+        // Denied content paths and percent-encoded bypasses MUST be rejected even in the main frame.
+        for (badUrl in listOf(
+            "https://alook.ai/c/preview/channels/c1/attachments/a1?preview=html",
+            "https://alook.ai/c/preview/123?x=a b|c#frag",
+            "https://alook.ai/c/%70review/channels/c1/attachments/a1",
+            "https://alook.ai/c/./preview/channels/c1",
+            "https://alook.ai/c/foo/../preview/channels/c1",
+            "https://alook.ai/p/share-token",
+            "https://alook.ai/api/community/channels/c1/attachments/a1?preview=html",
+            "https://user:pass@alook.ai/c/channels/ch_1",
+        )) {
+            assertFalse(
+                "accepted url $badUrl",
+                AndroidNativeBridge.shouldDispatchMainFrameIpc(
+                    isMainFrame = true,
+                    sourceOrigin = "https://alook.ai",
+                    currentUrl = badUrl,
+                    isDebug = false,
+                ),
+            )
+        }
+    }
 }

@@ -99,7 +99,7 @@ export function isSafeDocUrl(
   try {
     const parsed = new URL(trimmed)
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      const host = parsed.hostname.toLowerCase()
+      const host = parsed.hostname.toLowerCase().replace(/\.+$/, "")
       if (host === "alook.ai" || host.endsWith(".alook.ai") || host === "localhost") {
         const pathname = normalizeDocPathname(parsed.pathname)
         if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false

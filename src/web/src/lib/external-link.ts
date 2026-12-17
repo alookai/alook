@@ -26,7 +26,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 const SAFE_TEL_URL = /^tel:[0-9+().\-\s,;ext=#*]+$/i
 
 function isFirstPartyHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "")
+  const host = hostname.toLowerCase().replace(/\.+$/, "")
   return host === "alook.ai"
     || host.endsWith(".alook.ai")
     || host === "localhost"

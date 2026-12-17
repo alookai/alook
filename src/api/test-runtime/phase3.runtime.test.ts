@@ -596,9 +596,13 @@ describe("alook-api Phase 3 workerd runtime", () => {
       }),
     )
     expect(previewRes.status).toBe(200)
-    expect(previewRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts")
+    expect(previewRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts;")
     expect(previewRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'")
-    expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Authorization, X-Alook-Bot-Id")
+    expect(previewRes.headers.get("content-security-policy")).not.toContain("allow-forms")
+    expect(previewRes.headers.get("content-security-policy")).not.toContain("https:")
+    expect(previewRes.headers.get("cache-control")).toBe("private, no-store")
+    expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Cookie, Authorization, X-Alook-Bot-Id")
+    expect(previewRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(previewRes.headers.get("set-cookie")).toBeNull()
     expect(previewRes.headers.get("x-alook-community-contract")).toBeNull()
     expect(await previewRes.text()).toContain("Preview OK")
@@ -615,7 +619,9 @@ describe("alook-api Phase 3 workerd runtime", () => {
       }),
     )
     expect(previewHeadRes.status).toBe(200)
-    expect(previewHeadRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Authorization, X-Alook-Bot-Id")
+    expect(previewHeadRes.headers.get("cache-control")).toBe("private, no-store")
+    expect(previewHeadRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Cookie, Authorization, X-Alook-Bot-Id")
+    expect(previewHeadRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(await previewHeadRes.text()).toBe("")
 
     const rawBlocked = await worker.fetch(

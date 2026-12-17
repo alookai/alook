@@ -62,7 +62,7 @@ export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Res
     `script-src ${SLIDES_SCRIPT_HASH}`,
     `style-src ${cspSha256(fullCss)}`,
     "font-src 'self' https://alook.ai",
-    "img-src 'self' https: http:",
+    "img-src 'self' https: data: blob:",
     "form-action 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",

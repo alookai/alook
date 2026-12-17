@@ -19,7 +19,7 @@ vi.mock("node:os", async (importOriginal) => {
   };
 });
 
-import { expandHomePath, listWorkDirs, removeScratchDir, resolveScratchDir } from "./cwd-check.js";
+import { checkWorkCwd, expandHomePath, listWorkDirs, removeScratchDir, resolveScratchDir } from "./cwd-check.js";
 
 const tempDirs: string[] = [];
 
@@ -159,5 +159,15 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     expect(res.entries).toEqual([]);
     expect(readCount).toBe(2_000);
     expect(closed).toBe(true);
+  });
+
+  it("rejects control characters and null bytes in checkWorkCwd", async () => {
+    const dir = makeTempDir("alook-cwd-ctrl-");
+    expect((await checkWorkCwd(dir)).ok).toBe(true);
+    for (const invalid of [`${dir}\0/sub`, `${dir}\n`, "\x1b/tmp"]) {
+      const result = await checkWorkCwd(invalid);
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("control characters");
+    }
   });
 });
