@@ -6,6 +6,7 @@ import botListViewSource from "../bots/bot-list-view.tsx?raw"
 import machineListSource from "../machines/machine-list.tsx?raw"
 import botPiiPanelSource from "../bots/bot-pii-panel.tsx?raw"
 import serverRailSource from "./rail/server-rail.tsx?raw"
+import communityPreviewCss from "../../../app/community-preview.css?raw"
 import memberListSource from "../members/member-list.tsx?raw"
 import { describe, expect, it } from "vitest"
 
@@ -18,9 +19,15 @@ describe("Community scrollable list edge fade contract", () => {
     ["Machines list", machineListSource],
     ["Privacy panel", botPiiPanelSource],
     ["Channel sidebar", channelSidebarSource],
-    ["Server rail", serverRailSource],
     ["Member list", memberListSource],
   ])("applies vertical scroll fade to %s", (_label, source) => {
     expect(source).toContain("scroll-fade-y scroll-fade-4")
+  })
+
+  it("applies non-scrolling overflow-driven vertical scroll fade to Server rail", () => {
+    expect(serverRailSource).toContain('data-slot="community-server-rail-fade-layer"')
+    expect(serverRailSource).not.toContain("scroll-fade-y")
+    expect(communityPreviewCss).toContain('[data-slot="community-server-rail-viewport"][data-overflow-y-start] > [data-slot="community-server-rail-fade-layer"]')
+    expect(communityPreviewCss).toContain('[data-slot="community-server-rail-viewport"][data-overflow-y-end] > [data-slot="community-server-rail-fade-layer"]')
   })
 })

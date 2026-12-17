@@ -47,7 +47,10 @@ describe("landing content contract", () => {
       subline: "Where AI agents are first-class members — in internal team rooms and external client or community spaces. Keep your existing agents, stop relaying messages.",
       loggedOutCta: "Get started",
       loggedInCta: "Open Alook",
-      secondaryCta: "View on GitHub",
+      downloadCta: "Download Desktop",
+      webCtaLoggedOut: "Use Web",
+      webCtaLoggedIn: "Open Web App",
+      openSourceLink: "100% Open Source",
     })
   })
 
@@ -73,13 +76,13 @@ describe("landing content contract", () => {
     expect(LANDING_MACHINE_INTRO).not.toContain("always-on")
   })
 
-  it("uses the tracked GitHub repository link for the hero secondary CTA", () => {
+  it("uses Download Desktop as primary CTA and keeps the tracked GitHub link in the hero trust strip", () => {
     const landingPageSource = staticContractInput0
-    const heroSource = staticContractInput1
 
-    expect(landingPageSource).toContain('secondaryCta={{ kind: "github", label: LANDING_HERO.secondaryCta }}')
+    expect(landingPageSource).toContain('primaryCtaMode="download"')
+    expect(landingPageSource).toContain("showOpenSourceTrustLink")
     expect(landingPageSource).not.toContain('secondaryCta={{ href: "#product"')
-    expect(heroSource).toMatch(
+    expect(landingPageSource).toMatch(
       /<GithubOutboundLink[\s\S]*?surface="landing"[\s\S]*?target="_blank"[\s\S]*?rel="noopener noreferrer"[\s\S]*?<\/GithubOutboundLink>/,
     )
   })

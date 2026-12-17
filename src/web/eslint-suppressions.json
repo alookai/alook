@@ -206,7 +206,7 @@
   },
   "src/components/community/shell/rail/server-rail.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 8
+      "count": 6
     }
   },
   "src/components/community/shell/rail/sortable-server.tsx": {

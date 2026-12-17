@@ -1,0 +1,100 @@
+"use client"
+
+import { useState } from "react"
+import { ArrowDown } from "lucide-react"
+import { buttonVariants } from "@/components/ui/button"
+import { useDownloadCatalog } from "@/hooks/use-download-catalog"
+import { useDownloadEnvironment } from "@/hooks/use-download-environment"
+import {
+  currentDownloadTargets,
+  type DownloadEnvironment,
+  type DownloadInstaller,
+} from "@/lib/download-platforms"
+import { cn } from "@/lib/utils"
+
+const DESKTOP_PLATFORM_CTA = {
+  macos: { label: "Download for Mac", fallbackHref: "/download#macos" },
+  windows: { label: "Download for Windows", fallbackHref: "/download#windows" },
+  linux: { label: "Download for Linux", fallbackHref: "/download#linux" },
+} as const
+
+function needsDirectInstallerCatalog(environment: DownloadEnvironment): boolean {
+  if (environment.platform === "macos") {
+    return environment.architecture === "arm64" || environment.architecture === "x64"
+  }
+  if (environment.platform === "windows" || environment.platform === "linux") {
+    return environment.architecture !== "arm64" && environment.architecture !== "unsupported"
+  }
+  return false
+}
+
+export function resolveHeroDownloadAction(
+  environment: DownloadEnvironment,
+  installers: DownloadInstaller[],
+  fallbackLabel: string,
+): { label: string; href: string } {
+  if (
+    environment.platform !== "macos"
+    && environment.platform !== "windows"
+    && environment.platform !== "linux"
+  ) {
+    return { label: fallbackLabel, href: "/download" }
+  }
+  if (
+    environment.platform !== "macos"
+    && (environment.architecture === "arm64" || environment.architecture === "unsupported")
+  ) {
+    return { label: fallbackLabel, href: "/download" }
+  }
+  const desktop = DESKTOP_PLATFORM_CTA[environment.platform]
+  if (environment.platform === "macos" && environment.architecture === "unknown") {
+    return { label: desktop.label, href: desktop.fallbackHref }
+  }
+  const targets = currentDownloadTargets(environment)
+  const installer = targets.map((id) => installers.find((item) => item.id === id)).find(Boolean)
+  return {
+    label: desktop.label,
+    href: installer?.url ?? desktop.fallbackHref,
+  }
+}
+
+export function HeroDownloadCta({
+  fallbackLabel = "Download Desktop",
+  className,
+  highlight = true,
+  onMouseEnter,
+  onMouseLeave,
+}: {
+  fallbackLabel?: string
+  className?: string
+  highlight?: boolean
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
+}) {
+  const environment = useDownloadEnvironment()
+  const [catalogRequested, setCatalogRequested] = useState(false)
+  const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
+  const { label, href } = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
+  const variant = highlight ? "default" : "secondary"
+  const requestCatalog = () => {
+    if (!catalogRequested && needsDirectInstallerCatalog(environment)) {
+      setCatalogRequested(true)
+    }
+  }
+
+  return (
+    <a
+      href={href}
+      onPointerEnter={requestCatalog}
+      onFocus={requestCatalog}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      data-variant={variant}
+      data-testid="hero-download-cta"
+      className={cn(buttonVariants({ variant, size: "lg" }), className)}
+    >
+      <ArrowDown className="size-4 shrink-0" aria-hidden="true" />
+      {label}
+    </a>
+  )
+}

@@ -13,7 +13,7 @@ export type RailActiveTabGeometry = {
 }
 
 const TAB_PADDING = 4
-const FOLDER_TRANSITION_TRACK_MS = 220
+const FOLDER_TRANSITION_TRACK_MS = 260
 
 function snapDevicePixel(value: number): number {
   const dpr = typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1

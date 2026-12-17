@@ -654,7 +654,7 @@ test("homepage hero trust strip and interactive demo typing indicator keep clean
 
     const trustList = page.getByRole("list", { name: "Key highlights" })
     await expect(trustList).toBeVisible()
-    await expect(trustList.getByRole("listitem")).toHaveCount(3)
+    await expect(trustList.getByRole("listitem")).toHaveCount(4)
     const trustBox = await trustList.boundingBox()
     expect(trustBox).not.toBeNull()
     expect(trustBox!.y + trustBox!.height).toBeLessThanOrEqual(viewport.height)

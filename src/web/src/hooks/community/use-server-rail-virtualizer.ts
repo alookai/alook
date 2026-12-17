@@ -37,7 +37,7 @@ import {
 } from "./virtualizer-react-options"
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
-const FOLDER_COLLAPSE_FALLBACK_MS = 220
+const FOLDER_MOTION_MS = 260
 
 export type RailOverlayKind = "menu" | "confirm"
 
@@ -116,6 +116,39 @@ export function useServerRailVirtualizer({
     ids: ReadonlySet<string>
   }>(() => ({ accountKey, ids: new Set() }))
   const closingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const [folderMotionActive, setFolderMotionActive] = useState(false)
+  const folderMotionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearFolderMotionTimer = useCallback(() => {
+    if (folderMotionTimerRef.current !== null) {
+      clearTimeout(folderMotionTimerRef.current)
+      folderMotionTimerRef.current = null
+    }
+  }, [])
+
+  const triggerFolderMotion = useCallback(() => {
+    if (!canAnimateFolderCollapse()) return
+    clearFolderMotionTimer()
+    setFolderMotionActive(true)
+    folderMotionTimerRef.current = setTimeout(() => {
+      folderMotionTimerRef.current = null
+      setFolderMotionActive(false)
+    }, FOLDER_MOTION_MS)
+  }, [clearFolderMotionTimer])
+
+  const retainNormalFolder = useCallback((folderId: string, childCount: number) => {
+    if (childCount > 0 && !isRailMegaFolder(childCount)) {
+      setRetainedNormalState((current) => {
+        const base = current.accountKey === accountKey ? current.ids : new Set<string>()
+        if (base.has(folderId)) {
+          return current.accountKey === accountKey ? current : { accountKey, ids: base }
+        }
+        const next = new Set(base)
+        next.add(folderId)
+        return { accountKey, ids: next }
+      })
+    }
+  }, [accountKey])
 
   const clearClosingTimer = useCallback((folderId: string) => {
     const timer = closingTimersRef.current.get(folderId)
@@ -135,18 +168,16 @@ export function useServerRailVirtualizer({
     })
   }, [clearClosingTimer])
 
-  const beginFolderCollapse = useCallback((folderId: string, childCount: number) => {
+  const beginFolderExpand = useCallback((folderId: string, childCount: number) => {
+    finishFolderCollapse(folderId)
+    retainNormalFolder(folderId, childCount)
     if (childCount > 0 && !isRailMegaFolder(childCount)) {
-      setRetainedNormalState((current) => {
-        const base = current.accountKey === accountKey ? current.ids : new Set<string>()
-        if (base.has(folderId)) {
-          return current.accountKey === accountKey ? current : { accountKey, ids: base }
-        }
-        const next = new Set(base)
-        next.add(folderId)
-        return { accountKey, ids: next }
-      })
+      triggerFolderMotion()
     }
+  }, [finishFolderCollapse, retainNormalFolder, triggerFolderMotion])
+
+  const beginFolderCollapse = useCallback((folderId: string, childCount: number) => {
+    retainNormalFolder(folderId, childCount)
     if (
       !canAnimateFolderCollapse()
       || childCount === 0
@@ -155,6 +186,7 @@ export function useServerRailVirtualizer({
       finishFolderCollapse(folderId)
       return
     }
+    triggerFolderMotion()
     clearClosingTimer(folderId)
     setClosingState((current) => {
       const base = current.accountKey === accountKey ? current.ids : new Set<string>()
@@ -171,13 +203,9 @@ export function useServerRailVirtualizer({
         next.delete(folderId)
         return { accountKey: current.accountKey, ids: next }
       })
-    }, FOLDER_COLLAPSE_FALLBACK_MS)
+    }, FOLDER_MOTION_MS)
     closingTimersRef.current.set(folderId, timer)
-  }, [accountKey, clearClosingTimer, finishFolderCollapse])
-
-  const cancelFolderCollapse = useCallback((folderId: string) => {
-    finishFolderCollapse(folderId)
-  }, [finishFolderCollapse])
+  }, [accountKey, clearClosingTimer, finishFolderCollapse, retainNormalFolder, triggerFolderMotion])
 
   const handleFolderGridTransitionEnd = useCallback(
     (folderId: string, event: TransitionEvent<HTMLDivElement>) => {
@@ -193,12 +221,20 @@ export function useServerRailVirtualizer({
   }, [clearClosingTimer, draggingFolderId])
 
   useEffect(() => {
+    if (dragSource !== null) {
+      clearFolderMotionTimer()
+      setFolderMotionActive(false)
+    }
+  }, [clearFolderMotionTimer, dragSource])
+
+  useEffect(() => {
     const timers = closingTimersRef.current
     return () => {
+      clearFolderMotionTimer()
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }
-  }, [accountKey])
+  }, [accountKey, clearFolderMotionTimer])
 
   const closingFolderIds = useMemo<ReadonlySet<string>>(() => {
     if (closingState.accountKey !== accountKey || closingState.ids.size === 0) {
@@ -270,8 +306,7 @@ export function useServerRailVirtualizer({
   const layoutOptions = useMemo<RailLayoutOptions>(() => ({
     activeEndDropFolderId,
     draggingFolderId,
-    keepOpenFolderIds: closingFolderIds,
-  }), [activeEndDropFolderId, closingFolderIds, draggingFolderId])
+  }), [activeEndDropFolderId, draggingFolderId])
 
   const latestLayoutRef = useRef({ accountKey, entries, renderState, layoutOptions })
   useIsomorphicLayoutEffect(() => {
@@ -514,8 +549,9 @@ export function useServerRailVirtualizer({
     measureItem,
     closingFolderIds,
     retainedNormalFolderIds,
+    folderMotionActive,
+    beginFolderExpand,
     beginFolderCollapse,
-    cancelFolderCollapse,
     handleFolderGridTransitionEnd,
     pinnedEntities,
     onItemsFocusCapture,
