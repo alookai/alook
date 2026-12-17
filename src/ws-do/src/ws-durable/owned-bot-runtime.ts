@@ -17,7 +17,12 @@ import { MAX_OWNED_BOT_RUNTIME_ENTRIES, type ConnectionState, type WsDurableCont
 import { createPrimaryDb } from "./typing-fanout"
 
 export const OWNED_BOT_RUNTIME_KEY = "owned-bot-runtime"
+export const BOT_RUNTIME_RESYNC_COOLDOWN_MS = 1_500
 const LEGACY_KEYS = ["owned-bot-clones", "owned-bot-activity"] as const
+const VALID_RUNTIME_STATES = new Set<OwnedBotRuntimeState>(["offline", "idle", "working"])
+
+type SocketSnapshotState = { seq: number; lastResyncAt: number; inFlight: boolean }
+const socketSnapshotStates = new WeakMap<WebSocket, SocketSnapshotState>()
 
 export type OwnedBotRuntimeStoreState = {
   hydrated: boolean
@@ -78,9 +83,8 @@ async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntim
               setBoundedMapEntry(state.byBotId, botId, parsed.data, MAX_OWNED_BOT_RUNTIME_ENTRIES)
             }
           }
-        }
-        if (storage.delete) {
-          for (const key of LEGACY_KEYS) void storage.delete(key).catch(() => {})
+        } else if (stored === undefined && storage.delete) {
+          await Promise.allSettled(LEGACY_KEYS.map((key) => storage.delete!(key)))
         }
       }
       state.hydrated = true
@@ -106,17 +110,34 @@ async function persist(context: WsDurableContext, state: OwnedBotRuntimeStoreSta
 
 function summarizeOwnedBotRuntime(
   state: OwnedBotRuntimeStoreState,
-): Record<string, { activityState: "idle" | "running"; workingClones: number; totalClones: number }> {
-  const out: Record<string, { activityState: "idle" | "running"; workingClones: number; totalClones: number }> = {}
+): Record<string, { online: boolean; activityState: "idle" | "running"; workingClones: number; totalClones: number }> {
+  const out: Record<string, { online: boolean; activityState: "idle" | "running"; workingClones: number; totalClones: number }> = {}
   for (const [botId, entry] of state.byBotId) {
     const workingClones = entry.online ? entry.clones.reduce((n, c) => n + (c.status === "working" ? 1 : 0), 0) : 0
     out[botId] = {
+      online: entry.online,
       activityState: entry.online && entry.state === "working" ? "running" : "idle",
       workingClones,
       totalClones: entry.clones.length,
     }
   }
   return out
+}
+
+function sendBodiesToUserSockets(context: WsDurableContext, targetUserId: string, bodies: readonly string[]): number {
+  if (bodies.length === 0) return 0
+  let sent = 0
+  for (const ws of context.ctx.getWebSockets()) {
+    const attachment = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== targetUserId
+      || attachment.communityContract !== BUSINESS_SCHEMA_VERSION) continue
+    let deliveredAny = false
+    for (const body of bodies) {
+      try { ws.send(body); deliveredAny = true } catch { break }
+    }
+    if (deliveredAny) sent += 1
+  }
+  return sent
 }
 
 function broadcastRuntimeUpdate(
@@ -131,18 +152,48 @@ function broadcastRuntimeUpdate(
     bots: bots.map((entry) => ({ ...entry, clones: [...entry.clones] })),
     ...(removedBotIds.length > 0 ? { removedBotIds: [...removedBotIds] } : {}),
   })
-  if (!encoded.ok) {
-    context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
-    return 0
+  if (encoded.ok) return sendBodiesToUserSockets(context, targetUserId, [encoded.body])
+  if (encoded.reason === "oversized" && (bots.length > 1 || (bots.length > 0 && removedBotIds.length > 0))) {
+    const bodies: string[] = []
+    if (removedBotIds.length > 0) {
+      const rm = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [...removedBotIds] })
+      if (rm.ok) bodies.push(rm.body)
+    }
+    for (const entry of bots) {
+      const single = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [{ ...entry, clones: [...entry.clones] }] })
+      if (single.ok) bodies.push(single.body)
+    }
+    if (bodies.length > 0) return sendBodiesToUserSockets(context, targetUserId, bodies)
   }
-  let sent = 0
-  for (const ws of context.ctx.getWebSockets()) {
-    const attachment = ws.deserializeAttachment() as ConnectionState | null | undefined
-    if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== targetUserId
-      || attachment.communityContract !== BUSINESS_SCHEMA_VERSION) continue
-    try { ws.send(encoded.body); sent += 1 } catch { }
+  context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
+  return 0
+}
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0
+}
+
+function isValidRuntimeState(v: unknown): v is OwnedBotRuntimeState {
+  return typeof v === "string" && VALID_RUNTIME_STATES.has(v as OwnedBotRuntimeState)
+}
+
+function isValidMutation(body: unknown): body is OwnedBotRuntimeMutation {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false
+  const m = body as Record<string, unknown>
+  if (m.op === "replace_machine") {
+    return isNonEmptyString(m.machineId) && Array.isArray(m.bots) && m.bots.every((b) =>
+      b && typeof b === "object" && isNonEmptyString((b as Record<string, unknown>).botId)
+      && typeof (b as Record<string, unknown>).online === "boolean"
+      && isValidRuntimeState((b as Record<string, unknown>).state),
+    )
   }
-  return sent
+  if (m.op === "offline_machine") return isNonEmptyString(m.machineId)
+  if (m.op === "upsert_bot") {
+    return isNonEmptyString(m.botId) && isNonEmptyString(m.machineId)
+      && typeof m.online === "boolean" && isValidRuntimeState(m.state)
+  }
+  if (m.op === "remove_bot") return isNonEmptyString(m.botId)
+  return false
 }
 
 async function hydrateForWrite(
@@ -253,10 +304,10 @@ export async function handleOwnedBotRuntimeRequest(
   }
   let body: unknown
   try { body = JSON.parse(rawBody) } catch { return Response.json({ error: "invalid json" }, { status: 400 }) }
-  if (!body || typeof body !== "object" || Array.isArray(body) || typeof (body as { op?: unknown }).op !== "string") {
+  if (!isValidMutation(body)) {
     return Response.json({ error: "invalid mutation" }, { status: 400 })
   }
-  const result = await applyMutation(context, targetUserId, body as OwnedBotRuntimeMutation)
+  const result = await applyMutation(context, targetUserId, body)
   return result.ok
     ? Response.json({ sent: result.sent, changed: result.changed }, { status: 200 })
     : Response.json({ error: result.error }, { status: result.status })
@@ -266,52 +317,72 @@ export async function sendOwnedBotRuntimeSnapshot(
   context: WsDurableContext,
   ws: WebSocket,
   userId: string,
+  options?: { source?: "auth" | "resync" },
 ): Promise<void> {
-  const listRunningWorkThreads = queries.communityWorkThread?.listRunningWorkThreadsForOwner
-  const [runtimeState, runningWorkThreads] = await Promise.all([
-    context.ownedBotRuntime
-      ? ensureHydrated(context).catch((err) => {
-          context.log.warn("owned_bot_runtime_snapshot_hydrate_failed", { userId, err: String(err) })
-          return null
-        })
-      : Promise.resolve(null),
-    listRunningWorkThreads
-      ? withD1Retry(() => listRunningWorkThreads(createPrimaryDb(context.env.DB), userId), {
-          route: "ws-do:bot-runtime-snapshot-work-threads",
-        }).catch((err) => {
-          context.log.warn("owned_bot_runtime_snapshot_work_threads_failed", { userId, err: String(err) })
-          return undefined
-        })
-      : Promise.resolve(undefined),
-  ])
-  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
-  const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
-  if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== userId) return
-
-  const bots: OwnedBotRuntimeEntry[] = runtimeState
-    ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
-    : []
-  const workThreadsField = runningWorkThreads !== undefined
-    ? { runningWorkThreads: [...runningWorkThreads] as ActiveWorkThreadSnapshot[] }
-    : {}
-  const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, ...workThreadsField })
-  if (encoded.ok) {
-    try { ws.send(encoded.body) } catch { }
-    return
+  let socketState = socketSnapshotStates.get(ws)
+  if (!socketState) {
+    socketState = { seq: 0, lastResyncAt: -Infinity, inFlight: false }
+    socketSnapshotStates.set(ws, socketState)
   }
-  if (encoded.reason === "oversized" && bots.length > 0) {
-    const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], ...workThreadsField })
-    if (emptySnap.ok) {
-      try { ws.send(emptySnap.body) } catch { return }
-      for (const entry of bots) {
-        const update = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
-        if (!update.ok) continue
-        try { ws.send(update.body) } catch { break }
-      }
+  const nowMs = Date.now()
+  if (options?.source === "resync") {
+    if (socketState.inFlight || nowMs - socketState.lastResyncAt < BOT_RUNTIME_RESYNC_COOLDOWN_MS) return
+    socketState.lastResyncAt = nowMs
+  }
+  const mySeq = ++socketState.seq
+  socketState.inFlight = true
+  const snapshotAt = new Date(nowMs).toISOString()
+
+  try {
+    const listRunningWorkThreads = queries.communityWorkThread?.listRunningWorkThreadsForOwner
+    const [runtimeState, runningWorkThreads] = await Promise.all([
+      context.ownedBotRuntime
+        ? ensureHydrated(context).catch((err) => {
+            context.log.warn("owned_bot_runtime_snapshot_hydrate_failed", { userId, err: String(err) })
+            return null
+          })
+        : Promise.resolve(null),
+      listRunningWorkThreads
+        ? withD1Retry(() => listRunningWorkThreads(createPrimaryDb(context.env.DB), userId), {
+            route: "ws-do:bot-runtime-snapshot-work-threads",
+          }).catch((err) => {
+            context.log.warn("owned_bot_runtime_snapshot_work_threads_failed", { userId, err: String(err) })
+            return undefined
+          })
+        : Promise.resolve(undefined),
+    ])
+    if (socketState.seq !== mySeq) return
+    if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
+    const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
+    if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== userId) return
+
+    const bots: OwnedBotRuntimeEntry[] = runtimeState
+      ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
+      : []
+    const workThreadsField = runningWorkThreads !== undefined
+      ? { runningWorkThreads: [...runningWorkThreads] as ActiveWorkThreadSnapshot[] }
+      : {}
+    const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, ...workThreadsField, snapshotAt })
+    if (encoded.ok) {
+      try { ws.send(encoded.body) } catch { }
       return
     }
+    if (encoded.reason === "oversized" && bots.length > 0) {
+      const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], ...workThreadsField, snapshotAt })
+      if (emptySnap.ok) {
+        try { ws.send(emptySnap.body) } catch { return }
+        for (const entry of bots) {
+          const update = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
+          if (!update.ok) continue
+          try { ws.send(update.body) } catch { break }
+        }
+        return
+      }
+    }
+    context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.reason, botCount: bots.length })
+  } finally {
+    if (socketState.seq === mySeq) socketState.inFlight = false
   }
-  context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.reason, botCount: bots.length })
 }
 
 export async function notifyUserOwnedBotRuntime(

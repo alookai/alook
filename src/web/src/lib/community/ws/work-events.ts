@@ -255,14 +255,17 @@ export function patchCachedWorkThread(
   channelId: string,
   updater: (thread: WorkThreadSummary) => WorkThreadSummary,
 ): void {
+  let updated: WorkThreadSummary | null = null
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     if (!prev) return prev
     const existing = prev.threads.find((t) => t.channelId === channelId)
     if (!existing) return prev
     const nextThread = updater(existing)
     if (nextThread === existing) return prev
+    updated = nextThread
     return { ...prev, threads: upsertWorkThreadSummary(prev.threads, nextThread) }
   })
+  if (updated) syncActiveWorkThreadOverlay(queryClient, updated)
 }
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
@@ -270,7 +273,7 @@ export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: st
   deleteServerUpdatedAt(queryClient, channelId)
   deletePersistedTurnsForChannel(queryClient, channelId)
   clearWorkLiveTurn(channelId)
-  getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions.removeActiveWorkThread(channelId)
+  getCommunityDbRegistry(queryClient)?.runtime?.ws?.actions.removeActiveWorkThread(channelId, { deleted: true })
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
     prev ? { ...prev, threads: prev.threads.filter((t) => t.channelId !== channelId) } : prev,
   )
@@ -469,6 +472,7 @@ export function patchWorkThreadCacheSafe(
   options?: { source?: "server" | "local" },
 ): void {
   const source = options?.source ?? "local"
+  let applied: WorkThreadSummary | null = null
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     const prevThread = prev?.threads.find((t) => t.channelId === incoming.channelId)
     const safe = guardIncomingCloudWorkThreadSummary(prevThread, incoming, {
@@ -479,10 +483,12 @@ export function patchWorkThreadCacheSafe(
     if (source === "server") {
       recordServerUpdatedAt(queryClient, incoming.channelId, incoming.updatedAt)
     }
+    applied = mergeWorkThreadSummary(prevThread, safe)
     return prev
       ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, safe) }
       : { projects: [], threads: [safe] }
   })
+  if (applied) syncActiveWorkThreadOverlay(queryClient, applied)
 }
 
 function syncActiveWorkThreadOverlay(queryClient: QueryClient, thread: WorkThreadSummary): void {
@@ -502,7 +508,7 @@ function syncActiveWorkThreadOverlay(queryClient: QueryClient, thread: WorkThrea
       lastMessageAt: thread.lastMessageAt ?? null,
     })
   } else {
-    wsActions.removeActiveWorkThread(thread.channelId)
+    wsActions.removeActiveWorkThread(thread.channelId, { updatedAt: thread.updatedAt })
   }
 }
 

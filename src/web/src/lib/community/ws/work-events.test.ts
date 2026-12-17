@@ -1593,6 +1593,23 @@ describe("work WS events (Route B)", () => {
       expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_del")).toBe(true)
       send("ch_wt_del", null, true)
       expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_del")).toBe(false)
+
+      // Terminal cleanup matrix: archived, failed, waiting_input all remove from activeWorkThreadsById; patchCachedWorkThread syncs overlay
+      for (const [id, patch] of [
+        ["ch_wt_arch", { status: "running" as const, archivedAt: "2026-12-18T01:05:00.000Z" }],
+        ["ch_wt_fail", { status: "failed" as const, activeTurnId: null }],
+        ["ch_wt_wait", { status: "waiting_input" as const, activeTurnId: null }],
+      ] as const) {
+        send(id, makeThread({ channelId: id, title: id, status: "running", activeTurnId: `t_${id}`, updatedAt: "2026-12-18T01:03:00.000Z" }))
+        expect(registry.runtime.ws.get().activeWorkThreadsById.has(id)).toBe(true)
+        send(id, makeThread({ channelId: id, title: id, updatedAt: "2026-12-18T01:06:00.000Z", ...patch }))
+        expect(registry.runtime.ws.get().activeWorkThreadsById.has(id)).toBe(false)
+      }
+      patchWorkThreadCacheSafe(queryClient, makeThread({ channelId: "ch_wt_patch", title: "Patched", status: "running", activeTurnId: "t_p", updatedAt: "2026-12-18T01:07:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(true)
+      const { patchCachedWorkThread } = await import("./work-events")
+      patchCachedWorkThread(queryClient, "ch_wt_patch", (t) => ({ ...t, status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:08:00.000Z" }))
+      expect(registry.runtime.ws.get().activeWorkThreadsById.has("ch_wt_patch")).toBe(false)
     } finally {
       mocks.useRealRegistry = false
     }

@@ -13,6 +13,7 @@ const ServerOnlineUsersSchema = z.strictObject({
   onlineUserIds: z.array(z.string().min(1)),
 })
 const OwnedBotRuntimeEntrySchema = z.strictObject({
+  online: z.boolean().optional(),
   activityState: z.enum(["idle", "starting", "running", "stopping"]).optional(),
   workingClones: z.number().int().nonnegative(),
   totalClones: z.number().int().nonnegative(),
@@ -23,7 +24,7 @@ const OwnedBotRuntimeResponseSchema = z.strictObject({
 
 export type OwnedBotRuntimeSnapshot = Record<
   string,
-  { activityState?: AgentActivityState; workingClones: number; totalClones: number }
+  { online?: boolean; activityState?: AgentActivityState; workingClones: number; totalClones: number }
 >
 
 export interface ApiFriendPeerRow {

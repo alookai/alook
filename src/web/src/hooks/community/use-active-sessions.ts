@@ -16,6 +16,7 @@ import {
   type OwnedBotSessionInput,
 } from "@/lib/community/rail/active-sessions-model"
 import { communityKeys } from "@/lib/query-keys"
+import { getWorkLiveTurn } from "@/stores/community/work-stream"
 
 type WorkThreadsCacheData = { projects: WorkProjectSummary[]; threads: WorkThreadSummary[] }
 
@@ -87,8 +88,7 @@ export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { ena
   })
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
-  const workThreadsReady = !workThreadsQueryEnabled || botRuntimeHydrated || workThreadsQuery.data !== undefined || workThreadsQuery.isError
-  const allSourcesSettled = enabled && botsReady && botRuntimeHydrated && workThreadsReady
+  const allSourcesSettled = enabled && botsReady && botRuntimeHydrated
 
   const [fallbackEpoch, setFallbackEpoch] = useState<number | null>(null)
   const isRevealed = enabled && (allSourcesSettled || fallbackEpoch === accountEpoch)
@@ -103,19 +103,30 @@ export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { ena
 
   const workProjects = workThreadsQuery.data?.projects ?? EMPTY_PROJECTS
   const workThreads = useMemo<readonly ActiveSessionsWorkThreadInput[]>(() => {
-    if (workThreadsQuery.data) return workThreadsQuery.data.threads
-    if (activeWorkThreadsById.size === 0) return EMPTY_THREADS
-    return [...activeWorkThreadsById.values()].map((thread) => ({
-      channelId: thread.channelId,
-      title: thread.title,
-      projectId: thread.projectId,
-      projectName: thread.projectName,
-      status: "running" as const,
-      archivedAt: null,
-      updatedAt: thread.updatedAt,
-      lastMessageAt: thread.lastMessageAt,
-    }))
-  }, [activeWorkThreadsById, workThreadsQuery.data])
+    if (!botRuntimeHydrated) return workThreadsQuery.data?.threads ?? EMPTY_THREADS
+    const projectNameById = workProjects.length > 0 ? new Map(workProjects.map((p) => [p.id, p.name])) : null
+    const merged: ActiveSessionsWorkThreadInput[] = []
+    for (const thread of activeWorkThreadsById.values()) {
+      merged.push({
+        channelId: thread.channelId,
+        title: thread.title,
+        projectId: thread.projectId,
+        projectName: thread.projectName ?? (thread.projectId ? (projectNameById?.get(thread.projectId) ?? null) : null),
+        status: "running" as const,
+        archivedAt: null,
+        updatedAt: thread.updatedAt,
+        lastMessageAt: thread.lastMessageAt,
+      })
+    }
+    if (workThreadsQuery.data) {
+      for (const cached of workThreadsQuery.data.threads) {
+        if (activeWorkThreadsById.has(cached.channelId) || cached.archivedAt || cached.status !== "running") continue
+        const live = getWorkLiveTurn(cached.channelId)
+        if (live && !live.terminal && live.localPendingSync) merged.push(cached)
+      }
+    }
+    return merged.length > 0 ? merged : EMPTY_THREADS
+  }, [activeWorkThreadsById, botRuntimeHydrated, workProjects, workThreadsQuery.data])
 
   return useMemo(
     () => (isRevealed ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById, workProjects, workThreads }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),

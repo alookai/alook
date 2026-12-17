@@ -302,6 +302,10 @@ export async function handleReadyFrame(
       })
     }
     if (boundBots !== undefined) {
+      if (!(await isReadyEpochStillLive(context, identity))) {
+        await recoverClosedReady(context, identity)
+        return true
+      }
       const runningAgentSet = new Set(ready.runningAgents)
       await notifyUserOwnedBotRuntime(context, identity.userId, {
         op: "replace_machine",

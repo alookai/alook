@@ -945,6 +945,36 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
   })
 
+  it("keeps WS activeWorkThreadsById authoritative across partial cold patchWorkThreadCacheSafe and stale workThreadsQuery.data", async () => {
+    const { patchWorkThreadCacheSafe } = await import("@/lib/community/ws/work-events")
+    const { createCommunityDbRegistry, registerCommunityDbRegistry } = await import("@/lib/community-db/collections")
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    mocks.registry = createCommunityDbRegistry(client, "u-owner")
+    registerCommunityDbRegistry(mocks.registry)
+    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-1", title: "Run 1", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+      { channelId: "wt-2", title: "Run 2", projectId: null, projectName: null, updatedAt: "2026-12-18T01:00:01.000Z", lastMessageAt: null },
+    ], "2026-12-18T01:00:02.000Z")
+
+    const { getByTestId, queryByTestId } = render(
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter isWorkThreadsRoute={false} /></QueryClientProvider>,
+    )
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
+
+    // Scenario A: cold partial patchWorkThreadCacheSafe writes [wt-3] into query cache — must NOT mask wt-1/wt-2 from WS snapshot
+    await act(async () => {
+      patchWorkThreadCacheSafe(client, makeThread({ channelId: "wt-3", title: "Run 3", status: "running", updatedAt: "2026-12-18T01:00:03.000Z" }))
+    })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
+
+    // Scenario B: authoritative <45s snapshot clears runningWorkThreads even while stale workThreadsQuery.data still holds wt-3 running
+    await act(async () => {
+      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [], "2026-12-18T01:05:00.000Z")
+    })
+    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
+  })
+
   it("reveals settled fallback count after 1500ms timeout when WS bot.runtime_snapshot is slow or offline", () => {
     vi.useFakeTimers()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
@@ -1019,7 +1049,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
       { botId: "bot-cached", machineId: "m1", online: true, state: "working", clones: [] },
       { botId: "bot-new", machineId: "m1", online: true, state: "working", clones: [] },
-    ])
+    ], [{ channelId: "wt-live-1", title: "Jump target thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null }])
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-created-2" } })
 
     const { getByTestId } = render(

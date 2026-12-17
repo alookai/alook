@@ -525,9 +525,12 @@ it("sends community:bot.runtime_resync on <45s foreground resume while authentic
   await act(async () => { await capturedUseUserWsOptions?.onForeground?.() })
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT }))
 
-  // After authentication, foreground resume sends runtime_resync over the open WS
+  // After authentication, <45s foreground resume sends runtime_resync; >=45s long-suspend (willReconnect) skips it
   await act(async () => { capturedUseUserWsOptions?.onAuthenticated?.() })
   send.mockClear()
+  await act(async () => { await capturedUseUserWsOptions?.onForeground?.({ willReconnect: true }) })
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT }))
+
   await act(async () => { await capturedUseUserWsOptions?.onForeground?.() })
   expect(send).toHaveBeenCalledWith({
     type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,

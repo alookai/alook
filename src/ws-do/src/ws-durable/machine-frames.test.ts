@@ -1183,6 +1183,37 @@ describe("WebSocketDurableObject", () => {
         }])
       })
 
+      it("aborts replace_machine without overwriting offline_machine when machine disconnects while listBotsForMachine is in flight", async () => {
+        const { durable, store, getWebSockets } = createDO()
+        seedIdentity(store)
+        const machine = { id: "cm_1", hostname: "host", daemonVersion: "0.1.63", availableRuntimes: [], status: "online", lastSeenAt: "2026-11-02T00:00:00.000Z" }
+        mockUpsertMachineByMachineId.mockResolvedValue({ machine, priorAvailableRuntimes: [], priorDaemonVersion: "0.1.63", priorStatus: "offline" })
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+        let resolveBots!: (bots: Array<{ id: string; name: string; discriminator: string; description: string }>) => void
+        const botsDeferred = new Promise<Array<{ id: string; name: string; discriminator: string; description: string }>>((resolve) => { resolveBots = resolve })
+        mockListBotsForMachine.mockReturnValueOnce(botsDeferred)
+
+        const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
+        const readyPromise = durable.webSocketMessage(ws as WebSocket, JSON.stringify({
+          type: "ready", runtimeReport: [], capabilities: ["control-heartbeat-v1"], runningAgents: ["bot-1"], daemonVersion: "0.1.63",
+        }))
+        await vi.waitFor(() => expect(mockListBotsForMachine).toHaveBeenCalledTimes(1))
+
+        // Machine disconnects mid-ready before listBotsForMachine resolves
+        getWebSockets.mockReturnValue([])
+        await durable.webSocketClose(ws as WebSocket, 1006, "disconnect", false)
+        resolveBots([{ id: "bot-1", name: "Bot", discriminator: "0001", description: "" }])
+        await readyPromise
+
+        const runtimeOps = await Promise.all(
+          mockStubFetch.mock.calls
+            .filter(([req]) => (req as Request).url.endsWith("/owned-bot-runtime"))
+            .map(async ([req]) => ((await (req as Request).clone().json()) as { op?: string }).op),
+        )
+        expect(runtimeOps).not.toContain("replace_machine")
+      })
+
       it("emits machine.updated for status or lastError drift and emits nothing for steady metadata", async () => {
         const { durable, store, getWebSockets } = createDO()
         seedIdentity(store)

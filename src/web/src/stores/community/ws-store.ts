@@ -114,13 +114,14 @@ export type CommunityWsStoreState = {
   applyBotRuntimeSnapshot: (
     bots: readonly OwnedBotRuntimeEntry[],
     runningWorkThreads?: readonly ActiveWorkThreadSnapshot[],
+    snapshotAt?: string,
   ) => void
   applyBotRuntimeUpdate: (
     bots: readonly OwnedBotRuntimeEntry[],
     removedBotIds?: readonly string[],
   ) => void
   upsertActiveWorkThread: (thread: ActiveWorkThreadSnapshot) => void
-  removeActiveWorkThread: (channelId: string) => void
+  removeActiveWorkThread: (channelId: string, options?: { updatedAt?: string; deleted?: boolean }) => void
   applyBotActivitySnapshot: (
     coveredUserIds: Iterable<string>,
     entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
@@ -189,6 +190,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let livePresenceRevision = 0
   let liveBotActivityRevisions = new Map<string, number>()
   let liveBotActivityRevision = 0
+  let workThreadTombstones = new Map<string, { deleted: boolean; updatedAt: string | null }>()
   let pendingChanged = new Map<string, CommunityPresence>()
   let presenceFlushScheduled = false
   let presenceFlushEpoch = 0
@@ -270,6 +272,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      workThreadTombstones = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         profileViewerId: viewerId,
@@ -320,12 +323,33 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       store.actions.applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
     },
 
-    applyBotRuntimeSnapshot: (bots, runningWorkThreads) => {
+    applyBotRuntimeSnapshot: (bots, runningWorkThreads, snapshotAt) => {
       const state = get()
       const nextBots = replaceMapIfChanged(state.botRuntimeById, bots, (e) => e.botId, areBotRuntimeEntriesEqual)
-      const nextThreads = runningWorkThreads !== undefined
-        ? replaceMapIfChanged(state.activeWorkThreadsById, runningWorkThreads, (t) => t.channelId, areActiveWorkThreadsEqual)
-        : { map: state.activeWorkThreadsById, changed: false }
+      let nextThreads = { map: state.activeWorkThreadsById, changed: false }
+      if (runningWorkThreads !== undefined) {
+        const merged: ActiveWorkThreadSnapshot[] = []
+        const seenIds = new Set<string>()
+        for (const incoming of runningWorkThreads) {
+          const tombstone = workThreadTombstones.get(incoming.channelId)
+          if (tombstone?.deleted) continue
+          if (tombstone?.updatedAt) {
+            if (tombstone.updatedAt >= incoming.updatedAt || (snapshotAt !== undefined && tombstone.updatedAt >= snapshotAt)) continue
+            workThreadTombstones.delete(incoming.channelId)
+          }
+          seenIds.add(incoming.channelId)
+          merged.push(incoming)
+        }
+        if (snapshotAt !== undefined) {
+          for (const [id, existing] of state.activeWorkThreadsById) {
+            if (!seenIds.has(id) && existing.updatedAt >= snapshotAt) merged.push(existing)
+          }
+          for (const [id, tombstone] of workThreadTombstones) {
+            if (!tombstone.deleted && tombstone.updatedAt !== null && tombstone.updatedAt < snapshotAt) workThreadTombstones.delete(id)
+          }
+        }
+        nextThreads = replaceMapIfChanged(state.activeWorkThreadsById, merged, (t) => t.channelId, areActiveWorkThreadsEqual)
+      }
       if (!nextBots.changed && !nextThreads.changed && state.botRuntimeHydrated) return
       setState((prev) => ({ ...prev, botRuntimeById: nextBots.map, activeWorkThreadsById: nextThreads.map, botRuntimeHydrated: true }))
     },
@@ -343,6 +367,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     },
 
     upsertActiveWorkThread: (thread) => {
+      workThreadTombstones.delete(thread.channelId)
       const current = get().activeWorkThreadsById
       const existing = current.get(thread.channelId)
       const normalized = thread.projectName === null && thread.projectId !== null && existing?.projectId === thread.projectId && existing.projectName
@@ -354,7 +379,19 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       setState((state) => ({ ...state, activeWorkThreadsById: next }))
     },
 
-    removeActiveWorkThread: (channelId) => {
+    removeActiveWorkThread: (channelId, options) => {
+      const prior = workThreadTombstones.get(channelId)
+      const nextUpdatedAt = options?.updatedAt
+        ? (prior?.updatedAt && prior.updatedAt > options.updatedAt ? prior.updatedAt : options.updatedAt)
+        : (prior?.updatedAt ?? null)
+      if (options?.deleted || nextUpdatedAt !== null) {
+        workThreadTombstones.delete(channelId)
+        workThreadTombstones.set(channelId, { deleted: Boolean(prior?.deleted || options?.deleted), updatedAt: nextUpdatedAt })
+        if (workThreadTombstones.size > 200) {
+          const oldest = workThreadTombstones.keys().next().value
+          if (oldest !== undefined) workThreadTombstones.delete(oldest)
+        }
+      }
       const current = get().activeWorkThreadsById
       if (!current.has(channelId)) return
       const next = new Map(current)
@@ -545,6 +582,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      workThreadTombstones = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         ...initialState(),

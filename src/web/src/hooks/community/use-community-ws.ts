@@ -416,11 +416,11 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     return reconcileFocusedCommunityMessages(queryClient, undefined, initialMode)
   }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
   const reconcileInitialMessages = useCallback(() => reconcileActiveMessages("newest"), [reconcileActiveMessages])
-  const reconcileForeground = useCallback(() => {
+  const reconcileForeground = useCallback((info?: { willReconnect?: boolean }) => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active
       || viewerUserIdRef.current !== viewerUserId
       || (viewerUserId !== null && runtime.ws.get().profileViewerId !== viewerUserId)) return
-    if (authenticatedRef.current) {
+    if (authenticatedRef.current && !info?.willReconnect) {
       sendRef.current({
         type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
         schemaVersion: COMMUNITY_CONTRACT_VERSION,

@@ -35,7 +35,7 @@ import {
   resetHarness,
   createUserSocket,
 } from "./test-harness"
-import { OWNED_BOT_RUNTIME_KEY } from "./owned-bot-runtime"
+import { BOT_RUNTIME_RESYNC_COOLDOWN_MS, OWNED_BOT_RUNTIME_KEY } from "./owned-bot-runtime"
 
 describe("WebSocketDurableObject", () => {
   beforeEach(() => resetHarness())
@@ -1482,6 +1482,7 @@ describe("current socket frame version admission", () => {
         { botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] },
       ],
       runningWorkThreads: [thread1],
+      snapshotAt: expect.any(String),
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
 
@@ -1514,6 +1515,7 @@ describe("current socket frame version admission", () => {
         { botId: "bot_1", machineId: "m_1", online: false, state: "offline", clones: [] },
       ],
       runningWorkThreads: [],
+      snapshotAt: expect.any(String),
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
   })
@@ -1620,21 +1622,96 @@ describe("current socket frame version admission", () => {
 
     const woken = new WebSocketDurableObject(ctx, env)
     await expect(readSummary(woken)).resolves.toEqual({
-      bots: { bot_live: { activityState: "running", workingClones: 1, totalClones: 2 } },
+      bots: { bot_live: { online: true, activityState: "running", workingClones: 1, totalClones: 2 } },
     })
 
     // Clone-to-zero clears clones while keeping main-bot working
     expect((await mutate(woken, { op: "upsert_bot", botId: "bot_live", machineId: "m_1", online: true, state: "working", clones: [] })).status).toBe(200)
     await expect(readSummary(woken)).resolves.toEqual({
-      bots: { bot_live: { activityState: "running", workingClones: 0, totalClones: 0 } },
+      bots: { bot_live: { online: true, activityState: "running", workingClones: 0, totalClones: 0 } },
     })
 
-    // Offline transition resets activityState and clones cleanly; remove_bot deletes entry
+    // Offline transition resets online/activityState/clones cleanly; remove_bot deletes entry
     expect((await mutate(woken, { op: "offline_machine", machineId: "m_1" })).status).toBe(200)
     await expect(readSummary(woken)).resolves.toEqual({
-      bots: { bot_live: { activityState: "idle", workingClones: 0, totalClones: 0 } },
+      bots: { bot_live: { online: false, activityState: "idle", workingClones: 0, totalClones: 0 } },
     })
     expect((await mutate(woken, { op: "remove_bot", botId: "bot_live" })).status).toBe(200)
     await expect(readSummary(woken)).resolves.toEqual({ bots: {} })
+  })
+
+  it("cleans legacy owned-bot-clones/activity keys on cold wake, isolates users, validates /owned-bot-runtime payloads, and throttles/orders resync snapshots", async () => {
+    vi.useFakeTimers()
+    try {
+      // 1. Cold-DO legacy key cleanup (only when owned-bot-runtime is absent)
+      const { durable, getWebSockets, storage, store } = createDO()
+      store.set("owned-bot-clones", { bot_legacy: [{ id: "c_old", purpose: "Ghost", status: "working", createdAt: "2026-12-10T00:00:00.000Z" }] })
+      store.set("owned-bot-activity", { bot_legacy: "running" })
+      getWebSockets.mockReturnValue([])
+      await expect((await durable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))).json()).resolves.toEqual({ bots: {} })
+      expect(store.has("owned-bot-clones")).toBe(false)
+      expect(store.has("owned-bot-activity")).toBe(false)
+      expect(storage.delete).toHaveBeenCalledWith("owned-bot-clones")
+      expect(storage.delete).toHaveBeenCalledWith("owned-bot-activity")
+
+      // 2. Validation (400 on missing/invalid target header, unknown op, or missing required fields)
+      for (const req of [
+        new Request("http://internal/owned-bot-runtime", { method: "POST", body: JSON.stringify({ op: "remove_bot", botId: "b1" }) }),
+        new Request("http://internal/owned-bot-runtime", { method: "POST", headers: { [INTERNAL_USER_TARGET_HEADER]: "u_owner" }, body: JSON.stringify({ op: "unknown_op" }) }),
+        new Request("http://internal/owned-bot-runtime", { method: "POST", headers: { [INTERNAL_USER_TARGET_HEADER]: "u_owner" }, body: JSON.stringify({ op: "upsert_bot", botId: "b1" }) }),
+      ]) {
+        expect((await durable.fetch(req)).status).toBe(400)
+      }
+
+      // 3. Cross-user isolation: u_stranger never receives u_owner's BOT_RUNTIME_UPDATE
+      const ownerWs = createMockWebSocket()
+      ownerWs.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "u_owner", authenticated: true, sessionId: "s1", sessionValidUntil: Date.now() + 60_000 })
+      const strangerWs = createMockWebSocket()
+      strangerWs.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "u_stranger", authenticated: true, sessionId: "s2", sessionValidUntil: Date.now() + 60_000 })
+      getWebSockets.mockReturnValue([ownerWs, strangerWs])
+      expect((await durable.fetch(new Request("http://internal/owned-bot-runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
+        body: JSON.stringify({ op: "upsert_bot", botId: "bot_priv", machineId: "m_1", online: true, state: "working", clones: [] }),
+      }))).status).toBe(200)
+      expect(ownerWs.send).toHaveBeenCalledTimes(1)
+      expect(strangerWs.send).not.toHaveBeenCalled()
+
+      // 4. Per-socket resync throttle/coalescing + monotonic seq drop + auth.ok exempt from cooldown
+      ;(ownerWs.send as ReturnType<typeof vi.fn>).mockClear()
+      let resolveSlowResync!: (rows: unknown[]) => void
+      mockListRunningWorkThreadsForOwner.mockReturnValueOnce(new Promise((r) => { resolveSlowResync = r }))
+      const resyncFrame = JSON.stringify({ type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION })
+      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
+      // Burst while in-flight is coalesced (still only 1 D1 query)
+      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
+      expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(1)
+
+      // Newer auth.ok on same socket (e.g. re-auth handshake) is exempt from cooldown and supersedes slow resync via monotonic seq
+      ownerWs.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "u_owner", name: "gus", discriminator: "1813" })
+      mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
+      await durable.webSocketMessage(ownerWs as unknown as WebSocket, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+      const snapsAfterAuth = (ownerWs.send as ReturnType<typeof vi.fn>).mock.calls.map(([r]) => JSON.parse(String(r))).filter((f) => f.type === "community:bot.runtime_snapshot")
+      expect(snapsAfterAuth).toHaveLength(1)
+      expect(snapsAfterAuth[0].runningWorkThreads).toEqual([])
+
+      // Slow older resync finishes AFTER auth -> dropped by monotonic seq guard (never overwrites!)
+      resolveSlowResync([{ channelId: "wt_stale", title: "Stale", projectId: null, projectName: null, updatedAt: "2026-12-18T00:00:00.000Z", lastMessageAt: null }])
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+      const snapsAfterLate = (ownerWs.send as ReturnType<typeof vi.fn>).mock.calls.map(([r]) => JSON.parse(String(r))).filter((f) => f.type === "community:bot.runtime_snapshot")
+      expect(snapsAfterLate).toHaveLength(1)
+
+      // Within cooldown, resync is throttled; after cooldown elapses, resync executes again
+      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
+      expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(BOT_RUNTIME_RESYNC_COOLDOWN_MS + 1)
+      mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
+      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
+      expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

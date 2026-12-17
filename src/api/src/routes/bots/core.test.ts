@@ -716,4 +716,31 @@ describe("community bots core routes", () => {
     )
     expect(createBlocked.status).toBe(403)
   })
+
+  it("prefers User DO runtime online SSOT over stale D1 presence in both directions on GET /bots", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
+    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-1", ownerUserId: "owner-1", machineId: "mach-1" })
+    mockListBotsForOwner.mockResolvedValueOnce([
+      { id: "bot-came-online", name: "OnlineBot", discriminator: "0001", machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, isActive: true, presence: "offline" },
+      { id: "bot-went-offline", name: "OfflineBot", discriminator: "0002", machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, isActive: true, presence: "online", statusEmoji: "⚡", statusText: "Thinking" },
+    ])
+    const wsFetch = vi.fn(async () => Response.json({
+      bots: {
+        "bot-came-online": { online: true, activityState: "running", workingClones: 1, totalClones: 1 },
+        "bot-went-offline": { online: false, activityState: "idle", workingClones: 0, totalClones: 0 },
+      },
+    }))
+    const res = await app.request(
+      "https://alook.ai/api/community/bots",
+      { headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt-1" } },
+      makeEnv(wsFetch),
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({
+      bots: [
+        { id: "bot-came-online", status: "working", parallelCount: 2 },
+        { id: "bot-went-offline", status: "offline", parallelCount: 0 },
+      ],
+    })
+  })
 })

@@ -377,7 +377,7 @@ export async function handleWebSocketMessage(
       retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws))
     }
     retainBackground(context, sendPresenceSnapshot(context, ws, userId))
-    retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId))
+    retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
     return
   }
 
@@ -396,7 +396,7 @@ export async function handleWebSocketMessage(
   if (state.type === "user" && await handleUserAgentInterrupt(context, state, parsed)) return
   if (state.type === "user") {
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
-      retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId))
+      retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))
       return
     }
     const focusSet = handleClientFocusSet(context, ws, state, parsed)

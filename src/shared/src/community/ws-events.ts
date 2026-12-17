@@ -505,6 +505,7 @@ const communityBotRuntimeSnapshotSchema = z.strictObject({
   type: z.literal("community:bot.runtime_snapshot"),
   bots: z.array(OwnedBotRuntimeEntrySchema).max(64),
   runningWorkThreads: z.array(activeWorkThreadSnapshotSchema).max(64).optional(),
+  snapshotAt: string.optional(),
 })
 
 const communityBotRuntimeUpdateSchema = z.strictObject({

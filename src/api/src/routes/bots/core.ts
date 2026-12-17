@@ -65,8 +65,8 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     return c.json(
       {
         bots: bots.map((bot) => {
-          const online = bot.presence === "online"
           const runtime = runtimeByBotId?.[bot.id]
+          const online = runtime?.online ?? (bot.presence === "online")
           const mainWorking = online && (
             runtime?.activityState !== undefined
               ? (runtime.activityState === "running" || runtime.activityState === "starting" || runtime.activityState === "stopping")
