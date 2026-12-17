@@ -41,19 +41,24 @@ const noopMetrics = () => {}
 function HtmlPreviewFullscreenFrame({
   name,
   url,
+  tokenError,
+  onRetry,
   resolvedTheme,
   themeRevisionKey,
   fontSheet,
 }: {
   name: string
-  url: string
+  url: string | null
+  tokenError: boolean
+  onRetry: () => void
   resolvedTheme: string | undefined
   themeRevisionKey: string
   fontSheet: string | undefined
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const { attempt, status, themeApplied, frameColorScheme, handleFrameLoad, error, retry } = useHtmlPreviewBridge({
+  const { attempt, status: bridgeStatus, themeApplied, frameColorScheme, handleFrameLoad, error: bridgeError, retry: retryBridge } = useHtmlPreviewBridge({
     mounted: true,
+    frameUrl: url,
     frameRef,
     resolvedTheme,
     themeRevisionKey,
@@ -61,6 +66,12 @@ function HtmlPreviewFullscreenFrame({
     recordHeight: noopHeight,
     reportScrollMetrics: noopMetrics,
   })
+  const error = bridgeError || tokenError
+  const status = error ? "error" : bridgeStatus
+  const retry = () => {
+    onRetry()
+    retryBridge()
+  }
   const isDarkTheme = resolvedTheme !== undefined
     ? resolvedTheme === "dark"
     : typeof document !== "undefined" && document.documentElement.classList.contains("dark")
@@ -81,9 +92,9 @@ function HtmlPreviewFullscreenFrame({
             Retry
           </Button>
         </div>
-      ) : (
+      ) : url ? (
         <iframe
-          key={attempt}
+          key={`${attempt}:${url}`}
           ref={frameRef}
           title={name}
           src={url}
@@ -97,7 +108,7 @@ function HtmlPreviewFullscreenFrame({
           )}
           style={{ colorScheme: iframeColorScheme }}
         />
-      )}
+      ) : null}
     </div>
   )
 }
@@ -198,6 +209,15 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     if (!isStaticFixture) setTokenAttempt((prev) => prev + 1)
     retryBridge()
   }
+  const openFullscreen = () => {
+    if (!isStaticFixture) {
+      const expiresAtMs = tokenQuery.data?.expiresAt ? Date.parse(tokenQuery.data.expiresAt) : NaN
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs - Date.now() < 60_000) {
+        setTokenAttempt((prev) => prev + 1)
+      }
+    }
+    setFullscreenOpen(true)
+  }
 
   const isDarkTheme = resolvedTheme !== undefined
     ? resolvedTheme === "dark"
@@ -248,7 +268,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           )}
           <MessageBlockActionButton
             label="View fullscreen"
-            onClick={() => setFullscreenOpen(true)}
+            onClick={openFullscreen}
           >
             <Maximize2 />
           </MessageBlockActionButton>
@@ -326,10 +346,12 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         title={attachment.name}
         blockKind="html"
       >
-        {url && (
+        {fullscreenOpen && (
           <HtmlPreviewFullscreenFrame
             name={attachment.name}
             url={url}
+            tokenError={tokenError}
+            onRetry={retry}
             resolvedTheme={resolvedTheme}
             themeRevisionKey={themeRevisionKey}
             fontSheet={fontSheet}

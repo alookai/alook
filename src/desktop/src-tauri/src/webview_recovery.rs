@@ -1905,8 +1905,9 @@ fn recovery_html_for(development: bool) -> String {
       message.textContent=originalMessage;
       try{
         const parsed=new URL(candidate);
-        const isDeniedPreview=p=>p==="/c/preview"||p.startsWith("/c/preview/");
-        const allowedPath=p=>!isDeniedPreview(p)&&(p==="/c"||p.startsWith("/c/")||p==="/sign-in"||p.startsWith("/sign-in/")||p==="/auth"||p.startsWith("/auth/")||p==="/api/auth"||p.startsWith("/api/auth/"));
+        const normalizePath=p=>{if(!p||p.includes("%")||p.includes("\\"))return "";const parts=p.toLowerCase().split("/").filter(Boolean);if(parts.some(s=>s==="."||s===".."))return "";return "/"+parts.join("/")};
+        const isDeniedPath=p=>!p||p==="/c/preview"||p.startsWith("/c/preview/")||p==="/p"||p.startsWith("/p/");
+        const allowedPath=raw=>{const p=normalizePath(raw);return !isDeniedPath(p)&&(p==="/c"||p.startsWith("/c/")||p==="/sign-in"||p.startsWith("/sign-in/")||p==="/auth"||p.startsWith("/auth/")||p==="/api/auth"||p.startsWith("/api/auth/"))};
         const allowedOrigin=parsed.origin==="https://alook.ai"||(devAllowed&&parsed.origin==="http://localhost:3000");
         if((parsed.protocol==="http:"||parsed.protocol==="https:")&&parsed.hostname!=="alook-recovery.localhost"&&allowedOrigin&&allowedPath(parsed.pathname)&&!parsed.username&&!parsed.password)target=candidate;
       }catch(_error){}
@@ -3667,12 +3668,25 @@ for (const hash of [
   '#target=https%3A%2F%2Falook.ai%2F&attempt=1',
   '#target=https%3A%2F%2Falook.ai%2Fpricing&attempt=1',
   '#target=https%3A%2F%2Falook.ai%2Fc-fake&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fc%2Fpreview%2Fchannels%2Fc1%2Fattachments%2Fa1&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fc%2FPreview%2Fchannels%2Fc1&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fc%2F%2Fpreview%2Fchannels%2Fc1&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fc%2F%2570review%2Fchannels%2Fc1&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fc%2F.%2Fpreview%2Fchannels%2Fc1&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fp%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2FP%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&attempt=1',
 ]) {
   const blocked = run(prodScript, hash);
   assert.equal(blocked.attrs['aria-disabled'], 'true');
   blocked.emit('surface', 'click');
   assert.deepEqual(blocked.replacements, []);
 }
+
+// 2b. OAuth callback under /api/auth remains permitted in recovery
+const oauth = run(prodScript, '#target=https%3A%2F%2Falook.ai%2Fapi%2Fauth%2Fcallback%2Fgoogle&attempt=1');
+assert.equal(oauth.attrs['aria-disabled'], 'false');
+oauth.emit('surface', 'click');
+assert.deepEqual(oauth.replacements, ['https://alook.ai/api/auth/callback/google']);
 
 // 3. Development mode permits http://localhost:3000
 const dev = run(devScript, '#target=http%3A%2F%2Flocalhost%3A3000%2Fc&attempt=1');

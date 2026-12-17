@@ -24,8 +24,7 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
 }
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[^/]+\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
-const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/", "/_att/"] as const
-const DEV_API_HOSTS = new Set(["alook.page.localhost", "preview.alook.page.localhost"])
+const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/"] as const
 
 function isLocalHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
@@ -179,11 +178,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         return await env.BLOG_WORKER.fetch(sanitized)
       }
 
-      if (
-        isLocalHostname(hostname)
-        && env.DEV_API_URL
-        && (DEV_API_HOSTS.has(hostname) || isDevApiProxyPath(url.pathname))
-      ) {
+      if (isLocalHostname(hostname) && env.DEV_API_URL && isDevApiProxyPath(url.pathname)) {
         return await proxyToDevApi(sanitized, url, env.DEV_API_URL)
       }
 

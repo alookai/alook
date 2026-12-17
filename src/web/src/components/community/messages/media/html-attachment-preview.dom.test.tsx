@@ -32,6 +32,7 @@ function seedPreviewToken(
   appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? "",
   tokenAttempt = 0,
   previewUrl?: string,
+  expiresAt?: string,
 ) {
   const versionSuffix = appVersion ? `?v=${encodeURIComponent(appVersion)}` : ""
   const resolvedUrl = previewUrl ?? `https://preview.alook.page/_att/tok_${target.id}.sig${versionSuffix}`
@@ -40,20 +41,20 @@ function seedPreviewToken(
     {
       previewUrl: resolvedUrl,
       origin: new URL(resolvedUrl).origin,
-      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+      expiresAt: expiresAt ?? new Date(Date.now() + 15 * 60_000).toISOString(),
     },
   )
   return resolvedUrl
 }
 function setup(
   body = <HtmlAttachmentPreview attachment={file} />,
-  options: { seedTokens?: Array<{ id: string; url: string; previewUrl?: string }> } = {},
+  options: { seedTokens?: Array<{ id: string; url: string; previewUrl?: string; expiresAt?: string }> } = {},
 ) {
   const owner = createApplicationOwner("viewer")
   owners.push(owner)
-  const seedTargets: Array<{ id: string; url: string; previewUrl?: string }> = options.seedTokens ?? [file]
+  const seedTargets: Array<{ id: string; url: string; previewUrl?: string; expiresAt?: string }> = options.seedTokens ?? [file]
   for (const target of seedTargets) {
-    seedPreviewToken(owner, target, process.env.NEXT_PUBLIC_APP_VERSION ?? "", 0, target.previewUrl)
+    seedPreviewToken(owner, target, process.env.NEXT_PUBLIC_APP_VERSION ?? "", 0, target.previewUrl, target.expiresAt)
   }
   const tree = (node = body) => (
     <ApplicationOwnerProvider owner={owner}>
@@ -664,5 +665,65 @@ describe("HTML preview full message compositions", () => {
     const fullscreenSrc = fullscreenFrame!.getAttribute("src")
     expect(fullscreenSrc).toBe(expectedProdUrl)
     expect(verifyHtmlPreviewUrl(fullscreenSrc!, "https://alook.ai").ok).toBe(true)
+  })
+
+  it("re-mints a fresh token when opening fullscreen near expiry and when clicking fullscreen Retry after timeout", async () => {
+    vi.useFakeTimers()
+    const mintedUrls = [
+      "https://preview.alook.page/_att/fresh_open.sig",
+      "https://preview.alook.page/_att/fresh_retry.sig",
+    ]
+    let mintIndex = 0
+    const fetchMock = vi.fn(async () => {
+      const nextUrl = mintedUrls[mintIndex++] ?? "https://preview.alook.page/_att/extra.sig"
+      return new Response(
+        JSON.stringify({
+          previewUrl: nextUrl,
+          origin: "https://preview.alook.page",
+          expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+          },
+        },
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const view = setup(<HtmlAttachmentPreview attachment={file} />, {
+      seedTokens: [
+        {
+          id: file.id,
+          url: file.url,
+          previewUrl: "https://preview.alook.page/_att/expiring_soon.sig",
+          expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        },
+      ],
+    })
+    const inlineFrame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
+    expect(inlineFrame).toHaveAttribute("src", "https://preview.alook.page/_att/expiring_soon.sig")
+    expect(fetchMock).not.toHaveBeenCalled()
+    frameMessage(inlineFrame, { type: "alook-html-ready" })
+
+    // Opening fullscreen with < 60s remaining must immediately mint a fresh token
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const getFullscreenFrame = () =>
+      Array.from(document.querySelectorAll("iframe")).find((candidate) => candidate.dataset.testid !== tid.htmlPreviewFrame("a1"))
+    expect(getFullscreenFrame()).toHaveAttribute("src", mintedUrls[0])
+
+    // Timeout fullscreen frame -> Retry inside fullscreen must re-mint a fresh token
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    const dialog = document.querySelector('[role="dialog"]')!
+    const retryButton = Array.from(dialog.querySelectorAll("button")).find((btn) => btn.textContent === "Retry")
+    expect(retryButton).toBeDefined()
+    fireEvent.click(retryButton!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getFullscreenFrame()).toHaveAttribute("src", mintedUrls[1])
   })
 })

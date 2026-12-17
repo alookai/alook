@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import { applicationKey, ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { messagePreviewText, type MentionType } from "@alook/shared"
 import { detectChatMentionType } from "@alook/shared/chat-markdown"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -837,10 +838,34 @@ const HTML_MESSAGES: Msg[] = [
 ]
 
 describe("Inline HTML preview iframe partial text selection-quote", () => {
+  const htmlOwners: ReturnType<typeof createApplicationOwner>[] = []
+  afterEach(() => {
+    for (const owner of htmlOwners.splice(0)) owner.queryClient.clear()
+  })
+  function renderHtml(node: React.ReactElement) {
+    const owner = createApplicationOwner("html-quote-viewer")
+    htmlOwners.push(owner)
+    for (const att of [
+      HTML_ATTACHMENT_1,
+      HTML_ATTACHMENT_2,
+      { ...HTML_ATTACHMENT_1, id: "html-fail" },
+    ]) {
+      owner.queryClient.setQueryData(
+        applicationKey(owner, "html-preview-token", att.id, att.url ?? "", "", 0),
+        {
+          previewUrl: `https://preview.alook.page/_att/tok_${att.id}.sig`,
+          origin: "https://preview.alook.page",
+          expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        },
+      )
+    }
+    return render(<ApplicationOwnerProvider owner={owner}>{node}</ApplicationOwnerProvider>)
+  }
+
   it("verifies source/origin/ready state, translates iframe rect, hides clipped selections, quotes with #seq jump, clears iframe selection, and preserves whole-block Quote", async () => {
     const onSendCapture = vi.fn()
     const onJumpToQuote = vi.fn()
-    const view = render(
+    const view = renderHtml(
       <QuoteConversationHarness
         hoverCapable
         messages={HTML_MESSAGES}
@@ -940,7 +965,7 @@ describe("Inline HTML preview iframe partial text selection-quote", () => {
 
   it("keeps one active pill across host DOM selections and multiple HTML preview iframes without collapsed host selectionchange wiping an iframe pill", () => {
     const onSendCapture = vi.fn()
-    const view = render(
+    const view = renderHtml(
       <QuoteConversationHarness
         hoverCapable
         messages={HTML_MESSAGES}
@@ -1018,7 +1043,7 @@ describe("Inline HTML preview iframe partial text selection-quote", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 })
     try {
-      const view = render(
+      const view = renderHtml(
         <QuoteConversationHarness
           hoverCapable={false}
           messages={HTML_MESSAGES}
@@ -1127,7 +1152,7 @@ describe("Inline HTML preview iframe partial text selection-quote", () => {
 
   it("hides iframe selection quote for failed messages, read-only surfaces, and selectMode", () => {
     // 1. Failed message inside normal quotable list -> ignored
-    const view = render(
+    const view = renderHtml(
       <QuoteConversationHarness
         hoverCapable
         messages={HTML_MESSAGES}
@@ -1183,7 +1208,7 @@ describe("Inline HTML preview iframe partial text selection-quote", () => {
     view.unmount()
 
     // 3. Read-only message attribute (data-msg-read-only="true") suppresses iframe selection quote
-    const roMsgView = render(
+    const roMsgView = renderHtml(
       <QuoteConversationHarness
         hoverCapable
         messages={HTML_MESSAGES}
@@ -1208,7 +1233,7 @@ describe("Inline HTML preview iframe partial text selection-quote", () => {
     roMsgView.unmount()
 
     // 3. Read-only surface (no onQuote) -> never displays pill
-    const roView = render(
+    const roView = renderHtml(
       <div className="flex h-150 flex-col">
         <ConversationFooterSlotProvider reserveAccessorySlot>
           <div className="flex min-h-0 flex-1 flex-col">

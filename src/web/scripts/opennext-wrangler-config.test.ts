@@ -282,12 +282,14 @@ describe("OpenNext and Wrangler refresh", () => {
       '"alook.ai/auth/native/*"',
       '"alook.ai/c/preview/*"',
       '"alook.page/*"',
+      '"preview.alook.page/*"',
+      '"https://alook.page"',
+      '"https://preview.alook.page"',
       '"alook-ws-do"',
       '"alook-queue-worker"',
       '"alook-blog"',
       '"alook-email-worker"',
       '"alook-page-host"',
-      "alook.page",
     ] as const
 
     it("blocks production IDs, buckets, queues, and service names from leaking into [env.staging]", () => {
@@ -298,7 +300,10 @@ describe("OpenNext and Wrangler refresh", () => {
         "src/api/wrangler.toml",
       ]) {
         const { staging } = splitStagingSection(readRepositoryFile(path))
-        for (const forbidden of FORBIDDEN_PROD_LITERALS) {
+        const forbiddenList = path === "src/api/wrangler.toml"
+          ? FORBIDDEN_PROD_LITERALS
+          : [...FORBIDDEN_PROD_LITERALS, "alook.page"]
+        for (const forbidden of forbiddenList) {
           expect(staging, `${path} [env.staging] must not reference ${forbidden}`).not.toContain(forbidden)
         }
       }
@@ -414,6 +419,7 @@ describe("OpenNext and Wrangler refresh", () => {
         { pattern: '"alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
         { pattern: '"alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
         { pattern: '"alook.page/*"', zone_name: '"alook.page"' },
+        { pattern: '"preview.alook.page/*"', zone_name: '"alook.page"' },
       ])
       expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
       expect(readTableEntries(prod, "[triggers]")).toEqual([
@@ -432,6 +438,7 @@ describe("OpenNext and Wrangler refresh", () => {
         { pattern: '"staging.alook.ai/p/*"', zone_name: '"alook.ai"' },
         { pattern: '"staging.alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
         { pattern: '"staging.alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
+        { pattern: '"staging-preview.alook.page/*"', zone_name: '"alook.page"' },
       ])
       expect(readTableEntries(staging, "[env.staging.placement]")).toEqual([
         { region: '"aws:us-west-1"' },
@@ -472,6 +479,7 @@ describe("OpenNext and Wrangler refresh", () => {
       expect(stagingVars).toHaveLength(1)
       expect(stagingVars[0]).toMatchObject({
         RATE_LIMIT_MAX_MULTIPLIER: '"100"',
+        ALOOK_HTML_PREVIEW_ORIGIN: '"https://staging-preview.alook.page"',
       })
       expect(stagingVars[0]).not.toHaveProperty("ALOOK_PUBLIC_SHARE_ORIGIN")
       expect(readTableEntries(staging, "[env.staging.triggers]")).toEqual([

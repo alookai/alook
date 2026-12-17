@@ -382,6 +382,42 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     )
     expect(tamperedRes.status).toBe(403)
 
+    // Non-canonical trailing-bit malleability on the 43rd base64url signature char is rejected
+    const base64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    const tokenPart = new URL(minted.previewUrl).pathname.slice("/_att/".length)
+    const [encodedPart, sigPart] = tokenPart.split(".") as [string, string]
+    expect(sigPart).toHaveLength(43)
+    const lastIdx = base64UrlAlphabet.indexOf(sigPart[42]!)
+    const malleableSig = `${sigPart.slice(0, 42)}${base64UrlAlphabet[lastIdx ^ 1]!}`
+    expect(Buffer.from(malleableSig, "base64url").equals(Buffer.from(sigPart, "base64url"))).toBe(true)
+    const malleableRes = await worker.fetch!(
+      new Request(`https://preview.alook.page/_att/${encodedPart}.${malleableSig}`, {
+        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
+      }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(malleableRes.status).toBe(403)
+
+    // Non-loopback HTTP request to /_att/* fails closed with 403 no-store without echoing token in Location
+    const httpPreviewRes = await worker.fetch!(
+      new Request(minted.previewUrl, {
+        headers: {
+          "x-forwarded-proto": "http",
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "cross-site",
+        },
+      }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(httpPreviewRes.status).toBe(403)
+    expect(httpPreviewRes.headers.get("location")).toBeNull()
+    expect(httpPreviewRes.headers.get("cache-control")).toBe("no-store")
+    expect(httpPreviewRes.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(httpPreviewRes.headers.get("x-content-type-options")).toBe("nosniff")
+
     // Expired token returns 403
     const expired = signHtmlPreviewToken(makeEnv().BETTER_AUTH_SECRET!, {
       attachmentId: "att_1",

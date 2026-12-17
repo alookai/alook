@@ -183,13 +183,17 @@ function verifyHtmlPreviewToken(
   if (dot <= 0 || dot !== token.lastIndexOf(".")) return null
   const encoded = token.slice(0, dot)
   const sigStr = token.slice(dot + 1)
-  if (!BASE64URL_RE.test(encoded) || !BASE64URL_RE.test(sigStr)) return null
+  if (sigStr.length !== 43 || !BASE64URL_RE.test(encoded) || !BASE64URL_RE.test(sigStr)) return null
 
   const givenSig = Buffer.from(sigStr, "base64url")
   const expectedSig = createHmac("sha256", derivePreviewSigningKey(secret))
     .update(encoded)
     .digest()
-  if (givenSig.length !== expectedSig.length || !timingSafeEqual(givenSig, expectedSig)) {
+  if (
+    givenSig.length !== expectedSig.length
+    || givenSig.toString("base64url") !== sigStr
+    || !timingSafeEqual(givenSig, expectedSig)
+  ) {
     return null
   }
 
@@ -300,9 +304,27 @@ export async function handleHtmlPreviewHost(
   }
 
   if (request.headers.get("x-forwarded-proto") === "http" && !isLoopbackHostname(url.hostname)) {
+    if (url.pathname.startsWith("/_att/")) {
+      return new Response(request.method === "HEAD" ? null : "HTTPS required\n", {
+        status: 403,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+        },
+      })
+    }
     const httpsUrl = new URL(url.toString())
     httpsUrl.protocol = "https:"
-    return new Response(null, { status: 301, headers: { Location: httpsUrl.toString() } })
+    return new Response(null, {
+      status: 301,
+      headers: {
+        Location: httpsUrl.toString(),
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      },
+    })
   }
 
   const isHead = request.method === "HEAD"
