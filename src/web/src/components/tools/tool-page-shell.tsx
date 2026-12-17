@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { AlertCircle, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, RotateCcw, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
+import { AlertCircle, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
 import technostalgia from "@/components/brand/technostalgia"
 import landing from "@/components/home/landing-page.module.css"
 import { Badge } from "@/components/ui/badge"
@@ -155,6 +155,23 @@ export function ToolTextInputCard(p: TextInputCardProps) {
       </div>
       {p.children}
     </Card>
+  )
+}
+
+export function ToolShareButton({ fallbackUrl, getHash, testId }: { fallbackUrl: string; getHash: () => string; testId: string }) {
+  const isEmbed = useEmbedMode()
+  const [copied, setCopied] = useTransientState<"share">(2000)
+  if (isEmbed) return null
+  const handleShare = async () => {
+    const hash = getHash()
+    const url = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}${hash}` : `${fallbackUrl}${hash}`
+    if (typeof window !== "undefined") window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`)
+    try { await copyTextToClipboard(url); setCopied("share") } catch { /* ignore clipboard denial */ }
+  }
+  return (
+    <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => void handleShare()} data-testid={testId}>
+      {copied === "share" ? <><Check className="size-3.5" aria-hidden="true" />Link copied</> : <><Link2 className="size-3.5" aria-hidden="true" />Share link</>}
+    </Button>
   )
 }
 

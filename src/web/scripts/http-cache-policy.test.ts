@@ -130,7 +130,7 @@ describe("HTTP cache configuration", () => {
       expect(matchingHeaders("public/_headers", pathname, "Permissions-Policy")).toEqual(["camera=(), geolocation=(), payment=(), usb=()"])
     }
 
-    for (const toolPath of ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/tools/skill-md-generator"]) {
+    for (const toolPath of ["/tools/agents-md-generator", "/tools/claude-code-guardrails-builder", "/tools/claude-context-window-calculator", "/tools/mcp-config-converter", "/tools/skill-md-generator"]) {
       expect(matchingHeaders("public/_headers", toolPath, "X-Frame-Options")).toEqual([])
       expect(matchingHeaders("public/_headers", toolPath, "Content-Security-Policy")).toEqual(["frame-ancestors *"])
       expect(matchingHeaders("public/_headers", toolPath, "Strict-Transport-Security")).toEqual(["max-age=31536000"])
