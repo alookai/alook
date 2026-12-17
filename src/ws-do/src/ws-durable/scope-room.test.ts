@@ -46,7 +46,10 @@ function postRoom(roomDo: WsDoInstance, path: string, body?: Record<string, unkn
 
 async function readRoomOnline(roomDo: WsDoInstance): Promise<string[]> {
   const res = await postRoom(roomDo, "/room/online-users")
-  return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
+  expect(res.ok).toBe(true)
+  const body = (await res.json()) as { ok: boolean; onlineUserIds: string[] }
+  expect(body.ok).toBe(true)
+  return body.onlineUserIds
 }
 
 function sendUserFrame(doInst: WsDoInstance, ws: unknown, frame: Record<string, unknown>) {

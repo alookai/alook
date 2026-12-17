@@ -51,10 +51,20 @@ function registerCleanup(fn: () => Promise<void>): void {
 }
 
 async function drainCleanups(): Promise<void> {
+  let firstError: unknown;
+  let hasError = false;
   while (activeCleanups.length > 0) {
     const fn = activeCleanups.pop()!;
-    await fn();
+    try {
+      await fn();
+    } catch (err) {
+      if (!hasError) {
+        firstError = err;
+        hasError = true;
+      }
+    }
   }
+  if (hasError) throw firstError;
 }
 
 function sendJson(
@@ -1225,12 +1235,22 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       capabilities: ["attach", "read", "send"],
     });
 
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/pages", { body: { archiveAttachmentId: "att_1" } })).status).toBe(200);
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/pages/page_1", { method: "PUT", body: { archiveAttachmentId: "att_2" } })).status).toBe(200);
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/pages?limit=10", { method: "GET" })).status).toBe(200);
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/pages/page_1/cover", { method: "PUT", headers: { "content-type": "image/png" }, body: new Uint8Array([137, 80, 78, 71]) })).status).toBe(200);
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/pages/page_1/operations", { body: { kind: "manifest" } })).status).toBe(200);
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/pages/page_1", { method: "DELETE" })).status).toBe(200);
+    const send = (reqPath: string, opts?: Parameters<typeof proxyRequest>[3]) =>
+      proxyRequest(proxy.url, reg.voucher, reqPath, opts);
+    expect((await send("/api/community/pages", { body: { archiveAttachmentId: "att_1" } })).status).toBe(200);
+    expect((await send("/api/community/pages/page_1", { method: "PUT", body: { archiveAttachmentId: "att_2" } })).status).toBe(200);
+    expect((await send("/api/community/pages?limit=10", { method: "GET" })).status).toBe(200);
+    expect(
+      (
+        await send("/api/community/pages/page_1/cover", {
+          method: "PUT",
+          headers: { "content-type": "image/png" },
+          body: new Uint8Array([137, 80, 78, 71]),
+        })
+      ).status,
+    ).toBe(200);
+    expect((await send("/api/community/pages/page_1/operations", { body: { kind: "manifest" } })).status).toBe(200);
+    expect((await send("/api/community/pages/page_1", { method: "DELETE" })).status).toBe(200);
     expect(upstream.seen.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /api/community/pages",
       "PUT /api/community/pages/page_1",
@@ -2111,19 +2131,36 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       ackCursors: [{ channel: "/Alook#5620/secret", seq: 999 }],
     };
 
-    expect((await rawProxyRequest(proxy.url, "POST", "//api/community/channels/resolve/messages", sendOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "POST", "/%61pi/community/channels/resolve/messages", sendOnly.voucher, smuggleBody)).status).toBe(404);
-    expect((await rawProxyRequest(proxy.url, "POST", "/%2fapi/community/channels/resolve/messages", sendOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "POST", "/x/%2e%2e/api/community/channels/resolve/messages", sendOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "POST", "/%23/..%2fapi/community/channels/resolve/messages", sendOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "POST", "/%3f/..%2fapi/community/users/me/inbox/pull", sendOnly.voucher, smuggleBody)).status).toBe(400);
+    const rawPost = (rawPath: string, voucher = sendOnly.voucher) =>
+      rawProxyRequest(proxy.url, "POST", rawPath, voucher, smuggleBody);
+
+    expect((await rawPost("//api/community/channels/resolve/messages")).status).toBe(400);
+    expect((await rawPost("/%61pi/community/channels/resolve/messages")).status).toBe(404);
+    expect((await rawPost("/%2fapi/community/channels/resolve/messages")).status).toBe(400);
+    expect((await rawPost("/x/%2e%2e/api/community/channels/resolve/messages")).status).toBe(400);
+    expect((await rawPost("/%23/..%2fapi/community/channels/resolve/messages")).status).toBe(400);
+    expect((await rawPost("/%3f/..%2fapi/community/users/me/inbox/pull")).status).toBe(400);
 
     // Wildcard-route %2f / %5c traversal bypass attempts MUST be rejected with 400 before route match!
     const attachOnly = broker.mint("bot-attach", "l2", ["attach"], REAL_KEY);
-    expect((await rawProxyRequest(proxy.url, "POST", "/api/community/channels/resolve/attachments/..%2fmessages", attachOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "POST", "/api/community/channels/resolve/attachments/..%2f..%2f..%2fusers%2fme%2finbox%2fpull", attachOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "POST", "/api/community/channels/resolve/attachments/..%5cmessages", attachOnly.voucher, smuggleBody)).status).toBe(400);
-    expect((await rawProxyRequest(proxy.url, "GET", "/api/community/messages/..%2f..%2fbots%2f1%2fpii", sendOnly.voucher)).status).toBe(400);
+    expect(
+      (await rawPost("/api/community/channels/resolve/attachments/..%2fmessages", attachOnly.voucher)).status,
+    ).toBe(400);
+    expect(
+      (
+        await rawPost(
+          "/api/community/channels/resolve/attachments/..%2f..%2f..%2fusers%2fme%2finbox%2fpull",
+          attachOnly.voucher,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (await rawPost("/api/community/channels/resolve/attachments/..%5cmessages", attachOnly.voucher)).status,
+    ).toBe(400);
+    expect(
+      (await rawProxyRequest(proxy.url, "GET", "/api/community/messages/..%2f..%2fbots%2f1%2fpii", sendOnly.voucher))
+        .status,
+    ).toBe(400);
 
     expect(upstreamHits).toBe(0);
   });

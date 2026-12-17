@@ -26,7 +26,7 @@ export async function syncOwnerScheduleAlarm(
       },
       { label: ownerUserId, type: "owner-schedule" },
     )
-    void res.body?.cancel()
+    void res.body?.cancel()?.catch(() => undefined)
   } catch {
     // Best-effort alarm and WS sync; D1 already holds authoritative state.
   }
@@ -46,7 +46,7 @@ export async function broadcastBotAuditEvent(
     },
     { label: event.ownerUserId, type: WS_EVENTS.BOT_AUDIT_EVENT },
   )
-  void res.body?.cancel()
+  void res.body?.cancel()?.catch(() => undefined)
   if (!res.ok) {
     throw new Error(`audit broadcast failed: ${res.status}`)
   }

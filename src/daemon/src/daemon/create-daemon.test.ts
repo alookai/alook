@@ -268,6 +268,7 @@ function stubDaemonFetch(options: {
 } = {}) {
   const realFetch = options.realFetch ?? globalThis.fetch;
   const resolveHandler = async (handler: FetchRouteHandler, url: string, init?: RequestInit): Promise<Response> => {
+    if (handler instanceof Response) return handler.clone();
     const value = typeof handler === "function" ? await handler(url, init) : handler;
     return value instanceof Response ? value : Response.json(value);
   };

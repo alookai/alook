@@ -6,7 +6,12 @@ export async function mapWithConcurrency<T, R>(
   if (items.length === 0) return []
   const results = new Array<R>(items.length)
   let nextIndex = 0
-  const workerCount = Math.max(1, Math.min(maxConcurrency, items.length))
+  const limit = Number.isFinite(maxConcurrency)
+    ? Math.max(1, Math.floor(maxConcurrency))
+    : maxConcurrency === Number.POSITIVE_INFINITY
+      ? items.length
+      : 1
+  const workerCount = Math.min(limit, items.length)
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
       while (nextIndex < items.length) {

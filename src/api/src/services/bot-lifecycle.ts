@@ -450,7 +450,9 @@ const AUDIT_LOG_PAYLOAD_SCHEMAS: Readonly<
 }
 
 export function parseAuditLogPayload(kind: string, raw: string): unknown {
-  const schema = AUDIT_LOG_PAYLOAD_SCHEMAS[kind]
+  const schema = Object.hasOwn(AUDIT_LOG_PAYLOAD_SCHEMAS, kind)
+    ? AUDIT_LOG_PAYLOAD_SCHEMAS[kind]
+    : undefined
   if (!schema) return null
   let json: unknown
   try {
