@@ -47,13 +47,14 @@ function parseDownloadCatalog(value: unknown): DownloadCatalog | null {
 
 const UNAVAILABLE_CATALOG: DownloadCatalog = { installers: [], unavailable: true }
 
-export function useDownloadCatalog(): DownloadCatalogState {
+export function useDownloadCatalog(enabled = true): DownloadCatalogState {
   const [state, setState] = useState<DownloadCatalogState>({
     catalog: { installers: [], unavailable: false },
-    loading: true,
+    loading: enabled,
   })
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     void fetch("/api/releases/catalog", { signal: controller.signal })
       .then(async (response) => {
@@ -69,7 +70,7 @@ export function useDownloadCatalog(): DownloadCatalogState {
     return () => {
       controller.abort()
     }
-  }, [])
+  }, [enabled])
 
   return state
 }

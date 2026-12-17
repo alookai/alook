@@ -61,10 +61,6 @@ vi.mock("@/components/ui/tooltip", () => ({
   TooltipTrigger: ({ children }: { children: ReactNode }) => children,
   TooltipContent: ({ children }: { children: ReactNode }) => children,
 }))
-vi.mock("@/lib/community-onboarding", () => ({
-  completeCommunityOnboarding: vi.fn(),
-  isCommunityOnboardingStage: () => false,
-}))
 
 const servers = [
   { id: "a", name: "A", initial: "A", active: true, unread: false, mentions: 0, role: "owner" as const, isOwner: true },

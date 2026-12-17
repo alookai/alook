@@ -15,9 +15,14 @@ import { createSeed, type CaseSeed } from "./seed"
 import { retrySeedRequest } from "./seed-retry"
 import type { HistoricalRow } from "./historical-profile"
 import { seedLocalHistory } from "./local-history"
+import { webDesktopDownloadPromptDismissedKey } from "@/lib/community/web-desktop-download-prompt"
+
+export type CaseActorContextOptions = Omit<BrowserContextOptions, "storageState"> & {
+  allowFirstRunPrompt?: boolean
+}
 
 export type CaseActors = {
-  asUser: (key: UserKey, options?: Omit<BrowserContextOptions, "storageState">) => Promise<{ context: BrowserContext; page: Page }>
+  asUser: (key: UserKey, options?: CaseActorContextOptions) => Promise<{ context: BrowserContext; page: Page }>
   asNaturalUser: (key: UserKey, viewport: { width: number; height: number }) => Promise<{ context: BrowserContext; page: Page }>
   signInOnPage: (key: UserKey, page: Page) => Promise<void>
   userId: (key: UserKey) => string
@@ -397,7 +402,16 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
             await testInfo.attach("case-same-device-login", { body: JSON.stringify({ identity, contextOrdinal: registration.ordinal, role: key, userId: actor.userId, sessionFingerprint: createHash("sha256").update(cookie).digest("hex"), originalResourceSessionPreserved: true }), contentType: "application/json" })
           },
           asUser: async (key, options) => {
-            const context = await newContext({ ...options, storageState: user(key).storageState }, key)
+            const { allowFirstRunPrompt = false, ...contextOptions } = options ?? {}
+            const actor = user(key)
+            const context = await newContext({ ...contextOptions, storageState: actor.storageState }, key)
+            if (!allowFirstRunPrompt) {
+              await context.addInitScript((dismissalKey: string) => {
+                try {
+                  localStorage.setItem(dismissalKey, "1")
+                } catch {}
+              }, webDesktopDownloadPromptDismissedKey(actor.userId))
+            }
             const page = await context.newPage()
             return { context, page }
           },

@@ -162,10 +162,6 @@ vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsSendTyping: vi.fn(),
   communityWsEndTyping: vi.fn(),
 }))
-vi.mock("@/lib/community-onboarding", () => ({
-  advanceCommunityOnboarding: vi.fn(),
-  readCommunityOnboardingState: () => null,
-}))
 vi.mock("@alook/shared", async (importOriginal) => ({
   ...await importOriginal<typeof import("@alook/shared")>(), notifLevelDisplay: () => "all" }))
 vi.mock("@/hooks/community/use-notification-settings", () => ({

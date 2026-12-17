@@ -38,6 +38,7 @@ type UseDesktopMachinePairOptions = {
   successMessage: string
   errorFallback: string
   toastErrorFallback: string
+  silent?: boolean
   onLimitReached?: () => void
 }
 
@@ -52,6 +53,7 @@ export function useDesktopMachinePair({
   successMessage,
   errorFallback,
   toastErrorFallback,
+  silent = false,
   onLimitReached,
 }: UseDesktopMachinePairOptions) {
   const capability = useQuery({
@@ -157,7 +159,7 @@ export function useDesktopMachinePair({
         assert,
       })
       assert()
-      toast.success(successMessage)
+      if (!silent) toast.success(successMessage)
       const timer = setTimeout(() => {
         connectTimerRef.current = null
         try {
@@ -178,11 +180,11 @@ export function useDesktopMachinePair({
           onLimitReached()
           return null
         }
-        toast.error(toastErrorFallback)
+        if (!silent) toast.error(toastErrorFallback)
         return null
       }
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        toast.error(nativeErrorMessage(error, toastErrorFallback))
+        if (!silent) toast.error(nativeErrorMessage(error, toastErrorFallback))
       }
       return null
     }

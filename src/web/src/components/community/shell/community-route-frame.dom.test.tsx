@@ -39,7 +39,6 @@ vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: mocks.userId }),
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false, useBreakpoint: () => mocks.breakpoint }))
-vi.mock("@/lib/community-onboarding", () => ({ useCommunityOnboarding: () => null }))
 vi.mock("./rail/use-shell-rail-controller", () => ({
   useShellRailController: () => ({
     railProps: mocks.stableRailProps,

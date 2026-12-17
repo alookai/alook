@@ -1,0 +1,399 @@
+"use client"
+
+import dynamic from "next/dynamic"
+import { isTauri } from "@alook/shared/mode"
+import { SiApple, SiLinux } from "@icons-pack/react-simple-icons"
+import {
+  ArrowUpRight,
+  Bot,
+  ChevronRight,
+  Download,
+  MessageSquare,
+  Monitor,
+} from "@/components/icons/lucide"
+import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
+import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  useWebDesktopDownloadPrompt,
+  WEB_DESKTOP_DIALOG_MARKER,
+  WEB_MOBILE_DIALOG_MARKER,
+} from "@/hooks/community/use-web-desktop-download-prompt"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import type { Breakpoint } from "@/hooks/use-mobile"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { tid } from "@/lib/community/testids"
+import {
+  currentDownloadTargets,
+  type DownloadEnvironment,
+  type DownloadInstaller,
+} from "@/lib/download-platforms"
+import { useCommunityPreviewNavigation } from "./community-preview-navigation"
+
+const LazyPairMachineSheet = dynamic(
+  () => import("../machines/pair-machine-sheet").then((m) => m.PairMachineSheet),
+  { loading: () => null },
+)
+
+export type WebDesktopDownloadAction = {
+  href: string
+  openInNewTab: boolean
+  primaryLabel: string
+  specLabel: string
+  platformIcon: "apple" | "linux" | "monitor"
+  showAllPlatforms: boolean
+}
+
+export function resolveWebDesktopDownloadAction(
+  environment: DownloadEnvironment,
+  installers: readonly DownloadInstaller[],
+): WebDesktopDownloadAction {
+  const targets = currentDownloadTargets(environment)
+  const available = targets.flatMap((id) => installers.find((installer) => installer.id === id) ?? [])
+  const chooseChip = environment.platform === "macos" && environment.architecture === "unknown"
+  const directInstaller = !chooseChip ? (available[0] ?? null) : null
+
+  if (environment.platform === "macos") {
+    const chipLabel = directInstaller?.id === "mac-arm"
+      ? "Apple Silicon"
+      : directInstaller?.id === "mac-intel"
+        ? "Intel"
+        : null
+    const specParts = ["macOS", chipLabel, directInstaller ? `v${directInstaller.version}` : null].filter(Boolean)
+    return {
+      href: directInstaller ? directInstaller.url : "/download#macos",
+      openInNewTab: !directInstaller,
+      primaryLabel: "Download for macOS",
+      specLabel: specParts.join(" · "),
+      platformIcon: "apple",
+      showAllPlatforms: true,
+    }
+  }
+
+  if (environment.platform === "windows") {
+    return {
+      href: directInstaller ? directInstaller.url : "/download#windows",
+      openInNewTab: !directInstaller,
+      primaryLabel: "Download for Windows",
+      specLabel: directInstaller ? `Windows · x64 · v${directInstaller.version}` : "Windows",
+      platformIcon: "monitor",
+      showAllPlatforms: true,
+    }
+  }
+
+  if (environment.platform === "linux") {
+    return {
+      href: directInstaller ? directInstaller.url : "/download#linux",
+      openInNewTab: !directInstaller,
+      primaryLabel: "Download for Linux",
+      specLabel: directInstaller ? `Linux · x64 · v${directInstaller.version}` : "Linux",
+      platformIcon: "linux",
+      showAllPlatforms: true,
+    }
+  }
+
+  return {
+    href: "/download",
+    openInNewTab: true,
+    primaryLabel: "Download Desktop App",
+    specLabel: "macOS · Windows · Linux",
+    platformIcon: "monitor",
+    showAllPlatforms: false,
+  }
+}
+
+function PlatformBadgeIcon({ kind }: { kind: WebDesktopDownloadAction["platformIcon"] }) {
+  if (kind === "apple") return <SiApple className="size-3 shrink-0" aria-hidden="true" />
+  if (kind === "linux") return <SiLinux className="size-3 shrink-0" aria-hidden="true" />
+  return <Monitor className="size-3 shrink-0" aria-hidden="true" />
+}
+
+export function WebDesktopDownloadDialog({
+  open,
+  onDismiss,
+  environment,
+  installers,
+}: {
+  open: boolean
+  onDismiss: () => void
+  environment: DownloadEnvironment
+  installers: readonly DownloadInstaller[]
+}) {
+  const action = resolveWebDesktopDownloadAction(environment, installers)
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onDismiss()
+      }}
+    >
+      <DialogContent
+        data-alook={WEB_DESKTOP_DIALOG_MARKER}
+        data-testid={tid.webDesktopDownloadDialog}
+        className="sm:max-w-105"
+      >
+        <div className="mt-1 flex flex-col items-center gap-4">
+          <div
+            data-slot="web-desktop-download-emblem"
+            className="grid size-18 place-items-center rounded-2xl p-2"
+            style={{
+              background: "var(--surface-recessed)",
+              boxShadow: "var(--surface-recessed-shadow)",
+            }}
+          >
+            <AlookLogoMark className="size-14" />
+          </div>
+
+          <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-muted/70 px-3 py-1 font-mono text-xs font-medium text-muted-foreground">
+            <PlatformBadgeIcon kind={action.platformIcon} />
+            <span className="truncate">{action.specLabel}</span>
+          </div>
+
+          <DialogHeader className="items-center gap-2 text-center">
+            <DialogTitle>Get Alook for Desktop</DialogTitle>
+            <DialogDescription className="max-w-[34ch] text-balance leading-relaxed">
+              Connect your local coding agents in one click and keep bots running seamlessly.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        <div className="flex flex-col items-center gap-3">
+          <Button
+            size="lg"
+            className="h-10 w-full"
+            nativeButton={false}
+            data-testid={tid.webDesktopDownloadPrimary}
+            render={
+              <a
+                href={action.href}
+                target={action.openInNewTab ? "_blank" : undefined}
+                rel={action.openInNewTab ? "noopener noreferrer" : undefined}
+                onClick={(event) => {
+                  onDismiss()
+                  if (action.openInNewTab) {
+                    void handleMessageExternalLinkClick(event, event.currentTarget.href)
+                  }
+                }}
+              />
+            }
+          >
+            <Download className="size-4" aria-hidden="true" />
+            {action.primaryLabel}
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            className="h-10 w-full"
+            data-testid={tid.webDesktopDownloadContinue}
+            onClick={onDismiss}
+          >
+            Continue in browser
+          </Button>
+          {action.showAllPlatforms ? (
+            <a
+              href="/download"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid={tid.webDesktopDownloadAllPlatforms}
+              onClick={(event) => {
+                onDismiss()
+                void handleMessageExternalLinkClick(event, event.currentTarget.href)
+              }}
+              className="mt-1 inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              All platforms
+              <ArrowUpRight className="size-3.5" aria-hidden="true" />
+            </a>
+          ) : null}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function WebMobileWelcomeDialog({
+  open,
+  onWantBots,
+  onJustChat,
+}: {
+  open: boolean
+  onWantBots: () => void
+  onJustChat: () => void
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onJustChat()
+      }}
+    >
+      <DialogContent
+        data-alook={WEB_MOBILE_DIALOG_MARKER}
+        data-testid={tid.webMobileWelcomeDialog}
+        className="gap-5 p-5 sm:max-w-97.5 sm:p-6"
+      >
+        <div className="mt-1 flex flex-col items-center gap-4">
+          <div
+            data-slot="web-mobile-welcome-emblem"
+            className="grid size-16 place-items-center rounded-2xl p-2"
+            style={{
+              background: "var(--surface-recessed)",
+              boxShadow: "var(--surface-recessed-shadow)",
+            }}
+          >
+            <AlookLogoMark className="size-12" />
+          </div>
+
+          <DialogHeader className="items-center gap-1.5 text-center">
+            <DialogTitle>Welcome to Alook</DialogTitle>
+            <DialogDescription className="max-w-[30ch] text-balance leading-relaxed">
+              How do you want to start?
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            data-testid={tid.webMobileWelcomeBots}
+            onClick={onWantBots}
+            className="group flex min-h-16 w-full min-w-0 cursor-pointer items-center gap-3.5 rounded-xl border border-border/80 bg-card/90 px-3.5 py-3 text-left transition-colors duration-150 hover:border-foreground/25 hover:bg-accent/65 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              aria-hidden="true"
+              className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted/65 text-foreground ring-1 ring-border/60"
+            >
+              <Bot className="size-5" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-sm font-medium leading-tight text-foreground">
+                I want to have bots
+              </span>
+              <span className="truncate text-xs leading-snug text-muted-foreground">
+                Connect a computer to run agents
+              </span>
+            </span>
+            <ChevronRight
+              aria-hidden="true"
+              className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground"
+            />
+          </button>
+
+          <button
+            type="button"
+            data-testid={tid.webMobileWelcomeChat}
+            onClick={onJustChat}
+            className="group flex min-h-16 w-full min-w-0 cursor-pointer items-center gap-3.5 rounded-xl border border-border/80 bg-card/90 px-3.5 py-3 text-left transition-colors duration-150 hover:border-foreground/25 hover:bg-accent/65 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              aria-hidden="true"
+              className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted/65 text-foreground ring-1 ring-border/60"
+            >
+              <MessageSquare className="size-5" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-sm font-medium leading-tight text-foreground">
+                I just want to chat
+              </span>
+              <span className="truncate text-xs leading-snug text-muted-foreground">
+                Explore channels and DMs first
+              </span>
+            </span>
+            <ChevronRight
+              aria-hidden="true"
+              className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground"
+            />
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function WebDesktopDownloadPromptLive({
+  accountId,
+  breakpoint,
+  hasActiveShellOverlay,
+}: {
+  accountId: string
+  breakpoint: Breakpoint
+  hasActiveShellOverlay: boolean
+}) {
+  const {
+    open,
+    isMobileExperience,
+    environment,
+    installers,
+    pairMounted,
+    pairOpen,
+    pendingTokenId,
+    setPendingTokenId,
+    connectedHostname,
+    handleDismiss,
+    handleWantBots,
+    handlePairOpenChange,
+  } = useWebDesktopDownloadPrompt({ accountId, breakpoint, hasActiveShellOverlay })
+
+  return (
+    <>
+      {isMobileExperience ? (
+        <WebMobileWelcomeDialog
+          open={open}
+          onWantBots={handleWantBots}
+          onJustChat={handleDismiss}
+        />
+      ) : (
+        <WebDesktopDownloadDialog
+          open={open}
+          onDismiss={handleDismiss}
+          environment={environment}
+          installers={installers}
+        />
+      )}
+      {pairMounted ? (
+        <LazyPairMachineSheet
+          open={pairOpen}
+          onOpenChange={handlePairOpenChange}
+          pendingTokenId={pendingTokenId}
+          setPendingTokenId={setPendingTokenId}
+          connectedHostname={connectedHostname}
+          mode={{ kind: "pair" }}
+        />
+      ) : null}
+    </>
+  )
+}
+
+export function WebDesktopDownloadPrompt({
+  accountId,
+  breakpoint,
+  hasActiveShellOverlay = false,
+}: {
+  accountId: string
+  breakpoint: Breakpoint
+  hasActiveShellOverlay?: boolean
+}) {
+  const hydratedClient = useHydratedClient()
+  const isPreview = useCommunityPreviewNavigation()
+  const registry = useOptionalCommunityDbRegistry()
+
+  if (!hydratedClient || isPreview || !registry || isTauri()) {
+    return null
+  }
+
+  return (
+    <WebDesktopDownloadPromptLive
+      accountId={accountId}
+      breakpoint={breakpoint}
+      hasActiveShellOverlay={hasActiveShellOverlay}
+    />
+  )
+}

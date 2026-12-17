@@ -13,13 +13,16 @@ import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import type { AlookMode } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { ArrowUpRight, Monitor } from "@/components/icons/lucide"
 import {
   isPresenceOnline,
   releaseVersionGte,
   SELF_UPDATE_MIN_DAEMON_VERSION,
 } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
@@ -30,7 +33,6 @@ import { MachineCard } from "./machine-card"
 import { MachineListSkeleton } from "./machine-list-skeleton"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
-import { CommunityOnboardingForm } from "@/components/community/onboarding/community-onboarding-form"
 import { replaceMachines } from "@/lib/community/bots/machines"
 import { useMachines, machinesQueryFn } from "@/hooks/community/use-machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
@@ -38,7 +40,6 @@ import { useBots } from "@/hooks/community/use-bots"
 import { useAcceptedMachinePairing } from "@/stores/community"
 import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
-import { useCommunityOnboarding } from "@/lib/community-onboarding"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
@@ -132,7 +133,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const confirmUpdate = machines.find((machine) => machine.id === updateMachineId) ?? null
   const setConfirmDelete = (machine: MachineSummary | null) => setDeleteMachineId(machine?.id ?? null)
   const setConfirmUpdate = (machine: MachineSummary | null) => setUpdateMachineId(machine?.id ?? null)
-  const onboardingState = useCommunityOnboarding()
   const hydratedClient = useHydratedClient()
   const isPreview = useCommunityPreviewNavigation()
   const controllerMode = getAppMode()
@@ -315,8 +315,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     )
   }
 
+  const isDesktopApp = hydratedClient && isTauri()
   const isEmpty = machines.length === 0
-  const showOnboarding = isEmpty || onboardingState !== null
 
   return (
     <div ref={contentRef} className="flex min-h-0 flex-1 flex-col alook-rounded-inherit">
@@ -370,18 +370,61 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             </div>
           ) : null}
 
-          {showOnboarding ? (
+          {isEmpty ? (
             <div
-              data-slot={isEmpty ? "empty-state" : "onboarding-inline-banner"}
-              className={cn(
-                "flex w-full min-w-0 justify-center",
-                isEmpty ? "my-auto py-2 sm:py-4" : "pt-2 pb-4",
-              )}
+              data-slot="empty-state"
+              data-testid={tid.machinesWebEmptyState}
+              className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center"
             >
-              <CommunityOnboardingForm
-                dismissible={!isEmpty}
-                onLimitReached={onLimitReached}
-              />
+              <div
+                data-slot="empty-state-icon"
+                className="grid size-14 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
+              >
+                <Monitor aria-hidden="true" className="size-7" />
+              </div>
+              <div className="flex flex-col items-center gap-1.5">
+                <h2 className="text-lg font-medium tracking-tight text-foreground">
+                  No machines yet
+                </h2>
+                <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                  Connect a computer to run local coding agents and keep your bots online.
+                </p>
+              </div>
+              <div
+                data-slot="empty-state-action"
+                data-onboarding-target="connect-machine"
+                className="mt-1 flex flex-wrap items-center justify-center gap-3"
+              >
+                <Button
+                  data-testid={tid.machinePairOpen}
+                  className="h-11 px-4 sm:h-9"
+                  onClick={openPair}
+                  disabled={capacityPending}
+                >
+                  Connect a machine
+                </Button>
+                {!isDesktopApp ? (
+                  <Button
+                    variant="outline"
+                    nativeButton={false}
+                    data-testid={tid.machineEmptyDownloadDesktop}
+                    className="h-11 px-4 sm:h-9"
+                    render={
+                      <a
+                        href="/download"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(event) => {
+                          void handleMessageExternalLinkClick(event, event.currentTarget.href)
+                        }}
+                      />
+                    }
+                  >
+                    Download Desktop app
+                    <ArrowUpRight aria-hidden="true" className="size-4" />
+                  </Button>
+                ) : null}
+              </div>
             </div>
           ) : null}
         </div>

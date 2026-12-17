@@ -1,0 +1,309 @@
+import React from "react"
+import { QueryClient } from "@tanstack/react-query"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
+import {
+  isWebDesktopDownloadPromptDismissed,
+} from "@/lib/community/web-desktop-download-prompt"
+import { tid } from "@/lib/community/testids"
+import type { DownloadEnvironment, DownloadInstaller } from "@/lib/download-platforms"
+
+const mocks = vi.hoisted(() => ({
+  tauri: false,
+  clientPlatform: "desktop" as "desktop" | "ios" | "android",
+  hydrated: true,
+  preview: false,
+  environment: { platform: "macos", architecture: "arm64" } as DownloadEnvironment,
+  installers: [
+    {
+      id: "mac-arm",
+      version: "0.1.95",
+      url: "https://downloads.alook.ai/Alook_0.1.95_aarch64.dmg",
+      bytes: 18_000_000,
+    },
+  ] as DownloadInstaller[],
+  machines: {
+    machines: [] as Array<{ id: string; hostname: string; status: string; lastSeenAt?: string | null }>,
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    data: { complete: true, source: "network" } as
+      | { complete?: boolean; source?: string }
+      | undefined,
+  },
+  bots: {
+    bots: [] as Array<{ id: string }>,
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    data: { complete: true, source: "network" } as
+      | { complete?: boolean; source?: string }
+      | undefined,
+  },
+  lastBotsEnabled: undefined as boolean | undefined,
+  lastCatalogEnabled: undefined as boolean | undefined,
+  pairSheetProps: null as Record<string, unknown> | null,
+}))
+
+vi.mock("next/dynamic", () => ({
+  default: () => function MockPairMachineSheet(props: Record<string, unknown>) {
+    mocks.pairSheetProps = props
+    return props.open
+      ? React.createElement("div", { "data-testid": "mock-pair-machine-sheet" }, "PairMachineSheet")
+      : null
+  },
+}))
+
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@alook/shared/mode")>(),
+  isTauri: () => mocks.tauri,
+  getClientPlatform: () => mocks.clientPlatform,
+}))
+
+vi.mock("@/hooks/use-hydrated-client", () => ({
+  useHydratedClient: () => mocks.hydrated,
+}))
+
+vi.mock("./community-preview-navigation", () => ({
+  useCommunityPreviewNavigation: () => mocks.preview,
+}))
+
+vi.mock("@/hooks/use-download-environment", () => ({
+  useDownloadEnvironment: () => mocks.environment,
+}))
+
+vi.mock("@/hooks/use-download-catalog", () => ({
+  useDownloadCatalog: (enabled = true) => {
+    mocks.lastCatalogEnabled = enabled
+    return { catalog: { installers: mocks.installers } }
+  },
+}))
+
+vi.mock("@/hooks/community/use-machines", () => ({
+  useMachines: () => mocks.machines,
+}))
+
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: (options?: { enabled?: boolean }) => {
+    mocks.lastBotsEnabled = options?.enabled
+    return mocks.bots
+  },
+}))
+
+import {
+  WebDesktopDownloadDialog,
+  WebDesktopDownloadPrompt,
+  WebMobileWelcomeDialog,
+} from "./web-desktop-download-dialog"
+
+function renderPrompt(props?: Partial<React.ComponentProps<typeof WebDesktopDownloadPrompt>>) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const registry = createCommunityDbRegistry(client, props?.accountId ?? "acct-1")
+  const view = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <WebDesktopDownloadPrompt
+        accountId="acct-1"
+        breakpoint="desktop"
+        {...props}
+      />
+    </CommunityTestProvider>,
+  )
+  return { view, client, registry }
+}
+
+describe("WebDesktopDownloadPrompt", () => {
+  beforeEach(() => {
+    clearAccountLocalStorage()
+    localStorage.clear()
+    mocks.tauri = false
+    mocks.clientPlatform = "desktop"
+    mocks.hydrated = true
+    mocks.preview = false
+    mocks.environment = { platform: "macos", architecture: "arm64" }
+    mocks.installers = [
+      {
+        id: "mac-arm",
+        version: "0.1.95",
+        url: "https://downloads.alook.ai/Alook_0.1.95_aarch64.dmg",
+        bytes: 18_000_000,
+      },
+    ]
+    mocks.machines = {
+      machines: [],
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      data: { complete: true, source: "network" },
+    }
+    mocks.bots = {
+      bots: [],
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      data: { complete: true, source: "network" },
+    }
+    mocks.lastBotsEnabled = undefined
+    mocks.lastCatalogEnabled = undefined
+    mocks.pairSheetProps = null
+  })
+
+  afterEach(() => {
+    clearAccountLocalStorage()
+    localStorage.clear()
+  })
+
+  it("never opens inside Tauri Desktop or preview mode", () => {
+    mocks.tauri = true
+    const desktopRun = renderPrompt()
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    desktopRun.view.unmount()
+
+    mocks.tauri = false
+    mocks.preview = true
+    renderPrompt()
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+  })
+
+  it("stays closed while machines or bots are pending, errored, incomplete, or restoring from IDB", () => {
+    mocks.machines.isPending = true
+    const { view } = renderPrompt()
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+
+    mocks.machines.isPending = false
+    mocks.machines.data = { complete: true, source: "restored_idb" }
+    mocks.machines.isFetching = true
+    view.rerender(
+      <CommunityTestProvider client={new QueryClient()}>
+        <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+
+    mocks.machines.isFetching = false
+    mocks.machines.data = { complete: false, source: "network" }
+    view.rerender(
+      <CommunityTestProvider client={new QueryClient()}>
+        <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+
+    mocks.machines.data = { complete: true, source: "network" }
+    mocks.bots.data = { complete: true, source: "restored_idb" }
+    mocks.bots.isFetching = true
+    view.rerender(
+      <CommunityTestProvider client={new QueryClient()}>
+        <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+  })
+
+  it("stays suppressed when machines > 0, bots > 0, another shell overlay is open, or another DOM dialog exists", () => {
+    mocks.machines.machines = [{ id: "m1", hostname: "MacBook", status: "online" }]
+    const first = renderPrompt()
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(mocks.lastBotsEnabled).toBe(false)
+    first.view.unmount()
+
+    mocks.machines.machines = []
+    mocks.bots.bots = [{ id: "b1" }]
+    const second = renderPrompt()
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    second.view.unmount()
+
+    mocks.bots.bots = []
+    const third = renderPrompt({ hasActiveShellOverlay: true })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    third.view.unmount()
+
+    const otherDialog = document.createElement("div")
+    otherDialog.setAttribute("data-slot", "dialog-content")
+    otherDialog.setAttribute("data-alook", "settings-dialog")
+    document.body.appendChild(otherDialog)
+    try {
+      renderPrompt()
+      expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    } finally {
+      otherDialog.remove()
+    }
+  })
+
+  it("opens on Web PC once settled empty, shows OS-aware CTA, and persists dismissal per account", () => {
+    const first = renderPrompt({ accountId: "acct-1", breakpoint: "desktop" })
+
+    const dialog = screen.getByTestId(tid.webDesktopDownloadDialog)
+    expect(dialog).toBeVisible()
+    expect(screen.getByText("Get Alook for Desktop")).toBeVisible()
+    const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
+    expect(primary).toHaveTextContent("Download for macOS")
+    expect(primary).toHaveAttribute("href", "https://downloads.alook.ai/Alook_0.1.95_aarch64.dmg")
+    expect(screen.getByTestId(tid.webDesktopDownloadAllPlatforms)).toHaveAttribute("href", "/download")
+    expect(mocks.lastCatalogEnabled).toBe(true)
+
+    fireEvent.click(screen.getByTestId(tid.webDesktopDownloadContinue))
+    expect(isWebDesktopDownloadPromptDismissed("acct-1")).toBe(true)
+    expect(isWebDesktopDownloadPromptDismissed("acct-2")).toBe(false)
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    first.view.unmount()
+
+    // Different account on same browser still sees the modal
+    renderPrompt({ accountId: "acct-2", breakpoint: "desktop" })
+    expect(screen.getByTestId(tid.webDesktopDownloadDialog)).toBeVisible()
+  })
+
+  it("renders the 2-choice Welcome modal on Web Mobile and opens PairMachineSheet when choosing bots", () => {
+    renderPrompt({ accountId: "acct-mobile-1", breakpoint: "mobile" })
+
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(screen.getByTestId(tid.webMobileWelcomeDialog)).toBeVisible()
+    expect(screen.getByText("Welcome to Alook")).toBeVisible()
+    expect(screen.getByTestId(tid.webMobileWelcomeBots)).toHaveTextContent("I want to have bots")
+    expect(screen.getByTestId(tid.webMobileWelcomeChat)).toHaveTextContent("I just want to chat")
+    expect(mocks.lastCatalogEnabled).toBe(false)
+
+    fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
+    expect(isWebDesktopDownloadPromptDismissed("acct-mobile-1")).toBe(true)
+    expect(screen.queryByTestId(tid.webMobileWelcomeDialog)).toBeNull()
+    expect(screen.getByTestId("mock-pair-machine-sheet")).toBeVisible()
+    expect(mocks.pairSheetProps).toMatchObject({ open: true, mode: { kind: "pair" } })
+  })
+
+  it("dismisses Web Mobile welcome cleanly without mounting PairMachineSheet when choosing chat", () => {
+    renderPrompt({ accountId: "acct-mobile-2", breakpoint: "mobile" })
+
+    expect(screen.getByTestId(tid.webMobileWelcomeDialog)).toBeVisible()
+    fireEvent.click(screen.getByTestId(tid.webMobileWelcomeChat))
+    expect(isWebDesktopDownloadPromptDismissed("acct-mobile-2")).toBe(true)
+    expect(screen.queryByTestId(tid.webMobileWelcomeDialog)).toBeNull()
+    expect(screen.queryByTestId("mock-pair-machine-sheet")).toBeNull()
+    expect(mocks.pairSheetProps).toBeNull()
+  })
+
+  it("wires controlled WebDesktopDownloadDialog and WebMobileWelcomeDialog callbacks directly", () => {
+    const onDismiss = vi.fn()
+    const desktopView = render(
+      <WebDesktopDownloadDialog
+        open
+        onDismiss={onDismiss}
+        environment={{ platform: "linux", architecture: "x64" }}
+        installers={[]}
+      />,
+    )
+    expect(screen.getByTestId(tid.webDesktopDownloadPrimary)).toHaveTextContent("Download for Linux")
+    fireEvent.click(screen.getByTestId(tid.webDesktopDownloadAllPlatforms))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    desktopView.unmount()
+
+    const onWantBots = vi.fn()
+    const onJustChat = vi.fn()
+    render(<WebMobileWelcomeDialog open onWantBots={onWantBots} onJustChat={onJustChat} />)
+    fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
+    fireEvent.click(screen.getByTestId(tid.webMobileWelcomeChat))
+    expect(onWantBots).toHaveBeenCalledTimes(1)
+    expect(onJustChat).toHaveBeenCalledTimes(1)
+  })
+})

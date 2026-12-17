@@ -28,6 +28,9 @@
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
     ],
+    "overlay:src/web/src/components/community/shell/desktop-onboarding-dialog.tsx": [
+      "home_module_routes"
+    ],
     "overlay:src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx": [
       "offline_machine_alert"
     ],
@@ -49,6 +52,10 @@
     ],
     "overlay:src/web/src/components/community/shell/user-bar/user-bar.tsx": [
       "inbox_popover",
+      "mobile_viewport"
+    ],
+    "overlay:src/web/src/components/community/shell/web-desktop-download-dialog.tsx": [
+      "home_module_routes",
       "mobile_viewport"
     ],
     "overlay:src/web/src/components/community/social/bot-working-badge.tsx": [
@@ -110,7 +117,6 @@
     ]
   },
   "primitiveWrappers": {
-    "overlay:src/web/src/components/community/onboarding/onboarding-surface.tsx": "Shared onboarding modal primitive wrapper",
     "overlay:src/web/src/components/community/settings/create-dialog-shell.tsx": "Shared create-dialog shell wrapper",
     "overlay:src/web/src/components/community/shell/community-sheet.tsx": "Shared community side-sheet shell wrapper",
     "overlay:src/web/src/components/community/shell/mobile-page.tsx": "Shared mobile swipe-container wrapper",
@@ -151,12 +157,6 @@
     "overlay:src/web/src/components/community/messages/media/table-block-sheet.tsx": "Pre-existing table block sheet",
     "overlay:src/web/src/components/community/messages/media/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
     "overlay:src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": "Pre-existing onboarding gallery dialog",
-    "overlay:src/web/src/components/community/onboarding/community-onboarding-form.tsx": "Pre-existing onboarding setup dialog",
-    "overlay:src/web/src/components/community/onboarding/onboarding-agent-dialog.tsx": "Pre-existing onboarding agent dialog/popover",
-    "overlay:src/web/src/components/community/onboarding/onboarding-machine-dialog.tsx": "Pre-existing onboarding machine dialog",
-    "overlay:src/web/src/components/community/onboarding/onboarding-model-dialog.tsx": "Pre-existing onboarding model dialog",
-    "overlay:src/web/src/components/community/onboarding/onboarding-select-dialog.tsx": "Pre-existing onboarding select dialog",
-    "overlay:src/web/src/components/community/onboarding/onboarding-status-dialog.tsx": "Pre-existing onboarding status dialog",
     "overlay:src/web/src/components/community/schedule/schedule-bot-notice.tsx": "Pre-existing schedule notice popover",
     "overlay:src/web/src/components/community/schedule/schedule-detail-sheet.tsx": "Pre-existing schedule detail sheet",
     "overlay:src/web/src/components/community/schedule/schedule-week-view.tsx": "Pre-existing schedule week popover",
@@ -169,7 +169,6 @@
     "overlay:src/web/src/components/community/social/profile-card.tsx": "Pre-existing profile card popover/sheet",
     "overlay:src/web/src/components/community/social/status-editor.tsx": "Pre-existing status editor popover",
     "route-module:message-resolution": "Pre-existing message permalink redirect route",
-    "route-module:onboarding-preview": "Pre-existing onboarding preview redirect route",
     "route-module:public-invite": "Pre-existing public invite route",
     "route-module:server-settings-redirect": "Pre-existing server settings redirect route",
     "route-page:src/web/src/app/(public-community)/c/invite-shell/page.tsx": "Pre-existing public invite page entry"

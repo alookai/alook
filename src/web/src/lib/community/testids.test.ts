@@ -20,9 +20,21 @@ describe("community QA selectors", () => {
     expect(tid.wsRetry).toBe("community-ws-retry")
   })
 
-  it("keys onboarding choices by their stored values", () => {
-    expect(tid.onboardingHarnessOption("codex")).toBe("community-onboarding-harness-codex")
-    expect(tid.onboardingIdentityOption("founder")).toBe("community-onboarding-identity-founder")
+  it("exposes unified 3-surface onboarding selectors from the canonical registry", () => {
+    expect(tid.webDesktopDownloadDialog).toBe("community-web-desktop-download-dialog")
+    expect(tid.webDesktopDownloadPrimary).toBe("community-web-desktop-download-primary")
+    expect(tid.webDesktopDownloadContinue).toBe("community-web-desktop-download-continue")
+    expect(tid.webDesktopDownloadAllPlatforms).toBe("community-web-desktop-download-all-platforms")
+    expect(tid.webMobileWelcomeDialog).toBe("community-web-mobile-welcome-dialog")
+    expect(tid.webMobileWelcomeBots).toBe("community-web-mobile-welcome-bots")
+    expect(tid.webMobileWelcomeChat).toBe("community-web-mobile-welcome-chat")
+    expect(tid.desktopOnboardingDialog).toBe("community-desktop-onboarding-dialog")
+    expect(tid.desktopOnboardingAgentOption("codex")).toBe("community-desktop-onboarding-agent-codex")
+    expect(tid.desktopOnboardingRefresh).toBe("community-desktop-onboarding-refresh")
+    expect(tid.desktopOnboardingRetry).toBe("community-desktop-onboarding-retry")
+    expect(tid.desktopOnboardingSkip).toBe("community-desktop-onboarding-skip")
+    expect(tid.machinesWebEmptyState).toBe("community-machines-web-empty-state")
+    expect(tid.machineEmptyDownloadDesktop).toBe("community-machine-empty-download-desktop")
   })
 
   it("exposes landing geometry surfaces from the canonical registry", () => {

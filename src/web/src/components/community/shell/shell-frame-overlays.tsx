@@ -6,6 +6,8 @@ import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
+import { DesktopOnboardingPrompt } from "./desktop-onboarding-dialog"
+import { WebDesktopDownloadPrompt } from "./web-desktop-download-dialog"
 import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
 import { LazyProfileCard as ProfileCard } from "../social/profile-card-lazy"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
@@ -75,8 +77,20 @@ export function ShellFrameOverlays({
       settings: nextSettings,
     })
   }
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const hasOverlayAboveForwarded = Boolean(
     controller.activePage || controller.attachmentPreview || controller.preview,
+  )
+  const hasActiveShellOverlay = Boolean(
+    controller.editingProfile
+    || controller.preview
+    || controller.attachmentPreview
+    || controller.forwardedPreview
+    || controller.activePage
+    || pendingAvatarCrop
+    || controller.userSettingsDiscardDialog
+    || (profile && !suppressProfileCard)
+    || quickSwitcherOpen,
   )
   const handleForwardedPreviewOpenChange = (open: boolean) => {
     if (!open && hasOverlayAboveForwarded) return
@@ -153,7 +167,16 @@ export function ShellFrameOverlays({
         />
       )}
       {extraDialogs}
-      <QuickSwitcherDialog />
+      <QuickSwitcherDialog onOpenChange={setQuickSwitcherOpen} />
+      <WebDesktopDownloadPrompt
+        accountId={currentUser.id}
+        breakpoint={breakpoint}
+        hasActiveShellOverlay={hasActiveShellOverlay}
+      />
+      <DesktopOnboardingPrompt
+        accountId={currentUser.id}
+        hasActiveShellOverlay={hasActiveShellOverlay}
+      />
     </>
   )
 }

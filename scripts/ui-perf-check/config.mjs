@@ -126,14 +126,13 @@ export const alookConfig = defineUiPerfCheckConfig({
       ['@/components/ui/sheet', 'Sheet'],
     ]),
     wrapperModuleRules: [
-      { pattern: /(?:^|\/)onboarding-surface$/, kind: 'Dialog' },
       { pattern: /(?:^|\/)create-dialog-shell$/, kind: 'Dialog' },
       { pattern: /(?:^|\/)community-sheet$/, kind: 'Sheet' },
       { pattern: /(?:^|\/)user-bar-popover$/, kind: 'Popover' },
       { pattern: /(?:^|\/)user-bar-extension-drawer$/, kind: 'Drawer' },
     ],
     overlaySymbolPattern:
-      /^(?:Dialog|AlertDialog|Drawer|Popover|Sheet|SwipePopup|CommunitySheet|CreateDialogShell|UserBarPopover|UserBarExtensionDrawer|OnboardingSurface)/,
+      /^(?:Dialog|AlertDialog|Drawer|Popover|Sheet|SwipePopup|CommunitySheet|CreateDialogShell|UserBarPopover|UserBarExtensionDrawer)/,
     manifestPath: fileURLToPath(new URL('./surface-coverage-manifest.json', import.meta.url)),
     manifestDisplayPath: 'scripts/ui-perf-check/surface-coverage-manifest.json',
     runtimeProbeDisplayPath: 'scripts/ui-perf-check/runtime-probe.mjs',

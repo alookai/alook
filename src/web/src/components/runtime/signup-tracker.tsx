@@ -4,7 +4,6 @@ import { useEffect } from "react"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { captureProductAnalytics, type ProductAnalyticsInput } from "@/lib/product-analytics"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
-import { startCommunityOnboarding } from "@/lib/community-onboarding"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
 const SIGN_IN_COOKIE = "is_sign_in"
@@ -44,7 +43,6 @@ export function SignupTracker({
     if (skipOnboarding || !redirectTo) return
     if (redirectTo.startsWith("/c/")) {
       if (!registry?.runtime.lifecycle.get().active) return
-      startCommunityOnboarding(registry.runtime)
       router.replace(redirectTo)
       return
     }

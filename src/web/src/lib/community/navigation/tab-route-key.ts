@@ -107,19 +107,6 @@ function matchBuiltInCommunityRoute(
     return null
   }
 
-  if (plan.route === "onboarding-preview") {
-    const routeKey = "/c/me/machines"
-    return {
-      routeKey,
-      href: buildAllowedHref(routeKey, search || "onboarding-preview=1", ["onboarding-preview"]),
-      kind: "home",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Machines",
-      entity: { type: "home", section: "machines" },
-    }
-  }
-
   if (plan.route === "server-root" || plan.route === "server-settings-redirect") {
     const serverId = plan.main.kind === "server-landing" ? plan.main.serverId : ""
     if (!serverId) return null

@@ -5,9 +5,6 @@ import { fireEvent } from "@/test/react-dom-harness"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { createStore } from "@tanstack/store"
 import { drainCommunityFunnelEvents, drainInvitedHumanJoined, _resetCommunityFunnelAnalyticsForTesting } from "./community/funnel-analytics"
-import { QueryClient } from "@tanstack/react-query"
-import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
-import { advanceCommunityOnboarding, finishCommunityOnboardingAgentSetup, completeCommunityOnboarding, readCommunityOnboardingState, startCommunityOnboarding, updateCommunityOnboardingInitialization, skipCommunityOnboarding } from "./community-onboarding"
 const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
@@ -332,47 +329,6 @@ it("does not publish a queued event after its original owner retires", async () 
   expect(send).not.toHaveBeenCalled()
 })
 
-describe.each(["agent", "manual"] as const)("%s onboarding completion", mode => {
-  it.each(["active", "retired", "reactivated"] as const)("qualifies delayed onboarding completion against its %s original owner", async ownership => {
-    const client = new QueryClient()
-    const registry = createCommunityDbRegistry(client, "onboarding-owner")
-    const retire = registerCommunityDbRegistry(registry)
-    const pathname = "/c/me/dm-butler"
-    window.history.replaceState(null, "", pathname)
-    try {
-      startCommunityOnboarding(registry.runtime)
-      const finish = () => mode === "agent" ? finishCommunityOnboardingAgentSetup(registry.runtime) : completeCommunityOnboarding(registry.runtime, pathname)
-      if (mode === "agent") {
-        advanceCommunityOnboarding(registry.runtime, "harness", "machine", { harness: "codex", setupMode: "agent" })
-      } else {
-        advanceCommunityOnboarding(registry.runtime, "harness", "initializing")
-        const result = { dmChannelId: "dm-butler", botId: "bot-1", botName: "Mireille" }
-        updateCommunityOnboardingInitialization(registry.runtime, current => ({ ...current, result, pendingDestination: pathname }))
-      }
-
-      expect(finish()).toBeNull()
-      expect(readCommunityOnboardingState(registry.runtime)).toBeNull()
-      expect(document.getElementById("alook-product-events")).not.toBeNull()
-      expect(document.getElementById("alook-product-events")?.getAttribute("data-ready")).toBeNull()
-      finish()
-
-      if (ownership !== "active") retire()
-      if (ownership === "reactivated") registerCommunityDbRegistry(registry)
-      const { send } = loadFrame()
-      const completions = send.mock.calls.filter(([input]) => input.event === "community_onboarding_completed")
-      expect(completions).toEqual(
-        ownership === "active"
-          ? [[{ event: "community_onboarding_completed", params: mode === "agent" ? { setup_mode: "agent", harness: "codex" } : { setup_mode: "manual" } }]]
-          : [],
-      )
-    } finally {
-      await registry.cleanup()
-      client.clear()
-    }
-  })
-
-})
-
 it.each([
   { event: "sign_up", method: "email" },
   { event: "sign_in_success", method: "google" },
@@ -432,35 +388,6 @@ it.each([undefined, "complete", "identity", "bot", "dm", "server", "private@exam
   expect(window.dataLayer).toEqual([])
 })
 
-it("reports actual onboarding transitions through the private safe sender once per accepted action", async () => {
-  window.history.replaceState(null, "", "/c/me/machines")
-  const client = new QueryClient()
-  const registry = createCommunityDbRegistry(client, "stage-owner")
-  registerCommunityDbRegistry(registry)
-  try {
-    startCommunityOnboarding(registry.runtime)
-    startCommunityOnboarding(registry.runtime)
-    const { send } = loadFrame()
-    advanceCommunityOnboarding(registry.runtime, "harness", "machine")
-    advanceCommunityOnboarding(registry.runtime, "harness", "machine")
-    skipCommunityOnboarding(registry.runtime)
-    skipCommunityOnboarding(registry.runtime)
-    expect(readCommunityOnboardingState(registry.runtime)).toBeNull()
-    expect(send.mock.calls).toEqual([
-      [{ event: "community_onboarding_started", params: {} }],
-      [{ event: "community_onboarding_stage_completed", params: { stage: "harness" } }],
-      [{ event: "community_onboarding_skipped", params: { stage: "machine" } }],
-    ])
-    send.mockImplementation(() => { throw new Error("blocked collector") })
-    expect(startCommunityOnboarding(registry.runtime)?.stage).toBe("harness")
-    expect(advanceCommunityOnboarding(registry.runtime, "harness", "machine")?.stage).toBe("machine")
-    expect(skipCommunityOnboarding(registry.runtime)).toBeNull()
-  } finally {
-    await registry.cleanup()
-    client.clear()
-  }
-})
-
 it.each([
   { event: "community_onboarding_started" },
   { event: "community_onboarding_stage_completed", stage: "harness" },
@@ -484,20 +411,6 @@ it("carries real billing helpers through the private document with ecommerce fie
     { event: "begin_checkout", params: { currency: "USD", value: 20, items: [{ item_id: "studio", item_name: "Studio", price: 20, quantity: 1 }], entry_point: "billing_sheet" } },
   ])
   expect(window.dataLayer).toEqual([])
-})
-
-it.each(["start", "stage", "skip"] as const)("fences delayed onboarding %s events after owner retirement", async action => {
-  const registry = createCommunityDbRegistry(new QueryClient(), "onboarding-owner")
-  const retire = registerCommunityDbRegistry(registry)
-  window.history.replaceState(null, "", "/c/me/machines")
-  try {
-    startCommunityOnboarding(registry.runtime)
-    if (action === "stage") advanceCommunityOnboarding(registry.runtime, "harness", "machine")
-    if (action === "skip") skipCommunityOnboarding(registry.runtime)
-    retire()
-    const { send } = loadFrame()
-    expect(send).not.toHaveBeenCalled()
-  } finally { await registry.cleanup() }
 })
 
 it("drops an invalid CTA instead of emitting an unqualified bare click", async () => {

@@ -80,7 +80,6 @@ describe("tab-route-key", () => {
     expect(normalizeTabRouteKey("/c/me/bots?machineId=m1&audit=b1")?.href).toBe("/c/me/bots?machineId=m1")
     expect(normalizeTabRouteKey("/c/me/privacy?bot=b1&filter=f1&settings=1")?.href).toBe("/c/me/privacy?bot=b1&filter=f1")
     expect(normalizeTabRouteKey("/c/me/schedule")?.routeKey).toBe("/c/me/schedule")
-    expect(normalizeTabRouteKey("/c/onboarding-preview")?.routeKey).toBe("/c/me/machines")
   })
 
   it("canonicalizes percent-encoded and raw path segments to the same routeKey", () => {

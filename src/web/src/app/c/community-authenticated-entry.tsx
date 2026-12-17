@@ -18,7 +18,7 @@ export function CommunityAuthenticatedEntry({ currentUser, confirmedAccountId }:
   return <AuthenticatedContextMenuBoundary>
     {confirmed && <AuthenticatedNativeOauthCleanup />}
     <CommunityShell key={currentUser.id} currentUser={currentUser}>
-      {confirmed && <SignupTracker redirectTo="/c/me/machines" />}
+      {confirmed && <SignupTracker skipOnboarding />}
       <CommunityRouteFrame sidebar={null}>{null}</CommunityRouteFrame>
     </CommunityShell>
   </AuthenticatedContextMenuBoundary>
