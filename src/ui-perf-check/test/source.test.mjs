@@ -234,3 +234,17 @@ test('enforces shrinking multiset legacyNonCompositedTransitionClasses allowlist
     [['ts-non-composited-transition-class', 'ui/a.tsx::transition-[height]']],
   )
 })
+
+test('parses pathological repeated spaces and variant colons in linear time without ReDoS backtracking', () => {
+  const repeatedColons = 'a:'.repeat(10_000)
+  const repeatedSpaces = ' '.repeat(20_000)
+  const tsx = `export const X = () => <div className="${repeatedColons}transition-opacity${repeatedSpaces}hover:transition-[height]" />`
+  const start = performance.now()
+  const res = analyzeSourceContent('ui/components/stress.tsx', tsx)
+  const elapsedMs = performance.now() - start
+  assert.ok(elapsedMs < 500, `expected linear-time parsing (<500ms), got ${elapsedMs.toFixed(1)}ms`)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties]),
+    [['ts-non-composited-transition-class', 'hover:transition-[height]', ['height']]],
+  )
+})

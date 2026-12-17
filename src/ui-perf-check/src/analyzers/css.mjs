@@ -538,8 +538,16 @@ export function buildAllowlistBudget(entries = []) {
   return budget
 }
 
+function stripImportantSuffix(rawValue) {
+  const trimmed = String(rawValue ?? '').trim()
+  if (trimmed.length >= 10 && trimmed.slice(-10).toLowerCase() === '!important') {
+    return trimmed.slice(0, -10).trimEnd()
+  }
+  return trimmed
+}
+
 export function extractTransitionProperties(property, value) {
-  const cleanValue = String(value ?? '').replace(/\s*!important\s*$/i, '').trim()
+  const cleanValue = stripImportantSuffix(value)
   if (
     !cleanValue ||
     /^(?:none|initial|unset|inherit|revert|revert-layer)$/i.test(cleanValue)

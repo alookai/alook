@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   analyzeCssContent,
   analyzeCssTree,
+  extractTransitionProperties,
   isProductionCssFile,
   parseCss,
 } from '../src/index.mjs'
@@ -251,4 +252,14 @@ test('enforces shrinking multiset legacyNonCompositedTransitions allowlist and r
       ['css-stale-legacy-transition-allowlist', 'ui/a.css::.card::box-shadow'],
     ],
   )
+})
+
+test('extractTransitionProperties runs in linear time on pathological repeated spaces and !important suffixes', () => {
+  const spaces = ' '.repeat(20_000)
+  const start = performance.now()
+  assert.deepEqual(extractTransitionProperties('transition', `height 200ms${spaces}!important${spaces}`), ['height'])
+  assert.deepEqual(extractTransitionProperties('transition', `opacity 150ms${spaces}`), ['opacity'])
+  assert.deepEqual(extractTransitionProperties('transition-property', `none${spaces}!IMPORTANT`), [])
+  const elapsedMs = performance.now() - start
+  assert.ok(elapsedMs < 200, `expected linear-time parsing (<200ms), got ${elapsedMs.toFixed(1)}ms`)
 })

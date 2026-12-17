@@ -159,11 +159,46 @@ function collectClassStringsFromExpr(expr, out) {
 }
 
 const TAILWIND_TRANSITION_ALL_RE = /(?:^|\s)(?:[a-z0-9_[\]:/-]+:)?transition-all(?=\s|$)/g
-const TAILWIND_ARBITRARY_TRANSITION_RE = /(?:^|\s)((?:[a-z0-9_[\]:/-]+:)?transition-\[([^\]\s]+)\])(?=\s|$)/gi
-const TAILWIND_ARBITRARY_TRANSITION_PROP_RE = /(?:^|\s)((?:[a-z0-9_[\]:/-]+:)?\[(transition(?:-property)?):([^\]]+)\])(?=\s|$)/gi
 
-function isReducedMotionVariant(token) {
-  return /(?:^|:)motion-reduce:/i.test(token)
+function splitTailwindVariantPrefix(token) {
+  let depth = 0
+  let lastColon = -1
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]
+    if (ch === '[') depth += 1
+    else if (ch === ']') {
+      if (depth === 0) return null
+      depth -= 1
+    } else if (ch === ':' && depth === 0) {
+      lastColon = i
+    }
+  }
+  if (depth !== 0) return null
+  const prefix = lastColon >= 0 ? token.slice(0, lastColon + 1) : ''
+  const utility = lastColon >= 0 ? token.slice(lastColon + 1) : token
+  if (prefix && !isValidVariantPrefix(prefix)) return null
+  return { prefix, utility }
+}
+
+function isValidVariantPrefix(prefix) {
+  let depth = 0
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i]
+    if (ch === '[') {
+      depth += 1
+      continue
+    }
+    if (ch === ']') {
+      depth -= 1
+      continue
+    }
+    if (depth === 0 && !/[a-zA-Z0-9_:/-]/.test(ch)) return false
+  }
+  return true
+}
+
+function isReducedMotionPrefix(prefix) {
+  return prefix.length > 0 && prefix.toLowerCase().split(':').includes('motion-reduce')
 }
 
 function collectStaticStringValues(expr, out) {
@@ -267,42 +302,54 @@ function reportTransitionProperties({
 }
 
 function inspectTransitionTextLiteral(filePath, sf, node, text, hazards, seenAll, legacyTransitionClassBudget) {
-  if (!text.includes('transition')) return
+  if (!text.toLowerCase().includes('transition')) return
   const line = lineOf(sf, node)
 
-  for (const match of text.matchAll(TAILWIND_ARBITRARY_TRANSITION_RE)) {
-    const token = match[1]
-    if (isReducedMotionVariant(token)) continue
-    const props = match[2]
-      .split(',')
-      .map(part => part.replaceAll('_', ' ').trim().toLowerCase())
-      .filter(Boolean)
-    reportTransitionProperties({
-      filePath,
-      line,
-      classToken: token,
-      label: 'Tailwind',
-      props,
-      hazards,
-      seenAll,
-      legacyTransitionClassBudget,
-    })
-  }
+  for (const token of text.split(/\s+/)) {
+    if (!token || !token.toLowerCase().includes('transition')) continue
+    const parts = splitTailwindVariantPrefix(token)
+    if (!parts || isReducedMotionPrefix(parts.prefix)) continue
+    const { utility } = parts
+    const lowerUtility = utility.toLowerCase()
 
-  for (const match of text.matchAll(TAILWIND_ARBITRARY_TRANSITION_PROP_RE)) {
-    const token = match[1]
-    if (isReducedMotionVariant(token)) continue
-    const props = extractTransitionProperties(match[2].toLowerCase(), match[3].replaceAll('_', ' '))
-    reportTransitionProperties({
-      filePath,
-      line,
-      classToken: token,
-      label: 'Tailwind arbitrary property',
-      props,
-      hazards,
-      seenAll,
-      legacyTransitionClassBudget,
-    })
+    if (lowerUtility.startsWith('transition-[') && utility.endsWith(']') && utility.length > 13) {
+      const inner = utility.slice(12, -1)
+      const props = inner
+        .split(',')
+        .map(part => part.replaceAll('_', ' ').trim().toLowerCase())
+        .filter(Boolean)
+      reportTransitionProperties({
+        filePath,
+        line,
+        classToken: token,
+        label: 'Tailwind',
+        props,
+        hazards,
+        seenAll,
+        legacyTransitionClassBudget,
+      })
+      continue
+    }
+
+    if (utility.startsWith('[') && utility.endsWith(']') && utility.length > 2) {
+      const inner = utility.slice(1, -1)
+      const colonIdx = inner.indexOf(':')
+      if (colonIdx <= 0) continue
+      const cssProp = inner.slice(0, colonIdx).toLowerCase()
+      if (cssProp !== 'transition' && cssProp !== 'transition-property') continue
+      const rawValue = inner.slice(colonIdx + 1).replaceAll('_', ' ')
+      const props = extractTransitionProperties(cssProp, rawValue)
+      reportTransitionProperties({
+        filePath,
+        line,
+        classToken: token,
+        label: 'Tailwind arbitrary property',
+        props,
+        hazards,
+        seenAll,
+        legacyTransitionClassBudget,
+      })
+    }
   }
 }
 
