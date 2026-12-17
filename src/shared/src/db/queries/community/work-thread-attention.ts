@@ -38,13 +38,13 @@ export function isOwnerUnreadCandidateMessage(ownerUserId: string) {
 
 export function isVisibleWorkThreadMessage() {
   const trimmedContent = sql`trim(COALESCE(${communityMessage.content}, ''), ' ' || char(9, 10, 13))`;
-  const isSilentSentinel = sql`${trimmedContent} IN ('NO_REPLY', '\`NO_REPLY\`')`;
+  const isSilentWorkTurnSentinel = sql`(COALESCE(${communityMessage.clientNonce}, '') GLOB ${WORK_TURN_NONCE_GLOB_PATTERN} AND ${trimmedContent} IN ('NO_REPLY', '\`NO_REPLY\`'))`;
   return or(
     isApprovalCardType(),
     eq(communityMessage.type, "question"),
     isNotNull(communityMessageAttachment.messageId),
     and(
-      sql`NOT (${isSilentSentinel})`,
+      sql`NOT (${isSilentWorkTurnSentinel})`,
       or(
         sql`length(${trimmedContent}) > 0`,
         sql`(${communityMessage.embeds} IS NOT NULL AND ${communityMessage.embeds} != '[]')`,

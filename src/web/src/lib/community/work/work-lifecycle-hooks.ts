@@ -12,7 +12,10 @@ export type WorkLifecycleHooks = {
   onPruneChannel?: (queryClient: QueryClient, channelId: string) => void
   onMessagePersisted?: (queryClient: QueryClient, payload: WorkPersistedMessagePayload) => void
   onInvalidatePrefs?: () => void
-  onMarkChannelsRead?: (channelIds: readonly string[] | "all") => void
+  onMarkChannelsRead?: (
+    channelIds: readonly string[] | "all",
+    timestamps?: ReadonlyMap<string, string>,
+  ) => (() => void) | void
 }
 
 const registeredHooks = new Map<string, WorkLifecycleHooks>()
@@ -53,8 +56,17 @@ export function runWorkPrefsInvalidateHooks(): void {
   }
 }
 
-export function runWorkChannelsMarkedReadHooks(channelIds: readonly string[] | "all"): void {
+export function runWorkChannelsMarkedReadHooks(
+  channelIds: readonly string[] | "all",
+  timestamps?: ReadonlyMap<string, string>,
+): (() => void) | undefined {
+  const undos: Array<() => void> = []
   for (const hooks of registeredHooks.values()) {
-    hooks.onMarkChannelsRead?.(channelIds)
+    const undo = hooks.onMarkChannelsRead?.(channelIds, timestamps)
+    if (typeof undo === "function") undos.push(undo)
+  }
+  if (undos.length === 0) return undefined
+  return () => {
+    for (const undo of undos) undo()
   }
 }

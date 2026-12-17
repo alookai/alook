@@ -202,7 +202,13 @@ export async function resolveTargetForMember(
       ownerUserId = resolved.creatorId ?? null
     } else {
       const workThread = await withD1Retry(() => queries.communityWorkThread.getWorkThreadByChannelId(db, parsed.channel), { route: "community/resolve-ref:work-thread" })
-      if (!workThread || !(await withD1Retry(() => queries.communityChannel.isChannelMember(db, workThread.channelId, userId, "access"), { route: "community/resolve-ref:work-member" }))) {
+      if (
+        !workThread
+        || (
+          workThread.ownerUserId !== userId
+          && !(await withD1Retry(() => queries.communityChannel.isChannelMember(db, workThread.channelId, userId, "access"), { route: "community/resolve-ref:work-member" }))
+        )
+      ) {
         return { error: 404, message: "work thread not found" }
       }
       channelId = workThread.channelId

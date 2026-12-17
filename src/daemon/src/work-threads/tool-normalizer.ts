@@ -34,9 +34,15 @@ export function classifyToolCategory(name: string): WorkToolCategory {
   return CATEGORY_RULES.find(([re]) => re.test(n))?.[1] ?? "other";
 }
 
+function truncateCommandTarget(cmd: string): string {
+  if (Buffer.byteLength(cmd, "utf8") <= WORK_TOOL_TARGET_MAX_BYTES) return cmd;
+  return `${truncateUtf8(cmd, WORK_TOOL_TARGET_MAX_BYTES - 3)}…`;
+}
+
 export function extractToolTarget(category: WorkToolCategory, input: unknown, cwd?: string): string | undefined {
   if (typeof input === "string" && input.trim()) {
     const t = input.trim();
+    if (category === "command") return truncateCommandTarget(t);
     const raw = PATCH_FILE_RE.exec(t)?.[1]?.trim() ?? t.split("\n")[0] ?? t;
     return truncateUtf8(category === "edit" || category === "read" ? relPath(raw, cwd) : raw, WORK_TOOL_TARGET_MAX_BYTES);
   }
@@ -45,7 +51,7 @@ export function extractToolTarget(category: WorkToolCategory, input: unknown, cw
   if (category === "command") {
     const cmd = pickStr(obj, ["command", "cmd", "CommandLine", "script"])
       ?? (Array.isArray(obj.command) ? obj.command.filter((x): x is string => typeof x === "string").join(" ").trim() || undefined : undefined);
-    return cmd ? truncateUtf8(cmd, WORK_TOOL_TARGET_MAX_BYTES) : undefined;
+    return cmd ? truncateCommandTarget(cmd) : undefined;
   }
   if (category === "search") {
     const q = pickStr(obj, ["pattern", "Pattern", "query", "Query", "url", "Url"]);

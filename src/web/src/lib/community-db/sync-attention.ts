@@ -8,7 +8,7 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionItemRow, type AttentionScopeRow, type NotificationSettingRow, type ReadStateClockRow, type ReadStateRow } from "./schema"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
 import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
-import { replaceIncludedWorkThreads } from "./work-thread-attention"
+import { getIncludedWorkThreads, replaceIncludedWorkThreads } from "./work-thread-attention"
 import { runWorkChannelsMarkedReadHooks } from "../community/work/work-lifecycle-hooks"
 import { readCommunityCollectionRow } from "./write"
 
@@ -147,7 +147,8 @@ export function publishCommunityConversationReadState(
         replaceRows(registry, "readStateClock", [{ id: "account", revision }], () => true)
         void afterCanonicalWrites(registry, () => {
           projectConfirmedAttention(registry, changedReads)
-          if (changedReads.size > 0) runWorkChannelsMarkedReadHooks([...changedReads])
+          const fullyReadIds = [...changedReads].filter((id) => !isChannelStillUnreadAfterRead(registry, id, readState.lastReadSeq))
+          if (fullyReadIds.length > 0) notifyWorkChannelsMarkedRead(registry, fullyReadIds)
           if (queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined) {
             queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), { revision })
           }
@@ -159,7 +160,8 @@ export function publishCommunityConversationReadState(
     upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
     void afterCanonicalWrites(registry, () => {
       projectConfirmedAttention(registry, changedReads)
-      if (changedReads.size > 0) runWorkChannelsMarkedReadHooks([...changedReads])
+      const fullyReadIds = [...changedReads].filter((id) => !isChannelStillUnreadAfterRead(registry, id, readState.lastReadSeq))
+      if (fullyReadIds.length > 0) notifyWorkChannelsMarkedRead(registry, fullyReadIds)
     })
     return "published" as const
   })
@@ -186,6 +188,7 @@ export type AttentionIntent = {
   scopeId?: string
   targetSeq?: number
   clearedAttentionCount: number
+  onRollback?: () => void
   outcome: Promise<ReadonlySet<AttentionDomain> | undefined>
   resolveOutcome: (domains: ReadonlySet<AttentionDomain> | undefined) => void
   settled: Promise<boolean>
@@ -472,7 +475,7 @@ function rebaseAttentionTransactions(registry: CommunityDbRegistry) {
   }
 }
 
-function beginAttentionIntent(registry: CommunityDbRegistry, values: Pick<AttentionIntent, "floors" | "itemIds" | "itemDomains" | "scopeId" | "targetSeq" | "clearedAttentionCount">) {
+function beginAttentionIntent(registry: CommunityDbRegistry, values: Pick<AttentionIntent, "floors" | "itemIds" | "itemDomains" | "scopeId" | "targetSeq" | "clearedAttentionCount" | "onRollback">) {
   const store = attentionTransactionStore(registry)
   let resolveOutcome!: AttentionIntent["resolveOutcome"], resolveSettled!: AttentionIntent["resolveSettled"]
   const outcome = new Promise<ReadonlySet<AttentionDomain> | undefined>((resolve) => { resolveOutcome = resolve })
@@ -639,34 +642,100 @@ export function ingestAttentionSnapshot(
 
 export type AttentionScopeOptimisticSnapshot = AttentionIntent & { scopeId: string; targetSeq: number }
 
+function pickLatestIsoTimestamp(a?: string | null, b?: string | null): string | undefined {
+  if (a && b) return a > b ? a : b
+  return a || b || undefined
+}
+
+function isChannelStillUnreadAfterRead(registry: CommunityDbRegistry, channelId: string, readSeq: number): boolean {
+  return collectionRows(registry, "attentionScopes").some((scope) =>
+    scope.channelId === channelId
+    && (scope.ordinaryUnread || scope.passiveUnread || scope.attentionCount > 0 || scope.lastUnreadSeq > readSeq || (scope.lastAttentionSeq != null && scope.lastAttentionSeq > readSeq)),
+  )
+}
+
+function notifyWorkChannelsMarkedRead(
+  registry: CommunityDbRegistry,
+  channelIds: readonly string[] | "all",
+): (() => void) | undefined {
+  const includedWorkThreads = getIncludedWorkThreads(registry)
+  const timestamps = new Map<string, string>()
+  const recordTs = (channelId: string, ts?: string | null) => {
+    if (!ts) return
+    const existing = timestamps.get(channelId)
+    if (!existing || ts > existing) timestamps.set(channelId, ts)
+  }
+  if (channelIds === "all") {
+    const fallbackTs = new Date().toISOString()
+    for (const [channelId, wt] of includedWorkThreads) recordTs(channelId, wt.lastMessageAt ?? fallbackTs)
+    for (const scope of collectionRows(registry, "attentionScopes")) {
+      if (scope.kind === "work_thread") {
+        const ts = pickLatestIsoTimestamp(
+          includedWorkThreads.get(scope.channelId)?.lastMessageAt,
+          readCommunityCollectionRow(registry, "channels", scope.channelId)?.lastMessageAt,
+        )
+        recordTs(scope.channelId, ts ?? fallbackTs)
+      }
+    }
+    for (const channel of collectionRows(registry, "channels")) {
+      if (channel.type === "work_thread") recordTs(channel.id, channel.lastMessageAt)
+    }
+    return runWorkChannelsMarkedReadHooks("all", timestamps)
+  }
+  const scopes = collectionRows(registry, "attentionScopes")
+  const targets: string[] = []
+  for (const channelId of channelIds) {
+    const channel = readCommunityCollectionRow(registry, "channels", channelId)
+    const scope = scopes.find((row) => row.scopeId === channelId || row.channelId === channelId)
+    const isWorkThread = channel?.type === "work_thread" || scope?.kind === "work_thread" || includedWorkThreads.has(channelId)
+    const isKnownNonWork = (channel !== undefined && channel.type !== "work_thread") || (scope !== undefined && scope.kind !== "work_thread")
+    if (isKnownNonWork && !isWorkThread) continue
+    targets.push(channelId)
+    const ts = pickLatestIsoTimestamp(includedWorkThreads.get(channelId)?.lastMessageAt, channel?.lastMessageAt)
+    if (ts) timestamps.set(channelId, ts)
+    else if (isWorkThread) timestamps.set(channelId, new Date().toISOString())
+  }
+  if (targets.length === 0) return undefined
+  return runWorkChannelsMarkedReadHooks(targets, timestamps)
+}
+
 export function clearAttentionOptimistically(registry: CommunityDbRegistry): AttentionIntent {
-  runWorkChannelsMarkedReadHooks("all")
+  const onRollback = notifyWorkChannelsMarkedRead(registry, "all")
   const floors = new Map(collectionRows(registry, "attentionScopes").map((scope) => [scope.scopeId, {
     throughSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
     clearedCount: scope.attentionCount, domain: scope.serverId == null ? "dms" as const : "channels" as const,
     ordinary: true, mentions: true,
   }]))
   const items = collectionRows(registry, "attentionItems").filter((item) => item.kind !== "friend_request" && item.kind !== "question")
-  return beginAttentionIntent(registry, { floors, itemIds: new Set(items.map((item) => item.id)), itemDomains: new Map(items.map((item) => [item.id, "mentions" as const])), clearedAttentionCount: 0 })
+  return beginAttentionIntent(registry, { floors, itemIds: new Set(items.map((item) => item.id)), itemDomains: new Map(items.map((item) => [item.id, "mentions" as const])), clearedAttentionCount: 0, onRollback })
 }
 
 export function commitAttentionOptimisticSnapshot(registry: CommunityDbRegistry, snapshot: AttentionIntent) {
+  snapshot.onRollback = undefined
   settleAttentionIntent(registry, snapshot, new Set(["channels", "dms", "mentions"]))
   return snapshot.settled
 }
 
 export function restoreAttentionOptimisticDomains(registry: CommunityDbRegistry, snapshot: AttentionIntent, failedDomains: ReadonlySet<AttentionDomain>) {
-  settleAttentionIntent(registry, snapshot, new Set((["channels", "dms", "mentions"] as const).filter((domain) => !failedDomains.has(domain))))
+  const rollback = snapshot.onRollback
+  snapshot.onRollback = undefined
+  const settled = settleAttentionIntent(registry, snapshot, new Set((["channels", "dms", "mentions"] as const).filter((domain) => !failedDomains.has(domain))))
+  if (settled && failedDomains.has("dms")) rollback?.()
   return snapshot.settled
 }
 
 export function restoreAttentionOptimisticSnapshot(registry: CommunityDbRegistry, snapshot: AttentionIntent) {
-  return settleAttentionIntent(registry, snapshot)
+  const rollback = snapshot.onRollback
+  snapshot.onRollback = undefined
+  const restored = settleAttentionIntent(registry, snapshot)
+  if (restored) rollback?.()
+  return restored
 }
 
 export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry, scopeId: string, targetSeq: number): AttentionScopeOptimisticSnapshot {
-  runWorkChannelsMarkedReadHooks([scopeId])
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.scopeId === scopeId)
+  const latestSeq = Math.max(scope?.lastUnreadSeq ?? 0, scope?.lastAttentionSeq ?? 0)
+  const onRollback = targetSeq >= latestSeq ? notifyWorkChannelsMarkedRead(registry, [scopeId]) : undefined
   const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
   const items = collectionRows(registry, "attentionItems").filter((item) => item.scopeId === scopeId && item.kind !== "question")
   const seqOf = (item: AttentionItemRow) => item.readTarget?.seq ?? item.openerSeq ?? (item.messageId ? messages.get(item.messageId)?.seq : undefined)
@@ -674,7 +743,7 @@ export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry,
   const surviving = items.filter((item) => (item.kind === "mention" || item.kind === "reply") && (seqOf(item) ?? -1) > targetSeq).length
   const clearedAttentionCount = Math.max(0, (scope?.attentionCount ?? 0) - surviving)
   return beginAttentionIntent(registry, {
-    scopeId, targetSeq, clearedAttentionCount,
+    scopeId, targetSeq, clearedAttentionCount, onRollback,
     floors: new Map([[scopeId, { throughSeq: targetSeq, clearedCount: clearedAttentionCount, domain: scope?.serverId == null ? "dms" : "channels", ordinary: true, mentions: true }]]),
     itemIds: new Set(removed.map((item) => item.id)), itemDomains: new Map(removed.map((item) => [item.id, "mentions" as const])),
   }) as AttentionScopeOptimisticSnapshot

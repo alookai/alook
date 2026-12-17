@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef } from "react"
-import { FORUM_ARCHIVE_TAG, isSilentCompletedWorkTurn, isSilentWorkReplyText, messagePreviewText } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, isSilentCompletedWorkTurn, messagePreviewText } from "@alook/shared"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
@@ -48,13 +48,13 @@ export function InboxUnreadMessages({
   const messages = useMemo(() => [...new Map([...(mentionsOnly ? [] : query.messages), ...mentions.map(mention => mention.m)].map(message => [message.id, message])).values()]
     .filter((message) => !(
       message.workTurn
-      && (isSilentCompletedWorkTurn({
+      && isSilentCompletedWorkTurn({
         status: message.workTurn.status,
         finalText: message.content ?? "",
         blocks: message.workTurn.blocks,
         error: message.workTurn.error,
         attachmentCount: message.attachments?.length ?? 0,
-      }) || (!message.workTurn.error?.trim() && (message.attachments?.length ?? 0) === 0 && isSilentWorkReplyText(message.content ?? "")))
+      })
     ))
     .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0)), [mentions, mentionsOnly, query.messages])
   const channelIds = useMemo(() => {

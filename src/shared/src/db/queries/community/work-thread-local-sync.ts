@@ -479,19 +479,20 @@ export async function reconcileUnsyncedLocalWorkTurn(
     : [];
 
   const assistantAttachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
+  const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
   const hasAssistantPayload =
     !isSilentCompletedWorkTurn({
       status: input.status,
       finalText: input.finalText,
-      blocks: input.blocks,
+      blocks: rawBlocks,
       error: clampedError,
       attachmentCount: assistantAttachmentIds.length,
     })
-    && (input.finalText.length > 0 || input.blocks.length > 0 || assistantAttachmentIds.length > 0 || Boolean(clampedError));
+    && (input.finalText.length > 0 || rawBlocks.length > 0 || assistantAttachmentIds.length > 0 || Boolean(clampedError));
   let assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
 
   if (hasAssistantPayload) {
-    const sanitized = sanitizeWorkTurnSilentSentinel(stripWorkTurnBlocksDetails(input.blocks), input.finalText);
+    const sanitized = sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
     const embed: WorkTurnEmbed = clampWorkTurnEmbed({
       kind: "work_turn",
       turnId: input.turnId,

@@ -61,26 +61,52 @@ function invalidatePrefsMemoryCache(): void {
   for (const listener of orderListeners) listener()
 }
 
-function markWorkChannelsReadLocally(channelIds: readonly string[] | "all"): void {
+function pickLatestTimestamp(a?: string, b?: string): string | undefined {
+  if (a && b) return a > b ? a : b
+  return a ?? b
+}
+
+function markWorkChannelsReadLocally(
+  channelIds: readonly string[] | "all",
+  timestamps?: ReadonlyMap<string, string>,
+): (() => void) | void {
   const { key, payload } = readUnreadSnapshot()
-  const targets = channelIds === "all" ? Object.keys(payload.unread) : channelIds
-  if (targets.length === 0) return
+  const targets = channelIds === "all"
+    ? new Set([
+        ...Object.keys(payload.unread),
+        ...Object.keys(payload.seenAt),
+        ...latestThreadMessageAt.keys(),
+        ...(timestamps ? timestamps.keys() : []),
+      ])
+    : new Set(channelIds)
+  if (targets.size === 0) return
+  const fallbackTs = new Date().toISOString()
   const nextSeenAt = { ...payload.seenAt }
   const nextUnread = { ...payload.unread }
   let changed = false
   for (const channelId of targets) {
+    const knownTs = latestThreadMessageAt.get(channelId)
+    const providedTs = timestamps?.get(channelId)
+    const hadLocalState = Boolean(nextUnread[channelId]) || nextSeenAt[channelId] !== undefined
+    if (channelIds !== "all" && !hadLocalState && !knownTs && !providedTs) continue
     if (nextUnread[channelId]) {
       delete nextUnread[channelId]
       changed = true
     }
-    const latestTs = latestThreadMessageAt.get(channelId)
-    if (latestTs && (!nextSeenAt[channelId] || latestTs > nextSeenAt[channelId])) {
-      nextSeenAt[channelId] = latestTs
+    const candidateTs = pickLatestTimestamp(knownTs, providedTs) ?? fallbackTs
+    if (candidateTs && (!nextSeenAt[channelId] || candidateTs > nextSeenAt[channelId])) {
+      nextSeenAt[channelId] = candidateTs
       changed = true
     }
   }
-  if (changed) {
-    writeUnreadPayload(key, { seenAt: nextSeenAt, unread: nextUnread })
+  if (!changed) return
+  const previousPayload = payload
+  writeUnreadPayload(key, { seenAt: nextSeenAt, unread: nextUnread })
+  const writtenRaw = unreadCache?.raw
+  return () => {
+    const current = readUnreadSnapshot()
+    if (current.key !== key || (writtenRaw !== undefined && unreadCache?.raw !== writtenRaw)) return
+    writeUnreadPayload(key, previousPayload)
   }
 }
 

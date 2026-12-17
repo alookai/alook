@@ -101,7 +101,7 @@ export function channelReadableSql(
         left join ${communityChannelMember} as wt_m on wt_m.channel_id = wt_ch.id and wt_m.user_id = wt_u.id and wt_m.relation = 'access'
         left join community_bot_binding as wt_b on wt_b.user_id = wt_u.id
         where wt_ch.id = ${channel.id} and wt_u.id is not null
-          and ((wt_ch.type = 'work_thread' and wt_ch.creator_id = wt_u.id) or (wt_m.channel_id is not null and (wt_ch.type <> 'work_thread' or (+wt_u."isBot" = 1 and wt_u."ownerUserId" = wt_ch.creator_id and wt_u."deletedAt" is null and wt_b.is_active = 1))))
+          and ((wt_ch.type = 'work_thread' and wt_ch.creator_id = wt_u.id and wt_u."deletedAt" is null) or (wt_m.channel_id is not null and (wt_ch.type <> 'work_thread' or (+wt_u."isBot" = 1 and wt_u."ownerUserId" = wt_ch.creator_id and wt_u."deletedAt" is null and wt_b.is_active = 1))))
       )
       else exists(
         select 1
