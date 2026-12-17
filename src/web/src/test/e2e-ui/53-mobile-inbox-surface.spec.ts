@@ -77,24 +77,20 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const ws = await proxyCommunityWebSockets(bob.context)
     const trigger = bob.page.getByTestId(tid.inboxTrigger)
     const indicator = trigger.locator('[data-slot="inbox-unread-indicator"]')
-    const flow = indicator.locator("number-flow-react")
+    const flow = indicator.locator('[data-slot="number-ticker"]')
     const overlay = bob.page.locator('[data-slot="community-user-bar-overlay"]')
     const snapshots: Array<{ stage: string; count: number; digits: unknown }> = []
     const video = bob.page.video()
 
     const readDigits = () => flow.evaluate((element) => {
-      const number = element.shadowRoot?.querySelector('[part="number"]')
       const circle = element.closest('[data-slot="inbox-unread-circle"]')!
       const circleRect = circle.getBoundingClientRect()
-      const rect = number?.getBoundingClientRect()
-      const characters = [...element.shadowRoot?.querySelectorAll<HTMLElement>(
-        '[part~="integer"] > [part~="digit"]:not([inert]) .digit__num:not([inert])',
-      ) ?? []]
+      const rect = element.getBoundingClientRect()
+      const characters = [...element.querySelectorAll<HTMLElement>('[data-ticker-part="active"]')]
       return {
         text: characters.map((character) => character.textContent).join(""),
-        width: rect?.width ?? 0,
-        height: rect?.height ?? 0,
-        storedWidth: (number as HTMLElement | null)?.style.getPropertyValue("--width") ?? "",
+        width: rect.width,
+        height: rect.height,
         characters: characters.map((character) => {
           const bounds = character.getBoundingClientRect()
           const style = getComputedStyle(character)
@@ -108,11 +104,11 @@ test.describe("mobile Inbox interactive user-bar base", () => {
               && bounds.bottom > circleRect.top && bounds.top < circleRect.bottom,
           }
         }),
-        animations: element.shadowRoot?.getAnimations().map((animation) => ({
+        animations: element.getAnimations({ subtree: true }).map((animation) => ({
           playState: animation.playState,
           pending: animation.pending,
           currentTime: animation.currentTime,
-        })) ?? [],
+        })),
       }
     })
     const capture = async (stage: string, count: number) => {

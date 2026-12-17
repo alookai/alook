@@ -598,13 +598,16 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   }
 
   const settleNumberFlows = async () => {
-    const numberFlows = Array.from(root.querySelectorAll<HTMLElement>("number-flow-react"))
-    const flowAnimations = numberFlows.flatMap((el) =>
-      (el.shadowRoot?.getAnimations() ?? []).filter((anim) => {
+    const numberFlows = Array.from(root.querySelectorAll<HTMLElement>('[data-slot="number-ticker"], number-flow-react'))
+    const flowAnimations = numberFlows.flatMap((el) => {
+      const anims = el.matches('[data-slot="number-ticker"]')
+        ? (typeof el.getAnimations === "function" ? el.getAnimations({ subtree: true }) : [])
+        : (el.shadowRoot?.getAnimations() ?? [])
+      return anims.filter((anim) => {
         const timing = anim.effect?.getComputedTiming()
         return timing?.iterations !== Infinity
-      }),
-    )
+      })
+    })
     if (flowAnimations.length > 0) {
       await Promise.allSettled(flowAnimations.map((anim) => anim.finished))
       await waitAnimationFrames(1)

@@ -223,19 +223,15 @@ test.describe("server rail unread", () => {
     expect(body.servers.find((server) => server.id === backgroundServer)?.unread).toBe(true)
 
     const badge = page.getByTestId(tid.railUnreadBadge(backgroundServer))
-    const flow = badge.locator("number-flow-react")
+    const flow = badge.locator('[data-slot="number-ticker"]')
     const railContainer = backgroundIcon.locator("xpath=ancestor::nav[1]/..")
     const readDigits = () => flow.evaluate((element) => {
-      const number = element.shadowRoot?.querySelector<HTMLElement>('[part="number"]')
-      const bounds = number?.getBoundingClientRect()
+      const bounds = element.getBoundingClientRect()
       const badgeBounds = element.parentElement!.getBoundingClientRect()
-      const characters = [...element.shadowRoot?.querySelectorAll<HTMLElement>(
-        '[part~="integer"] > [part~="digit"]:not([inert]) .digit__num:not([inert])',
-      ) ?? []]
+      const characters = [...element.querySelectorAll<HTMLElement>('[data-ticker-part="active"]')]
       return {
         text: characters.map((character) => character.textContent).join(""),
-        width: bounds?.width ?? 0, height: bounds?.height ?? 0,
-        storedWidth: number?.style.getPropertyValue("--width") ?? "",
+        width: bounds.width, height: bounds.height,
         characters: characters.map((character) => {
           const rect = character.getBoundingClientRect()
           const style = getComputedStyle(character)
@@ -244,9 +240,9 @@ test.describe("server rail unread", () => {
             intersectsBadge: rect.right > badgeBounds.left && rect.left < badgeBounds.right
               && rect.bottom > badgeBounds.top && rect.top < badgeBounds.bottom }
         }),
-        animations: element.shadowRoot?.getAnimations().map((animation) => ({
+        animations: element.getAnimations({ subtree: true }).map((animation) => ({
           playState: animation.playState, pending: animation.pending, currentTime: animation.currentTime,
-        })) ?? [],
+        })),
       }
     })
     const expectPrimaryCount = async (stage: string, count: number) => {

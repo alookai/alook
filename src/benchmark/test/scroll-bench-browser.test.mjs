@@ -2,12 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
-import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import os from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { attachNetworkTracker } from '../src/route-bench/browser-observer.mjs'
 import { messageEvents } from '../src/client.mjs'
@@ -21,8 +19,6 @@ import {
   readScrollControlStateInPage,
   waitForNumberFlowSettled,
 } from '../src/scroll-bench/browser-probe.mjs'
-
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
 function encodeWsTextFrame(text) {
   const payload = Buffer.from(text, 'utf8')
@@ -75,36 +71,10 @@ async function resolveChromiumExecutablePath() {
   return undefined
 }
 
-test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero DOM/WAAPI polling in timed legs, settle, WAAPI, WS, and bidirectional scroll', async () => {
-  const req = createRequire(import.meta.url)
-  const nfReactEntry = req.resolve('@number-flow/react', { paths: [resolve(REPO_ROOT, 'src/web')] })
-  const nfLiteJs = req.resolve('number-flow/lite', { paths: [dirname(nfReactEntry)] })
-  const nfDistDir = dirname(nfLiteJs)
-
-  const nfFiles = new Map()
-  for (const name of await readdir(nfDistDir)) {
-    if (!name.endsWith('.mjs')) continue
-    let code = await readFile(join(nfDistDir, name), 'utf8')
-    code = code.replaceAll('from "esm-env"', 'from "/nf/esm-env.mjs"').replaceAll("from 'esm-env'", "from '/nf/esm-env.mjs'")
-    nfFiles.set(name, code)
-  }
-
+test('Loopback 127.0.0.1:0 Chromium control proves light-DOM number-ticker oracle, zero DOM/WAAPI polling in timed legs, settle, WAAPI, WS, and bidirectional scroll', async () => {
   const wsSockets = new Set()
   const server = http.createServer((request, response) => {
     const urlPath = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
-    if (urlPath === '/nf/esm-env.mjs') {
-      response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
-      response.end('export const BROWSER = true;\n')
-      return
-    }
-    if (urlPath.startsWith('/nf/')) {
-      const file = urlPath.slice(4)
-      if (nfFiles.has(file)) {
-        response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
-        response.end(nfFiles.get(file))
-        return
-      }
-    }
     if (urlPath === '/fixture') {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       response.end(`<!doctype html>
@@ -121,6 +91,10 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
   .nested-inner { height: 160px; }
   .footer { position: relative; height: 72px; border-top: 1px solid #ddd; display: flex; align-items: center; justify-content: center; }
   .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+  .ticker { display: inline-flex; align-items: center; line-height: 1; font-variant-numeric: tabular-nums; }
+  .ticker-track { display: inline-flex; align-items: center; }
+  .ticker-slot { position: relative; display: inline-flex; height: 1.15em; align-items: center; justify-content: center; overflow-y: clip; line-height: 1; }
+  .ticker-active { display: inline-block; line-height: 1; }
   .split { width: 300px; border-left: 1px solid #ddd; }
 </style>
 </head>
@@ -144,10 +118,6 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
   </div>
 </div>
 <script type="module">
-  import NumberFlowLite, { define, formatToData } from '/nf/lite.mjs';
-  class NumberFlowElement extends NumberFlowLite {}
-  define('number-flow-react', NumberFlowElement);
-
   const formatter = new Intl.NumberFormat();
   const scroller = document.querySelector('[data-testid="community-message-scroller"]');
   const rowsEl = document.getElementById('rows');
@@ -168,8 +138,107 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
   }
   scroller.scrollTop = scroller.scrollHeight;
 
+  function createLightDomTicker() {
+    const host = document.createElement('span');
+    host.dataset.slot = 'number-ticker';
+    host.className = 'ticker';
+    const track = document.createElement('span');
+    track.setAttribute('aria-hidden', 'true');
+    track.className = 'ticker-track';
+    host.appendChild(track);
+    let prevValue = null;
+    let prevChars = new Map();
+    let rollId = 0;
+    let activeRoll = null;
+
+    function cancelRoll() {
+      rollId += 1;
+      if (!activeRoll) return;
+      for (const anim of activeRoll.animations) {
+        try { anim.cancel(); } catch {}
+      }
+      for (const ghost of activeRoll.ghosts) ghost.remove();
+      activeRoll = null;
+    }
+
+    function update(nextValue) {
+      const formatted = formatter.format(nextValue);
+      host.setAttribute('aria-label', formatted);
+      const chars = Array.from(formatted);
+      const nextMap = new Map();
+      const tokens = chars.map((ch, idx) => {
+        const key = 'pos:' + (chars.length - 1 - idx);
+        nextMap.set(key, ch);
+        return { key, ch };
+      });
+      const wasInitial = prevValue === null;
+      const direction = wasInitial || nextValue >= prevValue ? 1 : -1;
+      const oldChars = prevChars;
+      prevValue = nextValue;
+      prevChars = nextMap;
+
+      cancelRoll();
+      track.textContent = '';
+      const animations = [];
+      const ghosts = [];
+      const currentRollId = rollId;
+      for (const token of tokens) {
+        const slot = document.createElement('span');
+        slot.className = 'ticker-slot';
+        slot.dataset.tickerSlot = token.key;
+        const active = document.createElement('span');
+        active.className = 'ticker-active';
+        active.dataset.tickerPart = 'active';
+        active.textContent = token.ch;
+        slot.appendChild(active);
+        track.appendChild(slot);
+
+        if (!wasInitial && oldChars.get(token.key) !== token.ch) {
+          const prevChar = oldChars.get(token.key);
+          if (prevChar !== undefined) {
+            const ghost = document.createElement('span');
+            ghost.setAttribute('aria-hidden', 'true');
+            ghost.dataset.tickerPart = 'exiting';
+            ghost.textContent = prevChar;
+            ghost.style.position = 'absolute';
+            ghost.style.inset = '0';
+            ghost.style.pointerEvents = 'none';
+            slot.appendChild(ghost);
+            ghosts.push(ghost);
+            animations.push(
+              ghost.animate(
+                [{ transform: 'translate3d(0, 0%, 0)' }, { transform: 'translate3d(0, ' + (direction > 0 ? '-100%' : '100%') + ', 0)' }],
+                { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'none' },
+              ),
+              ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'none' }),
+            );
+          }
+          animations.push(
+            active.animate(
+              [{ transform: 'translate3d(0, ' + (direction > 0 ? '100%' : '-100%') + ', 0)' }, { transform: 'translate3d(0, 0%, 0)' }],
+              { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'none' },
+            ),
+            active.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out', fill: 'none' }),
+          );
+        }
+      }
+      if (animations.length > 0) {
+        activeRoll = { rollId: currentRollId, animations, ghosts };
+        host.dispatchEvent(new CustomEvent('animationsstart'));
+        Promise.allSettled(animations.map(a => a.finished)).then(() => {
+          for (const ghost of ghosts) ghost.remove();
+          if (rollId !== currentRollId || activeRoll?.rollId !== currentRollId) return;
+          activeRoll = null;
+          host.dispatchEvent(new CustomEvent('animationsfinish'));
+        });
+      }
+    }
+
+    return { host, update };
+  }
+
   let pillBtn = null;
-  let nfEl = null;
+  let tickerApi = null;
   let lastCount = 0;
 
   function computeBelow() {
@@ -181,7 +250,7 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
   function renderPill() {
     const count = computeBelow();
     if (count <= 0) {
-      if (pillBtn) { pillBtn.remove(); pillBtn = null; nfEl = null; lastCount = 0; }
+      if (pillBtn) { pillBtn.remove(); pillBtn = null; tickerApi = null; lastCount = 0; }
       return;
     }
     if (!pillBtn) {
@@ -193,16 +262,14 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
         scroller.scrollTop = scroller.scrollHeight;
         renderPill();
       });
-      nfEl = document.createElement('number-flow-react');
-      nfEl.transformTiming = { duration: 450, easing: 'linear(0, 0.5, 1)' };
-      nfEl.opacityTiming = { duration: 180, easing: 'ease-out' };
-      pillBtn.appendChild(nfEl);
+      tickerApi = createLightDomTicker();
+      pillBtn.appendChild(tickerApi.host);
       accessoryEl.appendChild(pillBtn);
     }
     pillBtn.setAttribute('aria-label', 'Scroll to bottom, ' + count + ' more below');
     if (count !== lastCount) {
       lastCount = count;
-      nfEl.data = formatToData(count, formatter);
+      tickerApi.update(count);
     }
   }
 
@@ -283,25 +350,26 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
     const wheelPoint = await findSafeWheelTargetPoint(page, SCROLL_BENCH_CHANNEL_ID)
     assert.equal(wheelPoint.ok, true)
 
-    // Detach and prove real number-flow setter-only `nf.data === undefined` AND shadowRoot.textContent trap
+    // Detach and prove light-DOM [data-ticker-part="active"] excludes ephemeral [data-ticker-part="exiting"] ghosts mid-roll
     await page.mouse.move(wheelPoint.x, wheelPoint.y)
     for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -240)
-    await new Promise(r => setTimeout(r, 100))
+    await new Promise(r => setTimeout(r, 40))
 
     const rawDiagnostics = await page.evaluate((cid) => {
       const surface = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
         .find(s => s.getAttribute('data-channel-id') === cid && !s.closest('[data-testid="community-thread-split-panel"]'))
       const btn = surface.querySelector('[data-testid="community-scroll-to-present"]')
-      const nf = btn.querySelector('number-flow-react')
+      const ticker = btn.querySelector('[data-slot="number-ticker"]')
       return {
-        lightText: btn.textContent,
-        nfDataGetter: nf.data,
-        naiveShadowTextLength: nf.shadowRoot.textContent.length,
+        hasTicker: Boolean(ticker),
+        exitingGhostCount: ticker.querySelectorAll('[data-ticker-part="exiting"]').length,
+        rawText: ticker.textContent,
+        activeText: [...ticker.querySelectorAll('[data-ticker-part="active"]')].map(n => n.textContent).join(''),
       }
     }, SCROLL_BENCH_CHANNEL_ID)
-    assert.equal(rawDiagnostics.lightText, '')
-    assert.equal(rawDiagnostics.nfDataGetter, undefined)
-    assert.ok(rawDiagnostics.naiveShadowTextLength >= 10)
+    assert.equal(rawDiagnostics.hasTicker, true)
+    assert.ok(rawDiagnostics.exitingGhostCount >= 1, 'Expected ephemeral exiting ghost digits mid-roll')
+    assert.notEqual(rawDiagnostics.rawText, rawDiagnostics.activeText)
 
     const oracleState = await page.evaluate(readScrollControlStateInPage, { channelId: SCROLL_BENCH_CHANNEL_ID })
     assert.equal(oracleState.visible, true)
@@ -313,6 +381,17 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
 
     const settled = await waitForNumberFlowSettled(page, SCROLL_BENCH_CHANNEL_ID, 1200)
     assert.equal(settled.activeAnimations, 0)
+    const settledGhosts = await page.evaluate((cid) => {
+      const surface = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
+        .find(s => s.getAttribute('data-channel-id') === cid && !s.closest('[data-testid="community-thread-split-panel"]'))
+      const ticker = surface.querySelector('[data-testid="community-scroll-to-present"] [data-slot="number-ticker"]')
+      return {
+        exitingCount: ticker.querySelectorAll('[data-ticker-part="exiting"]').length,
+        textContent: ticker.textContent,
+      }
+    }, SCROLL_BENCH_CHANNEL_ID)
+    assert.equal(settledGhosts.exitingCount, 0)
+    assert.equal(settledGhosts.textContent, String(settled.renderedCount))
 
     // Prove rafTick makes ZERO DOM queries, ZERO .closest() calls, and ZERO getAnimations() calls across frames
     const rafDomStats = await page.evaluate(async (cid) => {
@@ -322,7 +401,8 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
       let getAnimationsCalls = 0
       const origQsa = Document.prototype.querySelectorAll
       const origClosest = Element.prototype.closest
-      const origGetAnims = ShadowRoot.prototype.getAnimations
+      const origElGetAnims = Element.prototype.getAnimations
+      const origShadowGetAnims = ShadowRoot.prototype.getAnimations
       Document.prototype.querySelectorAll = function (...args) {
         qsaCalls += 1
         return origQsa.apply(this, args)
@@ -331,9 +411,13 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
         closestCalls += 1
         return origClosest.apply(this, args)
       }
+      Element.prototype.getAnimations = function (...args) {
+        getAnimationsCalls += 1
+        return origElGetAnims.apply(this, args)
+      }
       ShadowRoot.prototype.getAnimations = function (...args) {
         getAnimationsCalls += 1
-        return origGetAnims.apply(this, args)
+        return origShadowGetAnims.apply(this, args)
       }
       try {
         const startTs = window.__SCROLL_BENCH__.startLeg()
@@ -348,7 +432,8 @@ test('Loopback 127.0.0.1:0 Chromium control proves real number-flow oracle, zero
       } finally {
         Document.prototype.querySelectorAll = origQsa
         Element.prototype.closest = origClosest
-        ShadowRoot.prototype.getAnimations = origGetAnims
+        Element.prototype.getAnimations = origElGetAnims
+        ShadowRoot.prototype.getAnimations = origShadowGetAnims
         window.__SCROLL_BENCH__.finalizeTicker(cid)
       }
     }, SCROLL_BENCH_CHANNEL_ID)
@@ -616,6 +701,111 @@ test('preloadRichWindowAndLocateAnchor counts cursor HTTP responses on a virtual
 
     const finalPillState = await page.evaluate(readScrollControlStateInPage, { channelId: SCROLL_BENCH_CHANNEL_ID })
     assert.equal(finalPillState.visible, false)
+
+    await context.close()
+  } finally {
+    if (browser) await browser.close().catch(() => {})
+    server.closeAllConnections?.()
+    await new Promise(resolveClose => server.close(resolveClose))
+  }
+})
+
+test('Legacy Shadow DOM <number-flow-react> fallback still reads active digits, latches WAAPI via animationsstart, and settles', async () => {
+  const server = http.createServer((request, response) => {
+    const urlPath = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    if (urlPath === '/legacy-shadow') {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      response.end(`<!doctype html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body>
+<div data-slot="community-conversation-surface" data-channel-id="${SCROLL_BENCH_CHANNEL_ID}" style="width:400px;height:200px">
+  <button id="pill" data-testid="community-scroll-to-present" aria-label="Scroll to bottom, 12 more below" style="display:inline-flex;padding:4px 12px">
+    <number-flow-react id="nf" style="display:inline-block"></number-flow-react>
+  </button>
+</div>
+<script>
+  class LegacyNumberFlowStub extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' });
+      this._section = document.createElement('span');
+      this._section.className = 'section';
+      this.shadowRoot.appendChild(this._section);
+    }
+    setCount(nextCount, animate = false) {
+      this._section.innerHTML = '';
+      for (const ch of String(nextCount)) {
+        const digit = document.createElement('span');
+        digit.className = 'digit';
+        const active = document.createElement('span');
+        active.className = 'digit__num';
+        active.textContent = ch;
+        const inert = document.createElement('span');
+        inert.className = 'digit__num';
+        inert.setAttribute('inert', '');
+        inert.textContent = '9';
+        digit.append(active, inert);
+        this._section.appendChild(digit);
+        if (animate) {
+          active.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, fill: 'none' });
+        }
+      }
+      if (animate) {
+        this.dispatchEvent(new CustomEvent('animationsstart'));
+        setTimeout(() => this.dispatchEvent(new CustomEvent('animationsfinish')), 200);
+      }
+    }
+  }
+  customElements.define('number-flow-react', LegacyNumberFlowStub);
+  const nf = document.getElementById('nf');
+  nf.setCount(12, false);
+  window.__TRIGGER_LEGACY_TICK__ = (count) => {
+    document.getElementById('pill').setAttribute('aria-label', 'Scroll to bottom, ' + count + ' more below');
+    nf.setCount(count, true);
+  };
+</script>
+</body>
+</html>`)
+      return
+    }
+    response.writeHead(404)
+    response.end('not found')
+  })
+
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+  const { port } = server.address()
+  const baseUrl = `http://127.0.0.1:${port}`
+  const executablePath = await resolveChromiumExecutablePath()
+  let browser = null
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) })
+    const context = await browser.newContext({ viewport: { width: 800, height: 400 }, serviceWorkers: 'block' })
+    const page = await context.newPage()
+    await installScrollBenchObserver(page)
+    await page.goto(`${baseUrl}/legacy-shadow`, { waitUntil: 'domcontentloaded' })
+
+    const initialState = await page.evaluate(readScrollControlStateInPage, { channelId: SCROLL_BENCH_CHANNEL_ID })
+    assert.equal(initialState.visible, true)
+    assert.equal(initialState.numberFlowVisible, true)
+    assert.equal(initialState.renderedCount, 12)
+    assert.equal(initialState.ariaCount, 12)
+
+    const legResult = await page.evaluate(async (cid) => {
+      window.__SCROLL_BENCH__.prepareTicker(cid)
+      const startTs = window.__SCROLL_BENCH__.startLeg(cid)
+      window.__TRIGGER_LEGACY_TICK__(15)
+      await new Promise(r => setTimeout(r, 260))
+      return window.__SCROLL_BENCH__.stopLeg(startTs)
+    }, SCROLL_BENCH_CHANNEL_ID)
+
+    assert.equal(legResult.ticker.animationsStartCount, 1)
+    assert.equal(legResult.ticker.animationsFinishCount, 1)
+    assert.equal(legResult.ticker.waapiActiveSeen, true)
+
+    const settled = await waitForNumberFlowSettled(page, SCROLL_BENCH_CHANNEL_ID, 1000)
+    assert.equal(settled.renderedCount, 15)
+    assert.equal(settled.activeAnimations, 0)
 
     await context.close()
   } finally {
