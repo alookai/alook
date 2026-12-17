@@ -39,10 +39,14 @@ describe("ClaudeCodeGuardrailsBuilderPage", () => {
     expect(container.querySelector(".uppercase")).toBeNull()
 
     const fullText = container.textContent ?? ""
-    expect(fullText).not.toMatch(/Tier\s*[012]|Paul Graham|decision cards|Alook Pages|~\$/i)
+    expect(fullText).not.toMatch(/Tier\s*[012]|Paul Graham|decision cards|Alook Pages|human approval cards|~\$/i)
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const advancedDetails = container.querySelector("details")
+    expect(advancedDetails).not.toBeNull()
+    expect(advancedDetails?.hasAttribute("open")).toBe(false)
 
     const simInput = screen.getByLabelText(/Live command simulator/i)
     for (const [cmd, expected] of [
@@ -55,17 +59,16 @@ describe("ClaudeCodeGuardrailsBuilderPage", () => {
       expect(screen.getByTestId("sim-decision-badge")).toHaveTextContent(expected)
     }
 
-    fireEvent.click(screen.getByTestId("guardrails-presets-trigger"))
-    expect(await screen.findAllByRole("menuitem")).toHaveLength(4)
-    fireEvent.click(screen.getByRole("menuitem", { name: /Safe Team Review/i }))
-    expect(screen.getByTestId("active-guardrail-preset")).toHaveTextContent("Safe Team Review (Read-Only)")
+    expect(screen.getByTestId("guardrails-presets-trigger").querySelectorAll("button")).toHaveLength(4)
+    fireEvent.click(screen.getByRole("button", { name: "Read-Only Review" }))
+    expect(screen.getByRole("button", { name: "Read-Only Review" })).toHaveAttribute("aria-pressed", "true")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Lifecycle Hooks" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Hooks" }))
     expect(() => JSON.parse(screen.getByTestId("guardrails-output-preview").textContent ?? "")).not.toThrow()
     fireEvent.click(screen.getByRole("tab", { name: "Paste & validate JSON" }))
     expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li").length).toBeGreaterThanOrEqual(4)
 
-    fireEvent.click(screen.getByRole("tab", { name: "Subagent Roles" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Subagents" }))
     fireEvent.click(screen.getByRole("button", { name: "security-auditor" }))
     expect(screen.getByTestId("subagent-output-path")).toHaveTextContent(".claude/agents/security-auditor.md")
     expect(screen.getByTestId("subagent-output-preview").textContent).toContain("name: security-auditor")

@@ -64,9 +64,12 @@ describe("AgentsMdGeneratorPage v2", () => {
     const tablists = screen.getAllByRole("tablist")
     expect(tablists).toHaveLength(3)
     for (const tablist of tablists) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
-      expect(tablist).not.toHaveClass("overflow-x-auto")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const advancedDetails = container.querySelector("details")
+    expect(advancedDetails).not.toBeNull()
+    expect(advancedDetails?.hasAttribute("open")).toBe(false)
 
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
@@ -76,11 +79,11 @@ describe("AgentsMdGeneratorPage v2", () => {
     }
 
     // Switch between multi-tool output tabs
-    fireEvent.click(screen.getByRole("tab", { name: ".cursor/rules" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Cursor" }))
     expect(screen.getByTestId("active-output-path")).toHaveTextContent(".cursor/rules/project.mdc")
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("alwaysApply: true")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Setup CLI" }))
+    fireEvent.click(screen.getByRole("tab", { name: "CLI" }))
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("mkdir -p .cursor/rules .github")
 
     for (const faq of AGENTS_MD_GENERATOR_FAQS) {
@@ -106,12 +109,10 @@ describe("AgentsMdGeneratorPage v2", () => {
     expect(screen.getAllByRole("menuitem")).toHaveLength(8)
     fireEvent.click(rustItem)
 
-    expect(screen.getByTestId("active-template-badge")).toHaveTextContent("Rust Workspace / CLI")
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — sync-engine")
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("cargo test --workspace")
 
     fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
-    expect(screen.queryByTestId("active-template-badge")).toBeNull()
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — my-nextjs-app")
   })
 

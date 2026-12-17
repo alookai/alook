@@ -49,6 +49,12 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
       description: "Inspect local JSONL sessions, scrub keys, and export handoffs offline.",
     },
     {
+      href: "/tools/codex-config-generator",
+      badge: "Free tool",
+      title: "Codex CLI config.toml generator",
+      description: "Build and validate Codex CLI config.toml files, custom providers, and CLI -c overrides offline.",
+    },
+    {
       href: "/tools/agents-md-generator",
       badge: "Free tool",
       title: "AGENTS.md & CLAUDE.md generator",
@@ -81,6 +87,12 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
       description: "Collaborate with teammates and your local OpenAI Codex agent in one shared group chat instead of copying terminal output.",
     },
     {
+      href: "/tools/codex-config-generator",
+      badge: "Free tool",
+      title: "Codex CLI config.toml generator",
+      description: "Build and validate Codex CLI config.toml files, custom providers, and CLI -c overrides offline.",
+    },
+    {
       href: "/tools/agents-md-generator",
       badge: "Free tool",
       title: "AGENTS.md generator",
@@ -101,6 +113,12 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
   ],
   cursor: [
     {
+      href: "/tools/codex-config-generator",
+      badge: "Free tool",
+      title: "Codex CLI config.toml generator",
+      description: "Build and validate Codex CLI config.toml files, custom providers, and CLI -c overrides offline.",
+    },
+    {
       href: "/tools/agents-md-generator",
       badge: "Free tool",
       title: "AGENTS.md & rules generator",
@@ -120,6 +138,12 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
     },
   ],
   opencode: [
+    {
+      href: "/tools/opencode-config-generator",
+      badge: "Free tool",
+      title: "OpenCode opencode.json config builder",
+      description: "Build, lint, and convert opencode.json and opencode.jsonc files with providers, agents, and MCP servers offline.",
+    },
     {
       href: "/tools/skill-md-generator",
       badge: "Free tool",

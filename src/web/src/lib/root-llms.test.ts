@@ -57,7 +57,9 @@ describe("buildRootLlmsTxt", () => {
     expect(text).toContain("https://alook.ai/tools/claude-code-guardrails-builder");
     expect(text).toContain("https://alook.ai/tools/claude-code-session-viewer");
     expect(text).toContain("https://alook.ai/tools/claude-context-window-calculator");
+    expect(text).toContain("https://alook.ai/tools/codex-config-generator");
     expect(text).toContain("https://alook.ai/tools/mcp-config-converter");
+    expect(text).toContain("https://alook.ai/tools/opencode-config-generator");
     expect(text).toContain("https://alook.ai/tools/skill-md-generator");
     expect(text).toContain("https://alook.ai/compare/alook-vs-slack");
     expect(text).toContain("https://alook.ai/agents/grok");

@@ -47,8 +47,8 @@ describe("McpConfigConverterPage", () => {
     expect(screen.getByTestId("mcp-output-preview").textContent).toContain("[mcp_servers.github]")
 
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
-      expect(tablist).not.toHaveClass("overflow-x-auto")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
@@ -61,7 +61,7 @@ describe("McpConfigConverterPage", () => {
     expect(screen.getByTestId("mcp-output-path")).toHaveTextContent("opencode.json")
     expect(screen.getByTestId("mcp-output-preview").textContent).toContain('"type": "local"')
 
-    fireEvent.click(screen.getByRole("tab", { name: "CLI commands" }))
+    fireEvent.click(screen.getByRole("tab", { name: "CLI" }))
     expect(screen.getByTestId("mcp-output-preview").textContent).toContain("claude mcp add")
 
     fireEvent.click(screen.getByTestId("mcp-presets-trigger"))
@@ -70,13 +70,18 @@ describe("McpConfigConverterPage", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /Sentry/i }))
     expect(screen.getByTestId("mcp-output-preview").textContent).toContain("sentry")
 
-    // Load risky config and run 1-click secret sanitization
+    // Load risky config -> inline Secret Shield Banner appears in Convert mode and sanitizes in 1 click
     fireEvent.click(screen.getByTestId("mcp-examples-trigger"))
     fireEvent.click(await screen.findByRole("menuitem", { name: /Risky config/i }))
-    fireEvent.click(screen.getByRole("tab", { name: "Audit & Sanitize" }))
-    expect(screen.getByTestId("mcp-sanitize-btn")).toBeInTheDocument()
+    expect(screen.getByTestId("mcp-secret-banner")).toHaveTextContent(/hardcoded secret/i)
+    expect(screen.getByTestId("mcp-sanitize-btn")).toHaveTextContent("Replace with ${ENV_VAR}")
     fireEvent.click(screen.getByTestId("mcp-sanitize-btn"))
-    await waitFor(() => expect(screen.queryByTestId("mcp-sanitize-btn")).toBeNull())
+    await waitFor(() => expect(screen.queryByTestId("mcp-secret-banner")).toBeNull())
+    expect(screen.getByTestId("mcp-output-preview").textContent).not.toContain("ghp_")
+
+    // Also verify Audit & Sanitize tab renders cleanly
+    fireEvent.click(screen.getByRole("tab", { name: "Audit & Sanitize" }))
+    expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li").length).toBeGreaterThanOrEqual(3)
 
     for (const faq of MCP_CONVERTER_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
 

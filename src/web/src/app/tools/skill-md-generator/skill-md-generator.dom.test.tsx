@@ -43,9 +43,12 @@ describe("SkillMdGeneratorPage", () => {
     expect(screen.getByTestId("skill-output-preview").textContent).toContain("name: code-review-gate")
 
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
-      expect(tablist).not.toHaveClass("overflow-x-auto")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const advancedDetails = container.querySelector("details")
+    expect(advancedDetails).not.toBeNull()
+    expect(advancedDetails?.hasAttribute("open")).toBe(false)
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
     for (const row of comparisonRows) {
@@ -53,15 +56,14 @@ describe("SkillMdGeneratorPage", () => {
       expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
     }
 
-    fireEvent.click(screen.getByTestId("skill-templates-trigger"))
-    expect(await screen.findAllByRole("menuitem")).toHaveLength(6)
-    fireEvent.click(screen.getByRole("menuitem", { name: /Release & Deploy Checklist/i }))
+    expect(screen.getByTestId("skill-templates-trigger").querySelectorAll("button")).toHaveLength(6)
+    fireEvent.click(screen.getByRole("button", { name: /Release & Deploy Checklist/i }))
     expect(screen.getByTestId("skill-output-path")).toHaveTextContent(".claude/skills/release-deploy-checklist/SKILL.md")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Directory tree" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Tree" }))
     expect(screen.getByTestId("skill-output-preview").textContent).toContain("├── references/")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Setup CLI script" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Install CLI" }))
     expect(screen.getByTestId("skill-output-preview").textContent).toContain("mkdir -p .claude/skills/release-deploy-checklist")
 
     // Switch to Validate & Lint and test 1-click Auto-Fix

@@ -41,24 +41,27 @@ describe("ClaudeContextWindowCalculatorPage", () => {
     const fullText = container.textContent ?? ""
     expect(fullText).not.toMatch(/Tier\s*[012]|Paul Graham|decision cards|Alook Pages|~\$/i)
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const advancedDetails = container.querySelector("details")
+    expect(advancedDetails).not.toBeNull()
+    expect(advancedDetails?.hasAttribute("open")).toBe(false)
 
     const claudeTotal = screen.getByTestId("ctx-total-tokens").textContent
+    expect(screen.getByTestId("context-presets-trigger").querySelectorAll("button")).toHaveLength(4)
     fireEvent.click(screen.getByRole("button", { name: "Codex 200K" }))
     expect(screen.getByTestId("ctx-total-tokens").textContent).not.toBe(claudeTotal)
 
-    fireEvent.click(screen.getByTestId("context-presets-trigger"))
-    expect(await screen.findAllByRole("menuitem")).toHaveLength(4)
-    fireEvent.click(screen.getByRole("menuitem", { name: /Compaction Risk/i }))
+    fireEvent.click(screen.getByRole("button", { name: "Compaction Risk" }))
     expect(screen.getByTestId("ctx-compaction-badge")).toHaveTextContent("Auto-compaction zone (>=80%)")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Prompt Caching (5m vs 1h)" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Caching" }))
     expect(screen.getByTestId("cache-winner-badge")).toHaveTextContent("Best fit: 1-hour TTL")
     expect(screen.getByTestId("cache-card-5m")).toBeInTheDocument()
     expect(screen.getByTestId("cache-card-1h")).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("tab", { name: "Bloat Audit & .claudeignore" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Bloat & Ignore" }))
     expect(screen.getByTestId("audit-grade")).toHaveTextContent("Grade F")
     expect(screen.getByTestId("claudeignore-output-path")).toHaveTextContent(".claudeignore")
     expect(screen.getByTestId("claudeignore-output-preview").textContent).toContain("node_modules/")

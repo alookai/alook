@@ -71,8 +71,8 @@ describe("ClaudeCodeSessionViewerPage", () => {
     expect(screen.getByTestId("session-quick-export-btn")).toHaveTextContent("Export PR / Handoff")
 
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
-      expect(tablist).not.toHaveClass("overflow-x-auto")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(3)
@@ -135,16 +135,17 @@ describe("ClaudeCodeSessionViewerPage", () => {
 
     fireEvent.click(screen.getByTestId("session-quick-export-btn"))
     for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+      expect(tablist).not.toHaveClass("flex-wrap")
     }
-    expect(screen.getByTestId("export-redacted-badge").textContent).toContain("Redacted ·")
+    expect(screen.getByTestId("export-redacted-badge").textContent).toContain("8 items scrubbed")
     expect(screen.getByTestId("session-export-preview").textContent).toContain("# AI Coding Session Transcript (Redacted)")
     expect(screen.getByTestId("session-export-preview").textContent).not.toContain("sk-ant-api03")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Standalone HTML" }))
+    fireEvent.click(screen.getByRole("tab", { name: "HTML" }))
     expect(screen.getByTestId("session-export-preview").textContent).toContain("<!doctype html>")
 
-    fireEvent.click(screen.getByRole("tab", { name: "Handoff Prompt" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Handoff" }))
     expect(screen.getByTestId("session-export-preview").textContent).toContain("# Session Handoff Context (Redacted)")
 
     fireEvent.click(screen.getByRole("button", { name: /^Copy$/i }))
