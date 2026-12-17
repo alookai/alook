@@ -167,9 +167,34 @@ async function cmdServerLeave(opts: Record<string, unknown>): Promise<unknown> {
 async function cmdChannelList(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
-  const server = opts.server as string;
-  if (!server) throw new CliError("channel list: --server <name#discriminator> is required");
-  return await api.listChannels({ agentId: agent, server });
+  const server = typeof opts.server === "string" ? opts.server.trim() : undefined;
+  const channel = typeof opts.channel === "string" ? opts.channel.trim() : undefined;
+  if (server && channel) {
+    throw new CliError("channel list: --server and --channel are mutually exclusive");
+  }
+  let limit: number | undefined;
+  if (opts.limit !== undefined) {
+    const rawLimit = String(opts.limit).trim();
+    if (!/^[1-9]\d*$/.test(rawLimit)) {
+      throw new CliError("channel list: --limit must be an integer between 1 and 100");
+    }
+    limit = Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new CliError("channel list: --limit must be an integer between 1 and 100");
+    }
+  }
+  if (channel) {
+    try {
+      parseRef(channel);
+    } catch (err) {
+      throw new CliError(`channel list: ${(err as Error).message}`);
+    }
+    return await api.listChannels({ agentId: agent, channel, ...(limit !== undefined ? { limit } : {}) });
+  }
+  if (server) {
+    return await api.listChannels({ agentId: agent, server });
+  }
+  return await api.listChannels({ agentId: agent, ...(limit !== undefined ? { limit } : {}) });
 }
 
 async function cmdChannelMember(opts: Record<string, unknown>): Promise<unknown> {
@@ -366,23 +391,29 @@ export function registerCommunityCommands(program: Command): void {
   const channel = silentCommand(
     program,
     "channel",
-    "list server channels or temporary group chats (list), page message history (history), inspect rosters/clones (member), rename side threads (rename), or leave conversations (leave)",
+    "list recent conversations, server/DM/group/work channels, or child posts/threads (list), page message history (history), inspect rosters/clones (member), rename side threads (rename), or leave conversations (leave)",
   );
 
   silentCommand(
     channel,
     "list",
-    "list visible channels in one server (marked `text` or `forum`), pass `--server .group` for temporary group chats (`group_dm`), or pass `--server .work` for joined Workbench threads (`work_thread`)",
+    "list recent active conversations (no flags), channels in one scope (`--server <handle|.dm|.group|.work>`), or active forum posts / side threads (`--channel <ref>`); each item includes `unread`, `last`, and `unrepliedMention`",
   )
-    .option("--server <handle>", "server name#discriminator handle (from `server list`), `.group` for temporary group chats, or `.work` for joined Workbench threads")
+    .option("--server <handle>", "server name#discriminator handle (from `server list`), `.dm` for 1:1 DMs, `.group` for temporary group chats, or `.work` for Workbench threads")
+    .option("--channel <ref>", "forum, text channel, or group chat ref to list non-archived posts or side threads (/#N); mutually exclusive with --server")
+    .option("--limit <n>", "max items for global list or --channel list (default 30, max 100)")
     .addHelpText(
       "after",
       [
         "",
         "Examples:",
+        "  alook channel list",
+        "  alook channel list --limit 20",
         '  alook channel list --server "demo#1234"',
+        "  alook channel list --server .dm",
         "  alook channel list --server .group",
         "  alook channel list --server .work",
+        '  alook channel list --channel "/demo#1234/issues"',
       ].join("\n"),
     )
     .action(jsonAction(cmdChannelList));

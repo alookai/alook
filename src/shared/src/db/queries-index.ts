@@ -7,6 +7,7 @@ export * as accountDeletion from "./queries/account-deletion";
 export * as productPlan from "./queries/product-plan";
 export * as communityServer from "./queries/community/server";
 export * as communityChannel from "./queries/community/channel";
+export * as communityChannelList from "./queries/community/channel-list-enrichment";
 export * as communityCategory from "./queries/community/category";
 export * as communityMember from "./queries/community/member";
 export * as communityBan from "./queries/community/ban";

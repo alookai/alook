@@ -13,7 +13,7 @@ import {
   publishServerMemberLeaves,
 } from "../../services/fanout"
 import { withIdempotency } from "../../services/idempotency"
-import { listBotServerChannels, serverIconUrl } from "../../services/list-channels"
+import { listBotServerChannels, listGlobalRecentChannelsForCli, parseCliChannelListLimit, serverIconUrl } from "../../services/list-channels"
 import { isOwnedServerIconKey, scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
 import {
   requireServerCapabilities,
@@ -41,7 +41,15 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     if (!isAgentActor(actor)) {
       return c.json({ error: "not found" }, 404)
     }
-    const summary = await listBotServerChannels(getDb(c.env.DB), actor.userId)
+    const db = getDb(c.env.DB)
+    if (c.req.query("view") === "recent") {
+      const parsedLimit = parseCliChannelListLimit(c.req.query("limit"))
+      if (!parsedLimit.ok) {
+        return c.json({ error: "limit must be an integer between 1 and 100" }, 400)
+      }
+      return c.json(await listGlobalRecentChannelsForCli(db, actor.userId, parsedLimit.value), 200)
+    }
+    const summary = await listBotServerChannels(db, actor.userId)
     return c.json(summary, 200)
   })
   .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {

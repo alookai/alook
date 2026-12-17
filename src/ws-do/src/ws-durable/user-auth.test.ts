@@ -1738,4 +1738,45 @@ describe("current socket frame version admission", () => {
     const sentFrames = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
     expect(sentFrames.some((frame) => frame.type === "community:bot.clones_update")).toBe(false)
   })
+
+  it("tracks owned bot live activity across hibernation, summarizes clones, and clears via empty clones update", async () => {
+    const { durable, ctx, env, getWebSockets } = createDO()
+    getWebSockets.mockReturnValue([])
+    const postClones = (target: WebSocketDurableObject, clones: unknown[]) =>
+      target.fetch(new Request("http://internal/community-broadcast", {
+        method: "POST",
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
+        body: JSON.stringify({ type: "community:bot.clones_update", botId: "bot_live", clones, schemaVersion: BUSINESS_SCHEMA_VERSION }),
+      }))
+    const postActivity = (target: WebSocketDurableObject, state: string | null) =>
+      target.fetch(new Request("http://internal/owned-bot-activity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ botId: "bot_live", state }),
+      }))
+
+    expect((await postClones(durable, [
+      { id: "c_1", purpose: "Task A", status: "working", createdAt: "2026-12-15T01:00:00.000Z" },
+      { id: "c_2", purpose: "Task B", status: "idle", createdAt: "2026-12-15T01:01:00.000Z" },
+    ])).status).toBe(200)
+    expect((await postActivity(durable, "running")).status).toBe(200)
+
+    const wokenDurable = new WebSocketDurableObject(ctx, env)
+    const runtimeRes = await wokenDurable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))
+    expect(runtimeRes.status).toBe(200)
+    await expect(runtimeRes.json()).resolves.toEqual({
+      bots: { bot_live: { activityState: "running", workingClones: 1, totalClones: 2 } },
+    })
+
+    expect((await postActivity(wokenDurable, null)).status).toBe(200)
+    await expect((await wokenDurable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))).json()).resolves.toEqual({
+      bots: { bot_live: { workingClones: 1, totalClones: 2 } },
+    })
+
+    expect((await postActivity(wokenDurable, "running")).status).toBe(200)
+    expect((await postClones(wokenDurable, [])).status).toBe(200)
+    await expect((await wokenDurable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))).json()).resolves.toEqual({
+      bots: {},
+    })
+  })
 })

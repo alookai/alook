@@ -50,6 +50,8 @@ import type {
   ReadRequest,
   ResolveRequest,
   ListChannelsRequest,
+  ListChannelsResult,
+  ChannelListItem,
   ChannelGroup,
   ChannelMemberResult,
   ChannelRef,
@@ -308,21 +310,58 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     );
   }
 
-  async function callListChannels(req: ListChannelsRequest): Promise<{ groups: ChannelGroup[] }> {
-    const endpointPath = req.server
-      ? `/api/community/servers/${REF_PLACEHOLDER_ID}/channels?server=${encodeURIComponent(req.server)}`
-      : "/api/community/servers/channels";
-    const body = await requestJson<{ groups?: ChannelGroup[] }>(endpointPath, "GET", "listChannels");
+  function sanitizeChannelListItem(item: ChannelListItem): ChannelListItem {
+    return {
+      ref: item.ref,
+      name: item.name,
+      type: item.type,
+      visibility: item.visibility,
+      ...(item.memberCount !== undefined ? { memberCount: item.memberCount } : {}),
+      ...(item.unread !== undefined ? { unread: item.unread } : {}),
+      ...(item.last !== undefined ? { last: item.last } : {}),
+      ...(item.unrepliedMention ? { unrepliedMention: true as const } : {}),
+      ...(item.unrepliedMentionRef !== undefined ? { unrepliedMentionRef: item.unrepliedMentionRef } : {}),
+    };
+  }
+
+  async function callListChannels(req: ListChannelsRequest): Promise<ListChannelsResult> {
+    if (req.channel) {
+      const q = new URLSearchParams({ channel: req.channel });
+      if (req.limit !== undefined) q.set("limit", String(req.limit));
+      const body = await requestJson<{ channels?: ChannelListItem[] }>(
+        `/api/community/servers/${REF_PLACEHOLDER_ID}/channels?${q.toString()}`,
+        "GET",
+        "listChannels",
+      );
+      return { channels: (body.channels ?? []).map(sanitizeChannelListItem) };
+    }
+    if (req.server) {
+      const body = await requestJson<{ groups?: ChannelGroup[] }>(
+        `/api/community/servers/${REF_PLACEHOLDER_ID}/channels?server=${encodeURIComponent(req.server)}`,
+        "GET",
+        "listChannels",
+      );
+      return {
+        groups: (body.groups ?? []).map((group) => ({
+          category: group.category,
+          channels: group.channels.map(sanitizeChannelListItem),
+        })),
+      };
+    }
+    const q = new URLSearchParams({ view: "recent" });
+    if (req.limit !== undefined) q.set("limit", String(req.limit));
+    const body = await requestJson<{ channels?: ChannelListItem[]; groups?: ChannelGroup[] }>(
+      `/api/community/servers/channels?${q.toString()}`,
+      "GET",
+      "listChannels",
+    );
+    if (Array.isArray(body.channels)) {
+      return { channels: body.channels.map(sanitizeChannelListItem) };
+    }
     return {
       groups: (body.groups ?? []).map((group) => ({
         category: group.category,
-        channels: group.channels.map(({ ref, name, type, visibility, memberCount }) => ({
-          ref,
-          name,
-          type,
-          visibility,
-          ...(memberCount !== undefined ? { memberCount } : {}),
-        })),
+        channels: group.channels.map(sanitizeChannelListItem),
       })),
     };
   }

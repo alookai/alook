@@ -257,8 +257,69 @@ describe("community bots core routes", () => {
       makeEnv(),
     )
     expect(botRes.status).toBe(200)
-    const botBody = (await botRes.json()) as { bots: Array<{ handle: string; backendId: string }> }
-    expect(botBody.bots[0]).toMatchObject({ handle: "Alpha#1234", backendId: "claude" })
+    const botBody = (await botRes.json()) as {
+      bots: Array<{ handle: string; backendId: string; status: string; parallelCount: number }>
+    }
+    expect(botBody.bots[0]).toMatchObject({
+      handle: "Alpha#1234",
+      backendId: "claude",
+      status: "idle",
+      parallelCount: 0,
+    })
+  })
+
+  it("computes live status and parallelCount for agent GET /bots (working, custom-status, clones, idle, offline, and WS-DO fallback)", async () => {
+    const base = {
+      discriminator: "1234", description: "", image: null, avatarVersion: 1, machineId: "mach-1",
+      runtime: "claude", modelName: "claude-sonnet-4-6", reasoningEffort: null, runtimeConfigRevision: 1,
+      isActive: true, ownerUserId: "owner-1", tokenUsageTimeZone: "UTC",
+    }
+    mockListBotsForOwner.mockResolvedValue([
+      { ...base, id: "bot-main-clones", name: "MainClones", presence: "online", statusEmoji: "⚡", statusText: "Working" },
+      { ...base, id: "bot-custom", name: "CustomStatus", presence: "online", statusEmoji: "🎧", statusText: "Vibing" },
+      { ...base, id: "bot-clone-only", name: "CloneOnly", presence: "online", statusEmoji: "💤", statusText: "Idle" },
+      { ...base, id: "bot-idle", name: "IdleBot", presence: "online", statusEmoji: "💤", statusText: "Idle" },
+      { ...base, id: "bot-offline", name: "OfflineBot", isActive: false, presence: "offline", statusEmoji: "⚡", statusText: "Working" },
+    ])
+    const fetchBots = async (fetchFn: (req: string | Request) => Promise<Response>) => {
+      const res = await app.request(
+        "https://alook.ai/api/community/bots",
+        { headers: { Authorization: "Bearer crk_test_runner" } },
+        { ...makeEnv(), WS_DO_WORKER: { fetch: vi.fn(fetchFn) } as unknown as Fetcher },
+      )
+      expect(res.status).toBe(200)
+      return ((await res.json()) as { bots: Array<{ id: string; presence: string; status: string; parallelCount: number }> }).bots
+    }
+
+    const liveBots = await fetchBots(async (req) =>
+      new URL(typeof req === "string" ? req : req.url).pathname === "/presence/owned-bot-runtime"
+        ? Response.json({
+            bots: {
+              "bot-main-clones": { activityState: "running", workingClones: 2, totalClones: 3 },
+              "bot-custom": { activityState: "running", workingClones: 0, totalClones: 0 },
+              "bot-clone-only": { activityState: "idle", workingClones: 1, totalClones: 2 },
+              "bot-idle": { activityState: "idle", workingClones: 0, totalClones: 1 },
+              "bot-offline": { activityState: "running", workingClones: 2, totalClones: 2 },
+            },
+          })
+        : Response.json({ ok: true }),
+    )
+    expect(liveBots.map(({ id, presence, status, parallelCount }) => ({ id, presence, status, parallelCount }))).toEqual([
+      { id: "bot-main-clones", presence: "online", status: "working", parallelCount: 3 },
+      { id: "bot-custom", presence: "online", status: "working", parallelCount: 1 },
+      { id: "bot-clone-only", presence: "online", status: "working", parallelCount: 1 },
+      { id: "bot-idle", presence: "online", status: "idle", parallelCount: 0 },
+      { id: "bot-offline", presence: "offline", status: "offline", parallelCount: 0 },
+    ])
+
+    const fallbackBots = await fetchBots(async () => { throw new Error("ws-do unavailable") })
+    expect(fallbackBots.map(({ id, status, parallelCount }) => ({ id, status, parallelCount }))).toEqual([
+      { id: "bot-main-clones", status: "working", parallelCount: 1 },
+      { id: "bot-custom", status: "idle", parallelCount: 0 },
+      { id: "bot-clone-only", status: "idle", parallelCount: 0 },
+      { id: "bot-idle", status: "idle", parallelCount: 0 },
+      { id: "bot-offline", status: "offline", parallelCount: 0 },
+    ])
   })
 
   it("serves GET /bots/usage with 30-day window per bot timezone", async () => {
@@ -633,6 +694,8 @@ describe("community bots core routes", () => {
           reasoningEffort: "medium",
           isActive: true,
           presence: "online",
+          status: "idle",
+          parallelCount: 0,
         },
       ],
     })

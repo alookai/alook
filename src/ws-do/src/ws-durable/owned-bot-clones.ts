@@ -1,13 +1,32 @@
-import { BotCloneSummarySchema, MAX_AGENT_CLONE_SNAPSHOTS, type BotCloneSummary } from "@alook/shared"
+import {
+  BotCloneSummarySchema,
+  MAX_AGENT_CLONE_SNAPSHOTS,
+  type AgentActivityState,
+  type BotCloneSummary,
+} from "@alook/shared"
 import { setBoundedMapEntry } from "./bounded-map"
 import { MAX_OWNED_BOT_CLONES_ENTRIES, type WsDurableContext } from "./internal"
 
 export const OWNED_BOT_CLONES_KEY = "owned-bot-clones"
+const OWNED_BOT_ACTIVITY_KEY = "owned-bot-activity"
+
+const VALID_ACTIVITY_STATES = new Set<AgentActivityState>(["idle", "starting", "running", "stopping"])
+
+export function isValidAgentActivityState(value: unknown): value is AgentActivityState {
+  return typeof value === "string" && VALID_ACTIVITY_STATES.has(value as AgentActivityState)
+}
+
+export type OwnedBotRuntimeEntry = {
+  activityState?: AgentActivityState
+  workingClones: number
+  totalClones: number
+}
 
 export type OwnedBotClonesState = {
   hydrated: boolean
   hydratePromise: Promise<void> | null
   byBotId: Map<string, readonly BotCloneSummary[]>
+  activityByBotId: Map<string, AgentActivityState>
 }
 
 export function createOwnedBotClonesState(): OwnedBotClonesState {
@@ -15,6 +34,7 @@ export function createOwnedBotClonesState(): OwnedBotClonesState {
     hydrated: false,
     hydratePromise: null,
     byBotId: new Map(),
+    activityByBotId: new Map(),
   }
 }
 
@@ -38,6 +58,13 @@ function parseOwnedBotClonesRecord(raw: unknown): Array<[string, readonly BotClo
   return entries
 }
 
+function parseOwnedBotActivityRecord(raw: unknown): Array<[string, AgentActivityState]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return []
+  return Object.entries(raw as Record<string, unknown>).filter(
+    (entry): entry is [string, AgentActivityState] => Boolean(entry[0]) && isValidAgentActivityState(entry[1]),
+  )
+}
+
 export async function ensureOwnedBotClonesHydrated(
   context: WsDurableContext,
 ): Promise<OwnedBotClonesState | null> {
@@ -48,10 +75,18 @@ export async function ensureOwnedBotClonesHydrated(
     state.hydratePromise = (async () => {
       const storage = context.ctx.storage
       if (storage?.get) {
-        const stored = await storage.get<Record<string, unknown>>(OWNED_BOT_CLONES_KEY)
-        for (const [botId, clones] of parseOwnedBotClonesRecord(stored)) {
+        const [storedClones, storedActivity] = await Promise.all([
+          storage.get<Record<string, unknown>>(OWNED_BOT_CLONES_KEY),
+          storage.get<Record<string, unknown>>(OWNED_BOT_ACTIVITY_KEY),
+        ])
+        for (const [botId, clones] of parseOwnedBotClonesRecord(storedClones)) {
           if (!state.byBotId.has(botId)) {
             setBoundedMapEntry(state.byBotId, botId, clones, MAX_OWNED_BOT_CLONES_ENTRIES)
+          }
+        }
+        for (const [botId, activity] of parseOwnedBotActivityRecord(storedActivity)) {
+          if (!state.activityByBotId.has(botId)) {
+            setBoundedMapEntry(state.activityByBotId, botId, activity, MAX_OWNED_BOT_CLONES_ENTRIES)
           }
         }
       }
@@ -64,19 +99,40 @@ export async function ensureOwnedBotClonesHydrated(
   return state
 }
 
-export async function persistOwnedBotClones(
+async function persistOwnedBotMap(
   context: WsDurableContext,
-  state: OwnedBotClonesState,
+  key: string,
+  map: Map<string, unknown>,
+  logEvent: string,
 ): Promise<void> {
   const storage = context.ctx.storage
   if (!storage?.put) return
   try {
-    if (state.byBotId.size === 0 && storage.delete) {
-      await storage.delete(OWNED_BOT_CLONES_KEY)
+    if (map.size === 0 && storage.delete) {
+      await storage.delete(key)
       return
     }
-    await storage.put(OWNED_BOT_CLONES_KEY, Object.fromEntries(state.byBotId))
+    await storage.put(key, Object.fromEntries(map))
   } catch (err) {
-    context.log.warn("owned_bot_clones_persist_failed", { err: String(err) })
+    context.log.warn(logEvent, { err: String(err) })
   }
+}
+
+export async function persistOwnedBotClones(context: WsDurableContext, state: OwnedBotClonesState): Promise<void> {
+  await persistOwnedBotMap(context, OWNED_BOT_CLONES_KEY, state.byBotId, "owned_bot_clones_persist_failed")
+}
+
+export async function persistOwnedBotActivity(context: WsDurableContext, state: OwnedBotClonesState): Promise<void> {
+  await persistOwnedBotMap(context, OWNED_BOT_ACTIVITY_KEY, state.activityByBotId, "owned_bot_activity_persist_failed")
+}
+
+export function summarizeOwnedBotRuntime(state: OwnedBotClonesState): Record<string, OwnedBotRuntimeEntry> {
+  const out: Record<string, OwnedBotRuntimeEntry> = {}
+  for (const botId of new Set([...state.byBotId.keys(), ...state.activityByBotId.keys()])) {
+    const clones = state.byBotId.get(botId) ?? []
+    const activityState = state.activityByBotId.get(botId)
+    const workingClones = clones.reduce((n, clone) => n + (clone.status === "working" ? 1 : 0), 0)
+    out[botId] = { ...(activityState ? { activityState } : {}), workingClones, totalClones: clones.length }
+  }
+  return out
 }

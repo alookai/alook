@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, communityBotAvatarUrl, CommunityBotActivationRequestSchema, CommunityBotPatchRequestSchema, createLogger, formatHandle, makeRuntimeConfig, requiresExplicitModel, resolveModelConfig, resolveReasoningEffort, WS_EVENTS, type CommunityMachineRuntime } from "@alook/shared"
+import { canonicalCommunityUserImage, communityBotAvatarUrl, CommunityBotActivationRequestSchema, CommunityBotPatchRequestSchema, createLogger, formatHandle, isBotActivityActive, makeRuntimeConfig, requiresExplicitModel, resolveModelConfig, resolveReasoningEffort, WS_EVENTS, type CommunityMachineRuntime } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -26,6 +26,7 @@ import {
   broadcastToUserSafe,
   fanOutToServerMembers,
 } from "../../services/fanout"
+import { fetchOwnedBotRuntime } from "../../services/presence"
 import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
@@ -54,25 +55,46 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     if (actor.kind === "human") {
       return c.json(await readCommunityBots(db, actor.userId), 200)
     }
-    const bots = await withD1Retry(
-      () => queries.communityBot.listBotsForOwner(db, actor.ownerUserId),
-      { route: "community/bots:bot-list" },
-    )
+    const [bots, runtimeByBotId] = await Promise.all([
+      withD1Retry(
+        () => queries.communityBot.listBotsForOwner(db, actor.ownerUserId),
+        { route: "community/bots:bot-list" },
+      ),
+      fetchOwnedBotRuntime(c.env, actor.ownerUserId),
+    ])
     return c.json(
       {
-        bots: bots.map((bot) => ({
-          id: bot.id,
-          handle: `${bot.name}#${bot.discriminator}`,
-          name: bot.name,
-          ...(bot.description ? { description: bot.description } : {}),
-          machineId: bot.machineId,
-          backendId: bot.runtime,
-          model: bot.modelName,
-          reasoningEffort: bot.reasoningEffort,
-          isActive: bot.isActive,
-          presence: bot.presence,
-          ...(bot.modelObservation ? { modelObservation: bot.modelObservation } : {}),
-        })),
+        bots: bots.map((bot) => {
+          const online = bot.presence === "online"
+          const runtime = runtimeByBotId?.[bot.id]
+          const mainWorking = online && (
+            runtime?.activityState !== undefined
+              ? (runtime.activityState === "running" || runtime.activityState === "starting")
+              : isBotActivityActive(bot.statusEmoji, bot.statusText)
+          )
+          const workingClones = online ? (runtime?.workingClones ?? 0) : 0
+          const status: "working" | "idle" | "offline" = !online
+            ? "offline"
+            : (mainWorking || workingClones > 0)
+              ? "working"
+              : "idle"
+          const parallelCount = !online ? 0 : (mainWorking ? 1 : 0) + workingClones
+          return {
+            id: bot.id,
+            handle: `${bot.name}#${bot.discriminator}`,
+            name: bot.name,
+            ...(bot.description ? { description: bot.description } : {}),
+            machineId: bot.machineId,
+            backendId: bot.runtime,
+            model: bot.modelName,
+            reasoningEffort: bot.reasoningEffort,
+            isActive: bot.isActive,
+            presence: bot.presence,
+            status,
+            parallelCount,
+            ...(bot.modelObservation ? { modelObservation: bot.modelObservation } : {}),
+          }
+        }),
       },
       200,
     )

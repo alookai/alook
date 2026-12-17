@@ -556,48 +556,25 @@ export interface ResolveRequest {
 
 export interface ListChannelsRequest {
   agentId: AgentId;
-  /** Restrict to one server; omit to list across all servers the agent is in. */
   server?: ServerId;
+  channel?: ChannelRef;
+  limit?: number;
 }
-
-/**
- * One channel as surfaced to the agent CLI (`channel list`). Deliberately
- * drops `id`/`serverId`/`kind` — every other agent-facing command addresses
- * channels by `ChannelRef`, never by raw id, so `ref` is the only locator an
- * agent needs (and is directly reusable as `--channel`/`--target`). `type`
- * is real per-row data (`"text"` vs `"forum"`), not the always-`"channel"`
- * `kind` the old shape hardcoded. `visibility` is derived from the channel's
- * category — `"private"` iff the row's category has `private = 1`, else
- * `"public"` — and lets the agent decide whether to enumerate members via
- * `channel member` or fall back to `server member`.
- */
+export interface ChannelListLastMessage { at: string; from: string; text: string }
 export interface ChannelListItem {
   ref: ChannelRef;
   name: string;
-  type: ChannelType | "group_dm" | "work_thread";
+  type: ChannelType | "dm" | "group_dm" | "work_thread" | "thread";
   visibility: "public" | "private";
   memberCount?: number;
+  unread?: number;
+  last?: ChannelListLastMessage;
+  unrepliedMention?: true;
+  unrepliedMentionRef?: string;
 }
-
-/**
- * A category as surfaced to the agent CLI (`channel list`). Wire-only,
- * de-normalized on read — the agent never addresses a category by id, so
- * category ids are NOT emitted. `private` mirrors `community_category.private`.
- */
-export interface CategoryRef {
-  name: string;
-  private: boolean;
-}
-
-/**
- * One category-bucketed group of channels in `channel list`'s grouped
- * response. `category === null` is the uncategorized bucket (Discord-style,
- * emitted first).
- */
-export interface ChannelGroup {
-  category: CategoryRef | null;
-  channels: ChannelListItem[];
-}
+export type ListChannelsResult = { groups: ChannelGroup[] } | { channels: ChannelListItem[] };
+export interface CategoryRef { name: string; private: boolean }
+export interface ChannelGroup { category: CategoryRef | null; channels: ChannelListItem[] }
 
 /**
  * `alook channel member` result — public channels/forums return a hint
@@ -732,8 +709,8 @@ export interface ServerApi {
   /** Which servers/workspaces this agent participates in. */
   listServers(req: { agentId: AgentId }): Promise<{ servers: Server[] }>;
 
-  /** Channels visible to the agent, grouped by category, optionally scoped to one server. */
-  listChannels(req: ListChannelsRequest): Promise<{ groups: ChannelGroup[] }>;
+  /** Channels visible to the agent: global recent list, scoped server/group/dm/work groups, or child threads. */
+  listChannels(req: ListChannelsRequest): Promise<ListChannelsResult>;
 
   /**
    * Members visible to the agent for a channel/thread ref (public channels return a

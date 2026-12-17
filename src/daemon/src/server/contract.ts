@@ -50,6 +50,7 @@ export type {
   ReadRequest,
   ResolveRequest,
   ListChannelsRequest,
+  ListChannelsResult,
   ChannelListItem,
   CategoryRef,
   ChannelGroup,
