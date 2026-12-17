@@ -10,7 +10,7 @@
     "server-output": 4,
     "composition": 441,
     "environment": 24,
-    "direct": 200,
+    "direct": 201,
     "nonvisual": 31
   },
   "entries": [
@@ -3840,6 +3840,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/members/hidden-bot-badge.tsx",
+      "application": "Web",
+      "candidates": [
+        "HiddenBotBadge"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-hidden-bot-owner-badge--badge-standalone",
+          "region": "Standalone owner-only Hidden badge with Alook tooltip"
+        },
+        {
+          "story": "web-business-hidden-bot-owner-badge--member-list-light",
+          "region": "Owner vs non-owner MemberList showing quiet Hidden badges on Alli and Bobi"
+        }
+      ],
+      "reason": "The authored story mounts HiddenBotBadge directly and inside MemberList for owner vs non-owner verification."
     },
     {
       "source": "src/web/src/components/community/members/member-identity-row.tsx",
@@ -12266,6 +12285,48 @@
       "title": "Web/Business/Group DM",
       "name": "Narrow Contacts And Plus Menu",
       "source": "src/storybook/stories/business/group-dm.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--badge-standalone",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Badge Standalone",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--member-list-light",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Member List Light",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--member-list-dark",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Member List Dark",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--profile-card-owner-default-light",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Profile Card Owner Default Light",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--profile-card-owner-default-dark",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Profile Card Owner Default Dark",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--profile-card-viewing-as-others-light",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Profile Card Viewing As Others Light",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-hidden-bot-owner-badge--profile-card-viewing-as-others-dark",
+      "title": "Web/Business/Hidden Bot Owner Badge",
+      "name": "Profile Card Viewing As Others Dark",
+      "source": "src/storybook/stories/business/hidden-bot-owner-badge.stories.tsx"
     },
     {
       "id": "web-business-image-crop--avatar",

@@ -178,6 +178,7 @@ export type ComposerViewProps = {
   mentionPopup: MentionPopupState
   mentionPresentation: MentionCandidatePresentation
   mentionPagination?: MentionCandidateSource
+  hiddenBotIds?: ReadonlySet<string>
   channelRefPopup: ChannelRefPopupState
   channelRefPresentation?: ChannelRefCandidatePresentation
   replyingTo?: ComposerReplyTarget
@@ -216,6 +217,7 @@ export function ComposerView({
   mentionPopup,
   mentionPresentation,
   mentionPagination,
+  hiddenBotIds,
   channelRefPopup,
   channelRefPresentation,
   replyingTo,
@@ -319,6 +321,7 @@ export function ComposerView({
         state={mentionPopup}
         presentation={mentionPresentation}
         pagination={mentionPagination}
+        hiddenBotIds={hiddenBotIds}
       />
       <ChannelRefList
         state={channelRefPopup}

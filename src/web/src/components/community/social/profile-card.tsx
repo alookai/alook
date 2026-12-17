@@ -3,7 +3,9 @@
 import { Button } from "@/components/ui/button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, type ComponentProps, type CSSProperties, type ReactNode } from "react"
-import { Bot, Check, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
+import { Bot, Check, Eye, EyeOff, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
+import { pickMaskedBotStatus } from "@alook/shared"
+import { cn } from "@/lib/utils"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Badge } from "@/components/ui/badge"
@@ -98,6 +100,9 @@ type ProfileCardProps = {
   secondaryCard?: ReactNode
   embedded?: boolean
   extension?: boolean
+  hiddenInServer?: boolean
+  maskedStatus?: { emoji: string | null; text: string | null } | null
+  defaultPreviewAsOthers?: boolean
 }
 
 export function ProfileCard(props: ProfileCardProps) {
@@ -116,14 +121,26 @@ function OwnedBotMarkSticker(props: ComponentProps<typeof BotMarkSticker>) {
 // Profile card — popover anchored at the click point on desktop, bottom sheet on mobile.
 // Identity, about, status, and presence are read from the global profile map
 // whenever a userId is present. Static cards use their supplied display data.
-function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, friendAction = null, onAddFriend, onAcceptFriend, isSelf, onUpdateStatus, onOpenOwnerProfile, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, embedded, extension }: ProfileCardProps) {
+function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, friendAction = null, onAddFriend, onAcceptFriend, isSelf, onUpdateStatus, onOpenOwnerProfile, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, embedded, extension, hiddenInServer = false, maskedStatus = null, defaultPreviewAsOthers = false }: ProfileCardProps) {
   const registry = useOptionalCommunityDbRegistry()
   const [msg, setMsg] = useAtom(useCreateAtom(""))
   const [open, setOpen] = useAtom(useCreateAtom(true))
   const [interruptPending, setInterruptPending] = useAtom(useCreateAtom(false))
+  const [cloakState, setCloakState] = useAtom(
+    useCreateAtom({ preview: Boolean(defaultPreviewAsOthers), generation: 0 }),
+  )
+  const previewAsOthers = cloakState.preview
+  const cloakGeneration = cloakState.generation
   const mobile = bp === "mobile"
   const globalProfile = useCanonicalCommunityProfile(data.userId)
   const botIdentity = data.identity?.kind === "bot" ? data.identity : null
+  const canPreviewHidden = Boolean(hiddenInServer && botIdentity?.ownedByViewer && !isSelf && !extension)
+  const previewingAsOthers = canPreviewHidden && previewAsOthers
+  const cloakPhase: "idle" | "cloak" | "uncloak" = !canPreviewHidden || cloakGeneration === 0
+    ? "idle"
+    : previewAsOthers
+      ? "cloak"
+      : "uncloak"
   const isScopedHidden = Boolean(data.scoped) && !botIdentity
   const isExplicitHuman = data.identity?.kind === "human"
   const liveStatus = isScopedHidden
@@ -181,7 +198,8 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     : null
   const botRuntimeLabel = botRuntime ? runtimeLabel(botRuntime) : null
   const showOwnedBotCard = Boolean(botIdentity?.ownedByViewer && data.userId)
-  const showSecondaryCards = Boolean(secondaryCard) || showOwnedBotCard
+  const hasSecondaryCard = secondaryCard !== undefined ? Boolean(secondaryCard) : showOwnedBotCard
+  const showSecondaryCards = !previewingAsOthers && hasSecondaryCard
   const {
     popoverRef,
     cardRef,
@@ -195,9 +213,25 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     y,
   )
   const backdropSeed = resolveProfileBackdropSeed(avatar, data.userId, name)
-  const close = () => setOpen(false)
-  const canSendMessage = !isSelf && canMessage && !!data.userId && !!onMessage
-  const canShowFriendAction = !isSelf && !canSendMessage && !!data.userId && !!friendAction
+  const close = () => {
+    setCloakState({ preview: false, generation: 0 })
+    setOpen(false)
+  }
+  const resolvedMaskedStatus = previewingAsOthers
+    ? maskedStatus
+      ?? (data.userId
+        ? (() => {
+            const preset = pickMaskedBotStatus(data.userId)
+            return { emoji: preset.statusEmoji, text: preset.statusText }
+          })()
+        : null)
+    : null
+  const displayBotIdentity = previewingAsOthers ? null : botIdentity
+  const displayStatusEmoji = previewingAsOthers ? (resolvedMaskedStatus?.emoji ?? null) : statusEmoji
+  const displayStatusText = previewingAsOthers ? (resolvedMaskedStatus?.text ?? null) : statusText
+  const displayAbout = previewingAsOthers ? "" : about
+  const canSendMessage = !previewingAsOthers && !isSelf && canMessage && !!data.userId && !!onMessage
+  const canShowFriendAction = !previewingAsOthers && !isSelf && !canSendMessage && !!data.userId && !!friendAction
   const send = () => {
     const text = msg.trim()
     if (!canSendMessage || !text || !data.userId) return
@@ -219,11 +253,76 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   }
   const card = (
     <>
+      {canPreviewHidden && cloakPhase !== "idle" && (
+        <div
+          key={`veil-${cloakGeneration}`}
+          aria-hidden="true"
+          data-cloak-phase={cloakPhase}
+          className={styles.shadowCloakVeil}
+        />
+      )}
       <div
         data-profile-banner=""
         className="relative -m-2 mb-0 h-16 overflow-hidden rounded-t-lg"
         style={profileBannerStyle(backdropSeed)}
-      />
+      >
+        {canPreviewHidden && (
+          <div
+            aria-hidden="true"
+            data-active={previewingAsOthers ? "true" : "false"}
+            className={styles.bannerCloakVignette}
+          />
+        )}
+        {canPreviewHidden && (
+          <TooltipProvider delay={150}>
+            <Tooltip>
+              <TooltipTrigger
+                delay={80}
+                render={
+                  <button
+                    type="button"
+                    data-testid={tid.profileHiddenPreviewToggle}
+                    aria-pressed={previewingAsOthers}
+                    onClick={() =>
+                      setCloakState((current) => ({
+                        preview: !current.preview,
+                        generation: current.generation + 1,
+                      }))
+                    }
+                    className={cn(
+                      "absolute top-2.5 right-2.5 z-30 inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium leading-none shadow-(--e1) backdrop-blur-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      previewingAsOthers
+                        ? "border-foreground/15 bg-foreground text-background hover:bg-foreground/90"
+                        : "border-border/80 bg-popover/90 text-foreground hover:bg-popover",
+                    )}
+                  />
+                }
+              >
+                {previewingAsOthers ? (
+                  <>
+                    <Eye className="size-3 shrink-0" aria-hidden="true" />
+                    <span>Viewing as others</span>
+                    <span aria-hidden="true" className="opacity-50">·</span>
+                    <span className="opacity-80">Back</span>
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>Hidden</span>
+                    <span aria-hidden="true" className="text-muted-foreground/60">·</span>
+                    <span className="text-muted-foreground">View as others</span>
+                  </>
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6} className="max-w-64 text-xs">
+                {previewingAsOthers
+                  ? "Showing the masked profile other members see. Click to return."
+                  : "Hidden as human in this server. Click to see what others see."}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
       <div className="px-2 pb-2">
         {/* `pl-4` — the card body below has its own `p-4`, so its text sits
             16px in from this row's container; without matching padding here
@@ -236,7 +335,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               the nearest Tailwind step) keeps the same banner-overlap
               proportion the 64px avatar had at `-mt-8`. */}
           <div className={`relative ${styles.profileAvatar}`}>
-            <div className="rounded-full ring-[5px] ring-popover">
+            <div className={cn("rounded-full", styles.profileAvatarRing)}>
               <Avatar
                 label={avatar}
                 seed={data.userId}
@@ -286,7 +385,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                     render={children}` (which clones this exact element) or
                     nesting an interactive `Tooltip.Trigger` inside a
                     `<button>` that's already a trigger for something else. */}
-                <Button variant="ghost" size="sm" title={statusText || undefined} style={{ translate: "0 -50%" }} className="h-auto absolute left-full top-[68.5px] ml-2 flex max-w-32 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-[13px] whitespace-nowrap text-secondary-foreground shadow-(--e1) hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                <Button variant="ghost" size="sm" title={statusText || undefined} style={{ translate: "0 -50%" }} className="h-auto absolute left-full top-[68.5px] ml-2 flex max-w-32 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-xs whitespace-nowrap text-secondary-foreground shadow-(--e1) hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                   {hasStatus(statusEmoji, statusText) ? (
                     <>
                       {statusEmoji && <span>{statusEmoji}</span>}
@@ -298,17 +397,27 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                 </Button>
               </StatusEditor>
             ) : (
-              hasStatus(statusEmoji, statusText) && (
-                <div data-testid={tid.statusPill} title={statusText || undefined} className="h-auto absolute left-full top-[68.5px] ml-2 flex max-w-32 -translate-y-1/2 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-[13px] whitespace-nowrap text-secondary-foreground shadow-(--e1)">
-                  {statusEmoji && <span>{statusEmoji}</span>}
-                  {statusText && <span className="min-w-0 truncate">{statusText}</span>}
+              hasStatus(displayStatusEmoji, displayStatusText) && (
+                <div className="absolute left-full top-[68.5px] ml-2 -translate-y-1/2">
+                  <div
+                    key={canPreviewHidden && cloakGeneration > 0 ? `status-${cloakGeneration}` : undefined}
+                    data-testid={tid.statusPill}
+                    title={displayStatusText || undefined}
+                    className={cn(
+                      "h-auto flex max-w-32 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-xs whitespace-nowrap text-secondary-foreground shadow-(--e1)",
+                      cloakPhase !== "idle" && styles.cloakStatusMorph,
+                    )}
+                  >
+                    {displayStatusEmoji && <span>{displayStatusEmoji}</span>}
+                    {displayStatusText && <span className="min-w-0 truncate">{displayStatusText}</span>}
+                  </div>
                 </div>
               )
             )}
           </div>
         </div>
         <div className="rounded-lg bg-card p-4">
-          <div className="flex min-w-0 items-baseline text-xl font-semibold leading-tight tracking-[-0.015em]">
+          <div className="flex min-w-0 items-baseline text-xl font-semibold leading-tight tracking-tight">
             <span className="min-w-0 truncate">{name}</span>
             {discriminator && (
               <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide tabular-nums text-muted-foreground">
@@ -323,15 +432,19 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               (not `mt-4`) so the gap reads unambiguously as a group boundary
               (a step past DESIGN.md's 16px between-groups token) rather than
               just tighter line spacing off the bio above it. */}
-          <p
-            title={about || undefined}
-            className="mt-2 line-clamp-4 wrap-break-word text-[15px] text-muted-foreground"
+          <div
+            key={canPreviewHidden && cloakGeneration > 0 ? `body-${cloakGeneration}` : undefined}
+            className={cloakPhase !== "idle" ? styles.cloakBodyMorph : undefined}
           >
-            {about || "No bio yet."}
+          <p
+            title={displayAbout || undefined}
+            className="mt-2 line-clamp-4 wrap-break-word text-base text-muted-foreground"
+          >
+            {displayAbout || "No bio yet."}
           </p>
-          {(botIdentity || data.contextLabel || mutual > 0) && (
+          {(displayBotIdentity || data.contextLabel || mutual > 0) && (
             <div className="mt-6 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {botIdentity && (
+              {displayBotIdentity && (
                 <>
                   <Badge
                     data-testid={tid.profileBotBadge}
@@ -355,15 +468,15 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                     type="button"
                     data-testid={tid.profileOwnerLink}
                     className="group/owner flex h-11 min-w-0 max-w-full items-center rounded-full text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-5"
-                    onClick={() => onOpenOwnerProfile?.(botIdentity.ownerProfile)}
-                    aria-label={`Open owner profile @${botIdentity.ownerProfile.handle}`}
+                    onClick={() => onOpenOwnerProfile?.(displayBotIdentity.ownerProfile)}
+                    aria-label={`Open owner profile @${displayBotIdentity.ownerProfile.handle}`}
                   >
                     <Badge
                       variant="secondary"
                       className="pointer-events-none min-w-0 max-w-full transition-colors group-hover/owner:bg-accent group-active/owner:bg-accent/80"
                     >
                       <UserRound className="size-3 shrink-0" aria-hidden />
-                      <span className="min-w-0 truncate">@{displayOwnerHandle(botIdentity.ownerProfile.handle)}</span>
+                      <span className="min-w-0 truncate">@{displayOwnerHandle(displayBotIdentity.ownerProfile.handle)}</span>
                     </Badge>
                   </button>
                 </>
@@ -387,7 +500,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                       if (e.key !== "Enter" || e.nativeEvent.isComposing) return
                       send()
                     }}
-                    className="h-9 pr-10 text-[15px]"
+                    className="h-9 pr-10 text-base"
                     placeholder={`Message @${name}`}
                   />
                   <Tooltip>
@@ -422,6 +535,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               </div>
             </TooltipProvider>
           )}
+          </div>
           {canShowFriendAction && (
             <div className="mt-4">
               {friendAction.status === "none" ? (
@@ -475,16 +589,18 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     </>
   )
 
-  const secondaryCards = secondaryCard ?? (showOwnedBotCard && data.userId ? (
-    <OwnedBotMarkSticker
-      botId={data.userId}
-      active={botRuntimeState.isWorking}
-      showStop={botRuntimeState.canStop
-        || (interruptPending && !activityIdle)}
-      stopPending={interruptPending}
-      onStop={interruptAgent}
-    />
-  ) : null)
+  const secondaryCards = previewingAsOthers
+    ? null
+    : (secondaryCard !== undefined ? secondaryCard : (showOwnedBotCard && data.userId ? (
+        <OwnedBotMarkSticker
+          botId={data.userId}
+          active={botRuntimeState.isWorking}
+          showStop={botRuntimeState.canStop
+            || (interruptPending && !activityIdle)}
+          stopPending={interruptPending}
+          onStop={interruptAgent}
+        />
+      ) : null))
 
   if (extension)
     return (
@@ -499,11 +615,24 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       </div>
     )
 
+  const profileCardShellClass = cn(
+    "relative overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-(--e2)",
+    canPreviewHidden && styles.profileCardShell,
+  )
+  const profileCardCloakPhase = cloakPhase !== "idle" ? cloakPhase : undefined
+
   if (embedded)
     return (
       <div className="flex w-full flex-col gap-2">
         {secondaryCards}
-        <div data-testid={tid.profileCard} data-alook="profile-card" className="w-full overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-(--e2)">{card}</div>
+        <div
+          data-testid={tid.profileCard}
+          data-alook="profile-card"
+          data-cloak-phase={profileCardCloakPhase}
+          className={cn("w-full", profileCardShellClass)}
+        >
+          {card}
+        </div>
       </div>
     )
 
@@ -520,6 +649,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       eventDetails.cancel?.()
       return
     }
+    if (!nextOpen) setCloakState({ preview: false, generation: 0 })
     setOpen(nextOpen)
   }
 
@@ -541,7 +671,14 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
           <SheetClose className="sr-only">Close profile</SheetClose>
           <div className="flex flex-col gap-2">
             {secondaryCards}
-            <div data-testid={tid.profileCard} data-alook="profile-card" className="overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-(--e2)">{card}</div>
+            <div
+              data-testid={tid.profileCard}
+              data-alook="profile-card"
+              data-cloak-phase={profileCardCloakPhase}
+              className={profileCardShellClass}
+            >
+              {card}
+            </div>
           </div>
         </SheetContent>
       </Sheet>
@@ -583,7 +720,13 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
             {secondaryCards}
           </div>
         )}
-        <div ref={cardRef} data-testid={tid.profileCard} data-alook="profile-card" className="overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-(--e2)">
+        <div
+          ref={cardRef}
+          data-testid={tid.profileCard}
+          data-alook="profile-card"
+          data-cloak-phase={profileCardCloakPhase}
+          className={profileCardShellClass}
+        >
           {card}
         </div>
       </PopoverContent>

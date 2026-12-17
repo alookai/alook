@@ -30,6 +30,7 @@ import {
   useRemoveChannelMember,
 } from "@/hooks/community/use-channel-members"
 import { useServerMemberBase, useServerMemberSearch } from "@/hooks/community/use-server-members"
+import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
 import { useViewerServerRole } from "@/hooks/community/use-servers"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
@@ -65,6 +66,7 @@ export type ChannelMemberPanelProps = Pick<
   | "onKickMember"
   | "myRole"
   | "currentUserId"
+  | "hiddenBotIds"
 >
 
 const inviteDialogLazy = createPreloadableLazy(
@@ -132,6 +134,8 @@ export function useChannelMemberViewModel({
   const myRole = useViewerServerRole(roleDisplayAllowed && currentServer && serverId ? serverId : null, currentUser.id)
   const baseMembersHook = useSharedMembers ? sharedServer!.membersHook : localBaseMembersHook
   const searchServerId = accessAllowed && currentServer && serverId ? serverId : null
+  const hiddenOwnBotIds = useHiddenOwnBotIds(searchServerId)
+  const hiddenBotIds = hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined
   const panelMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
   const composerMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
   const source = useCommunityViewSource(`channel-members:${serverId ?? "dm"}:${channelId}`, accessAllowed)
@@ -519,6 +523,7 @@ export function useChannelMemberViewModel({
     manageContext,
     myRole,
     currentUserId: currentUser.id,
+    ...(hiddenBotIds ? { hiddenBotIds } : {}),
     onSetRole: serverId ? onSetRole : undefined,
     onKickMember: serverId ? onKickMember : undefined,
   }), [
@@ -546,6 +551,7 @@ export function useChannelMemberViewModel({
     panelMembersHook.searchMembers,
     myRole,
     currentUser.id,
+    hiddenBotIds,
     onKickMember,
     onSetRole,
     openManageMembers,
@@ -579,6 +585,7 @@ export function useChannelMemberViewModel({
           title={`Add participants to /${currentChannelMeta?.name ?? channelName}`}
           subtitle="Added people are notified of new replies. Anyone with access can already read it."
           candidates={candidates}
+          hiddenBotIds={hiddenBotIds}
           hasMore={Boolean(parentChannelMembersHook.hasMore)}
           loadingMore={Boolean(parentChannelMembersHook.loadingMore)}
           onLoadMore={parentChannelMembersHook.loadMore}
@@ -615,6 +622,7 @@ export function useChannelMemberViewModel({
           title={`Add members to /${channelName}`}
           subtitle="Added members can see and post here."
           candidates={candidates}
+          hiddenBotIds={hiddenBotIds}
           emptyDescription={
             canInviteToServer
               ? "Invite teammates or add a bot to this server first, then bring them into this channel."
@@ -658,7 +666,7 @@ export function useChannelMemberViewModel({
         {inviteDialogNode}
       </>
     )
-  }, [manageMembersOpen, inviteDialogOpen, LoadedInviteDialog, closeInviteDialog, currentServer?.name, canInviteToServer, setInviteDialogChannelId, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers])
+  }, [manageMembersOpen, inviteDialogOpen, LoadedInviteDialog, closeInviteDialog, currentServer?.name, canInviteToServer, setInviteDialogChannelId, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers, hiddenBotIds])
 
   const localResolveUserName = useMemoizedMemberNameResolver(
     useSharedMembers

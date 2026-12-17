@@ -6,6 +6,7 @@ import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { useChannelMembers } from "@/hooks/community/use-channel-members"
 import { useServerMembers } from "@/hooks/community/use-server-members"
+import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
@@ -211,6 +212,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           }
         : undefined
     ), [replyingTo])
+    const hiddenOwnBotIds = useHiddenOwnBotIds(serverId)
     const draftKey = channelId ? `inbox/${channelId}` : undefined
 
     return (
@@ -231,6 +233,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             draftKey={draftKey}
             members={resolvedMembers}
             mentionCandidates={mentionCandidates}
+            hiddenBotIds={hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined}
             placeholder={placeholder}
             replyingTo={composerReplyingTo}
             onCancelReply={replyingTo ? handleCancelReply : undefined}

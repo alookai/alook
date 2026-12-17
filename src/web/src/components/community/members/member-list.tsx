@@ -57,6 +57,7 @@ import {
   type CommunityRole as Role,
 } from "@alook/shared"
 import { MemberIdentityRow } from "./member-identity-row"
+import { HiddenBotBadge } from "./hidden-bot-badge"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
 type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
@@ -205,6 +206,7 @@ export function MemberList({
   readOnlyPosters,
   myRole,
   currentUserId,
+  hiddenBotIds,
   onOpenProfile,
   onSetRole,
   onKick,
@@ -235,6 +237,7 @@ export function MemberList({
   readOnlyPosters?: ReadOnlyPostersConfig
   myRole?: Role
   currentUserId?: string
+  hiddenBotIds?: ReadonlySet<string>
   onOpenProfile?: OpenProfile
   onSetRole?: (memberId: string, role: Role) => void
   onKick?: (memberId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
@@ -612,6 +615,7 @@ export function MemberList({
                   actionsEnabled={actionsEnabled}
                   myRole={myRole}
                   currentUserId={currentUserId}
+                  isHiddenOwnBot={Boolean(hiddenBotIds?.has(item.member.userId))}
                   showDiscriminator={duplicateNames.has(item.member.name.toLowerCase())}
                   onOpenProfile={onOpenProfile}
                   onSetRole={onSetRole}
@@ -672,6 +676,7 @@ function MemberRow({
   actionsEnabled,
   myRole,
   currentUserId,
+  isHiddenOwnBot = false,
   showDiscriminator,
   onOpenProfile,
   onSetRole,
@@ -685,6 +690,7 @@ function MemberRow({
   actionsEnabled: boolean
   myRole?: Role
   currentUserId?: string
+  isHiddenOwnBot?: boolean
   // True when another member currently in the list shares this name
   // (case-insensitive) — mirrors the @-mention popover's disambiguation
   // rule (see `rankMentionItems`) so the two surfaces agree on when a
@@ -811,9 +817,11 @@ function MemberRow({
       {mem.isCreator && (
         <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Owner</Badge>
       )}
-      {mem.kind === "bot" && (
+      {isHiddenOwnBot ? (
+        <HiddenBotBadge userId={mem.userId} />
+      ) : mem.kind === "bot" ? (
         <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Bot</Badge>
-      )}
+      ) : null}
     </button>
   )
 

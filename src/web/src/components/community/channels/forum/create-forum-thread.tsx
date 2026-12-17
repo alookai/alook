@@ -84,6 +84,7 @@ export function CreateForumThread({
   forumChannelId,
   members,
   mentionCandidates,
+  hiddenBotIds,
   onCancel,
   onCreatePost,
 }: {
@@ -92,6 +93,7 @@ export function CreateForumThread({
   forumChannelId: string
   members: Member[]
   mentionCandidates?: ComposerProps["mentionCandidates"]
+  hiddenBotIds?: ReadonlySet<string>
   onCancel: () => void
   // Async — the page owns the mutation call + `enterThread` navigation. This
   // handler either resolves (success — child clears its state) or rejects
@@ -229,6 +231,7 @@ export function CreateForumThread({
           context="channel"
           members={members}
           mentionCandidates={mentionCandidates}
+          hiddenBotIds={hiddenBotIds}
           channelRefCandidates={[]}
           placeholder="What do you want to discuss?"
           draftKey={`forum-post:${forumChannelId}`}

@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar } from "../community-avatar"
+import { HiddenBotBadge } from "./hidden-bot-badge"
 import {
   PeoplePickerBody,
   PeoplePickerHeader,
@@ -47,11 +48,13 @@ export const AddMemberRow = memo(function AddMemberRow({
   candidate,
   adding,
   disabled = false,
+  isHiddenOwnBot = false,
   onAdd,
 }: {
   candidate: AddableCandidate
   adding: boolean
   disabled?: boolean
+  isHiddenOwnBot?: boolean
   onAdd: (userId: string) => void
 }) {
   const restricted = Boolean(candidate.disabledReason)
@@ -69,8 +72,11 @@ export const AddMemberRow = memo(function AddMemberRow({
         size={38}
         ringColor="var(--tn-sticker-face, var(--popover))"
       />
-      <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">
-        {displayName(candidate)}
+      <div className="min-w-0 flex-1 text-[15px] font-semibold tracking-[-0.01em]">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate">{displayName(candidate)}</span>
+          {isHiddenOwnBot && <HiddenBotBadge userId={candidate.userId} />}
+        </div>
         {candidate.disabledReason && (
           <span className="block truncate text-xs font-normal tracking-normal text-muted-foreground">
             {candidate.disabledReason}
@@ -106,6 +112,7 @@ export function AddMembersDialog({
   loadingMore = false,
   onLoadMore,
   onSearch,
+  hiddenBotIds,
   onAdd,
   onClose,
 }: {
@@ -121,6 +128,7 @@ export function AddMembersDialog({
   loadingMore?: boolean
   onLoadMore?: () => void
   onSearch?: (query: string) => void
+  hiddenBotIds?: ReadonlySet<string>
   onAdd: (userId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
   onClose: () => void
 }) {
@@ -251,6 +259,7 @@ export function AddMembersDialog({
                       candidate={m}
                       adding={addingIds.has(m.userId)}
                       disabled={rowsDisabled}
+                      isHiddenOwnBot={Boolean(hiddenBotIds?.has(m.userId))}
                       onAdd={add}
                     />
                   </div>

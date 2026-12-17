@@ -1378,6 +1378,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/members/hidden-bot-badge.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-hidden-bot-owner-badge--badge-standalone",
+        "region": "Standalone owner-only Hidden badge with Alook tooltip"
+      },
+      {
+        "story": "web-business-hidden-bot-owner-badge--member-list-light",
+        "region": "Owner vs non-owner MemberList showing quiet Hidden badges on Alli and Bobi"
+      }
+    ],
+    "reason": "The authored story mounts HiddenBotBadge directly and inside MemberList for owner vs non-owner verification."
+  },
   "src/web/src/components/community/members/member-identity-row.tsx": {
     "kind": "composition",
     "examples": [

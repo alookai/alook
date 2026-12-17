@@ -7,6 +7,7 @@ import {
   useAddableMembers,
   useAddChannelMember,
 } from "@/hooks/community/use-channel-members"
+import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
 
 export function ChannelAddMembersDialog({
   serverId,
@@ -22,6 +23,7 @@ export function ChannelAddMembersDialog({
   onClose: () => void
 }) {
   const addableQuery = useAddableMembers(serverId, channelId)
+  const hiddenBotIds = useHiddenOwnBotIds(serverId)
   const { members: addable } = addableQuery
   const addMember = useAddChannelMember(channelId)
 
@@ -40,6 +42,7 @@ export function ChannelAddMembersDialog({
       title={`Add members to /${channelName}`}
       subtitle="Added members can see and post in this channel."
       candidates={candidates}
+      hiddenBotIds={hiddenBotIds.size > 0 ? hiddenBotIds : undefined}
       emptyDescription={
         onInviteToServer
           ? "Invite teammates or add a bot to this server first, then bring them into this channel."

@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import { Avatar } from "../community-avatar"
+import { HiddenBotBadge } from "../members/hidden-bot-badge"
 
 type TrustTab = "access" | "notifications" | "ownership"
 
@@ -66,6 +67,7 @@ export function ServerSettingsTrust({
   privateChannelCreatePolicy = "everyone",
   defaultNotificationLevel = "all",
   members,
+  hiddenBotIds,
   onSearchMembers,
   savingPolicy = false,
   transferPending = false,
@@ -79,6 +81,7 @@ export function ServerSettingsTrust({
   privateChannelCreatePolicy?: ServerPolicyScope
   defaultNotificationLevel?: ServerDefaultNotificationLevel
   members: Member[]
+  hiddenBotIds?: ReadonlySet<string>
   onSearchMembers?: (q: string) => void
   savingPolicy?: boolean
   transferPending?: boolean
@@ -352,8 +355,11 @@ export function ServerSettingsTrust({
                           ringColor="var(--background)"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium text-foreground">
-                            {member.name}
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                              {member.name}
+                            </span>
+                            {hiddenBotIds?.has(member.userId) && <HiddenBotBadge userId={member.userId} />}
                           </div>
                           <div className="text-xs capitalize text-muted-foreground">
                             {member.role}

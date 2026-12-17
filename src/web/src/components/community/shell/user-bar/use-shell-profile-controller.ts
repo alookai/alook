@@ -19,7 +19,7 @@ import {
   type CommunityApplicationLocationSnapshot,
 } from "@/lib/community/navigation/application-location"
 import { readBillingReturn } from "@/lib/billing/billing-return"
-import { formatHandle, parseNameAndTag } from "@alook/shared"
+import { formatHandle, parseNameAndTag, pickMaskedBotStatus } from "@alook/shared"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
@@ -51,6 +51,7 @@ import { disposeReadCoordinator } from "@/hooks/community/read-coordinator"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useServerMembers } from "@/hooks/community/use-server-members"
+import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
 import {
   useAcceptFriendRequest,
   useCreateOrGetDm,
@@ -146,6 +147,7 @@ export function useShellProfileController({
   const { friends, pending, blocked } = friendsQuery
   const profileServerId = resolveProfileServerId(view, activeServerId)
   const { members } = useServerMembers(profileTarget ? profileServerId : null)
+  const hiddenOwnBotIds = useHiddenOwnBotIds(profileTarget ? profileServerId : null)
   const createOrGetDm = useCreateOrGetDm()
   const sendFriendRequest = useSendFriendRequest()
   const acceptFriendRequest = useAcceptFriendRequest()
@@ -274,6 +276,22 @@ export function useShellProfileController({
       },
     }
   }, [profileTarget, profileServerId, members, profileUserId, profileQuery.data, canonicalProfile, currentUser.id])
+  const profileHiddenInServer = Boolean(
+    profileServerId
+    && profileUserId
+    && profile?.data.identity?.kind === "bot"
+    && profile.data.identity.ownedByViewer
+    && hiddenOwnBotIds.has(profileUserId),
+  )
+  const profileMaskedStatus = useMemo(() => {
+    if (!profileHiddenInServer || !profileUserId) return null
+    const member = members.find((candidate) => candidate.userId === profileUserId)
+    if (member && (member.statusEmoji || member.statusText)) {
+      return { emoji: member.statusEmoji ?? null, text: member.statusText ?? null }
+    }
+    const preset = pickMaskedBotStatus(profileUserId)
+    return { emoji: preset.statusEmoji, text: preset.statusText }
+  }, [members, profileHiddenInServer, profileUserId])
 
   const openProfileAt = useCallback((
     name: string,
@@ -564,6 +582,8 @@ export function useShellProfileController({
     previewForwardedMessages,
     openPage,
     profile,
+    profileHiddenInServer,
+    profileMaskedStatus,
     canMessage,
     friendAction,
     addProfileFriend,

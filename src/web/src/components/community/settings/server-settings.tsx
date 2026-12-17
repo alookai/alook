@@ -57,6 +57,8 @@ import {
   useSetBotNotificationSetting,
 } from "@/hooks/community/use-notification-settings"
 import { useServerMyPreferences } from "@/hooks/community/use-server-preferences"
+import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
+import { HiddenBotBadge } from "../members/hidden-bot-badge"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
 import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
@@ -156,6 +158,8 @@ export function ServerSettings({
   const invitesKnown = invitesQuery.data !== undefined
   const invitesFailed = invitesQuery.failed
   const bansQuery = useServerBans(serverId, isAdmin && visibleSection === "members" && Boolean(onBanMember || onUnbanMember))
+  const hiddenOwnBotIds = useHiddenOwnBotIds(serverId, isAdmin && (visibleSection === "members" || visibleSection === "trust"))
+  const hiddenBotIds = hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined
 
   const nav: SettingsShellTab<SettingsSection>[] = [
     ...(isAdmin
@@ -221,6 +225,7 @@ export function ServerSettings({
               privateChannelCreatePolicy={privateChannelCreatePolicy}
               defaultNotificationLevel={defaultNotificationLevel}
               members={members}
+              hiddenBotIds={hiddenBotIds}
               onSearchMembers={onSearchMembers}
               savingPolicy={savingPolicy}
               transferPending={transferPending}
@@ -234,6 +239,7 @@ export function ServerSettings({
           <SettingsShellPanel value="members" className="h-full">
             <SettingsMembers
               members={members}
+              hiddenBotIds={hiddenBotIds}
               myRole={actorRole}
               currentUserId={currentUserId}
               loading={membersLoading}
@@ -430,6 +436,7 @@ const SETTINGS_ROW_HEIGHT = 68
 
 export function SettingsMembers({
   members,
+  hiddenBotIds,
   myRole = ROLES.OWNER,
   currentUserId,
   loading,
@@ -454,6 +461,7 @@ export function SettingsMembers({
   onSetRole,
 }: {
   members: Member[]
+  hiddenBotIds?: ReadonlySet<string>
   myRole?: Role
   currentUserId?: string
   loading?: boolean
@@ -552,7 +560,10 @@ export function SettingsMembers({
                   <Avatar label={m.avatar} seed={m.userId} size={32} presence={m.status} ringColor="var(--background)" />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-base font-medium">{m.name}</div>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-base font-medium">{m.name}</span>
+                    {hiddenBotIds?.has(m.userId) && <HiddenBotBadge userId={m.userId} />}
+                  </div>
                   <div className="text-xs text-muted-foreground">{capitalize(m.role)}</div>
                 </div>
                 {!canManageTarget ? (

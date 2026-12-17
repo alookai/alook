@@ -44,3 +44,195 @@
   inset: 2px;
   background: var(--profile-online-highlight);
 }
+
+.profileAvatarRing {
+  box-shadow: 0 0 0 5px var(--popover);
+}
+
+.profileCardShell {
+  --cloak-ink: oklch(0.16 0.04 268 / 0.44);
+  --cloak-mid: oklch(0.24 0.055 264 / 0.28);
+  --cloak-rim: oklch(0.46 0.095 262 / 0.48);
+  --cloak-banner-wash: linear-gradient(
+    145deg,
+    oklch(0.16 0.03 266 / 0.46),
+    oklch(0.15 0.025 264 / 0.24) 55%,
+    oklch(0.13 0.03 268 / 0.4)
+  );
+}
+
+:global(.dark) .profileCardShell:not(:global([data-color-mode="light"]) *),
+:global([data-color-mode="dark"]) .profileCardShell {
+  --cloak-ink: oklch(0.04 0.02 268 / 0.78);
+  --cloak-mid: oklch(0.22 0.065 264 / 0.5);
+  --cloak-rim: oklch(0.78 0.09 256 / 0.46);
+  --cloak-banner-wash: linear-gradient(
+    145deg,
+    oklch(0.06 0.02 268 / 0.66),
+    oklch(0.09 0.025 264 / 0.44) 55%,
+    oklch(0.04 0.02 268 / 0.58)
+  );
+}
+
+.profileCardShell[data-cloak-phase="cloak"] {
+  will-change: transform;
+  animation: shadowCloakPulse 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.profileCardShell[data-cloak-phase="uncloak"] {
+  will-change: transform;
+  animation: shadowUncloakPulse 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.shadowCloakVeil {
+  position: absolute;
+  left: calc(100% - 76px);
+  top: 22px;
+  width: 360px;
+  height: 360px;
+  margin-left: -180px;
+  margin-top: -180px;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 20;
+  will-change: transform, opacity;
+  background: radial-gradient(
+    circle,
+    var(--cloak-ink) 0%,
+    var(--cloak-mid) 56%,
+    var(--cloak-rim) 72%,
+    transparent 84%
+  );
+}
+
+.shadowCloakVeil[data-cloak-phase="cloak"] {
+  animation: shadowCloakSweep 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.shadowCloakVeil[data-cloak-phase="uncloak"] {
+  animation: shadowUncloakSweep 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bannerCloakVignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  background: var(--cloak-banner-wash);
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bannerCloakVignette[data-active="true"] {
+  opacity: 1;
+}
+
+.cloakStatusMorph {
+  will-change: transform, opacity;
+  animation: cloakStatusMaterialize 280ms cubic-bezier(0.22, 1, 0.36, 1) 30ms both;
+}
+
+.cloakBodyMorph {
+  will-change: transform, opacity;
+  animation: cloakBodyMaterialize 300ms cubic-bezier(0.22, 1, 0.36, 1) 20ms both;
+}
+
+@keyframes shadowCloakSweep {
+  0% {
+    opacity: 0;
+    transform: scale(0.08);
+  }
+  34% {
+    opacity: 0.96;
+    transform: scale(0.95);
+  }
+  64% {
+    opacity: 0.8;
+    transform: scale(1.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.85);
+  }
+}
+
+@keyframes shadowUncloakSweep {
+  0% {
+    opacity: 0;
+    transform: scale(2.75);
+  }
+  32% {
+    opacity: 0.88;
+    transform: scale(1.55);
+  }
+  68% {
+    opacity: 0.72;
+    transform: scale(0.58);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.08);
+  }
+}
+
+@keyframes shadowCloakPulse {
+  0% {
+    transform: scale(1);
+  }
+  36% {
+    transform: scale(0.994);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes shadowUncloakPulse {
+  0% {
+    transform: scale(1);
+  }
+  36% {
+    transform: scale(0.995);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cloakStatusMaterialize {
+  0% {
+    opacity: 0;
+    transform: translateY(3px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cloakBodyMaterialize {
+  0% {
+    opacity: 0.14;
+    transform: translateY(4px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shadowCloakVeil {
+    display: none;
+  }
+
+  .profileCardShell[data-cloak-phase],
+  .cloakStatusMorph,
+  .cloakBodyMorph {
+    animation: none;
+  }
+
+  .bannerCloakVignette {
+    transition: none;
+  }
+}
