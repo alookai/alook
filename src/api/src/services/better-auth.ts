@@ -4,7 +4,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api"
 import { emailOTP, lastLoginMethod, oneTimeToken } from "better-auth/plugins"
 import { nanoid } from "nanoid"
 import { z } from "zod"
-import { createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveMode, sanitizeCommunityName } from "@alook/shared"
+import { clampRateLimitWindowMs, createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { getAuthOtpRateLimitPolicy } from "./account-deletion-challenge"
 import {
@@ -453,7 +453,10 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
                 env,
                 "auth:otpSendIp",
                 ipKey,
-                otpIpPolicy,
+                {
+                  windowMs: clampRateLimitWindowMs("auth:otpSendIp", otpIpPolicy.windowMs),
+                  max: otpIpPolicy.max,
+                },
               )
               if (!ipRate.allowed) {
                 const secCtx = ctx.request
@@ -534,7 +537,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
             "auth:otpSend",
             emailRateKey,
             {
-              windowMs: otpPolicy.windowMs,
+              windowMs: clampRateLimitWindowMs("auth:otpSend", otpPolicy.windowMs),
               max: otpPolicy.max,
             },
           )

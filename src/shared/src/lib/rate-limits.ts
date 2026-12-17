@@ -17,46 +17,51 @@
  * fails open on transport error — the DO is a strong-consistency
  * counter, not a security perimeter.
  */
+const RATE_LIMIT_MIN_WINDOW_MS = 1_000
+export const SHARDED_RATE_LIMIT_WINDOW_MAX_MS = 60_000
+const LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS = 3_600_000
+
 export const RATE_LIMITS = {
   /**
    * Community message send (channel + DM). Prevents scripted flooding of
    * any single channel/DM without throttling normal chat bursts.
    */
-  "community:msgSend": { windowMs: 10_000, max: 30 },
+  "community:msgSend": { windowMs: 10_000, max: 30, auth: "authenticated", keyKind: "user", storage: "sharded" },
   /**
    * OTP send (better-auth `/email-otp/send-verification-otp`). Prevents
    * cost/abuse from someone spamming another user's inbox. Window/max are
-   * overridable via `AUTH_OTP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
+   * overridable via `AUTH_OTP_RATE_LIMIT_MAX` / `_WINDOW_SEC` (clamped <= 60s).
    */
-  "auth:otpSend": { windowMs: 60_000, max: 5, failClosed: true },
+  "auth:otpSend": { windowMs: 60_000, max: 5, failClosed: true, auth: "unauthenticated", keyKind: "email", storage: "sharded", maxWindowMs: SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
   /**
    * IP-scoped OTP send limit (`/email-otp/send-verification-otp` and
    * password-reset OTP routes). Prevents rotated-email OTP flooding from one
    * network while allowing shared NAT bursts. Window/max are overridable via
-   * `AUTH_OTP_IP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
+   * `AUTH_OTP_IP_RATE_LIMIT_MAX` / `_WINDOW_SEC` (clamped <= 1h).
    */
-  "auth:otpSendIp": { windowMs: 600_000, max: 20, failClosed: true },
-  "auth:otpSendDomain": { windowMs: 3_600_000, max: 3, failClosed: true },
-  "auth:otpVerifyIp": { windowMs: 900_000, max: 15, failClosed: true },
-  "auth:accountDeletionOtp": { windowMs: 60_000, max: 5 },
-  "auth:nativeAttempt": { windowMs: 60_000, max: 10 },
-  "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true },
-  "community:inviteJoinUser": { windowMs: 600_000, max: 10, failClosed: true },
-  "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true },
-  "community:serverCreate": { windowMs: 3_600_000, max: 5, failClosed: true },
-  "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true },
-  "community:upload": { windowMs: 60_000, max: 30, failClosed: true },
-  "community:pageOpen": { windowMs: 60_000, max: 60, failClosed: true },
-  "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true },
-  "newsletter:subscribe": { windowMs: 3_600_000, max: 10 },
-  "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true },
+  "auth:otpSendIp": { windowMs: 600_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded", maxWindowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
+  "auth:otpSendDomain": { windowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS, max: 3, failClosed: true, auth: "unauthenticated", keyKind: "domain", storage: "sharded" },
+  "auth:otpVerifyIp": { windowMs: 900_000, max: 15, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "auth:accountDeletionOtp": { windowMs: 60_000, max: 5, auth: "authenticated", keyKind: "email", storage: "sharded", maxWindowMs: SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
+  "auth:nativeAttempt": { windowMs: 60_000, max: 10, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "community:inviteJoinUser": { windowMs: 600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
+  "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true, auth: "authenticated", keyKind: "ip", storage: "durable" },
+  "community:inviteMediaIp": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "community:serverCreate": { windowMs: 3_600_000, max: 5, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
+  "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
+  "community:upload": { windowMs: 60_000, max: 30, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
+  "community:pageOpen": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
+  "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "newsletter:subscribe": { windowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS, max: 10, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "token", storage: "sharded" },
   /**
    * IP-scoped webhook ingest limit checked before per-token shard tracking.
    * Generous ceiling for shared provider egress NAT (GitHub/Stripe/Feishu)
    * while bounding bogus-token shard exhaustion from a single IP.
    */
-  "webhook:ingestIp": { windowMs: 60_000, max: 300, failClosed: true },
-  "webhook:coalesce": { windowMs: 60_000, max: 1, failClosed: false, ignoreMultiplier: true },
+  "webhook:ingestIp": { windowMs: 60_000, max: 300, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "webhook:coalesce": { windowMs: 60_000, max: 1, failClosed: false, ignoreMultiplier: true, auth: "authenticated", keyKind: "token", storage: "sharded", maxWindowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
 } as const
 
 export type RateLimitName = keyof typeof RATE_LIMITS
@@ -66,6 +71,27 @@ export type RateLimitPolicy = {
   max: number
   failClosed?: boolean
   ignoreMultiplier?: boolean
+  auth: "authenticated" | "unauthenticated"
+  keyKind: "user" | "ip" | "email" | "domain" | "token"
+  storage: "sharded" | "durable"
+  maxWindowMs?: number
+}
+
+export function resolveRateLimitMaxWindowMs(name: RateLimitName): number {
+  const policy: RateLimitPolicy = RATE_LIMITS[name]
+  return policy.maxWindowMs ?? policy.windowMs
+}
+
+export function clampRateLimitWindowMs(
+  name: RateLimitName,
+  rawWindowMs: number | undefined,
+): number {
+  const policy: RateLimitPolicy = RATE_LIMITS[name]
+  if (typeof rawWindowMs !== "number" || !Number.isFinite(rawWindowMs) || rawWindowMs <= 0) {
+    return policy.windowMs
+  }
+  const maxWindowMs = resolveRateLimitMaxWindowMs(name)
+  return Math.min(Math.max(Math.trunc(rawWindowMs), RATE_LIMIT_MIN_WINDOW_MS), maxWindowMs)
 }
 
 export type RateLimitResult =

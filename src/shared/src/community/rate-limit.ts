@@ -1,4 +1,5 @@
 import {
+  clampRateLimitWindowMs,
   RATE_LIMITS,
   type RateLimitName,
   type RateLimitPolicy,
@@ -33,16 +34,21 @@ export async function checkRateLimit(
   env: RateLimitEnv,
   name: RateLimitName,
   key: string,
-  overrides?: Partial<RateLimitPolicy>,
+  overrides?: Partial<Pick<RateLimitPolicy, "windowMs" | "max" | "failClosed" | "ignoreMultiplier">>,
   fetcher: RateLimitWsDoFetch = wsDoFetch,
 ): Promise<RateLimitResult> {
   const policy: RateLimitPolicy = RATE_LIMITS[name]
-  const windowMs = overrides?.windowMs ?? policy.windowMs
+  const windowMs = clampRateLimitWindowMs(name, overrides?.windowMs)
   const ignoreMultiplier = overrides?.ignoreMultiplier ?? policy.ignoreMultiplier === true
   const multiplier = ignoreMultiplier
     ? 1
     : resolveRateLimitMaxMultiplier(env.RATE_LIMIT_MAX_MULTIPLIER)
-  const max = (overrides?.max ?? policy.max) * multiplier
+  const rawMax = overrides?.max
+  const baseMax =
+    typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax > 0
+      ? Math.trunc(rawMax)
+      : policy.max
+  const max = baseMax * multiplier
   const failClosed = overrides?.failClosed ?? policy.failClosed === true
   const unavailable: RateLimitResult = failClosed
     ? { allowed: false, retryAfterSec: 60 }

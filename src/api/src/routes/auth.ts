@@ -28,6 +28,7 @@ import { checkRateLimit } from "../services/rate-limit"
 import {
   extractRequestSecurityContext,
   isProductionMode,
+  resolveRateLimitIpKey,
   resolveTrustedClientIp,
 } from "../services/request-security"
 import type { ApiEnv, AppEnv } from "../types"
@@ -298,9 +299,7 @@ export const authRoutes = new Hono<AppEnv>()
     )
     if (!parsed.ok) return parsed.response
 
-    const clientKey = await sha256Hex(
-      c.req.raw.headers.get("CF-Connecting-IP") ?? "unknown",
-    )
+    const clientKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
     const rate = await checkRateLimit(c.env, "auth:nativeAttempt", clientKey)
     if (!rate.allowed) {
       const headers = new Headers()

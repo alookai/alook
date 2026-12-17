@@ -36,10 +36,6 @@ function extractForwardedIp(request: Pick<Request, "headers">): string {
   return request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim() ?? ""
 }
 
-export function resolveClientIp(request: Pick<Request, "headers">): string {
-  return request.headers.get("cf-connecting-ip")?.trim() || extractForwardedIp(request) || "unknown"
-}
-
 export function resolveTrustedClientIp(
   request: Pick<Request, "headers">,
   isProd: boolean,
@@ -50,12 +46,19 @@ export function resolveTrustedClientIp(
   return extractForwardedIp(request) || "local"
 }
 
+export async function resolveRateLimitIpKey(
+  request: Pick<Request, "headers">,
+  isProd: boolean,
+): Promise<string> {
+  const rawIp = resolveTrustedClientIp(request, isProd)
+  return sha256Hex(normalizeRateLimitClientIp(rawIp) ?? rawIp)
+}
+
 export async function extractRequestSecurityContext(
   request: Pick<Request, "headers"> & { cf?: unknown },
   isProd: boolean,
 ): Promise<RequestSecurityContext> {
-  const rawIp = resolveTrustedClientIp(request, isProd)
-  const ipHash = await sha256Hex(normalizeRateLimitClientIp(rawIp) ?? rawIp)
+  const ipHash = await resolveRateLimitIpKey(request, isProd)
   const cf = request.cf && typeof request.cf === "object"
     ? (request.cf as { asn?: unknown; country?: unknown })
     : undefined

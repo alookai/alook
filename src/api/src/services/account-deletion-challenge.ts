@@ -1,5 +1,12 @@
-import { createLogger, DEV_EMAIL_WORKER_URL, RATE_LIMITS, resolveMode } from "@alook/shared"
+import {
+  clampRateLimitWindowMs,
+  createLogger,
+  DEV_EMAIL_WORKER_URL,
+  RATE_LIMITS,
+  resolveMode,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { parseStrictPositiveInt } from "./auth-client-ip"
 import { checkRateLimit, type ApiRateLimitEnv } from "./rate-limit"
 import type { ApiFetcherLike } from "./ws-do-client"
 
@@ -35,21 +42,17 @@ export type ApiVerifyDeletionCodeResult =
   | { kind: "expired" }
   | { kind: "too_many_attempts" }
 
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback
-  const n = Number.parseInt(raw, 10)
-  return Number.isFinite(n) && n > 0 ? n : fallback
-}
-
 export function getAuthOtpRateLimitPolicy(env: {
   AUTH_OTP_RATE_LIMIT_MAX?: string
   AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
 }): { max: number; windowMs: number } {
+  const rawWindowSec = parseStrictPositiveInt(
+    env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
+    DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC,
+  )
   return {
-    max: parsePositiveInt(env.AUTH_OTP_RATE_LIMIT_MAX, DEFAULT_OTP_RATE_LIMIT_MAX),
-    windowMs:
-      parsePositiveInt(env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC, DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC)
-      * 1000,
+    max: parseStrictPositiveInt(env.AUTH_OTP_RATE_LIMIT_MAX, DEFAULT_OTP_RATE_LIMIT_MAX),
+    windowMs: clampRateLimitWindowMs("auth:otpSend", rawWindowSec * 1000),
   }
 }
 

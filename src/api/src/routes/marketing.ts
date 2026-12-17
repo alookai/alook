@@ -10,11 +10,14 @@ import {
 } from "../services/analytics-consent"
 import { getPublicPricing } from "../services/billing/catalog"
 import { billingClient, billingFailure } from "../services/billing/client"
-import { bytesToHex } from "../services/bot-webhook-crypto"
 import { getDb, getPrimaryDb } from "../services/db"
 import type { ApiAnalyticsConsentDecision } from "../services/misc-domain"
 import { checkRateLimit } from "../services/rate-limit"
-import { resolveClientIp, sameOriginHeaderUrl } from "../services/request-security"
+import {
+  isProductionMode,
+  resolveRateLimitIpKey,
+  sameOriginHeaderUrl,
+} from "../services/request-security"
 import { subscribeResendNewsletter } from "../services/resend-contacts"
 import { parseCookieHeader } from "../services/session-auth"
 import type { AppEnv } from "../types"
@@ -77,7 +80,8 @@ export const newsletterRoutes = new Hono<AppEnv>()
       return noStoreJson({ ok: true, status: "subscribed" }, 200)
     }
 
-    const rateLimit = await checkRateLimit(c.env, "newsletter:subscribe", resolveClientIp(c.req.raw))
+    const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
+    const rateLimit = await checkRateLimit(c.env, "newsletter:subscribe", ipKey)
     if (!rateLimit.allowed) {
       return noStoreJson(
         { error: "Too many subscription attempts. Please try again later." },
@@ -102,11 +106,6 @@ class PublicPricingRateLimitError extends Error {
   }
 }
 
-async function hashClientIpForRateLimit(ip: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip))
-  return bytesToHex(new Uint8Array(digest).slice(0, 16))
-}
-
 export const pricingRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
     try {
@@ -116,7 +115,7 @@ export const pricingRoutes = new Hono<AppEnv>()
         c.env,
         {
           onCacheMiss: async () => {
-            const ipKey = await hashClientIpForRateLimit(resolveClientIp(c.req.raw))
+            const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
             const rate = await checkRateLimit(c.env, "billing:publicPricing", ipKey)
             if (!rate.allowed) {
               throw new PublicPricingRateLimitError(rate.retryAfterSec)

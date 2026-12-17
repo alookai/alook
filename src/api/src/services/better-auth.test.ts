@@ -284,4 +284,44 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     mockGetUserInternal.mockRejectedValueOnce(new Error("D1 unavailable"))
     expect(await opts.databaseHooks.session.create.before({ userId: "u_1" })).toBe(false)
   })
+
+  it("clamps oversized or invalid AUTH_OTP_RATE_LIMIT_WINDOW_SEC and AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC overrides before calling checkRateLimit", async () => {
+    const capture = vi.fn((options: unknown) => options)
+    const calls: Array<{ name: string; overrides?: { windowMs?: number; max?: number } }> = []
+    const mockRate = vi.fn(async (_env: unknown, name: string, _key: string, overrides?: { windowMs?: number; max?: number }) => {
+      calls.push({ name, overrides })
+      return { allowed: true as const }
+    })
+
+    createAuth(
+      makeEnv({
+        NODE_ENV: "production",
+        AUTH_OTP_RATE_LIMIT_WINDOW_SEC: "3600",
+        AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC: "86400",
+      }),
+      {
+        betterAuth: capture as never,
+        getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+        checkRateLimit: mockRate as never,
+      },
+    )
+
+    const options = capture.mock.calls[0]?.[0] as {
+      hooks: {
+        before: (ctx: { path: string; body: Record<string, unknown>; headers: Headers; request: Request }) => Promise<void>
+      }
+    }
+    const req = new Request("https://alook.ai/api/auth/email-otp/send-verification-otp", {
+      headers: { "CF-Connecting-IP": "198.51.100.55" },
+    })
+    await options.hooks.before({
+      path: "/email-otp/send-verification-otp",
+      body: { email: "alice@gmail.com", type: "sign-in" },
+      headers: req.headers,
+      request: req,
+    })
+
+    expect(calls.find((c) => c.name === "auth:otpSend")?.overrides).toEqual({ windowMs: 60_000, max: 5 })
+    expect(calls.find((c) => c.name === "auth:otpSendIp")?.overrides).toEqual({ windowMs: 3_600_000, max: 20 })
+  })
 })

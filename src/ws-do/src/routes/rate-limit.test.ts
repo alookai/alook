@@ -171,23 +171,46 @@ describe("ws-do router", () => {
         })
       }
 
-      // Non-coalesce scope with windowMs = 120_000 remains on durable per-key DO
+      // Long-window unauthenticated policies (e.g. auth:otpSendDomain 1h) route to bounded wnam-shard DOs
+      for (const [name, key, windowMs, max] of [
+        ["auth:otpSendDomain", "domain_hash_1", 3_600_000, 3],
+        ["auth:otpSendIp", "ip_hash_1", 600_000, 20],
+        ["auth:otpVerifyIp", "ip_hash_2", 900_000, 15],
+        ["newsletter:subscribe", "ip_hash_3", 3_600_000, 10],
+      ] as const) {
+        rateLimitMock.idFromName.mockClear()
+        rateLimitMock.stubFetch.mockClear()
+        rateLimitMock.stubFetch.mockResolvedValueOnce(
+          new Response(JSON.stringify({ allowed: true }), { status: 200 }),
+        )
+        const unauthRes = await handler.fetch(
+          new Request("http://localhost/rate-limit/check", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name, key, windowMs, max }),
+          }),
+          env as any,
+        )
+        expect(unauthRes.status, name).toBe(200)
+        expect(rateLimitMock.idFromName).toHaveBeenCalledWith(resolveRateLimitShardName(name, key))
+        expect((rateLimitMock.stubFetch.mock.calls[0][0] as Request).url).toBe("http://internal/check-sharded")
+      }
+
+      // Oversized windowMs on sharded-only policies returns 400 instead of creating durable per-key DOs
       rateLimitMock.idFromName.mockClear()
       rateLimitMock.stubFetch.mockClear()
-      rateLimitMock.stubFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ allowed: true }), { status: 200 }),
-      )
-      const ingestRes = await handler.fetch(
+      const overflowRes = await handler.fetch(
         new Request("http://localhost/rate-limit/check", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: "webhook:ingest", key: "tok_1", windowMs: 120_000, max: 60 }),
+          body: JSON.stringify({ name: "auth:otpSend", key: "email_hash", windowMs: 120_000, max: 5 }),
         }),
         env as any,
       )
-      expect(ingestRes.status).toBe(200)
-      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("wnam:webhook:ingest:tok_1")
-      expect((rateLimitMock.stubFetch.mock.calls[0][0] as Request).url).toBe("http://internal/check")
+      expect(overflowRes.status).toBe(400)
+      expect(await overflowRes.text()).toBe("windowMs exceeds sharded policy limit")
+      expect(rateLimitMock.idFromName).not.toHaveBeenCalled()
+      expect(rateLimitMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("returns 503 and logs warn without raw key on RATE_LIMIT_DO disconnect", async () => {

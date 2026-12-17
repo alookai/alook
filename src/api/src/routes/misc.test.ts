@@ -272,13 +272,34 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
         headers: {
           Origin: "https://alook.ai",
           "Content-Type": "application/json",
+          "CF-Connecting-IP": "2001:db8:1:2::1111",
+          "X-Forwarded-For": "198.51.100.99",
         },
         body: JSON.stringify({ email: "user@example.com" }),
       },
-      env,
+      { ...env, NODE_ENV: "production" },
     )
     expect(newsletterRes.status).toBe(200)
     await expect(newsletterRes.json()).resolves.toEqual({ ok: true, status: "subscribed" })
+    const firstNewsletterCall = mockCheckRateLimit.mock.calls.find((call) => call[1] === "newsletter:subscribe")
+    expect(firstNewsletterCall?.[2]).toMatch(/^[0-9a-f]{64}$/)
+    expect(firstNewsletterCall?.[2]).not.toContain("2001:db8")
+
+    mockCheckRateLimit.mockClear()
+    await app.request(
+      "https://alook.ai/api/newsletter/subscribe",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd",
+        },
+        body: JSON.stringify({ email: "user@example.com" }),
+      },
+      { ...env, NODE_ENV: "production" },
+    )
+    expect(mockCheckRateLimit.mock.calls[0]?.[2]).toBe(firstNewsletterCall?.[2])
 
     mockGetPublicPricing.mockResolvedValue({ founder: { active: false, endsAt: null }, catalog: [] })
     const pricingRes = await app.request("https://alook.ai/api/pricing", undefined, env)

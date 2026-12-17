@@ -16,7 +16,6 @@ import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
 import { isLoopbackHostname, stripTrailingDots } from "../services/html-preview-token"
-import { sha256Hex } from "../services/native-oauth"
 import { renderPublicDocResponse } from "../services/public-doc-html"
 import { renderPublicSlidesResponse } from "../services/public-slides-html"
 import {
@@ -25,7 +24,7 @@ import {
   renderPublicPageUnavailableResponse,
 } from "../services/public-page-html"
 import { checkRateLimit } from "../services/rate-limit"
-import { resolveClientIp } from "../services/request-security"
+import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { servePageAssetResponse } from "./pages"
 
@@ -68,8 +67,8 @@ function publicShareRedirectResponse(location: string): Response {
   })
 }
 
-async function publicPageOpenRateKey(request: Request): Promise<string> {
-  return `public-ip:${await sha256Hex(resolveClientIp(request))}`
+async function publicPageOpenRateKey(request: Request, isProd: boolean): Promise<string> {
+  return `public-ip:${await resolveRateLimitIpKey(request, isProd)}`
 }
 
 export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => {
@@ -90,7 +89,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   }
   if (!parsed.success) return renderPublicPageUnavailableResponse(404)
 
-  const rateKey = await publicPageOpenRateKey(c.req.raw)
+  const rateKey = await publicPageOpenRateKey(c.req.raw, isProductionMode(c.env))
   const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return renderPublicPageRateLimitedResponse(rate.retryAfterSec)
@@ -189,7 +188,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   }
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
-  const rateKey = await publicPageOpenRateKey(c.req.raw)
+  const rateKey = await publicPageOpenRateKey(c.req.raw, isProductionMode(c.env))
   const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return new Response("Too many requests", {

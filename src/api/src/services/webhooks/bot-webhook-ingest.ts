@@ -24,11 +24,9 @@ import {
   verifyVercelWebhookSignature,
 } from "../bot-webhook-crypto"
 import type { ApiExecutionContextLike } from "../broadcast"
-import { normalizeRateLimitClientIp } from "../auth-client-ip"
 import { getPrimaryDb } from "../db"
-import { sha256Hex } from "../native-oauth"
 import { checkRateLimit } from "../rate-limit"
-import { isProductionMode, resolveTrustedClientIp } from "../request-security"
+import { isProductionMode, resolveRateLimitIpKey } from "../request-security"
 import {
   decryptFeishuPayload,
   downloadFeishuMedia,
@@ -426,8 +424,7 @@ export async function ingestBotWebhook(
     return errorResponse("webhook not found", 404)
   }
 
-  const rawIp = resolveTrustedClientIp(req, isProductionMode(env))
-  const ipKey = (await sha256Hex(normalizeRateLimitClientIp(rawIp) ?? rawIp)).slice(0, 32)
+  const ipKey = (await resolveRateLimitIpKey(req, isProductionMode(env))).slice(0, 32)
   const ipLimit = await checkRateLimit(env, "webhook:ingestIp", ipKey)
   if (!ipLimit.allowed) {
     return errorResponse("rate limit exceeded", 429, {
