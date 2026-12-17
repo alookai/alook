@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.101",
+    "date": "2026-12-17",
+    "summary": "Unified onboarding, smoother updates, and privacy controls",
+    "highlights": [
+      "Unified onboarding across Desktop, Web, and Mobile with a streamlined desktop download prompt",
+      "Added per-server \"Hide my bots\" privacy controls and improved preview and bridge hardening across web, desktop, and mobile",
+      "Improved stale web-shell recovery and automatic reload for clean background tabs when new builds ship",
+      "Added Cloudflare Turnstile protection for email OTP sign-in and updated public Slides/Docs cover previews and favicons",
+      "Improved message arrival and scroll responsiveness, sidebar batching, and agent cold-start catalog retries"
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.101"
+  },
+  {
     "version": "v0.1.100",
     "date": "2026-12-17",
     "summary": "Desktop release (macOS, Windows, Linux) + Alook Slides, attachment & Page forwarding, and performance upgrades",
