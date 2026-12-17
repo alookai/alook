@@ -27,6 +27,7 @@ vi.mock("./daemon-refresh.js", async (importOriginal) => ({
   daemonRefreshFromIpc: mockDaemonRefreshFromIpc,
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
+import { setLocalSlidesCoverCapturerForTesting } from "./cli-page-commands";
 import type { ServerApi } from "../server/contract";
 import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared/constants/community";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt";
@@ -3014,12 +3015,22 @@ it("uploads, reads, and writes Markdown Docs with ETag optimistic locking withou
   }
 });
 
-it("uploads Alook Slides via page upload --slides (file & dir with theme.css + assets) and uploads assets via page asset upload", async () => {
+it("uploads Alook Slides via page upload --slides (auto-capturing Slide 1 cover, supporting --cover override & rollback) and uploads assets via page asset upload", async () => {
   const fs = await import("node:fs/promises");
   const folder = await fs.mkdtemp(join(tmpdir(), "alook-slides-cli-"));
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");
+  const capturedPng = new Uint8Array(png);
   const upload = vi.fn(async () => ({ id: "att_slides_1" }));
   const pageCreate = vi.fn(async () => ({ kind: "alook_page" as const, id: "page_slides_1", type: "slides", title: "Deck" }));
+  const pageCover = vi.fn(async () => ({ id: "page_slides_1", etag: "cov_1" }));
+  const pageDelete = vi.fn(async () => ({ deleted: true as const }));
+  const slidesCapture = vi.fn(async () => ({
+    data: capturedPng,
+    contentType: "image/png" as const,
+    type: "slides",
+    width: 1280,
+    height: 800,
+  }));
   const pageAssetUpload = vi.fn(async () => ({
     path: "./assets/abc123.png",
     name: "abc123.png",
@@ -3027,27 +3038,61 @@ it("uploads Alook Slides via page upload --slides (file & dir with theme.css + a
     size: png.byteLength,
     url: "/api/community/pages/page_slides_1/assets/abc123.png",
   }));
-  setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageAssetUpload }));
+  setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageCover, pageDelete, pageAssetUpload }));
+  setLocalSlidesCoverCapturerForTesting(slidesCapture);
 
   try {
+    // 1. Single markdown file auto-captures Slide 1 cover and uploads via pageCover
     const mdFile = join(folder, "deck.md");
     await fs.writeFile(mdFile, "# Deck\n\n---\n\n## Slide 2\n");
     expect(await main(["page", "upload", "--slides", mdFile])).toBe(0);
+    expect(slidesCapture).toHaveBeenCalledWith({ markdown: "# Deck\n\n---\n\n## Slide 2\n", title: undefined });
     expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "att_slides_1", type: "slides" });
+    expect(pageCover).toHaveBeenCalledWith({ id: "page_slides_1", data: capturedPng, contentType: "image/png" });
 
+    // 2. Directory deck with theme.css + assets passes both to slidesCapture and uploads zip + cover
     const deckDir = join(folder, "deck-dir");
     await fs.mkdir(join(deckDir, "assets"), { recursive: true });
     await fs.writeFile(join(deckDir, "slides.md"), "# Deck Dir\n\n![Hero](./assets/hero.png)\n");
     await fs.writeFile(join(deckDir, "theme.css"), ":root { --slide-accent: #C84B31; }\n");
     await fs.writeFile(join(deckDir, "assets", "hero.png"), png);
     expect(await main(["page", "upload", "--slides", deckDir, "--title", "Custom Deck"])).toBe(0);
+    expect(slidesCapture).toHaveBeenLastCalledWith({
+      markdown: "# Deck Dir\n\n![Hero](./assets/hero.png)\n",
+      themeCss: ":root { --slide-accent: #C84B31; }\n",
+      title: "Custom Deck",
+      assetsDir: join(deckDir, "assets"),
+    });
     expect(upload).toHaveBeenLastCalledWith(expect.objectContaining({
       file: expect.objectContaining({ filename: "slides.zip", contentType: "application/zip" }),
     }));
     expect(pageCreate).toHaveBeenLastCalledWith({ archiveAttachmentId: "att_slides_1", type: "slides", title: "Custom Deck" });
+    expect(pageCover).toHaveBeenCalledTimes(2);
 
+    // 3. Explicit --cover override skips auto-capture and uploads provided image
     const imgPath = join(folder, "extra.png");
     await fs.writeFile(imgPath, png);
+    slidesCapture.mockClear();
+    expect(await main(["page", "upload", "--slides", mdFile, "--cover", imgPath])).toBe(0);
+    expect(slidesCapture).not.toHaveBeenCalled();
+    expect(pageCover).toHaveBeenCalledTimes(3);
+    expect(pageCover).toHaveBeenLastCalledWith({ id: "page_slides_1", data: new Uint8Array(png), contentType: "image/png" });
+
+    // 4. Cover upload failure rolls back newly created Slides page (and reports page delete cmd if rollback fails)
+    pageCover.mockRejectedValueOnce(new Error("forbidden"));
+    cap.lines().length = 0;
+    await main(["page", "upload", "--slides", mdFile, "--cover", imgPath]);
+    expect(pageDelete).toHaveBeenCalledWith({ id: "page_slides_1" });
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ error: expect.stringContaining("rolled back Slides creation") });
+
+    pageCover.mockRejectedValueOnce(new Error("forbidden"));
+    pageDelete.mockRejectedValueOnce(new Error("delete unavailable"));
+    cap.lines().length = 0;
+    await main(["page", "upload", "--slides", mdFile, "--cover", imgPath]);
+    expect(cap.lines().at(-1)!).toContain("Slides page_slides_1 was created");
+    expect(cap.lines().at(-1)!).toContain("page delete --id page_slides_1");
+
+    // 5. page asset upload works cleanly
     expect(await main(["page", "asset", "upload", "--id", "page_slides_1", "--file", imgPath])).toBe(0);
     expect(pageAssetUpload).toHaveBeenCalledWith({
       id: "page_slides_1",
@@ -3057,9 +3102,9 @@ it("uploads Alook Slides via page upload --slides (file & dir with theme.css + a
     });
     expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ success: { path: "./assets/abc123.png" } });
 
-    // Error paths: --cover with --slides, missing slides.md in dir, non-image asset
+    // 6. Error paths: --cover with --file (Docs), missing slides.md in dir, non-image asset
     cap.lines().length = 0;
-    await main(["page", "upload", "--slides", mdFile, "--cover", imgPath]);
+    await main(["page", "upload", "--file", mdFile, "--cover", imgPath]);
     expect(JSON.parse(cap.lines().at(-1)!).error).toContain("--cover");
 
     const emptyDir = join(folder, "no-slides");
@@ -3074,6 +3119,7 @@ it("uploads Alook Slides via page upload --slides (file & dir with theme.css + a
     await main(["page", "asset", "upload", "--id", "page_slides_1", "--file", badImg]);
     expect(JSON.parse(cap.lines().at(-1)!).error).toContain("PNG, JPEG, WebP, or GIF");
   } finally {
+    setLocalSlidesCoverCapturerForTesting(null);
     await fs.rm(folder, { recursive: true, force: true });
   }
 });

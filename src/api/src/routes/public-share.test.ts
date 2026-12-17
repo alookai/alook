@@ -377,9 +377,14 @@ describe("GET /p/:token public share route", () => {
       } else {
         expect(csp).toContain("script-src 'sha256-")
         expect(csp).toContain("style-src 'sha256-")
+        expect(csp).toContain("img-src 'self' https: http:")
       }
 
       const html = await res.text()
+      if (shareType !== "page") {
+        expect(html).toContain('<link rel="icon" type="image/svg+xml" href="https://alook.ai/alook.svg">')
+        expect(html).toContain('<link rel="icon" href="https://alook.ai/favicon.ico">')
+      }
       expect(html).toContain(PUBLIC_BADGE_HTML)
       expect(html).toContain('id="alook-badge-clip"')
       expect(html).not.toContain('<img src="/alook.svg"')

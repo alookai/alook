@@ -3,6 +3,7 @@ import type { ServerApi } from "../server/contract.js";
 import type {
   LocalPagePreviewOptions,
   LocalPagePreviewResult,
+  LocalSlidesCoverInput,
 } from "./page-local-preview.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
 import { silentCommand } from "./command-helpers.js";
@@ -16,11 +17,17 @@ import {
 } from "./cli-runtime.js";
 
 export type LocalPageCoverCapturer = (directory: string, options?: LocalPagePreviewOptions) => Promise<LocalPagePreviewResult>;
+type LocalSlidesCoverCapturer = (input: LocalSlidesCoverInput, options?: LocalPagePreviewOptions) => Promise<LocalPagePreviewResult>;
 
 let localPageCoverCapturerOverride: LocalPageCoverCapturer | null = null;
+let localSlidesCoverCapturerOverride: LocalSlidesCoverCapturer | null = null;
 
 export function setLocalPageCoverCapturerForTesting(fn: LocalPageCoverCapturer | null): void {
   localPageCoverCapturerOverride = fn;
+}
+
+export function setLocalSlidesCoverCapturerForTesting(fn: LocalSlidesCoverCapturer | null): void {
+  localSlidesCoverCapturerOverride = fn;
 }
 
 async function readValidatedSlideImage(filePath: string, cmd: string, label: string) {
@@ -63,7 +70,45 @@ async function uploadMarkdownFile(
   }));
 }
 
-async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: string, options: { title?: string } = {}) {
+async function resolveSlidesCover(
+  input: LocalSlidesCoverInput,
+  coverFile?: string,
+): Promise<{ data: Uint8Array; contentType: string } | null> {
+  if (coverFile !== undefined) {
+    return (await import("./page-cover.js")).preparePageCover(coverFile);
+  }
+  if (localSlidesCoverCapturerOverride) {
+    return localSlidesCoverCapturerOverride(input);
+  }
+  const preview = await import("./page-local-preview.js");
+  if (!preview.findLocalBrowser()) {
+    return null;
+  }
+  return preview.captureLocalSlidesPreview(input);
+}
+
+async function uploadSlidesCoverWithRollback(
+  api: ServerApi,
+  pageId: string,
+  cover: { data: Uint8Array; contentType: string },
+) {
+  try {
+    await withTransientMutationRetry(() => api.pageCover({ id: pageId, data: cover.data, contentType: cover.contentType }));
+  } catch (error) {
+    const rolledBack = await api.pageDelete({ id: pageId }).then(() => true, () => false);
+    if (rolledBack) {
+      throw new CliError(`page upload: cover upload failed (${(error as Error).message}); rolled back Slides creation. Retry page upload.`);
+    }
+    throw new CliError(`Slides ${pageId} was created; cover upload failed: ${(error as Error).message}. Delete it with page delete --id ${pageId} and re-upload.`);
+  }
+}
+
+async function uploadSlidesSource(
+  api: ServerApi,
+  agent: string,
+  targetPath: string,
+  options: { title?: string; coverFile?: string } = {},
+) {
   const { lstat, readdir, readFile } = await import("node:fs/promises");
   const { join, resolve } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
@@ -72,7 +117,16 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
   const full = resolve(targetPath);
   const stat = await lstat(full);
   if (stat.isSymbolicLink()) throw new CliError("page upload: --slides source cannot be a symbolic link");
-  if (stat.isFile()) return uploadMarkdownFile(api, agent, full, "slides", options);
+  if (stat.isFile()) {
+    const mdBytes = new Uint8Array(await readFile(full));
+    if (mdBytes.byteLength === 0) throw new CliError("page upload: slides Markdown file is empty");
+    if (mdBytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError("page upload: slides Markdown file exceeds 512 KiB limit");
+    const markdown = new TextDecoder("utf-8").decode(mdBytes);
+    const cover = await resolveSlidesCover({ markdown, title }, options.coverFile);
+    const page = await uploadMarkdownFile(api, agent, full, "slides", { title });
+    if (cover) await uploadSlidesCoverWithRollback(api, page.id, cover);
+    return page;
+  }
   if (!stat.isDirectory()) throw new CliError("page upload: --slides must be a Markdown file or directory");
 
   const slidesPath = join(full, "slides.md");
@@ -84,9 +138,11 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
   if (mdBytes.byteLength === 0 || mdBytes.byteLength > ALOOK_DOC_MAX_BYTES) {
     throw new CliError("page upload: slides.md must be 1 byte..512 KiB");
   }
+  const markdown = new TextDecoder("utf-8").decode(mdBytes);
   const { createPageZip } = await import("./page-zip.js");
   const { SLIDE_THEME_CSS_MAX_BYTES } = await import("@alook/shared/slide-theme-css");
   const entries: Array<{ path: string; data: Uint8Array }> = [{ path: "slides.md", data: mdBytes }];
+  let themeCss: string | undefined;
   const themeCssPath = join(full, "theme.css");
   const themeCssStat = await lstat(themeCssPath).catch(() => null);
   if (themeCssStat) {
@@ -97,14 +153,19 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
       throw new CliError("page upload: theme.css exceeds 64 KiB limit");
     }
     const themeBytes = new Uint8Array(await readFile(themeCssPath));
-    if (themeBytes.byteLength > 0) entries.push({ path: "theme.css", data: themeBytes });
+    if (themeBytes.byteLength > 0) {
+      entries.push({ path: "theme.css", data: themeBytes });
+      themeCss = new TextDecoder("utf-8").decode(themeBytes);
+    }
   }
   const assetsDir = join(full, "assets");
   const assetsStat = await lstat(assetsDir).catch(() => null);
   if (assetsStat?.isSymbolicLink()) {
     throw new CliError("page upload: assets directory cannot be a symbolic link");
   }
+  let validatedAssetsDir: string | undefined;
   if (assetsStat?.isDirectory()) {
+    validatedAssetsDir = assetsDir;
     const names = (await readdir(assetsDir)).sort();
     for (const name of names) {
       if (name.startsWith(".")) continue;
@@ -113,16 +174,19 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
       entries.push({ path: `assets/${name}`, data });
     }
   }
+  const cover = await resolveSlidesCover({ markdown, themeCss, title, assetsDir: validatedAssetsDir }, options.coverFile);
   const zipBytes = createPageZip(entries, "slides");
   const uploaded = await api.attachmentUpload({
     agentId: agent,
     file: { data: zipBytes, filename: "slides.zip", contentType: "application/zip" },
   });
-  return withTransientMutationRetry(() => api.pageCreate({
+  const page = await withTransientMutationRetry(() => api.pageCreate({
     archiveAttachmentId: uploaded.id,
     type: "slides",
     ...(title ? { title } : {}),
   }));
+  if (cover) await uploadSlidesCoverWithRollback(api, page.id, cover);
+  return page;
 }
 
 async function uploadPageAssetFile(api: ServerApi, pageId: string, filePath: string) {
@@ -233,7 +297,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md file (<= 512 KiB) or directory with slides.md + assets/* to create Alook Slides")
     .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>; preserved on --id update when omitted)")
-    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages (PNG, JPEG or WebP, max 2 MiB; preserved on --id update when omitted)")
+    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages and --slides decks (PNG, JPEG or WebP, max 2 MiB; auto-captured when omitted; preserved on --id update when omitted)")
     .action(async function (this: Command) {
       const opts = this.opts();
       const id = opts.id !== undefined ? String(opts.id).trim() : undefined;
@@ -247,8 +311,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (selected !== 1) {
         throw new CliError("page upload: pass exactly one of --dir <directory>, --file <doc.md>, or --slides <slides.md|dir>");
       }
-      if (!dir && opts.cover) {
-        throw new CliError("page upload: --cover is only supported for --dir HTML Pages");
+      if (!dir && !slides && opts.cover) {
+        throw new CliError("page upload: --cover is only supported for --dir HTML Pages and --slides decks");
       }
       if (id && !dir) {
         throw new CliError("page upload: --id is only supported for --dir static HTML Pages (use `page write --id <id> --if-match <etag>` for Docs and Slides)");
@@ -256,11 +320,12 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const api = getApi();
       const agent = agentId(program.opts());
       const title = opts.title as string | undefined;
+      const coverFile = opts.cover as string | undefined;
       const result = slides
-        ? await uploadSlidesSource(api, agent, slides, { title })
+        ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
         : file
           ? await uploadMarkdownFile(api, agent, file, "docs", { title })
-          : await uploadPageDirectory(api, agent, dir!, { id, coverFile: opts.cover as string | undefined, title });
+          : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title });
       printEnvelope({ success: result });
     });
 
