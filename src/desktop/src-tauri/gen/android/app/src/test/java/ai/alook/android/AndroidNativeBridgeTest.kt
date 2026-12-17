@@ -2,9 +2,15 @@ package ai.alook.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 class AndroidNativeBridgeTest {
     @Test
@@ -222,5 +228,176 @@ class AndroidNativeBridgeTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun ipcDispatcherRunsOffCallerThreadOnDaemonThreadInFifoOrder() {
+        val callerThread = Thread.currentThread()
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val allDone = CountDownLatch(3)
+        val received = CopyOnWriteArrayList<Triple<String, String, String>>()
+        val workerThreads = CopyOnWriteArrayList<Thread>()
+        val dispatcher = AndroidNativeBridge.IpcDispatcher { webViewId, currentUrl, payload ->
+            workerThreads.add(Thread.currentThread())
+            received.add(Triple(webViewId, currentUrl, payload))
+            if (payload == "first") {
+                firstStarted.countDown()
+                assertTrue(releaseFirst.await(5, TimeUnit.SECONDS))
+            }
+            allDone.countDown()
+        }
+        try {
+            val generation = dispatcher.invalidate()
+            assertTrue(dispatcher.enqueue(generation, "main-1", "https://alook.ai/c/me", "first"))
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(dispatcher.enqueue(generation, "main-1", "https://alook.ai/c/me/friends", "second"))
+            assertTrue(dispatcher.enqueue(generation, "main-2", "http://alook-recovery.localhost/bootstrap", "third"))
+            releaseFirst.countDown()
+            assertTrue(allDone.await(5, TimeUnit.SECONDS))
+
+            assertEquals(
+                listOf(
+                    Triple("main-1", "https://alook.ai/c/me", "first"),
+                    Triple("main-1", "https://alook.ai/c/me/friends", "second"),
+                    Triple("main-2", "http://alook-recovery.localhost/bootstrap", "third"),
+                ),
+                received,
+            )
+            assertEquals(3, workerThreads.size)
+            val worker = workerThreads[0]
+            assertNotEquals(callerThread, worker)
+            assertEquals(AndroidNativeBridge.IPC_DISPATCH_THREAD_NAME, worker.name)
+            assertTrue(worker.isDaemon)
+            assertTrue(workerThreads.all { it === worker })
+        } finally {
+            releaseFirst.countDown()
+            dispatcher.shutdown()
+        }
+    }
+
+    @Test
+    fun ipcDispatcherDropsQueuedAndLateMessagesOnShutdownWhileInFlightBlocked() {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val firstFinished = CountDownLatch(1)
+        val received = CopyOnWriteArrayList<String>()
+        val dispatcher = AndroidNativeBridge.IpcDispatcher { _, _, payload ->
+            received.add(payload)
+            if (payload == "in-flight") {
+                firstStarted.countDown()
+                var released = false
+                var interrupted = false
+                try {
+                    while (!released) {
+                        try {
+                            released = releaseFirst.await(5, TimeUnit.SECONDS)
+                            assertTrue("timed out waiting for releaseFirst", released)
+                        } catch (_: InterruptedException) {
+                            // Simulate a native JNI call that ignores Java thread interruption.
+                            interrupted = true
+                        }
+                    }
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                    firstFinished.countDown()
+                }
+            }
+        }
+        try {
+            val generation = dispatcher.invalidate()
+            assertTrue(dispatcher.enqueue(generation, "main", "https://alook.ai/c/me", "in-flight"))
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(dispatcher.enqueue(generation, "main", "https://alook.ai/c/me", "queued-second"))
+
+            // Must return without waiting for the blocked in-flight call and stay idempotent.
+            dispatcher.shutdown()
+            dispatcher.shutdown()
+            assertEquals(1L, firstFinished.count)
+            assertFalse(dispatcher.enqueue(generation, "main", "https://alook.ai/c/me", "late-after-shutdown"))
+
+            releaseFirst.countDown()
+            assertTrue(firstFinished.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf("in-flight"), received)
+        } finally {
+            releaseFirst.countDown()
+            dispatcher.shutdown()
+        }
+    }
+
+    @Test
+    fun ipcDispatcherRechecksStateWhenCapturedRunnableRunsAfterShutdownOrInvalidate() {
+        val shutdownExecutor = CapturingExecutorService()
+        val shutdownDispatches = mutableListOf<String>()
+        val shutdownDispatcher = AndroidNativeBridge.IpcDispatcher(shutdownExecutor) { _, _, payload ->
+            shutdownDispatches.add(payload)
+        }
+        val gen1 = shutdownDispatcher.invalidate()
+        assertTrue(shutdownDispatcher.enqueue(gen1, "main", "https://alook.ai/c/me", "captured-shutdown"))
+        assertEquals(1, shutdownExecutor.captured.size)
+        shutdownDispatcher.shutdown()
+        shutdownDispatcher.shutdown()
+        assertEquals(1, shutdownExecutor.shutdownNowCalls)
+        shutdownExecutor.captured.single().run()
+        assertTrue(shutdownDispatches.isEmpty())
+
+        val invalidateExecutor = CapturingExecutorService()
+        val invalidateDispatches = mutableListOf<String>()
+        val invalidateDispatcher = AndroidNativeBridge.IpcDispatcher(invalidateExecutor) { _, _, payload ->
+            invalidateDispatches.add(payload)
+        }
+        val oldGen = invalidateDispatcher.invalidate()
+        assertTrue(invalidateDispatcher.enqueue(oldGen, "main", "https://alook.ai/c/me", "captured-stale"))
+        val newGen = invalidateDispatcher.invalidate()
+        assertNotEquals(oldGen, newGen)
+        assertFalse(invalidateDispatcher.enqueue(oldGen, "main", "https://alook.ai/c/me", "rejected-stale"))
+        invalidateExecutor.captured.single().run()
+        assertTrue(invalidateDispatches.isEmpty())
+        assertTrue(invalidateDispatcher.enqueue(newGen, "main", "https://alook.ai/c/me", "fresh"))
+        invalidateExecutor.captured.last().run()
+        assertEquals(listOf("fresh"), invalidateDispatches)
+    }
+
+    @Test
+    fun ipcDispatcherCatchesRejectedExecutionException() {
+        val rejectingExecutor = CapturingExecutorService(rejectAll = true)
+        val dispatches = mutableListOf<String>()
+        val dispatcher = AndroidNativeBridge.IpcDispatcher(rejectingExecutor) { _, _, payload ->
+            dispatches.add(payload)
+        }
+        val generation = dispatcher.invalidate()
+        assertFalse(dispatcher.enqueue(generation, "main", "https://alook.ai/c/me", "rejected"))
+        assertTrue(dispatches.isEmpty())
+    }
+
+    private class CapturingExecutorService(
+        private val rejectAll: Boolean = false,
+    ) : AbstractExecutorService() {
+        val captured = mutableListOf<Runnable>()
+        var shutdownNowCalls = 0
+        @Volatile
+        private var terminated = false
+
+        override fun execute(command: Runnable) {
+            if (rejectAll || terminated) throw RejectedExecutionException("rejected")
+            captured.add(command)
+        }
+
+        override fun shutdown() {
+            terminated = true
+        }
+
+        override fun shutdownNow(): MutableList<Runnable> {
+            terminated = true
+            shutdownNowCalls += 1
+            return mutableListOf()
+        }
+
+        override fun isShutdown(): Boolean = terminated
+
+        override fun isTerminated(): Boolean = terminated
+
+        override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean =
+            throw AssertionError("shutdown must not awaitTermination on the caller thread")
     }
 }
