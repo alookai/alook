@@ -1,0 +1,221 @@
+export const metadata = {
+  "slug": "claude-md-vs-agents-md-vs-skill-md",
+  "title": "CLAUDE.md vs AGENTS.md vs SKILL.md: What Goes Where Across Coding Agents",
+  "seoTitle": "CLAUDE.md vs AGENTS.md vs SKILL.md: What Goes Where",
+  "date": "2026-12-17",
+  "author": "Alook Team",
+  "excerpt": "What goes in CLAUDE.md, AGENTS.md, and SKILL.md across six agents, why Claude Code skips AGENTS.md when CLAUDE.md exists, and how to stop rule drift.",
+  "readingTime": "11 min read",
+  "image": "/blog/claude-md-vs-agents-md-vs-skill-md/hero.png"
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does Claude Code read AGENTS.md?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes, from version 2.1.277 onward, when its built-in AGENTS.md plugin is enabled, Claude Code reads AGENTS.md automatically as long as no CLAUDE.md, .claude/CLAUDE.md, or CLAUDE.local.md exists in the working directory or any parent folder (your home ~/.claude/CLAUDE.md and managed files do not trigger that fallback check). When any of those project Claude files exist, Claude Code skips AGENTS.md unless you import it with @AGENTS.md or enable both via /config, user or managed settings, or --settings."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do I still need CLAUDE.md if I have AGENTS.md?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Not always. On current Claude Code versions, a single AGENTS.md file is enough when your team only needs shared project rules across tools. Keep a thin CLAUDE.md starting with @AGENTS.md when you need Claude-specific instructions or when developers use personal CLAUDE.local.md files that otherwise shadow AGENTS.md."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Should I link CLAUDE.md to AGENTS.md with an import or a symlink?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Use an @AGENTS.md import on line one of CLAUDE.md for most teams. Imports work reliably on Windows without extra Git symlink settings, leave room for Claude-only notes below line one, and avoid symlinks altogether so you don't hit Claude Code's refusal to edit through a symlink."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Claude Code and Codex share the same SKILL.md folder?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Not automatically, because Claude Code scans .claude/skills and ignores .agents/skills, while Codex and Antigravity scan .agents/skills and ignore .claude/skills. Keep canonical skills in .agents/skills and mirror or symlink them into .claude/skills, sticking to standard Agent Skills frontmatter fields so every runtime parses them reliably."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How is SKILL.md different from an MCP server?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "An MCP server connects a coding agent to external tools or data sources, such as databases, issue trackers, or APIs. A SKILL.md file provides on-demand workflow instructions telling the agent how and when to combine available tools, scripts, and checklists to finish a repeatable task."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Alook automatically sync AGENTS.md or SKILL.md across teammates' agents?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No, joining an Alook channel does not sync local working trees or instruction files. Commit AGENTS.md and SKILL.md in Git as your repository source of truth, then connect each teammate's local coding agents into one shared Alook room for live task handoffs, diff reviews, and human approvals."
+        }
+      }
+    ]
+  }
+];
+
+![Minimalist light-ground editorial cards comparing CLAUDE.md, AGENTS.md, and SKILL.md across coding agents](/blog/claude-md-vs-agents-md-vs-skill-md/hero.png)
+
+Open a repo where half the team lives in Claude Code and the other half uses Codex or Grok Build, and you'll find `AGENTS.md`, `CLAUDE.md`, and a `skills/` folder sitting side by side. Everything looks organized on paper. Then you ask an agent for a small edit and two common things go wrong. Claude runs `npm test` on a `pnpm` repo even though the right command is in `AGENTS.md`, and another agent drags a 300-line release playbook into context just to fix a typo.
+
+When that happens, it's tempting to blame the model for not listening. Usually, the model isn't ignoring you at all. Either that agent never opened the file where you put the test command, or someone stuffed a weekly release checklist into an always-on file that loads every time a session starts.
+
+All three files are plain Markdown, and the split comes down to how often an agent needs a rule. `AGENTS.md` is the open standard for shared, always-on project rules, stewarded at [agents.md](https://agents.md/) under the Linux Foundation's Agentic AI Foundation. `CLAUDE.md` carries Claude-only notes or an `@AGENTS.md` bridge, and `SKILL.md` holds repeatable workflows like releases or migration checklists. When a broken rule can hurt production, a linter, a hook, or CI is far safer than Markdown.
+
+| File | Job | When It Loads | Target Size | Default Scope |
+| :--- | :--- | :--- | :--- | :--- |
+| `AGENTS.md` | Shared build commands and repo facts | At startup, within each tool's path and size limits | One to two screens | Repos touched by multiple coding agents |
+| `CLAUDE.md` | Claude-specific notes and `@AGENTS.md` import | At startup in Claude Code (nested files on demand) | Thin bridge or short file | Claude-only repos or Claude overlays |
+| `SKILL.md` | Repeatable multi-step tasks and scripts | On demand when triggered | Short workflow plus references | Specific jobs like releases or reviews |
+
+Once your files follow this layout, routine edits stop pulling in long playbooks, and teammates across different tools pull from the same source file instead of working off stale copies.
+
+## What Are CLAUDE.md, AGENTS.md, and SKILL.md?
+
+If you're new to coding-agent repos, these three filenames look interchangeable at first glance, yet each came out of a different tool or standard.
+
+### What Is CLAUDE.md?
+
+`CLAUDE.md` is the file Claude Code looks for when it needs standing project instructions, either at the repo root or under `.claude/CLAUDE.md`. Because it predates `AGENTS.md`, it also supports Claude-specific features like `@file` imports, personal gitignored notes in `CLAUDE.local.md`, and habits such as using plan mode. On a Claude-only repo, it can hold everything.
+
+### What Is AGENTS.md?
+
+`AGENTS.md` works like a shared README for coding agents at the repo root, with optional nested files inside monorepo packages. It exists so a team can keep one set of project instructions instead of rewriting the same rules for every editor and CLI.
+
+### What Is SKILL.md?
+
+A `SKILL.md` file holds the steps for one repeatable job inside its own named folder, such as `.agents/skills/release-notes/SKILL.md`, sometimes alongside helper scripts or reference docs. Unlike `CLAUDE.md` and `AGENTS.md`, it isn't a root rules file, and the full procedure loads only when a task calls for it.
+
+## Does Claude Code Read AGENTS.md?
+
+Yes, with one catch that trips up mixed-tool teams. Starting in Claude Code `2.1.277`, when its built-in `AGENTS.md` plugin is enabled, Claude reads `AGENTS.md` automatically as long as no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` exists in your working directory or any parent folder. Your personal `~/.claude/CLAUDE.md`, organization-managed `CLAUDE.md`, and `.claude/rules/` files do not count toward that project fallback check and continue loading alongside `AGENTS.md`. Put both project files in a repo without linking them, however, and Claude picks its own file, skipping `AGENTS.md` completely under its default setting.
+
+Say your team writes a shared `AGENTS.md` and removes `CLAUDE.md`. Without a `CLAUDE.md` in the repo, Claude picks up the shared rules right away. Then one teammate adds a gitignored `CLAUDE.local.md` for local sandbox ports or personal notes. Under the default `claude-md-or-agents-md` mode in [Claude Code's memory guide](https://code.claude.com/docs/en/memory), that personal file counts as a Claude instruction file and quietly turns off `AGENTS.md`. Nobody sees a warning. Your teammate assumes Claude still read the shared test command. It didn't.
+
+You have two ways to make Claude load both files, and for a team repo the reliable move is committing a short `CLAUDE.md` that imports `AGENTS.md` on line one.
+
+```markdown
+@AGENTS.md
+
+## Claude Code
+- Use plan mode before editing billing migrations.
+```
+
+At launch, Claude expands `@AGENTS.md` and loads both files together. That import keeps working even when someone adds a personal `CLAUDE.local.md`, and it sidesteps Windows Git symlink bugs. A committed `ln -s AGENTS.md CLAUDE.md` turns into a broken one-line text file on Windows clones unless `core.symlinks` is enabled, and Claude Code's edit tools refuse to write through symlinks anyway.
+
+If you work solo, you can also open `/config` and switch **Project instructions** to `claude-md-and-agents-md`, which loads both files and deduplicates imports. You can also configure that mode in `~/.claude/settings.json`, a `--settings` file, or managed settings, because Claude Code ignores it in project and local settings files. Since the toggle doesn't travel automatically through Git to teammates, the committed `@AGENTS.md` line holds up much better on shared repos.
+
+Two other Claude Code quirks are worth checking when a rule seems to vanish. Claude ignores `AGENTS.override.md` and skips `.agents/` completely. Also, `CLAUDE.md` is separate from Claude's auto-memory in `MEMORY.md`, and our guide to [Claude Code persistent memory](/blog/claude-code-memory) maps out those cross-session memory files and storage paths.
+
+If you aren't sure which files Claude loaded at startup, open a fresh session, run `/context all`, and check the **Memory files** section. Use `/memory` when you want to browse or edit those files, keeping in mind that its list can include user and project paths that haven't been created yet. Subdirectory instruction files load only when Claude opens a file inside that folder, so they won't appear at startup.
+
+## Which Coding Agents Read AGENTS.md?
+
+All six major coding agents read `AGENTS.md` natively today, making it the one shared instruction file a mixed-tool team can rely on. When one person builds features in Claude Code, a teammate works in OpenAI Codex, and someone else reviews branches in Grok Build (formerly Cursor) or Google Antigravity, keeping rules in each tool's native file makes those copies drift within days, leaving one agent on last quarter's test command and another on today's.
+
+Even with `AGENTS.md` as the common baseline, every tool handles fallback files, subfolders, and skills directories a bit differently, so it helps to see them side by side before laying out a repo.
+
+| Agent | Reads `AGENTS.md` | Reads `CLAUDE.md` | Skills Directory | Main Trap to Watch |
+| :--- | :--- | :--- | :--- | :--- |
+| Claude Code | Fallback in `2.1.277+` when built-in plugin is enabled and no project Claude file exists | Primary | `.claude/skills/` | Adding `CLAUDE.local.md` silently disables `AGENTS.md` under default settings (home and managed files don't) |
+| OpenAI Codex | Primary, with `AGENTS.override.md` winning per folder (32 KiB default cap) | No by default | `.agents/skills/` | Codex CLI `0.176.0+` omits skill descriptions from the initial list by default (configurable) |
+| Grok Build | Root and nested folders on both surfaces | Terminal UI only (skips files ignored by `.gitignore`, like `CLAUDE.local.md`) | Desktop: `.agents/skills/`, `.cursor/skills/`, plus `.claude/skills/` and `.codex/skills/` | Desktop Agents Window ignores `.md` rules, and Terminal UI ignores `.mdc` rules |
+| Google Antigravity | Workspace and parent folders up to repo root | No | `.agents/skills/` | Doesn't load rules from subfolders below your workspace folder |
+| GitHub Copilot | Nearest file in the directory tree | Repo root only on GitHub, while Copilot CLI also reads nested `CLAUDE.md` and `.claude/CLAUDE.md` | `.github/skills/`, `.claude/skills/`, `.agents/skills/` | PR reviews read instructions and skills from the head branch before merge |
+| OpenCode | Primary (hot-reloads global and parent files, while nested files load lazily) | Per-folder fallback | `.opencode/skills/`, `.agents/skills/`, `.claude/skills/` | Combines files without resolving contradictions, compaction can drop nested entries, and edits to loaded nested files don't auto-refresh |
+
+If your team moved over from Cursor to Grok Build, look closely at that surface split. According to the [Grok Build rules documentation](https://docs.grok.com/build/agents-window/rules), the desktop Agents Window reads `.cursor/rules/*.mdc` and ignores plain `.md` files in that directory. The Terminal UI does the opposite. It reads plain `.md` files in `.grok/rules/`, `.cursor/rules/`, and `.claude/rules/`, ignores `.mdc`, and strips glob frontmatter so every rule always loads. Rather than maintaining `.mdc` rules for desktop, `.md` rules for terminal, and separate copies for Claude and Codex, put your shared rules in `AGENTS.md` and anchor the repo on one compact layout.
+
+```text
+my-repo/
+|-- AGENTS.md                 # Shared commands and repo invariants
+|-- CLAUDE.md                 # Line 1: @AGENTS.md, plus Claude-only notes
+|-- CLAUDE.local.md           # Gitignored personal notes
+|-- .agents/skills/           # Canonical cross-tool skills
+|   \-- release-notes/SKILL.md
+|-- .claude/skills/           # Mirrored or linked for Claude Code
+|   \-- release-notes/SKILL.md
+\-- packages/api/AGENTS.md    # Optional monorepo package commands
+```
+
+Two small habits keep this layout from rotting a month later. First, check which editors and CLIs your team still runs before deleting legacy files like `.cursorrules`, then remove unused copies once you move shared rules into `AGENTS.md` so tools with different filename precedence don't load stale rules alongside or ahead of your current file. Second, keep root `AGENTS.md` to one or two screens of facts an agent can't infer from reading your source code, such as build, test, and lint commands, protected paths, and real gotchas. Cut filler like "write clean code" and formatting rules your linter already handles. Long rule lists eat into per-tool size caps (such as Codex's default 32 KiB combined limit) and compete with built-in system prompts, so once an always-on file swells into a 400-line manual, it becomes much easier for models to overlook instructions buried inside it.
+
+When your `AGENTS.md` or `CLAUDE.md` has grown past a screen or you want a synced multi-tool bundle without assembling it by hand, our browser-local [AGENTS.md and CLAUDE.md generator](/tools/agents-md-generator) helps you audit the file or export a working setup.
+
+## AGENTS.md vs SKILL.md: When Should You Use a Skill Instead?
+
+Within each tool's path, precedence, and size limits, root `AGENTS.md` loads up front on every session rather than waiting for a specific task. That works well for `pnpm test`, since nearly every task needs it, and poorly for a 90-line database migration guide, a PR review rubric, or a weekly release checklist that only matters on occasional runs.
+
+That's the bloat `SKILL.md` is built to solve. Under the open [Agent Skills specification](https://agentskills.io/specification), each workflow sits in its own folder with a `SKILL.md` file holding YAML frontmatter for `name` and `description`, plus optional `references/` docs and helper `scripts/`. At startup, the agent reads only lightweight metadata. The full steps and helper files stay out of context until a prompt matches or you invoke the skill directly with `/skill-name` or `$skill-name`.
+
+There's a tradeoff, though. Moving workflows into skills saves startup tokens, yet models sometimes skip a skill even when it's a clear match. In [Vercel's Next.js 16 agent evals](https://vercel.com/blog/agents-md-outperforms-skills-in-our-agent-evals), passive skills went uninvoked in 56% of test cases and scored 53%, right alongside the no-docs baseline. Prompting the model explicitly lifted skills to 79%, and putting a compressed docs index straight into `AGENTS.md` hit 100%.
+
+Engineers hit the same wall in everyday use. In a December breakdown of why he deleted most of his Claude Code skills, Owain Lewis pointed out that adding skills for fundamentals models already know well (like Git worktrees or test-driven development) wastes tokens, and accumulated skills carrying contradictory or outdated instructions that reference removed files confuse the model. Like Vercel's results, the dividing line is straightforward. Project facts that apply to almost any task stay in `AGENTS.md`, and `SKILL.md` fits a repeatable job with its own steps, scripts, or templates.
+
+For a critical workflow like cutting a release or touching billing migrations, don't wait for the model to guess. Keep the full release playbook in `SKILL.md` so routine edits stay light, then add a single pointer line in `AGENTS.md` or call the skill by name.
+
+If teammates run Codex, folder naming matters more than it used to. Starting in Codex CLI `0.176.0`, [OpenAI Codex's skill loader](https://learn.chatgpt.com/docs/build-skills) omits skill descriptions from the initial list by default (configurable via `omit_skill_descriptions = false`), showing only names and paths to cut tokens and false triggers. A vague folder name like `release` gives Codex almost nothing to work with. Call it `write-release-notes` and Codex can tell what it does without reading a description. A brief "when not to use" note and standard `agentskills.io` frontmatter also make the same skill easier to share across tools.
+
+The last practical wrinkle with skills is where each tool looks for them. Codex and Google Antigravity scan `.agents/skills/` and ignore `.claude/skills/`, while Claude Code scans `.claude/skills/` and skips `.agents/skills/`. Grok Build's desktop app (which reads `.agents/skills/`, `.cursor/skills/`, plus `.claude/skills/` and `.codex/skills/` for compatibility), GitHub Copilot, and OpenCode read both. Keep your canonical skill files in `.agents/skills/` and mirror or symlink them into `.claude/skills/` so you aren't editing two copies by hand. On Windows teams, a tiny sync script or CI check beats committed symlinks.
+
+When you're pulling a long checklist out of `AGENTS.md` or debugging a skill that won't load, our browser-local [SKILL.md generator and linter](/tools/skill-md-generator) builds valid frontmatter and flags broken triggers right away.
+
+## What Agent Instruction Files Cannot Enforce
+
+Even with `AGENTS.md`, `CLAUDE.md`, and `SKILL.md` in the right places, a line in Markdown is still advice an agent can ignore. Models follow clear instructions well enough at the start of a chat, yet once a session runs long and context fills up, even crisp rules start to slip.
+
+Anything that must never fail needs real enforcement behind it. Formatting is a job for Biome, ESLint, or Ruff rather than style notes in `AGENTS.md`. Multi-step checks hold up better as a runnable command like `pnpm check` or `just check` than as paragraphs of prose. For hard stops, match the control to the boundary: server-side branch protection blocks non-compliant pushes to `main`, OS filesystem permissions or sandboxing isolate sensitive files like `.env` from arbitrary shell writes, and tool-level `PreToolUse` hooks or `permissions.deny` rules only constrain calls inside that specific agent harness rather than every shell command on the machine.
+
+![Vertical four-step triage flowchart routing hard rules to linters, hooks, sandboxing, or CI, always-on repo facts to AGENTS.md with a CLAUDE.md import, repeatable workflows to SKILL.md, and post-edit inspection to /context all, /doctor prompt-audit, and grok inspect](/blog/claude-md-vs-agents-md-vs-skill-md/instruction-triage-flow.png)
+
+Instruction files also go stale after big refactors. One renamed test script or moved folder turns a line in `AGENTS.md` into an outdated command that trips up every fresh session. After major changes, check **Memory files** in `/context all` to verify what Claude Code loaded at startup, run `/doctor prompt-audit` to spot stale or conflicting guidance, and use `grok inspect` in Grok Build to list discovered rule paths and approximate token counts (then run your build and test commands separately to confirm they still work). When Codex sessions start dropping rules mid-thread after compaction, our [Codex memory recovery guide](/blog/codex-memory) covers what to check.
+
+Third-party `SKILL.md` files carry the same risk as code dependencies. A community skill drops instructions and shell scripts into an agent that holds your filesystem and credential access. In Claude Code, a repo skill's `allowed-tools` grant can even apply during headless `-p` runs unless managed settings block it. Read the raw Markdown, scripts, and `allowed-tools` lines before installing an outside skill, and never put API keys or private URLs inside instruction files.
+
+## How Teams Coordinate Beyond Shared Instruction Files
+
+A lean `AGENTS.md`, a thin `@AGENTS.md` bridge in `CLAUDE.md`, and a shared skills folder take care of the shared rules committed in Git. Each tool loads those files according to its own path, precedence, and size limits, pulling from one maintained set of test commands, boundaries, and review playbooks instead of separate copies.
+
+Where those Markdown files stop helping is live work once teammates build in parallel across different tools. One engineer has Claude Code working through a migration, another updates API routes in Codex, and a third checks UI changes in Grok Build. Git holds your committed instructions, yet live decisions, failing test logs, rule updates after a refactor, and merge approvals still scatter across private terminals and side chats.
+
+Alook, an open-source workspace for teams and local agents, is built for that live handoff. Joining an Alook channel doesn't automatically sync local working trees or instruction files across machines, so Git stays your source of truth for `AGENTS.md` and `SKILL.md`. Instead, Alook brings teammates and their local coding agents into one shared room. Teams doing [multi agent collaboration with Claude Code and Codex](/blog/claude-code-and-codex-same-team) can use that thread to hand off tasks, flag a rule change, review diffs together, and approve sensitive steps in the open.
+
+You don't have to swap editors or rebuild your local environment. Your repositories and local logins stay on each machine, and our [supported agents directory](/agents) lists every tool that connects directly.
+
+## Frequently Asked Questions
+
+### Does Claude Code read AGENTS.md?
+
+Yes, from version 2.1.277 onward, when its built-in AGENTS.md plugin is enabled, Claude Code reads AGENTS.md automatically as long as no CLAUDE.md, .claude/CLAUDE.md, or CLAUDE.local.md exists in the working directory or any parent folder (your home ~/.claude/CLAUDE.md and managed files do not trigger that fallback check). When any of those project Claude files exist, Claude Code skips AGENTS.md unless you import it with @AGENTS.md or enable both via /config, user or managed settings, or --settings.
+
+### Do I still need CLAUDE.md if I have AGENTS.md?
+
+Not always. On current Claude Code versions, a single AGENTS.md file is enough when your team only needs shared project rules across tools. Keep a thin CLAUDE.md starting with @AGENTS.md when you need Claude-specific instructions or when developers use personal CLAUDE.local.md files that otherwise shadow AGENTS.md.
+
+### Should I link CLAUDE.md to AGENTS.md with an import or a symlink?
+
+Use an @AGENTS.md import on line one of CLAUDE.md for most teams. Imports work reliably on Windows without extra Git symlink settings, leave room for Claude-only notes below line one, and avoid symlinks altogether so you don't hit Claude Code's refusal to edit through a symlink.
+
+### Can Claude Code and Codex share the same SKILL.md folder?
+
+Not automatically, because Claude Code scans .claude/skills and ignores .agents/skills, while Codex and Antigravity scan .agents/skills and ignore .claude/skills. Keep canonical skills in .agents/skills and mirror or symlink them into .claude/skills, sticking to standard Agent Skills frontmatter fields so every runtime parses them reliably.
+
+### How is SKILL.md different from an MCP server?
+
+An MCP server connects a coding agent to external tools or data sources, such as databases, issue trackers, or APIs. A SKILL.md file provides on-demand workflow instructions telling the agent how and when to combine available tools, scripts, and checklists to finish a repeatable task.
+
+### Does Alook automatically sync AGENTS.md or SKILL.md across teammates' agents?
+
+No, joining an Alook channel does not sync local working trees or instruction files. Commit AGENTS.md and SKILL.md in Git as your repository source of truth, then connect each teammate's local coding agents into one shared Alook room for live task handoffs, diff reviews, and human approvals.
