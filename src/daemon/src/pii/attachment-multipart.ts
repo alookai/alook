@@ -3,11 +3,7 @@ import { PiiError } from "./evaluator.js";
 const MAX_MULTIPART_PARTS = 256;
 const MAX_PART_HEADER_BYTES = 16 * 1024;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const SINGLETON_PART_HEADERS = new Set([
-  "content-disposition",
-  "content-type",
-  "content-transfer-encoding",
-]);
+const SINGLETON_PART_HEADERS = new Set(["content-disposition", "content-type", "content-transfer-encoding"]);
 
 export interface ParsedHeaderParams {
   main: string;
@@ -97,36 +93,17 @@ function matchBoundaryLineEnd(
   boundaryEnd: number,
 ): { kind: "end"; epilogueStart: number } | { kind: "next"; partStart: number } | null {
   const len = buf.byteLength;
-  if (boundaryEnd + 1 < len && buf[boundaryEnd] === 0x2d && buf[boundaryEnd + 1] === 0x2d) {
-    let p = boundaryEnd + 2;
-    while (p < len && (buf[p] === 0x20 || buf[p] === 0x09)) p += 1;
-    if (p === len) return { kind: "end", epilogueStart: p };
-    if (p + 1 < len && buf[p] === 0x0d && buf[p + 1] === 0x0a) {
-      return { kind: "end", epilogueStart: p + 2 };
-    }
-    if (buf[p] === 0x0a) {
-      return { kind: "end", epilogueStart: p + 1 };
-    }
-    return null;
-  }
-  let p = boundaryEnd;
+  const isEnd = boundaryEnd + 1 < len && buf[boundaryEnd] === 0x2d && buf[boundaryEnd + 1] === 0x2d;
+  let p = isEnd ? boundaryEnd + 2 : boundaryEnd;
   while (p < len && (buf[p] === 0x20 || buf[p] === 0x09)) p += 1;
-  if (p + 1 < len && buf[p] === 0x0d && buf[p + 1] === 0x0a) {
-    return { kind: "next", partStart: p + 2 };
-  }
-  if (p < len && buf[p] === 0x0a) {
-    return { kind: "next", partStart: p + 1 };
-  }
-  return null;
-}
-
-function assertWhitespaceOnlyEpilogue(rawBody: Buffer, start: number): void {
-  for (let i = start; i < rawBody.byteLength; i += 1) {
-    const b = rawBody[i]!;
-    if (b !== 0x20 && b !== 0x09 && b !== 0x0d && b !== 0x0a) {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
-  }
+  if (isEnd && p === len) return { kind: "end", epilogueStart: p };
+  const afterNewline = p + 1 < len && buf[p] === 0x0d && buf[p + 1] === 0x0a
+    ? p + 2
+    : p < len && buf[p] === 0x0a
+      ? p + 1
+      : -1;
+  if (afterNewline === -1) return null;
+  return isEnd ? { kind: "end", epilogueStart: afterNewline } : { kind: "next", partStart: afterNewline };
 }
 
 function parsePartHeaders(
@@ -142,17 +119,11 @@ function parsePartHeaders(
 
   while (cursor < headerLimit) {
     let lineEnd = cursor;
-    while (lineEnd < headerLimit && rawBody[lineEnd] !== 0x0a && rawBody[lineEnd] !== 0x0d) {
-      lineEnd += 1;
-    }
-    if (lineEnd >= headerLimit) {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
+    while (lineEnd < headerLimit && rawBody[lineEnd] !== 0x0a && rawBody[lineEnd] !== 0x0d) lineEnd += 1;
+    if (lineEnd >= headerLimit) throw new PiiError("PII_INVALID_REQUEST");
     let nextCursor: number;
     if (rawBody[lineEnd] === 0x0d) {
-      if (lineEnd + 1 >= headerLimit || rawBody[lineEnd + 1] !== 0x0a) {
-        throw new PiiError("PII_INVALID_REQUEST");
-      }
+      if (lineEnd + 1 >= headerLimit || rawBody[lineEnd + 1] !== 0x0a) throw new PiiError("PII_INVALID_REQUEST");
       nextCursor = lineEnd + 2;
     } else {
       nextCursor = lineEnd + 1;
@@ -177,37 +148,28 @@ function parsePartHeaders(
     cursor = nextCursor;
   }
 
-  if (bodyStart === -1) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
+  if (bodyStart === -1) throw new PiiError("PII_INVALID_REQUEST");
   return { headers, extraHeaderValues, bodyStart };
 }
 
 export function parseMultipartFormData(rawBody: Buffer, contentType: string): ParsedMultipartPart[] {
   const { params, duplicateKeys } = parseHeaderParams(contentType);
-  if (duplicateKeys.has("boundary")) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
   const boundary = params.get("boundary");
-  if (!boundary || boundary.length > 70) {
+  if (duplicateKeys.has("boundary") || !boundary || boundary.length > 70) {
     throw new PiiError("PII_INVALID_REQUEST");
   }
 
   const delimiter = Buffer.from(`--${boundary}`, "latin1");
   const delimLen = delimiter.byteLength;
   const len = rawBody.byteLength;
-
   if (len < delimLen || !rawBody.subarray(0, delimLen).equals(delimiter)) {
     throw new PiiError("PII_INVALID_REQUEST");
   }
   const firstBoundary = matchBoundaryLineEnd(rawBody, delimLen);
-  if (!firstBoundary || firstBoundary.kind === "end") {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
+  if (!firstBoundary || firstBoundary.kind === "end") throw new PiiError("PII_INVALID_REQUEST");
 
   let partStart = firstBoundary.partStart;
   const parts: ParsedMultipartPart[] = [];
-
   while (partStart <= len) {
     let nextSearch = partStart;
     let partEnd = -1;
@@ -215,16 +177,12 @@ export function parseMultipartFormData(rawBody: Buffer, contentType: string): Pa
     while (nextSearch < len) {
       const idx = rawBody.indexOf(delimiter, nextSearch);
       if (idx === -1) throw new PiiError("PII_INVALID_REQUEST");
-      let candidateEnd = -1;
-      if (idx >= 2 && rawBody[idx - 2] === 0x0d && rawBody[idx - 1] === 0x0a) {
-        candidateEnd = idx - 2;
-      } else if (idx >= 1 && rawBody[idx - 1] === 0x0a) {
-        candidateEnd = idx - 1;
-      } else {
-        nextSearch = idx + 1;
-        continue;
-      }
-      const lineEnd = matchBoundaryLineEnd(rawBody, idx + delimLen);
+      const candidateEnd = idx >= 2 && rawBody[idx - 2] === 0x0d && rawBody[idx - 1] === 0x0a
+        ? idx - 2
+        : idx >= 1 && rawBody[idx - 1] === 0x0a
+          ? idx - 1
+          : -1;
+      const lineEnd = candidateEnd !== -1 ? matchBoundaryLineEnd(rawBody, idx + delimLen) : null;
       if (!lineEnd) {
         nextSearch = idx + 1;
         continue;
@@ -233,32 +191,24 @@ export function parseMultipartFormData(rawBody: Buffer, contentType: string): Pa
       nextState = lineEnd;
       break;
     }
-    if (!nextState) throw new PiiError("PII_INVALID_REQUEST");
-
-    if (parts.length >= MAX_MULTIPART_PARTS) {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
+    if (!nextState || parts.length >= MAX_MULTIPART_PARTS) throw new PiiError("PII_INVALID_REQUEST");
 
     const { headers, extraHeaderValues, bodyStart } = parsePartHeaders(rawBody, partStart, partEnd);
     const dispHeader = headers.get("content-disposition");
     const disp = dispHeader ? parseHeaderParams(dispHeader) : null;
-    if (disp && disp.duplicateKeys.size > 0) {
-      throw new PiiError("PII_INVALID_REQUEST");
-    }
     const partContentType = headers.get("content-type");
-    if (partContentType && parseHeaderParams(partContentType).duplicateKeys.has("charset")) {
+    if (
+      (disp && disp.duplicateKeys.size > 0)
+      || (partContentType && parseHeaderParams(partContentType).duplicateKeys.has("charset"))
+    ) {
       throw new PiiError("PII_INVALID_REQUEST");
     }
 
-    const name = disp?.params.get("name");
-    const filename = disp?.params.get("filename");
     const rawFilenameStar = disp?.params.get("filename*");
-    const filenameStar = rawFilenameStar !== undefined ? decodeRfc5987Value(rawFilenameStar) : undefined;
-
     parts.push({
-      name,
-      filename,
-      filenameStar,
+      name: disp?.params.get("name"),
+      filename: disp?.params.get("filename"),
+      filenameStar: rawFilenameStar !== undefined ? decodeRfc5987Value(rawFilenameStar) : undefined,
       contentType: partContentType,
       transferEncoding: headers.get("content-transfer-encoding")?.trim().toLowerCase(),
       extraHeaderValues,
@@ -266,15 +216,16 @@ export function parseMultipartFormData(rawBody: Buffer, contentType: string): Pa
     });
 
     if (nextState.kind === "end") {
-      assertWhitespaceOnlyEpilogue(rawBody, nextState.epilogueStart);
+      for (let i = nextState.epilogueStart; i < len; i += 1) {
+        const b = rawBody[i]!;
+        if (b !== 0x20 && b !== 0x09 && b !== 0x0d && b !== 0x0a) throw new PiiError("PII_INVALID_REQUEST");
+      }
       break;
     }
     partStart = nextState.partStart;
   }
 
-  if (parts.length === 0) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
+  if (parts.length === 0) throw new PiiError("PII_INVALID_REQUEST");
   return parts;
 }
 
@@ -282,8 +233,7 @@ export function collectFilenameScanStrings(part: ParsedMultipartPart, out: strin
   const pushName = (value: string | undefined) => {
     if (!value) return;
     out.push(value);
-    const basename = value.split(/[\\/]/).pop() ?? value;
-    let current = basename;
+    let current = value.split(/[\\/]/).pop() ?? value;
     let dot = current.lastIndexOf(".");
     while (dot > 0) {
       current = current.slice(0, dot);
@@ -292,7 +242,5 @@ export function collectFilenameScanStrings(part: ParsedMultipartPart, out: strin
     }
   };
   pushName(part.filename);
-  if (part.filenameStar && part.filenameStar !== part.filename) {
-    pushName(part.filenameStar);
-  }
+  if (part.filenameStar && part.filenameStar !== part.filename) pushName(part.filenameStar);
 }
