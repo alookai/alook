@@ -277,7 +277,7 @@ describe("community bots core routes", () => {
     mockListBotsForOwner.mockResolvedValue([
       { ...base, id: "bot-main-clones", name: "MainClones", presence: "online", statusEmoji: "⚡", statusText: "Working" },
       { ...base, id: "bot-custom", name: "CustomStatus", presence: "online", statusEmoji: "🎧", statusText: "Vibing" },
-      { ...base, id: "bot-clone-only", name: "CloneOnly", presence: "online", statusEmoji: "💤", statusText: "Idle" },
+      { ...base, id: "bot-stopping", name: "StoppingBot", presence: "online", statusEmoji: "🌙", statusText: "Wrapping up" },
       { ...base, id: "bot-idle", name: "IdleBot", presence: "online", statusEmoji: "💤", statusText: "Idle" },
       { ...base, id: "bot-offline", name: "OfflineBot", isActive: false, presence: "offline", statusEmoji: "⚡", statusText: "Working" },
     ])
@@ -297,7 +297,7 @@ describe("community bots core routes", () => {
             bots: {
               "bot-main-clones": { activityState: "running", workingClones: 2, totalClones: 3 },
               "bot-custom": { activityState: "running", workingClones: 0, totalClones: 0 },
-              "bot-clone-only": { activityState: "idle", workingClones: 1, totalClones: 2 },
+              "bot-stopping": { activityState: "stopping", workingClones: 0, totalClones: 0 },
               "bot-idle": { activityState: "idle", workingClones: 0, totalClones: 1 },
               "bot-offline": { activityState: "running", workingClones: 2, totalClones: 2 },
             },
@@ -307,7 +307,7 @@ describe("community bots core routes", () => {
     expect(liveBots.map(({ id, presence, status, parallelCount }) => ({ id, presence, status, parallelCount }))).toEqual([
       { id: "bot-main-clones", presence: "online", status: "working", parallelCount: 3 },
       { id: "bot-custom", presence: "online", status: "working", parallelCount: 1 },
-      { id: "bot-clone-only", presence: "online", status: "working", parallelCount: 1 },
+      { id: "bot-stopping", presence: "online", status: "working", parallelCount: 1 },
       { id: "bot-idle", presence: "online", status: "idle", parallelCount: 0 },
       { id: "bot-offline", presence: "offline", status: "offline", parallelCount: 0 },
     ])
@@ -316,7 +316,7 @@ describe("community bots core routes", () => {
     expect(fallbackBots.map(({ id, status, parallelCount }) => ({ id, status, parallelCount }))).toEqual([
       { id: "bot-main-clones", status: "working", parallelCount: 1 },
       { id: "bot-custom", status: "idle", parallelCount: 0 },
-      { id: "bot-clone-only", status: "idle", parallelCount: 0 },
+      { id: "bot-stopping", status: "working", parallelCount: 1 },
       { id: "bot-idle", status: "idle", parallelCount: 0 },
       { id: "bot-offline", status: "offline", parallelCount: 0 },
     ])

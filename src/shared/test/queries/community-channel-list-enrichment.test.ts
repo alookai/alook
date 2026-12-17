@@ -61,6 +61,7 @@ describe("community channel-list enrichment queries", () => {
     expect(Array.from(trimmed).length).toBe(CHANNEL_LIST_SNIPPET_MAX_CHARS);
     expect(trimmed.endsWith("…")).toBe(true);
     expect(formatChannelListSnippet("   ", "question", null)).toBe("[question]");
+    expect(formatChannelListSnippet("", "default", null, true)).toBe("[attachment]");
     expect(formatChannelListSnippet("", "default", '[{"kind":"page"}]')).toBe("[embed]");
     expect(formatChannelListSnippet("", "default", null)).toBe("");
   });
@@ -82,18 +83,29 @@ describe("community channel-list enrichment queries", () => {
     seedMsg(handle, "m3", "ch_read_mention", "u_alice", 3, "follow up\nline 2", "2026-01-02T00:03:00.000Z");
     seedMsg(handle, "m4", "ch_read_mention", "u_me", 4, "system receipt", "2026-01-02T00:04:00.000Z", { type: "system" });
     seedMsg(handle, "m5", "ch_read_mention", "u_me", 5, "deleted reply", "2026-01-02T00:04:30.000Z", { deletedAt: "2026-01-02T00:05:00.000Z" });
-    // 2. Replied mention -> unrepliedMention omitted, trailing message from Alice is unread=1
+    // 2. Replied mention + kind='reply' mention on seq 3 (must NOT re-trigger unrepliedMention!)
     seedMsg(handle, "r1", "ch_replied", "u_alice", 1, "hey @Gus#1813", "2026-01-02T00:01:00.000Z");
     seedMsg(handle, "r2", "ch_replied", "u_me", 2, "on it", "2026-01-02T00:02:00.000Z");
     seedMsg(handle, "r3", "ch_replied", "u_alice", 3, "thanks", "2026-01-02T00:03:00.000Z");
-    // 3. Server channel without read cursor -> counts only post-join non-system messages
-    seedMsg(handle, "f1", "ch_no_cursor", "u_alice", 1, "old", "2025-12-31T00:00:00.000Z");
+    // 3. Server channel without read cursor -> honors community_channel_member.added_at over joined_at (P1-5)
+    seedMsg(handle, "f1", "ch_no_cursor", "u_alice", 1, "pre-added", "2026-01-01T12:00:00.000Z");
     seedMsg(handle, "f2", "ch_no_cursor", "u_alice", 2, "new msg", "2026-01-02T00:01:00.000Z");
     seedMsg(handle, "f3", "ch_no_cursor", "u_alice", 3, "sys", "2026-01-02T00:02:00.000Z", { type: "system" });
-    // 4. DM without cursor + mention; 5. Work thread with assistant work_turn under owner's author_id
-    seedMsg(handle, "d1", "dm_1", "u_alice", 1, "DM hello", "2026-01-02T00:03:00.000Z");
-    seedMsg(handle, "w1", "wt_1", "u_bot", 1, "need @Gus#1813", "2026-01-02T00:03:00.000Z");
-    seedMsg(handle, "w2", "wt_1", "u_me", 2, "assistant reply", "2026-01-02T00:04:00.000Z", {
+    // 4. DM without cursor + attachment-only latest message from soft-deleted user (P2-2 & P2-6); 5. Work thread with pre-join msg + work_turn
+    handle.sqlite.exec(`
+      INSERT INTO user (id, name, email, emailVerified, discriminator, deletedAt, createdAt, updatedAt)
+      VALUES ('u_gone', 'OldUser', 'gone@example.test', 1, '9999', '2026-01-02T00:05:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+      INSERT INTO community_attachment (id, uploader_id, r2_key, filename, content_type, size, created_at)
+      VALUES ('att_1', 'u_gone', 'k/1.png', '1.png', 'image/png', 10, '2026-01-02T00:03:00.000Z');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+        ('cm_priv', 'ch_no_cursor', 'u_me', 'access', 'added', '2026-01-02T00:00:00.000Z'),
+        ('cm_wt', 'wt_1', 'u_me', 'access', 'added', '2026-01-02T00:02:00.000Z');
+    `);
+    seedMsg(handle, "d1", "dm_1", "u_gone", 1, "", "2026-01-02T00:03:00.000Z");
+    handle.sqlite.exec(`INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('d1', 'att_1', 0);`);
+    seedMsg(handle, "w0", "wt_1", "u_bot", 1, "pre-join msg", "2026-01-02T00:01:00.000Z");
+    seedMsg(handle, "w1", "wt_1", "u_bot", 2, "need @Gus#1813", "2026-01-02T00:03:00.000Z");
+    seedMsg(handle, "w2", "wt_1", "u_me", 3, "assistant reply", "2026-01-02T00:04:00.000Z", {
       clientNonce: "srv:work-turn:t1",
       embeds: JSON.stringify([{ kind: "work_turn", runtime: "claude" }]),
     });
@@ -102,8 +114,9 @@ describe("community channel-list enrichment queries", () => {
       INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
         ('mn_1', 'm2', 'u_me', 'mention', 1, '2026-01-02T00:02:00.000Z', 'ch_read_mention', 2),
         ('mn_2', 'r1', 'u_me', 'mention', 1, '2026-01-02T00:01:00.000Z', 'ch_replied', 1),
+        ('mn_2r', 'r3', 'u_me', 'reply', 0, '2026-01-02T00:03:00.000Z', 'ch_replied', 3),
         ('mn_3', 'd1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'dm_1', 1),
-        ('mn_4', 'w1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'wt_1', 1);
+        ('mn_4', 'w1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'wt_1', 2);
       INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES
         ('rs_1', 'u_me', 'ch_read_mention', '2026-01-02T00:03:00.000Z', 'm3', 3),
         ('rs_2', 'u_me', 'ch_replied', '2026-01-02T00:02:00.000Z', 'r2', 2);
@@ -127,10 +140,10 @@ describe("community channel-list enrichment queries", () => {
     expect(map.get("ch_empty")).toEqual({ unread: 0 });
     expect(map.get("dm_1")).toEqual({
       unread: 1, unrepliedMention: true, unrepliedMentionRef: "/.dm/Alice#0001#1",
-      last: { at: "2026-01-02T00:03:00.000Z", from: "@Alice#0001", text: "DM hello" },
+      last: { at: "2026-01-02T00:03:00.000Z", from: "Deleted user", text: "[attachment]" },
     });
     expect(map.get("wt_1")).toEqual({
-      unread: 2, unrepliedMention: true, unrepliedMentionRef: "/.work/wt_1#1",
+      unread: 2, unrepliedMention: true, unrepliedMentionRef: "/.work/wt_1#2",
       last: { at: "2026-01-02T00:04:00.000Z", from: "Work Agent (claude)", text: "assistant reply" },
     });
   });

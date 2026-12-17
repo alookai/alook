@@ -69,7 +69,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           const runtime = runtimeByBotId?.[bot.id]
           const mainWorking = online && (
             runtime?.activityState !== undefined
-              ? (runtime.activityState === "running" || runtime.activityState === "starting")
+              ? (runtime.activityState === "running" || runtime.activityState === "starting" || runtime.activityState === "stopping")
               : isBotActivityActive(bot.statusEmoji, bot.statusText)
           )
           const workingClones = online ? (runtime?.workingClones ?? 0) : 0

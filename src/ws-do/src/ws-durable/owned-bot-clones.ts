@@ -30,12 +30,7 @@ export type OwnedBotClonesState = {
 }
 
 export function createOwnedBotClonesState(): OwnedBotClonesState {
-  return {
-    hydrated: false,
-    hydratePromise: null,
-    byBotId: new Map(),
-    activityByBotId: new Map(),
-  }
+  return { hydrated: false, hydratePromise: null, byBotId: new Map(), activityByBotId: new Map() }
 }
 
 function parseOwnedBotClonesRecord(raw: unknown): Array<[string, readonly BotCloneSummary[]]> {
@@ -51,9 +46,7 @@ function parseOwnedBotClonesRecord(raw: unknown): Array<[string, readonly BotClo
         if (parsedClones.length >= MAX_AGENT_CLONE_SNAPSHOTS) break
       }
     }
-    if (parsedClones.length > 0) {
-      entries.push([botId, parsedClones])
-    }
+    if (parsedClones.length > 0) entries.push([botId, parsedClones])
   }
   return entries
 }
@@ -65,9 +58,7 @@ function parseOwnedBotActivityRecord(raw: unknown): Array<[string, AgentActivity
   )
 }
 
-export async function ensureOwnedBotClonesHydrated(
-  context: WsDurableContext,
-): Promise<OwnedBotClonesState | null> {
+export async function ensureOwnedBotClonesHydrated(context: WsDurableContext): Promise<OwnedBotClonesState | null> {
   const state = context.ownedBotClones
   if (!state) return null
   if (state.hydrated) return state
@@ -80,14 +71,10 @@ export async function ensureOwnedBotClonesHydrated(
           storage.get<Record<string, unknown>>(OWNED_BOT_ACTIVITY_KEY),
         ])
         for (const [botId, clones] of parseOwnedBotClonesRecord(storedClones)) {
-          if (!state.byBotId.has(botId)) {
-            setBoundedMapEntry(state.byBotId, botId, clones, MAX_OWNED_BOT_CLONES_ENTRIES)
-          }
+          if (!state.byBotId.has(botId)) setBoundedMapEntry(state.byBotId, botId, clones, MAX_OWNED_BOT_CLONES_ENTRIES)
         }
         for (const [botId, activity] of parseOwnedBotActivityRecord(storedActivity)) {
-          if (!state.activityByBotId.has(botId)) {
-            setBoundedMapEntry(state.activityByBotId, botId, activity, MAX_OWNED_BOT_CLONES_ENTRIES)
-          }
+          if (!state.activityByBotId.has(botId)) setBoundedMapEntry(state.activityByBotId, botId, activity, MAX_OWNED_BOT_CLONES_ENTRIES)
         }
       }
       state.hydrated = true
@@ -124,6 +111,25 @@ export async function persistOwnedBotClones(context: WsDurableContext, state: Ow
 
 export async function persistOwnedBotActivity(context: WsDurableContext, state: OwnedBotClonesState): Promise<void> {
   await persistOwnedBotMap(context, OWNED_BOT_ACTIVITY_KEY, state.activityByBotId, "owned_bot_activity_persist_failed")
+}
+
+export async function clearOwnedBotActivityInUserDo(
+  context: WsDurableContext,
+  ownerUserId: string,
+  botIds: readonly string[],
+): Promise<void> {
+  if (!ownerUserId || botIds.length === 0) return
+  try {
+    const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + ownerUserId))
+    const resp = await userStub.fetch(new Request("http://internal/owned-bot-activity", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: [...botIds], state: null }),
+    }))
+    void resp.body?.cancel()
+  } catch (err) {
+    context.log.warn("owned_bot_activity_clear_failed", { ownerUserId, err: String(err) })
+  }
 }
 
 export function summarizeOwnedBotRuntime(state: OwnedBotClonesState): Record<string, OwnedBotRuntimeEntry> {

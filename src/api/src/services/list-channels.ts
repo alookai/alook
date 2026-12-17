@@ -233,11 +233,27 @@ export async function listChildThreadsForCli(
   }
 
   const isForum = parent.type === "forum"
-  const [rawChildren, parentCategory] = await Promise.all([
-    retry(() => queries.communityChannel.listChildChannels(db, parent.id, { archived: false, type: "thread", limit: isForum ? Math.min(limit * 2, 200) : limit })),
+  const pageSize = isForum ? Math.min(Math.max(limit * 2, 50), 100) : limit
+  const [firstPage, parentCategory] = await Promise.all([
+    retry(() => queries.communityChannel.listChildChannels(db, parent.id, { archived: false, type: "thread", limit: pageSize })),
     parent.categoryId ? retry(() => queries.communityCategory.getCategory(db, parent.categoryId!)) : Promise.resolve(null),
   ])
-  const bounded = (await filterUnarchivedForumThreads(db, rawChildren, () => isForum)).slice(0, limit)
+  const visible = await filterUnarchivedForumThreads(db, firstPage, () => isForum)
+  if (isForum && visible.length < limit && firstPage.length === pageSize) {
+    let page = firstPage
+    for (let round = 1; round < 5 && visible.length < limit && page.length === pageSize; round += 1) {
+      const tail = page[page.length - 1]!
+      page = await retry(() => queries.communityChannel.listChildChannels(db, parent.id, {
+        archived: false,
+        type: "thread",
+        limit: pageSize,
+        cursor: { activityAt: tail.lastMessageAt ?? tail.createdAt, id: tail.id },
+      }))
+      if (page.length === 0) break
+      visible.push(...(await filterUnarchivedForumThreads(db, page, () => true)))
+    }
+  }
+  const bounded = visible.slice(0, limit)
   if (bounded.length === 0) return { ok: true, channels: [] }
 
   const openerIds = bounded.map((c) => c.parentMessageId).filter((id): id is string => Boolean(id))
@@ -304,7 +320,12 @@ export async function listGlobalRecentChannelsForCli(
 
   const readableDmSet = new Set(readableDmIds)
   const groupDmById = new Map(groupDms.map((g) => [g.id, g]))
-  const visibleAnchorIds = [...visibleTopLevelById.keys(), ...groupDmById.keys(), ...readableDmSet]
+  const visibleAnchorIds = [
+    ...visibleTopLevelById.keys(),
+    ...groupDmById.keys(),
+    ...readableDmSet,
+    ...workThreads.map((wt) => wt.channelId),
+  ]
   const unreadMentions = visibleAnchorIds.length > 0
     ? await retry(() => queries.communityMention.listUnreadMentions(db, userId, { limit, visibleAnchorChannelIds: visibleAnchorIds }))
     : []

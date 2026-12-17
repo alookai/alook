@@ -1774,7 +1774,17 @@ describe("current socket frame version admission", () => {
     })
 
     expect((await postActivity(wokenDurable, "running")).status).toBe(200)
+    // Clone-to-zero clears clones WITHOUT wiping main-bot live activityState (P1-4c)
     expect((await postClones(wokenDurable, [])).status).toBe(200)
+    await expect((await wokenDurable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))).json()).resolves.toEqual({
+      bots: { bot_live: { activityState: "running", workingClones: 0, totalClones: 0 } },
+    })
+    // Explicit batch clear removes activityState cleanly
+    expect((await wokenDurable.fetch(new Request("http://internal/owned-bot-activity", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: ["bot_live"], state: null }),
+    }))).status).toBe(200)
     await expect((await wokenDurable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))).json()).resolves.toEqual({
       bots: {},
     })

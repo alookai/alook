@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityChannel,
@@ -18,6 +18,7 @@ import { WORK_TURN_NONCE_PREFIX } from "../../../community/work-threads";
 import { formatAgentSender } from "./agent-notice-ref";
 
 export const CHANNEL_LIST_SNIPPET_MAX_CHARS = 160;
+const UNREAD_SCAN_WINDOW = 200;
 const WORK_TURN_NONCE_GLOB = `${WORK_TURN_NONCE_PREFIX}*`;
 
 export interface ChannelListEnrichTarget {
@@ -64,9 +65,18 @@ const activeThreadJoinCond = (idCol: unknown) =>
     isNotNull(communityChannel.parentChannelId),
   );
 
-export function formatChannelListSnippet(content: string, type?: string | null, embeds?: string | null): string {
+export function formatChannelListSnippet(
+  content: string,
+  type?: string | null,
+  embeds?: string | null,
+  hasAttachment = false,
+): string {
   const normalized = content.replace(/\s+/g, " ").trim();
-  if (!normalized) return type === "question" ? "[question]" : embeds && embeds !== "[]" ? "[embed]" : "";
+  if (!normalized) {
+    if (type === "question") return "[question]";
+    if (hasAttachment) return "[attachment]";
+    return embeds && embeds !== "[]" ? "[embed]" : "";
+  }
   const chars = Array.from(normalized);
   return chars.length <= CHANNEL_LIST_SNIPPET_MAX_CHARS
     ? normalized
@@ -89,8 +99,8 @@ function isOwnReplyMessage(
 }
 
 /**
- * Batch-enriches a bounded list of authorized channels with `last`, `unread`, and
- * `unrepliedMention` / `unrepliedMentionRef` using `json_each` + indexed seeks only.
+ * Batch-enriches a bounded list of authorized channels with `last`, bounded `unread`,
+ * and `unrepliedMention` / `unrepliedMentionRef` using `json_each` + indexed seeks only.
  */
 export async function enrichChannelListMetadata(
   db: Database,
@@ -122,10 +132,13 @@ export async function enrichChannelListMetadata(
       content: communityMessage.content, type: communityMessage.type, embeds: communityMessage.embeds,
       clientNonce: communityMessage.clientNonce, authorId: communityMessage.authorId,
       authorName: user.name, authorDiscriminator: user.discriminator,
+      hasAttachment: sql<number | null>`(
+        SELECT 1 FROM community_message_attachment AS ma WHERE ma.message_id = ${communityMessage.id} LIMIT 1
+      )`.as("has_attachment"),
     })
     .from(latestSeqSub)
     .innerJoin(communityMessage, and(eq(communityMessage.channelId, latestSeqSub.channelId), eq(communityMessage.seq, latestSeqSub.latestSeq)))
-    .leftJoin(user, eq(user.id, communityMessage.authorId));
+    .leftJoin(user, and(eq(user.id, communityMessage.authorId), isNull(user.deletedAt)));
 
   const mentionIds = jsonTextSet(db, channelIds).as("cl_mention_ids");
   const latestMentionsQuery = db
@@ -134,8 +147,9 @@ export async function enrichChannelListMetadata(
       latestMentionSeq: sql<number | null>`(
         SELECT cm.message_seq FROM community_mention AS cm
         INNER JOIN community_message AS mm ON mm.id = cm.message_id
-        WHERE cm.user_id = ${userId} AND cm.channel_id = ${mentionIds.value} AND cm.message_seq IS NOT NULL
-          AND mm.deleted_at IS NULL AND COALESCE(mm.type, 'default') != 'system' AND mm.author_id != ${userId}
+        WHERE cm.user_id = ${userId} AND cm.channel_id = ${mentionIds.value} AND cm.kind = 'mention'
+          AND cm.message_seq IS NOT NULL AND mm.deleted_at IS NULL
+          AND COALESCE(mm.type, 'default') != 'system' AND mm.author_id != ${userId}
         ORDER BY cm.message_seq DESC LIMIT 1
       )`.as("latest_mention_seq"),
     })
@@ -147,12 +161,21 @@ export async function enrichChannelListMetadata(
       channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
       channelType: communityChannel.type, creatorId: communityChannel.creatorId, serverId: communityChannel.serverId,
       readStateId: sql<string | null>`${communityReadState.id}`.as("read_state_id"),
-      lastReadSeq: communityReadState.lastReadSeq, nextSeq: communityMessageSeq.nextSeq, joinedAt: communityServerMember.joinedAt,
+      lastReadSeq: communityReadState.lastReadSeq, nextSeq: communityMessageSeq.nextSeq,
+      addedAt: communityChannelMember.addedAt, joinedAt: communityServerMember.joinedAt,
     })
     .from(cursorIds)
     .innerJoin(communityChannel, eq(communityChannel.id, cursorIds.value))
     .leftJoin(communityReadState, and(eq(communityReadState.userId, userId), eq(communityReadState.channelId, communityChannel.id)))
     .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, communityChannel.id))
+    .leftJoin(
+      communityChannelMember,
+      and(
+        eq(communityChannelMember.channelId, communityChannel.id),
+        eq(communityChannelMember.userId, userId),
+        sql`${communityChannelMember.relation} = 'access'`,
+      ),
+    )
     .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, userId)));
 
   const [latestRows, mentionRows, cursorRows] = await runBatch(db, [latestMessagesQuery, latestMentionsQuery, cursorsQuery]);
@@ -161,35 +184,38 @@ export async function enrichChannelListMetadata(
   const latestMentionSeqByChannel = new Map<string, number>();
   for (const r of mentionRows) if (r.latestMentionSeq != null) latestMentionSeqByChannel.set(r.channelId, Number(r.latestMentionSeq));
 
-  const unreadCursorIds: string[] = [];
-  const unreadServerNoCursorIds: string[] = [];
-  const mentionReplyCheckIds: string[] = [];
+  const unreadSpecs: Array<{ c: string; lo: number; hi: number; at: string }> = [];
+  const mentionReplySpecs: Array<{ c: string; m: number; hi: number }> = [];
   const confirmedUnreplied = new Map<string, number>();
 
   for (const channelId of channelIds) {
     const latest = latestByChannel.get(channelId);
     if (!latest) continue;
     const cursor = cursorByChannel.get(channelId);
+    const channelType = cursor?.channelType ?? targetById.get(channelId)!.type;
     const lastReadSeq = cursor?.lastReadSeq ?? 0;
 
     if (cursor?.readStateId) {
-      if (latest.seq > lastReadSeq && (cursor.nextSeq == null || cursor.nextSeq > lastReadSeq)) unreadCursorIds.push(channelId);
-    } else if (cursor?.serverId) {
-      if (!cursor.joinedAt || latest.createdAt > cursor.joinedAt) unreadServerNoCursorIds.push(channelId);
+      if (latest.seq > lastReadSeq && (cursor.nextSeq == null || cursor.nextSeq > lastReadSeq)) {
+        unreadSpecs.push({ c: channelId, lo: Math.max(lastReadSeq, latest.seq - UNREAD_SCAN_WINDOW), hi: latest.seq, at: "" });
+      }
     } else if (latest.seq > 0) {
-      unreadCursorIds.push(channelId);
+      const joinBaseline = channelType === "dm" ? "" : (cursor?.addedAt ?? cursor?.joinedAt ?? "");
+      if (!joinBaseline || latest.createdAt > joinBaseline) {
+        unreadSpecs.push({ c: channelId, lo: Math.max(0, latest.seq - UNREAD_SCAN_WINDOW), hi: latest.seq, at: joinBaseline });
+      }
     }
 
     const mentionSeq = latestMentionSeqByChannel.get(channelId);
     if (mentionSeq !== undefined) {
-      const own = isOwnReplyMessage(latest, userId, cursor?.channelType ?? targetById.get(channelId)!.type, cursor?.creatorId ?? null);
+      const own = isOwnReplyMessage(latest, userId, channelType, cursor?.creatorId ?? null);
       if (!own && latest.seq === mentionSeq) confirmedUnreplied.set(channelId, mentionSeq);
-      else if (!own && latest.seq > mentionSeq) mentionReplyCheckIds.push(channelId);
+      else if (!own && latest.seq > mentionSeq) mentionReplySpecs.push({ c: channelId, m: mentionSeq, hi: latest.seq });
     }
   }
 
   const wave2: BatchItem<"sqlite">[] = [];
-  const unreadResultIndices: number[] = [];
+  let unreadIdx = -1;
   let mentionReplyIdx = -1;
   const liveMsgCond = and(isNull(communityMessage.deletedAt), sql`COALESCE(${communityMessage.type}, 'default') != 'system'`);
   const unreadSenderCond = or(
@@ -197,71 +223,74 @@ export async function enrichChannelListMetadata(
     and(eq(communityChannel.type, "work_thread"), eq(communityChannel.creatorId, userId), sql`${communityMessage.clientNonce} GLOB ${WORK_TURN_NONCE_GLOB}`),
   );
 
-  if (unreadCursorIds.length > 0) {
-    unreadResultIndices.push(wave2.length);
-    const idSet = jsonTextSet(db, unreadCursorIds).as("cl_unread_cursor_ids");
+  if (unreadSpecs.length > 0) {
+    unreadIdx = wave2.length;
+    const specSet = db
+      .select({
+        channelId: sql<string>`CAST(json_extract(value, '$.c') AS TEXT)`.as("spec_channel_id"),
+        minSeq: sql<number>`CAST(json_extract(value, '$.lo') AS INTEGER)`.as("spec_min_seq"),
+        maxSeq: sql<number>`CAST(json_extract(value, '$.hi') AS INTEGER)`.as("spec_max_seq"),
+        afterAt: sql<string>`CAST(json_extract(value, '$.at') AS TEXT)`.as("spec_after_at"),
+      })
+      .from(sql`json_each(${JSON.stringify(unreadSpecs)})`)
+      .as("cl_unread_specs");
     wave2.push(
       db.select({ channelId: communityChannel.id, unreadCount: sql<number>`COUNT(*)`.mapWith(Number).as("unread_count") })
-        .from(idSet)
-        .innerJoin(communityChannel, eq(communityChannel.id, idSet.value))
-        .leftJoin(communityReadState, and(eq(communityReadState.userId, userId), eq(communityReadState.channelId, communityChannel.id)))
+        .from(specSet)
+        .innerJoin(communityChannel, eq(communityChannel.id, specSet.channelId))
         .innerJoin(communityMessage, and(
           eq(communityMessage.channelId, communityChannel.id),
-          gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+          gt(communityMessage.seq, specSet.minSeq),
+          lte(communityMessage.seq, specSet.maxSeq),
+          gt(communityMessage.createdAt, specSet.afterAt),
           liveMsgCond, unreadSenderCond,
         ))
         .groupBy(communityChannel.id),
     );
   }
 
-  if (unreadServerNoCursorIds.length > 0) {
-    unreadResultIndices.push(wave2.length);
-    const idSet = jsonTextSet(db, unreadServerNoCursorIds).as("cl_unread_server_ids");
-    wave2.push(
-      db.select({ channelId: communityChannel.id, unreadCount: sql<number>`COUNT(*)`.mapWith(Number).as("unread_count") })
-        .from(idSet)
-        .innerJoin(communityChannel, eq(communityChannel.id, idSet.value))
-        .innerJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, userId)))
-        .innerJoin(communityMessage, and(
-          eq(communityMessage.channelId, communityChannel.id),
-          gt(communityMessage.createdAt, communityServerMember.joinedAt),
-          liveMsgCond, ne(communityMessage.authorId, userId),
-        ))
-        .groupBy(communityChannel.id),
-    );
-  }
-
-  if (mentionReplyCheckIds.length > 0) {
+  if (mentionReplySpecs.length > 0) {
     mentionReplyIdx = wave2.length;
-    const idSet = jsonTextSet(db, mentionReplyCheckIds).as("cl_mention_reply_ids");
+    const replySpecSet = db
+      .select({
+        channelId: sql<string>`CAST(json_extract(value, '$.c') AS TEXT)`.as("reply_channel_id"),
+        mentionSeq: sql<number>`CAST(json_extract(value, '$.m') AS INTEGER)`.as("reply_mention_seq"),
+        maxSeq: sql<number>`CAST(json_extract(value, '$.hi') AS INTEGER)`.as("reply_max_seq"),
+      })
+      .from(sql`json_each(${JSON.stringify(mentionReplySpecs)})`)
+      .as("cl_mention_reply_specs");
     wave2.push(
       db.select({
         channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
         replySeq: sql<number | null>`(
           SELECT rm.seq FROM community_message AS rm
-          WHERE rm.channel_id = ${communityChannel.id} AND rm.deleted_at IS NULL
-            AND COALESCE(rm.type, 'default') != 'system' AND rm.author_id = ${userId}
+          WHERE rm.channel_id = ${communityChannel.id}
+            AND rm.seq > ${replySpecSet.mentionSeq}
+            AND rm.seq <= ${replySpecSet.maxSeq}
+            AND rm.deleted_at IS NULL
+            AND COALESCE(rm.type, 'default') != 'system'
+            AND rm.author_id = ${userId}
             AND NOT (${communityChannel.type} = 'work_thread' AND ${communityChannel.creatorId} = ${userId} AND rm.client_nonce GLOB ${WORK_TURN_NONCE_GLOB})
           ORDER BY rm.seq DESC LIMIT 1
         )`.as("reply_seq"),
       })
-        .from(idSet)
-        .innerJoin(communityChannel, eq(communityChannel.id, idSet.value)),
+        .from(replySpecSet)
+        .innerJoin(communityChannel, eq(communityChannel.id, replySpecSet.channelId)),
     );
   }
 
   const unreadByChannel = new Map<string, number>();
   if (wave2.length > 0) {
     const wave2Results = await runBatchDynamic(db, wave2);
-    for (const idx of unreadResultIndices) {
-      for (const row of wave2Results[idx] as Array<{ channelId: string; unreadCount: number }>) {
+    if (unreadIdx >= 0) {
+      for (const row of wave2Results[unreadIdx] as Array<{ channelId: string; unreadCount: number }>) {
         unreadByChannel.set(row.channelId, Number(row.unreadCount ?? 0));
       }
     }
     if (mentionReplyIdx >= 0) {
       for (const row of wave2Results[mentionReplyIdx] as Array<{ channelId: string; replySeq: number | null }>) {
         const mentionSeq = latestMentionSeqByChannel.get(row.channelId);
-        if (mentionSeq !== undefined && Number(row.replySeq ?? 0) <= mentionSeq) confirmedUnreplied.set(row.channelId, mentionSeq);
+        if (mentionSeq !== undefined && row.replySeq == null) confirmedUnreplied.set(row.channelId, mentionSeq);
       }
     }
   }
@@ -279,7 +308,7 @@ export async function enrichChannelListMetadata(
               : undefined,
             parseRawEmbedsArray(latest.embeds),
           ),
-          text: formatChannelListSnippet(latest.content, latest.type, latest.embeds),
+          text: formatChannelListSnippet(latest.content, latest.type, latest.embeds, Boolean(latest.hasAttachment)),
         }
       : undefined;
     const unrepliedMentionRef = unrepliedSeq !== undefined ? formatCanonicalMessageRef(target.ref, unrepliedSeq) : undefined;

@@ -130,6 +130,9 @@ export function hasLocalRefInQuery(requestUrl: URL): boolean {
   for (const target of requestUrl.searchParams.getAll("target")) {
     if (isLocalRef(target)) return true;
   }
+  for (const channel of requestUrl.searchParams.getAll("channel")) {
+    if (isLocalRef(channel)) return true;
+  }
   for (const server of requestUrl.searchParams.getAll("server")) {
     const clean = server.trim();
     if (LOCAL_SERVER_QUERY_RE.test(clean) || isLocalRef(clean)) return true;

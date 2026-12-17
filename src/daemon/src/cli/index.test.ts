@@ -1376,23 +1376,20 @@ describe("channel list", () => {
     expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/demo#1234/issues", limit: 25 }));
   });
 
-  it("rejects mutually exclusive --server + --channel without an API call", async () => {
+  it("rejects mutually exclusive, empty, or invalid --server / --channel / --limit flags without an API call", async () => {
     const listChannelsSpy = vi.fn(async () => ({ channels: [] }));
     setApiForTesting(stubApi({ listChannels: listChannelsSpy }));
-    await main(["channel", "list", "--server", ".dm", "--channel", "/demo#1234/issues"]);
-    expect(parseEnvelope(cap.lines())).toEqual({
-      error: "channel list: --server and --channel are mutually exclusive",
-    });
-    expect(listChannelsSpy).not.toHaveBeenCalled();
-  });
-
-  it("rejects out-of-range --limit without an API call", async () => {
-    const listChannelsSpy = vi.fn(async () => ({ channels: [] }));
-    setApiForTesting(stubApi({ listChannels: listChannelsSpy }));
-    await main(["channel", "list", "--limit", "500"]);
-    expect(parseEnvelope(cap.lines())).toEqual({
-      error: "channel list: --limit must be an integer between 1 and 100",
-    });
+    for (const [args, expectedError] of [
+      [["channel", "list", "--server", ".dm", "--channel", "/demo#1234/issues"], "channel list: --server and --channel are mutually exclusive"],
+      [["channel", "list", "--server", ""], "channel list: --server cannot be empty"],
+      [["channel", "list", "--channel", ""], "channel list: --channel cannot be empty"],
+      [["channel", "list", "--server", ".dm", "--limit", "5"], "channel list: --limit cannot be combined with --server"],
+      [["channel", "list", "--limit", "500"], "channel list: --limit must be an integer between 1 and 100"],
+    ] as const) {
+      const before = cap.lines().length;
+      await main([...args]);
+      expect(parseEnvelope(cap.lines().slice(before))).toEqual({ error: expectedError });
+    }
     expect(listChannelsSpy).not.toHaveBeenCalled();
   });
 

@@ -829,10 +829,11 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("syncs /owned-bot-activity on active bot state transitions (including custom status) and deduplicates unchanged heartbeats", async () => {
-        const { durable } = createMachineDO()
+        const { durable, getWebSockets } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
         mockGetProfile.mockResolvedValue({ statusEmoji: "🎨", statusText: "Painting" })
-        const ws = createMachineSocket({ userId: "u_owner" })
+        const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
         const activityPosts = async () => {
           const out: Array<Record<string, unknown>> = []
           for (const [req] of mockStubFetch.mock.calls) {
@@ -853,6 +854,32 @@ describe("WebSocketDurableObject", () => {
 
         await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "idle" }))
         expect(await activityPosts()).toEqual([{ botId: "bot_1", state: "idle" }])
+
+        // P1-4(b): cold cache miss must NOT suppress null clear for an inactive bot; 2nd identical frame IS deduplicated
+        mockStubFetch.mockClear()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: false })
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_inactive", state: "running" }))
+        expect(await activityPosts()).toEqual([{ botId: "bot_inactive", state: null }])
+        mockStubFetch.mockClear()
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_inactive", state: "running" }))
+        expect(await activityPosts()).toEqual([])
+
+        // P1-4(a): reconnect ready reconciles non-running cached bots by clearing stale owned-bot-activity
+        mockStubFetch.mockClear()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "agent_activity", agentId: "bot_stopped", state: "running" }))
+        mockStubFetch.mockClear()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: { id: "cm_1", userId: "u_owner", status: "online", availableRuntimes: [{ id: "codex-cli" }], daemonVersion: "0.1.80" },
+          priorStatus: "online",
+          priorAvailableRuntimes: [{ id: "codex-cli" }],
+          priorDaemonVersion: "0.1.80",
+        })
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "ready", hostname: "host-1", platform: "darwin", arch: "arm64", daemonVersion: "0.1.80",
+          runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: ["bot_1"],
+        }))
+        expect(await activityPosts()).toContainEqual({ botIds: ["bot_inactive", "bot_stopped"], state: null })
       })
 
       it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {

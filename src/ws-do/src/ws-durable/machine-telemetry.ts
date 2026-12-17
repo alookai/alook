@@ -421,7 +421,6 @@ export async function handleActivityFrame(
   })
   if (boundActivityBinding) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
-    let clonesCleared = false
     if (validClones !== undefined) {
       const effectiveClones = activeBinding.isActive ? validClones : []
       if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, frameNowMs)) {
@@ -435,7 +434,6 @@ export async function handleActivityFrame(
             clones,
           })
           if (delivered) {
-            if (clones.length === 0) clonesCleared = true
             context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones, frameNowMs)
           }
         } catch (err) {
@@ -444,10 +442,7 @@ export async function handleActivityFrame(
       }
     }
     const effectiveActivityState = activeBinding.isActive ? state : null
-    if (
-      (clonesCleared && effectiveActivityState !== null)
-      || !context.telemetryCache?.shouldSkipActivityState(identity.machineId, agentId, effectiveActivityState)
-    ) {
+    if (!context.telemetryCache?.shouldSkipActivityState(identity.machineId, agentId, effectiveActivityState)) {
       try {
         const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + identity.userId))
         const resp = await userStub.fetch(new Request("http://internal/owned-bot-activity", {

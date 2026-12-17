@@ -252,8 +252,6 @@ export async function handleUserFetch(
         const clonesByBotId = clonesState.byBotId
         const existing = clonesByBotId.get(event.event.botId)
         if (event.event.clones.length === 0) {
-          const clearedActivity = clonesState.activityByBotId.delete(event.event.botId)
-          if (clearedActivity) await persistOwnedBotActivity(context, clonesState)
           if (!existing) return jsonResponse({ sent: 0 }, 200)
           clonesByBotId.delete(event.event.botId)
         } else {
@@ -294,16 +292,18 @@ export async function handleUserFetch(
   }
 
   if (url.pathname === "/owned-bot-activity" && request.method === "POST") {
-    let body: { botId?: unknown; state?: unknown }
+    let body: { botId?: unknown; botIds?: unknown; state?: unknown }
     try {
-      body = (await request.json()) as { botId?: unknown; state?: unknown }
+      body = (await request.json()) as { botId?: unknown; botIds?: unknown; state?: unknown }
     } catch {
       return jsonResponse({ error: "invalid json" }, 400)
     }
-    const botId = typeof body.botId === "string" && body.botId.length > 0 ? body.botId : null
+    const ids = Array.isArray(body.botIds)
+      ? body.botIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : typeof body.botId === "string" && body.botId.length > 0 ? [body.botId] : []
     const nextState = body.state === null ? null : isValidAgentActivityState(body.state) ? body.state : undefined
-    if (!botId || nextState === undefined) {
-      return jsonResponse({ error: !botId ? "botId required" : "invalid activity state" }, 400)
+    if (ids.length === 0 || nextState === undefined) {
+      return jsonResponse({ error: ids.length === 0 ? "botId required" : "invalid activity state" }, 400)
     }
     let runtimeState: OwnedBotClonesState | null
     try {
@@ -313,10 +313,15 @@ export async function handleUserFetch(
       return jsonResponse({ error: "owned bot activity storage unavailable" }, 503)
     }
     if (runtimeState) {
-      const changed = nextState === null
-        ? runtimeState.activityByBotId.delete(botId)
-        : runtimeState.activityByBotId.get(botId) !== nextState
-          && (setBoundedMapEntry(runtimeState.activityByBotId, botId, nextState, MAX_OWNED_BOT_CLONES_ENTRIES), true)
+      let changed = false
+      for (const botId of ids) {
+        if (nextState === null) {
+          if (runtimeState.activityByBotId.delete(botId)) changed = true
+        } else if (runtimeState.activityByBotId.get(botId) !== nextState) {
+          setBoundedMapEntry(runtimeState.activityByBotId, botId, nextState, MAX_OWNED_BOT_CLONES_ENTRIES)
+          changed = true
+        }
+      }
       if (changed) await persistOwnedBotActivity(context, runtimeState)
     }
     return Response.json({ ok: true })

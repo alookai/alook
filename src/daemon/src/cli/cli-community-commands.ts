@@ -169,8 +169,17 @@ async function cmdChannelList(opts: Record<string, unknown>): Promise<unknown> {
   const agent = agentId(opts);
   const server = typeof opts.server === "string" ? opts.server.trim() : undefined;
   const channel = typeof opts.channel === "string" ? opts.channel.trim() : undefined;
+  if (opts.server !== undefined && !server) {
+    throw new CliError("channel list: --server cannot be empty");
+  }
+  if (opts.channel !== undefined && !channel) {
+    throw new CliError("channel list: --channel cannot be empty");
+  }
   if (server && channel) {
     throw new CliError("channel list: --server and --channel are mutually exclusive");
+  }
+  if (server && opts.limit !== undefined) {
+    throw new CliError("channel list: --limit cannot be combined with --server");
   }
   let limit: number | undefined;
   if (opts.limit !== undefined) {

@@ -242,7 +242,7 @@ export class MachineTelemetryCache {
     state: AgentActivityState | null,
   ): boolean {
     const key = `${machineId}\u0000${agentId}`
-    if (!this.activityStates.has(key)) return state === null
+    if (!this.activityStates.has(key)) return false
     return this.activityStates.get(key) === state
   }
 
@@ -255,11 +255,16 @@ export class MachineTelemetryCache {
     setBoundedMapEntry(this.activityStates, key, state, this.maxEntries)
   }
 
-  clearActivityForMachine(machineId: string): void {
+  clearActivityForMachine(machineId: string): string[] {
     const prefix = `${machineId}\u0000`
+    const cleared: string[] = []
     for (const key of this.activityStates.keys()) {
-      if (key.startsWith(prefix)) this.activityStates.delete(key)
+      if (key.startsWith(prefix)) {
+        this.activityStates.delete(key)
+        cleared.push(key.slice(prefix.length))
+      }
     }
+    return cleared
   }
 
   invalidateAgent(agentId: string): void {
