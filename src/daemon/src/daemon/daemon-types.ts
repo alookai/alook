@@ -1,10 +1,13 @@
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
-import type {
-  DiagnosticCollectCommand,
-  MachineUpdateRuntimeCommand,
-  RuntimeInstallMethod,
-  RuntimeUpdateCapability,
+import {
+  formatHandle,
+  makeRuntimeConfig,
+  resolveModelConfig,
+  type DiagnosticCollectCommand,
+  type MachineUpdateRuntimeCommand,
+  type RuntimeInstallMethod,
+  type RuntimeUpdateCapability,
 } from "@alook/shared";
 import type { AgentBackend } from "../drivers/index.js";
 import { syncWorkspaceGuides } from "../drivers/workspace-guides.js";
@@ -219,6 +222,17 @@ export function isAgentBusy(agent: AgentState | undefined): boolean {
     || isActivelyWorking(agent)
     || (agent.status === "running" && agent.sessionActivity !== undefined && agent.sessionActivity.status !== "idle")
   );
+}
+
+export function buildBotRuntimeConfig(bot: Omit<DaemonBot, "id"> & { runtime: string }): RuntimeConfig {
+  return makeRuntimeConfig({
+    runtime: bot.runtime,
+    model: resolveModelConfig(bot.modelName ?? null),
+    reasoningEffort: bot.reasoningEffort ?? undefined,
+    runtimeConfigRevision: bot.runtimeConfigRevision,
+    agentName: bot.name,
+    agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
+  });
 }
 
 export function createBuiltinDaemonSessionFactory(

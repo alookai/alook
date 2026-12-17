@@ -265,6 +265,83 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       }
     }
 
+    const createWorkUserMessage = async (clientNonce: string | undefined) => {
+      const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
+      return createCommunityMessage(dispatchDeps, {
+        authorId: userId,
+        authorKind: "human",
+        target: { kind: "work_thread", channelId },
+        body: { content: parsed.data.content, replyToId: parsed.data.replyToId },
+        source: "web",
+        attachmentIds: parsed.data.attachments,
+        clientNonce,
+        ...mentionEnrollment,
+      })
+    }
+    const formatWorkMessage = (row: { id: string; seq: number; channelId: string; createdAt: string }) => ({
+      id: row.id,
+      seq: row.seq,
+      channelId: row.channelId,
+      createdAt: row.createdAt,
+    })
+    const applyBestEffortAutoTitle = async (
+      current: NonNullable<typeof thread>,
+      content: string,
+    ): Promise<NonNullable<typeof thread>> => {
+      const autoTitle = content
+        .trim()
+        .split(/\r?\n/, 1)[0]
+        ?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
+      if (!current.title.trim() && autoTitle) {
+        try {
+          const titled = await queries.communityWorkThread.updateWorkThreadMeta(
+            db,
+            userId,
+            channelId,
+            { title: autoTitle },
+          )
+          if (titled.ok) return titled.thread
+        } catch {
+          // Best-effort auto-title must never abort an already-claimed turn.
+        }
+      }
+      return current
+    }
+    const clearRetryMessages = (afterSeq: number, excludeTurnId?: string | null) =>
+      retryMessageId
+        ? clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+            channelId,
+            userId,
+            afterSeq,
+            ...(excludeTurnId ? { excludeTurnId } : {}),
+          })
+        : Promise.resolve([] as string[])
+    const buildWorkSendPayload = (
+      current: NonNullable<typeof thread>,
+      turnId: string,
+      prompt: string,
+      opts: {
+        ownerSender?: WorkTurnSender
+        ownerHandle?: string
+        attachments?: WorkAttachmentRef[]
+        skipDaemonForward?: boolean
+      },
+    ) => ({
+      type: "work:send" as const,
+      channelId,
+      turnId,
+      cwd: current.cwd,
+      runtime: current.runtime,
+      model: current.model,
+      effort: current.effort,
+      externalSessionId: current.externalSessionId,
+      prompt,
+      ...(opts.skipDaemonForward ? { skipDaemonForward: true as const } : {}),
+      ...(opts.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
+      ...(opts.ownerSender ? { sender: opts.ownerSender } : {}),
+      ...(opts.ownerHandle ? { ownerHandle: opts.ownerHandle } : {}),
+    })
+
     if (mode === "steer") {
       const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
       if (!machine) return c.json({ error: "machine not found" }, 404)
@@ -278,17 +355,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         return c.json({ error: "Target machine is offline" }, 409)
       }
       const steerId = parsed.data.steerId ?? generateApiId()
-      const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
-      const created = await createCommunityMessage(dispatchDeps, {
-        authorId: userId,
-        authorKind: "human",
-        target: { kind: "work_thread", channelId },
-        body: { content: parsed.data.content, replyToId: parsed.data.replyToId },
-        source: "web",
-        attachmentIds: parsed.data.attachments,
-        clientNonce: parsed.data.clientNonce,
-        ...mentionEnrollment,
-      })
+      const created = await createWorkUserMessage(parsed.data.clientNonce)
       if (!created.ok) return c.json({ error: created.error }, created.status)
       const steerAttachments = toWorkAttachmentRefs(created.attachments)
       if (!created.deduped && !isVerifiedLocalDispatch && thread.activeTurnId) {
@@ -307,12 +374,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       return c.json(
         {
           mode: "steer",
-          message: {
-            id: created.row.id,
-            seq: created.row.seq,
-            channelId: created.row.channelId,
-            createdAt: created.row.createdAt,
-          },
+          message: formatWorkMessage(created.row),
           thread: queries.communityWorkThread.toWorkThreadSummary(thread),
           turnId: thread.activeTurnId ?? parsed.data.turnId ?? null,
           steerId,
@@ -367,31 +429,15 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         ? (parsed.data.turnId ?? thread.activeTurnId)
         : thread.activeTurnId
       const clearedMessageIds =
-        retryMessageId
-        && retryCandidate
+        retryCandidate
         && isValidRetryCandidateMessage(retryCandidate)
         && !retryCandidate.hasNewerHumanMessage
-          ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
-              channelId,
-              userId,
-              afterSeq: retryCandidate.seq,
-              ...(replayTurnId ? { excludeTurnId: replayTurnId } : {}),
-            })
+          ? await clearRetryMessages(retryCandidate.seq, replayTurnId)
           : []
       const reusedSummary = replay
-        ? {
-            id: replay.row.id,
-            seq: replay.row.seq,
-            channelId: replay.row.channelId,
-            createdAt: replay.row.createdAt,
-          }
+        ? formatWorkMessage(replay.row)
         : retryCandidate
-          ? {
-              id: retryCandidate.id,
-              seq: retryCandidate.seq,
-              channelId: retryCandidate.channelId,
-              createdAt: retryCandidate.createdAt,
-            }
+          ? formatWorkMessage(retryCandidate)
           : null
       return c.json(
         {
@@ -449,20 +495,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       const turnId = parsed.data.turnId!
       let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
       if (!msgResult) {
-        const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
-        const created = await createCommunityMessage(dispatchDeps, {
-          authorId: userId,
-          authorKind: "human",
-          target: { kind: "work_thread", channelId },
-          body: {
-            content: parsed.data.content,
-            replyToId: parsed.data.replyToId,
-          },
-          source: "web",
-          attachmentIds: parsed.data.attachments,
-          clientNonce: effectiveClientNonce,
-          ...mentionEnrollment,
-        })
+        const created = await createWorkUserMessage(effectiveClientNonce)
         if (!created.ok) return c.json({ error: created.error }, created.status)
         msgResult = created
       }
@@ -490,22 +523,10 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId),
         ])
         if (completedTurn || refreshed?.lastSettledTurnId === turnId || (msgResult.deduped && refreshed?.activeTurnId === turnId)) {
-          const clearedMessageIds = retryMessageId
-            ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
-                channelId,
-                userId,
-                afterSeq: msgResult.row.seq,
-                excludeTurnId: turnId,
-              })
-            : []
+          const clearedMessageIds = await clearRetryMessages(msgResult.row.seq, turnId)
           return c.json(
             {
-              message: {
-                id: msgResult.row.id,
-                seq: msgResult.row.seq,
-                channelId: msgResult.row.channelId,
-                createdAt: msgResult.row.createdAt,
-              },
+              message: formatWorkMessage(msgResult.row),
               thread: queries.communityWorkThread.toWorkThreadSummary(refreshed ?? thread),
               turnId,
               deduped: true,
@@ -525,25 +546,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         )
       }
 
-      let updated = claimed.thread
-      const autoTitle = msgResult.row.content
-        .trim()
-        .split(/\r?\n/, 1)[0]
-        ?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
-      if (!updated.title.trim() && autoTitle) {
-        try {
-          const titled = await queries.communityWorkThread.updateWorkThreadMeta(
-            db,
-            userId,
-            channelId,
-            { title: autoTitle },
-          )
-          if (titled.ok) updated = titled.thread
-        } catch {
-          // Best-effort auto-title must never abort an already-claimed turn.
-        }
-      }
-
+      const updated = await applyBestEffortAutoTitle(claimed.thread, msgResult.row.content)
       const { ownerSender, ownerHandle } = await resolveOwnerSenderContext()
       await Promise.all([
         broadcastToUserSafe(fanoutDeps, userId, {
@@ -551,37 +554,20 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           channelId,
           thread: queries.communityWorkThread.toWorkThreadSummary(updated),
         }),
-        dispatchWorkCommand(c.env, machine.id, {
-          type: "work:send",
-          channelId,
-          turnId,
-          cwd: updated.cwd,
-          runtime: updated.runtime,
-          model: updated.model,
-          effort: updated.effort,
-          externalSessionId: updated.externalSessionId,
-          prompt: msgResult.row.content,
-          skipDaemonForward: true,
-          ...(ownerSender ? { sender: ownerSender } : {}),
-          ...(ownerHandle ? { ownerHandle } : {}),
-        }),
+        dispatchWorkCommand(
+          c.env,
+          machine.id,
+          buildWorkSendPayload(updated, turnId, msgResult.row.content, {
+            ownerSender,
+            ownerHandle,
+            skipDaemonForward: true,
+          }),
+        ),
       ])
-      const clearedMessageIds = retryMessageId
-        ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
-            channelId,
-            userId,
-            afterSeq: msgResult.row.seq,
-            excludeTurnId: turnId,
-          })
-        : []
+      const clearedMessageIds = await clearRetryMessages(msgResult.row.seq, turnId)
       return c.json(
         {
-          message: {
-            id: msgResult.row.id,
-            seq: msgResult.row.seq,
-            channelId: msgResult.row.channelId,
-            createdAt: msgResult.row.createdAt,
-          },
+          message: formatWorkMessage(msgResult.row),
           thread: queries.communityWorkThread.toWorkThreadSummary(updated),
           turnId,
           localDispatched: true,
@@ -614,7 +600,6 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         409,
       )
     }
-    let updated = claimed.thread
     const { previous } = claimed
 
     const rollbackClaim = async () => {
@@ -636,20 +621,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
     if (!msgResult) {
       try {
-        const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
-        const created = await createCommunityMessage(dispatchDeps, {
-          authorId: userId,
-          authorKind: "human",
-          target: { kind: "work_thread", channelId },
-          body: {
-            content: parsed.data.content,
-            replyToId: parsed.data.replyToId,
-          },
-          source: "web",
-          attachmentIds: parsed.data.attachments,
-          clientNonce: parsed.data.clientNonce,
-          ...mentionEnrollment,
-        })
+        const created = await createWorkUserMessage(parsed.data.clientNonce)
         if (!created.ok) {
           await rollbackClaim()
           return c.json({ error: created.error }, created.status)
@@ -661,12 +633,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
             ?? thread
           return c.json(
             {
-              message: {
-                id: created.row.id,
-                seq: created.row.seq,
-                channelId: created.row.channelId,
-                createdAt: created.row.createdAt,
-              },
+              message: formatWorkMessage(created.row),
               thread: queries.communityWorkThread.toWorkThreadSummary(refreshed),
               turnId: refreshed.activeTurnId,
               deduped: true,
@@ -682,43 +649,21 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       }
     }
 
-    const autoTitle = msgResult.row.content
-      .trim()
-      .split(/\r?\n/, 1)[0]
-      ?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
-    if (!updated.title.trim() && autoTitle) {
-      try {
-        const titled = await queries.communityWorkThread.updateWorkThreadMeta(
-          db,
-          userId,
-          channelId,
-          { title: autoTitle },
-        )
-        if (titled.ok) updated = titled.thread
-      } catch {
-        // Best-effort auto-title must never abort an already-claimed turn dispatch.
-      }
-    }
-
+    const updated = await applyBestEffortAutoTitle(claimed.thread, msgResult.row.content)
     const attachments = toWorkAttachmentRefs(msgResult.attachments)
     const { ownerSender, ownerHandle } = await resolveOwnerSenderContext()
 
     const [, dispatched] = await Promise.all([
       broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated),
-      dispatchWorkCommand(c.env, machine.id, {
-        type: "work:send",
-        channelId,
-        turnId,
-        cwd: updated.cwd,
-        runtime: updated.runtime,
-        model: updated.model,
-        effort: updated.effort,
-        externalSessionId: updated.externalSessionId,
-        prompt: msgResult.row.content,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(ownerSender ? { sender: ownerSender } : {}),
-        ...(ownerHandle ? { ownerHandle } : {}),
-      }),
+      dispatchWorkCommand(
+        c.env,
+        machine.id,
+        buildWorkSendPayload(updated, turnId, msgResult.row.content, {
+          attachments,
+          ownerSender,
+          ownerHandle,
+        }),
+      ),
     ])
 
     if (!dispatched.ok || dispatched.data.sent === 0) {
@@ -748,23 +693,11 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       )
     }
 
-    const clearedMessageIds = retryMessageId
-      ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
-          channelId,
-          userId,
-          afterSeq: msgResult.row.seq,
-          excludeTurnId: turnId,
-        })
-      : []
+    const clearedMessageIds = await clearRetryMessages(msgResult.row.seq, turnId)
 
     return c.json(
       {
-        message: {
-          id: msgResult.row.id,
-          seq: msgResult.row.seq,
-          channelId: msgResult.row.channelId,
-          createdAt: msgResult.row.createdAt,
-        },
+        message: formatWorkMessage(msgResult.row),
         thread: queries.communityWorkThread.toWorkThreadSummary(updated),
         turnId,
         localDispatched: false,

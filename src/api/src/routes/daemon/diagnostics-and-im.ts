@@ -9,7 +9,7 @@ import {
   resyncSystemPrivateInboxForBots,
 } from "../../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { pushDiagnosticReportToMachine } from "../../services/diagnostic-report-push"
+import { pushDiagnosticReportToMachine } from "../../services/bot-push-commands"
 import {
   createDiagnosticUploadQueryPort,
   createDiagnosticUploadService,

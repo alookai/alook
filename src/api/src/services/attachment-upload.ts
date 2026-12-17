@@ -28,7 +28,7 @@ import { ApiUploadTooLargeError, readMultipartFileUpload } from "./server-icon-u
 
 const log = createLogger({ service: "api-community-attachment-upload" })
 
-export type ApiAttachmentUploadResult =
+type ApiAttachmentUploadResult =
   | {
       ok: true
       r2Key: string
@@ -317,6 +317,38 @@ export async function handleAttachmentUpload(
   }
 }
 
+export async function uploadAndPersistAttachment(
+  req: Request,
+  db: Database,
+  bucket: R2Bucket,
+  uploaderId: string,
+  fallbackContentType?: string,
+): Promise<Response> {
+  const result = await handleAttachmentUpload(req, bucket)
+  if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
+  const row = await queries.communityAttachment.createAttachment(db, {
+    uploaderId,
+    r2Key: result.r2Key,
+    thumbnailR2Key: result.thumbnailR2Key,
+    filename: result.filename,
+    contentType: result.contentType,
+    size: result.size,
+    width: result.width,
+    height: result.height,
+    ...(result.displayMode ? { displayMode: result.displayMode } : {}),
+  })
+  return Response.json({
+    id: row.id,
+    filename: row.filename,
+    contentType: fallbackContentType ? result.contentType || fallbackContentType : result.contentType,
+    size: result.size,
+    hasThumbnail: result.thumbnailR2Key !== null,
+    ...(result.width !== undefined ? { width: result.width } : {}),
+    ...(result.height !== undefined ? { height: result.height } : {}),
+    ...(result.displayMode ? { displayMode: result.displayMode } : {}),
+  })
+}
+
 export async function runHumanAttachmentUpload(
   req: Request,
   deps: {
@@ -364,30 +396,7 @@ export async function runHumanAttachmentUpload(
   }
 
   try {
-    const result = await handleAttachmentUpload(req, deps.bucket)
-    if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
-    const row = await queries.communityAttachment.createAttachment(deps.db, {
-      uploaderId: deps.userId,
-      r2Key: result.r2Key,
-      thumbnailR2Key: result.thumbnailR2Key,
-      filename: result.filename,
-      contentType: result.contentType,
-      size: result.size,
-      width: result.width,
-      height: result.height,
-      ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-    })
-
-    return Response.json({
-      id: row.id,
-      filename: row.filename,
-      contentType: result.contentType,
-      size: result.size,
-      hasThumbnail: result.thumbnailR2Key !== null,
-      ...(result.width !== undefined ? { width: result.width } : {}),
-      ...(result.height !== undefined ? { height: result.height } : {}),
-      ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-    })
+    return await uploadAndPersistAttachment(req, deps.db, deps.bucket, deps.userId)
   } catch (err) {
     log.error("attachment_upload_failure", {
       route: "channels/[id]/attachments",

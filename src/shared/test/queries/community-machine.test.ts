@@ -288,80 +288,8 @@ describe("doNameFromHash", () => {
   });
 });
 
-describe("toSummary", () => {
-  it("returns row.status verbatim (source of truth is the column)", () => {
-    const now = new Date().toISOString();
-    const s = q.toSummary({
-      id: "cm_x",
-      userId: "u_1",
-      displayName: "host",
-      hostname: "host",
-      platform: "darwin",
-      arch: "arm64",
-      osRelease: "23.6.0",
-      daemonVersion: "0.1.0",
-      metadata: null,
-      availableRuntimes: [],
-      status: "online",
-      lastSeenAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
-    expect(s.id).toBe("cm_x");
-    expect(s.hostname).toBe("host");
-    expect(s.status).toBe("online");
-    expect(s.availableRuntimes).toEqual([]);
-  });
-  it("returns offline verbatim when the column says so, even with a fresh lastSeenAt", () => {
-    const now = new Date().toISOString();
-    const s = q.toSummary({
-      id: "cm_x",
-      userId: "u_1",
-      displayName: "host",
-      hostname: "host",
-      platform: "darwin",
-      arch: "arm64",
-      osRelease: "23.6.0",
-      daemonVersion: "0.1.0",
-      metadata: null,
-      availableRuntimes: [],
-      status: "offline",
-      // Deliberately recent lastSeenAt — status is no longer derived from it.
-      lastSeenAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
-    expect(s.status).toBe("offline");
-  });
-  it("passes through availableRuntimes when populated", () => {
-    const now = new Date().toISOString();
-    const s = q.toSummary({
-      id: "cm_x",
-      userId: "u_1",
-      displayName: "host",
-      hostname: "host",
-      platform: "darwin",
-      arch: "arm64",
-      osRelease: "23.6.0",
-      daemonVersion: "0.1.0",
-      metadata: null,
-      availableRuntimes: [{ id: "claude", version: "1.0.0" }],
-      status: "online",
-      lastSeenAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
-    expect(s.availableRuntimes).toEqual([{ id: "claude", version: "1.0.0" }]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// session close and renew
-// ---------------------------------------------------------------------------
-
-function makeUpdateChain(returningRows: unknown[], priorStatus: "online" | "offline") {
-  const chain: any = {};
-  const prior = {
+function makeMachineRow(overrides: Partial<Parameters<typeof q.toSummary>[0]> = {}): Parameters<typeof q.toSummary>[0] {
+  return {
     id: "cm_1",
     userId: "u_1",
     displayName: "host",
@@ -372,19 +300,105 @@ function makeUpdateChain(returningRows: unknown[], priorStatus: "online" | "offl
     daemonVersion: "0.1.0",
     metadata: null,
     availableRuntimes: [],
-    status: priorStatus,
+    status: "online",
     lastSeenAt: "earlier",
     createdAt: "earlier",
     updatedAt: "earlier",
+    ...overrides,
   };
-  chain.select = vi.fn(() => chain);
-  chain.from = vi.fn(() => chain);
-  chain.limit = vi.fn(() => Promise.resolve([prior]));
-  chain.update = vi.fn(() => chain);
-  chain.set = vi.fn(() => chain);
-  chain.where = vi.fn(() => chain);
-  chain.returning = vi.fn(() => Promise.resolve(returningRows));
+}
+
+function makeTokenRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "cmt_x",
+    userId: "u_1",
+    machineId: null,
+    status: "pending",
+    expiresAt: "9999",
+    ...overrides,
+  };
+}
+
+function makeDbChain(options: {
+  limitRows?: unknown[];
+  returningRows?: unknown[];
+} = {}) {
+  const chain: any = {};
+  for (const method of ["select", "from", "innerJoin", "leftJoin", "where", "update", "set", "insert", "values", "delete"]) {
+    chain[method] = vi.fn(() => chain);
+  }
+  chain.limit = vi.fn(() => Promise.resolve(options.limitRows ?? []));
+  chain.returning = vi.fn(() => Promise.resolve(options.returningRows ?? []));
   return chain;
+}
+
+function whereRefsColumn(node: unknown, columnName: string, seen = new Set<unknown>()): boolean {
+  if (node === null || typeof node !== "object") return false;
+  if (seen.has(node)) return false;
+  seen.add(node);
+  if ((node as { name?: unknown }).name === columnName) return true;
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (key === "table") continue;
+    if (Array.isArray(value)) {
+      if (value.some((v) => whereRefsColumn(v, columnName, seen))) return true;
+    } else if (whereRefsColumn(value, columnName, seen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+describe("toSummary", () => {
+  it("returns row.status verbatim (source of truth is the column)", () => {
+    const now = new Date().toISOString();
+    const s = q.toSummary(makeMachineRow({
+      id: "cm_x",
+      osRelease: "23.6.0",
+      lastSeenAt: now,
+      createdAt: now,
+      updatedAt: now,
+    }));
+    expect(s.id).toBe("cm_x");
+    expect(s.hostname).toBe("host");
+    expect(s.status).toBe("online");
+    expect(s.availableRuntimes).toEqual([]);
+  });
+  it("returns offline verbatim when the column says so, even with a fresh lastSeenAt", () => {
+    const now = new Date().toISOString();
+    const s = q.toSummary(makeMachineRow({
+      id: "cm_x",
+      osRelease: "23.6.0",
+      status: "offline",
+      // Deliberately recent lastSeenAt — status is no longer derived from it.
+      lastSeenAt: now,
+      createdAt: now,
+      updatedAt: now,
+    }));
+    expect(s.status).toBe("offline");
+  });
+  it("passes through availableRuntimes when populated", () => {
+    const now = new Date().toISOString();
+    const s = q.toSummary(makeMachineRow({
+      id: "cm_x",
+      osRelease: "23.6.0",
+      availableRuntimes: [{ id: "claude", version: "1.0.0" }],
+      lastSeenAt: now,
+      createdAt: now,
+      updatedAt: now,
+    }));
+    expect(s.availableRuntimes).toEqual([{ id: "claude", version: "1.0.0" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// session close and renew
+// ---------------------------------------------------------------------------
+
+function makeUpdateChain(returningRows: unknown[], priorStatus: "online" | "offline") {
+  return makeDbChain({
+    limitRows: [makeMachineRow({ status: priorStatus })],
+    returningRows,
+  });
 }
 
 describe("session close", () => {
@@ -474,47 +488,29 @@ describe("session renew", () => {
 
 describe("claimPairingToken", () => {
   it("rejects when no rows are returned (not claimable)", async () => {
-    const chain: any = {};
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ returningRows: [] });
     await expect(q.claimPairingToken(chain, "cmt_abc")).rejects.toThrow(/not claimable/);
   });
   it("returns the single winner row", async () => {
-    const chain: any = {};
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([{ id: "cmt_abc", userId: "u_1" }]));
+    const chain = makeDbChain({ returningRows: [{ id: "cmt_abc", userId: "u_1" }] });
     const r = await q.claimPairingToken(chain, "cmt_abc");
     expect(r).toEqual({ tokenId: "cmt_abc", userId: "u_1" });
   });
 });
 
 describe("isBotOnline", () => {
-  function makeJoinChain(rows: unknown[]) {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve(rows));
-    return chain;
-  }
-
   it("returns true when the bound machine is online", async () => {
-    const chain = makeJoinChain([{ status: "online" }]);
+    const chain = makeDbChain({ limitRows: [{ status: "online" }] });
     expect(await q.isBotOnline(chain, "bot_1")).toBe(true);
   });
 
   it("returns false when the bound machine is offline", async () => {
-    const chain = makeJoinChain([{ status: "offline" }]);
+    const chain = makeDbChain({ limitRows: [{ status: "offline" }] });
     expect(await q.isBotOnline(chain, "bot_1")).toBe(false);
   });
 
   it("returns false when the bot has no machine binding", async () => {
-    const chain = makeJoinChain([]);
+    const chain = makeDbChain({ limitRows: [] });
     expect(await q.isBotOnline(chain, "bot_1")).toBe(false);
   });
 
@@ -523,34 +519,16 @@ describe("isBotOnline", () => {
     // row, so the assertion is structural — the query must join `user` at
     // all, not just `communityBotBinding`/`communityMachine`, so a
     // `deletedAt` filter has somewhere to apply.
-    const chain = makeJoinChain([{ status: "online" }]);
+    const chain = makeDbChain({ limitRows: [{ status: "online" }] });
     await q.isBotOnline(chain, "bot_1");
     expect(chain.innerJoin).toHaveBeenCalledTimes(2);
   });
 
   it("filters on `user.isBot` in the WHERE — defense-in-depth against a human user id sneaking into `communityBotBinding`", async () => {
-    // Walk the where-condition graph looking for a drizzle column whose
-    // name is `isBot`. Uses the same seen-set traversal
-    // `user.test.ts::conditionReferencesColumn` uses.
-    function referencesColumn(node: unknown, columnName: string, seen = new Set<unknown>()): boolean {
-      if (node === null || typeof node !== "object") return false;
-      if (seen.has(node)) return false;
-      seen.add(node);
-      if ((node as { name?: unknown }).name === columnName) return true;
-      for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-        if (key === "table") continue;
-        if (Array.isArray(value)) {
-          if (value.some((v) => referencesColumn(v, columnName, seen))) return true;
-        } else if (referencesColumn(value, columnName, seen)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    const chain = makeJoinChain([{ status: "online" }]);
+    const chain = makeDbChain({ limitRows: [{ status: "online" }] });
     await q.isBotOnline(chain, "bot_1");
-    expect(referencesColumn(chain.where.mock.calls[0][0], "isBot")).toBe(true);
-    expect(referencesColumn(chain.where.mock.calls[0][0], "deletedAt")).toBe(true);
+    expect(whereRefsColumn(chain.where.mock.calls[0][0], "isBot")).toBe(true);
+    expect(whereRefsColumn(chain.where.mock.calls[0][0], "deletedAt")).toBe(true);
   });
 });
 
@@ -619,20 +597,17 @@ describe("createPairingToken", () => {
 
 describe("createReconnectPairingToken", () => {
   it("rejects when machine is not owned by the user", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [] });
     await expect(
       q.createReconnectPairingToken(chain, "u_1", "cm_other")
     ).rejects.toThrow(/not owned by user/);
   });
 
   it("mints a machine-bound token on success", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
+    const chain = makeDbChain({
+      limitRows: [{ id: "cm_x" }],
+      returningRows: [{ id: "cmt_new", expiresAt: "future" }],
+    });
     // select().from().where().limit() → owned row; update().set().where() → pre-revoke
     let whereCallCount = 0;
     chain.where = vi.fn(() => {
@@ -640,14 +615,6 @@ describe("createReconnectPairingToken", () => {
       // 2nd where() is the pre-revoke tail; resolves to nothing
       return whereCallCount >= 2 ? Promise.resolve() : chain;
     });
-    chain.limit = vi.fn(() => Promise.resolve([{ id: "cm_x" }]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.insert = vi.fn(() => chain);
-    chain.values = vi.fn(() => chain);
-    chain.returning = vi.fn(() =>
-      Promise.resolve([{ id: "cmt_new", expiresAt: "future" }])
-    );
     const r = await q.createReconnectPairingToken(chain, "u_1", "cm_x");
     expect(r).toEqual({ tokenId: "cmt_new", expiresAt: "future" });
     expect(chain.values).toHaveBeenCalledWith(
@@ -661,29 +628,10 @@ describe("createReconnectPairingToken", () => {
 // ---------------------------------------------------------------------------
 
 describe("session ready transition", () => {
-  const priorRow = {
-    id: "cm_1",
-    userId: "u_1",
-    displayName: "host",
-    hostname: "host",
-    platform: "darwin",
-    arch: "arm64",
-    osRelease: "23",
-    daemonVersion: "0.1.0",
-    metadata: null,
-    availableRuntimes: [{ id: "claude" }],
-    status: "offline" as const,
-    lastSeenAt: "earlier",
-    createdAt: "earlier",
-    updatedAt: "earlier",
-  };
+  const priorRow = makeMachineRow({ availableRuntimes: [{ id: "claude" }], status: "offline" });
 
   it("returns null when the machine row is missing", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [] });
     expect(
       await readyEpoch(chain, "u_1", "cm_missing", {}, "hash")
     ).toBeNull();
@@ -691,14 +639,7 @@ describe("session ready transition", () => {
 
   it("passes availableRuntimes through the update when supplied", async () => {
     const updated = { ...priorRow, availableRuntimes: [{ id: "claude" }, { id: "codex" }] };
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([priorRow]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([updated]));
+    const chain = makeDbChain({ limitRows: [priorRow], returningRows: [updated] });
     const res = await readyEpoch(chain, "u_1", "cm_1", {
       availableRuntimes: [{ id: "claude" }, { id: "codex" }],
     }, "hash");
@@ -713,14 +654,7 @@ describe("session ready transition", () => {
   });
 
   it("preserves prior availableRuntimes when caller passes undefined", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([priorRow]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([priorRow]));
+    const chain = makeDbChain({ limitRows: [priorRow], returningRows: [priorRow] });
     await readyEpoch(chain, "u_1", "cm_1", { hostname: "host2" }, "hash");
     expect(chain.set).toHaveBeenCalledWith(
       expect.objectContaining({ availableRuntimes: [{ id: "claude" }] })
@@ -728,58 +662,32 @@ describe("session ready transition", () => {
   });
 
   it("writes status='online' on every ready-frame upsert (the DO gates broadcast on priorStatus)", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([priorRow]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() =>
-      Promise.resolve([{ ...priorRow, status: "online", lastSeenAt: "now" }])
-    );
+    const chain = makeDbChain({
+      limitRows: [priorRow],
+      returningRows: [{ ...priorRow, status: "online", lastSeenAt: "now" }],
+    });
     await readyEpoch(chain, "u_1", "cm_1", { hostname: "host2" }, "hash");
     expect(chain.set).toHaveBeenCalledWith(expect.objectContaining({ status: "online" }));
   });
 
   it("returns priorStatus='offline' when the row was offline before the upsert", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([priorRow]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() =>
-      Promise.resolve([{ ...priorRow, status: "online", lastSeenAt: "now" }])
-    );
+    const chain = makeDbChain({
+      limitRows: [priorRow],
+      returningRows: [{ ...priorRow, status: "online", lastSeenAt: "now" }],
+    });
     const res = await readyEpoch(chain, "u_1", "cm_1", {}, "hash");
     expect(res?.priorStatus).toBe("offline");
   });
 
   it("returns priorStatus='online' when the row was already online (repeat ready-frame)", async () => {
     const onlinePrior = { ...priorRow, status: "online" as const };
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([onlinePrior]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([onlinePrior]));
+    const chain = makeDbChain({ limitRows: [onlinePrior], returningRows: [onlinePrior] });
     const res = await readyEpoch(chain, "u_1", "cm_1", {}, "hash");
     expect(res?.priorStatus).toBe("online");
   });
 
   it("returns null when the ready frame credential is no longer current", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([priorRow]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [priorRow], returningRows: [] });
     const res = await readyEpoch(
       chain,
       "u_1",
@@ -797,112 +705,44 @@ describe("session ready transition", () => {
 
 describe("session epoch rotation — validation", () => {
   it("throws 'unknown' when the token is not in the DB", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [] });
     await expect(
       rotateEpoch(chain, "cmt_unknown", { hostname: "" })
     ).rejects.toBeInstanceOf(sessionEpoch.MachineSessionRotationError);
-    try {
-      await rotateEpoch(chain, "cmt_unknown", { hostname: "" });
-    } catch (err) {
-      expect((err as sessionEpoch.MachineSessionRotationError).kind).toBe("unknown");
-      expect((err as sessionEpoch.MachineSessionRotationError).sessionOutcome).toBe("not_committed");
-    }
+    await expect(
+      rotateEpoch(chain, "cmt_unknown", { hostname: "" })
+    ).rejects.toMatchObject({ kind: "unknown", sessionOutcome: "not_committed" });
   });
 
   it("throws 'revoked' when token status is revoked", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "cmt_x",
-          userId: "u_1",
-          machineId: null,
-          status: "revoked",
-          expiresAt: "9999",
-        },
-      ])
-    );
-    try {
-      await rotateEpoch(chain, "cmt_x", { hostname: "" });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as sessionEpoch.MachineSessionRotationError).kind).toBe("revoked");
-      expect((err as sessionEpoch.MachineSessionRotationError).sessionOutcome).toBe("unknown");
-    }
+    const chain = makeDbChain({ limitRows: [makeTokenRow({ status: "revoked" })] });
+    await expect(rotateEpoch(chain, "cmt_x", { hostname: "" })).rejects.toMatchObject({
+      kind: "revoked",
+      sessionOutcome: "unknown",
+    });
   });
 
   it("throws 'already_active' when token status is active", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "cmt_x",
-          userId: "u_1",
-          machineId: null,
-          status: "active",
-          expiresAt: "9999",
-        },
-      ])
-    );
-    try {
-      await rotateEpoch(chain, "cmt_x", { hostname: "" });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as sessionEpoch.MachineSessionRotationError).kind).toBe("already_active");
-      expect((err as sessionEpoch.MachineSessionRotationError).sessionOutcome).toBe("unknown");
-    }
+    const chain = makeDbChain({ limitRows: [makeTokenRow({ status: "active" })] });
+    await expect(rotateEpoch(chain, "cmt_x", { hostname: "" })).rejects.toMatchObject({
+      kind: "already_active",
+      sessionOutcome: "unknown",
+    });
   });
 
   it("throws 'expired' when expiresAt is past", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "cmt_x",
-          userId: "u_1",
-          machineId: null,
-          status: "pending",
-          expiresAt: "1970-01-01T00:00:00Z",
-        },
-      ])
-    );
-    try {
-      await rotateEpoch(chain, "cmt_x", { hostname: "" });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as sessionEpoch.MachineSessionRotationError).kind).toBe("expired");
-      expect((err as sessionEpoch.MachineSessionRotationError).sessionOutcome).toBe("not_committed");
-    }
+    const chain = makeDbChain({ limitRows: [makeTokenRow({ expiresAt: "1970-01-01T00:00:00Z" })] });
+    await expect(rotateEpoch(chain, "cmt_x", { hostname: "" })).rejects.toMatchObject({
+      kind: "expired",
+      sessionOutcome: "not_committed",
+    });
   });
 
   it("classifies a concurrent claim loser as ambiguous", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([{
-      id: "cmt_x",
-      userId: "u_1",
-      machineId: "cm_existing",
-      status: "pending",
-      expiresAt: "9999",
-    }]));
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({
+      limitRows: [makeTokenRow({ machineId: "cm_existing" })],
+      returningRows: [],
+    });
 
     await expect(rotateEpoch(
       chain,
@@ -916,18 +756,7 @@ describe("session epoch rotation — validation", () => {
   });
 
   it("fails reconnect without expectedMachineId before claiming the token", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([{
-      id: "cmt_x",
-      userId: "u_1",
-      machineId: "cm_existing",
-      status: "pending",
-      expiresAt: "9999",
-    }]));
-    chain.update = vi.fn(() => chain);
+    const chain = makeDbChain({ limitRows: [makeTokenRow({ machineId: "cm_existing" })] });
     await expect(
       rotateEpoch(chain, "cmt_x", { hostname: "" })
     ).rejects.toMatchObject({
@@ -938,18 +767,7 @@ describe("session epoch rotation — validation", () => {
   });
 
   it("fails expectedMachineId mismatch before claiming the token", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([{
-      id: "cmt_x",
-      userId: "u_1",
-      machineId: "cm_existing",
-      status: "pending",
-      expiresAt: "9999",
-    }]));
-    chain.update = vi.fn(() => chain);
+    const chain = makeDbChain({ limitRows: [makeTokenRow({ machineId: "cm_existing" })] });
     await expect(
       rotateEpoch(
         chain,
@@ -975,15 +793,9 @@ describe("session epoch rotation — validation", () => {
 describe("session epoch rotation — success paths", () => {
   function scriptChain(script: Array<() => Promise<any>>) {
     let step = 0;
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
+    const chain = makeDbChain();
     chain.limit = vi.fn(() => script[step++]!());
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
     chain.returning = vi.fn(() => script[step++]!());
-    chain.insert = vi.fn(() => chain);
     // Values captured for assertion
     chain._insertValues = [] as any[];
     chain.values = vi.fn((v: any) => {
@@ -993,23 +805,59 @@ describe("session epoch rotation — success paths", () => {
     return chain;
   }
 
+  function makeReconnectChain(
+    machine: ReturnType<typeof makeMachineRow>,
+    options: { existingDoNames?: Array<{ doName: string }>; batch: () => Promise<any> },
+  ) {
+    let selectCount = 0;
+    let updateCount = 0;
+    let mode = "";
+    const chain = makeDbChain();
+    chain.select = vi.fn(() => {
+      mode = "select";
+      selectCount++;
+      return chain;
+    });
+    chain.where = vi.fn(() => {
+      if (mode === "select" && selectCount === 4) {
+        return Promise.resolve(options.existingDoNames ?? []);
+      }
+      return chain;
+    });
+    chain.limit = vi.fn(() => Promise.resolve(
+      selectCount === 1
+        ? [makeTokenRow({ machineId: machine.id })]
+        : [machine],
+    ));
+    chain.update = vi.fn(() => {
+      mode = "update";
+      updateCount++;
+      return chain;
+    });
+    chain.returning = vi.fn(() => updateCount === 1
+      ? Promise.resolve([{ id: "cmt_x" }])
+      : { statement: "update-machine" });
+    chain.insert = vi.fn(() => {
+      mode = "insert";
+      return chain;
+    });
+    chain._insertValues = [] as any[];
+    chain.values = vi.fn((value: any) => {
+      chain._insertValues.push(value);
+      return chain;
+    });
+    chain.batch = vi.fn(options.batch);
+    return chain;
+  }
+
   it("new-pair path — inserts a new machine row and stores credential_hash + do_name", async () => {
     const nowStub = "2026-07-02T00:00:00.000Z";
-    const insertedMachine = {
+    const insertedMachine = makeMachineRow({
       id: "cm_new",
-      userId: "u_1",
-      displayName: "host",
-      hostname: "host",
-      platform: "darwin",
-      arch: "arm64",
-      osRelease: "23",
-      daemonVersion: "0.1.0",
-      metadata: null,
-      availableRuntimes: [],
       lastSeenAt: nowStub,
       createdAt: nowStub,
       updatedAt: nowStub,
-    };
+    });
 
     // Scripted results in call order:
     // 1. select token row (limit) → pending, no machineId
@@ -1018,16 +866,7 @@ describe("session epoch rotation — success paths", () => {
     // 4. insert credential — no returning
     const chain = scriptChain([
       // (1) findToken
-      () =>
-        Promise.resolve([
-          {
-            id: "cmt_x",
-            userId: "u_1",
-            machineId: null,
-            status: "pending",
-            expiresAt: "9999",
-          },
-        ]),
+      () => Promise.resolve([makeTokenRow()]),
       // (2) flip returning
       () => Promise.resolve([{ id: "cmt_x" }]),
       // (3) insert machine returning
@@ -1054,72 +893,11 @@ describe("session epoch rotation — success paths", () => {
   });
 
   it("reconnect path atomically rotates credential + runner keys and projects offline", async () => {
-    const existingMachine = {
-      id: "cm_existing",
-      userId: "u_1",
-      displayName: "host",
-      hostname: "host",
-      platform: "darwin",
-      arch: "arm64",
-      osRelease: "23",
-      daemonVersion: "0.1.0",
-      metadata: null,
-      availableRuntimes: [],
-      lastSeenAt: "earlier",
-      createdAt: "earlier",
-      updatedAt: "earlier",
-    };
-
-    let selectCount = 0;
-    let updateCount = 0;
-    let mode = "";
-    const chain: any = {};
-    chain.select = vi.fn(() => {
-      mode = "select";
-      selectCount++;
-      return chain;
+    const existingMachine = makeMachineRow({ id: "cm_existing" });
+    const chain = makeReconnectChain(existingMachine, {
+      existingDoNames: [{ doName: "old-do" }],
+      batch: () => Promise.resolve([[{ ...existingMachine, status: "offline", lastSeenAt: null }], [], [], []]),
     });
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => {
-      if (mode === "select" && selectCount === 4) {
-        return Promise.resolve([{ doName: "old-do" }]);
-      }
-      return chain;
-    });
-    chain.limit = vi.fn(() => Promise.resolve(
-      selectCount === 1
-        ? [{
-            id: "cmt_x",
-            userId: "u_1",
-            machineId: "cm_existing",
-            status: "pending",
-            expiresAt: "9999",
-          }]
-        : [existingMachine],
-    ));
-    chain.update = vi.fn(() => {
-      mode = "update";
-      updateCount++;
-      return chain;
-    });
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => updateCount === 1
-      ? Promise.resolve([{ id: "cmt_x" }])
-      : { statement: "update-machine" });
-    chain.insert = vi.fn(() => {
-      mode = "insert";
-      return chain;
-    });
-    chain._insertValues = [] as any[];
-    chain.values = vi.fn((value: any) => {
-      chain._insertValues.push(value);
-      return chain;
-    });
-    chain.batch = vi.fn(async () => [[{
-      ...existingMachine,
-      status: "offline",
-      lastSeenAt: null,
-    }], [], [], []]);
 
     const r = await rotateEpoch(
       chain,
@@ -1141,62 +919,10 @@ describe("session epoch rotation — success paths", () => {
   });
 
   it("keeps the token consumed when the reconnect batch rejects ambiguously", async () => {
-    const machine = {
-      id: "cm_existing",
-      userId: "u_1",
-      displayName: "host",
-      hostname: "host",
-      platform: "darwin",
-      arch: "arm64",
-      osRelease: "23",
-      daemonVersion: "0.1.0",
-      metadata: null,
-      availableRuntimes: [],
-      status: "online",
-      lastSeenAt: "earlier",
-      createdAt: "earlier",
-      updatedAt: "earlier",
-    };
-    let selectCount = 0;
-    let updateCount = 0;
-    let mode = "";
-    const chain: any = {};
-    chain.select = vi.fn(() => {
-      mode = "select";
-      selectCount++;
-      return chain;
+    const machine = makeMachineRow({ id: "cm_existing" });
+    const chain = makeReconnectChain(machine, {
+      batch: () => Promise.reject(new Error("D1 batch failed")),
     });
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => {
-      if (mode === "select" && selectCount === 4) return Promise.resolve([]);
-      return chain;
-    });
-    chain.limit = vi.fn(() => Promise.resolve(
-      selectCount === 1
-        ? [{
-            id: "cmt_x",
-            userId: "u_1",
-            machineId: machine.id,
-            status: "pending",
-            expiresAt: "9999",
-          }]
-        : [machine],
-    ));
-    chain.update = vi.fn(() => {
-      mode = "update";
-      updateCount++;
-      return chain;
-    });
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => updateCount === 1
-      ? Promise.resolve([{ id: "cmt_x" }])
-      : { statement: "update-machine" });
-    chain.insert = vi.fn(() => {
-      mode = "insert";
-      return chain;
-    });
-    chain.values = vi.fn(() => chain);
-    chain.batch = vi.fn(async () => { throw new Error("D1 batch failed"); });
 
     await expect(rotateEpoch(
       chain,
@@ -1216,31 +942,12 @@ describe("session epoch rotation — success paths", () => {
     // unique index blocks the user from minting a fresh pair token for
     // 15 min. So the token stays `revoked` and the user re-pairs.
     let step = 0;
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
+    const chain = makeDbChain({ returningRows: [{ id: "cmt_x" }] });
     chain.limit = vi.fn(() => {
       const idx = step++;
-      if (idx === 0) {
-        return Promise.resolve([
-          {
-            id: "cmt_x",
-            userId: "u_1",
-            machineId: "cm_bad",
-            status: "pending",
-            expiresAt: "9999",
-          },
-        ]);
-      }
-      if (idx === 1) return Promise.resolve([]); // reconnect target missing
-      return Promise.resolve([]);
+      if (idx === 0) return Promise.resolve([makeTokenRow({ machineId: "cm_bad" })]);
+      return Promise.resolve([]); // reconnect target missing
     });
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
-    chain.returning = vi.fn(() => Promise.resolve([{ id: "cmt_x" }]));
-    chain.insert = vi.fn(() => chain);
-    chain.values = vi.fn(() => chain);
 
     await expect(
       rotateEpoch(
@@ -1265,64 +972,23 @@ describe("session epoch rotation — success paths", () => {
 // findCredentialByHash / findActiveCredentialByBearer
 // ---------------------------------------------------------------------------
 
-function whereRefsColumn(node: unknown, columnName: string, seen = new Set<unknown>()): boolean {
-  if (node === null || typeof node !== "object") return false;
-  if (seen.has(node)) return false;
-  seen.add(node);
-  if ((node as { name?: unknown }).name === columnName) return true;
-  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-    if (key === "table") continue;
-    if (Array.isArray(value)) {
-      if (value.some((v) => whereRefsColumn(v, columnName, seen))) return true;
-    } else if (whereRefsColumn(value, columnName, seen)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 describe("findCredentialByHash", () => {
   it("returns null when no active row matches", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [] });
     expect(await q.findCredentialByHash(chain, "deadbeef")).toBeNull();
   });
 
   it("joins `user` and filters `user.deletedAt` so a soft-deleted owner's daemon credential stops authenticating", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [] });
     await q.findCredentialByHash(chain, "h");
     expect(chain.innerJoin).toHaveBeenCalled();
     expect(whereRefsColumn(chain.where.mock.calls[0][0], "deletedAt")).toBe(true);
   });
 
   it("returns the row on hit and bumps last_used_at", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "cmkid_a",
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "h",
-          doName: "d",
-        },
-      ])
-    );
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
+    const chain = makeDbChain({
+      limitRows: [{ id: "cmkid_a", userId: "u_1", machineId: "cm_1", credentialHash: "h", doName: "d" }],
+    });
     const r = await q.findCredentialByHash(chain, "h");
     expect(r).toEqual({
       credentialId: "cmkid_a",
@@ -1337,25 +1003,16 @@ describe("findCredentialByHash", () => {
   });
 
   it("skips last_used_at write when credential was touched within 5 minutes", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "cmkid_a",
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "h",
-          doName: "d",
-          lastUsedAt: new Date(Date.now() - 60_000).toISOString(),
-        },
-      ])
-    );
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
+    const chain = makeDbChain({
+      limitRows: [{
+        id: "cmkid_a",
+        userId: "u_1",
+        machineId: "cm_1",
+        credentialHash: "h",
+        doName: "d",
+        lastUsedAt: new Date(Date.now() - 60_000).toISOString(),
+      }],
+    });
     const r = await q.findCredentialByHash(chain, "h");
     expect(r?.credentialId).toBe("cmkid_a");
     expect(chain.update).not.toHaveBeenCalled();
@@ -1364,14 +1021,7 @@ describe("findCredentialByHash", () => {
 
 describe("findActiveCredentialByBearer", () => {
   it("returns null for a non-`cmk_` prefix without hitting the DB", async () => {
-    const chain: any = {
-      select: vi.fn(),
-      from: vi.fn(),
-      where: vi.fn(),
-      limit: vi.fn(),
-      update: vi.fn(),
-      set: vi.fn(),
-    };
+    const chain = makeDbChain();
     expect(await q.findActiveCredentialByBearer(chain, "cmt_wrong")).toBeNull();
     expect(chain.select).not.toHaveBeenCalled();
   });
@@ -1379,26 +1029,11 @@ describe("findActiveCredentialByBearer", () => {
   it("hashes the bearer and delegates to findCredentialByHash", async () => {
     const bearer = "cmk_test123";
     const hash = await q.hashCredential(bearer);
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
     // The .where call receives the drizzle condition; we can't easily peek at
     // the compiled value, so we just assert the limit returns a shaped row.
-    chain.limit = vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "cmkid_a",
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: hash,
-          doName: hash.slice(0, 32),
-        },
-      ])
-    );
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
+    const chain = makeDbChain({
+      limitRows: [{ id: "cmkid_a", userId: "u_1", machineId: "cm_1", credentialHash: hash, doName: hash.slice(0, 32) }],
+    });
     const r = await q.findActiveCredentialByBearer(chain, bearer);
     expect(r?.credentialHash).toBe(hash);
     expect(r?.doName).toBe(hash.slice(0, 32));
@@ -1410,14 +1045,16 @@ describe("findActiveCredentialByBearer", () => {
 // ---------------------------------------------------------------------------
 
 describe("mintAgentRunnerKey", () => {
-  it("hard-deletes an existing row before inserting a fresh bearer in one atomic batch", async () => {
-    const chain: any = {};
-    chain.delete = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
+  function makeMintBatchChain(deletedRows: unknown[]) {
+    const chain = makeDbChain();
     chain.returning = vi.fn(() => "delete_stmt");
-    chain.insert = vi.fn(() => chain);
     chain.values = vi.fn(() => "insert_stmt");
-    chain.batch = vi.fn(async () => [[{ id: "crkid_old" }], undefined]);
+    chain.batch = vi.fn(() => Promise.resolve([deletedRows, undefined]));
+    return chain;
+  }
+
+  it("hard-deletes an existing row before inserting a fresh bearer in one atomic batch", async () => {
+    const chain = makeMintBatchChain([{ id: "crkid_old" }]);
     const r = await q.mintAgentRunnerKey(chain, {
       userId: "u_1",
       machineId: "cm_1",
@@ -1437,13 +1074,7 @@ describe("mintAgentRunnerKey", () => {
   });
 
   it("inserts a fresh row when nothing exists for (machine, agent)", async () => {
-    const chain: any = {};
-    chain.delete = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.returning = vi.fn(() => "delete_stmt");
-    chain.insert = vi.fn(() => chain);
-    chain.values = vi.fn(() => "insert_stmt");
-    chain.batch = vi.fn(async () => [[], undefined]);
+    const chain = makeMintBatchChain([]);
     const r = await q.mintAgentRunnerKey(chain, {
       userId: "u_1",
       machineId: "cm_1",
@@ -1461,24 +1092,13 @@ describe("mintAgentRunnerKey", () => {
 
 describe("findActiveAgentRunnerKeyByBearer", () => {
   it("returns null for a non-`crk_` prefix", async () => {
-    const chain: any = {
-      select: vi.fn(),
-      from: vi.fn(),
-      where: vi.fn(),
-      limit: vi.fn(),
-    };
+    const chain = makeDbChain();
     expect(await q.findActiveAgentRunnerKeyByBearer(chain, "cmk_wrong")).toBeNull();
     expect(chain.select).not.toHaveBeenCalled();
   });
 
   it("joins `user` and filters the owner's `user.deletedAt` so a banned owner's runner keys stop authenticating", async () => {
-    const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.innerJoin = vi.fn(() => chain);
-    chain.leftJoin = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    const chain = makeDbChain({ limitRows: [] });
     await q.findActiveAgentRunnerKeyByBearer(chain, "crk_x");
     expect(chain.innerJoin).toHaveBeenCalledOnce();
     expect(chain.leftJoin).toHaveBeenCalledTimes(2);
@@ -1492,17 +1112,14 @@ describe("findActiveAgentRunnerKeyByBearer", () => {
 
 describe("revokeCredentialsForMachine", () => {
   it("soft-revokes every active credential and returns the DO-name suffixes", async () => {
-    const chain: any = {};
-    chain.update = vi.fn(() => chain);
-    chain.set = vi.fn(() => chain);
+    const chain = makeDbChain({
+      returningRows: [{ doName: "aa".repeat(16) }, { doName: "bb".repeat(16) }],
+    });
     let captured: unknown;
     chain.where = vi.fn((w: unknown) => {
       captured = w;
       return chain;
     });
-    chain.returning = vi.fn(() =>
-      Promise.resolve([{ doName: "aa".repeat(16) }, { doName: "bb".repeat(16) }])
-    );
     const result = await q.revokeCredentialsForMachine(chain, "u_1", "cm_1");
     expect(chain.update).toHaveBeenCalledOnce();
     expect(chain.set).toHaveBeenCalledOnce();

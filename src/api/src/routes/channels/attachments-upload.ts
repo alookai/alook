@@ -1,10 +1,10 @@
 import { createLogger } from "@alook/shared"
-import { queries, type Database } from "@alook/shared/db"
+import type { Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {
-  handleAttachmentUpload,
   runHumanAttachmentUpload,
+  uploadAndPersistAttachment,
 } from "../../services/attachment-upload"
 import { getPrimaryDb } from "../../services/db"
 import {
@@ -15,7 +15,6 @@ import {
 import { checkRateLimit } from "../../services/rate-limit"
 import { resolveTargetForMember } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
-import { requireBotActor } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-attachments-upload" })
 
@@ -79,33 +78,13 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
       try {
         const rate = await rateLimitPromise
         if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
-
-        const db = getPrimaryDb(c.env.DB)
-        const result = await handleAttachmentUpload(c.req.raw, c.env.COMMUNITY_MEDIA)
-        if (!result.ok) return c.json({ error: result.error }, result.status)
-
-        const row = await queries.communityAttachment.createAttachment(db, {
-          uploaderId: actor.ownerUserId,
-          r2Key: result.r2Key,
-          thumbnailR2Key: result.thumbnailR2Key,
-          filename: result.filename,
-          contentType: result.contentType,
-          size: result.size,
-          width: result.width,
-          height: result.height,
-          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-        })
-
-        return c.json({
-          id: row.id,
-          filename: row.filename,
-          contentType: result.contentType || "application/octet-stream",
-          size: result.size,
-          hasThumbnail: result.thumbnailR2Key !== null,
-          ...(result.width !== undefined ? { width: result.width } : {}),
-          ...(result.height !== undefined ? { height: result.height } : {}),
-          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-        })
+        return await uploadAndPersistAttachment(
+          c.req.raw,
+          getPrimaryDb(c.env.DB),
+          c.env.COMMUNITY_MEDIA,
+          actor.ownerUserId,
+          "application/octet-stream",
+        )
       } catch (err) {
         log.error("attachment_route_failure", {
           route: "channels/[id]/attachments",
@@ -117,12 +96,7 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
     }
 
     if (actor.kind === "bot") {
-      const gate0 = requireBotActor(actor)
-      if (!gate0.ok) {
-        await rateLimitPromise.catch(() => undefined)
-        return gate0.response
-      }
-      const botUserId = gate0.bot.userId
+      const botUserId = actor.userId
       try {
         const db = getPrimaryDb(c.env.DB)
         const target = new URL(c.req.url).searchParams.get("target")
@@ -142,32 +116,13 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
           if (target !== null) return c.json({ error: "missing target query param" }, 400)
         }
-
-        const result = await handleAttachmentUpload(c.req.raw, c.env.COMMUNITY_MEDIA)
-        if (!result.ok) return c.json({ error: result.error }, result.status)
-
-        const row = await queries.communityAttachment.createAttachment(db, {
-          uploaderId: botUserId,
-          r2Key: result.r2Key,
-          thumbnailR2Key: result.thumbnailR2Key,
-          filename: result.filename,
-          contentType: result.contentType,
-          size: result.size,
-          width: result.width,
-          height: result.height,
-          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-        })
-
-        return c.json({
-          id: row.id,
-          filename: row.filename,
-          contentType: result.contentType || "application/octet-stream",
-          size: result.size,
-          hasThumbnail: result.thumbnailR2Key !== null,
-          ...(result.width !== undefined ? { width: result.width } : {}),
-          ...(result.height !== undefined ? { height: result.height } : {}),
-          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-        })
+        return await uploadAndPersistAttachment(
+          c.req.raw,
+          db,
+          c.env.COMMUNITY_MEDIA,
+          botUserId,
+          "application/octet-stream",
+        )
       } catch (err) {
         log.error("attachment_route_failure", {
           route: "channels/[id]/attachments",

@@ -5,7 +5,6 @@ import { user } from "../../src/db/schema";
 import {
   communityAttachment,
   communityChannel,
-  communityChannelMember,
   communityMention,
   communityMessage,
   communityMessageAttachment,
@@ -43,6 +42,171 @@ import * as notificationSettingQueries from "../../src/db/queries/community/noti
 import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import * as notificationEligibility from "../../src/db/queries/community/notification-eligibility";
 import { requireMessageSurfaceAccess } from "../../src/community/permissions";
+
+type TestDb = ReturnType<typeof createMigratedDb>["db"];
+type DailyUsageInsert = typeof workThreadDailyTokenUsage.$inferInsert;
+
+function makeUsageRow(
+  day: string,
+  overrides: Partial<DailyUsageInsert> & {
+    inputTokens: number;
+    outputTokens: number;
+    activeMs: number;
+    breakdownEntries?: unknown[];
+  },
+): DailyUsageInsert {
+  const { breakdownEntries, ...rest } = overrides;
+  return {
+    machineId: "mach-1",
+    ownerUserId: "owner",
+    day,
+    cacheTokens: 0,
+    breakdowns: breakdownEntries ? JSON.stringify(breakdownEntries) : null,
+    updatedAt: `${day}T12:00:00.000Z`,
+    ...rest,
+  };
+}
+
+function makeTestAttachment(
+  db: TestDb,
+  filename: string,
+  overrides: Partial<Parameters<typeof attachmentQueries.createAttachment>[1]> = {},
+) {
+  return attachmentQueries.createAttachment(db, {
+    uploaderId: "owner",
+    r2Key: `wt/${filename}`,
+    filename,
+    contentType: filename.endsWith(".png") ? "image/png" : filename.endsWith(".html") ? "text/html" : "text/plain",
+    size: 16,
+    ...overrides,
+  });
+}
+
+function createOwnerThread(
+  db: TestDb,
+  overrides: Partial<Parameters<typeof workThread.createWorkThread>[2]> = {},
+) {
+  return workThread.createWorkThread(db, "owner", {
+    machineId: "mach-1",
+    runtime: "claude",
+    ...overrides,
+  });
+}
+
+function startOwnerTurn(
+  db: TestDb,
+  channelId: string,
+  turnId: string,
+  overrides: Partial<Parameters<typeof workThread.startWorkTurn>[1]> = {},
+) {
+  return workThread.startWorkTurn(db, {
+    channelId,
+    ownerUserId: "owner",
+    turnId,
+    ...overrides,
+  });
+}
+
+function completeOwnerTurn(
+  db: TestDb,
+  channelId: string,
+  turnId: string,
+  overrides: Partial<Parameters<typeof workThread.completeWorkTurn>[1]> = {},
+) {
+  const { finalText = "", blocks, ...rest } = overrides;
+  return workThread.completeWorkTurn(db, {
+    channelId,
+    machineId: "mach-1",
+    turnId,
+    status: "completed" as const,
+    finalText,
+    blocks: blocks ?? (finalText ? [{ kind: "text" as const, text: finalText }] : []),
+    ...rest,
+  });
+}
+
+async function seedWorkTurn(
+  db: TestDb,
+  channelId: string,
+  turnId: string,
+  overrides: Partial<Parameters<typeof workThread.completeWorkTurn>[1]> & {
+    start?: Partial<Parameters<typeof workThread.startWorkTurn>[1]>;
+  } = {},
+) {
+  const { start, ...completeOverrides } = overrides;
+  await startOwnerTurn(db, channelId, turnId, start);
+  return completeOwnerTurn(db, channelId, turnId, completeOverrides);
+}
+
+function reconcileLocalTurn(
+  db: TestDb,
+  channelId: string,
+  turnId: string,
+  localOrigin: Parameters<typeof workThread.reconcileUnsyncedLocalWorkTurn>[1]["localOrigin"],
+  overrides: Partial<Parameters<typeof workThread.reconcileUnsyncedLocalWorkTurn>[1]> = {},
+) {
+  const { finalText = "", blocks, ...rest } = overrides;
+  return workThread.reconcileUnsyncedLocalWorkTurn(db, {
+    channelId,
+    machineId: "mach-1",
+    turnId,
+    status: "completed" as const,
+    finalText,
+    blocks: blocks ?? (finalText ? [{ kind: "text" as const, text: finalText }] : []),
+    localOrigin,
+    ...rest,
+  });
+}
+
+function sendOwnerMessage(
+  db: TestDb,
+  channelId: string,
+  content: string,
+  overrides: Partial<Parameters<typeof messageQueries.createMessage>[1]> = {},
+) {
+  return messageQueries.createMessage(db, {
+    channelId,
+    authorId: "owner",
+    authorKind: "human" as const,
+    content,
+    ...overrides,
+  });
+}
+
+function enqueueOwnerPrompt(
+  db: TestDb,
+  channelId: string,
+  item: Omit<Parameters<typeof workThread.enqueueWorkPrompt>[1]["item"], "createdAt"> & { createdAt?: string },
+) {
+  return workThread.enqueueWorkPrompt(db, {
+    channelId,
+    ownerUserId: "owner",
+    item: { createdAt: new Date().toISOString(), ...item },
+  });
+}
+
+async function readRawMessage(db: TestDb, messageId: string) {
+  const rows = await db
+    .select({
+      id: communityMessage.id,
+      seq: communityMessage.seq,
+      content: communityMessage.content,
+      embeds: communityMessage.embeds,
+      deletedAt: communityMessage.deletedAt,
+    })
+    .from(communityMessage)
+    .where(eq(communityMessage.id, messageId));
+  const row = rows[0];
+  expect(row).toBeDefined();
+  return row!;
+}
+
+async function readParsedWorkTurn(db: TestDb, messageId: string) {
+  const row = await readRawMessage(db, messageId);
+  const rawEmbeds = JSON.parse(row.embeds!) as unknown[];
+  expect(rawEmbeds).toHaveLength(1);
+  return { content: row.content, deletedAt: row.deletedAt, embed: WorkTurnEmbedSchema.parse(rawEmbeds[0]) };
+}
 
 describe("work threads on migrated SQLite", () => {
   let database: ReturnType<typeof createMigratedDb>;
@@ -108,26 +272,15 @@ describe("work threads on migrated SQLite", () => {
 
   it("commits finalized work turns idempotently and enforces storage caps", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-    });
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn-1",
-    });
+    const thread = await createOwnerThread(db);
+    await startOwnerTurn(db, thread.channelId, "turn-1");
     await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
       title: "Check failing tests",
     });
 
     const hugeDiff = "x".repeat(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES * 3);
     const hugeOut = "y".repeat(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES * 3);
-    const first = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn-1",
-      status: "completed",
+    const first = await completeOwnerTurn(db, thread.channelId, "turn-1", {
       finalText: "All tests pass.",
       resolvedModel: "claude-sonnet-4-6",
       resolvedEffort: "high",
@@ -158,14 +311,7 @@ describe("work threads on migrated SQLite", () => {
     const listed = await workThread.listWorkThreadsForOwner(db, "owner");
     expect(listed[0]?.externalSessionId).toBe("sess-1");
 
-    const retry = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn-1",
-      status: "completed",
-      finalText: "All tests pass.",
-      blocks: [{ kind: "text", text: "All tests pass." }],
-    });
+    const retry = await completeOwnerTurn(db, thread.channelId, "turn-1", { finalText: "All tests pass." });
     expect(retry?.isDuplicate).toBe(true);
 
     const msgs = await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId));
@@ -242,8 +388,8 @@ describe("work threads on migrated SQLite", () => {
 
   it("interrupts running work threads on machine deletion and removes work threads on account deletion", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "turn-del" });
+    const thread = await createOwnerThread(db);
+    await startOwnerTurn(db, thread.channelId, "turn-del");
 
     await machineQueries.deleteMachineForUser(db, "owner", "mach-1");
     const afterMachineDelete = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
@@ -347,7 +493,7 @@ describe("work threads on migrated SQLite", () => {
       expect(renamed.runtimeChanged).toBe(true);
     }
 
-    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-sess" });
+    await startOwnerTurn(db, thread.channelId, "t-sess");
     const recorded = await workThread.recordWorkSession(db, {
       channelId: thread.channelId,
       machineId: "mach-1",
@@ -359,17 +505,9 @@ describe("work threads on migrated SQLite", () => {
     });
     expect(recorded?.gitBranch).toBe("feat/branch");
 
-    await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "t-sess",
-      status: "completed",
-      finalText: "Done",
-      gitBranch: "feat/branch-2",
-      blocks: [{ kind: "text", text: "Done" }],
-    });
+    await completeOwnerTurn(db, thread.channelId, "t-sess", { finalText: "Done", gitBranch: "feat/branch-2" });
 
-    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-fail" });
+    await startOwnerTurn(db, thread.channelId, "t-fail");
     const failed = await workThread.failWorkTurn(db, {
       channelId: thread.channelId,
       ownerUserId: "owner",
@@ -410,8 +548,8 @@ describe("work threads on migrated SQLite", () => {
 
   it("supports pin/archive filtering, waiting_input transitions, follow-up queue drain, usage persistence, and reconnect reconciliation", async () => {
     const { db } = database;
-    const tActive = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude", title: "Active" });
-    const tOrphan = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "codex", title: "Orphan" });
+    const tActive = await createOwnerThread(db, { title: "Active" });
+    const tOrphan = await createOwnerThread(db, { runtime: "codex", title: "Orphan" });
 
     // Pin & archive filtering
     const pinned = await workThread.updateWorkThreadMeta(db, "owner", tActive.channelId, { pinned: true });
@@ -424,8 +562,8 @@ describe("work threads on migrated SQLite", () => {
     expect(withArchived).toHaveLength(2);
 
     // Waiting input + usage persistence
-    await workThread.startWorkTurn(db, { channelId: tActive.channelId, ownerUserId: "owner", turnId: "t-wait" });
-    await workThread.startWorkTurn(db, { channelId: tOrphan.channelId, ownerUserId: "owner", turnId: "t-dead" });
+    await startOwnerTurn(db, tActive.channelId, "t-wait");
+    await startOwnerTurn(db, tOrphan.channelId, "t-dead");
     const waiting = await workThread.setWorkThreadWaitingInput(db, {
       channelId: tActive.channelId,
       machineId: "mach-1",
@@ -453,17 +591,9 @@ describe("work threads on migrated SQLite", () => {
     expect(rec.reconciledFailed[0]?.status).toBe("failed");
 
     // Queue enqueue, dequeue, and atomic pop-and-start after turn completion
-    const q1 = await workThread.enqueueWorkPrompt(db, {
-      channelId: tActive.channelId,
-      ownerUserId: "owner",
-      item: { id: "q1", content: "first follow-up", createdAt: new Date().toISOString() },
-    });
+    const q1 = await enqueueOwnerPrompt(db, tActive.channelId, { id: "q1", content: "first follow-up" });
     expect(q1.ok).toBe(true);
-    const q2 = await workThread.enqueueWorkPrompt(db, {
-      channelId: tActive.channelId,
-      ownerUserId: "owner",
-      item: { id: "q2", content: "second follow-up", createdAt: new Date().toISOString() },
-    });
+    const q2 = await enqueueOwnerPrompt(db, tActive.channelId, { id: "q2", content: "second follow-up" });
     expect(q2.ok).toBe(true);
     const afterDequeue = await workThread.dequeueWorkPrompt(db, {
       channelId: tActive.channelId,
@@ -472,14 +602,9 @@ describe("work threads on migrated SQLite", () => {
     });
     expect(afterDequeue?.queuedPrompts).toHaveLength(1);
 
-    await workThread.completeWorkTurn(db, {
-      channelId: tActive.channelId,
-      machineId: "mach-1",
-      turnId: "t-wait",
-      status: "completed",
+    await completeOwnerTurn(db, tActive.channelId, "t-wait", {
       finalText: "Turn 1 complete",
       usage: { inputTokens: 1500, outputTokens: 420 },
-      blocks: [{ kind: "text", text: "Turn 1 complete" }],
     });
     const popped = await workThread.popAndStartQueuedWorkTurn(db, {
       channelId: tActive.channelId,
@@ -501,56 +626,35 @@ describe("work threads on migrated SQLite", () => {
       cwd: "/repo/local-sync",
       gitBranch: "main",
     });
-    const thread = await workThread.createWorkThread(db, "owner", {
-      projectId: project.id,
-      machineId: "mach-1",
-      cwd: project.cwd,
-      gitBranch: "main",
-      runtime: "claude",
-    });
+    const thread = await createOwnerThread(db, { projectId: project.id, cwd: project.cwd, gitBranch: "main" });
 
     // Cloud /send never reached D1 (activeTurnId is null), so requireActiveTurn returns null.
-    const skipped = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_turn_01",
-      status: "completed",
+    const skipped = await completeOwnerTurn(db, thread.channelId, "local_turn_01", {
       finalText: "Fixed it.",
-      blocks: [{ kind: "text", text: "Fixed it." }],
       requireActiveTurn: true,
     });
     expect(skipped).toBeNull();
 
     // Wrong machine is rejected before reading/writing messages.
-    const wrongMachine = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-other",
-      turnId: "local_turn_01",
-      status: "completed",
-      finalText: "Spoofed",
-      blocks: [{ kind: "text", text: "Spoofed" }],
-      localOrigin: { prompt: "Spoofed prompt", clientNonce: "cn-spoof" },
-    });
+    const wrongMachine = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "local_turn_01",
+      { prompt: "Spoofed prompt", clientNonce: "cn-spoof" },
+      { machineId: "mach-other", finalText: "Spoofed" },
+    );
     expect(wrongMachine).toBeNull();
     expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId))).toHaveLength(0);
 
     // Happy path: persists user message + auto-title + assistant reply + metadata.
-    const reconciled = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_turn_01",
-      status: "completed",
+    const origin = { prompt: "Fix flaky test\nMore details below", clientNonce: "cn-local-1" };
+    const reconciled = await reconcileLocalTurn(db, thread.channelId, "local_turn_01", origin, {
       finalText: "Fixed it.",
       resolvedModel: "claude-opus-4-6",
       resolvedEffort: "high",
       gitBranch: "feat/local-sync",
       externalSessionId: "ext-local-1",
       usage: { inputTokens: 800, outputTokens: 200 },
-      blocks: [{ kind: "text", text: "Fixed it." }],
-      localOrigin: {
-        prompt: "Fix flaky test\nMore details below",
-        clientNonce: "cn-local-1",
-      },
     });
     expect(reconciled).not.toBeNull();
     expect(reconciled?.alreadyPersisted).toBe(false);
@@ -570,28 +674,14 @@ describe("work threads on migrated SQLite", () => {
     expect((await workThread.getWorkProjectForOwner(db, "owner", project.id))?.gitBranch).toBe("feat/local-sync");
 
     // Duplicate turnId replay is idempotent (no duplicate messages).
-    const dupTurn = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_turn_01",
-      status: "completed",
-      finalText: "Fixed it.",
-      blocks: [{ kind: "text", text: "Fixed it." }],
-      localOrigin: { prompt: "Fix flaky test\nMore details below", clientNonce: "cn-local-1" },
-    });
+    const dupTurn = await reconcileLocalTurn(db, thread.channelId, "local_turn_01", origin, { finalText: "Fixed it." });
     expect(dupTurn?.alreadyPersisted).toBe(true);
     expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId))).toHaveLength(2);
 
     // Duplicate user clientNonce with a new turnId does not duplicate the user message.
-    const dupUserNonce = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_turn_02",
+    const dupUserNonce = await reconcileLocalTurn(db, thread.channelId, "local_turn_02", origin, {
       status: "failed",
-      finalText: "",
       error: "CLI exited 1",
-      blocks: [],
-      localOrigin: { prompt: "Fix flaky test\nMore details below", clientNonce: "cn-local-1" },
     });
     expect(dupUserNonce?.alreadyPersisted).toBe(false);
     if (dupUserNonce && !dupUserNonce.alreadyPersisted) {
@@ -691,22 +781,14 @@ describe("work threads on migrated SQLite", () => {
 
   it("enforces P1-2/P1-3/P1-4/P1-5/P2-1 DB invariants: queue CAS/gates, completed turnId NOT EXISTS, runtime/archive guards, waiting_input deleteMachine, and localOrigin attachment hydration", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-      title: "Original",
-    });
+    const thread = await createOwnerThread(db, { title: "Original" });
 
     // P1-2: enqueueWorkPrompt rejects non-busy thread with not_busy
-    const notBusyRes = await workThread.enqueueWorkPrompt(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      item: { id: "q-idle", content: "too late", createdAt: new Date().toISOString() },
-    });
+    const notBusyRes = await enqueueOwnerPrompt(db, thread.channelId, { id: "q-idle", content: "too late" });
     expect(notBusyRes).toEqual({ ok: false, reason: "not_busy" });
 
     // Start a turn -> runtime change rejected atomically while running or waiting_input (P1-4)
-    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "turn_guard_01" });
+    await startOwnerTurn(db, thread.channelId, "turn_guard_01");
     await workThread.recordWorkSession(db, {
       channelId: thread.channelId,
       machineId: "mach-1",
@@ -736,16 +818,8 @@ describe("work threads on migrated SQLite", () => {
 
     // P1-2: enqueue succeeds while waiting_input; concurrent enqueues via CAS preserve both items
     const [enqA, enqB] = await Promise.all([
-      workThread.enqueueWorkPrompt(db, {
-        channelId: thread.channelId,
-        ownerUserId: "owner",
-        item: { id: "q-a", content: "first", createdAt: new Date().toISOString() },
-      }),
-      workThread.enqueueWorkPrompt(db, {
-        channelId: thread.channelId,
-        ownerUserId: "owner",
-        item: { id: "q-b", content: "second", createdAt: new Date().toISOString() },
-      }),
+      enqueueOwnerPrompt(db, thread.channelId, { id: "q-a", content: "first" }),
+      enqueueOwnerPrompt(db, thread.channelId, { id: "q-b", content: "second" }),
     ]);
     expect(enqA.ok).toBe(true);
     expect(enqB.ok).toBe(true);
@@ -753,43 +827,20 @@ describe("work threads on migrated SQLite", () => {
     expect(queuedAfter?.queuedPrompts?.map((q) => q.id).sort()).toEqual(["q-a", "q-b"]);
 
     // Complete turn -> P1-3: startWorkTurn cannot re-claim already-completed turnId
-    await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_guard_01",
-      status: "completed",
-      finalText: "Done 1",
-      blocks: [{ kind: "text", text: "Done 1" }],
-    });
-    const reClaim = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_guard_01",
-    });
-    expect(reClaim).toBeNull();
+    await completeOwnerTurn(db, thread.channelId, "turn_guard_01", { finalText: "Done 1" });
+    expect(await startOwnerTurn(db, thread.channelId, "turn_guard_01")).toBeNull();
 
     // P1-2: archived thread cannot pop queued prompt, and archive clears queued_json (P1-4)
-    const archivedThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    await workThread.startWorkTurn(db, { channelId: archivedThread.channelId, ownerUserId: "owner", turnId: "turn_arch_01" });
-    await workThread.enqueueWorkPrompt(db, {
-      channelId: archivedThread.channelId,
-      ownerUserId: "owner",
-      item: { id: "q-arch", content: "queued before archive", createdAt: new Date().toISOString() },
-    });
+    const archivedThread = await createOwnerThread(db);
+    await startOwnerTurn(db, archivedThread.channelId, "turn_arch_01");
+    await enqueueOwnerPrompt(db, archivedThread.channelId, { id: "q-arch", content: "queued before archive" });
     const archPatch = await workThread.updateWorkThreadMeta(db, "owner", archivedThread.channelId, { archived: true });
     expect(archPatch.ok).toBe(true);
     if (archPatch.ok) {
       expect(archPatch.thread.queuedPrompts).toEqual([]);
       expect(archPatch.previousActiveTurnId).toBe("turn_arch_01");
     }
-    await workThread.completeWorkTurn(db, {
-      channelId: archivedThread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_arch_01",
-      status: "completed",
-      finalText: "done",
-      blocks: [],
-    });
+    await completeOwnerTurn(db, archivedThread.channelId, "turn_arch_01", { finalText: "done", blocks: [] });
     // Even if queuedJson were manually present on an archived idle thread, popAndStartQueuedWorkTurn skips it.
     await db
       .update(workThreadMeta)
@@ -805,26 +856,14 @@ describe("work threads on migrated SQLite", () => {
     ).toBeNull();
 
     // P1-2: popAndStartQueuedWorkTurn rolls back via failWorkTurn if createMessage fails (e.g. unowned attachment conflict)
-    const rollbackThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    await workThread.startWorkTurn(db, { channelId: rollbackThread.channelId, ownerUserId: "owner", turnId: "turn_rb_01" });
-    await workThread.enqueueWorkPrompt(db, {
-      channelId: rollbackThread.channelId,
-      ownerUserId: "owner",
-      item: {
-        id: "q-bad-att",
-        content: "with deleted attachment",
-        attachments: [{ id: "att-nonexistent", filename: "gone.png", contentType: "image/png", size: 10 }],
-        createdAt: new Date().toISOString(),
-      },
+    const rollbackThread = await createOwnerThread(db);
+    await startOwnerTurn(db, rollbackThread.channelId, "turn_rb_01");
+    await enqueueOwnerPrompt(db, rollbackThread.channelId, {
+      id: "q-bad-att",
+      content: "with deleted attachment",
+      attachments: [{ id: "att-nonexistent", filename: "gone.png", contentType: "image/png", size: 10 }],
     });
-    await workThread.completeWorkTurn(db, {
-      channelId: rollbackThread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_rb_01",
-      status: "completed",
-      finalText: "ok",
-      blocks: [],
-    });
+    await completeOwnerTurn(db, rollbackThread.channelId, "turn_rb_01", { finalText: "ok", blocks: [] });
     await expect(
       workThread.popAndStartQueuedWorkTurn(db, {
         channelId: rollbackThread.channelId,
@@ -855,15 +894,12 @@ describe("work threads on migrated SQLite", () => {
         size: 999,
       },
     ]).run();
-    const localSyncThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    const synced = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: localSyncThread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_local_att",
-      status: "completed",
-      finalText: "Reviewed image",
-      blocks: [{ kind: "text", text: "Reviewed image" }],
-      localOrigin: {
+    const localSyncThread = await createOwnerThread(db);
+    const synced = await reconcileLocalTurn(
+      db,
+      localSyncThread.channelId,
+      "turn_local_att",
+      {
         prompt: "Check this image",
         attachments: [
           { id: "att-owned-1", filename: "spoofed.txt", contentType: "text/plain", size: 1 },
@@ -871,7 +907,8 @@ describe("work threads on migrated SQLite", () => {
           { id: "att-stranger-1", filename: "stolen.png", contentType: "image/png", size: 999 },
         ],
       },
-    });
+      { finalText: "Reviewed image" },
+    );
     expect(synced && !synced.alreadyPersisted).toBe(true);
     if (synced && !synced.alreadyPersisted) {
       expect(synced.userAttachments).toEqual([
@@ -885,8 +922,8 @@ describe("work threads on migrated SQLite", () => {
     }
 
     // P1-5: deleteMachineForUser also fails waiting_input work threads
-    const waitingThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    await workThread.startWorkTurn(db, { channelId: waitingThread.channelId, ownerUserId: "owner", turnId: "turn_wait_del" });
+    const waitingThread = await createOwnerThread(db);
+    await startOwnerTurn(db, waitingThread.channelId, "turn_wait_del");
     await workThread.setWorkThreadWaitingInput(db, {
       channelId: waitingThread.channelId,
       machineId: "mach-1",
@@ -902,95 +939,33 @@ describe("work threads on migrated SQLite", () => {
 
   it("accumulates thread totalUsage across turns idempotently by turnId while preserving lastUsage context", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-    });
+    const thread = await createOwnerThread(db, { model: "claude-sonnet-4-6" });
     expect(thread.totalUsage).toBeNull();
 
     // Turn 1 via standard completeWorkTurn
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cum_1",
-    });
-    const t1 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_1",
-      status: "completed",
-      finalText: "First reply",
-      blocks: [{ kind: "text", text: "First reply" }],
-      usage: {
-        inputTokens: 1_000,
-        outputTokens: 250,
-        cacheReadTokens: 400,
-        contextTokens: 1_400,
-        contextWindow: 200_000,
-        contextPercent: 0.7,
-      },
-    });
-    expect(t1 && !t1.isDuplicate).toBe(true);
-    expect(t1?.thread.lastUsage).toEqual({
+    const t1Usage = {
       inputTokens: 1_000,
       outputTokens: 250,
       cacheReadTokens: 400,
       contextTokens: 1_400,
       contextWindow: 200_000,
       contextPercent: 0.7,
-    });
-    expect(t1?.thread.totalUsage).toEqual({
-      inputTokens: 1_000,
-      outputTokens: 250,
-      cacheReadTokens: 400,
-    });
+    };
+    const t1 = await seedWorkTurn(db, thread.channelId, "turn_cum_1", { finalText: "First reply", usage: t1Usage });
+    expect(t1 && !t1.isDuplicate).toBe(true);
+    expect(t1?.thread.lastUsage).toEqual(t1Usage);
+    expect(t1?.thread.totalUsage).toEqual({ inputTokens: 1_000, outputTokens: 250, cacheReadTokens: 400 });
 
     // Duplicate completeWorkTurn for turn_cum_1 MUST NOT double-count
-    const t1Dup = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_1",
-      status: "completed",
+    const t1Dup = await completeOwnerTurn(db, thread.channelId, "turn_cum_1", {
       finalText: "First reply",
-      blocks: [{ kind: "text", text: "First reply" }],
-      usage: {
-        inputTokens: 1_000,
-        outputTokens: 250,
-        cacheReadTokens: 400,
-      },
+      usage: { inputTokens: 1_000, outputTokens: 250, cacheReadTokens: 400 },
     });
     expect(t1Dup?.isDuplicate).toBe(true);
-    expect(t1Dup?.thread.totalUsage).toEqual({
-      inputTokens: 1_000,
-      outputTokens: 250,
-      cacheReadTokens: 400,
-    });
+    expect(t1Dup?.thread.totalUsage).toEqual({ inputTokens: 1_000, outputTokens: 250, cacheReadTokens: 400 });
 
     // Turn 2 via completeWorkTurn with cacheWriteTokens + new contextPercent
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cum_2",
-    });
-    const t2 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_2",
-      status: "completed",
-      finalText: "Second reply",
-      blocks: [{ kind: "text", text: "Second reply" }],
-      usage: {
-        inputTokens: 2_500,
-        outputTokens: 600,
-        cacheReadTokens: 1_100,
-        cacheWriteTokens: 300,
-        contextTokens: 3_900,
-        contextWindow: 200_000,
-        contextPercent: 2.0,
-      },
-    });
-    expect(t2?.thread.lastUsage).toEqual({
+    const t2Usage = {
       inputTokens: 2_500,
       outputTokens: 600,
       cacheReadTokens: 1_100,
@@ -998,7 +973,9 @@ describe("work threads on migrated SQLite", () => {
       contextTokens: 3_900,
       contextWindow: 200_000,
       contextPercent: 2.0,
-    });
+    };
+    const t2 = await seedWorkTurn(db, thread.channelId, "turn_cum_2", { finalText: "Second reply", usage: t2Usage });
+    expect(t2?.thread.lastUsage).toEqual(t2Usage);
     expect(t2?.thread.totalUsage).toEqual({
       inputTokens: 3_500,
       outputTokens: 850,
@@ -1007,13 +984,9 @@ describe("work threads on migrated SQLite", () => {
     });
 
     // Turn 3 via Local-Win reconcileUnsyncedLocalWorkTurn + duplicate retry
-    const t3 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_3",
-      status: "completed",
+    const t3Origin = { prompt: "Local prompt", clientNonce: "local-nonce-cum-3" };
+    const t3 = await reconcileLocalTurn(db, thread.channelId, "turn_cum_3", t3Origin, {
       finalText: "Local-win reply",
-      blocks: [{ kind: "text", text: "Local-win reply" }],
       usage: {
         inputTokens: 500,
         outputTokens: 150,
@@ -1022,79 +995,38 @@ describe("work threads on migrated SQLite", () => {
         contextWindow: 200_000,
         contextPercent: 2.3,
       },
-      localOrigin: { prompt: "Local prompt", clientNonce: "local-nonce-cum-3" },
     });
     expect(t3 && !t3.alreadyPersisted).toBe(true);
     expect(t3?.thread.lastUsage?.contextPercent).toBe(2.3);
-    expect(t3?.thread.totalUsage).toEqual({
-      inputTokens: 4_000,
-      outputTokens: 1_000,
-      cacheReadTokens: 1_500,
-      cacheWriteTokens: 350,
-    });
+    const totalAfter3 = { inputTokens: 4_000, outputTokens: 1_000, cacheReadTokens: 1_500, cacheWriteTokens: 350 };
+    expect(t3?.thread.totalUsage).toEqual(totalAfter3);
 
-    const t3Dup = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_3",
-      status: "completed",
+    const t3Dup = await reconcileLocalTurn(db, thread.channelId, "turn_cum_3", t3Origin, {
       finalText: "Local-win reply",
-      blocks: [{ kind: "text", text: "Local-win reply" }],
       usage: { inputTokens: 500, outputTokens: 150, cacheWriteTokens: 50 },
-      localOrigin: { prompt: "Local prompt", clientNonce: "local-nonce-cum-3" },
     });
     expect(t3Dup?.alreadyPersisted).toBe(true);
-    expect(t3Dup?.thread.totalUsage).toEqual({
-      inputTokens: 4_000,
-      outputTokens: 1_000,
-      cacheReadTokens: 1_500,
-      cacheWriteTokens: 350,
-    });
+    expect(t3Dup?.thread.totalUsage).toEqual(totalAfter3);
 
     // Turn 4 via Local-Win with empty assistant payload (no assistant message nonce): retried twice, MUST NOT double-count
-    const t4First = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_4_empty",
+    const t4Origin = { prompt: "Interrupted local prompt", clientNonce: "local-nonce-cum-4" };
+    const totalAfter4 = { inputTokens: 4_200, outputTokens: 1_050, cacheReadTokens: 1_500, cacheWriteTokens: 350 };
+    const t4First = await reconcileLocalTurn(db, thread.channelId, "turn_cum_4_empty", t4Origin, {
       status: "interrupted",
-      finalText: "",
-      blocks: [],
       usage: { inputTokens: 200, outputTokens: 50 },
-      localOrigin: { prompt: "Interrupted local prompt", clientNonce: "local-nonce-cum-4" },
     });
-    expect(t4First?.thread.totalUsage).toEqual({
-      inputTokens: 4_200,
-      outputTokens: 1_050,
-      cacheReadTokens: 1_500,
-      cacheWriteTokens: 350,
-    });
+    expect(t4First?.thread.totalUsage).toEqual(totalAfter4);
 
-    const t4Retry = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cum_4_empty",
+    const t4Retry = await reconcileLocalTurn(db, thread.channelId, "turn_cum_4_empty", t4Origin, {
       status: "interrupted",
-      finalText: "",
-      blocks: [],
       usage: { inputTokens: 200, outputTokens: 50 },
-      localOrigin: { prompt: "Interrupted local prompt", clientNonce: "local-nonce-cum-4" },
     });
     expect(t4Retry?.alreadyPersisted).toBe(true);
-    expect(t4Retry?.thread.totalUsage).toEqual({
-      inputTokens: 4_200,
-      outputTokens: 1_050,
-      cacheReadTokens: 1_500,
-      cacheWriteTokens: 350,
-    });
+    expect(t4Retry?.thread.totalUsage).toEqual(totalAfter4);
 
     const listed = await workThread.listWorkThreadsForOwner(db, "owner");
     const summary = listed.find((item) => item.channelId === thread.channelId);
-    expect(summary?.totalUsage).toEqual({
-      inputTokens: 4_200,
-      outputTokens: 1_050,
-      cacheReadTokens: 1_500,
-      cacheWriteTokens: 350,
-    });
+    expect(summary?.totalUsage).toEqual(totalAfter4);
   });
 
   it("aggregates pre-aggregated daily Work Threads usage across multiple machines with strict owner isolation", async () => {
@@ -1121,32 +1053,27 @@ describe("work threads on migrated SQLite", () => {
 
     const now = new Date("2026-12-13T12:00:00.000Z");
     await db.insert(workThreadDailyTokenUsage).values([
-      {
-        machineId: "mach-1",
-        ownerUserId: "owner",
-        day: "2026-12-12",
+      makeUsageRow("2026-12-12", {
         inputTokens: 1_000,
         outputTokens: 300,
         cacheTokens: 200,
         activeMs: 12_000,
-        breakdowns: JSON.stringify([
+        breakdownEntries: [
           {
             backendId: "claude",
             model: "claude-sonnet-4-6",
             metrics: { input: 1_000, output: 300, cache: 200, cacheRead: 150, cacheWrite: 50, activeMs: 12_000 },
           },
-        ]),
+        ],
         updatedAt: "2026-12-12T20:00:00.000Z",
-      },
-      {
+      }),
+      makeUsageRow("2026-12-12", {
         machineId: "mach-2",
-        ownerUserId: "owner",
-        day: "2026-12-12",
         inputTokens: 2_500,
         outputTokens: 700,
         cacheTokens: 500,
         activeMs: 8_000,
-        breakdowns: JSON.stringify([
+        breakdownEntries: [
           {
             backendId: "claude",
             model: "claude-sonnet-4-6",
@@ -1157,50 +1084,40 @@ describe("work threads on migrated SQLite", () => {
             model: "gpt-5.4",
             metrics: { input: 1_000, output: 300, cache: 0, activeMs: 3_000 },
           },
-        ]),
+        ],
         updatedAt: "2026-12-12T21:00:00.000Z",
-      },
-      {
-        machineId: "mach-1",
-        ownerUserId: "owner",
-        day: "2026-12-13",
+      }),
+      makeUsageRow("2026-12-13", {
         inputTokens: 400,
         outputTokens: 100,
         cacheTokens: 50,
         activeMs: 4_000,
-        breakdowns: JSON.stringify([
+        breakdownEntries: [
           {
             backendId: "claude",
             model: "claude-sonnet-4-6",
             metrics: { input: 400, output: 100, cache: 50, activeMs: 4_000 },
           },
-        ]),
+        ],
         updatedAt: "2026-12-13T10:00:00.000Z",
-      },
+      }),
       // Old row outside 7-day window
-      {
-        machineId: "mach-1",
-        ownerUserId: "owner",
-        day: "2026-11-20",
+      makeUsageRow("2026-11-20", {
         inputTokens: 9_999,
         outputTokens: 9_999,
-        cacheTokens: 0,
         activeMs: 9_999,
-        breakdowns: null,
         updatedAt: "2026-11-20T10:00:00.000Z",
-      },
+      }),
       // Stranger row MUST never leak to owner
-      {
+      makeUsageRow("2026-12-13", {
         machineId: "mach-stranger",
         ownerUserId: "stranger",
-        day: "2026-12-13",
         inputTokens: 88_888,
         outputTokens: 77_777,
         cacheTokens: 66_666,
         activeMs: 55_555,
-        breakdowns: null,
         updatedAt: "2026-12-13T11:00:00.000Z",
-      },
+      }),
     ]).run();
 
     const week = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 7, now });
@@ -1275,40 +1192,21 @@ describe("work threads on migrated SQLite", () => {
 
   it("P1-1: never double-counts totalUsage or clobbers lastUsage/status when replaying an earlier empty-assistant Local-Win turn after a later turn", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-    });
+    const thread = await createOwnerThread(db, { model: "claude-sonnet-4-6" });
 
     // t1: empty assistant payload with usage (status: failed)
-    const t1 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_p1_empty_1",
+    const t1Origin = { prompt: "Silent turn 1", clientNonce: "local-p1-1" };
+    const t1 = await reconcileLocalTurn(db, thread.channelId, "turn_p1_empty_1", t1Origin, {
       status: "failed",
-      finalText: "",
-      blocks: [],
       usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 30 },
-      localOrigin: { prompt: "Silent turn 1", clientNonce: "local-p1-1" },
     });
     expect(t1?.alreadyPersisted).toBe(false);
     expect(t1?.thread.status).toBe("failed");
     expect(t1?.thread.totalUsage).toEqual({ inputTokens: 200, outputTokens: 50, cacheReadTokens: 30 });
 
     // t2: normal completed turn with usage (moves status to idle, updates lastUsage & totalUsage)
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_p1_normal_2",
-    });
-    const t2 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_p1_normal_2",
-      status: "completed",
+    const t2 = await seedWorkTurn(db, thread.channelId, "turn_p1_normal_2", {
       finalText: "Turn 2 done",
-      blocks: [{ kind: "text", text: "Turn 2 done" }],
       usage: { inputTokens: 600, outputTokens: 150, contextTokens: 750, contextPercent: 0.4 },
     });
     expect(t2 && !t2.isDuplicate).toBe(true);
@@ -1316,15 +1214,9 @@ describe("work threads on migrated SQLite", () => {
     expect(t2?.thread.totalUsage).toEqual({ inputTokens: 800, outputTokens: 200, cacheReadTokens: 30 });
 
     // Replay t1 after t2: MUST return alreadyPersisted=true without double-counting totalUsage or clobbering lastUsage/status
-    const replayT1 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_p1_empty_1",
+    const replayT1 = await reconcileLocalTurn(db, thread.channelId, "turn_p1_empty_1", t1Origin, {
       status: "failed",
-      finalText: "",
-      blocks: [],
       usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 30 },
-      localOrigin: { prompt: "Silent turn 1", clientNonce: "local-p1-1" },
     });
     expect(replayT1?.alreadyPersisted).toBe(true);
     const persisted = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
@@ -1338,41 +1230,11 @@ describe("work threads on migrated SQLite", () => {
     const now = new Date("2026-12-13T12:00:00.000Z");
     await db.insert(workThreadDailyTokenUsage).values([
       // Day N+1 for days=7 (2026-12-06 is 8 days inclusive before 2026-12-13)
-      {
-        machineId: "mach-1",
-        ownerUserId: "owner",
-        day: "2026-12-06",
-        inputTokens: 999,
-        outputTokens: 111,
-        cacheTokens: 0,
-        activeMs: 1_000,
-        breakdowns: null,
-        updatedAt: "2026-12-06T12:00:00.000Z",
-      },
+      makeUsageRow("2026-12-06", { inputTokens: 999, outputTokens: 111, activeMs: 1_000 }),
       // Exact boundary day N for days=7 (2026-12-07)
-      {
-        machineId: "mach-1",
-        ownerUserId: "owner",
-        day: "2026-12-07",
-        inputTokens: 100,
-        outputTokens: 25,
-        cacheTokens: 10,
-        activeMs: 2_000,
-        breakdowns: null,
-        updatedAt: "2026-12-07T12:00:00.000Z",
-      },
+      makeUsageRow("2026-12-07", { inputTokens: 100, outputTokens: 25, cacheTokens: 10, activeMs: 2_000 }),
       // Today (2026-12-13)
-      {
-        machineId: "mach-1",
-        ownerUserId: "owner",
-        day: "2026-12-13",
-        inputTokens: 300,
-        outputTokens: 75,
-        cacheTokens: 20,
-        activeMs: 3_000,
-        breakdowns: null,
-        updatedAt: "2026-12-13T12:00:00.000Z",
-      },
+      makeUsageRow("2026-12-13", { inputTokens: 300, outputTokens: 75, cacheTokens: 20, activeMs: 3_000 }),
     ]).run();
 
     const sevenDays = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 7, now });
@@ -1414,12 +1276,7 @@ describe("work threads on migrated SQLite", () => {
 
   it("retains heavy workTurn blocks for the newest 64 AI turns on completeWorkTurn and prunes only blocks on turn 65+", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-      effort: "high",
-    });
+    const thread = await createOwnerThread(db, { model: "claude-sonnet-4-6", effort: "high" });
 
     const makeRichBlocks = (index: number): WorkTurnBlock[] => [
       { kind: "reasoning", text: `Reasoning for turn ${index}` },
@@ -1441,24 +1298,10 @@ describe("work threads on migrated SQLite", () => {
 
     // Interleave human user messages and 64 AI turns with non-empty blocks.
     for (let i = 1; i <= WORK_THREAD_MAX_RETAINED_TURN_META; i += 1) {
-      await messageQueries.createMessage(db, {
-        authorId: "owner",
-        authorKind: "human",
-        channelId: thread.channelId,
-        content: `User prompt ${i}`,
-        type: "default",
-      });
-      await workThread.startWorkTurn(db, {
-        channelId: thread.channelId,
-        ownerUserId: "owner",
-        turnId: `turn_cap_${i}`,
-      });
+      await sendOwnerMessage(db, thread.channelId, `User prompt ${i}`, { type: "default" });
       const status = i === 5 ? "failed" : i === 6 ? "interrupted" : "completed";
       const finalText = i === 3 || i === 5 || i === 6 ? "" : i === 7 ? "\n\n\t " : `Final answer ${i}`;
-      const completed = await workThread.completeWorkTurn(db, {
-        channelId: thread.channelId,
-        machineId: "mach-1",
-        turnId: `turn_cap_${i}`,
+      const completed = await seedWorkTurn(db, thread.channelId, `turn_cap_${i}`, {
         status,
         finalText,
         resolvedModel: "claude-sonnet-4-6",
@@ -1482,60 +1325,19 @@ describe("work threads on migrated SQLite", () => {
     const listedSummary = await workThread.listWorkThreadsForOwner(db, "owner");
     expect("metaMessageIdsJson" in listedSummary[0]!).toBe(false);
 
-    const readRawMessage = async (messageId: string) => {
-      const rows = await db
-        .select({
-          id: communityMessage.id,
-          seq: communityMessage.seq,
-          content: communityMessage.content,
-          embeds: communityMessage.embeds,
-          deletedAt: communityMessage.deletedAt,
-        })
-        .from(communityMessage)
-        .where(eq(communityMessage.id, messageId));
-      const row = rows[0];
-      expect(row).toBeDefined();
-      return row!;
-    };
-
-    const readParsedWorkTurn = async (messageId: string) => {
-      const row = await readRawMessage(messageId);
-      const rawEmbeds = JSON.parse(row.embeds!) as unknown[];
-      expect(rawEmbeds).toHaveLength(1);
-      return { content: row.content, deletedAt: row.deletedAt, embed: WorkTurnEmbedSchema.parse(rawEmbeds[0]) };
-    };
-
-    expect((await readParsedWorkTurn(assistantIds[0]!)).embed.blocks).toHaveLength(3);
-    expect((await readParsedWorkTurn(assistantIds[63]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[0]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[63]!)).embed.blocks).toHaveLength(3);
 
     // An AI turn with blocks: [] and no usage MUST NOT consume a slot or evict turn 1.
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cap_empty_blocks",
-    });
-    const emptyBlocksTurn = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cap_empty_blocks",
-      status: "completed",
+    const emptyBlocksTurn = await seedWorkTurn(db, thread.channelId, "turn_cap_empty_blocks", {
       finalText: "Plain answer without blocks",
       blocks: [],
     });
     expect(emptyBlocksTurn && !emptyBlocksTurn.isDuplicate).toBe(true);
-    expect((await readParsedWorkTurn(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[0]!)).embed.blocks).toHaveLength(3);
 
     // Turn 65 evicts turn 1 (completed with non-empty content): keeps content + ~155B shell, strips usage, deletedAt stays null.
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cap_65",
-    });
-    const turn65 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cap_65",
-      status: "completed",
+    const turn65 = await seedWorkTurn(db, thread.channelId, "turn_cap_65", {
       finalText: "Final answer 65",
       resolvedModel: "claude-sonnet-4-6",
       resolvedEffort: "high",
@@ -1545,7 +1347,7 @@ describe("work threads on migrated SQLite", () => {
     expect(turn65 && !turn65.isDuplicate).toBe(true);
     const msg65Id = turn65 && !turn65.isDuplicate ? turn65.message.id : "";
 
-    const evictedTurn1 = await readParsedWorkTurn(assistantIds[0]!);
+    const evictedTurn1 = await readParsedWorkTurn(db, assistantIds[0]!);
     expect(evictedTurn1.content).toBe("Final answer 1");
     expect(evictedTurn1.deletedAt).toBeNull();
     expect(evictedTurn1.embed).toEqual({
@@ -1559,61 +1361,39 @@ describe("work threads on migrated SQLite", () => {
       blocks: [],
     });
     expect("usage" in evictedTurn1.embed).toBe(false);
-    expect((await readParsedWorkTurn(assistantIds[1]!)).embed.blocks).toHaveLength(3);
-    expect((await readParsedWorkTurn(assistantIds[1]!)).embed.usage).toEqual({ inputTokens: 102, outputTokens: 22 });
-    expect((await readParsedWorkTurn(msg65Id)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[1]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[1]!)).embed.usage).toEqual({ inputTokens: 102, outputTokens: 22 });
+    expect((await readParsedWorkTurn(db, msg65Id)).embed.blocks).toHaveLength(3);
 
     // Replaying turn 65 (duplicate clientNonce) MUST NOT falsely evict turn 2.
-    const replay65 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cap_65",
-      status: "completed",
+    const replay65 = await completeOwnerTurn(db, thread.channelId, "turn_cap_65", {
       finalText: "Final answer 65",
       blocks: makeRichBlocks(65),
     });
     expect(replay65?.isDuplicate).toBe(true);
-    expect((await readParsedWorkTurn(assistantIds[1]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[1]!)).embed.blocks).toHaveLength(3);
 
     // Deleting turn 2 before turn 66 arrives MUST allow turn 66 to settle cleanly with 0 errors.
     await db.delete(communityMessage).where(eq(communityMessage.id, assistantIds[1]!)).run();
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cap_66",
-    });
-    const turn66 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cap_66",
-      status: "completed",
+    const turn66 = await seedWorkTurn(db, thread.channelId, "turn_cap_66", {
       finalText: "Final answer 66",
       blocks: makeRichBlocks(66),
     });
     expect(turn66 && !turn66.isDuplicate).toBe(true);
     const msg66Id = turn66 && !turn66.isDuplicate ? turn66.message.id : "";
     expect(await db.select().from(communityMessage).where(eq(communityMessage.id, assistantIds[1]!))).toHaveLength(0);
-    expect((await readParsedWorkTurn(assistantIds[2]!)).embed.blocks).toHaveLength(3);
-    expect((await readParsedWorkTurn(msg66Id)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[2]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, msg66Id)).embed.blocks).toHaveLength(3);
 
     // Turn 67 (blocks: [] + usage) consumes a slot and evicts turn 3 (completed tool-only turn with content = ""):
     // turn 3 gets embeds = NULL + soft-deleted (deletedAt !== null) so it hides cleanly without FK cascade.
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cap_67_usage_only",
-    });
-    const turn67UsageOnly = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cap_67_usage_only",
-      status: "completed",
+    const turn67UsageOnly = await seedWorkTurn(db, thread.channelId, "turn_cap_67_usage_only", {
       finalText: "Usage-only answer 67",
       usage: { inputTokens: 167, outputTokens: 87 },
       blocks: [],
     });
     expect(turn67UsageOnly && !turn67UsageOnly.isDuplicate).toBe(true);
-    const evictedTurn3 = await readRawMessage(assistantIds[2]!);
+    const evictedTurn3 = await readRawMessage(db, assistantIds[2]!);
     expect(evictedTurn3.embeds).toBeNull();
     expect(evictedTurn3.deletedAt).not.toBeNull();
     expect(await messageQueries.getMessageIdentityByChannelAndSeq(db, { channelId: thread.channelId }, evictedTurn3.seq)).toBeNull();
@@ -1623,22 +1403,13 @@ describe("work threads on migrated SQLite", () => {
     expect(listedTurn3?.embeds).toBeUndefined();
 
     // Turn 68 evicts turn 4 (blocks: [] + usage, non-empty content) -> strips usage, keeps shell and deletedAt: null.
-    expect((await readParsedWorkTurn(assistantIds[3]!)).embed.usage).toEqual({ inputTokens: 104, outputTokens: 24 });
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_cap_68",
-    });
-    const turn68 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_cap_68",
-      status: "completed",
+    expect((await readParsedWorkTurn(db, assistantIds[3]!)).embed.usage).toEqual({ inputTokens: 104, outputTokens: 24 });
+    const turn68 = await seedWorkTurn(db, thread.channelId, "turn_cap_68", {
       finalText: "Final answer 68",
       blocks: makeRichBlocks(68),
     });
     expect(turn68 && !turn68.isDuplicate).toBe(true);
-    const evictedTurn4 = await readParsedWorkTurn(assistantIds[3]!);
+    const evictedTurn4 = await readParsedWorkTurn(db, assistantIds[3]!);
     expect(evictedTurn4.content).toBe("Final answer 4");
     expect(evictedTurn4.deletedAt).toBeNull();
     expect(evictedTurn4.embed).toEqual({
@@ -1657,23 +1428,14 @@ describe("work threads on migrated SQLite", () => {
     // and whitespace-only ("\n\n\t ") completed (turn 7):
     // failed/interrupted keep ~155B shell with deletedAt: null; whitespace-only completed gets soft-deleted.
     for (const n of [69, 70, 71]) {
-      await workThread.startWorkTurn(db, {
-        channelId: thread.channelId,
-        ownerUserId: "owner",
-        turnId: `turn_cap_${n}`,
-      });
-      const done = await workThread.completeWorkTurn(db, {
-        channelId: thread.channelId,
-        machineId: "mach-1",
-        turnId: `turn_cap_${n}`,
-        status: "completed",
+      const done = await seedWorkTurn(db, thread.channelId, `turn_cap_${n}`, {
         finalText: `Final answer ${n}`,
         blocks: makeRichBlocks(n),
       });
       expect(done && !done.isDuplicate).toBe(true);
     }
 
-    const evictedTurn5 = await readParsedWorkTurn(assistantIds[4]!);
+    const evictedTurn5 = await readParsedWorkTurn(db, assistantIds[4]!);
     expect(evictedTurn5.content).toBe("");
     expect(evictedTurn5.deletedAt).toBeNull();
     expect(evictedTurn5.embed).toEqual({
@@ -1688,7 +1450,7 @@ describe("work threads on migrated SQLite", () => {
     });
     expect("usage" in evictedTurn5.embed).toBe(false);
 
-    const evictedTurn6 = await readParsedWorkTurn(assistantIds[5]!);
+    const evictedTurn6 = await readParsedWorkTurn(db, assistantIds[5]!);
     expect(evictedTurn6.content).toBe("");
     expect(evictedTurn6.deletedAt).toBeNull();
     expect(evictedTurn6.embed).toEqual({
@@ -1703,7 +1465,7 @@ describe("work threads on migrated SQLite", () => {
     });
     expect("usage" in evictedTurn6.embed).toBe(false);
 
-    const evictedTurn7 = await readRawMessage(assistantIds[6]!);
+    const evictedTurn7 = await readRawMessage(db, assistantIds[6]!);
     expect(evictedTurn7.content).toBe("\n\n\t ");
     expect(evictedTurn7.embeds).toBeNull();
     expect(evictedTurn7.deletedAt).not.toBeNull();
@@ -1711,39 +1473,35 @@ describe("work threads on migrated SQLite", () => {
 
   it("enforces the 64-AI-turn blocks cap on reconcileUnsyncedLocalWorkTurn with full replay and empty-payload safety", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "codex-app",
-      model: "gpt-5.4",
-      effort: "medium",
-    });
+    const thread = await createOwnerThread(db, { runtime: "codex-app", model: "gpt-5.4", effort: "medium" });
 
     const assistantIds: string[] = [];
     for (let i = 1; i <= WORK_THREAD_MAX_RETAINED_TURN_META; i += 1) {
-      const res = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-        channelId: thread.channelId,
-        machineId: "mach-1",
-        turnId: `local_cap_${i}`,
-        status: "completed",
-        finalText: i === 2 ? "" : `Local answer ${i}`,
-        resolvedModel: "gpt-5.4",
-        resolvedEffort: "medium",
-        usage: { inputTokens: 200 + i, outputTokens: 40 + i },
-        blocks: [
-          { kind: "reasoning", text: `Local thought ${i}` },
-          {
-            kind: "tool_call",
-            callId: `local_call_${i}`,
-            name: "Bash",
-            category: "command",
-            target: `echo ${i}`,
-            outputPreview: `out ${i}`,
-            status: "completed",
-          },
-          { kind: "text", text: `Local answer ${i}` },
-        ],
-        localOrigin: { prompt: `Local prompt ${i}`, clientNonce: `local-user-cap-${i}` },
-      });
+      const res = await reconcileLocalTurn(
+        db,
+        thread.channelId,
+        `local_cap_${i}`,
+        { prompt: `Local prompt ${i}`, clientNonce: `local-user-cap-${i}` },
+        {
+          finalText: i === 2 ? "" : `Local answer ${i}`,
+          resolvedModel: "gpt-5.4",
+          resolvedEffort: "medium",
+          usage: { inputTokens: 200 + i, outputTokens: 40 + i },
+          blocks: [
+            { kind: "reasoning", text: `Local thought ${i}` },
+            {
+              kind: "tool_call",
+              callId: `local_call_${i}`,
+              name: "Bash",
+              category: "command",
+              target: `echo ${i}`,
+              outputPreview: `out ${i}`,
+              status: "completed",
+            },
+            { kind: "text", text: `Local answer ${i}` },
+          ],
+        },
+      );
       expect(res && !res.alreadyPersisted).toBe(true);
       if (res && !res.alreadyPersisted && res.assistantMessage) {
         assistantIds.push(res.assistantMessage.id);
@@ -1751,65 +1509,41 @@ describe("work threads on migrated SQLite", () => {
     }
     expect(assistantIds).toHaveLength(WORK_THREAD_MAX_RETAINED_TURN_META);
 
-    const readRaw = async (messageId: string) => {
-      const rows = await db
-        .select({
-          content: communityMessage.content,
-          embeds: communityMessage.embeds,
-          deletedAt: communityMessage.deletedAt,
-        })
-        .from(communityMessage)
-        .where(eq(communityMessage.id, messageId));
-      return rows[0]!;
-    };
-
-    const readParsed = async (messageId: string) => {
-      const row = await readRaw(messageId);
-      return { content: row.content, deletedAt: row.deletedAt, embed: WorkTurnEmbedSchema.parse(JSON.parse(row.embeds!)[0]) };
-    };
-
     // Empty-assistant Local-Win turn (!hasAssistantPayload) and blocks: [] turn MUST NOT evict turn 1.
-    const noAssistantPayload = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_cap_no_assistant",
-      status: "interrupted",
-      finalText: "",
-      blocks: [],
-      localOrigin: { prompt: "Interrupted prompt", clientNonce: "local-user-cap-empty-1" },
-    });
+    const noAssistantPayload = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "local_cap_no_assistant",
+      { prompt: "Interrupted prompt", clientNonce: "local-user-cap-empty-1" },
+      { status: "interrupted" },
+    );
     expect(noAssistantPayload && !noAssistantPayload.alreadyPersisted && noAssistantPayload.assistantMessage === null).toBe(true);
-    expect((await readParsed(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[0]!)).embed.blocks).toHaveLength(3);
 
-    const emptyBlocksAssistant = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_cap_empty_blocks",
-      status: "completed",
-      finalText: "Text-only local answer",
-      blocks: [],
-      localOrigin: { prompt: "Text-only prompt", clientNonce: "local-user-cap-empty-2" },
-    });
+    const emptyBlocksAssistant = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "local_cap_empty_blocks",
+      { prompt: "Text-only prompt", clientNonce: "local-user-cap-empty-2" },
+      { finalText: "Text-only local answer", blocks: [] },
+    );
     expect(emptyBlocksAssistant && !emptyBlocksAssistant.alreadyPersisted && emptyBlocksAssistant.assistantMessage !== null).toBe(true);
-    expect((await readParsed(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[0]!)).embed.blocks).toHaveLength(3);
 
     // Local-Win turn 65 evicts turn 1 (completed with non-empty content): keeps envelope + content, strips usage, deletedAt: null.
-    const turn65 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_cap_65",
-      status: "completed",
+    const turn65Origin = { prompt: "Local prompt 65", clientNonce: "local-user-cap-65" };
+    const turn65Blocks: WorkTurnBlock[] = [{ kind: "reasoning", text: "Thought 65" }, { kind: "text", text: "Local answer 65" }];
+    const turn65 = await reconcileLocalTurn(db, thread.channelId, "local_cap_65", turn65Origin, {
       finalText: "Local answer 65",
       resolvedModel: "gpt-5.4",
       resolvedEffort: "medium",
       usage: { inputTokens: 265, outputTokens: 105 },
-      blocks: [{ kind: "reasoning", text: "Thought 65" }, { kind: "text", text: "Local answer 65" }],
-      localOrigin: { prompt: "Local prompt 65", clientNonce: "local-user-cap-65" },
+      blocks: turn65Blocks,
     });
     expect(turn65 && !turn65.alreadyPersisted).toBe(true);
     const msg65Id = turn65 && !turn65.alreadyPersisted && turn65.assistantMessage ? turn65.assistantMessage.id : "";
 
-    const evictedTurn1 = await readParsed(assistantIds[0]!);
+    const evictedTurn1 = await readParsedWorkTurn(db, assistantIds[0]!);
     expect(evictedTurn1.content).toBe("Local answer 1");
     expect(evictedTurn1.deletedAt).toBeNull();
     expect(evictedTurn1.embed).toEqual({
@@ -1823,22 +1557,17 @@ describe("work threads on migrated SQLite", () => {
       blocks: [],
     });
     expect("usage" in evictedTurn1.embed).toBe(false);
-    expect((await readParsed(assistantIds[1]!)).embed.blocks).toHaveLength(3);
-    expect((await readParsed(assistantIds[1]!)).embed.usage).toEqual({ inputTokens: 202, outputTokens: 42 });
-    expect((await readParsed(msg65Id)).embed.blocks).toHaveLength(2);
+    expect((await readParsedWorkTurn(db, assistantIds[1]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[1]!)).embed.usage).toEqual({ inputTokens: 202, outputTokens: 42 });
+    expect((await readParsedWorkTurn(db, msg65Id)).embed.blocks).toHaveLength(2);
 
     // Replaying Local-Win turn 65 MUST return alreadyPersisted=true and NEVER evict turn 2.
-    const replay65 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_cap_65",
-      status: "completed",
+    const replay65 = await reconcileLocalTurn(db, thread.channelId, "local_cap_65", turn65Origin, {
       finalText: "Local answer 65",
-      blocks: [{ kind: "reasoning", text: "Thought 65" }, { kind: "text", text: "Local answer 65" }],
-      localOrigin: { prompt: "Local prompt 65", clientNonce: "local-user-cap-65" },
+      blocks: turn65Blocks,
     });
     expect(replay65?.alreadyPersisted).toBe(true);
-    expect((await readParsed(assistantIds[1]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[1]!)).embed.blocks).toHaveLength(3);
 
     // Drain multi-item overflow cleanly if a prior concurrent race left > 64 entries in meta_message_ids_json.
     // Turn 2 is an empty-content completed tool-only Local-Win turn -> soft-deleted (embeds = null, deletedAt !== null).
@@ -1853,20 +1582,18 @@ describe("work threads on migrated SQLite", () => {
       .where(eq(workThreadMeta.channelId, thread.channelId))
       .run();
 
-    const turn66 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "local_cap_66",
-      status: "completed",
-      finalText: "Local answer 66",
-      blocks: [{ kind: "text", text: "Local answer 66" }],
-      localOrigin: { prompt: "Local prompt 66", clientNonce: "local-user-cap-66" },
-    });
+    const turn66 = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "local_cap_66",
+      { prompt: "Local prompt 66", clientNonce: "local-user-cap-66" },
+      { finalText: "Local answer 66" },
+    );
     expect(turn66 && !turn66.alreadyPersisted).toBe(true);
-    const evictedTurn2 = await readRaw(assistantIds[1]!);
+    const evictedTurn2 = await readRawMessage(db, assistantIds[1]!);
     expect(evictedTurn2.embeds).toBeNull();
     expect(evictedTurn2.deletedAt).not.toBeNull();
-    expect((await readParsed(assistantIds[2]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(db, assistantIds[2]!)).embed.blocks).toHaveLength(3);
     const metaAfterDrain = await db
       .select({ metaMessageIdsJson: workThreadMeta.metaMessageIdsJson })
       .from(workThreadMeta)
@@ -1879,11 +1606,9 @@ describe("work threads on migrated SQLite", () => {
   it("locks runtime after a thread has started (while allowing same-agent model/effort) and persists durationMs + attachmentIds on completeWorkTurn & reconcileUnsyncedLocalWorkTurn", async () => {
     const { db } = database;
 
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
+    const thread = await createOwnerThread(db, {
       cwd: "/repo",
       title: "QA Locks & Attachments",
-      runtime: "claude",
       model: "claude-sonnet-4-6",
       effort: "medium",
     });
@@ -1896,34 +1621,12 @@ describe("work threads on migrated SQLite", () => {
     if (switchedBeforeStart.ok) expect(switchedBeforeStart.thread.runtime).toBe("codex-app");
 
     // Create owner-uploaded attachments (matching handleWorkThreadAttachmentUpload uploaderId === ownerUserId).
-    const att1 = await attachmentQueries.createAttachment(db, {
-      uploaderId: "owner",
-      r2Key: "wt/att-1.html",
-      filename: "demo.html",
-      contentType: "text/html",
-      size: 120,
-    });
-    const att2 = await attachmentQueries.createAttachment(db, {
-      uploaderId: "owner",
-      r2Key: "wt/att-2.png",
-      filename: "shot.png",
-      contentType: "image/png",
-      size: 68,
-    });
+    const att1 = await makeTestAttachment(db, "demo.html", { r2Key: "wt/att-1.html", size: 120 });
+    const att2 = await makeTestAttachment(db, "shot.png", { r2Key: "wt/att-2.png", size: 68 });
 
     // Complete Turn 1 with durationMs + attachmentIds (deduped).
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_att_1",
-    });
-    const done1 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_att_1",
-      status: "completed",
+    const done1 = await seedWorkTurn(db, thread.channelId, "turn_att_1", {
       finalText: "[alook-html-preview](" + att1.id + ")",
-      blocks: [{ kind: "text", text: "[alook-html-preview](" + att1.id + ")" }],
       durationMs: 6_420,
       attachmentIds: [att1.id, att1.id, att2.id],
     });
@@ -1952,24 +1655,14 @@ describe("work threads on migrated SQLite", () => {
     }
 
     // Local-Win reconcileUnsyncedLocalWorkTurn also persists durationMs + attachmentIds (even when finalText is empty).
-    const att3 = await attachmentQueries.createAttachment(db, {
-      uploaderId: "owner",
-      r2Key: "wt/att-3.txt",
-      filename: "report.txt",
-      contentType: "text/plain",
-      size: 24,
-    });
-    const localDone = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_local_att_2",
-      status: "completed",
-      finalText: "",
-      blocks: [],
-      durationMs: 1_900,
-      attachmentIds: [att3.id],
-      localOrigin: { prompt: "Upload report", clientNonce: "local-att-2" },
-    });
+    const att3 = await makeTestAttachment(db, "report.txt", { r2Key: "wt/att-3.txt", size: 24 });
+    const localDone = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "turn_local_att_2",
+      { prompt: "Upload report", clientNonce: "local-att-2" },
+      { durationMs: 1_900, attachmentIds: [att3.id] },
+    );
     expect(localDone && !localDone.alreadyPersisted && localDone.assistantMessage).toBeTruthy();
     if (localDone && !localDone.alreadyPersisted && localDone.assistantMessage) {
       const parsedEmbeds = JSON.parse(localDone.assistantMessage.embeds ?? "[]") as Array<{ durationMs?: number }>;
@@ -1981,45 +1674,20 @@ describe("work threads on migrated SQLite", () => {
 
   it("filters unowned/missing attachments, recovers from attachment conflicts without leaving thread running, and locks runtime atomically in startWorkTurn", async () => {
     const { db } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "codex-app",
-    });
+    const thread = await createOwnerThread(db, { runtime: "codex-app" });
 
-    const ownedAtt = await attachmentQueries.createAttachment(db, {
-      uploaderId: "owner",
-      r2Key: "wt/att-owned-conflict.txt",
-      filename: "owned.txt",
-      contentType: "text/plain",
-      size: 16,
-    });
-    const strangerAtt = await attachmentQueries.createAttachment(db, {
-      uploaderId: "stranger",
-      r2Key: "wt/att-stranger.txt",
-      filename: "stranger.txt",
-      contentType: "text/plain",
-      size: 16,
-    });
+    const ownedAtt = await makeTestAttachment(db, "owned.txt", { r2Key: "wt/att-owned-conflict.txt" });
+    const strangerAtt = await makeTestAttachment(db, "stranger.txt", { uploaderId: "stranger", r2Key: "wt/att-stranger.txt" });
 
     // Turn 1: binds ownedAtt while filtering out strangerAtt and missing-id.
-    const started1 = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_guard_1",
-      runtime: "claude", // allowed before thread has started
-    });
+    const started1 = await startOwnerTurn(db, thread.channelId, "turn_guard_1", { runtime: "claude" });
     expect(started1 && "thread" in started1).toBe(true);
     if (started1 && "thread" in started1) {
       expect(started1.thread.runtime).toBe("claude");
     }
 
-    const done1 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_guard_1",
-      status: "completed",
+    const done1 = await completeOwnerTurn(db, thread.channelId, "turn_guard_1", {
       finalText: "Attached owned file",
-      blocks: [{ kind: "text", text: "Attached owned file" }],
       attachmentIds: [ownedAtt.id, strangerAtt.id, "missing-att-id"],
     });
     expect(done1 && !done1.isDuplicate).toBe(true);
@@ -2029,22 +1697,14 @@ describe("work threads on migrated SQLite", () => {
     }
 
     // Started thread: startWorkTurn atomically rejects changing runtime -> { rejected: "thread_started" }.
-    const rejectedStart = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_guard_reject",
-      runtime: "codex-app",
-    });
+    const rejectedStart = await startOwnerTurn(db, thread.channelId, "turn_guard_reject", { runtime: "codex-app" });
     expect(rejectedStart).toEqual({ rejected: "thread_started" });
     const afterReject = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
     expect(afterReject?.status).toBe("idle");
     expect(afterReject?.runtime).toBe("claude");
 
     // Same-runtime startWorkTurn with updated model/effort succeeds.
-    const started2 = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_guard_2",
+    const started2 = await startOwnerTurn(db, thread.channelId, "turn_guard_2", {
       runtime: "claude",
       model: "claude-opus-4-6",
       effort: "high",
@@ -2065,13 +1725,8 @@ describe("work threads on migrated SQLite", () => {
     expect(fallbackMsg?.id).toBe("msg_att_conflict_fallback");
     expect(await attachmentQueries.listMessageAttachments(db, "msg_att_conflict_fallback")).toEqual([]);
 
-    const done2 = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_guard_2",
-      status: "completed",
+    const done2 = await completeOwnerTurn(db, thread.channelId, "turn_guard_2", {
       finalText: "Settled despite invalid attachments",
-      blocks: [{ kind: "text", text: "Settled despite invalid attachments" }],
       attachmentIds: [strangerAtt.id, "missing-att-2"],
     });
     expect(done2 && !done2.isDuplicate).toBe(true);
@@ -2083,16 +1738,16 @@ describe("work threads on migrated SQLite", () => {
     }
 
     // Local-win reconcile with unowned/missing attachmentIds also settles cleanly to idle.
-    const localDone = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_guard_local_3",
-      status: "completed",
-      finalText: "Local settled despite invalid attachments",
-      blocks: [{ kind: "text", text: "Local settled despite invalid attachments" }],
-      attachmentIds: [strangerAtt.id, "missing-att-3"],
-      localOrigin: { prompt: "Local prompt", clientNonce: "local-guard-3" },
-    });
+    const localDone = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "turn_guard_local_3",
+      { prompt: "Local prompt", clientNonce: "local-guard-3" },
+      {
+        finalText: "Local settled despite invalid attachments",
+        attachmentIds: [strangerAtt.id, "missing-att-3"],
+      },
+    );
     expect(localDone && !localDone.alreadyPersisted && localDone.assistantMessage).toBeTruthy();
     if (localDone && !localDone.alreadyPersisted && localDone.assistantMessage) {
       expect(localDone.thread.status).toBe("idle");
@@ -2103,88 +1758,22 @@ describe("work threads on migrated SQLite", () => {
 
   it("scopes getWorkThreadMessageForRetry, filters listFailedWorkTurnMessagesAfterSeq with idx_message_channel_seq, and enforces requireFailedStatus in startWorkTurn", async () => {
     const { db, sqlite } = database;
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-    });
-    const otherThread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-    });
-
-    const att = await attachmentQueries.createAttachment(db, {
-      uploaderId: "owner",
-      r2Key: "wt/retry-spec.png",
-      filename: "retry-spec.png",
-      contentType: "image/png",
-      size: 512,
-    });
+    const thread = await createOwnerThread(db);
+    const otherThread = await createOwnerThread(db);
+    const att = await makeTestAttachment(db, "retry-spec.png", { size: 512 });
 
     // Turn 1: user prompt + completed assistant turn
-    const u1 = await messageQueries.createMessage(db, {
-      authorId: "owner",
-      authorKind: "human",
-      channelId: thread.channelId,
-      content: "First prompt",
-      clientNonce: "cn-u1",
-    });
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_retry_ok_1",
-    });
-    await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_retry_ok_1",
-      status: "completed",
-      finalText: "Done 1",
-      blocks: [{ kind: "text", text: "Done 1" }],
-    });
+    const u1 = await sendOwnerMessage(db, thread.channelId, "First prompt", { clientNonce: "cn-u1" });
+    await seedWorkTurn(db, thread.channelId, "turn_retry_ok_1", { finalText: "Done 1" });
 
     // Turn 2: attachment-only user prompt + interrupted turn + failed turn
-    const u2 = await messageQueries.createMessage(db, {
-      authorId: "owner",
-      authorKind: "human",
-      channelId: thread.channelId,
-      content: "",
-      attachmentIds: [att.id],
-      clientNonce: "cn-u2",
-    });
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_retry_int_2",
-    });
-    await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_retry_int_2",
-      status: "interrupted",
-      finalText: "Stopped",
-      blocks: [{ kind: "text", text: "Stopped" }],
-    });
+    const u2 = await sendOwnerMessage(db, thread.channelId, "", { attachmentIds: [att.id], clientNonce: "cn-u2" });
+    await seedWorkTurn(db, thread.channelId, "turn_retry_int_2", { status: "interrupted", finalText: "Stopped" });
     // requireFailedStatus rejects idle thread
-    const rejectedIdle = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_retry_idle_reject",
-      requireFailedStatus: true,
-    });
-    expect(rejectedIdle).toBeNull();
+    expect(await startOwnerTurn(db, thread.channelId, "turn_retry_idle_reject", { requireFailedStatus: true })).toBeNull();
 
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_retry_fail_3",
-    });
-    const failedDone = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_retry_fail_3",
+    const failedDone = await seedWorkTurn(db, thread.channelId, "turn_retry_fail_3", {
       status: "failed",
-      finalText: "",
-      blocks: [],
       error: "Provider overloaded",
     });
     expect(failedDone && !failedDone.isDuplicate).toBe(true);
@@ -2228,19 +1817,9 @@ describe("work threads on migrated SQLite", () => {
     ).toBeNull();
 
     // P1-1a: fast-failing retry turn with matching excludeTurnId is NOT returned while older failed turn IS returned
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_retry_fast_fail_4",
-      requireFailedStatus: true,
-    });
-    const fastFailDone = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_retry_fast_fail_4",
+    const fastFailDone = await seedWorkTurn(db, thread.channelId, "turn_retry_fast_fail_4", {
+      start: { requireFailedStatus: true },
       status: "failed",
-      finalText: "",
-      blocks: [],
       error: "Fast fail on new retry",
     });
     expect(fastFailDone && !fastFailDone.isDuplicate).toBe(true);
@@ -2288,12 +1867,7 @@ describe("work threads on migrated SQLite", () => {
     expect(descPlan.some((step) => step.detail.includes("idx_message_channel_seq"))).toBe(true);
 
     // requireFailedStatus succeeds atomically on failed thread
-    const claimedRetry = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_retry_ok_5",
-      requireFailedStatus: true,
-    });
+    const claimedRetry = await startOwnerTurn(db, thread.channelId, "turn_retry_ok_5", { requireFailedStatus: true });
     expect(claimedRetry && "thread" in claimedRetry && claimedRetry.thread.status).toBe("running");
   });
 
@@ -2308,33 +1882,15 @@ describe("work threads on migrated SQLite", () => {
       ownerUserId: "owner",
     }).run();
 
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-    });
+    const thread = await createOwnerThread(db);
 
     // Before enrollment, bot cannot access the work thread
     expect(await requireMessageSurfaceAccess(db, thread.channelId, "bot_1")).toMatchObject({ ok: false, status: 404 });
     expect(await channelQueries.resolveChannelAccessContext(db, thread.channelId, "bot_1")).toBeNull();
 
     // Owner sends a plain message (seq 1) and Thread Agent replies with a work_turn embed mentioning bot_1 (seq 2)
-    const msg1 = await messageQueries.createMessage(db, {
-      channelId: thread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "Initial private context without mention",
-    });
-    await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_mention_1",
-    });
-    const turnResult = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_mention_1",
-      status: "completed",
-      blocks: [{ kind: "text", text: "@Claudette#4567 please review" }],
+    const msg1 = await sendOwnerMessage(db, thread.channelId, "Initial private context without mention");
+    const turnResult = await seedWorkTurn(db, thread.channelId, "turn_mention_1", {
       finalText: "@Claudette#4567 please review",
     });
     expect(turnResult && !turnResult.isDuplicate).toBe(true);
@@ -2397,13 +1953,8 @@ describe("work threads on migrated SQLite", () => {
     expect(await dmQueries.listDmChannelIdsForUser(db, "owner", { includeGroupDms: true })).toEqual([]);
 
     // Attach 3 files: (a) exclusive to work thread (with thumb), (b) shared with another channel, (c) referenced by community_page
-    const otherThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    const otherMsg = await messageQueries.createMessage(db, {
-      channelId: otherThread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "Keep shared attachment",
-    });
+    const otherThread = await createOwnerThread(db);
+    const otherMsg = await sendOwnerMessage(db, otherThread.channelId, "Keep shared attachment");
     await db.insert(communityAttachment).values([
       { id: "att_excl", uploaderId: "owner", r2Key: "r2/excl.png", thumbnailR2Key: "r2/excl-thumb.webp", filename: "excl.png", contentType: "image/png", size: 100 },
       { id: "att_shared", uploaderId: "owner", r2Key: "r2/shared.png", thumbnailR2Key: null, filename: "shared.png", contentType: "image/png", size: 100 },
@@ -2447,18 +1998,10 @@ describe("work threads on migrated SQLite", () => {
       { userId: "other_bot", machineId: "mach-1", runtime: "claude", isActive: true },
     ]).run();
 
-    const thread = await workThread.createWorkThread(db, "owner", {
-      machineId: "mach-1",
-      runtime: "claude",
-    });
+    const thread = await createOwnerThread(db);
     expect(thread.channelId).toMatch(/^[0-9a-z]{8}$/);
 
-    const msg = await messageQueries.createMessage(db, {
-      channelId: thread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "Looping in @Evan You#4467 plus @PausedBot#1111 and @ForeignBot#2222",
-    });
+    const msg = await sendOwnerMessage(db, thread.channelId, "Looping in @Evan You#4467 plus @PausedBot#1111 and @ForeignBot#2222");
 
     const enrolled = await workThread.enrollAndExtractOwnerBotMentions(db, {
       channelId: thread.channelId,
@@ -2479,17 +2022,9 @@ describe("work threads on migrated SQLite", () => {
     expect(midSentence.mentionedBotUserIds).toEqual(["owner_bot_active"]);
 
     // Silent completed turn (empty text + reasoning-only block + zero attachments) transitions back to idle without persisting a blank message
-    const started = await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_silent_1",
-    });
+    const started = await startOwnerTurn(db, thread.channelId, "turn_silent_1");
     expect(started && !("rejected" in started)).toBe(true);
-    const silentDone = await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_silent_1",
-      status: "completed",
+    const silentDone = await completeOwnerTurn(db, thread.channelId, "turn_silent_1", {
       blocks: [{ kind: "reasoning", text: "Owner is speaking directly to the bot; stay silent." }],
       finalText: "   ",
       usage: { inputTokens: 100, outputTokens: 12 },
@@ -2499,16 +2034,8 @@ describe("work threads on migrated SQLite", () => {
     expect(silentDone?.thread.activeTurnId).toBeNull();
 
     // P1-3 replay guard: late duplicate startWorkTurn or completeWorkTurn for settled silent turnId cannot re-open a ghost running turn
-    expect(await workThread.startWorkTurn(db, {
-      channelId: thread.channelId,
-      ownerUserId: "owner",
-      turnId: "turn_silent_1",
-    })).toBeNull();
-    expect(await workThread.completeWorkTurn(db, {
-      channelId: thread.channelId,
-      machineId: "mach-1",
-      turnId: "turn_silent_1",
-      status: "completed",
+    expect(await startOwnerTurn(db, thread.channelId, "turn_silent_1")).toBeNull();
+    expect(await completeOwnerTurn(db, thread.channelId, "turn_silent_1", {
       blocks: [],
       finalText: "NO_REPLY",
     })).toMatchObject({ isDuplicate: true });
@@ -2563,26 +2090,16 @@ describe("work threads on migrated SQLite", () => {
       { userId: "bot_p16", machineId: "mach-1", runtime: "claude", isActive: true },
     ]).run();
 
-    const thread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    const thread = await createOwnerThread(db);
     // Pre-enrollment owner history with an earlier timestamp
     const preEnrollIso = new Date(Date.now() - 60_000).toISOString();
     database.sqlite.prepare("UPDATE community_channel_member SET added_at = ? WHERE channel_id = ? AND user_id = ?")
       .run(new Date(Date.now() - 120_000).toISOString(), thread.channelId, "owner");
-    const preMsg = await messageQueries.createMessage(db, {
-      channelId: thread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "Private pre-enrollment note",
-    });
+    const preMsg = await sendOwnerMessage(db, thread.channelId, "Private pre-enrollment note");
     database.sqlite.prepare("UPDATE community_message SET created_at = ? WHERE id = ?").run(preEnrollIso, preMsg!.id);
 
     // Enroll bot_p16 on a later @mention message
-    const mentionMsg = await messageQueries.createMessage(db, {
-      channelId: thread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "@GuardBot#5555 please take a look",
-    });
+    const mentionMsg = await sendOwnerMessage(db, thread.channelId, "@GuardBot#5555 please take a look");
     await workThread.enrollAndExtractOwnerBotMentions(db, {
       channelId: thread.channelId,
       ownerUserId: "owner",
@@ -2615,22 +2132,12 @@ describe("work threads on migrated SQLite", () => {
     });
     database.sqlite.prepare("UPDATE community_channel SET default_notification_level = NULL WHERE id = ?").run(thread.channelId);
 
-    const plainFollowUp = await messageQueries.createMessage(db, {
-      channelId: thread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "Non-mention follow-up after clear",
-    });
+    const plainFollowUp = await sendOwnerMessage(db, thread.channelId, "Non-mention follow-up after clear");
     expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_p16", thread.channelId, mentionMsg!.seq)).toBe(false);
     const eligibilityPlain = await notificationEligibility.resolveNotificationEligibilityForUsers(db, ["bot_p16"], plainFollowUp!.id);
     expect(eligibilityPlain.get("bot_p16")?.currentLevel).toBe("mentions");
 
-    const mentionFollowUp = await messageQueries.createMessage(db, {
-      channelId: thread.channelId,
-      authorId: "owner",
-      authorKind: "human",
-      content: "Hey @GuardBot#5555 check again",
-    });
+    const mentionFollowUp = await sendOwnerMessage(db, thread.channelId, "Hey @GuardBot#5555 check again");
     await db.insert(communityMention).values({
       messageId: mentionFollowUp!.id,
       userId: "bot_p16",

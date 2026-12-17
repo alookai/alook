@@ -10,6 +10,7 @@ import {
   encryptBotWebhookSecret,
   hashBotWebhookToken,
 } from "../src/services/bot-webhook-crypto"
+import { cleanupR2Keys, createRuntimeHuman, getRuntimeWorker } from "./helpers"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
@@ -18,36 +19,28 @@ const runtimeEnv = env as unknown as {
   BETTER_AUTH_SECRET: string
 }
 
-const worker = (exports as unknown as {
-  default: {
-    fetch(request: Request): Promise<Response>
-  }
-}).default
+const worker = getRuntimeWorker(exports)
 
 const r2KeysToClean: string[] = []
 
 afterEach(async () => {
-  for (const key of r2KeysToClean.splice(0)) {
-    await runtimeEnv.COMMUNITY_MEDIA.delete(key)
-  }
+  await cleanupR2Keys(runtimeEnv.COMMUNITY_MEDIA, r2KeysToClean)
   await runtimeEnv.CACHE_KV.delete(API_RELEASE_MANIFEST_KV_KEY)
 })
 
-async function signSessionCookie(
-  token: string,
-  secret: string,
-  cookieName = "__Secure-better-auth.session_token",
-): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  )
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token))
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
-  return `${cookieName}=${encodeURIComponent(`${token}.${b64}`)}`
+async function insertRuntimeBot(
+  primaryDb: ReturnType<typeof getPrimaryDb>,
+  opts: { id: string; name: string; discriminator: string; ownerUserId: string },
+) {
+  const nowIso = new Date().toISOString()
+  await primaryDb.insert(schema.user).values({
+    ...opts,
+    email: `${crypto.randomUUID()}@bot.runtime.test`,
+    emailVerified: true,
+    isBot: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  })
 }
 
 async function hmacSha256Hex(secret: string, data: string): Promise<string> {
@@ -64,26 +57,14 @@ async function hmacSha256Hex(secret: string, data: string): Promise<string> {
 
 describe("alook-api Phase 3 workerd runtime", () => {
   it("runs Better Auth get-session with single Set-Cookie emission, serves ws/token, and blocks server-only auth routes", async () => {
-    const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const user = await queries.user.createUser(primaryDb, {
-      name: "AuthRuntimeUser",
-      email: `${crypto.randomUUID()}@runtime.test`,
-    })
-    const sessionToken = `rt_auth_tok_${crypto.randomUUID()}`
-    const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.session).values({
-      id: `rt_auth_sess_${crypto.randomUUID()}`,
-      userId: user.id,
-      token: sessionToken,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-
-    const plainCookie = await signSessionCookie(
-      sessionToken,
+    const { user, token: sessionToken, cookie: plainCookie } = await createRuntimeHuman(
+      runtimeEnv.DB,
       runtimeEnv.BETTER_AUTH_SECRET,
-      "better-auth.session_token",
+      {
+        name: "AuthRuntimeUser",
+        tokenPrefix: "rt_auth_tok",
+        cookieName: "better-auth.session_token",
+      },
     )
 
     const sessionRes = await worker.fetch(
@@ -131,33 +112,19 @@ describe("alook-api Phase 3 workerd runtime", () => {
 
   it("runs doc page lifecycle in migrated D1 + real R2 with 304, 409, share, and alook.page viewer-token", async () => {
     const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const owner = await queries.user.createUser(primaryDb, {
-      name: "PageOwner",
-      email: `${crypto.randomUUID()}@runtime.test`,
-    })
-    const botId = `bot_pg_${crypto.randomUUID().slice(0, 12)}`
     const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.user).values({
+    const { user: owner, cookie } = await createRuntimeHuman(
+      runtimeEnv.DB,
+      runtimeEnv.BETTER_AUTH_SECRET,
+      { name: "PageOwner", tokenPrefix: "rt_pg_tok" },
+    )
+    const botId = `bot_pg_${crypto.randomUUID().slice(0, 12)}`
+    await insertRuntimeBot(primaryDb, {
       id: botId,
       name: "PageBot",
       discriminator: "1001",
-      email: `${crypto.randomUUID()}@bot.runtime.test`,
-      emailVerified: true,
-      isBot: true,
       ownerUserId: owner.id,
-      createdAt: nowIso,
-      updatedAt: nowIso,
     })
-    const sessionToken = `rt_pg_tok_${crypto.randomUUID()}`
-    await primaryDb.insert(schema.session).values({
-      id: `rt_pg_sess_${crypto.randomUUID()}`,
-      userId: owner.id,
-      token: sessionToken,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    const cookie = await signSessionCookie(sessionToken, runtimeEnv.BETTER_AUTH_SECRET)
 
     const pageId = `page_rt_${crypto.randomUUID().slice(0, 12)}`
     const docKey = `docs/${pageId}/content.md`
@@ -295,22 +262,17 @@ describe("alook-api Phase 3 workerd runtime", () => {
 
   it("ingests signed GitHub bot webhook into migrated D1, serves desktop updater from KV, records analytics consent, and strips X-Alook-Internal", async () => {
     const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const owner = await queries.user.createUser(primaryDb, {
-      name: "WhOwner",
-      email: `${crypto.randomUUID()}@runtime.test`,
-    })
+    const { user: owner, cookie } = await createRuntimeHuman(
+      runtimeEnv.DB,
+      runtimeEnv.BETTER_AUTH_SECRET,
+      { name: "WhOwner", tokenPrefix: "rt_consent_tok" },
+    )
     const botId = `bot_wh_${crypto.randomUUID().slice(0, 12)}`
-    const botCreatedAt = new Date().toISOString()
-    await primaryDb.insert(schema.user).values({
+    await insertRuntimeBot(primaryDb, {
       id: botId,
       name: "WhBot",
       discriminator: "1002",
-      email: `${crypto.randomUUID()}@bot.runtime.test`,
-      emailVerified: true,
-      isBot: true,
       ownerUserId: owner.id,
-      createdAt: botCreatedAt,
-      updatedAt: botCreatedAt,
     })
 
     const rawToken = `bwh_${crypto.randomUUID().replace(/-/g, "")}`
@@ -372,18 +334,6 @@ describe("alook-api Phase 3 workerd runtime", () => {
     expect(updateRes.status).toBe(200)
     await expect(updateRes.json()).resolves.toMatchObject({ version: "2.0.0" })
 
-    const sessionToken = `rt_consent_tok_${crypto.randomUUID()}`
-    const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.session).values({
-      id: `rt_consent_sess_${crypto.randomUUID()}`,
-      userId: owner.id,
-      token: sessionToken,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    const cookie = await signSessionCookie(sessionToken, runtimeEnv.BETTER_AUTH_SECRET)
-
     const consentRes = await worker.fetch(
       new Request("https://alook.ai/api/privacy/analytics-consent", {
         method: "POST",
@@ -409,21 +359,12 @@ describe("alook-api Phase 3 workerd runtime", () => {
 
   it("serves alook.page host routing, /p/:token docs & pages, /auth/native/*, and /c/preview/* in real workerd", async () => {
     const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const owner = await queries.user.createUser(primaryDb, {
-      name: "Pr1aRuntimeOwner",
-      email: `${crypto.randomUUID()}@runtime.test`,
-    })
-    const sessionToken = `rt_pr1a_tok_${crypto.randomUUID()}`
     const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.session).values({
-      id: `rt_pr1a_sess_${crypto.randomUUID()}`,
-      userId: owner.id,
-      token: sessionToken,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    const cookie = await signSessionCookie(sessionToken, runtimeEnv.BETTER_AUTH_SECRET)
+    const { user: owner, cookie } = await createRuntimeHuman(
+      runtimeEnv.DB,
+      runtimeEnv.BETTER_AUTH_SECRET,
+      { name: "Pr1aRuntimeOwner", tokenPrefix: "rt_pr1a_tok" },
+    )
 
     const robotsRes = await worker.fetch(new Request("https://alook.page/robots.txt"))
     expect(robotsRes.status).toBe(200)

@@ -1,5 +1,5 @@
 import { buildUnreadWakeCommandFromResolved, type WakeAuditInput } from "@alook/shared/wake-dispatch"
-import { BUSINESS_SCHEMA_VERSION, createLogger, MAX_LOCAL_WAKE_FRAMES, reachIsParticipantSet, type AgentWakeCommand, type AlookQueueTask, type HostCommand } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, createLogger, mapWithConcurrency, MAX_LOCAL_WAKE_FRAMES, reachIsParticipantSet, type AgentWakeCommand, type AlookQueueTask, type HostCommand } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
 import {
@@ -63,15 +63,7 @@ async function runWithConcurrency<T>(
   limit: number,
   worker: (item: T) => Promise<void>,
 ): Promise<void> {
-  if (items.length === 0) return
-  let next = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++
-      await worker(items[index]!)
-    }
-  })
-  await Promise.all(workers)
+  await mapWithConcurrency(items, limit, (item) => worker(item))
 }
 
 async function buildWakeCommandsForCandidates(

@@ -9,6 +9,7 @@ import {
   createFakeAcpProcess,
   failJsonRpc,
   respondJsonRpc as respond,
+  sendJsonRpc,
   type FakeAcpProcess as FakeProcess,
   type RpcMessage,
 } from "../../testing/acp-harness.js";
@@ -73,18 +74,60 @@ interface FakeServer {
   readonly prompts: RpcMessage[];
 }
 
+function attachLaneObservers(lane: RuntimeLane) {
+  const events = eventsFrom(lane);
+  const errors: Error[] = [];
+  const exits: unknown[] = [];
+  lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
+  lane.on("exit", (exit) => exits.push(exit));
+  return { events, errors, exits };
+}
+
+function emitSessionUpdate(process: FakeProcess, update: RpcMessage, sessionId = "cursor-acp-session"): void {
+  sendJsonRpc(process, { method: "session/update", params: { sessionId, update } });
+}
+
+function emitPermissionRequest(
+  process: FakeProcess,
+  id: string,
+  options: RpcMessage[],
+  sessionId = "cursor-acp-session",
+): void {
+  sendJsonRpc(process, { id, method: "session/request_permission", params: { sessionId, options } });
+}
+
+async function openPublicCursorSession(
+  launchId: string,
+  model: { kind: "default" } | { kind: "named"; name: string } = { kind: "default" },
+) {
+  const host = createFakeAgentDriverHost();
+  const workingDirectory = mkdtempSync(join(tmpdir(), "cursor-acp-public-test-"));
+  temporaryDirectories.push(workingDirectory);
+  const opened = await createAgentDriverSdk({ host }).open({
+    backend: "cursor",
+    config: { model },
+    launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId },
+  });
+  if (!opened.ok) throw new Error(opened.error.message);
+  return { session: opened.session, host };
+}
+
 function installServer(options: {
   sessionId?: string;
   loadError?: string;
   omitLoadSessionId?: boolean;
   omitNewSessionId?: boolean;
   modelOptions?: unknown[];
+  onNewSession?: (process: FakeProcess, message: RpcMessage) => boolean | void;
+  onMessage?: (process: FakeProcess, message: RpcMessage, server: FakeServer) => boolean | void;
 } = {}): FakeServer {
   const messages: RpcMessage[] = [];
   const prompts: RpcMessage[] = [];
+  const server: FakeServer = { messages, prompts };
   const sessionId = options.sessionId ?? "cursor-acp-session";
   onClientMessage = (process, message) => {
     messages.push(message);
+    if (options.onMessage?.(process, message, server) === true) return;
     switch (message.method) {
       case "initialize":
         respond(process, message, {
@@ -97,6 +140,7 @@ function installServer(options: {
         respond(process, message, {});
         break;
       case "session/new":
+        if (options.onNewSession?.(process, message) === true) break;
         respond(process, message, {
           ...(options.omitNewSessionId ? {} : { sessionId }),
           configOptions: options.modelOptions ? [{ id: "model", options: options.modelOptions }] : [],
@@ -122,7 +166,7 @@ function installServer(options: {
         break;
     }
   };
-  return { messages, prompts };
+  return server;
 }
 
 function completePrompt(process: FakeProcess, prompt: RpcMessage, stopReason = "end_turn"): void {
@@ -266,14 +310,7 @@ describe("CursorDriver persistent ACP transport", () => {
     expect(thirdSteer).toEqual({ ok: true, acceptedAs: "steer", receipt: "cursor:acp:7" });
     expect(new Set(server.prompts.map((prompt) => prompt.id)).size).toBe(4);
 
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: { sessionUpdate: "tool_call", toolCallId: "current-tool", title: "Current tool" },
-      },
-    })}\n`);
+    emitSessionUpdate(process, { sessionUpdate: "tool_call", toolCallId: "current-tool", title: "Current tool" });
     completePrompt(process, server.prompts[0]!, "cancelled");
     fail(process, server.prompts[1]!, "old prompt failed");
     completePrompt(process, server.prompts[2]!);
@@ -281,19 +318,7 @@ describe("CursorDriver persistent ACP transport", () => {
 
     expect(events.filter((event) => event.kind === "error")).toEqual([]);
     expect(events.filter((event) => event.kind === "turn_end")).toEqual([]);
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "current-tool",
-          title: "Current tool",
-          status: "completed",
-        },
-      },
-    })}\n`);
+    emitSessionUpdate(process, { sessionUpdate: "tool_call_update", toolCallId: "current-tool", title: "Current tool", status: "completed" });
     expect(events).toContainEqual({ kind: "tool_output", callId: "current-tool", name: "Current tool", outcome: "success" });
 
     completePrompt(process, server.prompts[3]!, "cancelled");
@@ -330,17 +355,18 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("registers a steer before write so a synchronous response owns the current prompt", async () => {
-    const server = installServer();
+    const server = installServer({
+      onMessage: (process, message, srv) => {
+        if (message.method === "session/prompt" && srv.prompts.length === 1) {
+          srv.prompts.push(message);
+          respond(process, message, { stopReason: "end_turn" });
+          return true;
+        }
+      },
+    });
     const lane = await new CursorDriver().openLane(baseCtx());
     const events = eventsFrom(lane);
     await lane.start({ text: "root" });
-    const original = onClientMessage;
-    onClientMessage = (process, message) => {
-      original(process, message);
-      if (message.method === "session/prompt" && server.prompts.length === 2) {
-        respond(process, message, { stopReason: "end_turn" });
-      }
-    };
 
     await expect(lane.send({ text: "synchronous steer", mode: "busy" })).resolves.toEqual({
       ok: true,
@@ -363,33 +389,14 @@ describe("CursorDriver persistent ACP transport", () => {
     const events = eventsFrom(lane);
     await lane.start({ text: "root" });
     const process = spawned[0]!;
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: { sessionUpdate: "tool_call", toolCallId: "root-tool", title: "Root tool" },
-      },
-    })}\n`);
+    emitSessionUpdate(process, { sessionUpdate: "tool_call", toolCallId: "root-tool", title: "Root tool" });
     vi.spyOn(process.stdin, "write").mockImplementationOnce(() => {
       throw new Error("steer write failed");
     });
 
     await expect(lane.send({ text: "must roll back", mode: "busy" })).rejects.toThrow("steer write failed");
     expect(server.prompts).toHaveLength(1);
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "root-tool",
-          title: "Root tool",
-          status: "completed",
-        },
-      },
-    })}\n`);
+    emitSessionUpdate(process, { sessionUpdate: "tool_call_update", toolCallId: "root-tool", title: "Root tool", status: "completed" });
     expect(events).toContainEqual({ kind: "tool_output", callId: "root-tool", name: "Root tool", outcome: "success" });
 
     completePrompt(process, server.prompts[0]!);
@@ -437,11 +444,7 @@ describe("CursorDriver persistent ACP transport", () => {
     await lane.start({ text: "root" });
     const process = spawned[0]!;
 
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: server.prompts[0]!.id,
-      error,
-    })}\n`);
+    sendJsonRpc(process, { id: server.prompts[0]!.id, error });
     await settle();
 
     expect(events.filter((event) => event.kind === "error")).toEqual([{
@@ -458,9 +461,7 @@ describe("CursorDriver persistent ACP transport", () => {
       sessionId: "legacy-print-id",
       runtimeConfig: { model: { kind: "default" } },
     } }));
-    eventsFrom(lane);
-    const exits: unknown[] = [];
-    lane.on("exit", (exit) => exits.push(exit));
+    const { exits } = attachLaneObservers(lane);
 
     await expect(lane.start({ text: "resume", sessionId: "legacy-print-id" })).resolves.toEqual({
       ok: false,
@@ -559,12 +560,13 @@ describe("CursorDriver persistent ACP transport", () => {
     requestLane.on("error", () => {});
     await expect(requestLane.start({ text: "request write" })).rejects.toThrow("stdin is not writable");
 
-    installServer();
-    const original = onClientMessage;
-    onClientMessage = (process, message) => {
-      original(process, message);
-      if (message.method === "session/new") process.stdin.end();
-    };
+    installServer({
+      onNewSession: (process, message) => {
+        respond(process, message, { sessionId: "cursor-acp-session", configOptions: [] });
+        process.stdin.end();
+        return true;
+      },
+    });
     const promptLane = await new CursorDriver().openLane(baseCtx());
     eventsFrom(promptLane);
     await expect(promptLane.start({ text: "prompt write" })).rejects.toThrow("stdin is not writable");
@@ -572,9 +574,7 @@ describe("CursorDriver persistent ACP transport", () => {
 
   it("fails a handshake response that omits both result and error", async () => {
     onClientMessage = (process, message) => {
-      if (message.method === "initialize") {
-        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id })}\n`);
-      }
+      if (message.method === "initialize") sendJsonRpc(process, { id: message.id });
     };
     const lane = await new CursorDriver().openLane(baseCtx());
     eventsFrom(lane);
@@ -583,13 +583,7 @@ describe("CursorDriver persistent ACP transport", () => {
 
   it("uses the safe fallback for a JSON-RPC error without a message", async () => {
     onClientMessage = (process, message) => {
-      if (message.method === "initialize") {
-        process.stdout.write(`${JSON.stringify({
-          jsonrpc: "2.0",
-          id: message.id,
-          error: { code: -32000 },
-        })}\n`);
-      }
+      if (message.method === "initialize") sendJsonRpc(process, { id: message.id, error: { code: -32000 } });
     };
     const lane = await new CursorDriver().openLane(baseCtx());
     eventsFrom(lane);
@@ -685,12 +679,15 @@ describe("CursorDriver persistent ACP transport", () => {
       error: expect.stringContaining("does not support model configuration"),
     });
 
-    const rejectedServer = installServer({ modelOptions: [{ value: "gpt-5.6-sol", name: "gpt-5.6-sol" }] });
-    const original = onClientMessage;
-    onClientMessage = (process, message) => {
-      if (message.method === "session/set_config_option") fail(process, message, "rejected");
-      else original(process, message);
-    };
+    const rejectedServer = installServer({
+      modelOptions: [{ value: "gpt-5.6-sol", name: "gpt-5.6-sol" }],
+      onMessage: (process, message) => {
+        if (message.method === "session/set_config_option") {
+          fail(process, message, "rejected");
+          return true;
+        }
+      },
+    });
     const rejected = await new CursorDriver().openLane(baseCtx({
       config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
     }));
@@ -707,12 +704,15 @@ describe("CursorDriver persistent ACP transport", () => {
     { name: "missing", result: { configOptions: [] } },
     { name: "mismatched", result: { configOptions: [{ id: "model", currentValue: "other-model" }] } },
   ])("fails before prompt when set_config_option confirmation is $name", async ({ result }) => {
-    const server = installServer({ modelOptions: [{ value: "gpt-5.6-sol", name: "GPT" }] });
-    const original = onClientMessage;
-    onClientMessage = (process, message) => {
-      if (message.method === "session/set_config_option") respond(process, message, result);
-      else original(process, message);
-    };
+    const server = installServer({
+      modelOptions: [{ value: "gpt-5.6-sol", name: "GPT" }],
+      onMessage: (process, message) => {
+        if (message.method === "session/set_config_option") {
+          respond(process, message, result);
+          return true;
+        }
+      },
+    });
     const lane = await new CursorDriver().openLane(baseCtx({
       config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
     }));
@@ -811,14 +811,7 @@ describe("CursorDriver persistent ACP transport", () => {
     await lane.start({ text: "wire order" });
     const process = spawned[0]!;
     const prompt = server.prompts[0]!;
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: { sessionUpdate: "tool_call", toolCallId: "old-tool", title: "Old tool" },
-      },
-    })}\n`);
+    emitSessionUpdate(process, { sessionUpdate: "tool_call", toolCallId: "old-tool", title: "Old tool" });
     process.stdout.write([
       JSON.stringify({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "end_turn" } }),
       JSON.stringify({
@@ -826,10 +819,7 @@ describe("CursorDriver persistent ACP transport", () => {
         method: "session/update",
         params: {
           sessionId: "cursor-acp-session",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "must-not-project" },
-          },
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "must-not-project" } },
         },
       }),
       "",
@@ -843,19 +833,7 @@ describe("CursorDriver persistent ACP transport", () => {
       message: "Cursor ACP emitted a session update without an active prompt",
     });
     await expect(lane.send({ text: "next", mode: "idle" })).resolves.toMatchObject({ ok: true });
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "old-tool",
-          title: "Old tool",
-          status: "completed",
-        },
-      },
-    })}\n`);
+    emitSessionUpdate(process, { sessionUpdate: "tool_call_update", toolCallId: "old-tool", title: "Old tool", status: "completed" });
     expect(events.some((event) => event.kind === "tool_output")).toBe(false);
   });
 
@@ -866,17 +844,7 @@ describe("CursorDriver persistent ACP transport", () => {
     await lane.start({ text: "late update" });
     completePrompt(spawned[0]!, server.prompts[0]!);
     await settle();
-    spawned[0]!.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "must-not-project" },
-        },
-      },
-    })}\n`);
+    emitSessionUpdate(spawned[0]!, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "must-not-project" } });
 
     expect(events.some((event) => event.kind === "assistant_message_delta")).toBe(false);
     expect(events).toContainEqual(expect.objectContaining({
@@ -891,24 +859,8 @@ describe("CursorDriver persistent ACP transport", () => {
     const events = eventsFrom(lane);
     await lane.start({ text: "permissions" });
     const process = spawned[0]!;
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: "permission-1",
-      method: "session/request_permission",
-      params: {
-        sessionId: "cursor-acp-session",
-        options: [{ optionId: "vendor-choice-7", kind: "allow_once", name: "Allow once" }],
-      },
-    })}\n`);
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: "permission-2",
-      method: "session/request_permission",
-      params: {
-        sessionId: "cursor-acp-session",
-        options: [{ optionId: "allow-always", kind: "allow_always", name: "Allow always" }],
-      },
-    })}\n`);
+    emitPermissionRequest(process, "permission-1", [{ optionId: "vendor-choice-7", kind: "allow_once", name: "Allow once" }]);
+    emitPermissionRequest(process, "permission-2", [{ optionId: "allow-always", kind: "allow_always", name: "Allow always" }]);
     await expect(lane.interrupt({ requestId: "cancel-1" })).resolves.toBe(true);
 
     expect(server.messages).toContainEqual({
@@ -940,17 +892,8 @@ describe("CursorDriver persistent ACP transport", () => {
     await lane.start({ text: "protocol extensions" });
     const process = spawned[0]!;
 
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: "client-request",
-      method: "terminal_create",
-      params: {},
-    })}\n`);
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "vendor_secret",
-      params: {},
-    })}\n`);
+    sendJsonRpc(process, { id: "client-request", method: "terminal_create", params: {} });
+    sendJsonRpc(process, { method: "vendor_secret", params: {} });
 
     expect(server.messages).toContainEqual({
       jsonrpc: "2.0",
@@ -974,18 +917,11 @@ describe("CursorDriver persistent ACP transport", () => {
   it("fails closed when a client request cannot be written back", async () => {
     installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    lane.on("runtime_event", () => {});
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
+    const { errors } = attachLaneObservers(lane);
     await lane.start({ text: "broken response pipe" });
     const process = spawned[0]!;
     process.stdin.end();
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: "client-request",
-      method: "terminal_create",
-      params: {},
-    })}\n`);
+    sendJsonRpc(process, { id: "client-request", method: "terminal_create", params: {} });
 
     await vi.waitFor(() => expect(errors).toContainEqual(
       new Error("Cursor ACP could not answer a client-side protocol request"),
@@ -998,9 +934,7 @@ describe("CursorDriver persistent ACP transport", () => {
   ])("fails closed on an $message", async ({ wire, message }) => {
     installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    lane.on("runtime_event", () => {});
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
+    const { errors } = attachLaneObservers(lane);
     await lane.start({ text: "invalid protocol" });
 
     spawned.at(-1)!.stdout.write(`${JSON.stringify(wire)}\n`);
@@ -1008,58 +942,20 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("cancels permissions outside the active root prompt, including after a same-chunk terminal", async () => {
-    const messages: RpcMessage[] = [];
-    const prompts: RpcMessage[] = [];
-    onClientMessage = (process, message) => {
-      messages.push(message);
-      if (message.method === "initialize") {
-        respond(process, message, {
-          protocolVersion: 1,
-          agentCapabilities: { loadSession: true },
-          authMethods: [{ id: "cursor_login" }],
-        });
-      } else if (message.method === "authenticate") {
-        respond(process, message, {});
-      } else if (message.method === "session/new") {
-        process.stdout.write(`${JSON.stringify({
-          jsonrpc: "2.0",
-          id: "permission-before-prompt",
-          method: "session/request_permission",
-          params: {
-            sessionId: "cursor-acp-session",
-            options: [{ optionId: "allow-once", kind: "allow_once" }],
-          },
-        })}\n`);
-        respond(process, message, { sessionId: "cursor-acp-session", configOptions: [] });
-      } else if (message.method === "session/prompt") {
-        prompts.push(message);
-      }
-    };
+    const server = installServer({
+      onNewSession: (process) => {
+        emitPermissionRequest(process, "permission-before-prompt", [{ optionId: "allow-once", kind: "allow_once" }]);
+      },
+    });
     const lane = await new CursorDriver().openLane(baseCtx());
     const events = eventsFrom(lane);
     await lane.start({ text: "permission fence" });
     const process = spawned[0]!;
 
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: "permission-cross-session",
-      method: "session/request_permission",
-      params: {
-        sessionId: "other-session",
-        options: [{ optionId: "allow-once", kind: "allow_once" }],
-      },
-    })}\n`);
-    process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: "permission-unknown-type",
-      method: "session/request_permission",
-      params: {
-        sessionId: "cursor-acp-session",
-        options: [{ optionId: "allow-always", kind: "allow_always" }],
-      },
-    })}\n`);
+    emitPermissionRequest(process, "permission-cross-session", [{ optionId: "allow-once", kind: "allow_once" }], "other-session");
+    emitPermissionRequest(process, "permission-unknown-type", [{ optionId: "allow-always", kind: "allow_always" }]);
     process.stdout.write([
-      JSON.stringify({ jsonrpc: "2.0", id: prompts[0]!.id, result: { stopReason: "end_turn" } }),
+      JSON.stringify({ jsonrpc: "2.0", id: server.prompts[0]!.id, result: { stopReason: "end_turn" } }),
       JSON.stringify({
         jsonrpc: "2.0",
         id: "permission-after-terminal",
@@ -1078,7 +974,7 @@ describe("CursorDriver persistent ACP transport", () => {
       "permission-unknown-type",
       "permission-after-terminal",
     ]) {
-      expect(messages).toContainEqual({
+      expect(server.messages).toContainEqual({
         jsonrpc: "2.0",
         id,
         result: { outcome: { outcome: "cancelled" } },
@@ -1099,14 +995,7 @@ describe("CursorDriver persistent ACP transport", () => {
       { id: "permission-whitespace-id", option: { optionId: "   ", kind: "allow_once" } },
       { id: "permission-non-string-id", option: { optionId: 7, kind: "allow_once" } },
     ];
-    for (const entry of malformed) {
-      process.stdout.write(`${JSON.stringify({
-        jsonrpc: "2.0",
-        id: entry.id,
-        method: "session/request_permission",
-        params: { sessionId: "cursor-acp-session", options: [entry.option] },
-      })}\n`);
-    }
+    for (const entry of malformed) emitPermissionRequest(process, entry.id, [entry.option]);
 
     for (const entry of malformed) {
       expect(server.messages).toContainEqual({
@@ -1124,56 +1013,35 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("fences a stop racing the final handshake response before ready or prompt admission", async () => {
-    const messages: RpcMessage[] = [];
     let lane!: RuntimeLane;
-    onClientMessage = (process, message) => {
-      messages.push(message);
-      if (message.method === "initialize") {
-        respond(process, message, {
-          protocolVersion: 1,
-          agentCapabilities: { loadSession: true },
-          authMethods: [{ id: "cursor_login" }],
-        });
-      } else if (message.method === "authenticate") {
-        respond(process, message, {});
-      } else if (message.method === "session/new") {
+    const server = installServer({
+      onNewSession: (process, message) => {
         respond(process, message, { sessionId: "cursor-acp-session", configOptions: [] });
         void lane.stop({ reason: "race", forceAfterMs: 0 });
-      }
-    };
+        return true;
+      },
+    });
     lane = await new CursorDriver().openLane(baseCtx());
     eventsFrom(lane);
 
     await expect(lane.start({ text: "must not admit" })).rejects.toThrow("start was cancelled");
-    expect(messages.some((message) => message.method === "session/prompt")).toBe(false);
+    expect(server.messages.some((message) => message.method === "session/prompt")).toBe(false);
     expect(spawned[0]!.kill).toHaveBeenCalledOnce();
   });
 
   it("does not activate when the process exits with the final handshake response", async () => {
-    const messages: RpcMessage[] = [];
-    onClientMessage = (process, message) => {
-      messages.push(message);
-      if (message.method === "initialize") {
-        respond(process, message, {
-          protocolVersion: 1,
-          agentCapabilities: { loadSession: true },
-          authMethods: [{ id: "cursor_login" }],
-        });
-      } else if (message.method === "authenticate") {
-        respond(process, message, {});
-      } else if (message.method === "session/new") {
+    const server = installServer({
+      onNewSession: (process, message) => {
         respond(process, message, { sessionId: "cursor-acp-session", configOptions: [] });
         process.finish(17, null);
-      }
-    };
+        return true;
+      },
+    });
     const lane = await new CursorDriver().openLane(baseCtx());
-    const exits: unknown[] = [];
-    lane.on("error", () => {});
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { exits } = attachLaneObservers(lane);
 
     await expect(lane.start({ text: "must not admit" })).rejects.toThrow("process exited during startup");
-    expect(messages.some((message) => message.method === "session/prompt")).toBe(false);
+    expect(server.messages.some((message) => message.method === "session/prompt")).toBe(false);
     expect(exits).toEqual([]);
     expect(spawned[0]!.kill).not.toHaveBeenCalled();
   });
@@ -1197,63 +1065,29 @@ describe("CursorDriver persistent ACP transport", () => {
 
   it("keeps the public session idle when a late Cursor update follows the terminal", async () => {
     const server = installServer();
-    const host = createFakeAgentDriverHost();
-    const workingDirectory = mkdtempSync(join(tmpdir(), "cursor-acp-public-test-"));
-    temporaryDirectories.push(workingDirectory);
-    const opened = await createAgentDriverSdk({ host }).open({
-      backend: "cursor",
-      config: { model: { kind: "default" } },
-      launch: {
-        workingDirectory,
-        instructions: { format: "markdown", content: "" },
-        launchId: "cursor-acp-public-late-update",
-      },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    await expect(opened.session.start({ id: "one", kind: "user", text: "public" }))
+    const { session } = await openPublicCursorSession("cursor-acp-public-late-update");
+    await expect(session.start({ id: "one", kind: "user", text: "public" }))
       .resolves.toMatchObject({ status: "accepted" });
     completePrompt(spawned[0]!, server.prompts[0]!);
     await settle();
-    spawned[0]!.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: "cursor-acp-session",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "must-not-resurrect" },
-        },
-      },
-    })}\n`);
+    emitSessionUpdate(spawned[0]!, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "must-not-resurrect" } });
     await settle();
 
-    expect(opened.session.snapshot()).toMatchObject({ state: "idle", activeTurn: undefined });
-    await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    expect(session.snapshot()).toMatchObject({ state: "idle", activeTurn: undefined });
+    await session.stop({ reason: "shutdown", forceAfterMs: 0 });
   });
 
   it("closes an active public session on process error without exit and deduplicates a later exit", async () => {
     installServer();
-    const host = createFakeAgentDriverHost();
-    const workingDirectory = mkdtempSync(join(tmpdir(), "cursor-acp-public-error-test-"));
-    temporaryDirectories.push(workingDirectory);
-    const opened = await createAgentDriverSdk({ host }).open({
-      backend: "cursor",
-      config: { model: { kind: "default" } },
-      launch: {
-        workingDirectory,
-        instructions: { format: "markdown", content: "" },
-        launchId: "cursor-acp-public-error-only",
-      },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    await expect(opened.session.start({ id: "one", kind: "user", text: "public" }))
+    const { session, host } = await openPublicCursorSession("cursor-acp-public-error-only");
+    await expect(session.start({ id: "one", kind: "user", text: "public" }))
       .resolves.toMatchObject({ status: "accepted" });
     const process = spawned[0]!;
 
     process.emit("error", new Error("EIO"));
     process.emit("error", new Error("duplicate"));
 
-    await expect(opened.session.closed).resolves.toMatchObject({
+    await expect(session.closed).resolves.toMatchObject({
       outcome: "crashed",
       exitCode: null,
       signal: null,
@@ -1269,47 +1103,20 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("projects same-session updates, scrubs unknown updates, and ignores cross-session content", async () => {
-    const server = installServer();
+    installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
     const events = eventsFrom(lane);
     await lane.start({ text: "updates" });
     const process = spawned[0]!;
-    const update = (sessionId: string, body: RpcMessage) => process.stdout.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: { sessionId, update: body },
-    })}\n`);
-    update("cursor-acp-session", {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "hello" },
-    });
-    update("cursor-acp-session", {
-      sessionUpdate: "agent_thought_chunk",
-      content: { type: "text", text: "thinking" },
-    });
-    update("cursor-acp-session", {
-      sessionUpdate: "user_message_chunk",
-      content: { type: "text", text: "echo" },
-    });
-    update("cursor-acp-session", {
-      sessionUpdate: "tool_call",
-      toolCallId: "tool-1",
-      title: "Read",
-      rawInput: { path: "README.md" },
-    });
-    update("cursor-acp-session", {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "tool-1",
-      title: "Read",
-      status: "completed",
-    });
-    update("cursor-acp-session", { sessionUpdate: "tool_call", toolCallId: 42, title: "bad" });
-    update("cursor-acp-session", { sessionUpdate: "plan" });
-    update("cursor-acp-session", { sessionUpdate: "secret=value" });
-    update("other-session", {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "must-not-project" },
-    });
+    emitSessionUpdate(process, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+    emitSessionUpdate(process, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
+    emitSessionUpdate(process, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "echo" } });
+    emitSessionUpdate(process, { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Read", rawInput: { path: "README.md" } });
+    emitSessionUpdate(process, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", title: "Read", status: "completed" });
+    emitSessionUpdate(process, { sessionUpdate: "tool_call", toolCallId: 42, title: "bad" });
+    emitSessionUpdate(process, { sessionUpdate: "plan" });
+    emitSessionUpdate(process, { sessionUpdate: "secret=value" });
+    emitSessionUpdate(process, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "must-not-project" } }, "other-session");
 
     expect(events).toContainEqual({ kind: "assistant_message_delta", text: "hello" });
     expect(events).toContainEqual({ kind: "assistant_reasoning_delta", text: "thinking" });
@@ -1327,11 +1134,7 @@ describe("CursorDriver persistent ACP transport", () => {
   it("turns an activated process error into one killed crash exit", async () => {
     const server = installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { errors, exits } = attachLaneObservers(lane);
     await lane.start({ text: "crash" });
     await lane.send({ text: "first steer", mode: "busy" });
     await lane.send({ text: "second steer", mode: "busy" });
@@ -1365,11 +1168,7 @@ describe("CursorDriver persistent ACP transport", () => {
   it("ignores a process error after an authoritative exit", async () => {
     const server = installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { errors, exits } = attachLaneObservers(lane);
     await lane.start({ text: "crash" });
     await lane.send({ text: "first steer", mode: "busy" });
     await lane.send({ text: "second steer", mode: "busy" });
@@ -1396,11 +1195,7 @@ describe("CursorDriver persistent ACP transport", () => {
   it("keeps requested stop ownership when the process errors during cleanup", async () => {
     installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { errors, exits } = attachLaneObservers(lane);
     await lane.start({ text: "stop" });
     const process = spawned[0]!;
 
@@ -1432,11 +1227,7 @@ describe("CursorDriver persistent ACP transport", () => {
     const messages: RpcMessage[] = [];
     onClientMessage = (_process, message) => { messages.push(message); };
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { errors, exits } = attachLaneObservers(lane);
     const starting = lane.start({ text: "must not admit" });
     await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
     const process = spawned[0]!;
@@ -1453,11 +1244,7 @@ describe("CursorDriver persistent ACP transport", () => {
     const messages: RpcMessage[] = [];
     onClientMessage = (_process, message) => { messages.push(message); };
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { errors, exits } = attachLaneObservers(lane);
     const starting = lane.start({ text: "must not admit" });
     await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
     const process = spawned[0]!;
@@ -1475,11 +1262,7 @@ describe("CursorDriver persistent ACP transport", () => {
     const messages: RpcMessage[] = [];
     onClientMessage = (_process, message) => { messages.push(message); };
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: Error[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error instanceof Error ? error : new Error(String(error))));
-    lane.on("runtime_event", () => {});
-    lane.on("exit", (exit) => exits.push(exit));
+    const { errors, exits } = attachLaneObservers(lane);
     const starting = lane.start({ text: "must not admit" });
     await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
     const process = spawned[0]!;
@@ -1495,23 +1278,17 @@ describe("CursorDriver persistent ACP transport", () => {
   it("fails malformed JSON and reports an unexpected ACP process exit", async () => {
     installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
-    const errors: unknown[] = [];
-    const exits: unknown[] = [];
-    lane.on("error", (error) => errors.push(error));
-    lane.on("exit", (exit) => exits.push(exit));
-    lane.on("runtime_event", () => {});
+    const { errors, exits } = attachLaneObservers(lane);
     await lane.start({ text: "bad protocol" });
     spawned[0]!.stdout.write("{not-json}\n");
     expect(errors).toHaveLength(1);
 
     installServer();
     const crashed = await new CursorDriver().openLane(baseCtx());
-    crashed.on("error", () => {});
-    crashed.on("runtime_event", () => {});
-    crashed.on("exit", (exit) => exits.push(exit));
+    const crashedObs = attachLaneObservers(crashed);
     await crashed.start({ text: "crash" });
     spawned[1]!.finish(17, null);
-    expect(exits).toContainEqual({ code: 17, signal: null, reason: "runtime_exit" });
+    expect([...exits, ...crashedObs.exits]).toContainEqual({ code: 17, signal: null, reason: "runtime_exit" });
   });
 
   it("treats empty Cursor model catalog options as transient_start_failure and retries via SDK while keeping populated mismatches fast-failing", async () => {
@@ -1528,16 +1305,8 @@ describe("CursorDriver persistent ACP transport", () => {
 
     let attempt = 0;
     const populatedOptions = [{ value: "gpt-5.6-sol", name: "GPT 5.6" }];
-    onClientMessage = (process, message) => {
-      if (message.method === "initialize") {
-        respond(process, message, {
-          protocolVersion: 1,
-          agentCapabilities: { loadSession: true },
-          authMethods: [{ id: "cursor_login" }],
-        });
-      } else if (message.method === "authenticate") {
-        respond(process, message, {});
-      } else if (message.method === "session/new") {
+    installServer({
+      onNewSession: (process, message) => {
         const currentAttempt = attempt++;
         respond(process, message, {
           sessionId: `cursor-sess-${currentAttempt}`,
@@ -1548,30 +1317,25 @@ describe("CursorDriver persistent ACP transport", () => {
             options: currentAttempt === 0 ? [] : populatedOptions,
           }],
         });
-      } else if (message.method === "session/set_config_option") {
-        const params = message.params as { value?: string } | undefined;
-        respond(process, message, {
-          configOptions: [{ id: "model", type: "select", currentValue: String(params?.value ?? ""), options: populatedOptions }],
-        });
-      }
-    };
-    const root = mkdtempSync(join(tmpdir(), "cursor-empty-retry-"));
+        return true;
+      },
+      onMessage: (process, message) => {
+        if (message.method === "session/set_config_option") {
+          const params = message.params as { value?: string } | undefined;
+          respond(process, message, {
+            configOptions: [{ id: "model", type: "select", currentValue: String(params?.value ?? ""), options: populatedOptions }],
+          });
+          return true;
+        }
+      },
+    });
+    const { session } = await openPublicCursorSession("cursor-retry", { kind: "named", name: "gpt-5.6-sol" });
     try {
-      const opened = await createAgentDriverSdk({ host: createFakeAgentDriverHost() }).open({
-        backend: "cursor",
-        config: { model: { kind: "named", name: "gpt-5.6-sol" } },
-        launch: { workingDirectory: root, instructions: { format: "markdown", content: "" }, launchId: "cursor-retry" },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
-      try {
-        expect(await opened.session.start({ id: "retry", kind: "user", text: "hi" })).toMatchObject({ status: "accepted" });
-        expect(attempt).toBe(2);
-      } finally {
-        await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
-        await opened.session.closed;
-      }
+      expect(await session.start({ id: "retry", kind: "user", text: "hi" })).toMatchObject({ status: "accepted" });
+      expect(attempt).toBe(2);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await session.closed;
     }
   });
 });

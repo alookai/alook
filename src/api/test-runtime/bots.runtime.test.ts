@@ -2,84 +2,43 @@
 
 import { env, exports } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { queries, schema } from "@alook/shared/db"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "../src/services/db"
+import {
+  cleanupR2Keys,
+  createRuntimeHuman,
+  getRuntimeWorker,
+  insertRuntimeMachine,
+} from "./helpers"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
   COMMUNITY_MEDIA: R2Bucket
   BETTER_AUTH_SECRET: string
 }
-const worker = (exports as unknown as {
-  default: {
-    fetch(request: Request): Promise<Response>
-  }
-}).default
+const worker = getRuntimeWorker(exports)
 
 const r2KeysToClean: string[] = []
 
 afterEach(async () => {
-  for (const key of r2KeysToClean.splice(0)) {
-    await runtimeEnv.COMMUNITY_MEDIA.delete(key)
-  }
+  await cleanupR2Keys(runtimeEnv.COMMUNITY_MEDIA, r2KeysToClean)
 })
-
-async function signSessionCookie(token: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  )
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token))
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${b64}`)}`
-}
 
 describe("alook-api bots workerd runtime", () => {
   it("executes bot CRUD, avatar R2 307/200/304/HEAD, audit-log, marks, notifications, webhooks, PII same-origin, and reset-session in workerd", async () => {
     const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const owner = await queries.user.createUser(primaryDb, {
+    const ownerSession = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
       name: "BotRuntimeOwner",
-      email: `${crypto.randomUUID()}@runtime.test`,
+      tokenPrefix: "rt_bot_owner",
     })
-    const token = `rt_bot_owner_${crypto.randomUUID()}`
-    const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.session).values({
-      id: `rt_sess_${crypto.randomUUID()}`,
-      userId: owner.id,
-      token,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
+    const machineId = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: ownerSession.user.id,
+      displayName: "Runtime Host",
+      hostname: "runtime.local",
+      availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
     })
-
-    const machineId = `mach_${crypto.randomUUID()}`
-    await runtimeEnv.DB.prepare(
-      `INSERT INTO community_machine (id, user_id, display_name, hostname, status, available_runtimes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        machineId,
-        owner.id,
-        "Runtime Host",
-        "runtime.local",
-        "online",
-        JSON.stringify([
-          { id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] },
-        ]),
-        nowIso,
-        nowIso,
-      )
-      .run()
-
-    const cookie = await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET)
-    const headers = {
-      Cookie: cookie,
-      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-    }
+    const cookie = ownerSession.cookie
+    const headers = ownerSession.headers()
 
     // 1. POST /api/community/bots -> 201
     const createRes = await worker.fetch(
@@ -304,44 +263,19 @@ describe("alook-api bots workerd runtime", () => {
 
   it("cleans approval requests on DELETE /api/community/messages/:id and returns 404 on approve for soft-deleted and orphan cards", async () => {
     const primaryDb = getPrimaryDb(runtimeEnv.DB)
-    const owner = await queries.user.createUser(primaryDb, {
-      name: "ApprovalDelOwner",
-      email: `${crypto.randomUUID()}@runtime.test`,
-    })
-    const token = `rt_appdel_${crypto.randomUUID()}`
     const nowIso = new Date().toISOString()
-    await primaryDb.insert(schema.session).values({
-      id: `rt_sess_${crypto.randomUUID()}`,
-      userId: owner.id,
-      token,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      createdAt: nowIso,
-      updatedAt: nowIso,
+    const ownerSession = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
+      name: "ApprovalDelOwner",
+      tokenPrefix: "rt_appdel",
     })
-
-    const machineId = `mach_${crypto.randomUUID()}`
-    await runtimeEnv.DB.prepare(
-      `INSERT INTO community_machine (id, user_id, display_name, hostname, status, available_runtimes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        machineId,
-        owner.id,
-        "Approval Host",
-        "approval.local",
-        "online",
-        JSON.stringify([{ id: "codex-cli", status: "healthy", models: [{ id: "gpt-5.4" }] }]),
-        nowIso,
-        nowIso,
-      )
-      .run()
-
-    const cookie = await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET)
-    const headers = {
-      Cookie: cookie,
-      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-      "Content-Type": "application/json",
-    }
+    const owner = ownerSession.user
+    const machineId = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: owner.id,
+      displayName: "Approval Host",
+      hostname: "approval.local",
+      availableRuntimes: [{ id: "codex-cli", status: "healthy", models: [{ id: "gpt-5.4" }] }],
+    })
+    const headers = ownerSession.headers({ "Content-Type": "application/json" })
 
     const botCreate = await worker.fetch(
       new Request("https://alook.ai/api/community/bots", {

@@ -1,18 +1,16 @@
-import { BANNER_COLOR_REGEX, CACHE_REVALIDATE, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
+import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
-import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import {
   cleanupAvatarCandidate,
   ensureAvatarAliasPresent,
-  handleBotAvatarUpload,
   handleUserAvatarUpload,
-  persistUploadedBotAvatar,
-  resolveAvatarMediaKey,
+  resolveAvatarMediaDelivery,
   scheduleAvatarMediaReconciliation,
+  uploadAndPublishBotAvatar,
 } from "../../services/avatar-media"
 import { pushBotEventToMachine } from "../../services/bot-push"
 import type { ApiCommunityUserDelivery } from "../../services/broadcast"
@@ -32,7 +30,6 @@ import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
 
 const avatarReadLog = createLogger({ service: "api-community-user-avatar" })
 const selfAvatarLog = createLogger({ service: "api-community-self-avatar" })
-const PRIVATE_NO_STORE = "private, no-store"
 
 function withExtraSetCookies(response: Response, cookies: readonly string[]): Response {
   if (cookies.length === 0) return response
@@ -308,34 +305,16 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const fanoutDeps = makeFanoutDeps(c, db)
 
     if (actor.kind === "bot") {
-      if (!(await queries.communityBot.getBotOwnedBy(db, userId, actor.ownerUserId))) {
-        return c.json({ error: "bot not found" }, 404)
-      }
-
-      const upload = await handleBotAvatarUpload(c.req.raw, c.env.COMMUNITY_MEDIA, userId)
-      if (!upload.ok) return c.json({ error: upload.error }, upload.status)
-
-      const persisted = await persistUploadedBotAvatar(db, c.env.COMMUNITY_MEDIA, {
+      return uploadAndPublishBotAvatar(c.req.raw, db, c.env.COMMUNITY_MEDIA, executionCtx, {
         botId: userId,
         ownerId: actor.ownerUserId,
-        objectKey: upload.key,
+        onAliasUnavailable: () => {
+          selfAvatarLog.warn("community_bot_avatar_alias_unavailable", { phase: "before_response" })
+        },
+        onPublished: (url, avatarVersion) => {
+          void fanOutIdentityUpdate(fanoutDeps, userId, url, avatarVersion, actor.ownerUserId)
+        },
       })
-      if (persisted.kind === "not_found") return c.json({ error: "bot not found" }, 404)
-      if (persisted.kind === "failed") return c.json({ error: "internal error" }, 500)
-
-      const subject = { kind: "bot" as const, id: userId }
-      if (!(await ensureAvatarAliasPresent(db, c.env.COMMUNITY_MEDIA, subject))) {
-        selfAvatarLog.warn("community_bot_avatar_alias_unavailable", { phase: "before_response" })
-        return c.json({ error: "internal error" }, 500)
-      }
-
-      void scheduleAvatarMediaReconciliation(db, c.env.COMMUNITY_MEDIA, executionCtx, {
-        subject,
-        candidates: [persisted.previousObjectKey, persisted.avatarObjectKey],
-      })
-      const url = communityUserAvatarUrl(userId, persisted.avatarVersion)
-      void fanOutIdentityUpdate(fanoutDeps, userId, url, persisted.avatarVersion, actor.ownerUserId)
-      return c.json({ url, avatarVersion: persisted.avatarVersion }, 200)
     }
 
     const upload = await handleUserAvatarUpload(c.req.raw, c.env.COMMUNITY_MEDIA, userId)
@@ -463,40 +442,21 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       || (state.isBot && state.image === communityBotAvatarUrl(userId))
     if (!validImage) return c.json({ error: "not found" }, 404)
 
-    const resolved = resolveAvatarMediaKey(
+    const delivery = resolveAvatarMediaDelivery(
+      c.req.raw,
       { kind: state.isBot ? "bot" : "human", id: userId },
       state,
+      () => {
+        avatarReadLog.warn("community_user_avatar_state_inconsistent", { stateKind: "invalid_pair" })
+      },
     )
-    if (resolved.kind === "invalid") {
-      avatarReadLog.warn("community_user_avatar_state_inconsistent", { stateKind: "invalid_pair" })
-      return c.json({ error: "not found" }, 404)
-    }
-
-    const searchParams = new URL(c.req.raw.url).searchParams
-    if (resolved.kind === "versioned") {
-      if (searchParams.get("v") !== String(resolved.version)) {
-        return new Response(null, {
-          status: 307,
-          headers: {
-            Location: communityUserAvatarUrl(userId, resolved.version),
-            "Cache-Control": PRIVATE_NO_STORE,
-          },
-        })
-      }
-    } else if (searchParams.has("v")) {
-      return new Response(null, {
-        status: 307,
-        headers: {
-          Location: communityUserAvatarUrl(userId),
-          "Cache-Control": PRIVATE_NO_STORE,
-        },
-      })
-    }
-
-    const response = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, resolved.key, c.req.raw, {
-      cacheControl:
-        resolved.kind === "versioned" ? API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE : CACHE_REVALIDATE,
-    })
+    if (delivery.kind === "response") return delivery.response
+    const response = await getConditionalMediaResponse(
+      c.env.COMMUNITY_MEDIA,
+      delivery.key,
+      c.req.raw,
+      { cacheControl: delivery.cacheControl },
+    )
     return response ?? c.json({ error: "not found" }, 404)
   })
   .get("/:userId/profile", requireHumanAuth(), async (c) => {

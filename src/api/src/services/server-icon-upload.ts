@@ -14,7 +14,7 @@ const log = createLogger({ service: "api-server-icon-upload" })
 
 export class ApiUploadTooLargeError extends Error {}
 
-export interface ApiReadUploadFormDataResult {
+interface ApiReadUploadFormDataResult {
   formData: FormData
   rawBytes: number
 }
@@ -99,7 +99,7 @@ function mimeAllowed(contentType: string, allowed: readonly string[]): boolean {
   )
 }
 
-export async function readUploadFormDataWithMeta(
+async function readUploadFormDataWithMeta(
   request: Request,
   maxBytesOverride?: number,
 ): Promise<ApiReadUploadFormDataResult> {

@@ -142,19 +142,40 @@ export function fakeDriver(id: string): Driver {
   } as unknown as Driver;
 }
 
+export function persistentFakeDriver(extra: Record<string, unknown> = {}): Driver {
+  return {
+    ...fakeDriver("codex"),
+    lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
+    ...extra,
+  } as Driver;
+}
+
+interface FakeSessionOptions {
+  readonly sessionInstanceId?: string;
+  readonly turnId?: string;
+  readonly immediateStart?: boolean;
+  readonly emitOnImmediateStart?: boolean;
+  readonly emitTurnStarted?: boolean;
+  readonly emitTurnStartedOnSend?: boolean;
+  readonly establish?: boolean;
+  readonly closeOnStop?: boolean;
+  readonly defaultExitRequested?: boolean;
+  readonly enforceCommandIdempotency?: boolean;
+  readonly onStart?: (input: { id: string; text: string }) => void;
+  readonly onSend?: (input: { id: string; text: string; sequence?: number }) => void;
+  readonly onStop?: (input: { reason?: string }) => void;
+}
+
 export function fakeSession(
-  options: string | {
-    readonly sessionInstanceId?: string;
-    readonly immediateStart?: boolean;
-    readonly emitOnImmediateStart?: boolean;
-    readonly defaultExitRequested?: boolean;
-  } = "test-instance",
+  options: string | FakeSessionOptions = "test-instance",
 ): FakeSession {
   const opts = typeof options === "string" ? { sessionInstanceId: options } : options;
   const sessionInstanceId = opts.sessionInstanceId ?? "test-instance";
+  const turnId = opts.turnId ?? "test-turn";
   type Event = AgentEvent<BuiltinBackendSpecs, "codex-cli">;
   const queued: Event[] = [];
   const waiters: Array<(value: IteratorResult<Event>) => void> = [];
+  const commands = new Map<string, { method: "start" | "send"; canonical: string }>();
   let sequence = 0;
   let ended = false;
   let resolveClosed!: (result: AgentSessionResult) => void;
@@ -170,6 +191,13 @@ export function fakeSession(
     const waiter = waiters.shift();
     if (waiter) waiter({ done: false, value: event });
     else queued.push(event);
+  };
+  const closeSession = (result: AgentSessionResult) => {
+    if (ended) return;
+    push({ type: "session_closed", result } as never);
+    ended = true;
+    for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
+    resolveClosed(result);
   };
   const s = {
     backend: "codex-cli",
@@ -188,48 +216,82 @@ export function fakeSession(
       },
     },
     closed,
-    start(message: { id: string }) {
+    start(message: { id: string; text: string }) {
+      opts.onStart?.(message);
+      commands.set(message.id, { method: "start", canonical: JSON.stringify(message) });
       if (opts.immediateStart) {
-        if (opts.emitOnImmediateStart) {
-          push({ type: "command_accepted", commandId: message.id, turnId: "test-turn", delivery: "prompt" } as never);
-          push({ type: "turn_started", turnId: "test-turn", commandIds: [message.id] } as never);
+        const emitImmediate = () => {
+          if (opts.emitOnImmediateStart) {
+            push({ type: "command_accepted", commandId: message.id, turnId, delivery: "prompt" } as never);
+            if (opts.emitTurnStarted !== false) {
+              push({ type: "turn_started", turnId, commandIds: [message.id] } as never);
+            }
+          }
+          return {
+            status: "accepted" as const,
+            delivery: "prompt" as const,
+            commandId: message.id,
+            turnId,
+          };
+        };
+        if (opts.establish) {
+          return s.fire("runtime_event", { kind: "session_init", sessionId: "test-session" }).then(emitImmediate);
         }
-        return Promise.resolve({
-          status: "accepted" as const,
-          delivery: "prompt" as const,
-          commandId: message.id,
-          turnId: "test-turn",
-        });
+        return Promise.resolve(emitImmediate());
       }
       return new Promise((resolve, reject) => {
         s.startResolver = () => {
-          push({ type: "command_accepted", commandId: message.id, turnId: "test-turn", delivery: "prompt" } as never);
-          push({ type: "turn_started", turnId: "test-turn", commandIds: [message.id] } as never);
+          push({ type: "command_accepted", commandId: message.id, turnId, delivery: "prompt" } as never);
+          if (opts.emitTurnStarted !== false) {
+            push({ type: "turn_started", turnId, commandIds: [message.id] } as never);
+          }
           resolve({
             status: "accepted",
             delivery: "prompt",
             commandId: message.id,
-            turnId: "test-turn",
+            turnId,
           });
         };
         s.startRejector = reject;
       });
     },
-    async send(message: { id: string }) {
+    async send(message: { id: string; text: string; sequence?: number }) {
+      opts.onSend?.(message);
+      const canonical = JSON.stringify(message);
+      const existing = commands.get(message.id);
+      if (opts.enforceCommandIdempotency && existing) {
+        if (existing.method !== "send" || existing.canonical !== canonical) {
+          return { status: "rejected" as const, reason: "duplicate_conflict" as const };
+        }
+        return {
+          status: "accepted" as const,
+          delivery: "steer" as const,
+          commandId: message.id,
+          turnId,
+        };
+      }
+      commands.set(message.id, { method: "send", canonical });
       if (!opts.immediateStart || opts.emitOnImmediateStart) {
-        push({ type: "command_accepted", commandId: message.id, turnId: "test-turn", delivery: "steer" } as never);
-        push({ type: "turn_started", turnId: "test-turn", commandIds: [message.id] } as never);
+        push({ type: "command_accepted", commandId: message.id, turnId, delivery: "steer" } as never);
+        if (opts.emitTurnStartedOnSend !== false) {
+          push({ type: "turn_started", turnId, commandIds: [message.id] } as never);
+        }
       }
       return {
         status: "accepted" as const,
         delivery: "steer" as const,
         commandId: message.id,
-        turnId: "test-turn",
+        turnId,
       };
     },
     async interrupt() { return { status: "not_running" as const }; },
     async stop(input: { reason?: string }) {
-      if (input.reason === "shutdown") await s.fire("exit", { reason: "requested", code: 0 });
+      opts.onStop?.(input);
+      if (opts.closeOnStop) {
+        closeSession({ outcome: "stopped", requested: true, exitCode: null, signal: null, cleanup: { status: "released" } });
+      } else if (input.reason === "shutdown") {
+        await s.fire("exit", { reason: "requested", code: 0 });
+      }
       return { status: "accepted" as const, requestId: "test-stop" };
     },
     snapshot() {
@@ -251,7 +313,6 @@ export function fakeSession(
     async fire(evt: string, ...args: unknown[]) {
       if (evt === "runtime_event") {
         const event = args[0] as { kind: string; sessionId?: string; text?: string; name?: string; input?: unknown; code?: string; message?: string; source?: string; itemType?: string; payloadBytes?: number };
-        const turnId = "test-turn";
         switch (event.kind) {
           case "session_init":
             push({ type: "session_started", backendSessionId: event.sessionId ?? "test-session" } as never);
@@ -269,6 +330,8 @@ export function fakeSession(
           case "turn_end": push({ type: "turn_completed", turnId, commandIds: ["test-start"], result: { outcome: "success", backendSessionId: event.sessionId ?? "test-session" } } as never); break;
           default: push({ type: "internal_progress", turnId, source: "test", itemType: event.kind } as never);
         }
+      } else if (evt === "agent_event") {
+        push(args[0] as never);
       } else if (evt === "error") {
         const error = args[0] as { code?: string; message?: string } | undefined;
         push({ type: "session_failed", error: { category: "process", code: error?.code ?? "spawn_error", message: error?.message ?? error?.code ?? "spawn error", retryable: true } } as never);
@@ -277,19 +340,15 @@ export function fakeSession(
       } else if (evt === "exit") {
         const info = args[0] as { code?: number | null; signal?: string | null; reason?: string } | undefined;
         const requested = info?.reason === "requested" || (info === undefined && opts.defaultExitRequested === true);
+        const exitCode = info && "code" in info ? (info.code ?? null) : (opts.closeOnStop ? null : 0);
         const result: AgentSessionResult = requested
-          ? { outcome: "stopped", requested: true, exitCode: info?.code ?? 0, signal: info?.signal ?? null, cleanup: { status: "released" } }
+          ? { outcome: "stopped", requested: true, exitCode, signal: info?.signal ?? null, cleanup: { status: "released" } }
           : { outcome: "crashed", requested: false, exitCode: info?.code ?? null, signal: info?.signal ?? null, cleanup: { status: "released" } };
-        if (!ended) {
-          push({ type: "session_closed", result } as never);
-          ended = true;
-          for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
-          resolveClosed(result);
-        }
+        closeSession(result);
       }
       await Promise.resolve();
       await Promise.resolve();
-      if (evt === "exit") await drainEventTasks();
+      if (evt === "exit" && !opts.closeOnStop) await drainEventTasks();
     },
   } as unknown as FakeSession;
   return s;

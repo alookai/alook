@@ -12,9 +12,6 @@ export {
   requireServerCapabilities,
   requireServerCapability,
   requireServerMember,
-  type ChannelAccess as ApiChannelAccess,
-  type DMAccess as ApiDMAccess,
   type MessageSurfaceAccess as ApiMessageSurfaceAccess,
-  type PermissionError as ApiPermissionError,
   type PermissionResult as ApiPermissionResult,
 } from "@alook/shared/community-permissions"

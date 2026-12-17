@@ -27,8 +27,6 @@ import {
 } from "../manager/manager-runtime";
 import type {
   AgentEvent,
-  AgentSession,
-  AgentSessionResult,
   BuiltinBackendId,
   BuiltinBackendSpecs,
 } from "@alook/agent-driver";
@@ -46,7 +44,10 @@ import { ChannelFollowWatchdog } from "./channel-follow-watchdog";
 import {
   FakeSocket,
   fakeDriver as fullFakeDriver,
+  fakeSession,
+  persistentFakeDriver,
   taggedStubLogger as stubLogger,
+  type FakeSession,
 } from "../test-utils/daemon-test-harness.js";
 
 const timelineSweepHarness = vi.hoisted(() => {
@@ -171,17 +172,20 @@ function spyOnRouterCommandEntry() {
   );
 }
 
-const fakeDriver: Driver = {
+const fakeDriver = Object.assign(fullFakeDriver("codex"), {
   start: vi.fn(),
   stop: vi.fn(),
   status: vi.fn(),
-} as unknown as Driver;
+}) as Driver & {
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+  status: ReturnType<typeof vi.fn>;
+};
 
-type DaemonTestSession = AgentSession<BuiltinBackendSpecs, "codex-cli">;
+const persistentDirectDriver = (): Driver =>
+  persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
 
-interface DaemonFakeSession extends DaemonTestSession {
-  fire(event: string, ...args: unknown[]): Promise<void>;
-}
+type DaemonFakeSession = FakeSession;
 
 function daemonFakeSession(options: {
   onStart?: (input: { id: string; text: string }) => void;
@@ -191,108 +195,261 @@ function daemonFakeSession(options: {
   emitTurnStarted?: boolean;
   enforceCommandIdempotency?: boolean;
 } = {}): DaemonFakeSession {
-  type Event = AgentEvent<BuiltinBackendSpecs, "codex-cli">;
-  let sequence = 0;
-  const queued: Event[] = [];
-  const waiters: Array<(value: IteratorResult<Event>) => void> = [];
-  let ended = false;
-  const commands = new Map<string, { method: "start" | "send"; canonical: string }>();
-  let resolveClosed!: (result: AgentSessionResult) => void;
-  const closed = new Promise<AgentSessionResult>((resolve) => { resolveClosed = resolve; });
-  const emit = (payload: Omit<Event, "sequence" | "sessionInstanceId" | "at">) => {
-    if (ended) return;
-    const event = { ...payload, sequence: ++sequence, sessionInstanceId: "daemon-test", at: Date.now() } as Event;
-    const waiter = waiters.shift();
-    if (waiter) waiter({ done: false, value: event });
-    else queued.push(event);
-  };
-  const session: DaemonFakeSession = {
-    backend: "codex-cli",
-    capabilities: {} as DaemonTestSession["capabilities"],
+  return fakeSession({
     sessionInstanceId: "daemon-test",
-    events: {
-      maxBufferedBytes: 4_194_304,
-      [Symbol.asyncIterator]() {
-        return {
-          next: () => queued.length > 0
-            ? Promise.resolve({ done: false as const, value: queued.shift()! })
-            : ended
-              ? Promise.resolve({ done: true as const, value: undefined })
-              : new Promise<IteratorResult<Event>>((resolve) => waiters.push(resolve)),
-        };
-      },
-    },
-    closed,
-    async start(input) {
-      options.onStart?.(input);
-      commands.set(input.id, { method: "start", canonical: JSON.stringify(input) });
-      if (options.establish !== false) {
-        await session.fire("runtime_event", { kind: "session_init", sessionId: "test-session" });
+    turnId: "daemon-test-turn",
+    immediateStart: true,
+    emitOnImmediateStart: true,
+    emitTurnStarted: options.emitTurnStarted !== false,
+    emitTurnStartedOnSend: false,
+    establish: options.establish !== false,
+    closeOnStop: true,
+    defaultExitRequested: true,
+    enforceCommandIdempotency: options.enforceCommandIdempotency,
+    onStart: options.onStart,
+    onSend: options.onSend,
+    onStop: options.onStop,
+  });
+}
+
+function makeTempWorkdir(prefix: string, ...agentDirs: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  startupSweepDirs.push(dir);
+  for (const sub of agentDirs) mkdirSync(join(dir, sub), { recursive: true });
+  return dir;
+}
+
+function defaultRuntimeConfig(runtime = "codex") {
+  return { version: 1, runtime, model: { kind: "default" }, mode: { kind: "default" } };
+}
+
+function makeWakeFrame(
+  agentId: string,
+  overrides: Record<string, unknown> = {},
+  runtime = "codex",
+): string {
+  return JSON.stringify({
+    type: "agent:wake",
+    agentId,
+    config: defaultRuntimeConfig(runtime),
+    ...overrides,
+  });
+}
+
+function makeEventFrame(
+  agentId: string,
+  prompt: string,
+  overrides: Record<string, unknown> = {},
+  runtime = "codex",
+): string {
+  return JSON.stringify({
+    type: "agent:event",
+    agentId,
+    config: defaultRuntimeConfig(runtime),
+    prompt,
+    ...overrides,
+  });
+}
+
+type FetchRouteHandler =
+  | Response
+  | Record<string, unknown>
+  | ((url: string, init?: RequestInit) => Response | Record<string, unknown> | Promise<Response | Record<string, unknown>>);
+
+function stubDaemonFetch(options: {
+  bots?: unknown[];
+  runnerKey?: string;
+  follows?: unknown;
+  imTriggers?: unknown[];
+  passthroughProxyUrl?: string;
+  realFetch?: typeof fetch;
+  routes?: Array<[string | RegExp, FetchRouteHandler]>;
+  fallback?: FetchRouteHandler;
+} = {}) {
+  const realFetch = options.realFetch ?? globalThis.fetch;
+  const resolveHandler = async (handler: FetchRouteHandler, url: string, init?: RequestInit): Promise<Response> => {
+    if (handler instanceof Response) return handler.clone();
+    const value = typeof handler === "function" ? await handler(url, init) : handler;
+    return value instanceof Response ? value : Response.json(value);
+  };
+  const mock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (
+      options.passthroughProxyUrl !== undefined
+      && url.startsWith("http://127.0.0.1:")
+      && (options.passthroughProxyUrl === "" || !url.startsWith(options.passthroughProxyUrl))
+    ) {
+      return realFetch(input, init);
+    }
+    for (const [pattern, handler] of options.routes ?? []) {
+      const matched = typeof pattern === "string" ? url.includes(pattern) : pattern.test(url);
+      if (matched) return resolveHandler(handler, url, init);
+    }
+    if (options.bots !== undefined && url.includes("/daemon/bots")) return Response.json({ bots: options.bots });
+    if (options.runnerKey !== undefined && url.includes("/enroll-agent")) return Response.json({ runnerKey: options.runnerKey });
+    if (options.follows !== undefined && url.includes("/daemon/follow")) return Response.json({ follows: options.follows });
+    if (options.imTriggers !== undefined && url.includes("/daemon/im-triggers")) return Response.json({ triggers: options.imTriggers });
+    if (options.fallback !== undefined) return resolveHandler(options.fallback, url, init);
+    return Response.json({ attempted: 0 });
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+async function startJsonUpstream(
+  handler: (req: { method: string; url: string; body: Record<string, unknown> }) => { status?: number; json: unknown } | null | undefined,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const result = handler({ method: req.method ?? "GET", url: req.url ?? "", body });
+      if (!result) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "not found" }));
+        return;
       }
-      emit({ type: "command_accepted", commandId: input.id, turnId: "daemon-test-turn", delivery: "prompt" } as never);
-      if (options.emitTurnStarted !== false) {
-        emit({ type: "turn_started", turnId: "daemon-test-turn", commandIds: [input.id] } as never);
+      res.writeHead(result.status ?? 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(result.json));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  return {
+    url,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+function makeFakeFollowClock(opts: { now?: number; scheduleMs?: number[] } = {}) {
+  let currentNow = opts.now ?? 1000;
+  const timers: Array<{ callback: () => void; delay: number; cancelled: boolean; unref: () => void }> = [];
+  const clock = {
+    ...(opts.scheduleMs ? { scheduleMs: opts.scheduleMs } : {}),
+    now: () => currentNow,
+    setTimer: (callback: () => void, delay: number) => {
+      const timer = { callback, delay, cancelled: false, unref() {} };
+      timers.push(timer);
+      return timer as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: (handle: ReturnType<typeof setTimeout>) => {
+      const record = timers.find((t) => t === (handle as unknown));
+      if (record) record.cancelled = true;
+    },
+  };
+  return {
+    clock,
+    timers,
+    activeTimers: () => timers.filter((t) => !t.cancelled),
+    setNow: (ms: number) => { currentNow = ms; },
+  };
+}
+
+function createBatchPreparedSessionFactory(opts: {
+  mode: "queued" | "steer" | "direct";
+  establishSessionId?: string;
+  mintVoucher?: boolean | { launchId?: string; capabilities?: string[] };
+  onBeforeAccept?: (ctx: {
+    attempt: number;
+    resolved: Array<{ id: string; kind: "user"; text: string }>;
+    delivery: "prompt" | "steer";
+  }) => Record<string, unknown> | undefined;
+}) {
+  const deliveredPrompts: string[] = [];
+  const queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
+  let voucher = "";
+  let activeTurn = false;
+  let activeTurnId: string | null = null;
+  let turnSeq = 0;
+  let attempt = 0;
+  let emitEventFn: (evt: Record<string, unknown>) => void = () => {};
+  let flushQueuedFn: () => Promise<void> = async () => {};
+
+  const sessionFactory: SessionFactory = ({ ctx, prepareDeliveryBatch }) => {
+    if (opts.mintVoucher && ctx.credentialProxy) {
+      const cfg = typeof opts.mintVoucher === "object" ? opts.mintVoucher : {};
+      voucher = ctx.credentialProxy.broker.mint(
+        ctx.agentId,
+        cfg.launchId ?? ctx.launchId ?? "l",
+        cfg.capabilities ?? ctx.credentialProxy.capabilities,
+        ctx.credentialProxy.runnerKey,
+      ).voucher;
+    }
+    const base = daemonFakeSession();
+    let established = false;
+    emitEventFn = (evt) => {
+      if (evt.type === "turn_completed") activeTurnId = null;
+      void base.fire("agent_event", evt);
+    };
+
+    const deliver = async (
+      raw: Array<{ id: string; kind: "user"; text: string }>,
+      delivery: "prompt" | "steer",
+    ) => {
+      attempt += 1;
+      const resolved = prepareDeliveryBatch
+        ? (opts.mode === "queued"
+          ? [...await prepareDeliveryBatch(raw as never)]
+          : [...await prepareDeliveryBatch(raw as never, { delivery })])
+        : raw;
+      if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
+      deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
+      if (opts.establishSessionId && !established) {
+        established = true;
+        await base.fire("runtime_event", { kind: "session_init", sessionId: opts.establishSessionId });
       }
-      return { status: "accepted", delivery: "prompt", commandId: input.id, turnId: "daemon-test-turn" };
-    },
-    async send(input) {
-      options.onSend?.(input);
-      const canonical = JSON.stringify(input);
-      const existing = commands.get(input.id);
-      if (options.enforceCommandIdempotency && existing) {
-        if (existing.method !== "send" || existing.canonical !== canonical) {
-          return { status: "rejected", reason: "duplicate_conflict" };
-        }
-        return { status: "accepted", delivery: "steer", commandId: input.id, turnId: "daemon-test-turn" };
+      const earlyReturn = opts.onBeforeAccept?.({ attempt, resolved, delivery });
+      if (earlyReturn) return earlyReturn as never;
+      const wasActive = activeTurn;
+      activeTurn = true;
+      const turnId = opts.mode === "steer" && delivery === "steer" && activeTurnId
+        ? activeTurnId
+        : `turn_${++turnSeq}`;
+      activeTurnId = turnId;
+      for (const m of resolved) {
+        await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery });
       }
-      commands.set(input.id, { method: "send", canonical });
-      emit({ type: "command_accepted", commandId: input.id, turnId: "daemon-test-turn", delivery: "steer" } as never);
-      return { status: "accepted", delivery: "steer", commandId: input.id, turnId: "daemon-test-turn" };
-    },
-    async interrupt() { return { status: "not_running" }; },
-    async stop() {
-      options.onStop?.();
-      if (!ended) {
-        const result: AgentSessionResult = { outcome: "stopped", requested: true, exitCode: null, signal: null, cleanup: { status: "released" } };
-        emit({ type: "session_closed", result } as never);
-        ended = true;
-        for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
-        resolveClosed(result);
+      if (delivery === "prompt" || !wasActive) {
+        await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
       }
-      return { status: "accepted", requestId: "daemon-test-stop" };
-    },
-    snapshot() {
-      return { sessionInstanceId: "daemon-test", state: "working", queuedCommands: [], lastEventSequence: sequence };
-    },
-    async invokeExtension() {
-      return { ok: false, error: { category: "internal", code: "unsupported", message: "unsupported", retryable: false } };
-    },
-    async fire(event, ...args) {
-      if (event === "runtime_event") {
-        const runtime = args[0] as { kind: string; sessionId?: string; text?: string };
-        if (runtime.kind === "session_init") {
-          emit({ type: "session_started", backendSessionId: runtime.sessionId ?? "test-session" } as never);
-        } else if (runtime.kind === "turn_end") {
-          emit({ type: "turn_completed", turnId: "daemon-test-turn", commandIds: [], result: { outcome: "success", backendSessionId: runtime.sessionId } } as never);
-        } else if (runtime.kind === "text") {
-          emit({ type: "assistant_message_completed", turnId: "daemon-test-turn", text: runtime.text ?? "", truncated: false } as never);
-        }
-      } else if (event === "agent_event") {
-        emit(args[0] as never);
-      } else if (event === "exit") {
-        const result: AgentSessionResult = { outcome: "stopped", requested: true, exitCode: null, signal: null, cleanup: { status: "released" } };
-        if (!ended) {
-          emit({ type: "session_closed", result } as never);
-          ended = true;
-          for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
-          resolveClosed(result);
-        }
+      return { status: "accepted" as const, delivery, commandId: resolved.at(-1)!.id, turnId };
+    };
+
+    flushQueuedFn = async () => {
+      activeTurn = false;
+      if (queuedMessages.length === 0) return;
+      const batch = queuedMessages.splice(0);
+      await deliver(batch, "prompt");
+    };
+
+    base.start = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "prompt");
+    base.send = async (msg) => {
+      if (opts.mode === "queued" && activeTurn) {
+        queuedMessages.push(msg as { id: string; kind: "user"; text: string });
+        await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
+        return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
       }
-      await Promise.resolve();
-      await Promise.resolve();
-    },
-  } as DaemonFakeSession;
-  return session;
+      const delivery: "prompt" | "steer" = opts.mode === "queued"
+        ? "prompt"
+        : opts.mode === "steer"
+          ? (activeTurnId ? "steer" : "prompt")
+          : "steer";
+      return deliver([msg as { id: string; kind: "user"; text: string }], delivery);
+    };
+    return base;
+  };
+
+  return {
+    sessionFactory,
+    deliveredPrompts,
+    queuedMessages,
+    getVoucher: () => voucher,
+    getActiveTurnId: () => activeTurnId,
+    emitEvent: (evt: Record<string, unknown>) => emitEventFn(evt),
+    flushQueued: () => flushQueuedFn(),
+  };
 }
 
 function daemonSessionFactory(
@@ -332,31 +489,27 @@ function makeTestDaemon(
 
 describe("daemon durable local work", () => {
   it("keeps unread wake delivery working when follow observation throws unexpectedly", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-io-"));
-    startupSweepDirs.push(root);
-    mkdirSync(join(root, "a"));
+    const root = makeTempWorkdir("daemon-recover-io-", "a");
     const sockets: FakeSocket[] = [];
     const starts = vi.fn();
     vi.spyOn(ChannelFollowWatchdog.prototype, "observeIncomingChannelMessage").mockImplementation(() => {
       throw new Error("unexpected follow error");
     });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
-      if (String(input).includes("/daemon/follow")) return Response.json({ follows: {} });
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }],
+      follows: {},
+      runnerKey: "runner_test",
+    });
     const daemon = await makeTestDaemon(sockets, { daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_io", serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: starts }) });
     try {
       sockets[0].emit("open");
-      sockets[0].emit("message", JSON.stringify({ type: "agent:wake", agentId: "a", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: "real-wake", unreadNotice: { channel: "/demo#1234/general", latestSeq: 8 } }));
+      sockets[0].emit("message", makeWakeFrame("a", { launchId: "real-wake", unreadNotice: { channel: "/demo#1234/general", latestSeq: 8 } }));
       await vi.waitFor(() => expect(starts).toHaveBeenCalledOnce());
     } finally { await daemon.stop(); }
   });
 
   it.each(["stop", "remove", "shutdown"])("fences pending recovery enrollment on %s", async (action) => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-cancel-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-recover-cancel-");
     const filePath = join(root, "interrupted-turns.json");
     writeFileSync(filePath, JSON.stringify([{ agentId: "a", sessionId: null, interruptedAt: Date.now() }]));
     const sockets: FakeSocket[] = [];
@@ -364,11 +517,10 @@ describe("daemon durable local work", () => {
     let release!: () => void;
     let enrolling = false;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
-      if (String(input).includes("/enroll-agent")) { enrolling = true; await gate; return Response.json({ runnerKey: "runner_test" }); }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }],
+      routes: [["/enroll-agent", async () => { enrolling = true; await gate; return { runnerKey: "runner_test" }; }]],
+    });
     const daemon = await makeTestDaemon(sockets, { daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_cancel", serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: starts }) });
     try {
       sockets[0].emit("open");
@@ -383,72 +535,49 @@ describe("daemon durable local work", () => {
   });
 
   it("hydrates server-persisted followed channels on daemon restart/reconnect and verifies before waking", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-follow-"));
-    startupSweepDirs.push(root);
-    mkdirSync(join(root, "a"));
+    const root = makeTempWorkdir("daemon-recover-follow-", "a");
     const sockets: FakeSocket[] = [];
     const starts: string[] = [];
-    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
-    let now = 1000;
+    const followClock = makeFakeFollowClock();
     let serverFollows: Array<{ channelId: string; channel: string; updatedAt: string }> = [
       { channelId: "ch_1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" },
     ];
     const followFetchUrls: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
-      if (url.includes("/daemon/follow")) {
-        followFetchUrls.push(url);
-        return Response.json({ follows: { a: serverFollows } });
-      }
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }],
+      runnerKey: "runner_test",
+      routes: [["/daemon/follow", (url) => { followFetchUrls.push(url); return { follows: { a: serverFollows } }; }]],
+    });
     const sessions: DaemonFakeSession[] = [];
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: root,
       workingDirectoryBase: root,
       machineKey: "cmk_follow_restart",
       serverUrl: "http://server.invalid",
-      sessionFactory: () => {
-        const s = daemonFakeSession({ onStart: (input) => starts.push(input.text) });
-        sessions.push(s);
-        return s;
-      },
+      sessionFactory: capturingSessionFactory(sessions, { onStart: (input) => starts.push(input.text) }),
       capabilities: ["send"],
-      channelFollowClock: {
-        now: () => now,
-        setTimer: (callback, delay) => {
-          const timer = { callback, delay, cancelled: false };
-          timers.push(timer);
-          return timer as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimer: (timer) => {
-          const record = timers.find((r) => r === (timer as unknown));
-          if (record) record.cancelled = true;
-        },
-      },
+      channelFollowClock: followClock.clock,
     });
     try {
       sockets[0].emit("open");
-      await vi.waitFor(() => expect(timers).toHaveLength(1));
-      expect(timers[0]!.delay).toBe(5 * 60_000);
+      await vi.waitFor(() => expect(followClock.timers).toHaveLength(1));
+      expect(followClock.timers[0]!.delay).toBe(5 * 60_000);
       expect(followFetchUrls[0]).toBe("http://server.invalid/api/community/daemon/follow");
 
-      timers[0]!.callback();
+      followClock.timers[0]!.callback();
       await vi.waitFor(() => expect(starts).toHaveLength(1));
       expect(starts[0]).toContain("/demo#1234/general");
       expect(followFetchUrls[1]).toBe("http://server.invalid/api/community/daemon/follow?botId=a");
 
       // While bot is still busy, no second timer is armed.
-      expect(timers).toHaveLength(1);
+      expect(followClock.timers).toHaveLength(1);
 
       // Once turn completes and bot becomes idle, next timer arms at 15m; if server follow is now empty, wake is skipped.
       serverFollows = [];
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
-      await vi.waitFor(() => expect(timers).toHaveLength(2));
-      expect(timers[1]!.delay).toBe(15 * 60_000);
-      timers[1]!.callback();
+      await vi.waitFor(() => expect(followClock.timers).toHaveLength(2));
+      expect(followClock.timers[1]!.delay).toBe(15 * 60_000);
+      followClock.timers[1]!.callback();
       await drainEventTasks();
       expect(starts).toHaveLength(1);
     } finally {
@@ -457,18 +586,15 @@ describe("daemon durable local work", () => {
   });
 
   it("recovers only interrupted active turns once using the current warmup configuration", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-turn-"));
-    startupSweepDirs.push(root);
-    for (const id of ["active", "idle"]) mkdirSync(join(root, id));
+    const root = makeTempWorkdir("daemon-recover-turn-", "active", "idle");
     const sockets: FakeSocket[] = [];
     const starts: string[] = [];
     const sessions: DaemonFakeSession[] = [];
     let modelName = "before";
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) return Response.json({ bots: ["active", "idle"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex", modelName })) });
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      runnerKey: "runner_test",
+      routes: [["/daemon/bots", () => ({ bots: ["active", "idle"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex", modelName })) })]],
+    });
     const configs: unknown[] = [];
     const make = () => makeTestDaemon(sockets, {
       daemonDir: join(root, "state"), workingDirectoryBase: root,
@@ -483,8 +609,7 @@ describe("daemon durable local work", () => {
     const first = await make();
     sockets[0].emit("open");
     for (const id of ["active", "idle"]) {
-      sockets[0].emit("message", JSON.stringify({ type: "agent:event", agentId: id,
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: id, prompt: id }));
+      sockets[0].emit("message", makeEventFrame(id, id, { launchId: id }));
     }
     await vi.waitFor(() => expect(starts).toHaveLength(2));
     await sessions[1].fire("runtime_event", { kind: "turn_end" });
@@ -505,7 +630,7 @@ describe("daemon durable local work", () => {
       sockets[1].emit("open");
       await drainEventTasks();
       expect(starts).toHaveLength(3);
-      expect(sockets[1].sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "ready").at(-1).runningAgents).toContain("active");
+      expect(sockets[1].frames().filter(frame => frame.type === "ready").at(-1)?.runningAgents).toContain("active");
     } finally { await second.stop(); }
     expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]);
     const third = await make();
@@ -514,9 +639,7 @@ describe("daemon durable local work", () => {
   });
 
   it("prunes expired and removed records and skips a bot already woken during warmup", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-skip-"));
-    startupSweepDirs.push(root);
-    mkdirSync(join(root, "awake"));
+    const root = makeTempWorkdir("daemon-recover-skip-", "awake");
     const filePath = join(root, "interrupted-turns.json");
     writeFileSync(filePath, JSON.stringify([
       ...["removed", "expired", "awake"].map(agentId => ({ agentId, sessionId: null, interruptedAt: Date.now() - (agentId === "expired" ? 900_000 : 0) })),
@@ -526,16 +649,15 @@ describe("daemon durable local work", () => {
     const starts: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) return Response.json({ bots: ["awake", "expired"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })) });
-      if (String(input).includes("/resync-wakes")) await gate;
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: ["awake", "expired"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
+      runnerKey: "runner_test",
+      routes: [["/resync-wakes", async () => { await gate; return { attempted: 0 }; }]],
+    });
     const daemon = await makeTestDaemon(sockets, { daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_skip", serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: input => starts.push(input.text) }) });
     try {
       sockets[0].emit("open");
-      sockets[0].emit("message", JSON.stringify({ type: "agent:event", agentId: "awake", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: "normal", prompt: "normal wake" }));
+      sockets[0].emit("message", makeEventFrame("awake", "normal wake", { launchId: "normal" }));
       await vi.waitFor(() => expect(starts).toHaveLength(1));
       release();
       await vi.waitFor(() => expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]));
@@ -544,22 +666,16 @@ describe("daemon durable local work", () => {
   });
 
   it("wakes an unregistered marked bot on reconnect using current warmup config", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-marked-"));
-    startupSweepDirs.push(root);
-    mkdirSync(join(root, "marked"));
+    const root = makeTempWorkdir("daemon-recover-marked-", "marked");
     const sockets: FakeSocket[] = [];
     const starts: string[] = [];
     const configs: unknown[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "marked", name: "Maia", discriminator: "6751", runtime: "codex", modelName: "gpt-5" }] });
-      }
-      if (String(input).includes("/resync-wakes")) {
-        return Response.json({ attempted: 0, markedBotIds: ["marked"] });
-      }
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "marked", name: "Maia", discriminator: "6751", runtime: "codex", modelName: "gpt-5" }],
+      runnerKey: "runner_test",
+      routes: [["/resync-wakes", { attempted: 0, markedBotIds: ["marked"] }]],
+      fallback: {},
+    });
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: join(root, "state"), workingDirectoryBase: root,
       machineKey: "cmk_marked", serverUrl: "http://server.invalid",
@@ -574,31 +690,23 @@ describe("daemon durable local work", () => {
       expect(starts[0]).toContain("[System Recovery]");
       expect(starts[0]).toContain("alook message mark list");
       expect(configs[0]).toMatchObject({ runtime: "codex", model: { kind: "named", name: "gpt-5" } });
-      expect(sockets[0].sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "ready").at(-1).runningAgents).toContain("marked");
+      expect(sockets[0].frames().filter(frame => frame.type === "ready").at(-1)?.runningAgents).toContain("marked");
     } finally { await daemon.stop(); }
   });
 
   it("wakes an idle in-memory marked session on WS reconnect without double-waking an active bot", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-sleep-"));
-    startupSweepDirs.push(root);
-    for (const id of ["idle_marked", "busy_marked"]) mkdirSync(join(root, id));
+    const root = makeTempWorkdir("daemon-recover-sleep-", "idle_marked", "busy_marked");
     const sockets: FakeSocket[] = [];
     const starts: Array<{ id: string; text: string }> = [];
     const sends: Array<{ id: string; text: string }> = [];
     const sessions = new Map<string, DaemonFakeSession>();
     let resyncMarked: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) {
-        return Response.json({
-          bots: ["idle_marked", "busy_marked"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
-        });
-      }
-      if (String(input).includes("/resync-wakes")) {
-        return Response.json({ attempted: 0, markedBotIds: resyncMarked });
-      }
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: ["idle_marked", "busy_marked"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
+      runnerKey: "runner_test",
+      routes: [["/resync-wakes", () => ({ attempted: 0, markedBotIds: resyncMarked })]],
+      fallback: {},
+    });
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: join(root, "state"), workingDirectoryBase: root,
       machineKey: "cmk_sleep", serverUrl: "http://server.invalid",
@@ -614,11 +722,7 @@ describe("daemon durable local work", () => {
     try {
       sockets[0].emit("open");
       for (const id of ["idle_marked", "busy_marked"]) {
-        sockets[0].emit("message", JSON.stringify({
-          type: "agent:event", agentId: id,
-          config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-          launchId: `init_${id}`, prompt: `initial ${id}`,
-        }));
+        sockets[0].emit("message", makeEventFrame(id, `initial ${id}`, { launchId: `init_${id}` }));
       }
       await vi.waitFor(() => expect(starts).toHaveLength(2));
       await sessions.get("idle_marked")!.fire("runtime_event", { kind: "turn_end" });
@@ -638,9 +742,7 @@ describe("daemon durable local work", () => {
   });
 
   it("does not double-wake a bot already recovered by interruptedTurns or a live server wake", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-marked-dedupe-"));
-    startupSweepDirs.push(root);
-    for (const id of ["restarted", "woken"]) mkdirSync(join(root, id));
+    const root = makeTempWorkdir("daemon-recover-marked-dedupe-", "restarted", "woken");
     const filePath = join(root, "interrupted-turns.json");
     writeFileSync(filePath, JSON.stringify([{ agentId: "restarted", sessionId: null, interruptedAt: Date.now() }]));
     const sockets: FakeSocket[] = [];
@@ -648,19 +750,12 @@ describe("daemon durable local work", () => {
     const sends: Array<{ id: string; text: string }> = [];
     let releaseResync!: () => void;
     const resyncGate = new Promise<void>(resolve => { releaseResync = resolve; });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) {
-        return Response.json({
-          bots: ["restarted", "woken"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
-        });
-      }
-      if (String(input).includes("/resync-wakes")) {
-        await resyncGate;
-        return Response.json({ attempted: 0, markedBotIds: ["restarted", "woken"] });
-      }
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: ["restarted", "woken"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
+      runnerKey: "runner_test",
+      routes: [["/resync-wakes", async () => { await resyncGate; return { attempted: 0, markedBotIds: ["restarted", "woken"] }; }]],
+      fallback: {},
+    });
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: root, workingDirectoryBase: root,
       machineKey: "cmk_dedupe", serverUrl: "http://server.invalid",
@@ -671,10 +766,9 @@ describe("daemon durable local work", () => {
     });
     try {
       sockets[0].emit("open");
-      sockets[0].emit("message", JSON.stringify({
-        type: "agent:wake", agentId: "woken",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "live_wake", unreadNotice: { channel: "/demo#1234/general", latestSeq: 4 },
+      sockets[0].emit("message", makeWakeFrame("woken", {
+        launchId: "live_wake",
+        unreadNotice: { channel: "/demo#1234/general", latestSeq: 4 },
       }));
       await vi.waitFor(() => expect(starts.some(entry => entry.id === "woken")).toBe(true));
       releaseResync();
@@ -689,23 +783,20 @@ describe("daemon durable local work", () => {
   });
 
   it.each(["stop", "remove", "shutdown"])("fences pending marked reconnect enrollment on %s", async (action) => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-marked-cancel-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-recover-marked-cancel-");
     const sockets: FakeSocket[] = [];
     const starts = vi.fn();
     let release!: () => void;
     let enrolling = false;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
-      }
-      if (String(input).includes("/resync-wakes")) {
-        return Response.json({ attempted: 0, markedBotIds: ["a"] });
-      }
-      if (String(input).includes("/enroll-agent")) { enrolling = true; await gate; return Response.json({ runnerKey: "runner_test" }); }
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }],
+      routes: [
+        ["/resync-wakes", { attempted: 0, markedBotIds: ["a"] }],
+        ["/enroll-agent", async () => { enrolling = true; await gate; return { runnerKey: "runner_test" }; }],
+      ],
+      fallback: {},
+    });
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_marked_cancel",
       serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: starts }),
@@ -734,8 +825,7 @@ describe("createDaemon", () => {
   it("uses the builtin SDK adapter for opted-in onboarding recent context", async () => {
     const sockets: FakeSocket[] = [];
     const starts: Array<{ id: string; text: string }> = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-onboarding-context-"));
-    startupSweepDirs.push(workingDirectoryBase);
+    const workingDirectoryBase = makeTempWorkdir("daemon-onboarding-context-");
     const sdk = builtinDriverHost.createBuiltinAgentDriverSdk();
     const discover = vi.fn(async () => ({
       ok: true as const,
@@ -746,14 +836,10 @@ describe("createDaemon", () => {
       ...sdk,
       discoverRecentContext: discover,
     });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_lead", name: "Lead", discriminator: "0001" }] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      runnerKey: "runner_test",
+      bots: [{ id: "bot_lead", name: "Lead", discriminator: "0001" }],
+    });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_onboarding_context",
       serverUrl: "http://server.invalid",
@@ -765,14 +851,10 @@ describe("createDaemon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_lead",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeEventFrame("bot_lead", "Lead briefing", {
         launchId: "onboard-lead",
-        prompt: "Lead briefing",
         includeRecentContext: true,
-      }));
+      }, "codex-cli"));
 
       await vi.waitFor(() => expect(starts).toHaveLength(1));
       expect(discover).toHaveBeenCalledWith({
@@ -792,16 +874,8 @@ describe("createDaemon", () => {
   it("records each agent's actual backend in timeline rows instead of the first reported runtime", async () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-timeline-provider-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    for (const agentId of ["bot_codex", "bot_claude", "bot_unknown"]) {
-      mkdirSync(join(workingDirectoryBase, agentId));
-    }
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      return Response.json({ bots: [] });
-    }));
+    const workingDirectoryBase = makeTempWorkdir("daemon-timeline-provider-", "bot_codex", "bot_claude", "bot_unknown");
+    stubDaemonFetch({ runnerKey: "runner_test", fallback: { bots: [] } });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_timeline_provider",
       serverUrl: "http://server.invalid",
@@ -812,13 +886,10 @@ describe("createDaemon", () => {
     });
 
     const wake = (agentId: string, runtime: "claude" | "codex", latestSeq: number) => {
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId,
-        config: { version: 1, runtime, model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame(agentId, {
         launchId: `launch_${agentId}`,
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq },
-      }));
+      }, runtime));
     };
     const observed = (seq: string, text: string) => [{
       seq,
@@ -866,17 +937,8 @@ describe("createDaemon", () => {
   it.each(["codex-app", "codex-cli", "grok", "agy"] as const)("re-emits enriched idle when terminal %s telemetry arrives after turn completion", async (backendId) => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-provider-telemetry-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    const workingDirectoryBase = makeTempWorkdir("daemon-provider-telemetry-", "bot_1");
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_telemetry",
       serverUrl: "http://server.invalid",
@@ -889,17 +951,14 @@ describe("createDaemon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: backendId, model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_1",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }));
+      }, backendId));
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end", sessionId: "test-session" });
 
-      const frames = () => sockets[0]!.sent.map((frame) => JSON.parse(frame) as any);
+      const frames = () => sockets[0]!.frames() as any[];
       await vi.waitFor(() => expect(frames().some((frame) =>
         frame.type === "agent_activity"
         && frame.agentId === "bot_1"
@@ -998,17 +1057,8 @@ describe("createDaemon", () => {
   it.each(["pi", "agy"] as const)("uploads persisted %s token usage when the bot becomes idle", async (backendId) => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-pi-telemetry-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_1", name: "Pi Bot", discriminator: "0001" }] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    const workingDirectoryBase = makeTempWorkdir("daemon-pi-telemetry-", "bot_1");
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Pi Bot", discriminator: "0001" }] });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_pi_telemetry",
       serverUrl: "http://server.invalid",
@@ -1020,13 +1070,10 @@ describe("createDaemon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: backendId, model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_pi",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }));
+      }, backendId));
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("agent_event", {
         type: "token_usage",
@@ -1042,7 +1089,7 @@ describe("createDaemon", () => {
       if (backendId === "agy") await sessions[0]!.fire("agent_event", { type: "token_usage", source: "replay", usage: { input: 13, output: 5, cache: 7 }, identity: { source: "agy:native", index: 2, occurredAt: new Date().toISOString() } });
       await sessions[0]!.fire("runtime_event", { kind: "turn_end", sessionId: "test-session" });
 
-      const frames = () => sockets[0]!.sent.map((frame) => JSON.parse(frame) as any);
+      const frames = () => sockets[0]!.frames() as any[];
       await vi.waitFor(() => expect(frames().some((frame) =>
         frame.type === "agent_activity"
         && frame.agentId === "bot_1"
@@ -1072,17 +1119,8 @@ describe("createDaemon", () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
     const logger = stubLogger();
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-telemetry-failure-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    const workingDirectoryBase = makeTempWorkdir("daemon-telemetry-failure-", "bot_1");
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_telemetry_failure",
       serverUrl: "http://server.invalid",
@@ -1093,10 +1131,7 @@ describe("createDaemon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_telemetry_failure",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
       }));
@@ -1258,10 +1293,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   }, 60_000);
 
   it("routes follow watchdog expiry through the manager, resets on followed wake, and stops on agent:stop/daemon stop", async () => {
-    const realFetch = globalThis.fetch;
     const sockets: FakeSocket[] = [];
-    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
-    let now = 1_000;
+    const followClock = makeFakeFollowClock();
     const deliver = vi.spyOn(AgentProcessManager.prototype, "deliver");
     vi.spyOn(CredentialBroker.prototype, "check").mockReturnValue({
       ok: true,
@@ -1273,22 +1306,14 @@ for await (const line of createInterface({ input: process.stdin })) {
         runnerKey: "runner_test",
       },
     } as never);
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001", runtime: "mock" }] });
-      }
-      if (url.includes("/daemon/follow")) {
-        return Response.json({
-          follows: {
-            bot_1: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
-          },
-        });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      passthroughProxyUrl: "",
+      runnerKey: "runner_test",
+      bots: [{ id: "bot_1", name: "Bot", discriminator: "0001", runtime: "mock" }],
+      follows: {
+        bot_1: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
+      },
+    });
 
     const sessions: DaemonFakeSession[] = [];
     const daemon = await makeTestDaemon(sockets, {
@@ -1296,63 +1321,44 @@ for await (const line of createInterface({ input: process.stdin })) {
       serverUrl: "http://server.invalid",
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
-      sessionFactory: () => {
-        const s = daemonFakeSession();
-        sessions.push(s);
-        return s;
-      },
+      sessionFactory: capturingSessionFactory(sessions),
       capabilities: ["send"],
-      channelFollowClock: {
-        now: () => now,
-        setTimer: (callback, delay) => {
-          const timer = { callback, delay, cancelled: false, unref() {} };
-          timers.push(timer);
-          return timer as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimer: (handle) => {
-          const index = timers.findIndex((timer) => timer === (handle as unknown));
-          if (index >= 0) timers[index]!.cancelled = true;
-        },
-      },
+      channelFollowClock: followClock.clock,
     });
 
-    const sentFrames = () => sockets[0]!.sent.map((frame) => JSON.parse(frame) as Record<string, unknown>);
-    const wakeAcked = (launchId: string) => sentFrames().some((frame) =>
+    const wakeAcked = (launchId: string) => sockets[0]!.frames().some((frame) =>
       frame.type === "agent_wake_ack" && frame.launchId === launchId && frame.status === "ok");
-    const stopAcked = () => sentFrames().some((frame) =>
+    const stopAcked = () => sockets[0]!.frames().some((frame) =>
       frame.type === "agent_stopped_ack" && frame.agentId === "bot_1" && frame.status === "ok");
     const followDeliveries = () => deliver.mock.calls.filter(([, message]) =>
       typeof message.id === "string" && message.id.includes(":follow:"));
 
     try {
       sockets[0]!.emit("open");
-      await vi.waitFor(() => expect(timers.length).toBeGreaterThanOrEqual(1));
-      expect(timers[0]!.delay).toBe(5 * 60_000);
+      await vi.waitFor(() => expect(followClock.timers.length).toBeGreaterThanOrEqual(1));
+      expect(followClock.timers[0]!.delay).toBe(5 * 60_000);
 
       // First watchdog fire -> delivers follow prompt; after turn ends, arms at 15m.
-      timers[0]!.callback();
+      followClock.timers[0]!.callback();
       await vi.waitFor(() => expect(followDeliveries()).toHaveLength(1));
       expect(followDeliveries()[0]).toEqual(["bot_1", expect.objectContaining({
         text: expect.stringContaining("/demo#1234/general"),
       })]);
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
-      await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(15 * 60_000));
+      await vi.waitFor(() => expect(followClock.timers.at(-1)?.delay).toBe(15 * 60_000));
 
       // Incoming wake on followed channel resets backoff back to 5m once idle again.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_1",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 11 },
-      }));
+      }, "mock"));
       await vi.waitFor(() => expect(wakeAcked("launch_1")).toBe(true));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
-      await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(5 * 60_000));
+      await vi.waitFor(() => expect(followClock.timers.at(-1)?.delay).toBe(5 * 60_000));
 
       // agent:stop cancels local follow timer.
-      const beforeStopTimer = timers.at(-1)!;
+      const beforeStopTimer = followClock.timers.at(-1)!;
       sockets[0]!.emit("message", JSON.stringify({ type: "agent:stop", agentId: "bot_1" }));
       await vi.waitFor(() => expect(stopAcked()).toBe(true));
       expect(beforeStopTimer.cancelled).toBe(true);
@@ -1367,27 +1373,17 @@ for await (const line of createInterface({ input: process.stdin })) {
   });
 
   it("trips the 3-consecutive-error follow circuit breaker on failed turn_completed events without resetting on onTurnCompleted", async () => {
-    const realFetch = globalThis.fetch;
     const sockets: FakeSocket[] = [];
-    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
-    let now = 1_000;
+    const followClock = makeFakeFollowClock();
     const deliver = vi.spyOn(AgentProcessManager.prototype, "deliver");
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_err", name: "BotErr", discriminator: "0002", runtime: "mock" }] });
-      }
-      if (url.includes("/daemon/follow")) {
-        return Response.json({
-          follows: {
-            bot_err: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
-          },
-        });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      passthroughProxyUrl: "",
+      runnerKey: "runner_test",
+      bots: [{ id: "bot_err", name: "BotErr", discriminator: "0002", runtime: "mock" }],
+      follows: {
+        bot_err: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
+      },
+    });
 
     const sessions: DaemonFakeSession[] = [];
     const daemon = await makeTestDaemon(sockets, {
@@ -1395,29 +1391,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       serverUrl: "http://server.invalid",
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
-      sessionFactory: () => {
-        const s = daemonFakeSession();
-        sessions.push(s);
-        return s;
-      },
+      sessionFactory: capturingSessionFactory(sessions),
       capabilities: ["send"],
-      channelFollowClock: {
-        now: () => now,
-        setTimer: (callback, delay) => {
-          const timer = { callback, delay, cancelled: false, unref() {} };
-          timers.push(timer);
-          return timer as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimer: (handle) => {
-          const index = timers.findIndex((timer) => timer === (handle as unknown));
-          if (index >= 0) timers[index]!.cancelled = true;
-        },
-      },
+      channelFollowClock: followClock.clock,
     });
 
     const followDeliveries = () => deliver.mock.calls.filter(([, message]) =>
       typeof message.id === "string" && message.id.includes(":follow:"));
-    const activeTimers = () => timers.filter((timer) => !timer.cancelled);
+    const activeTimers = followClock.activeTimers;
     const fireFailedTurn = async (turnId: string) => {
       await sessions[0]!.fire("agent_event", {
         type: "turn_completed",
@@ -1465,13 +1446,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(followDeliveries()).toHaveLength(3);
 
       // Clean turn after an incoming wake clears the circuit breaker and re-arms at 5m.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_err",
-        config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_err", {
         launchId: "launch_recover",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 12 },
-      }));
+      }, "mock"));
       await vi.waitFor(() => expect(deliver.mock.calls.length).toBeGreaterThanOrEqual(4));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
@@ -1484,11 +1462,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("resets self-sleep only for newer wakes and suspends it while an agent works", async () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-self-sleep-"));
-    startupSweepDirs.push(workingDirectoryBase);
     // The real driver SDK prepares the agent directory before session_started.
     // This test uses a fake session, so reproduce that precondition explicitly.
-    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-self-sleep-", "bot_1");
     const timers: Array<{
       callback: () => void;
       delayMs: number;
@@ -1507,14 +1483,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       },
     };
     const onSelfSleep = vi.fn();
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_self_sleep",
@@ -1524,18 +1493,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       onSelfSleep,
       selfSleepClock: clock,
     });
-    const wake = (seq: number) => sockets[0]!.emit("message", JSON.stringify({
-      type: "agent:wake",
-      agentId: "bot_1",
-      config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+    const wake = (seq: number) => sockets[0]!.emit("message", makeWakeFrame("bot_1", {
       launchId: `launch_${seq}`,
       unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: seq },
     }));
-    const sentFrames = () => sockets[0]!.sent.map((frame) => JSON.parse(frame) as Record<string, unknown>);
-    const wakeAckCount = (seq: number) => sentFrames()
+    const wakeAckCount = (seq: number) => sockets[0]!.frames()
       .filter((frame) => frame.type === "agent_wake_ack" && frame.launchId === `launch_${seq}` && frame.status === "ok")
       .length;
-    const activityCount = (state: "running" | "idle") => sentFrames()
+    const activityCount = (state: "running" | "idle") => sockets[0]!.frames()
       .filter((frame) => frame.type === "agent_activity" && frame.agentId === "bot_1" && frame.state === state)
       .length;
 
@@ -1569,24 +1534,19 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("supplies only the canonical default FSM snapshot source and status path", async () => {
     const sockets: FakeSocket[] = [];
-    const root = mkdtempSync(join(tmpdir(), "daemon-diagnostic-sources-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-diagnostic-sources-");
     const onDiagnosticSources = vi.fn();
     vi.stubEnv("ALOOK_FSM_TRACE", "");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [] })));
+    stubDaemonFetch({ fallback: { bots: [] } });
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_diagnostics_sources",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       fsmTraceDir: root,
       statusFilePath: join(root, "status.json"),
       onDiagnosticSources,
-    } as Parameters<typeof createDaemon>[0]);
+    });
 
     try {
       expect(onDiagnosticSources).toHaveBeenCalledOnce();
@@ -1603,8 +1563,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("uses one clock sample for status writtenAt and agent progress ages", async () => {
     const sockets: FakeSocket[] = [];
-    const root = mkdtempSync(join(tmpdir(), "daemon-status-clock-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-status-clock-");
     const statusFilePath = join(root, "status.json");
     const projectionTimes: number[] = [];
     let nowMs = 10_000;
@@ -1613,7 +1572,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       projectionTimes.push(sampledNowMs);
       return [];
     });
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [] })));
+    stubDaemonFetch({ fallback: { bots: [] } });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_clock",
@@ -1634,20 +1593,15 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("writes machine-bound bot totals after warmup and keeps bot pushes in sync", async () => {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];
-    const root = mkdtempSync(join(tmpdir(), "daemon-status-summary-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-status-summary-");
     const statusFilePath = join(root, "status.json");
-    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => {
-      if (String(url).includes("/api/community/daemon/bots")) {
-        return Response.json({
-          bots: [
-            { id: "bot_1", name: "One", discriminator: "0001" },
-            { id: "bot_2", name: "Two", discriminator: "0002" },
-          ],
-        });
-      }
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: [
+        { id: "bot_1", name: "One", discriminator: "0001" },
+        { id: "bot_2", name: "Two", discriminator: "0002" },
+      ],
+      fallback: {},
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_summary",
@@ -1693,26 +1647,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const root = mkdtempSync(join(tmpdir(), "daemon-status-running-"));
-    startupSweepDirs.push(root);
-    mkdirSync(join(root, "bot_1"));
-    mkdirSync(join(root, "bot_2"));
+    const root = makeTempWorkdir("daemon-status-running-", "bot_1", "bot_2");
     const statusFilePath = join(root, "status.json");
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/api/community/daemon/bots")) {
-        return Response.json({
-          bots: [
-            { id: "bot_1", name: "One", discriminator: "0001" },
-            { id: "bot_2", name: "Two", discriminator: "0002" },
-          ],
-        });
-      }
-      if (url.includes("/api/community/daemon/enroll-agent")) {
-        return Response.json({ runnerKey: "runner_test" });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [
+        { id: "bot_1", name: "One", discriminator: "0001" },
+        { id: "bot_2", name: "Two", discriminator: "0002" },
+      ],
+      runnerKey: "runner_test",
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_running",
@@ -1722,10 +1665,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       tickIntervalMs: 1_000_000,
     });
     const summary = () => JSON.parse(readFileSync(statusFilePath, "utf8")).agentSummary;
-    const wake = (agentId: string, latestSeq: number) => sockets[0].emit("message", JSON.stringify({
-      type: "agent:wake",
-      agentId,
-      config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+    const wake = (agentId: string, latestSeq: number) => sockets[0].emit("message", makeWakeFrame(agentId, {
       launchId: `launch_${latestSeq}`,
       unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq },
     }));
@@ -1766,23 +1706,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const root = mkdtempSync(join(tmpdir(), "daemon-status-deferred-roster-"));
-    startupSweepDirs.push(root);
-    mkdirSync(join(root, "bot_1"));
+    const root = makeTempWorkdir("daemon-status-deferred-roster-", "bot_1");
     const statusFilePath = join(root, "status.json");
     let allowRoster = false;
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/api/community/daemon/bots")) {
-        return allowRoster
-          ? Response.json({ bots: [{ id: "bot_1", name: "One", discriminator: "0001" }] })
-          : Response.json({ error: "unavailable" }, { status: 503 });
-      }
-      if (url.includes("/api/community/daemon/enroll-agent")) {
-        return Response.json({ runnerKey: "runner_test" });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      runnerKey: "runner_test",
+      routes: [["/api/community/daemon/bots", () => allowRoster
+        ? { bots: [{ id: "bot_1", name: "One", discriminator: "0001" }] }
+        : Response.json({ error: "unavailable" }, { status: 503 })]],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_deferred_roster",
@@ -1799,10 +1731,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(summary()).toEqual({ total: null, running: 0 });
 
       allowRoster = true;
-      sockets[0].emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0].emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_deferred",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
       }));
@@ -1821,26 +1750,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     const routerEntry = spyOnRouterCommandEntry();
     const handleDiagnosticCommand = vi.fn(async () => {});
     const reportDiagnosticFailure = vi.fn(async () => {});
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/api/community/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }],
-        });
-      }
-      return Response.json({ attempted: 0 });
-    }));
-    const daemon = await createDaemon({
+    stubDaemonFetch({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_diagnostics",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       handleDiagnosticCommand,
       reportDiagnosticFailure,
-    } as Parameters<typeof createDaemon>[0]);
+    });
     sockets[0].emit("open");
     const command = {
       type: "diagnostics:collect",
@@ -1865,19 +1782,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     const sockets: FakeSocket[] = [];
     const routerEntry = spyOnRouterCommandEntry();
     const onStopRequested = vi.fn();
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [] })));
-    const daemon = await createDaemon({
+    stubDaemonFetch({ fallback: { bots: [] } });
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_remote_stop",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets),
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       onStopRequested,
-    } as Parameters<typeof createDaemon>[0]);
+    });
     sockets[0].emit("open");
-    await vi.waitFor(() => expect(sockets[0].sent.map((frame) => JSON.parse(frame)))
+    await vi.waitFor(() => expect(sockets[0].frames())
       .toContainEqual(expect.objectContaining({ type: "ready", capabilities: expect.arrayContaining(["machine-stop-v1"]) })));
     sockets[0].emit("message", JSON.stringify({ type: "machine:stop" }));
     await vi.waitFor(() => expect(onStopRequested).toHaveBeenCalledOnce());
@@ -1890,11 +1803,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     const sockets: FakeSocket[] = [];
     const routerEntry = spyOnRouterCommandEntry();
     const handleRefresh = vi.fn(async () => { if (outcome === "failure") throw new Error("PRIVATE_REFRESH_DETAIL"); });
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [] })));
-    const daemon = await createDaemon({ machineKey: "cmk_refresh_fixture", serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x", webSocketFactory: factory(sockets), runtimeReport: [],
-      driverFor: () => fakeDriver, capabilities: [], handleRefresh,
-    } as Parameters<typeof createDaemon>[0]);
+    stubDaemonFetch({ fallback: { bots: [] } });
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_refresh_fixture",
+      runtimeReport: [],
+      driverFor: () => fakeDriver,
+      handleRefresh,
+    });
     try {
       sockets[0].emit("open");
       sockets[0].emit("message", JSON.stringify({ type: "machine:refresh" }));
@@ -1909,17 +1824,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     const sockets: FakeSocket[] = [];
     const routerEntry = spyOnRouterCommandEntry();
     const handleSelfUpdate = vi.fn(async () => {});
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [] })));
-    const daemon = await createDaemon({
+    stubDaemonFetch({ fallback: { bots: [] } });
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_self_update",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       handleSelfUpdate,
-    } as Parameters<typeof createDaemon>[0]);
+    });
     sockets[0].emit("open");
 
     sockets[0].emit("message", JSON.stringify({ type: "machine:update" }));
@@ -1937,25 +1848,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     const sockets: FakeSocket[] = [];
     const routerEntry = spyOnRouterCommandEntry();
     const reportDiagnosticFailure = vi.fn(async () => {});
-    const startCalls = (fakeDriver.start as ReturnType<typeof vi.fn>).mock.calls.length;
-    const stopCalls = (fakeDriver.stop as ReturnType<typeof vi.fn>).mock.calls.length;
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      return url.includes("/api/community/daemon/bots")
-        ? Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] })
-        : Response.json({ attempted: 0 });
-    }));
-    const daemon = await createDaemon({
+    const startCalls = fakeDriver.start.mock.calls.length;
+    const stopCalls = fakeDriver.stop.mock.calls.length;
+    stubDaemonFetch({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_diagnostics_failure",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       handleDiagnosticCommand: handler,
       reportDiagnosticFailure,
-    } as Parameters<typeof createDaemon>[0]);
+    });
     sockets[0].emit("open");
 
     sockets[0].emit("message", JSON.stringify({
@@ -1973,8 +1875,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
     expect(JSON.stringify(reportDiagnosticFailure.mock.calls)).not.toMatch(/private|detail/);
     expect(routerEntry).not.toHaveBeenCalledWith(expect.objectContaining({ type: "diagnostics:collect" }));
-    expect((fakeDriver.start as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(startCalls);
-    expect((fakeDriver.stop as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(stopCalls);
+    expect(fakeDriver.start.mock.calls).toHaveLength(startCalls);
+    expect(fakeDriver.stop.mock.calls).toHaveLength(stopCalls);
     await daemon.stop();
   });
 
@@ -1995,7 +1897,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("reports machine default plans for new backends on connect without launching bots", async () => {
     const sockets: FakeSocket[] = [];
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [], attempted: 0 })));
+    stubDaemonFetch({ fallback: { bots: [], attempted: 0 } });
     const backends = ["cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
     const reader = vi.fn(async (_backend: string) => ({ status: "available" as const, sourceEpoch: "A".repeat(22), planName: "Pro", freshForSeconds: 300, limits: [] }));
     const daemon = await makeTestDaemon(sockets, { machineKey: "cmk_machine_plans", runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }],
@@ -2003,7 +1905,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     try {
       reader.mockClear();
       sockets[0].emit("open");
-      const quotaFrames = () => sockets[0].sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "ready" && frame.providerQuotas?.length);
+      const quotaFrames = () => (sockets[0].frames() as any[]).filter((frame) => frame.type === "ready" && frame.providerQuotas?.length);
       await vi.waitFor(() => expect(quotaFrames()).toHaveLength(backends.length));
       expect(quotaFrames().every((frame) => frame.providerQuotas.length === 1)).toBe(true);
       expect(reader.mock.calls.map((args) => args[0]).sort()).toEqual([...backends].sort());
@@ -2013,7 +1915,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("ages saved quota on reconnect and never refreshes other backends when one machine read fails", async () => {
     const sockets: FakeSocket[] = [];
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [], attempted: 0 })));
+    stubDaemonFetch({ fallback: { bots: [], attempted: 0 } });
     let pending = false;
     let resolveQuota!: (quota: import("@alook/shared").ProviderQuotaObservation) => void;
     const wait = { promise: new Promise<import("@alook/shared").ProviderQuotaObservation>((resolve) => { resolveQuota = resolve; }), resolve: (quota: import("@alook/shared").ProviderQuotaObservation) => resolveQuota(quota) };
@@ -2025,7 +1927,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const daemon = await makeTestDaemon(sockets, { machineKey: "cmk_aged_plans", runtimeReport: [{ id: "copilot", status: "healthy" }, { id: "cursor", status: "healthy" }], driverFor: () => fakeDriver, providerQuotaReader: reader });
     try {
       sockets[0].emit("open");
-      const ready = () => sockets[0].sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "ready");
+      const ready = () => (sockets[0].frames() as any[]).filter((frame) => frame.type === "ready");
       await vi.waitFor(() => expect(ready().filter((frame) => frame.providerQuotas.length)).toHaveLength(2));
       pending = true;
       const originalNow = Date.now;
@@ -2046,17 +1948,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("pauses agy background quota polling on unauthorized across reconnects and failed turns until a successful turn", async () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-agy-auth-backoff-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_1", name: "Agy Bot", discriminator: "0001" }] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    const workingDirectoryBase = makeTempWorkdir("daemon-agy-auth-backoff-", "bot_1");
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Agy Bot", discriminator: "0001" }] });
     let agyObservation: import("@alook/shared").ProviderQuotaObservation = {
       status: "error",
       sourceEpoch: "U".repeat(22),
@@ -2084,13 +1977,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(reader).toHaveBeenCalledTimes(1);
 
       // Wake a turn that fails: idle transition must NOT re-poll agy.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_fail",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }));
+      }, "agy"));
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("agent_event", {
         type: "turn_completed",
@@ -2713,14 +2603,14 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     const ctx = await setup();
     const enrolling = gate<void>();
     const enroll = gate<void>();
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/enroll-agent")) {
+    stubDaemonFetch({
+      routes: [["/enroll-agent", async () => {
         enrolling.resolve();
         await enroll.promise;
-        return Response.json({ runnerKey: "runner_test" });
-      }
-      return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }], attempted: 0 });
-    }));
+        return { runnerKey: "runner_test" };
+      }]],
+      fallback: { bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }], attempted: 0 },
+    });
     const command = spyOnRouterCommandEntry();
     ctx.wake();
     await enrolling.promise;
@@ -2843,19 +2733,8 @@ describe("createDaemon — opt-in raw runtime trace (P0-1)", () => {
 });
 
 describe("createDaemon — logging", () => {
-  const originalFetch = global.fetch;
-  afterEach(() => {
-    global.fetch = originalFetch;
-  });
-
   it("asks a woken agent to pull unread messages without exposing the selected channel", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_1" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_1", fallback: { bots: [] } });
 
     let spawnedPrompt = "";
     const driver = fullFakeDriver("codex");
@@ -2875,16 +2754,10 @@ describe("createDaemon — logging", () => {
       "message",
       JSON.stringify({ type: "bot:added", botId: "bot_1", name: "Bot One", discriminator: "4821" }),
     );
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }),
-    );
+    sockets[0].emit("message", makeWakeFrame("bot_1", {
+      launchId: "l1",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
     await new Promise((r) => setTimeout(r, 20));
 
     expect(spawnedPrompt).toContain("You have unread messages.");
@@ -2898,8 +2771,7 @@ describe("createDaemon — logging", () => {
   });
 
   it.skipIf(process.platform === "win32")("steers working unread through built-in agy ACP and retains coverage until inbox ack", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "agy-working-coverage-"));
-    startupSweepDirs.push(workingDirectoryBase);
+    const workingDirectoryBase = makeTempWorkdir("agy-working-coverage-");
     vi.stubEnv("GEMINI_HOME", join(workingDirectoryBase, "gemini"));
     vi.stubEnv("PATH", `${workingDirectoryBase}:${process.env.PATH ?? ""}`);
     const command = join(workingDirectoryBase, "agy");
@@ -2948,19 +2820,20 @@ setInterval(()=>{
     const sockets: FakeSocket[] = [];
     const pullSettled = vi.spyOn(WsControlChannel.prototype, "recordPullSettled");
     const logger = stubLogger();
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => String(input).includes("/enroll-agent")
-      ? Response.json({ runnerKey: "rk_agy_coverage" }) : Response.json({ bots: [{ id: "bot_agy", name: "AGY", discriminator: "0001" }] })));
+    stubDaemonFetch({
+      runnerKey: "rk_agy_coverage",
+      fallback: { bots: [{ id: "bot_agy", name: "AGY", discriminator: "0001" }] },
+    });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_agy_coverage", serverUrl: "http://server.invalid", runtimeReport: [{ id: "agy" }],
       driverFor: () => ({ id: "agy" } as Driver), providerQuotaReader: async () => null,
       workingDirectoryBase, agentCliPath: process.execPath, logger,
     });
-    const wake = (seq: number) => sockets[0]!.emit("message", JSON.stringify({
-      type: "agent:wake", agentId: "bot_agy", launchId: `agy_${seq}`,
-      config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
+    const wake = (seq: number) => sockets[0]!.emit("message", makeWakeFrame("bot_agy", {
+      launchId: `agy_${seq}`,
       unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
-    }));
-    const acked = (seq: number) => sockets[0]!.sent.map((frame) => JSON.parse(frame)).some((frame) =>
+    }, "agy"));
+    const acked = (seq: number) => sockets[0]!.frames().some((frame) =>
       frame.type === "agent_wake_ack" && frame.launchId === `agy_${seq}` && frame.status === "ok");
     const observe = (seq: number, pull = credentialProxyHarness.onInboxPullStart?.("bot_agy")) => {
       credentialProxyHarness.onInboxPullResponse?.("bot_agy", [{ channel, seq: `#${seq}` }], pull);
@@ -2974,7 +2847,7 @@ setInterval(()=>{
       await vi.waitFor(() => expect(prompts()).toHaveLength(1), { timeout: 5000 });
       pid = requests().find((request) => request.pid)?.pid;
       await vi.waitFor(() => expect(acked(1)).toBe(true));
-      await vi.waitFor(() => expect(sockets[0]!.sent.map((frame) => JSON.parse(frame)).some((frame) => frame.type === "agent_activity" && frame.state === "running")).toBe(true));
+      await vi.waitFor(() => expect(sockets[0]!.frames().some((frame) => frame.type === "agent_activity" && frame.state === "running")).toBe(true));
       expect(pullSettled).not.toHaveBeenCalled();
       observe(1);
       expect(pullSettled).toHaveBeenCalledTimes(1);
@@ -2997,7 +2870,7 @@ setInterval(()=>{
       expect(prompts().map((request) => request.params?.sessionId)).toEqual(Array(4).fill("native-coverage"));
       expect(requests().filter((request) => request.method === "session/new")).toHaveLength(1);
       writeFileSync(finishFile, "done");
-      await vi.waitFor(() => expect(sockets[0]!.sent.map((frame) => JSON.parse(frame)).some((frame) =>
+      await vi.waitFor(() => expect(sockets[0]!.frames().some((frame) =>
         frame.type === "agent_activity" && frame.agentId === "bot_agy" && frame.state === "idle")).toBe(true));
     } finally { await daemon.stop(); }
     expect(pid).toEqual(expect.any(Number));
@@ -3005,20 +2878,12 @@ setInterval(()=>{
   });
 
   it("keeps every working unread covered while coalescing wake bursts into one real session delivery", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_working_coverage" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_working_coverage", fallback: { bots: [] } });
 
     const channel = "/demo#1234/general";
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "working-unread-coverage-"));
-    startupSweepDirs.push(workingDirectoryBase);
     // The real driver SDK prepares this directory before session_started. This
     // test uses a fake session, so reproduce that precondition explicitly.
-    mkdirSync(join(workingDirectoryBase, "bot_working"));
+    const workingDirectoryBase = makeTempWorkdir("working-unread-coverage-", "bot_working");
     const starts: Array<{ id: string; text: string }> = [];
     const sends: Array<{ id: string; text: string; sequence?: number }> = [];
     const sockets: FakeSocket[] = [];
@@ -3030,14 +2895,11 @@ setInterval(()=>{
         onSend: (input) => sends.push(input),
       }),
     });
-    const wake = (seq: number) => sockets[0].emit("message", JSON.stringify({
-      type: "agent:wake",
-      agentId: "bot_working",
-      config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+    const wake = (seq: number) => sockets[0].emit("message", makeWakeFrame("bot_working", {
       launchId: `launch_${seq}`,
       unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
     }));
-    const wakeAcked = (seq: number) => sockets[0].sent.map((frame) => JSON.parse(frame)).some(
+    const wakeAcked = (seq: number) => sockets[0].frames().some(
       (frame) => frame.type === "agent_wake_ack" && frame.launchId === `launch_${seq}` && frame.status === "ok",
     );
     const observeDelivery = (seq: number, observationToken = credentialProxyHarness.onInboxPullStart?.("bot_working")) => {
@@ -3095,18 +2957,16 @@ setInterval(()=>{
     let releaseEnroll!: () => void;
     const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
     let enrollStarted = false;
-    global.fetch = vi.fn(async (url: string | URL) => {
-      if (String(url).includes("/enroll-agent")) {
+    stubDaemonFetch({
+      routes: [["/enroll-agent", async () => {
         enrollStarted = true;
         await enrollGate;
-        return new Response(JSON.stringify({ runnerKey: "rk_unobserved_replay" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+        return { runnerKey: "rk_unobserved_replay" };
+      }]],
+      fallback: { bots: [] },
+    });
 
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "unobserved-wake-replay-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_replay"));
+    const workingDirectoryBase = makeTempWorkdir("unobserved-wake-replay-", "bot_replay");
     const starts: Array<{ id: string; text: string }> = [];
     const sends: Array<{ id: string; text: string; sequence?: number }> = [];
     let stopCount = 0;
@@ -3114,21 +2974,18 @@ setInterval(()=>{
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_unobserved_replay",
       workingDirectoryBase,
-      sessionFactory: () => daemonFakeSession({
+      sessionFactory: daemonSessionFactory({
         onStart: (input) => starts.push(input),
         onSend: (input) => sends.push(input),
         onStop: () => { stopCount += 1; },
         enforceCommandIdempotency: true,
       }),
     });
-    const wake = (channel: string, latestSeq: number, launchId: string) => sockets[0].emit("message", JSON.stringify({
-      type: "agent:wake",
-      agentId: "bot_replay",
-      config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+    const wake = (channel: string, latestSeq: number, launchId: string) => sockets[0].emit("message", makeWakeFrame("bot_replay", {
       launchId,
       unreadNotice: { kind: "unread_notice", channel, latestSeq },
     }));
-    const wakeAcked = (launchId: string) => sockets[0].sent.map((frame) => JSON.parse(frame)).some(
+    const wakeAcked = (launchId: string) => sockets[0].frames().some(
       (frame) => frame.type === "agent_wake_ack"
         && frame.launchId === launchId
         && frame.status === "ok",
@@ -3194,16 +3051,9 @@ setInterval(()=>{
   });
 
   it("uses only the immutable pull-start owner when the active turn changes before response", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      if (String(url).includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_pull_owner" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_pull_owner", fallback: { bots: [] } });
 
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "timeline-pull-owner-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_1"));
+    const workingDirectoryBase = makeTempWorkdir("timeline-pull-owner-", "bot_1");
     const sockets: FakeSocket[] = [];
     let session: DaemonFakeSession | undefined;
     const daemon = await makeTestDaemon(sockets, {
@@ -3224,10 +3074,7 @@ setInterval(()=>{
         name: "Bot One",
         discriminator: "0001",
       }));
-      sockets[0].emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0].emit("message", makeWakeFrame("bot_1", {
         launchId: "launch_1",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
       }));
@@ -3262,13 +3109,7 @@ setInterval(()=>{
   });
 
   it("retries a later wake after handshake_timeout instead of globally disabling the runtime", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_retry" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_retry", fallback: { bots: [] } });
 
     const spawn = vi.fn();
     const driver = fullFakeDriver("cursor");
@@ -3295,16 +3136,10 @@ setInterval(()=>{
         JSON.stringify({ type: "bot:added", botId: "bot_retry", name: "Retry Bot", discriminator: "0001" }),
       );
       const wake = (launchId: string, latestSeq: number) =>
-        sockets[0].emit(
-          "message",
-          JSON.stringify({
-            type: "agent:wake",
-            agentId: "bot_retry",
-            config: { version: 1, runtime: "cursor", model: { kind: "default" }, mode: { kind: "default" } },
-            launchId,
-            unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq },
-          }),
-        );
+        sockets[0].emit("message", makeWakeFrame("bot_retry", {
+          launchId,
+          unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq },
+        }, "cursor"));
 
       wake("launch_1", 1);
       await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
@@ -3333,20 +3168,13 @@ setInterval(()=>{
   });
 
   it("threads the shared logger into WsControlChannel/AgentRouter/AgentProcessManager, and logs bot:removed + a successful wake through the manager", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_1" }), { status: 200 });
-      }
-      // Bots warmup — no bots needed, this test seeds botsById directly via bot:added.
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_1", fallback: { bots: [] } });
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_log",
-      sessionFactory: () => daemonFakeSession(),
+      sessionFactory: daemonSessionFactory(),
       logger,
     });
     sockets[0].emit("open");
@@ -3360,16 +3188,10 @@ setInterval(()=>{
     // bot:added is logged directly on the root logger (createDaemon's own tag).
     expect(logger.calls.debug.some(([, m]) => m === "bot:added")).toBe(true);
 
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }),
-    );
+    sockets[0].emit("message", makeWakeFrame("bot_1", {
+      launchId: "l1",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
     await new Promise((r) => setTimeout(r, 20));
 
     // router-tagged log proves AgentRouter got `.child("router")`.
@@ -3384,13 +3206,7 @@ setInterval(()=>{
   });
 
   it("baseContextFor builds config.agentHandle from the botsById cache's name+discriminator, and bot:updated refreshes it", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_1" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_1", fallback: { bots: [] } });
 
     const seenConfigs: Array<{ agentName?: string; agentHandle?: string }> = [];
     const driver = fullFakeDriver("codex");
@@ -3415,16 +3231,10 @@ setInterval(()=>{
       "message",
       JSON.stringify({ type: "bot:added", botId: "bot_1", name: "Bot One", discriminator: "4821" }),
     );
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }),
-    );
+    sockets[0].emit("message", makeWakeFrame("bot_1", {
+      launchId: "l1",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
     await new Promise((r) => setTimeout(r, 20));
 
     expect(seenConfigs).toContainEqual(
@@ -3442,16 +3252,10 @@ setInterval(()=>{
       "message",
       JSON.stringify({ type: "bot:updated", botId: "bot_2", name: "Bot Two", discriminator: "1111" }),
     );
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_2",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l2",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2 },
-      }),
-    );
+    sockets[0].emit("message", makeWakeFrame("bot_2", {
+      launchId: "l2",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2 },
+    }));
     await new Promise((r) => setTimeout(r, 20));
 
     expect(seenConfigs).toContainEqual(
@@ -3462,7 +3266,7 @@ setInterval(()=>{
   });
 
   it("logs cold-start warmup success with the bot count", async () => {
-    global.fetch = vi.fn(async () => new Response(JSON.stringify({ bots: [{ id: "b1", name: "n" }] }), { status: 200 })) as unknown as typeof fetch;
+    stubDaemonFetch({ fallback: { bots: [{ id: "b1", name: "n" }] } });
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
@@ -3482,19 +3286,15 @@ setInterval(()=>{
   });
 
   it("replays the same durable idle-reset completion after daemon reconstruction", async () => {
-    const base = mkdtempSync(join(tmpdir(), "daemon-audit-outbox-"));
-    startupSweepDirs.push(base);
+    const base = makeTempWorkdir("daemon-audit-outbox-", "bot_1");
     const completion = {
       eventId: "bae_process_rebuild",
       occurredAt: "2026-08-25T12:00:00.000Z",
     };
     const timelineDirFor = (agentId: string) => join(base, agentId, ".context_timeline");
-    mkdirSync(join(base, "bot_1"));
     const recorder = createTimelineRecorder({ timelineDirFor });
     expect(recorder.forgetSession("bot_1", "reset_session", "sess-old", completion)).toBe(true);
-    global.fetch = vi.fn(async () => new Response(JSON.stringify({
-      bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }],
-    }), { status: 200 })) as unknown as typeof fetch;
+    stubDaemonFetch({ fallback: { bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] } });
 
     const start = async (sockets: FakeSocket[]) => {
       const daemon = await makeTestDaemon(sockets, {
@@ -3510,17 +3310,13 @@ setInterval(()=>{
 
     const firstSockets: FakeSocket[] = [];
     const firstDaemon = await start(firstSockets);
-    const firstFrame = firstSockets[0].sent.map((raw) => JSON.parse(raw)).find(
-      (frame) => frame.type === "bot_audit_event",
-    );
+    const firstFrame = firstSockets[0].frames().find((frame) => frame.type === "bot_audit_event");
     expect(firstFrame).toMatchObject({ ...completion, agentId: "bot_1" });
     await firstDaemon.stop();
 
     const rebuiltSockets: FakeSocket[] = [];
     const rebuiltDaemon = await start(rebuiltSockets);
-    const replay = rebuiltSockets[0].sent.map((raw) => JSON.parse(raw)).find(
-      (frame) => frame.type === "bot_audit_event",
-    );
+    const replay = rebuiltSockets[0].frames().find((frame) => frame.type === "bot_audit_event");
     expect(replay).toEqual(firstFrame);
     rebuiltSockets[0].emit("message", JSON.stringify({
       type: "bot_audit_event_ack",
@@ -3531,13 +3327,10 @@ setInterval(()=>{
   });
 
   it("logs enrollAgent's failure branch (bot known, enroll HTTP call fails)", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ error: "server exploded" }), { status: 500 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({
+      routes: [["/enroll-agent", Response.json({ error: "server exploded" }, { status: 500 })]],
+      fallback: { bots: [] },
+    });
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
@@ -3547,16 +3340,10 @@ setInterval(()=>{
     });
     sockets[0].emit("open");
     sockets[0].emit("message", JSON.stringify({ type: "bot:added", botId: "bot_1", name: "Bot One" }));
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }),
-    );
+    sockets[0].emit("message", makeWakeFrame("bot_1", {
+      launchId: "l1",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
     await new Promise((r) => setTimeout(r, 20));
 
     expect(
@@ -3566,12 +3353,10 @@ setInterval(()=>{
   });
 
   it("preserves status and bounded text when enroll-agent returns a non-JSON error", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      if (String(url).includes("/enroll-agent")) {
-        return new Response("upstream overloaded", { status: 503 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({
+      routes: [["/enroll-agent", new Response("upstream overloaded", { status: 503 })]],
+      fallback: { bots: [] },
+    });
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
@@ -3581,16 +3366,10 @@ setInterval(()=>{
     });
     sockets[0].emit("open");
     sockets[0].emit("message", JSON.stringify({ type: "bot:added", botId: "bot_text", name: "Bot Text" }));
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_text",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l_text",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }),
-    );
+    sockets[0].emit("message", makeWakeFrame("bot_text", {
+      launchId: "l_text",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
     await new Promise((r) => setTimeout(r, 20));
 
     expect(
@@ -3603,14 +3382,13 @@ setInterval(()=>{
   });
 
   it("calls resync-wakes with the machine key bearer on open and logs the attempted count", async () => {
-    global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
-      const href = String(url);
-      if (href.includes("/resync-wakes")) {
+    stubDaemonFetch({
+      routes: [["/resync-wakes", (_url, init) => {
         expect((init?.headers as Record<string, string>).authorization).toBe("Bearer cmk_resync");
-        return new Response(JSON.stringify({ attempted: 2 }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+        return { attempted: 2 };
+      }]],
+      fallback: { bots: [] },
+    });
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
@@ -3630,13 +3408,10 @@ setInterval(()=>{
   });
 
   it("logs (never throws) when resync-wakes fails", async () => {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/resync-wakes")) {
-        return new Response("boom", { status: 500 });
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({
+      routes: [["/resync-wakes", new Response("boom", { status: 500 })]],
+      fallback: { bots: [] },
+    });
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
@@ -3655,9 +3430,7 @@ setInterval(()=>{
 });
 
 describe("createDaemon — level-triggered activity heartbeat (2b: live-connection self-heal)", () => {
-  const originalFetch = global.fetch;
   afterEach(() => {
-    global.fetch = originalFetch;
     vi.useRealTimers();
   });
 
@@ -3670,70 +3443,35 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
       return fakeSetInterval(...args);
     }) as typeof setInterval;
     try {
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) return new Response(JSON.stringify({ runnerKey: "rk_1" }), { status: 200 });
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({ runnerKey: "rk_1", fallback: { bots: [] } });
 
     // A persistent, stdin-capable driver stays `running` after session_init
     // without emitting turn_end — so the agent sits in a STEADY working state,
     // which is exactly the window 2b exercises.
     const sessions: DaemonFakeSession[] = [];
     let commandId: string | undefined;
-    const persistentDriver = {
-      id: "codex",
-      lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      session: { recovery: "resume_or_fresh" } as never,
-      model: { detectedModelsVerifiedAs: "launchable", toLaunchSpec: () => ({ args: [] }) } as never,
-      supportsStdinNotification: true,
-      busyDeliveryMode: "direct",
-      probe: () => ({ status: "healthy" as const, version: "test" }),
-      spawn: async () => {
-        const proc = new EventEmitter() as unknown as { kill: () => void; stdin: unknown };
-        (proc as unknown as { kill: () => void }).kill = () => {};
-        return { process: proc as never };
-      },
-      parseLine: () => [],
-      encodeStdinMessage: () => null,
-      buildSystemPrompt: () => "",
-    } as unknown as Driver;
-
     const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-heartbeat-"));
-    startupSweepDirs.push(workingDirectoryBase);
     // Real driver sessions create the per-agent directory before the timeline
     // records session_started; this fake session must establish it explicitly.
-    mkdirSync(join(workingDirectoryBase, "bot_1"));
+    const workingDirectoryBase = makeTempWorkdir("daemon-heartbeat-", "bot_1");
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_hb",
       workingDirectoryBase,
-      driverFor: () => persistentDriver,
-      sessionFactory: () => {
-        const session = daemonFakeSession({
-          establish: false,
-          emitTurnStarted: false,
-          onStart: (input) => { commandId = input.id; },
-        });
-        sessions.push(session);
-        return session;
-      },
+      driverFor: persistentDirectDriver,
+      sessionFactory: capturingSessionFactory(sessions, {
+        establish: false,
+        emitTurnStarted: false,
+        onStart: (input) => { commandId = input.id; },
+      }),
       tickIntervalMs: 1_000_000, // park the stall/hibernation loop out of the way
     });
     sockets[0].emit("open");
     sockets[0].emit("message", JSON.stringify({ type: "bot:added", botId: "bot_1", name: "Bot One", discriminator: "4821" }));
-    sockets[0].emit(
-      "message",
-      JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_1",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-      }),
-    );
-    const activityFrames = () =>
-      sockets[0].sent.map((s) => JSON.parse(s)).filter((f: any) => f.type === "agent_activity");
+    sockets[0].emit("message", makeWakeFrame("bot_1", {
+      launchId: "l1",
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
+    const activityFrames = () => sockets[0].frames().filter((f) => f.type === "agent_activity");
 
     // Let enroll + spawn resolve, then land the runtime handshake so the FSM
     // settles its command admission before we explicitly enter a turn.
@@ -3790,9 +3528,7 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
     expect(after).toHaveLength(beforeCount + 1);
     expect(after.at(-1)).toMatchObject({ type: "agent_activity", agentId: "bot_1", state: "running" });
     expect(
-      sockets[0].sent.map((s) => JSON.parse(s)).filter((f: { type?: string }) =>
-        f.type === "agent_typing" || f.type === "agent_typing_stop",
-      ),
+      sockets[0].frames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop"),
     ).toEqual([]);
 
     await daemon.stop();
@@ -3984,21 +3720,15 @@ describe("local memory commit daemon wiring", () => {
   it("records commit without resetting, then records a separate reset and wakes only on new work", async () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-memory-commit-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
-      if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
-      return Response.json({ attempted: 0 });
-    }));
+    const workingDirectoryBase = makeTempWorkdir("daemon-memory-commit-", "bot_1");
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
     const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_commit", serverUrl: "http://server.invalid", sessionFactory: () => { const session = daemonFakeSession(); sessions.push(session); return session; },
+      machineKey: "cmk_commit", serverUrl: "http://server.invalid", sessionFactory: capturingSessionFactory(sessions),
       providerQuotaReader: async () => null, workingDirectoryBase,
     });
-    const wake = (launchId: string, latestSeq: number) => sockets[0]!.emit("message", JSON.stringify({
-      type: "agent:wake", agentId: "bot_1", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId, unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq },
+    const wake = (launchId: string, latestSeq: number) => sockets[0]!.emit("message", makeWakeFrame("bot_1", {
+      launchId,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq },
     }));
     try {
       sockets[0]!.emit("open"); wake("launch_1", 1);
@@ -4033,65 +3763,51 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
   it("registers bot with its real runtime/model/revision on cold WeChat inbound so subsequent Alook wakes never hit Conflicting runtime config", async () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-wx-wake-parity-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_wx"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-wx-wake-parity-", "bot_wx");
 
     let pollCount = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_wx" });
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{
-            id: "bot_wx",
-            name: "WxBot",
-            discriminator: "1234",
-            runtime: "codex",
-            modelName: "gpt-5.4",
-            reasoningEffort: "high",
-            runtimeConfigRevision: 0,
-          }],
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      if (url.includes("/daemon/im-deliveries")) {
-        return Response.json({ ok: true });
-      }
-      if (url.includes("/ilink/bot/get_bot_qrcode")) {
-        return Response.json({ qrcode: "qr_p1", qrcode_img_content: "https://liteapp.weixin.qq.com/q/p1" });
-      }
-      if (url.includes("/ilink/bot/get_qrcode_status")) {
-        return Response.json({
+    stubDaemonFetch({
+      runnerKey: "runner_wx",
+      bots: [{
+        id: "bot_wx",
+        name: "WxBot",
+        discriminator: "1234",
+        runtime: "codex",
+        modelName: "gpt-5.4",
+        reasoningEffort: "high",
+        runtimeConfigRevision: 0,
+      }],
+      imTriggers: [],
+      routes: [
+        ["/daemon/im-deliveries", { ok: true }],
+        ["/ilink/bot/get_bot_qrcode", { qrcode: "qr_p1", qrcode_img_content: "https://liteapp.weixin.qq.com/q/p1" }],
+        ["/ilink/bot/get_qrcode_status", {
           status: "confirmed",
           bot_token: "wx_tok_p1",
           ilink_bot_id: "wxbot@im.bot",
           ilink_user_id: "user_wx_1",
           baseurl: "https://ilinkai.weixin.qq.com",
-        });
-      }
-      if (url.includes("/ilink/bot/getupdates")) {
-        pollCount += 1;
-        if (pollCount === 1) {
-          return Response.json({
-            ret: 0,
-            get_updates_buf: "buf_1",
-            msgs: [{
-              message_id: "wx_msg_1",
-              from_user_id: "user_wx_1",
-              message_type: 1,
-              context_token: "ctx_1",
-              item_list: [{ type: 1, text_item: { text: "hello from wechat" } }],
-            }],
-          });
-        }
-        await new Promise((r) => setTimeout(r, 80));
-        return Response.json({ ret: 0, get_updates_buf: "buf_1", msgs: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+        }],
+        ["/ilink/bot/getupdates", async () => {
+          pollCount += 1;
+          if (pollCount === 1) {
+            return {
+              ret: 0,
+              get_updates_buf: "buf_1",
+              msgs: [{
+                message_id: "wx_msg_1",
+                from_user_id: "user_wx_1",
+                message_type: 1,
+                context_token: "ctx_1",
+                item_list: [{ type: 1, text_item: { text: "hello from wechat" } }],
+              }],
+            };
+          }
+          await new Promise((r) => setTimeout(r, 80));
+          return { ret: 0, get_updates_buf: "buf_1", msgs: [] };
+        }],
+      ],
+    });
 
     const receivedInputs: string[] = [];
     const seenDriverRuntimes: string[] = [];
@@ -4104,14 +3820,10 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
         seenDriverRuntimes.push(cfg.runtime);
         return fullFakeDriver(cfg.runtime);
       },
-      sessionFactory: () => {
-        const session = daemonFakeSession({
-          onStart: (input) => { receivedInputs.push(input.text); },
-          onSend: (input) => { receivedInputs.push(input.text); },
-        });
-        sessions.push(session);
-        return session;
-      },
+      sessionFactory: capturingSessionFactory(sessions, {
+        onStart: (input) => { receivedInputs.push(input.text); },
+        onSend: (input) => { receivedInputs.push(input.text); },
+      }),
       providerQuotaReader: async () => null,
       workingDirectoryBase,
     });
@@ -4181,80 +3893,57 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     const receivedInputs: string[] = [];
     const sendPayloads: Array<Record<string, unknown>> = [];
     const order: string[] = [];
+    const workingDirectoryBase = makeTempWorkdir("daemon-jit-pull-", "bot_jit");
 
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-pull-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_jit"), { recursive: true });
-
-    const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          order.push("upstream_send");
-          const parsed = JSON.parse(raw) as Record<string, unknown>;
-          sendPayloads.push(parsed);
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
+    const upstream = await startJsonUpstream(({ method, url, body }) => {
+      if (url === "/api/community/channels/resolve/messages" && method === "POST") {
+        order.push("upstream_send");
+        sendPayloads.push(body);
+        return {
+          json: {
             state: "sent",
             message: { seq: "#11", channel: "/demo#1234/general" },
             ackApplied: [{ channel: "/demo#1234/general", seq: 10 }],
-          }));
-        });
-        return;
+          },
+        };
       }
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "not found" }));
+      return null;
     });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const upstreamPort = (upstream.address() as { port: number }).port;
-    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
     const realFetch = globalThis.fetch;
 
     let capturedVoucher = "";
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
-        return realFetch(input, init);
-      }
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_jit", name: "JitBot", discriminator: "1234", runtime: "codex" }],
-        });
-      }
-      if (url.includes("/enroll-agent")) {
-        return Response.json({ runnerKey: "runner_jit" });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        order.push("jit_pull");
-        return Response.json({
-          messages: [
-            {
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [{ id: "bot_jit", name: "JitBot", discriminator: "1234", runtime: "codex" }],
+      runnerKey: "runner_jit",
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          order.push("jit_pull");
+          return {
+            messages: [{
               seq: "#10",
               channel: "/demo#1234/general",
               sender: "@gus#1813",
               content: { text: "ping jit" },
               time: "2026-12-01T10:00:00Z",
-            },
-          ],
-          hasMore: false,
-          markedCount: 0,
-          ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        order.push("unexpected_bg_ack");
-        return Response.json({ ok: true, applied: [], failed: [] });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+            }],
+            hasMore: false,
+            markedCount: 0,
+            ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
+          };
+        }],
+        ["/api/community/users/me/inbox/ack", () => {
+          order.push("unexpected_bg_ack");
+          return { ok: true, applied: [], failed: [] };
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_jit",
-      serverUrl,
+      serverUrl: upstream.url,
       sessionFactory: ({ ctx }) => {
         if (ctx.credentialProxy) {
           capturedVoucher = ctx.credentialProxy.broker.mint(
@@ -4278,15 +3967,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_jit",
-        config: {
-          version: 1,
-          runtime: "codex",
-          model: { kind: "default" },
-          mode: { kind: "default" },
-        },
+      sockets[0]!.emit("message", makeWakeFrame("bot_jit", {
         launchId: "launch_jit_1",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
       }));
@@ -4320,40 +4001,29 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       ]);
     } finally {
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 
   it("skips empty JIT pull without forging modelSeenSeq and falls back cleanly on pull error", async () => {
     const sockets: FakeSocket[] = [];
     const receivedInputs: string[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-edge-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_edge"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-jit-edge-", "bot_edge");
 
     let pullCalls = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_edge", name: "EdgeBot", discriminator: "1234", runtime: "codex" }],
-        });
-      }
-      if (url.includes("/enroll-agent")) {
-        return Response.json({ runnerKey: "runner_edge" });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        pullCalls += 1;
-        if (pullCalls === 1) {
-          return Response.json({ messages: [], hasMore: false, markedCount: 2 });
-        }
-        return new Response("upstream error", { status: 503 });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "bot_edge", name: "EdgeBot", discriminator: "1234", runtime: "codex" }],
+      runnerKey: "runner_edge",
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          pullCalls += 1;
+          return pullCalls === 1
+            ? { messages: [], hasMore: false, markedCount: 2 }
+            : new Response("upstream error", { status: 503 });
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_edge",
@@ -4370,15 +4040,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     try {
       sockets[0]!.emit("open");
       // Wake 1: pull returns empty (even with markedCount=2) -> must skip without delivering or forging modelSeenSeq.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_edge",
-        config: {
-          version: 1,
-          runtime: "codex",
-          model: { kind: "default" },
-          mode: { kind: "default" },
-        },
+      sockets[0]!.emit("message", makeWakeFrame("bot_edge", {
         launchId: "launch_empty_1",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
       }));
@@ -4389,15 +4051,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
       // Wake 2 for SAME seq #20: must be admitted (because seq #20 was NOT forged as modelSeen),
       // and 503 pull error must fall back cleanly to classic wake notice with `alook inbox pull`.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_edge",
-        config: {
-          version: 1,
-          runtime: "codex",
-          model: { kind: "default" },
-          mode: { kind: "default" },
-        },
+      sockets[0]!.emit("message", makeWakeFrame("bot_edge", {
         launchId: "launch_fallback_2",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
       }));
@@ -4413,9 +4067,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
   it("defers JIT pull to dequeue for multi-batch queued wakes + private inbox (external IM & webhook), cancels covered wakes on ack, and keeps mid-pull arrivals", async () => {
     const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-queue-merge-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_q"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-jit-queue-merge-", "bot_q");
 
     const serverMessages: Array<{
       seq: string;
@@ -4428,117 +4080,57 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     let readCursor = 0;
     let pullCalls = 0;
     let midPullInjected = false;
-    const deliveredPrompts: string[] = [];
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_q", name: "QueueBot", discriminator: "1234", runtime: "codex" }],
-        });
-      }
-      if (url.includes("/enroll-agent")) {
-        return Response.json({ runnerKey: "runner_q" });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        pullCalls += 1;
-        const unread = serverMessages.filter((m) => m.seqNum > readCursor);
-        const maxSeq = unread.reduce((acc, m) => Math.max(acc, m.seqNum), 0);
-        // On pull #1 (which reads #10 and #11), simulate #12 arriving WHILE pull #1 is in flight!
-        if (pullCalls === 1 && !midPullInjected) {
-          midPullInjected = true;
-          serverMessages.push({
-            seq: "#12",
-            seqNum: 12,
-            channel: "/demo#1234/general",
-            sender: "@gus#1813",
-            content: { text: "arrived during pull 1" },
-            time: "2026-12-01T11:30:05.000Z",
-          });
-          sockets[0]!.emit("message", JSON.stringify({
-            type: "agent:wake",
-            agentId: "bot_q",
-            config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-            launchId: "launch_q_12",
-            unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 12 },
-          }));
-        }
-        return Response.json({
-          messages: unread.map(({ seq, channel, sender, content, time }) => ({ seq, channel, sender, content, time })),
-          hasMore: false,
-          markedCount: 1,
-          ...(maxSeq > 0 ? { ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_q_1", seq: maxSeq }] } : {}),
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        const parsed = JSON.parse(String(init?.body ?? "{}")) as { cursors: Array<{ channel: string; seq: number }> };
-        for (const c of parsed.cursors) {
-          if (c.seq > readCursor) readCursor = c.seq;
-        }
-        return Response.json({
-          ok: true,
-          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
-          failed: [],
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "bot_q", name: "QueueBot", discriminator: "1234", runtime: "codex" }],
+      runnerKey: "runner_q",
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          pullCalls += 1;
+          const unread = serverMessages.filter((m) => m.seqNum > readCursor);
+          const maxSeq = unread.reduce((acc, m) => Math.max(acc, m.seqNum), 0);
+          // On pull #1 (which reads #10 and #11), simulate #12 arriving WHILE pull #1 is in flight!
+          if (pullCalls === 1 && !midPullInjected) {
+            midPullInjected = true;
+            serverMessages.push({
+              seq: "#12",
+              seqNum: 12,
+              channel: "/demo#1234/general",
+              sender: "@gus#1813",
+              content: { text: "arrived during pull 1" },
+              time: "2026-12-01T11:30:05.000Z",
+            });
+            sockets[0]!.emit("message", makeWakeFrame("bot_q", {
+              launchId: "launch_q_12",
+              unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 12 },
+            }));
+          }
+          return {
+            messages: unread.map(({ seq, channel, sender, content, time }) => ({ seq, channel, sender, content, time })),
+            hasMore: false,
+            markedCount: 1,
+            ...(maxSeq > 0 ? { ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_q_1", seq: maxSeq }] } : {}),
+          };
+        }],
+        ["/api/community/users/me/inbox/ack", (_url, init) => {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { cursors: Array<{ channel: string; seq: number }> };
+          for (const c of parsed.cursors) {
+            if (c.seq > readCursor) readCursor = c.seq;
+          }
+          return { ok: true, applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })), failed: [] };
+        }],
+      ],
+    });
 
     // Build a controllable queued session that exercises `prepareDeliveryBatch` at dequeue time
     // (mirroring LogicalSession's `next_turn_queue` / `safe_boundary_queue` contract).
-    let activeTurn = false;
-    let queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
-    let batchPreparer: ((msgs: readonly { id: string; kind: "user"; text: string }[]) => Promise<readonly { id: string; kind: "user"; text: string }[]>) | undefined;
-    let emitEvent!: (evt: Record<string, unknown>) => void;
-    let flushQueued!: () => Promise<void>;
-
+    const batch = createBatchPreparedSessionFactory({ mode: "queued", establishSessionId: "test-session" });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_q",
       serverUrl: "http://server.invalid",
       sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ prepareDeliveryBatch }) => {
-        batchPreparer = prepareDeliveryBatch as typeof batchPreparer;
-        const base = daemonFakeSession();
-        let turnSeq = 0;
-        let established = false;
-        emitEvent = (evt) => { void base.fire("agent_event", evt); };
-        const deliverBatch = async (raw: Array<{ id: string; kind: "user"; text: string }>) => {
-          const resolved = batchPreparer ? [...await batchPreparer(raw)] : raw;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
-          activeTurn = true;
-          const turnId = `turn_${++turnSeq}`;
-          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
-          if (!established) {
-            established = true;
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "test-session" });
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery: "prompt" });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
-          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved.at(-1)!.id, turnId };
-        };
-        flushQueued = async () => {
-          activeTurn = false;
-          if (queuedMessages.length === 0) return;
-          const batch = queuedMessages;
-          queuedMessages = [];
-          await deliverBatch(batch);
-        };
-        base.start = (msg) => deliverBatch([msg as { id: string; kind: "user"; text: string }]);
-        base.send = async (msg) => {
-          if (activeTurn) {
-            queuedMessages.push(msg as { id: string; kind: "user"; text: string });
-            await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
-            return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
-          }
-          return deliverBatch([msg as { id: string; kind: "user"; text: string }]);
-        };
-        return base;
-      },
+      sessionFactory: batch.sessionFactory,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -4547,14 +4139,8 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     try {
       sockets[0]!.emit("open");
       // Turn 1: start bot with an event so it is actively working.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_q",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_q_init",
-        prompt: "Initial Turn 1 work",
-      }));
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+      sockets[0]!.emit("message", makeEventFrame("bot_q", "Initial Turn 1 work", { launchId: "launch_q_init" }));
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
 
       // While Turn 1 is active:
       // 1) Alook #10 arrives -> queued in session (ZERO JIT pull while queued!)
@@ -4566,25 +4152,20 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
         content: { text: "batch 1 alook msg" },
         time: "2026-12-01T11:30:01.000Z",
       });
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_q",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_q", {
         launchId: "launch_q_10",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
       }));
-      await vi.waitFor(() => expect(queuedMessages).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(1), { timeout: 3000 });
       expect(pullCalls).toBe(0);
 
       // 2) External IM (private inbox agent:event) arrives -> queued behind Alook #10
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_q",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_q_im",
-        prompt: '{"kind":"im","platform":"telegram","externalRef":"ext_tg_99","sender":"@alice","text":"ping from telegram"}',
-      }));
-      await vi.waitFor(() => expect(queuedMessages).toHaveLength(2), { timeout: 3000 });
+      sockets[0]!.emit("message", makeEventFrame(
+        "bot_q",
+        '{"kind":"im","platform":"telegram","externalRef":"ext_tg_99","sender":"@alice","text":"ping from telegram"}',
+        { launchId: "launch_q_im" },
+      ));
+      await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(2), { timeout: 3000 });
 
       // 3) Alook #11 arrives -> coalesced by WakeCoordinator (still ZERO JIT pull!)
       serverMessages.push({
@@ -4595,32 +4176,23 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
         content: { text: "batch 2 alook msg" },
         time: "2026-12-01T11:30:03.000Z",
       });
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_q",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_q", {
         launchId: "launch_q_11",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 11 },
       }));
 
       // 4) Webhook (private inbox agent:event) arrives -> queued behind External IM
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_q",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_q_wh",
-        prompt: "[Webhook: GitHub] PR #1620 opened by Elwira",
-      }));
-      await vi.waitFor(() => expect(queuedMessages).toHaveLength(3), { timeout: 3000 });
+      sockets[0]!.emit("message", makeEventFrame("bot_q", "[Webhook: GitHub] PR #1620 opened by Elwira", { launchId: "launch_q_wh" }));
+      await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(3), { timeout: 3000 });
       expect(pullCalls).toBe(0);
 
       // End Turn 1 -> dequeue runs ONE JIT pull fetching BOTH #10 and #11,
       // merges them with External IM and Webhook into ONE single Turn 2 prompt!
-      emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
-      await flushQueued();
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+      batch.emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
+      await batch.flushQueued();
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
 
-      const turn2Prompt = deliveredPrompts[1]!;
+      const turn2Prompt = batch.deliveredPrompts[1]!;
       expect(pullCalls).toBe(1);
       expect(turn2Prompt).toMatch(/You have 2 new unread messages \[ack:[a-z0-9]{4}\]:/);
       expect(turn2Prompt).toContain("batch 1 alook msg");
@@ -4634,20 +4206,20 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       // Simulate the bot completing Turn 2 after acking #11: #12 (12 > 11) MUST NOT be cancelled and delivers in Turn 3.
       expect(readCursor).toBe(0);
       readCursor = 11;
-      await vi.waitFor(() => expect(queuedMessages).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(1), { timeout: 3000 });
       expect(pullCalls).toBe(1); // still deferred until Turn 2 ends!
 
-      emitEvent({ type: "turn_completed", turnId: "turn_2", commandIds: [], result: { outcome: "completed" } });
-      await flushQueued();
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(3), { timeout: 3000 });
+      batch.emitEvent({ type: "turn_completed", turnId: "turn_2", commandIds: [], result: { outcome: "completed" } });
+      await batch.flushQueued();
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(3), { timeout: 3000 });
       expect(pullCalls).toBe(2);
-      expect(deliveredPrompts[2]).toContain("arrived during pull 1");
-      expect(deliveredPrompts[2]).toMatch(/\[ack:[a-z0-9]{4}\]/);
+      expect(batch.deliveredPrompts[2]).toContain("arrived during pull 1");
+      expect(batch.deliveredPrompts[2]).toMatch(/\[ack:[a-z0-9]{4}\]/);
 
       // Wait briefly to confirm zero spurious extra wakes/pulls.
       await new Promise((r) => setTimeout(r, 80));
       expect(pullCalls).toBe(2);
-      expect(queuedMessages).toHaveLength(0);
+      expect(batch.queuedMessages).toHaveLength(0);
     } finally {
       await daemon.stop();
     }
@@ -4655,77 +4227,27 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
   it("preserves external IM and webhook in a mixed queued batch when Alook JIT pull returns empty", async () => {
     const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-mixed-empty-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_mix"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-jit-mixed-empty-", "bot_mix");
 
     let pullCalls = 0;
-    const deliveredPrompts: string[] = [];
+    stubDaemonFetch({
+      bots: [{ id: "bot_mix", name: "MixBot", discriminator: "1234", runtime: "codex" }],
+      runnerKey: "runner_mix",
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          pullCalls += 1;
+          return { messages: [], hasMore: false, markedCount: 2 };
+        }],
+      ],
+    });
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_mix", name: "MixBot", discriminator: "1234", runtime: "codex" }],
-        });
-      }
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_mix" });
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        pullCalls += 1;
-        return Response.json({ messages: [], hasMore: false, markedCount: 2 });
-      }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
-
-    let activeTurn = false;
-    let queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
-    let emitEvent!: (evt: Record<string, unknown>) => void;
-    let flushQueued!: () => Promise<void>;
-
+    const batch = createBatchPreparedSessionFactory({ mode: "queued", establishSessionId: "test-session" });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_mix",
       serverUrl: "http://server.invalid",
       sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ prepareDeliveryBatch }) => {
-        const base = daemonFakeSession();
-        let turnSeq = 0;
-        let established = false;
-        emitEvent = (evt) => { void base.fire("agent_event", evt); };
-        const deliverBatch = async (raw: Array<{ id: string; kind: "user"; text: string }>) => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(raw as never)] : raw;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
-          activeTurn = true;
-          const turnId = `turn_${++turnSeq}`;
-          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
-          if (!established) {
-            established = true;
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "test-session" });
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery: "prompt" });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
-          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved.at(-1)!.id, turnId };
-        };
-        flushQueued = async () => {
-          activeTurn = false;
-          if (queuedMessages.length === 0) return;
-          const batch = queuedMessages;
-          queuedMessages = [];
-          await deliverBatch(batch);
-        };
-        base.start = (msg) => deliverBatch([msg as { id: string; kind: "user"; text: string }]);
-        base.send = async (msg) => {
-          if (activeTurn) {
-            queuedMessages.push(msg as { id: string; kind: "user"; text: string });
-            await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
-            return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
-          }
-          return deliverBatch([msg as { id: string; kind: "user"; text: string }]);
-        };
-        return base;
-      },
+      sessionFactory: batch.sessionFactory,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -4733,48 +4255,31 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_mix",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_mix_init",
-        prompt: "Turn 1",
-      }));
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+      sockets[0]!.emit("message", makeEventFrame("bot_mix", "Turn 1", { launchId: "launch_mix_init" }));
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
 
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_mix",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_mix", {
         launchId: "launch_mix_empty",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 5 },
       }));
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_mix",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_mix_im",
-        prompt: '{"kind":"im","platform":"feishu","externalRef":"ext_fs_1","text":"keep me"}',
-      }));
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:event",
-        agentId: "bot_mix",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_mix_wh",
-        prompt: "[Webhook: Linear] Issue updated",
-      }));
-      await vi.waitFor(() => expect(queuedMessages).toHaveLength(3), { timeout: 3000 });
+      sockets[0]!.emit("message", makeEventFrame(
+        "bot_mix",
+        '{"kind":"im","platform":"feishu","externalRef":"ext_fs_1","text":"keep me"}',
+        { launchId: "launch_mix_im" },
+      ));
+      sockets[0]!.emit("message", makeEventFrame("bot_mix", "[Webhook: Linear] Issue updated", { launchId: "launch_mix_wh" }));
+      await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(3), { timeout: 3000 });
       expect(pullCalls).toBe(0);
 
-      emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
-      await flushQueued();
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+      batch.emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
+      await batch.flushQueued();
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
 
       expect(pullCalls).toBe(1);
-      expect(deliveredPrompts[1]).not.toContain("You have unread messages");
-      expect(deliveredPrompts[1]).not.toContain("You have 2 marked messages");
-      expect(deliveredPrompts[1]).toContain('"platform":"feishu"');
-      expect(deliveredPrompts[1]).toContain("[Webhook: Linear] Issue updated");
+      expect(batch.deliveredPrompts[1]).not.toContain("You have unread messages");
+      expect(batch.deliveredPrompts[1]).not.toContain("You have 2 marked messages");
+      expect(batch.deliveredPrompts[1]).toContain('"platform":"feishu"');
+      expect(batch.deliveredPrompts[1]).toContain("[Webhook: Linear] Issue updated");
     } finally {
       await daemon.stop();
     }
@@ -4782,9 +4287,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
   it("runs unified read-only pre-pull with per-bot cumulative --ack beacons on both idle wake and mid-turn steer (zero background ack, zero bodiless steer)", async () => {
     const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-steer-skip-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_steer"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-jit-steer-skip-", "bot_steer");
 
     const channel = "/demo#1234/general";
     const channelId = "ch_gen_steer";
@@ -4792,65 +4295,44 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     let pullCalls = 0;
     const allMessages: Array<{ seq: number; text: string }> = [{ seq: 10, text: "initial question" }];
     const bgAckCalls: number[] = [];
-    const deliveredPrompts: string[] = [];
 
-    const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          const parsed = JSON.parse(raw) as {
-            channel: string;
-            ackCursors?: Array<{ channel: string; channelId?: string; seq: number }>;
-          };
-          const latestSeq = allMessages.at(-1)!.seq;
-          const targetAck = (parsed.ackCursors ?? [])
-            .filter((c) => c.channelId === channelId || c.channel === channel)
-            .reduce((acc, c) => Math.max(acc, c.seq), 0);
-          const effectiveSeen = Math.max(serverReadSeq, targetAck);
-          if (latestSeq > effectiveSeen) {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({
-              state: "blocked",
-              reason: "unaligned",
-              unreadCount: latestSeq - effectiveSeen,
-              latestSeq,
-            }));
-            return;
-          }
-          serverReadSeq = Math.max(serverReadSeq, effectiveSeen, latestSeq + 1);
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
+    const upstream = await startJsonUpstream(({ method, url, body }) => {
+      if (url === "/api/community/channels/resolve/messages" && method === "POST") {
+        const parsed = body as { channel: string; ackCursors?: Array<{ channel: string; channelId?: string; seq: number }> };
+        const latestSeq = allMessages.at(-1)!.seq;
+        const targetAck = (parsed.ackCursors ?? [])
+          .filter((c) => c.channelId === channelId || c.channel === channel)
+          .reduce((acc, c) => Math.max(acc, c.seq), 0);
+        const effectiveSeen = Math.max(serverReadSeq, targetAck);
+        if (latestSeq > effectiveSeen) {
+          return { json: { state: "blocked", reason: "unaligned", unreadCount: latestSeq - effectiveSeen, latestSeq } };
+        }
+        serverReadSeq = Math.max(serverReadSeq, effectiveSeen, latestSeq + 1);
+        return {
+          json: {
             state: "sent",
             message: { seq: `#${latestSeq + 1}`, channel },
             ...(targetAck > 0 ? { ackApplied: [{ channel, seq: targetAck }] } : {}),
-          }));
-        });
-        return;
+          },
+        };
       }
-      if (req.url === "/api/community/users/me/inbox/pull" && req.method === "POST") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          const parsed = raw ? (JSON.parse(raw) as {
-            ackCursors?: Array<{ channel: string; seq: number }>;
-            ackPulled?: boolean;
-          }) : {};
-          const applied: Array<{ channel: string; seq: number }> = [];
-          for (const c of parsed.ackCursors ?? []) {
-            if (c.channel === channel) {
-              serverReadSeq = Math.max(serverReadSeq, c.seq);
-              applied.push({ channel: c.channel, seq: c.seq });
-            }
+      if (url === "/api/community/users/me/inbox/pull" && method === "POST") {
+        const parsed = body as { ackCursors?: Array<{ channel: string; seq: number }>; ackPulled?: boolean };
+        const applied: Array<{ channel: string; seq: number }> = [];
+        for (const c of parsed.ackCursors ?? []) {
+          if (c.channel === channel) {
+            serverReadSeq = Math.max(serverReadSeq, c.seq);
+            applied.push({ channel: c.channel, seq: c.seq });
           }
-          const unread = allMessages.filter((m) => m.seq > serverReadSeq);
-          if (parsed.ackPulled && unread.length > 0) {
-            const maxSeq = unread.at(-1)!.seq;
-            serverReadSeq = Math.max(serverReadSeq, maxSeq);
-            applied.push({ channel, seq: maxSeq });
-          }
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
+        }
+        const unread = allMessages.filter((m) => m.seq > serverReadSeq);
+        if (parsed.ackPulled && unread.length > 0) {
+          const maxSeq = unread.at(-1)!.seq;
+          serverReadSeq = Math.max(serverReadSeq, maxSeq);
+          applied.push({ channel, seq: maxSeq });
+        }
+        return {
+          json: {
             messages: unread.map((m) => ({
               seq: `#${m.seq}`,
               channel,
@@ -4862,111 +4344,60 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
             markedCount: 0,
             ackApplied: applied,
             ackFailed: [],
-          }));
-        });
-        return;
+          },
+        };
       }
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "not found" }));
+      return null;
     });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const upstreamPort = (upstream.address() as { port: number }).port;
-    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
     const realFetch = globalThis.fetch;
 
-    let capturedVoucher = "";
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
-        return realFetch(input, init);
-      }
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_steer", name: "SteerBot", discriminator: "1234", runtime: "codex" }],
-        });
-      }
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_steer" });
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        pullCalls += 1;
-        const unread = allMessages.filter((m) => m.seq > serverReadSeq);
-        return Response.json({
-          messages: unread.map((m) => ({
-            seq: `#${m.seq}`,
-            channel,
-            sender: "@peer#0001",
-            content: { text: m.text },
-            time: "2026-12-07T08:00:00Z",
-          })),
-          hasMore: false,
-          markedCount: 0,
-          ackCursors: unread.length > 0 ? [{ channel, channelId, seq: unread.at(-1)!.seq }] : [],
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        bgAckCalls.push(1);
-        return Response.json({ ok: true, applied: [], failed: [] });
-      }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [{ id: "bot_steer", name: "SteerBot", discriminator: "1234", runtime: "codex" }],
+      runnerKey: "runner_steer",
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          pullCalls += 1;
+          const unread = allMessages.filter((m) => m.seq > serverReadSeq);
+          return {
+            messages: unread.map((m) => ({
+              seq: `#${m.seq}`,
+              channel,
+              sender: "@peer#0001",
+              content: { text: m.text },
+              time: "2026-12-07T08:00:00Z",
+            })),
+            hasMore: false,
+            markedCount: 0,
+            ackCursors: unread.length > 0 ? [{ channel, channelId, seq: unread.at(-1)!.seq }] : [],
+          };
+        }],
+        ["/api/community/users/me/inbox/ack", () => {
+          bgAckCalls.push(1);
+          return { ok: true, applied: [], failed: [] };
+        }],
+      ],
+    });
 
-    let activeTurnId: string | null = null;
-    let turnSeq = 0;
-    let emitEvent!: (evt: Record<string, unknown>) => void;
-
+    const batch = createBatchPreparedSessionFactory({
+      mode: "steer",
+      establishSessionId: "steer-sess",
+      mintVoucher: { launchId: "launch_steer_1" },
+    });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_steer_skip",
-      serverUrl,
+      serverUrl: upstream.url,
       sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_steer_1",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        let established = false;
-        emitEvent = (evt) => { void base.fire("agent_event", evt); };
-        const deliver = async (raw: Array<{ id: string; kind: "user"; text: string }>, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch
-            ? [...await prepareDeliveryBatch(raw as never, { delivery })]
-            : raw;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
-          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
-          if (!established) {
-            established = true;
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "steer-sess" });
-          }
-          const turnId = delivery === "steer" && activeTurnId ? activeTurnId : `turn_${++turnSeq}`;
-          activeTurnId = turnId;
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery });
-          }
-          if (delivery === "prompt") {
-            await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
-          }
-          return { status: "accepted" as const, delivery, commandId: resolved.at(-1)!.id, turnId };
-        };
-        base.start = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "prompt");
-        base.send = (msg) => deliver(
-          [msg as { id: string; kind: "user"; text: string }],
-          activeTurnId ? "steer" : "prompt",
-        );
-        return base;
-      },
+      sessionFactory: batch.sessionFactory,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
     });
 
     const sendWake = (seq: number, launchId: string) => {
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_steer",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_steer", {
         launchId,
         unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
       }));
@@ -4977,34 +4408,34 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       sendWake(10, "launch_steer_10");
 
       // Turn 1 starts via delivery="prompt": read-only pre-pull with beacon (ZERO background ack!).
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
       expect(pullCalls).toBe(1);
       expect(serverReadSeq).toBe(0);
       expect(bgAckCalls).toEqual([]);
-      expect(deliveredPrompts[0]).toContain("initial question");
-      expect(deliveredPrompts[0]).not.toContain("Use `alook inbox pull`");
-      const beacon1 = /\[ack:([a-z0-9]{4})\]/.exec(deliveredPrompts[0]!)?.[1];
+      expect(batch.deliveredPrompts[0]).toContain("initial question");
+      expect(batch.deliveredPrompts[0]).not.toContain("Use `alook inbox pull`");
+      const beacon1 = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[0]!)?.[1];
       expect(beacon1).toBeTruthy();
 
       // Peer posts #11 while Turn 1 is active: mid-turn steer ALSO runs read-only pre-pull,
       // deduplicates #10 (already delivered in Turn 1), and inlines ONLY #11 with a new beacon!
       allMessages.push({ seq: 11, text: "peer already replied" });
       sendWake(11, "launch_steer_11");
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
       expect(pullCalls).toBe(2);
       expect(serverReadSeq).toBe(0);
       expect(bgAckCalls).toEqual([]);
-      expect(deliveredPrompts[1]).toContain("peer already replied");
-      expect(deliveredPrompts[1]).not.toContain("initial question");
-      expect(deliveredPrompts[1]).not.toContain("Use `alook inbox pull`");
-      const beacon2 = /\[ack:([a-z0-9]{4})\]/.exec(deliveredPrompts[1]!)?.[1];
+      expect(batch.deliveredPrompts[1]).toContain("peer already replied");
+      expect(batch.deliveredPrompts[1]).not.toContain("initial question");
+      expect(batch.deliveredPrompts[1]).not.toContain("Use `alook inbox pull`");
+      const beacon2 = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[1]!)?.[1];
       expect(beacon2).toBeTruthy();
       expect(beacon2).not.toBe(beacon1);
 
       // Pre-steer send using OLD beacon1 sees effectiveSeen=10 < latestSeq=11 and is blocked as unaligned!
       const blockedRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
         body: JSON.stringify({ channel, content: { text: "stale reply" }, ack: beacon1 }),
       });
       expect(blockedRes.status).toBe(200);
@@ -5018,7 +4449,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       // Send with latest beacon2 aligns + sends in ONE single request!
       const sentRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
         body: JSON.stringify({ channel, content: { text: "aligned reply" }, ack: beacon2 }),
       });
       expect(sentRes.status).toBe(200);
@@ -5026,21 +4457,20 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(serverReadSeq).toBeGreaterThanOrEqual(11);
 
       // Turn 1 ends -> idle. Next wake #12 starts Turn 2 with beacon3, and bot stays silent via single-request inbox pull --ack.
-      const turn1Id = activeTurnId!;
-      activeTurnId = null;
-      emitEvent({ type: "turn_completed", turnId: turn1Id, commandIds: [], result: { outcome: "completed" } });
+      const turn1Id = batch.getActiveTurnId()!;
+      batch.emitEvent({ type: "turn_completed", turnId: turn1Id, commandIds: [], result: { outcome: "completed" } });
 
       allMessages.push({ seq: 13, text: "fresh idle turn" });
       sendWake(13, "launch_steer_13");
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(3), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(3), { timeout: 3000 });
       expect(pullCalls).toBe(3);
-      expect(deliveredPrompts[2]).toContain("fresh idle turn");
-      const beacon3 = /\[ack:([a-z0-9]{4})\]/.exec(deliveredPrompts[2]!)?.[1];
+      expect(batch.deliveredPrompts[2]).toContain("fresh idle turn");
+      const beacon3 = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[2]!)?.[1];
       expect(beacon3).toBeTruthy();
 
       const silentPull = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
         body: JSON.stringify({ ack: beacon3, ackPulled: true }),
       });
       expect(silentPull.status).toBe(200);
@@ -5052,114 +4482,70 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(bgAckCalls).toEqual([]);
     } finally {
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 
   it("does not enqueue or cumulatively swallow an unaccepted steer beacon when delivery never fires command_accepted", async () => {
     const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-unaccepted-beacon-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_unacc"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-unaccepted-beacon-", "bot_unacc");
 
     const seenPullBodies: Array<Record<string, unknown>> = [];
-    const upstream = http.createServer((req, res) => {
-      let raw = "";
-      req.on("data", (c) => { raw += String(c); });
-      req.on("end", () => {
-        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-        if (req.url === "/api/community/users/me/inbox/pull") {
-          seenPullBodies.push(body);
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ messages: [], hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [] }));
-          return;
-        }
-        res.writeHead(404);
-        res.end();
-      });
+    const upstream = await startJsonUpstream(({ url, body }) => {
+      if (url === "/api/community/users/me/inbox/pull") {
+        seenPullBodies.push(body);
+        return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [] } };
+      }
+      return null;
     });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const serverUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
     const realFetch = globalThis.fetch;
 
     let pullStep = 0;
-    let capturedVoucher = "";
-    const deliveredPrompts: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
-        return realFetch(input, init);
-      }
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [{ id: "bot_unacc", name: "UnaccBot", discriminator: "1234", runtime: "codex" }],
-        });
-      }
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_unacc" });
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        pullStep += 1;
-        if (pullStep === 1) {
-          return Response.json({
-            messages: [{ seq: "#5", channel: "/demo#1234/ch-unaccepted", sender: "@gus#1813", content: { text: "dropped steer" }, time: "2026-12-10T00:00:00Z" }],
-            hasMore: false,
-            markedCount: 0,
-            ackCursors: [{ channel: "/demo#1234/ch-unaccepted", channelId: "ch_u", seq: 5 }],
-          });
-        }
-        return Response.json({
-          messages: [{ seq: "#9", channel: "/demo#1234/ch-accepted", sender: "@gus#1813", content: { text: "real delivery" }, time: "2026-12-10T00:00:01Z" }],
-          hasMore: false,
-          markedCount: 0,
-          ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
-
-    let attempt = 0;
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_unacc",
-      serverUrl,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_unacc",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        let established = false;
-        const deliver = async (raw: Array<{ id: string; kind: "user"; text: string }>, delivery: "prompt" | "steer") => {
-          attempt += 1;
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(raw as never, { delivery })] : raw;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
-          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
-          if (!established) {
-            established = true;
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "unacc-sess" });
-          }
-          if (attempt === 1) {
-            // Prepare ran and allocated a beacon, then delivery fails BEFORE command_accepted!
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [{ id: "bot_unacc", name: "UnaccBot", discriminator: "1234", runtime: "codex" }],
+      runnerKey: "runner_unacc",
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          pullStep += 1;
+          if (pullStep === 1) {
             return {
-              status: "rejected" as const,
-              commandId: resolved[0]!.id,
-              error: { category: "cancelled" as const, code: "turn_completed_before_command_acceptance", message: "cancelled", retryable: false },
+              messages: [{ seq: "#5", channel: "/demo#1234/ch-unaccepted", sender: "@gus#1813", content: { text: "dropped steer" }, time: "2026-12-10T00:00:00Z" }],
+              hasMore: false,
+              markedCount: 0,
+              ackCursors: [{ channel: "/demo#1234/ch-unaccepted", channelId: "ch_u", seq: 5 }],
             };
           }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: "t2", delivery: "prompt" });
+          return {
+            messages: [{ seq: "#9", channel: "/demo#1234/ch-accepted", sender: "@gus#1813", content: { text: "real delivery" }, time: "2026-12-10T00:00:01Z" }],
+            hasMore: false,
+            markedCount: 0,
+            ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
+          };
+        }],
+      ],
+    });
+
+    const batch = createBatchPreparedSessionFactory({
+      mode: "direct",
+      establishSessionId: "unacc-sess",
+      mintVoucher: { launchId: "launch_unacc" },
+      onBeforeAccept: ({ attempt, resolved }) => attempt === 1
+        // Prepare ran and allocated a beacon, then delivery fails BEFORE command_accepted!
+        ? {
+            status: "rejected",
+            commandId: resolved[0]!.id,
+            error: { category: "cancelled", code: "turn_completed_before_command_acceptance", message: "cancelled", retryable: false },
           }
-          await base.fire("agent_event", { type: "turn_started", turnId: "t2", commandIds: resolved.map((m) => m.id) });
-          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved[0]!.id, turnId: "t2" };
-        };
-        base.start = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "prompt");
-        base.send = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "steer");
-        return base;
-      },
+        : undefined,
+    });
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_unacc",
+      serverUrl: upstream.url,
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: batch.sessionFactory,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -5167,33 +4553,27 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_unacc",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_unacc", {
         launchId: "launch_u1",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-unaccepted", latestSeq: 5 },
       }));
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-      const droppedBeacon = /\[ack:([a-z0-9]{4})\]/.exec(deliveredPrompts[0]!)?.[1];
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+      const droppedBeacon = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[0]!)?.[1];
       expect(droppedBeacon).toBeTruthy();
 
       // Next wake succeeds and accepts ch-accepted#9 with a second beacon.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_unacc",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_unacc", {
         launchId: "launch_u2",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-accepted", latestSeq: 9 },
       }));
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
-      const acceptedBeacon = /\[ack:([a-z0-9]{4})\]/.exec(deliveredPrompts[1]!)?.[1];
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+      const acceptedBeacon = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[1]!)?.[1];
       expect(acceptedBeacon).toBeTruthy();
 
       // Acking acceptedBeacon must ONLY include ch-accepted#9 — NEVER ch-unaccepted#5!
       const res = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
         body: JSON.stringify({ ack: acceptedBeacon, ackPulled: true }),
       });
       expect(res.status).toBe(200);
@@ -5205,25 +4585,17 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       ]);
     } finally {
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 
   it("does not trigger a mid-turn steer storm on truncated delivery (>20 messages) and keeps beacon ackable", async () => {
     const realFetch = globalThis.fetch;
     const seenPullBodies: Array<Record<string, unknown>> = [];
-    const upstream = http.createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => chunks.push(c));
-      req.on("end", () => {
-        const parsed = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown> : {};
-        seenPullBodies.push(parsed);
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ messages: [], hasMore: false, markedCount: 0, ackApplied: parsed.ackCursors ?? [], ackFailed: [] }));
-      });
+    const upstream = await startJsonUpstream(({ body }) => {
+      seenPullBodies.push(body);
+      return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: body.ackCursors ?? [], ackFailed: [] } };
     });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
 
     const unread21 = Array.from({ length: 21 }, (_, i) => ({
       channel: "/demo#1234/ch-burst",
@@ -5233,57 +4605,33 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       time: "2026-12-10T10:00:00Z",
     }));
 
-    global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
-      const u = String(url);
-      if (u.startsWith("http://127.0.0.1:") && !u.startsWith(upstreamUrl)) return realFetch(url, init);
-      if (u.includes("/daemon/bots")) {
-        return new Response(JSON.stringify({ bots: [{ id: "bot_trunc", name: "Trunc", discriminator: "0001", runtime: "codex" }] }), { status: 200 });
-      }
-      if (u.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_trunc" }), { status: 200 });
-      }
-      if (u.includes("/api/community/users/me/inbox/pull")) {
-        return new Response(JSON.stringify({
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [{ id: "bot_trunc", name: "Trunc", discriminator: "0001", runtime: "codex" }],
+      runnerKey: "rk_trunc",
+      routes: [
+        ["/api/community/users/me/inbox/pull", {
           messages: unread21,
           hasMore: true,
           markedCount: 0,
           ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 21 }],
-        }), { status: 200 });
-      }
-      return new Response(JSON.stringify({}), { status: 200 });
-    }) as unknown as typeof fetch;
+        }],
+      ],
+      fallback: {},
+    });
 
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-trunc-no-storm-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_trunc"), { recursive: true });
-
-    let capturedVoucher = "";
-    const deliveredPrompts: string[] = [];
+    const workingDirectoryBase = makeTempWorkdir("daemon-trunc-no-storm-", "bot_trunc");
     const sockets: FakeSocket[] = [];
+    const batch = createBatchPreparedSessionFactory({
+      mode: "direct",
+      mintVoucher: { capabilities: ["send", "read"] },
+    });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_trunc",
-      serverUrl: upstreamUrl,
+      serverUrl: upstream.url,
       sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          const reg = ctx.credentialProxy.broker.mint(ctx.agentId, ctx.launchId ?? "l", ["send", "read"], ctx.credentialProxy.runnerKey);
-          capturedVoucher = reg.voucher;
-        }
-        const base = daemonFakeSession();
-        const deliver = async (batch: Array<{ id: string; kind: "user"; text: string }>, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(batch as never, { delivery })] : batch;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: batch[0]!.id };
-          deliveredPrompts.push(resolved[0]!.text);
-          await base.fire("agent_event", { type: "command_accepted", commandId: resolved[0]!.id, turnId: "t1", delivery });
-          if (delivery === "prompt") {
-            await base.fire("agent_event", { type: "turn_started", turnId: "t1", commandIds: [resolved[0]!.id] });
-          }
-          return { status: "accepted" as const, delivery, commandId: resolved[0]!.id, turnId: "t1" };
-        };
-        base.start = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "prompt");
-        base.send = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "steer");
-        return base;
-      },
+      sessionFactory: batch.sessionFactory,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -5291,24 +4639,21 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_trunc",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_trunc", {
         launchId: "launch_trunc_25",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-burst", latestSeq: 25 },
       }));
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
       // Allow any erroneous reconcile() microtasks/timers to run — must NOT steer again!
       await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(deliveredPrompts).toHaveLength(1);
-      expect(deliveredPrompts[0]).toContain("(more unread remain)");
-      const beaconId = /\[ack:([a-z0-9]{4})\]/.exec(deliveredPrompts[0]!)?.[1];
+      expect(batch.deliveredPrompts).toHaveLength(1);
+      expect(batch.deliveredPrompts[0]).toContain("(more unread remain)");
+      const beaconId = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[0]!)?.[1];
       expect(beaconId).toBeTruthy();
 
       const res = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
         body: JSON.stringify({ ack: beaconId, ackPulled: true }),
       });
       expect(res.status).toBe(200);
@@ -5320,87 +4665,57 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       ]);
     } finally {
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 
   it("clears pending inboxAckBeacons on server-initiated agent:reset so a fresh session never swallows pre-reset unreads", async () => {
     const realFetch = globalThis.fetch;
     const seenPullBodies: Array<Record<string, unknown>> = [];
-    const upstream = http.createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => chunks.push(c));
-      req.on("end", () => {
-        const parsed = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown> : {};
-        seenPullBodies.push(parsed);
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ messages: [], hasMore: false, markedCount: 0, ackApplied: parsed.ackCursors ?? [], ackFailed: [] }));
-      });
+    const upstream = await startJsonUpstream(({ body }) => {
+      seenPullBodies.push(body);
+      return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: body.ackCursors ?? [], ackFailed: [] } };
     });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
 
     let pullNum = 0;
-    global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
-      const u = String(url);
-      if (u.startsWith("http://127.0.0.1:") && !u.startsWith(upstreamUrl)) return realFetch(url, init);
-      if (u.includes("/daemon/bots")) {
-        return new Response(JSON.stringify({ bots: [{ id: "bot_rst", name: "Rst", discriminator: "0001", runtime: "codex" }] }), { status: 200 });
-      }
-      if (u.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_rst" }), { status: 200 });
-      }
-      if (u.includes("/api/community/users/me/inbox/pull")) {
-        pullNum += 1;
-        if (pullNum === 1) {
-          return new Response(JSON.stringify({
-            messages: [{ channel: "/demo#1234/ch-pre-reset", seq: "#5", sender: "@gus#1813", content: { text: "old" }, time: "2026-12-10T10:00:00Z" }],
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [{ id: "bot_rst", name: "Rst", discriminator: "0001", runtime: "codex" }],
+      runnerKey: "rk_rst",
+      routes: [
+        ["/api/community/users/me/inbox/pull", () => {
+          pullNum += 1;
+          if (pullNum === 1) {
+            return {
+              messages: [{ channel: "/demo#1234/ch-pre-reset", seq: "#5", sender: "@gus#1813", content: { text: "old" }, time: "2026-12-10T10:00:00Z" }],
+              hasMore: false,
+              markedCount: 0,
+              ackCursors: [{ channel: "/demo#1234/ch-pre-reset", channelId: "ch_old", seq: 5 }],
+            };
+          }
+          return {
+            messages: [{ channel: "/demo#1234/ch-post-reset", seq: "#2", sender: "@gus#1813", content: { text: "new" }, time: "2026-12-10T10:01:00Z" }],
             hasMore: false,
             markedCount: 0,
-            ackCursors: [{ channel: "/demo#1234/ch-pre-reset", channelId: "ch_old", seq: 5 }],
-          }), { status: 200 });
-        }
-        return new Response(JSON.stringify({
-          messages: [{ channel: "/demo#1234/ch-post-reset", seq: "#2", sender: "@gus#1813", content: { text: "new" }, time: "2026-12-10T10:01:00Z" }],
-          hasMore: false,
-          markedCount: 0,
-          ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
-        }), { status: 200 });
-      }
-      return new Response(JSON.stringify({}), { status: 200 });
-    }) as unknown as typeof fetch;
+            ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
+          };
+        }],
+      ],
+      fallback: {},
+    });
 
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-reset-clear-beacons-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_rst"), { recursive: true });
-
-    let capturedVoucher = "";
-    const deliveredPrompts: string[] = [];
+    const workingDirectoryBase = makeTempWorkdir("daemon-reset-clear-beacons-", "bot_rst");
     const sockets: FakeSocket[] = [];
+    const batch = createBatchPreparedSessionFactory({
+      mode: "direct",
+      mintVoucher: { capabilities: ["send", "read"] },
+    });
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_rst",
-      serverUrl: upstreamUrl,
+      serverUrl: upstream.url,
       sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          const reg = ctx.credentialProxy.broker.mint(ctx.agentId, ctx.launchId ?? "l", ["send", "read"], ctx.credentialProxy.runnerKey);
-          capturedVoucher = reg.voucher;
-        }
-        const base = daemonFakeSession();
-        const deliver = async (batch: Array<{ id: string; kind: "user"; text: string }>, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(batch as never, { delivery })] : batch;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: batch[0]!.id };
-          deliveredPrompts.push(resolved[0]!.text);
-          await base.fire("agent_event", { type: "command_accepted", commandId: resolved[0]!.id, turnId: "t1", delivery });
-          if (delivery === "prompt") {
-            await base.fire("agent_event", { type: "turn_started", turnId: "t1", commandIds: [resolved[0]!.id] });
-          }
-          return { status: "accepted" as const, delivery, commandId: resolved[0]!.id, turnId: "t1" };
-        };
-        base.start = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "prompt");
-        base.send = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "steer");
-        return base;
-      },
+      sessionFactory: batch.sessionFactory,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -5408,35 +4723,29 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
     try {
       sockets[0]!.emit("open");
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_rst",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_rst", {
         launchId: "launch_pre",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-pre-reset", latestSeq: 5 },
       }));
-      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
 
       // Server initiates agent:reset before the old beacon was acked.
       sockets[0]!.emit("message", JSON.stringify({
         type: "agent:reset",
         agentId: "bot_rst",
         launchId: "launch_reset",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        config: defaultRuntimeConfig(),
       }));
       await new Promise((resolve) => setTimeout(resolve, 40));
 
       // Fresh post-reset session receives ch-post-reset#2.
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_rst",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_rst", {
         launchId: "launch_post",
         unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-post-reset", latestSeq: 2 },
       }));
       let postResetPrompt = "";
       await vi.waitFor(() => {
-        const match = deliveredPrompts.find((p) => p.includes("/demo#1234/ch-post-reset"));
+        const match = batch.deliveredPrompts.find((p) => p.includes("/demo#1234/ch-post-reset"));
         expect(match).toBeTruthy();
         postResetPrompt = match!;
       }, { timeout: 3000 });
@@ -5445,7 +4754,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
       const res = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
         body: JSON.stringify({ ack: postResetBeacon, ackPulled: true }),
       });
       expect(res.status).toBe(200);
@@ -5457,114 +4766,66 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       ]);
     } finally {
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 });
 
 
 describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)", () => {
-  const originalFetch = global.fetch;
-  afterEach(() => {
-    global.fetch = originalFetch;
-  });
-
   it("emits zero agent_typing/agent_typing_stop frames across wake, proxy mark/send, and idle while self-healing running activity and stopping timers on idle", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-rule-a-activity-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_a2"));
+    const workingDirectoryBase = makeTempWorkdir("daemon-rule-a-activity-", "bot_a2");
 
-    global.fetch = vi.fn(async (url: string | URL) => {
-      const href = String(url);
-      if (href.includes("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "rk_a2" }), { status: 200 });
-      }
-      if (href.includes("/api/community/daemon/follow")) {
-        return new Response(
-          JSON.stringify({
-            follows: {
-              bot_a2: [{ channelId: "ch_followed", channel: "/Alook#5620/followed", markRefs: ["/Alook#5620/followed#1"] }],
-            },
-          }),
-          { status: 200 },
-        );
-      }
-      if (href.includes("/inbox/pull")) {
-        return new Response(
-          JSON.stringify({
-            messages: [
-              {
-                msg_ref: "/Alook#5620/unfollowed#9",
-                sender: "@gus#1813",
-                content: { text: "quick check" },
-                time: new Date().toISOString(),
-              },
-            ],
-            hasMore: false,
-            markedCount: 1,
-            ackCursors: [{ channelId: "ch_unfollowed", channel: "/Alook#5620/unfollowed", seq: 9 }],
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    stubDaemonFetch({
+      runnerKey: "rk_a2",
+      follows: {
+        bot_a2: [{ channelId: "ch_followed", channel: "/Alook#5620/followed", markRefs: ["/Alook#5620/followed#1"] }],
+      },
+      routes: [
+        ["/inbox/pull", {
+          messages: [{
+            msg_ref: "/Alook#5620/unfollowed#9",
+            sender: "@gus#1813",
+            content: { text: "quick check" },
+            time: new Date().toISOString(),
+          }],
+          hasMore: false,
+          markedCount: 1,
+          ackCursors: [{ channelId: "ch_unfollowed", channel: "/Alook#5620/unfollowed", seq: 9 }],
+        }],
+      ],
+      fallback: { bots: [] },
+    });
 
     const sessions: DaemonFakeSession[] = [];
     let activeCommandId = "";
-    const persistentDriver = {
-      id: "codex",
-      lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      session: { recovery: "resume_or_fresh" } as never,
-      model: { detectedModelsVerifiedAs: "launchable", toLaunchSpec: () => ({ args: [] }) } as never,
-      supportsStdinNotification: true,
-      busyDeliveryMode: "direct",
-      probe: () => ({ status: "healthy" as const, version: "test" }),
-      spawn: async () => {
-        const proc = new EventEmitter() as unknown as { kill: () => void; stdin: unknown };
-        (proc as unknown as { kill: () => void }).kill = () => {};
-        return { process: proc as never };
-      },
-      parseLine: () => [],
-      encodeStdinMessage: () => null,
-      buildSystemPrompt: () => "",
-    } as unknown as Driver;
-
     const sockets: FakeSocket[] = [];
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_rule_a",
       workingDirectoryBase,
-      driverFor: () => persistentDriver,
+      driverFor: persistentDirectDriver,
       activityReassertMs: 40,
       tickIntervalMs: 1_000_000,
-      sessionFactory: () => {
-        const session = daemonFakeSession({
-          establish: false,
-          emitTurnStarted: false,
-          onStart: (input) => { activeCommandId = input.id; },
-        });
-        sessions.push(session);
-        return session;
-      },
+      sessionFactory: capturingSessionFactory(sessions, {
+        establish: false,
+        emitTurnStarted: false,
+        onStart: (input) => { activeCommandId = input.id; },
+      }),
     });
 
     try {
       const ws = sockets[0]!;
       ws.emit("open");
       ws.emit("message", JSON.stringify({ type: "bot:added", botId: "bot_a2", name: "Bot A2", discriminator: "1234" }));
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_a2",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      ws.emit("message", makeWakeFrame("bot_a2", {
         launchId: "launch_a2",
         unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/unfollowed", latestSeq: 9, channelId: "ch_unfollowed" },
       }));
 
-      const parsedFrames = () => ws.sent.map((raw) => JSON.parse(raw) as { type?: string; agentId?: string; state?: string });
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "s_a2" });
       await vi.waitFor(() => {
-        const states = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").map((f) => f.state);
+        const states = ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").map((f) => f.state);
         expect(states.at(-1)).toBe("idle");
       });
 
@@ -5576,7 +4837,7 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
 
       // Wait for at least two `running` activity frames (initial transition + 40ms self-heal tick).
       await vi.waitFor(() => {
-        const runningFrames = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2" && f.state === "running");
+        const runningFrames = ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2" && f.state === "running");
         expect(runningFrames.length).toBeGreaterThanOrEqual(2);
       }, { timeout: 2_000 });
 
@@ -5588,81 +4849,67 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
         result: { outcome: "completed" },
       });
       await vi.waitFor(() => {
-        const activityStates = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").map((f) => f.state);
+        const activityStates = ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").map((f) => f.state);
         expect(activityStates.at(-1)).toBe("idle");
       });
 
-      const countAtIdle = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").length;
+      const countAtIdle = ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").length;
       await new Promise((resolve) => setTimeout(resolve, 120));
-      expect(parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2")).toHaveLength(countAtIdle);
+      expect(ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2")).toHaveLength(countAtIdle);
 
       // Daemon MUST NEVER emit any agent_typing or agent_typing_stop frames.
-      expect(parsedFrames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
+      expect(ws.frames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
     } finally {
       await daemon.stop();
     }
   });
 
   it("emits zero typing frames across real proxy mark/send(--ack), isolates sibling bots, and stops reassert timer on daemon.stop()", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-rule-a-proxy-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_alpha"), { recursive: true });
-    mkdirSync(join(workingDirectoryBase, "bot_beta"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-rule-a-proxy-", "bot_alpha", "bot_beta");
     const realFetch = globalThis.fetch;
     const vouchers = new Map<string, string>();
     const sessionsByBot = new Map<string, DaemonFakeSession>();
     const commandIdByBot = new Map<string, string>();
-
     const seenUpstreamSendBodies: Array<Record<string, unknown>> = [];
     const seenStartPrompts = new Map<string, string>();
-    const upstream = http.createServer((req, res) => {
-      let body = "";
-      req.on("data", (c) => { body += c; });
-      req.on("end", () => {
-        res.writeHead(200, { "content-type": "application/json" });
-        if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
-          const parsed = JSON.parse(body) as { channel: string };
-          res.end(JSON.stringify({
+
+    const upstream = await startJsonUpstream(({ method, url, body }) => {
+      if (url === "/api/community/messages/resolve/properties" && method === "PUT") {
+        return {
+          json: {
             type: "mark",
             value: true,
             following: true,
             changed: true,
-            follow: { state: "following", channel: parsed.channel, channelId: "ch_alpha", resetBackoff: true },
-          }));
-          return;
-        }
-        if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
-          const parsed = JSON.parse(body) as Record<string, unknown>;
-          seenUpstreamSendBodies.push(parsed);
-          res.end(JSON.stringify({
-            state: "sent",
-            message: { id: "msg_proxy_1", channel: parsed.channel, seq: "#10", createdAt: new Date().toISOString() },
-            ackApplied: [{ channel: parsed.channel, channelId: "ch_alpha", seq: 9 }],
-            ackFailed: [],
-          }));
-          return;
-        }
-        res.end(JSON.stringify({ ok: true }));
-      });
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({
-          bots: [
-            { id: "bot_alpha", name: "Alpha", discriminator: "0001", runtime: "codex" },
-            { id: "bot_beta", name: "Beta", discriminator: "0002", runtime: "codex" },
-          ],
-        });
+            follow: { state: "following", channel: body.channel, channelId: "ch_alpha", resetBackoff: true },
+          },
+        };
       }
-      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "rk_rule_a_proxy" });
-      if (url.includes("/api/community/daemon/follow")) return Response.json({ follows: {} });
-      if (url.includes("/inbox/pull")) {
-        return Response.json({
+      if (url === "/api/community/channels/resolve/messages" && method === "POST") {
+        seenUpstreamSendBodies.push(body);
+        return {
+          json: {
+            state: "sent",
+            message: { id: "msg_proxy_1", channel: body.channel, seq: "#10", createdAt: new Date().toISOString() },
+            ackApplied: [{ channel: body.channel, channelId: "ch_alpha", seq: 9 }],
+            ackFailed: [],
+          },
+        };
+      }
+      return { json: { ok: true } };
+    });
+
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [
+        { id: "bot_alpha", name: "Alpha", discriminator: "0001", runtime: "codex" },
+        { id: "bot_beta", name: "Beta", discriminator: "0002", runtime: "codex" },
+      ],
+      runnerKey: "rk_rule_a_proxy",
+      follows: {},
+      routes: [
+        ["/inbox/pull", {
           messages: [{
             seq: "#9",
             channel: "/Alook#5620/alpha",
@@ -5673,17 +4920,15 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
           ackCursors: [{ channelId: "ch_alpha", channel: "/Alook#5620/alpha", seq: 9 }],
           hasMore: false,
           markedCount: 0,
-        });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+        }],
+      ],
+    });
 
     const sockets: FakeSocket[] = [];
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_rule_a_proxy",
-      serverUrl,
+      serverUrl: upstream.url,
       workingDirectoryBase,
-      driverFor: () => fullFakeDriver("codex"),
       activityReassertMs: 40,
       tickIntervalMs: 1_000_000,
       capabilities: ["send", "read"],
@@ -5710,20 +4955,13 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
     try {
       const ws = sockets[0]!;
       ws.emit("open");
-      const parsedFrames = () => ws.sent.map((raw) => JSON.parse(raw) as { type?: string; agentId?: string; state?: string });
 
       // Wake both bots; only bot_alpha enters running while bot_beta stays idle.
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_alpha",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      ws.emit("message", makeWakeFrame("bot_alpha", {
         launchId: "launch_bot_alpha",
         unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/alpha", latestSeq: 9, channelId: "ch_alpha" },
       }));
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_beta",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+      ws.emit("message", makeWakeFrame("bot_beta", {
         launchId: "launch_bot_beta",
         unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/beta", latestSeq: 2, channelId: "ch_beta" },
       }));
@@ -5738,10 +4976,10 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
       });
 
       await vi.waitFor(() => {
-        const alphaRunning = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha" && f.state === "running");
+        const alphaRunning = ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha" && f.state === "running");
         expect(alphaRunning.length).toBeGreaterThanOrEqual(2);
       }, { timeout: 2_000 });
-      expect(parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_beta" && f.state === "running")).toEqual([]);
+      expect(ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_beta" && f.state === "running")).toEqual([]);
 
       // Drive real proxy mark + message send with real --ack beacon expansion while running.
       const voucher = vouchers.get("bot_alpha")!;
@@ -5766,25 +5004,24 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
       expect(seenUpstreamSendBodies.at(-1)?.ackCursors).toEqual([
         { channelId: "ch_alpha", channel: "/Alook#5620/alpha", seq: 9 },
       ]);
-      expect(parsedFrames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
+      expect(ws.frames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
 
       // Stopping the daemon while bot_alpha is still running must clear its 40ms reassert timer cleanly.
       await daemon.stop();
-      const countAfterStop = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha").length;
+      const countAfterStop = ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha").length;
       await new Promise((resolve) => setTimeout(resolve, 140));
-      expect(parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha")).toHaveLength(countAfterStop);
-      expect(parsedFrames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
+      expect(ws.frames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha")).toHaveLength(countAfterStop);
+      expect(ws.frames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
     } finally {
       await daemon.stop().catch(() => {});
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 });
 
 describe("createDaemon — enrollAgent concurrency", () => {
   it("coalesces concurrent enrollAgent calls on startup so mintAgentRunnerKey never hard-deletes an active session's key", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-enroll-dedupe-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-enroll-dedupe-");
     writeFileSync(join(root, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_race", sessionId: null, interruptedAt: Date.now() }]));
     const sockets: FakeSocket[] = [];
     let enrollCount = 0;
@@ -5792,19 +5029,20 @@ describe("createDaemon — enrollAgent concurrency", () => {
     const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
     const capturedRunnerKeys: string[] = [];
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_race", name: "RaceBot", discriminator: "0001", runtime: "codex-cli" }] });
-      if (url.includes("/daemon/follow")) return Response.json({ follows: {} });
-      if (url.includes("/resync-wakes")) return Response.json({ attempted: 1, markedBotIds: ["bot_race"] });
-      if (url.includes("/enroll-agent")) {
-        enrollCount += 1;
-        const issued = `rk_seq_${enrollCount}`;
-        await enrollGate;
-        return Response.json({ runnerKey: issued });
-      }
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "bot_race", name: "RaceBot", discriminator: "0001", runtime: "codex-cli" }],
+      follows: {},
+      routes: [
+        ["/resync-wakes", { attempted: 1, markedBotIds: ["bot_race"] }],
+        ["/enroll-agent", async () => {
+          enrollCount += 1;
+          const issued = `rk_seq_${enrollCount}`;
+          await enrollGate;
+          return { runnerKey: issued };
+        }],
+      ],
+      fallback: {},
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: root,
@@ -5820,13 +5058,10 @@ describe("createDaemon — enrollAgent concurrency", () => {
     try {
       sockets[0]!.emit("open");
       await vi.waitFor(() => expect(enrollCount).toBe(1));
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_race",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_race", {
         launchId: "wake-during-enroll",
         unreadNotice: { channel: "/demo#1234/general", latestSeq: 12 },
-      }));
+      }, "codex-cli"));
       await drainEventTasks();
       expect(enrollCount).toBe(1);
       releaseEnroll();
@@ -5840,24 +5075,25 @@ describe("createDaemon — enrollAgent concurrency", () => {
   });
 
   it("clears in-flight enrollAgent state on failure so a subsequent wake retries and succeeds", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-enroll-retry-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-enroll-retry-");
     const sockets: FakeSocket[] = [];
     let enrollCount = 0;
     const capturedRunnerKeys: string[] = [];
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_retry", name: "RetryBot", discriminator: "0001", runtime: "codex-cli" }] });
-      if (url.includes("/daemon/follow")) return Response.json({ follows: {} });
-      if (url.includes("/resync-wakes")) return Response.json({ attempted: 0, markedBotIds: [] });
-      if (url.includes("/enroll-agent")) {
-        enrollCount += 1;
-        if (enrollCount === 1) return Response.json({ error: "transient 503" }, { status: 503 });
-        return Response.json({ runnerKey: "rk_after_retry" });
-      }
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "bot_retry", name: "RetryBot", discriminator: "0001", runtime: "codex-cli" }],
+      follows: {},
+      routes: [
+        ["/resync-wakes", { attempted: 0, markedBotIds: [] }],
+        ["/enroll-agent", () => {
+          enrollCount += 1;
+          return enrollCount === 1
+            ? Response.json({ error: "transient 503" }, { status: 503 })
+            : { runnerKey: "rk_after_retry" };
+        }],
+      ],
+      fallback: {},
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: root,
@@ -5873,24 +5109,18 @@ describe("createDaemon — enrollAgent concurrency", () => {
     try {
       sockets[0]!.emit("open");
       await drainEventTasks();
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_retry",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_retry", {
         launchId: "wake-1",
         unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
-      }));
+      }, "codex-cli"));
       await vi.waitFor(() => expect(enrollCount).toBe(1));
       await drainEventTasks();
       expect(capturedRunnerKeys).toEqual([]);
 
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_retry",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_retry", {
         launchId: "wake-2",
         unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
-      }));
+      }, "codex-cli"));
       await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_after_retry"]));
       expect(enrollCount).toBe(2);
     } finally {
@@ -5899,29 +5129,29 @@ describe("createDaemon — enrollAgent concurrency", () => {
   });
 
   it("does not cache a stale in-flight enrollAgent key if bot:removed arrived mid-flight", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-enroll-removed-"));
-    startupSweepDirs.push(root);
+    const root = makeTempWorkdir("daemon-enroll-removed-");
     const sockets: FakeSocket[] = [];
     let enrollCount = 0;
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
     const capturedRunnerKeys: string[] = [];
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_rem", name: "RemBot", discriminator: "0001", runtime: "codex-cli" }] });
-      if (url.includes("/daemon/follow")) return Response.json({ follows: {} });
-      if (url.includes("/resync-wakes")) return Response.json({ attempted: 0, markedBotIds: [] });
-      if (url.includes("/enroll-agent")) {
-        enrollCount += 1;
-        if (enrollCount === 1) {
-          await firstGate;
-          return Response.json({ runnerKey: "rk_stale_before_remove" });
-        }
-        return Response.json({ runnerKey: "rk_fresh_after_readd" });
-      }
-      return Response.json({});
-    }));
+    stubDaemonFetch({
+      bots: [{ id: "bot_rem", name: "RemBot", discriminator: "0001", runtime: "codex-cli" }],
+      follows: {},
+      routes: [
+        ["/resync-wakes", { attempted: 0, markedBotIds: [] }],
+        ["/enroll-agent", async () => {
+          enrollCount += 1;
+          if (enrollCount === 1) {
+            await firstGate;
+            return { runnerKey: "rk_stale_before_remove" };
+          }
+          return { runnerKey: "rk_fresh_after_readd" };
+        }],
+      ],
+      fallback: {},
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       daemonDir: root,
@@ -5937,25 +5167,19 @@ describe("createDaemon — enrollAgent concurrency", () => {
     try {
       sockets[0]!.emit("open");
       await drainEventTasks();
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_rem",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_rem", {
         launchId: "wake-before-remove",
         unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
-      }));
+      }, "codex-cli"));
       await vi.waitFor(() => expect(enrollCount).toBe(1));
       sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_rem" }));
       releaseFirst();
       await drainEventTasks();
 
-      sockets[0]!.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_rem",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      sockets[0]!.emit("message", makeWakeFrame("bot_rem", {
         launchId: "wake-after-readd",
         unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
-      }));
+      }, "codex-cli"));
       await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_fresh_after_readd"]));
       expect(enrollCount).toBe(2);
     } finally {
@@ -5967,37 +5191,32 @@ describe("createDaemon — enrollAgent concurrency", () => {
 
 describe("createDaemon — follow hydration", () => {
   it("retries transient startup follow-hydration failures and hydrates the follow watchdog without emitting typing frames", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-retry-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_evan"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-follow-retry-", "bot_evan");
     const sockets: FakeSocket[] = [];
-    const realFetch = globalThis.fetch;
     let followAttempts = 0;
-    let followClockTick: (() => void) | null = null;
+    const followClock = makeFakeFollowClock({ scheduleMs: [60_000] });
     const deliveredPrompts: string[] = [];
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_evan", name: "Evan", discriminator: "6524", runtime: "mock" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_evan" });
-      if (url.includes("/api/community/daemon/follow")) {
-        followAttempts += 1;
-        if (followAttempts === 1) throw new TypeError("fetch failed");
-        if (followAttempts === 2) return new Response("unavailable", { status: 503 });
-        return Response.json({
-          follows: {
-            bot_evan: [
-              { channelId: "ch_uiux", channel: "/Alook#5620/gus-uiux", updatedAt: "2026-12-09T16:55:42Z" },
-            ],
-          },
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      passthroughProxyUrl: "",
+      bots: [{ id: "bot_evan", name: "Evan", discriminator: "6524", runtime: "mock" }],
+      runnerKey: "rk_evan",
+      imTriggers: [],
+      routes: [
+        ["/api/community/daemon/follow", () => {
+          followAttempts += 1;
+          if (followAttempts === 1) throw new TypeError("fetch failed");
+          if (followAttempts === 2) return new Response("unavailable", { status: 503 });
+          return {
+            follows: {
+              bot_evan: [
+                { channelId: "ch_uiux", channel: "/Alook#5620/gus-uiux", updatedAt: "2026-12-09T16:55:42Z" },
+              ],
+            },
+          };
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow_retry",
@@ -6005,17 +5224,8 @@ describe("createDaemon — follow hydration", () => {
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
       followHydrationRetryDelaysMs: [20, 20],
-      channelFollowClock: {
-        scheduleMs: [60_000],
-        setTimer: (cb) => {
-          followClockTick = cb;
-          return 1 as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimer: () => {},
-      },
-      sessionFactory: () => daemonFakeSession({
-        onStart: (input) => { deliveredPrompts.push(input.text); },
-      }),
+      channelFollowClock: followClock.clock,
+      sessionFactory: daemonSessionFactory({ onStart: (input) => { deliveredPrompts.push(input.text); } }),
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -6025,9 +5235,9 @@ describe("createDaemon — follow hydration", () => {
       const ws = sockets[0]!;
       ws.emit("open");
       await vi.waitFor(() => expect(followAttempts).toBe(3), { timeout: 3000 });
-      await vi.waitFor(() => expect(followClockTick).not.toBeNull(), { timeout: 3000 });
+      await vi.waitFor(() => expect(followClock.timers).toHaveLength(1), { timeout: 3000 });
 
-      followClockTick!();
+      followClock.timers[0]!.callback();
       await vi.waitFor(() => expect(deliveredPrompts.some((text) => text.includes("/Alook#5620/gus-uiux"))).toBe(true), { timeout: 3000 });
       expect(ws.sent.some((m) => m.includes('"type":"agent_typing"') || m.includes('"type":"agent_typing_stop"'))).toBe(false);
     } finally {
@@ -6036,9 +5246,7 @@ describe("createDaemon — follow hydration", () => {
   });
 
   it("discards a stale in-flight follow hydration retry if a local follow mutation landed meanwhile and re-fetches fresh state", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-stale-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_stale"), { recursive: true });
+    const workingDirectoryBase = makeTempWorkdir("daemon-follow-stale-", "bot_stale");
     const sockets: FakeSocket[] = [];
     const realFetch = globalThis.fetch;
     let capturedVoucher = "";
@@ -6048,59 +5256,50 @@ describe("createDaemon — follow hydration", () => {
     let secondFetchStarted!: () => void;
     const secondFetchStartedPromise = new Promise<void>((resolve) => { secondFetchStarted = resolve; });
 
-    const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
-        let body = "";
-        req.on("data", (c) => { body += c; });
-        req.on("end", () => {
-          const parsed = JSON.parse(body) as { channel: string };
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
+    const upstream = await startJsonUpstream(({ method, url, body }) => {
+      if (url === "/api/community/messages/resolve/properties" && method === "PUT") {
+        return {
+          json: {
             type: "mark",
             value: true,
             following: true,
             changed: true,
-            follow: { state: "following", channel: parsed.channel, channelId: "ch_new", resetBackoff: true },
-          }));
-        });
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_stale", name: "StaleBot", discriminator: "0001", runtime: "codex-cli" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_stale" });
-      if (url.includes("/api/community/daemon/follow")) {
-        followAttempts += 1;
-        if (followAttempts === 1) return new Response("err", { status: 502 });
-        if (followAttempts === 2) {
-          secondFetchStarted();
-          await secondFetchGate;
-          return Response.json({ follows: {} });
-        }
-        return Response.json({
-          follows: {
-            bot_stale: [
-              { channelId: "ch_new", channel: "/Alook#5620/ch-new", updatedAt: "2026-12-09T17:30:00Z" },
-            ],
+            follow: { state: "following", channel: body.channel, channelId: "ch_new", resetBackoff: true },
           },
-        });
+        };
       }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
+      return null;
+    });
+
+    stubDaemonFetch({
+      passthroughProxyUrl: upstream.url,
+      realFetch,
+      bots: [{ id: "bot_stale", name: "StaleBot", discriminator: "0001", runtime: "codex-cli" }],
+      runnerKey: "rk_stale",
+      imTriggers: [],
+      routes: [
+        ["/api/community/daemon/follow", async () => {
+          followAttempts += 1;
+          if (followAttempts === 1) return new Response("err", { status: 502 });
+          if (followAttempts === 2) {
+            secondFetchStarted();
+            await secondFetchGate;
+            return { follows: {} };
+          }
+          return {
+            follows: {
+              bot_stale: [
+                { channelId: "ch_new", channel: "/Alook#5620/ch-new", updatedAt: "2026-12-09T17:30:00Z" },
+              ],
+            },
+          };
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow_stale",
-      serverUrl,
+      serverUrl: upstream.url,
       runtimeReport: [{ id: "codex-cli" }],
       followHydrationRetryDelaysMs: [20],
       sessionFactory: ({ ctx }) => {
@@ -6124,13 +5323,10 @@ describe("createDaemon — follow hydration", () => {
       ws.emit("open");
       await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
 
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_stale",
-        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      ws.emit("message", makeWakeFrame("bot_stale", {
         launchId: "launch_stale",
         unreadNotice: { channel: "/Alook#5620/ch-new", latestSeq: 1 },
-      }));
+      }, "codex-cli"));
       await secondFetchStartedPromise;
       await vi.waitFor(() => expect(capturedVoucher.length).toBeGreaterThan(0), { timeout: 3000 });
 
@@ -6146,69 +5342,58 @@ describe("createDaemon — follow hydration", () => {
     } finally {
       releaseSecondFetch();
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      await upstream.close();
     }
   });
 
   it("retries failed DELETE /api/community/daemon/follow after 60m auto-unfollow and blocks stale reconnect hydration from resurrecting pending channels", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-auto-unfollow-retry-"));
-    startupSweepDirs.push(workingDirectoryBase);
+    const workingDirectoryBase = makeTempWorkdir("daemon-auto-unfollow-retry-");
     const sockets: FakeSocket[] = [];
     let deleteAttempts = 0;
     let firstDeleteSeen!: () => void;
     const firstDeleteSeenPromise = new Promise<void>((resolve) => { firstDeleteSeen = resolve; });
     let releaseFirstDelete!: () => void;
     const firstDeleteGate = new Promise<void>((resolve) => { releaseFirstDelete = resolve; });
-    let followClockTick: (() => void) | null = null;
-    const realFetch = globalThis.fetch;
+    const followClock = makeFakeFollowClock({ scheduleMs: [60_000] });
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_auto", name: "AutoBot", discriminator: "0001", runtime: "mock" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_auto" });
-      if (url.includes("/api/community/daemon/follow")) {
-        if ((init?.method ?? "GET").toUpperCase() === "DELETE") {
-          deleteAttempts += 1;
-          if (deleteAttempts === 1) {
-            firstDeleteSeen();
-            await firstDeleteGate;
-            return new Response("unavailable", { status: 503 });
+    stubDaemonFetch({
+      passthroughProxyUrl: "",
+      bots: [{ id: "bot_auto", name: "AutoBot", discriminator: "0001", runtime: "mock" }],
+      runnerKey: "rk_auto",
+      imTriggers: [],
+      routes: [
+        ["/api/community/daemon/follow", async (_url, init) => {
+          if ((init?.method ?? "GET").toUpperCase() === "DELETE") {
+            deleteAttempts += 1;
+            if (deleteAttempts === 1) {
+              firstDeleteSeen();
+              await firstDeleteGate;
+              return new Response("unavailable", { status: 503 });
+            }
+            return { ok: true, cleared: ["ch_auto"] };
           }
-          return Response.json({ ok: true, cleared: ["ch_auto"] });
-        }
-        return Response.json({
-          follows: {
-            bot_auto: [{
-              channelId: "ch_auto",
-              channel: "/Alook#5620/auto-chan",
-              updatedAt: "2026-12-10T06:00:00Z",
-              markRefs: ["/Alook#5620/auto-chan#1"],
-            }],
-          },
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
+          return {
+            follows: {
+              bot_auto: [{
+                channelId: "ch_auto",
+                channel: "/Alook#5620/auto-chan",
+                updatedAt: "2026-12-10T06:00:00Z",
+                markRefs: ["/Alook#5620/auto-chan#1"],
+              }],
+            },
+          };
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_auto_unfollow",
       serverUrl: "http://server.invalid",
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
-      sessionFactory: () => daemonFakeSession(),
+      sessionFactory: daemonSessionFactory(),
       followHydrationRetryDelaysMs: [25],
-      channelFollowClock: {
-        scheduleMs: [60_000],
-        setTimer: (cb) => {
-          followClockTick = cb;
-          return 1 as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimer: () => {},
-      },
+      channelFollowClock: followClock.clock,
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -6217,19 +5402,17 @@ describe("createDaemon — follow hydration", () => {
     try {
       const ws = sockets[0]!;
       ws.emit("open");
-      await vi.waitFor(() => expect(followClockTick).not.toBeNull(), { timeout: 3000 });
+      await vi.waitFor(() => expect(followClock.timers).toHaveLength(1), { timeout: 3000 });
 
-      const tick = followClockTick!;
-      followClockTick = null;
-      tick();
+      followClock.timers[0]!.callback();
       await firstDeleteSeenPromise;
       expect(deleteAttempts).toBe(1);
       ws.emit("open");
       await new Promise((r) => setTimeout(r, 30));
-      expect(followClockTick).toBeNull();
+      expect(followClock.timers).toHaveLength(1);
       releaseFirstDelete();
       await vi.waitFor(() => expect(deleteAttempts).toBe(2), { timeout: 3000 });
-      expect(followClockTick).toBeNull();
+      expect(followClock.timers).toHaveLength(1);
     } finally {
       releaseFirstDelete();
       await daemon.stop();
@@ -6237,20 +5420,19 @@ describe("createDaemon — follow hydration", () => {
   });
 
   it("does not retry non-retryable follow-hydration 404 errors", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-404-"));
-    startupSweepDirs.push(workingDirectoryBase);
+    const workingDirectoryBase = makeTempWorkdir("daemon-follow-404-");
     const sockets: FakeSocket[] = [];
     let followAttempts = 0;
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [] });
-      if (url.includes("/api/community/daemon/follow")) {
-        followAttempts += 1;
-        return new Response("not found", { status: 404 });
-      }
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [],
+      routes: [
+        ["/api/community/daemon/follow", () => {
+          followAttempts += 1;
+          return new Response("not found", { status: 404 });
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow_404",
@@ -6271,23 +5453,21 @@ describe("createDaemon — follow hydration", () => {
   });
 
   it("strips trailing slashes from serverUrl when verifying work threads on /v1/work/send", async () => {
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-work-verify-slash-"));
+    const workingDirectoryBase = makeTempWorkdir("daemon-work-verify-slash-", "workspace");
     const daemonDataDir = join(workingDirectoryBase, "data");
     const workCwd = join(workingDirectoryBase, "workspace");
-    mkdirSync(workCwd, { recursive: true });
-    startupSweepDirs.push(workingDirectoryBase);
     const sockets: FakeSocket[] = [];
     const seenVerifyUrls: string[] = [];
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes("/api/community/daemon/work-threads/")) {
-        seenVerifyUrls.push(url);
-        return Response.json({ authorized: true, cwd: workCwd });
-      }
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [] });
-      return Response.json({ attempted: 0 });
-    }));
+    stubDaemonFetch({
+      bots: [],
+      routes: [
+        ["/api/community/daemon/work-threads/", (url) => {
+          seenVerifyUrls.push(url);
+          return { authorized: true, cwd: workCwd };
+        }],
+      ],
+    });
 
     const daemon = await makeTestDaemon(sockets, {
       machineId: "cm_slash_1",

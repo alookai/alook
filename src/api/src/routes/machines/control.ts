@@ -7,7 +7,7 @@ import {
   SELF_UPDATE_MIN_DAEMON_VERSION,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import {
   pushBatchResetToMachine,
@@ -15,10 +15,50 @@ import {
   pushMachineRuntimeUpdate,
   pushMachineStop,
   pushMachineUpdate,
+  type ApiMachineLifecyclePushResult,
 } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
+
+type OwnedMachine = NonNullable<
+  Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
+>
+
+async function resolveOnlineMachine(
+  c: Context<AppEnv>,
+  offlineMessage = "machine is offline",
+): Promise<{ machine: OwnedMachine; machineId: string } | { response: Response }> {
+  const human = c.get("humanAuth")!
+  const machineId = c.req.param("id")
+  if (!machineId) return { response: c.json({ error: "machine id is required" }, 400) }
+  const machine = await queries.communityMachine.getMachineByIdForUser(
+    getDb(c.env.DB),
+    human.userId,
+    machineId,
+  )
+  if (!machine) return { response: c.json({ error: "machine not found" }, 404) }
+  if (machine.status !== "online") return { response: c.json({ error: offlineMessage }, 409) }
+  return { machine, machineId }
+}
+
+function lifecycleCommandResponse(
+  c: Context<AppEnv>,
+  result: ApiMachineLifecyclePushResult,
+  messages: {
+    deliveryError: string
+    unsupported: { error: string; code?: string }
+    offline: string
+  },
+): Response {
+  if (result.deliveryError) return c.json({ error: messages.deliveryError }, 503)
+  if (result.sent === 0) {
+    return result.unsupported > 0
+      ? c.json(messages.unsupported, 409)
+      : c.json({ error: messages.offline }, 409)
+  }
+  return c.json({ dispatched: true }, 200)
+}
 
 export const machineControlRoutes = new Hono<AppEnv>()
   .post("/:id/reconnect", requireHumanAuth(), async (c) => {
@@ -44,26 +84,14 @@ export const machineControlRoutes = new Hono<AppEnv>()
     }
   })
   .post("/:id/refresh", requireHumanAuth(), async (c) => {
-    const human = c.get("humanAuth")!
-    const machineId = c.req.param("id")
-    if (!machineId) return c.json({ error: "machine id is required" }, 400)
-    const machine = await queries.communityMachine.getMachineByIdForUser(
-      getDb(c.env.DB),
-      human.userId,
-      machineId,
-    )
-    if (!machine) return c.json({ error: "machine not found" }, 404)
-    if (machine.status !== "online") return c.json({ error: "machine is offline" }, 409)
-    const result = await pushMachineRefresh(c.env, machineId)
-    if (result.deliveryError) {
-      return c.json({ error: "could not deliver the daemon refresh command" }, 503)
-    }
-    if (result.sent === 0) {
-      return result.unsupported > 0
-        ? c.json({ error: "update this daemon before remote Refresh is available" }, 409)
-        : c.json({ error: "machine is offline" }, 409)
-    }
-    return c.json({ dispatched: true }, 200)
+    const resolved = await resolveOnlineMachine(c)
+    if ("response" in resolved) return resolved.response
+    const result = await pushMachineRefresh(c.env, resolved.machineId)
+    return lifecycleCommandResponse(c, result, {
+      deliveryError: "could not deliver the daemon refresh command",
+      unsupported: { error: "update this daemon before remote Refresh is available" },
+      offline: "machine is offline",
+    })
   })
   .post("/:id/reset-agents", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
@@ -79,9 +107,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
     if (!machine) return c.json({ error: "machine not found" }, 404)
 
     const bots = await queries.communityBot.listBotsForMachine(db, machineId)
-    if (bots.length === 0) {
-      return c.json({ dispatched: 0 }, 200)
-    }
+    if (bots.length === 0) return c.json({ dispatched: 0 }, 200)
 
     const resets = bots.map((bot) => ({
       agentId: bot.id,
@@ -106,63 +132,28 @@ export const machineControlRoutes = new Hono<AppEnv>()
     return c.json({ dispatched: resets.length }, 200)
   })
   .post("/:id/stop", requireHumanAuth(), async (c) => {
-    const human = c.get("humanAuth")!
-    const machineId = c.req.param("id")
-    if (!machineId) return c.json({ error: "machine id is required" }, 400)
-    const machine = await queries.communityMachine.getMachineByIdForUser(
-      getDb(c.env.DB),
-      human.userId,
-      machineId,
-    )
-    if (!machine) return c.json({ error: "machine not found" }, 404)
-    if (machine.status !== "online") return c.json({ error: "machine is offline" }, 409)
-
-    const result = await pushMachineStop(c.env, machineId)
-    if (result.deliveryError) {
-      return c.json({ error: "could not deliver the daemon stop command" }, 503)
-    }
-    if (result.sent === 0) {
-      return result.unsupported > 0
-        ? c.json({ error: "update this daemon before remote Stop is available" }, 409)
-        : c.json({ error: "machine is offline" }, 409)
-    }
-    return c.json({ dispatched: true }, 200)
+    const resolved = await resolveOnlineMachine(c)
+    if ("response" in resolved) return resolved.response
+    const result = await pushMachineStop(c.env, resolved.machineId)
+    return lifecycleCommandResponse(c, result, {
+      deliveryError: "could not deliver the daemon stop command",
+      unsupported: { error: "update this daemon before remote Stop is available" },
+      offline: "machine is offline",
+    })
   })
   .post("/:id/update", requireHumanAuth(), async (c) => {
-    const human = c.get("humanAuth")!
-    const machineId = c.req.param("id")
-    if (!machineId) return c.json({ error: "machine id is required" }, 400)
-    const db = getDb(c.env.DB)
-
-    const machine = await queries.communityMachine.getMachineByIdForUser(
-      db,
-      human.userId,
-      machineId,
-    )
-    if (!machine) return c.json({ error: "machine not found" }, 404)
-    if (machine.status !== "online") {
-      return c.json(
-        { error: "machine is offline — bring its daemon online before updating" },
-        409,
-      )
-    }
-    if (!releaseVersionGte(machine.daemonVersion, SELF_UPDATE_MIN_DAEMON_VERSION)) {
+    const offlineMessage = "machine is offline — bring its daemon online before updating"
+    const resolved = await resolveOnlineMachine(c, offlineMessage)
+    if ("response" in resolved) return resolved.response
+    if (!releaseVersionGte(resolved.machine.daemonVersion, SELF_UPDATE_MIN_DAEMON_VERSION)) {
       return c.json(
         { error: "daemon must be updated manually before remote updates are available" },
         409,
       )
     }
-
-    const result = await pushMachineUpdate(c.env, machineId)
-    if (result.deliveryError) {
-      return c.json({ error: "could not deliver the daemon update" }, 503)
-    }
-    if (result.sent === 0) {
-      return c.json(
-        { error: "machine is offline — bring its daemon online before updating" },
-        409,
-      )
-    }
+    const result = await pushMachineUpdate(c.env, resolved.machineId)
+    if (result.deliveryError) return c.json({ error: "could not deliver the daemon update" }, 503)
+    if (result.sent === 0) return c.json({ error: offlineMessage }, 409)
     return c.json({ dispatched: true }, 200)
   })
   .post(
@@ -180,42 +171,34 @@ export const machineControlRoutes = new Hono<AppEnv>()
       if (human.user.isBot) {
         return c.json({ error: "forbidden: bots cannot update runtimes" }, 403)
       }
-      const machineId = c.req.param("id")
       const runtimeId = c.req.param("runtimeId")
-      if (!machineId) return c.json({ error: "machine id is required" }, 400)
+      if (!c.req.param("id")) return c.json({ error: "machine id is required" }, 400)
       if (!runtimeId || !isKnownRuntimeId(runtimeId)) {
         return c.json({ error: "unsupported runtime", code: "UNSUPPORTED_RUNTIME" }, 400)
       }
 
-      const machine = await queries.communityMachine.getMachineByIdForUser(
-        getDb(c.env.DB),
-        human.userId,
-        machineId,
-      )
-      if (!machine) return c.json({ error: "machine not found" }, 404)
-      if (machine.status !== "online") {
-        return c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
-      }
-      const runtime = machine.availableRuntimes.find((entry) => entry.id === runtimeId)
+      const offlineMessage = "machine is offline — bring its daemon online before updating"
+      const resolved = await resolveOnlineMachine(c, offlineMessage)
+      if ("response" in resolved) return resolved.response
+      const runtime = resolved.machine.availableRuntimes.find((entry) => entry.id === runtimeId)
       if (!runtime) {
         return c.json({ error: "runtime not found on machine", code: "RUNTIME_NOT_FOUND" }, 404)
       }
       if (runtime.updateCapability && runtime.updateCapability !== "supported") {
-        return c.json({ error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" }, 409)
+        return c.json(
+          { error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" },
+          409,
+        )
       }
 
-      const result = await pushMachineRuntimeUpdate(c.env, machineId, runtimeId)
-      if (result.deliveryError) {
-        return c.json({ error: "could not deliver the runtime update command" }, 503)
-      }
-      if (result.sent === 0) {
-        return result.unsupported > 0
-          ? c.json(
-              { error: "update this daemon before remote runtime updates are available", code: "DAEMON_UPDATE_REQUIRED" },
-              409,
-            )
-          : c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
-      }
-      return c.json({ dispatched: true }, 200)
+      const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId)
+      return lifecycleCommandResponse(c, result, {
+        deliveryError: "could not deliver the runtime update command",
+        unsupported: {
+          error: "update this daemon before remote runtime updates are available",
+          code: "DAEMON_UPDATE_REQUIRED",
+        },
+        offline: offlineMessage,
+      })
     },
   )

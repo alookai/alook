@@ -1,9 +1,10 @@
-import { createLogger } from "@alook/shared"
+import { createLogger, mapWithConcurrency } from "@alook/shared"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-community-machine-disconnect" })
+const FORCE_CLOSE_MAX_CONCURRENCY = 4
 
-export async function forceCloseCommunityMachineByDoName(
+async function forceCloseCommunityMachineByDoName(
   env: ApiWsDoEnv,
   doName: string,
   required = false,
@@ -24,22 +25,12 @@ export async function forceCloseCommunityMachineByDoName(
   }
 }
 
-const FORCE_CLOSE_MAX_CONCURRENCY = 4
-
 export async function forceCloseCommunityMachinesByDoNames(
   env: ApiWsDoEnv,
   doNames: readonly string[],
   required = false,
 ): Promise<void> {
-  if (doNames.length === 0) return
-  let nextIndex = 0
-  const workerCount = Math.min(FORCE_CLOSE_MAX_CONCURRENCY, doNames.length)
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextIndex < doNames.length) {
-        const index = nextIndex++
-        await forceCloseCommunityMachineByDoName(env, doNames[index]!, required)
-      }
-    }),
+  await mapWithConcurrency(doNames, FORCE_CLOSE_MAX_CONCURRENCY, (doName) =>
+    forceCloseCommunityMachineByDoName(env, doName, required),
   )
 }

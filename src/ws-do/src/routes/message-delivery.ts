@@ -137,57 +137,25 @@ export async function handleMessageDelivery(
     }
     for (const userId of batch.contentUserIds) addBundleItem(bundles, userId, preparedMessageItem)
   }
-  for (const userId of batch.unreadPlainUserIds) {
-    addEvent(bundles, userId, {
-      type: WS_EVENTS.UNREAD_BUMP,
-      userId,
-      channelId: batch.messageEvent.channelId,
-      ...(batch.messageEvent.serverId ? { serverId: batch.messageEvent.serverId } : {}),
-      ...(batch.messageEvent.serverId
-        ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
-        : {}),
-      isMention: false,
-    })
+  const unreadBase = {
+    type: WS_EVENTS.UNREAD_BUMP,
+    channelId: batch.messageEvent.channelId,
+    ...(batch.messageEvent.serverId
+      ? {
+          serverId: batch.messageEvent.serverId,
+          railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId,
+        }
+      : {}),
+  } as const
+  const addUnreadBump = (userId: string, isMention: boolean, passive?: true) => {
+    addEvent(bundles, userId, { ...unreadBase, userId, isMention, ...(passive ? { passive } : {}) })
   }
-  for (const userId of batch.unreadMentionUserIds) {
-    addEvent(bundles, userId, {
-      type: WS_EVENTS.UNREAD_BUMP,
-      userId,
-      channelId: batch.messageEvent.channelId,
-      ...(batch.messageEvent.serverId ? { serverId: batch.messageEvent.serverId } : {}),
-      ...(batch.messageEvent.serverId
-        ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
-        : {}),
-      isMention: true,
-    })
-  }
-  for (const userId of batch.unreadPassiveUserIds ?? []) {
-    addEvent(bundles, userId, {
-      type: WS_EVENTS.UNREAD_BUMP,
-      userId,
-      channelId: batch.messageEvent.channelId,
-      ...(batch.messageEvent.serverId ? { serverId: batch.messageEvent.serverId } : {}),
-      ...(batch.messageEvent.serverId
-        ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
-        : {}),
-      isMention: false,
-      passive: true,
-    })
-  }
+  for (const userId of batch.unreadPlainUserIds) addUnreadBump(userId, false)
+  for (const userId of batch.unreadMentionUserIds) addUnreadBump(userId, true)
+  for (const userId of batch.unreadPassiveUserIds ?? []) addUnreadBump(userId, false, true)
   const unreadMentionUsers = new Set(batch.unreadMentionUserIds)
   for (const userId of batch.mentionUserIds) {
-    if (!unreadMentionUsers.has(userId)) {
-      addEvent(bundles, userId, {
-        type: WS_EVENTS.UNREAD_BUMP,
-        userId,
-        channelId: batch.messageEvent.channelId,
-        ...(batch.messageEvent.serverId ? { serverId: batch.messageEvent.serverId } : {}),
-        ...(batch.messageEvent.serverId
-          ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
-          : {}),
-        isMention: true,
-      })
-    }
+    if (!unreadMentionUsers.has(userId)) addUnreadBump(userId, true)
     addEvent(bundles, userId, {
       type: WS_EVENTS.MENTION_CREATE,
       userId,

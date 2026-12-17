@@ -29,8 +29,154 @@ afterEach(() => {
   openDbs.length = 0
 })
 
+type WsDoInstance = InstanceType<typeof WebSocketDurableObject>
+
 async function flush() {
   for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+}
+
+function postRoom(roomDo: WsDoInstance, path: string, body?: Record<string, unknown>) {
+  return roomDo.fetch(
+    new Request(`http://internal${path}`, {
+      method: "POST",
+      ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    }),
+  )
+}
+
+async function readRoomOnline(roomDo: WsDoInstance): Promise<string[]> {
+  const res = await postRoom(roomDo, "/room/online-users")
+  expect(res.ok).toBe(true)
+  const body = (await res.json()) as { ok: boolean; onlineUserIds: string[] }
+  expect(body.ok).toBe(true)
+  return body.onlineUserIds
+}
+
+function sendUserFrame(doInst: WsDoInstance, ws: unknown, frame: Record<string, unknown>) {
+  return doInst.webSocketMessage(ws as WebSocket, JSON.stringify(frame))
+}
+
+function sendFocus(doInst: WsDoInstance, ws: unknown, serverId: string | null, channelIds: string[]) {
+  return sendUserFrame(doInst, ws, {
+    type: COMMUNITY_FOCUS_SET_EVENT,
+    serverId,
+    channelIds,
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+  })
+}
+
+function sendAuth(doInst: WsDoInstance, ws: unknown, token = "token-0") {
+  return sendUserFrame(doInst, ws, { type: "auth", token, communityContract: BUSINESS_SCHEMA_VERSION })
+}
+
+function sendPing(doInst: WsDoInstance, ws: unknown, nonce: string) {
+  return sendUserFrame(doInst, ws, { type: "connection.ping", nonce })
+}
+
+function createMockStorage(opts: {
+  backing?: Map<string, unknown>
+  initialAlarm?: number | null
+  onGet?: (key: string, backing: Map<string, unknown>) => unknown | Promise<unknown>
+  onPut?: (key: string, val: unknown, backing: Map<string, unknown>) => void | Promise<void>
+  onGetAlarm?: (current: () => number | null) => number | null | Promise<number | null>
+  onSetAlarm?: (ms: number) => void
+} = {}) {
+  const backing = opts.backing ?? new Map<string, unknown>()
+  let alarmAt: number | null = opts.initialAlarm ?? null
+  const storage = {
+    get: vi.fn(async (key: string) => (opts.onGet ? opts.onGet(key, backing) : backing.get(key))),
+    put: vi.fn(async (key: string, val: unknown) => {
+      if (opts.onPut) await opts.onPut(key, val, backing)
+      else backing.set(key, val)
+    }),
+    delete: vi.fn(async (key: string) => { backing.delete(key) }),
+    getAlarm: vi.fn(() => {
+      try {
+        return Promise.resolve(opts.onGetAlarm ? opts.onGetAlarm(() => alarmAt) : alarmAt)
+      } catch (err) {
+        return Promise.reject(err)
+      }
+    }),
+    setAlarm: vi.fn(async (ms: number) => {
+      opts.onSetAlarm?.(ms)
+      alarmAt = ms
+    }),
+    deleteAlarm: vi.fn(async () => { alarmAt = null }),
+  }
+  return {
+    backing,
+    storage,
+    get alarmAt() { return alarmAt },
+    set alarmAt(v: number | null) { alarmAt = v },
+  }
+}
+
+function createRoomWithStorage(storage: Record<string, unknown>, env: Env = {} as Env) {
+  const { ctx } = createMockCtx()
+  return new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, env)
+}
+
+function createScopeRoomHarness(
+  db?: { d1: D1Database },
+  opts: {
+    onlineUserIds?: Set<string>
+    stubRooms?: boolean
+    onFetch?: (id: string, request: Request, url: URL) => Promise<Response | undefined> | Response | undefined
+  } = {},
+) {
+  const roomInstances = new Map<string, WsDoInstance>()
+  const userInstances = new Map<string, WsDoInstance>()
+  const fetchedTargets: Array<{ id: string; path: string }> = []
+  const userDeliveries: Array<{ target: string; body: Record<string, unknown> }> = []
+  const env = {
+    ...(db ? { DB: db.d1 } : {}),
+    WS_DO: {
+      idFromName: vi.fn((name: string) => name),
+      get: vi.fn((id: string) => ({
+        fetch: vi.fn(async (request: Request) => {
+          const url = new URL(request.url)
+          fetchedTargets.push({ id, path: url.pathname })
+          if (opts.onFetch) {
+            const custom = await opts.onFetch(id, request, url)
+            if (custom) return custom
+          }
+          if (id.startsWith("room:")) {
+            if (opts.stubRooms) return Response.json({ ok: true, notified: 0 })
+            return getRoom(id).fetch(request)
+          }
+          if (url.pathname === "/check-user-online") {
+            return Response.json({ online: opts.onlineUserIds?.has(id) ?? false })
+          }
+          const targetDo = userInstances.get(id)
+          if (targetDo) return targetDo.fetch(request)
+          if (url.pathname === "/community-broadcast" || request.method === "POST") {
+            userDeliveries.push({ target: id, body: await request.clone().json() as Record<string, unknown> })
+            return Response.json({ sent: 1 })
+          }
+          return Response.json({ ok: true })
+        }),
+      })),
+    },
+  } as unknown as Env
+
+  function getRoom(id: string): WsDoInstance {
+    let inst = roomInstances.get(id)
+    if (!inst) {
+      const { ctx } = createMockCtx()
+      inst = new WebSocketDurableObject(ctx, env)
+      roomInstances.set(id, inst)
+    }
+    return inst
+  }
+
+  const createUserDo = (userId?: string) => {
+    const mock = createMockCtx()
+    const doInst = new WebSocketDurableObject(mock.ctx, env)
+    if (userId) userInstances.set(`user:${userId}`, doInst)
+    return { doInst, ...mock }
+  }
+
+  return { env, roomInstances, userInstances, fetchedTargets, userDeliveries, getRoom, createUserDo }
 }
 
 describe("scope room coordination", () => {
@@ -45,49 +191,14 @@ describe("scope room coordination", () => {
       insertFriend.run(`fr-${i}`, "user-0", `user-${i}`, now, now)
     }
 
-    const fetchedTargets: Array<{ id: string; path: string }> = []
-    const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-    const userDeliveries: Array<{ userId: string; body: Record<string, unknown> }> = []
+    const { fetchedTargets, userDeliveries, createUserDo } = createScopeRoomHarness(db, {
+      onlineUserIds: new Set(["user:user-1", "user:user-2", "user:user-3"]),
+    })
 
-    const env = {
-      DB: db.d1,
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((id: string) => ({
-          fetch: vi.fn(async (request: Request) => {
-            const url = new URL(request.url)
-            fetchedTargets.push({ id, path: url.pathname })
-            if (id.startsWith("room:")) {
-              let roomDo = roomInstances.get(id)
-              if (!roomDo) {
-                const { ctx } = createMockCtx()
-                roomDo = new WebSocketDurableObject(ctx, env)
-                roomInstances.set(id, roomDo)
-              }
-              return roomDo.fetch(request)
-            }
-            if (url.pathname === "/check-user-online") {
-              const online = id === "user:user-1" || id === "user:user-2" || id === "user:user-3"
-              return Response.json({ online })
-            }
-            if (url.pathname === "/community-broadcast") {
-              userDeliveries.push({ userId: id, body: await request.clone().json() as Record<string, unknown> })
-              return Response.json({ sent: 1 })
-            }
-            return Response.json({ ok: true })
-          }),
-        })),
-      },
-    } as unknown as Env
-
-    const { ctx } = createMockCtx()
-    const durable = new WebSocketDurableObject(ctx, env)
+    const { doInst: durable } = createUserDo()
     const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
 
-    await durable.webSocketMessage(
-      ws as unknown as WebSocket,
-      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendAuth(durable, ws)
     await flush()
 
     const roomPresenceFetches = fetchedTargets.filter((t) => t.id === "room:server:srv-1" && t.path === "/room/presence-change")
@@ -107,28 +218,17 @@ describe("scope room coordination", () => {
     expect(individualPresenceFrames).toHaveLength(0)
 
     const viewerWs = createUserSocket({ userId: "user-9", targetUserId: "user-9", communityContract: BUSINESS_SCHEMA_VERSION, sessionId: "sess-9", sessionValidUntil: Date.now() + 60_000 })
-    await durable.webSocketMessage(
-      viewerWs as unknown as WebSocket,
-      JSON.stringify({
-        type: COMMUNITY_FOCUS_SET_EVENT,
-        serverId: "srv-1",
-        channelIds: ["ch-1"],
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }),
-    )
+    await sendFocus(durable, viewerWs, "srv-1", ["ch-1"])
     await flush()
 
     fetchedTargets.length = 0
     userDeliveries.length = 0
-    await durable.webSocketMessage(
-      ws as unknown as WebSocket,
-      JSON.stringify({ type: WS_EVENTS.TYPING_START, channelId: "ch-1", schemaVersion: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendUserFrame(durable, ws, { type: WS_EVENTS.TYPING_START, channelId: "ch-1", schemaVersion: BUSINESS_SCHEMA_VERSION })
     await flush()
 
     const channelRoomFetches = fetchedTargets.filter((t) => t.id === "room:channel:ch-1" && t.path === "/room/typing")
     expect(channelRoomFetches).toHaveLength(1)
-    expect(userDeliveries.map((d) => d.userId)).toEqual(["user:user-9"])
+    expect(userDeliveries.map((d) => d.target)).toEqual(["user:user-9"])
     expect(userDeliveries[0]!.body).toMatchObject({
       type: WS_EVENTS.TYPING_START,
       channelId: "ch-1",
@@ -143,94 +243,51 @@ describe("scope room coordination", () => {
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs)
     try {
       const roomStores = new Map<string, Map<string, unknown>>()
-      const deliveredToUsers: string[] = []
-
-      const makePersistedRoomDo = (roomId: string) => {
+      const envRef: { current?: Env } = {}
+      const makePersistedRoomDo = (roomId: string): WsDoInstance => {
         let backing = roomStores.get(roomId)
         if (!backing) {
           backing = new Map<string, unknown>()
           roomStores.set(roomId, backing)
         }
-        const { ctx } = createMockCtx()
-        const sharedStorage = {
-          get: vi.fn(async (key: string) => backing!.get(key)),
-          put: vi.fn(async (key: string, val: unknown) => { backing!.set(key, val) }),
-          delete: vi.fn(async (key: string) => { backing!.delete(key) }),
-        }
-        const roomCtx = { ...ctx, storage: sharedStorage } as unknown as DurableObjectState
-        return new WebSocketDurableObject(roomCtx, env)
+        return createRoomWithStorage(createMockStorage({ backing }).storage, envRef.current!)
       }
 
-      const env = {
-        DB: db.d1,
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (request: Request) => {
-              if (id.startsWith("room:")) {
-                return makePersistedRoomDo(id).fetch(request)
-              }
-              deliveredToUsers.push(id)
-              return Response.json({ sent: 1 })
-            }),
-          })),
-        },
-      } as unknown as Env
+      const { env, userDeliveries, createUserDo } = createScopeRoomHarness(db, {
+        onFetch: (id, request) => (id.startsWith("room:") ? makePersistedRoomDo(id).fetch(request) : undefined),
+      })
+      envRef.current = env
 
-      const { ctx: userCtx } = createMockCtx()
-      const userDo = new WebSocketDurableObject(userCtx, env)
+      const { doInst: userDo } = createUserDo()
       const viewerWs = createUserSocket({ userId: "user-1", targetUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION, sessionId: "sess-1", sessionValidUntil: nowMs + 60 * 60_000, focusRenewedAt: nowMs })
 
-      await userDo.webSocketMessage(
-        viewerWs as unknown as WebSocket,
-        JSON.stringify({
-          type: COMMUNITY_FOCUS_SET_EVENT,
-          serverId: "srv-1",
-          channelIds: ["ch-1"],
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      )
-      await makePersistedRoomDo("room:server:srv-1").fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", online: true }),
-      }))
+      await sendFocus(userDo, viewerWs, "srv-1", ["ch-1"])
+      await postRoom(makePersistedRoomDo("room:server:srv-1"), "/room/presence-change", { userId: "user-1", online: true })
 
-      deliveredToUsers.length = 0
-      await makePersistedRoomDo("room:channel:ch-1").fetch(new Request("http://internal/room/typing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          senderUserId: "user-0",
-          event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-0" },
-        }),
-      }))
-      expect(deliveredToUsers).toEqual(["user:user-1"])
+      userDeliveries.length = 0
+      await postRoom(makePersistedRoomDo("room:channel:ch-1"), "/room/typing", {
+        senderUserId: "user-0",
+        event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-0" },
+      })
+      expect(userDeliveries.map((d) => d.target)).toEqual(["user:user-1"])
 
       nowMs += 12 * 60_000
-      await userDo.webSocketMessage(
-        viewerWs as unknown as WebSocket,
-        JSON.stringify({ type: "connection.ping", nonce: "n-1" }),
-      )
+      await sendPing(userDo, viewerWs, "n-1")
       await flush()
 
       nowMs += 23 * 60_000
-      deliveredToUsers.length = 0
-      await makePersistedRoomDo("room:channel:ch-1").fetch(new Request("http://internal/room/typing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          senderUserId: "user-0",
-          event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-0" },
-        }),
-      }))
-      expect(deliveredToUsers).toEqual(["user:user-1"])
+      userDeliveries.length = 0
+      await postRoom(makePersistedRoomDo("room:channel:ch-1"), "/room/typing", {
+        senderUserId: "user-0",
+        event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-0" },
+      })
+      expect(userDeliveries.map((d) => d.target)).toEqual(["user:user-1"])
 
-      const snapshotResp = await makePersistedRoomDo("room:server:srv-1").fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", active: true, includeSnapshot: true }),
-      }))
+      const snapshotResp = await postRoom(makePersistedRoomDo("room:server:srv-1"), "/room/focus", {
+        userId: "user-2",
+        active: true,
+        includeSnapshot: true,
+      })
       expect(await snapshotResp.json()).toEqual({ ok: true, onlineUserIds: ["user-1"] })
     } finally {
       nowSpy.mockRestore()
@@ -262,7 +319,7 @@ describe("scope room coordination", () => {
 
     const deliveredViewers = new Set<string>()
     const subrequestsByCaller = new Map<string, number>()
-    const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+    const roomInstances = new Map<string, WsDoInstance>()
     let activeServerFetches = 0
     let maxConcurrentServerFetches = 0
 
@@ -303,20 +360,12 @@ describe("scope room coordination", () => {
     const { ctx: roomCtx } = createMockCtx()
     const channelRoom = new WebSocketDurableObject(roomCtx, makeEnvForCaller("room:channel:ch-500"))
     for (let i = 1; i <= 500; i++) {
-      await channelRoom.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: `user-${i}`, active: true }),
-      }))
+      await postRoom(channelRoom, "/room/focus", { userId: `user-${i}`, active: true })
     }
-    const typingRes = await channelRoom.fetch(new Request("http://internal/room/typing", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        senderUserId: "user-0",
-        event: { type: WS_EVENTS.TYPING_START, channelId: "ch-500", userId: "user-0" },
-      }),
-    }))
+    const typingRes = await postRoom(channelRoom, "/room/typing", {
+      senderUserId: "user-0",
+      event: { type: WS_EVENTS.TYPING_START, channelId: "ch-500", userId: "user-0" },
+    })
     expect(typingRes.status).toBe(200)
     expect(await typingRes.json()).toEqual({ ok: true, notified: 500 })
     expect(deliveredViewers.size).toBe(500)
@@ -328,10 +377,7 @@ describe("scope room coordination", () => {
     const { ctx: userCtx } = createMockCtx()
     const userDo = new WebSocketDurableObject(userCtx, makeEnvForCaller("user:user-0"))
     const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
-    await userDo.webSocketMessage(
-      ws as unknown as WebSocket,
-      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendAuth(userDo, ws)
     await flush()
 
     expect(maxConcurrentServerFetches).toBeLessThanOrEqual(40)
@@ -350,66 +396,32 @@ describe("scope room coordination", () => {
     const now = "2026-11-26T00:00:00.000Z"
     db.sqlite.exec("BEGIN")
     db.sqlite.prepare(
-      "INSERT INTO community_channel (id, server_id, name, type, topic, position, archived, message_count, created_at, creator_id) VALUES ('dm-1', NULL, 'dm-1', 'dm', '', 0, 0, 0, ?, 'user-0')",
-    ).run(now)
+      "INSERT INTO community_channel (id, server_id, name, type, topic, position, archived, message_count, created_at, creator_id) VALUES ('dm-1', NULL, 'dm-1', 'dm', '', 0, 0, 0, ?, 'user-0'), ('dm-blocked', NULL, 'dm-blocked', 'dm', '', 0, 0, 0, ?, 'user-0')",
+    ).run(now, now)
     db.sqlite.prepare(
-      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm-0', 'dm-1', 'user-0', 'access', 'dm', ?)",
-    ).run(now)
-    db.sqlite.prepare(
-      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm-1', 'dm-1', 'user-1', 'access', 'dm', ?)",
-    ).run(now)
-    db.sqlite.prepare(
-      "INSERT INTO community_channel (id, server_id, name, type, topic, position, archived, message_count, created_at, creator_id) VALUES ('dm-blocked', NULL, 'dm-blocked', 'dm', '', 0, 0, 0, ?, 'user-0')",
-    ).run(now)
-    db.sqlite.prepare(
-      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm-b0', 'dm-blocked', 'user-0', 'access', 'dm', ?)",
-    ).run(now)
-    db.sqlite.prepare(
-      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm-b2', 'dm-blocked', 'user-2', 'access', 'dm', ?)",
-    ).run(now)
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm-0', 'dm-1', 'user-0', 'access', 'dm', ?), ('cm-1', 'dm-1', 'user-1', 'access', 'dm', ?), ('cm-b0', 'dm-blocked', 'user-0', 'access', 'dm', ?), ('cm-b2', 'dm-blocked', 'user-2', 'access', 'dm', ?)",
+    ).run(now, now, now, now)
     db.sqlite.prepare(
       "INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES ('fr-block', 'user-0', 'user-2', 'blocked', ?, ?)",
     ).run(now, now)
     db.sqlite.exec("COMMIT")
 
-    const delivered: Array<{ id: string; body: Record<string, unknown> }> = []
-    const env = {
-      DB: db.d1,
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((id: string) => ({
-          fetch: vi.fn(async (request: Request) => {
-            const url = new URL(request.url)
-            if (id.startsWith("room:")) return Response.json({ ok: true, notified: 0 })
-            if (url.pathname === "/check-user-online") {
-              return Response.json({ online: id === "user:user-1" || id === "user:user-2" })
-            }
-            if (url.pathname === "/community-broadcast") {
-              delivered.push({ id, body: await request.clone().json() as Record<string, unknown> })
-              return Response.json({ sent: 1 })
-            }
-            return Response.json({ ok: true })
-          }),
-        })),
-      },
-    } as unknown as Env
-
-    const { ctx } = createMockCtx()
-    const userDo = new WebSocketDurableObject(ctx, env)
+    const { userDeliveries, createUserDo } = createScopeRoomHarness(db, {
+      stubRooms: true,
+      onlineUserIds: new Set(["user:user-1", "user:user-2"]),
+    })
+    const { doInst: userDo } = createUserDo()
     const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
 
-    await userDo.webSocketMessage(
-      ws as unknown as WebSocket,
-      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendAuth(userDo, ws)
     await flush()
 
     const snapshotFrame = ws.send.mock.calls
       .map(([raw]) => JSON.parse(String(raw)) as { type: string; onlineUserIds?: string[] })
       .find((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT)
     expect(snapshotFrame?.onlineUserIds).toEqual(["user-1"])
-    expect(delivered.map((d) => d.id)).toEqual(["user:user-1"])
-    expect(delivered[0]!.body).toMatchObject({
+    expect(userDeliveries.map((d) => d.target)).toEqual(["user:user-1"])
+    expect(userDeliveries[0]!.body).toMatchObject({
       type: WS_EVENTS.PRESENCE_UPDATE,
       userId: "user-0",
       online: true,
@@ -418,49 +430,28 @@ describe("scope room coordination", () => {
 
   it("refuses to overwrite persisted room maps when hydration fails and recovers once storage is healthy", async () => {
     const nowMs = Date.now()
-    const backing = new Map<string, unknown>([
-      ["scope-room:active-viewers", { "user-1": nowMs }],
-      ["scope-room:online-users", { "user-1": nowMs, "user-2": nowMs }],
-    ])
     let failGet = true
-    const storage = {
-      get: vi.fn(async (key: string) => {
+    const { backing, storage } = createMockStorage({
+      backing: new Map<string, unknown>([
+        ["scope-room:active-viewers", { "user-1": nowMs }],
+        ["scope-room:online-users", { "user-1": nowMs, "user-2": nowMs }],
+      ]),
+      onGet: (key, map) => {
         if (failGet) throw new Error("transient storage failure")
-        return backing.get(key)
-      }),
-      put: vi.fn(async (key: string, val: unknown) => {
-        backing.set(key, val)
-      }),
-      delete: vi.fn(async (key: string) => {
-        backing.delete(key)
-      }),
-    }
-    const { ctx } = createMockCtx()
-    const roomCtx = { ...ctx, storage } as unknown as DurableObjectState
-    const env = {
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn(() => ({ fetch: vi.fn(async () => Response.json({ sent: 1 })) })),
+        return map.get(key)
       },
-    } as unknown as Env
-    const roomDo = new WebSocketDurableObject(roomCtx, env)
+    })
+    const { env } = createScopeRoomHarness()
+    const roomDo = createRoomWithStorage(storage, env)
 
-    const failedFocus = await roomDo.fetch(new Request("http://internal/room/focus", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "user-3", active: true, includeSnapshot: true }),
-    }))
+    const failedFocus = await postRoom(roomDo, "/room/focus", { userId: "user-3", active: true, includeSnapshot: true })
     expect(failedFocus.status).toBe(503)
     expect(storage.put).not.toHaveBeenCalled()
     expect(backing.get("scope-room:active-viewers")).toEqual({ "user-1": nowMs })
     expect(backing.get("scope-room:online-users")).toEqual({ "user-1": nowMs, "user-2": nowMs })
 
     failGet = false
-    const recoveredFocus = await roomDo.fetch(new Request("http://internal/room/focus", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "user-3", active: true, includeSnapshot: true }),
-    }))
+    const recoveredFocus = await postRoom(roomDo, "/room/focus", { userId: "user-3", active: true, includeSnapshot: true })
     expect(recoveredFocus.status).toBe(200)
     const body = await recoveredFocus.json() as { ok: boolean; onlineUserIds?: string[] }
     expect(body.ok).toBe(true)
@@ -477,61 +468,19 @@ describe("scope room coordination", () => {
       const db = createCountingSqliteD1(openDbs as never)
       seedServerWithMembers(db.sqlite, 4)
 
-      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-      const userInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-
-      const env = {
-        DB: db.d1,
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (request: Request) => {
-              if (id.startsWith("room:")) {
-                let roomDo = roomInstances.get(id)
-                if (!roomDo) {
-                  const { ctx } = createMockCtx()
-                  roomDo = new WebSocketDurableObject(ctx, env)
-                  roomInstances.set(id, roomDo)
-                }
-                return roomDo.fetch(request)
-              }
-              if (id.startsWith("user:")) {
-                const targetDo = userInstances.get(id)
-                if (targetDo) return targetDo.fetch(request)
-                return Response.json({ sent: 0 })
-              }
-              return Response.json({ ok: true })
-            }),
-          })),
-        },
-      } as unknown as Env
-
-      const { ctx: viewerCtx, getWebSockets: viewerSockets } = createMockCtx()
-      const viewerDo = new WebSocketDurableObject(viewerCtx, env)
-      userInstances.set("user:user-0", viewerDo)
-
+      const { roomInstances, createUserDo } = createScopeRoomHarness(db)
+      const { doInst: viewerDo, getWebSockets: viewerSockets } = createUserDo("user-0")
       const viewerWs = createUserSocket({ userId: "user-0", targetUserId: "user-0", sessionId: "sess-0", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 0", discriminator: "0000", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       viewerSockets.mockReturnValue([viewerWs])
 
       // Viewer focuses srv-1 + ch-1 at t = 0.
-      await viewerDo.webSocketMessage(
-        viewerWs as unknown as WebSocket,
-        JSON.stringify({
-          type: COMMUNITY_FOCUS_SET_EVENT,
-          serverId: "srv-1",
-          channelIds: ["ch-1"],
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      )
+      await sendFocus(viewerDo, viewerWs, "srv-1", ["ch-1"])
 
       // Advance 35 minutes (> 30m ROOM_ENTRY_TTL_MS), sending connection.ping every 10 minutes.
       for (const minute of [10, 20, 30, 35]) {
         vi.setSystemTime(startMs + minute * 60_000)
         if (minute <= 30) {
-          await viewerDo.webSocketMessage(
-            viewerWs as unknown as WebSocket,
-            JSON.stringify({ type: "connection.ping", nonce: `ping-${minute}` }),
-          )
+          await sendPing(viewerDo, viewerWs, `ping-${minute}`)
           await vi.advanceTimersByTimeAsync(10)
         }
       }
@@ -539,36 +488,17 @@ describe("scope room coordination", () => {
       viewerWs.send.mockClear()
 
       // Past 30m (at t = 35m), typing in room:channel:ch-1 and status broadcast in room:server:srv-1 still reach user-0!
-      const channelRoom = roomInstances.get("room:channel:ch-1")!
-      const typingRes = await channelRoom.fetch(new Request("http://internal/room/typing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          senderUserId: "user-1",
-          event: {
-            type: WS_EVENTS.TYPING_START,
-            channelId: "ch-1",
-            userId: "user-1",
-          },
-        }),
-      }))
+      const typingRes = await postRoom(roomInstances.get("room:channel:ch-1")!, "/room/typing", {
+        senderUserId: "user-1",
+        event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-1" },
+      })
       expect(typingRes.status).toBe(200)
       expect(await typingRes.json()).toEqual({ ok: true, notified: 1 })
 
-      const serverRoom = roomInstances.get("room:server:srv-1")!
-      const broadcastRes = await serverRoom.fetch(new Request("http://internal/room/server-broadcast", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: "user-1",
-          event: {
-            type: WS_EVENTS.STATUS_UPDATE,
-            userId: "user-1",
-            statusEmoji: "⚡",
-            statusText: "Working",
-          },
-        }),
-      }))
+      const broadcastRes = await postRoom(roomInstances.get("room:server:srv-1")!, "/room/server-broadcast", {
+        userId: "user-1",
+        event: { type: WS_EVENTS.STATUS_UPDATE, userId: "user-1", statusEmoji: "⚡", statusText: "Working" },
+      })
       expect(broadcastRes.status).toBe(200)
       expect(await broadcastRes.json()).toEqual({ ok: true, notified: 1 })
 
@@ -593,58 +523,15 @@ describe("scope room coordination", () => {
         "INSERT INTO community_channel (id, server_id, category_id, name, type, parent_channel_id, creator_id, created_at) VALUES ('ch-2', 'srv-1', NULL, 'ch-2', 'text', NULL, 'user-0', ?), ('ch-3', 'srv-1', NULL, 'ch-3', 'text', NULL, 'user-0', ?)",
       ).run(nowIso, nowIso)
 
-      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-      const userInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-
-      const env = {
-        DB: db.d1,
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (request: Request) => {
-              if (id.startsWith("room:")) {
-                let roomDo = roomInstances.get(id)
-                if (!roomDo) {
-                  const { ctx } = createMockCtx()
-                  roomDo = new WebSocketDurableObject(ctx, env)
-                  roomInstances.set(id, roomDo)
-                }
-                return roomDo.fetch(request)
-              }
-              if (id.startsWith("user:")) {
-                const targetDo = userInstances.get(id)
-                if (targetDo) return targetDo.fetch(request)
-                return Response.json({ sent: 0 })
-              }
-              return Response.json({ ok: true })
-            }),
-          })),
-        },
-      } as unknown as Env
-
-      const { ctx: viewerCtx, getWebSockets: viewerSockets } = createMockCtx()
-      const viewerDo = new WebSocketDurableObject(viewerCtx, env)
-      userInstances.set("user:user-0", viewerDo)
-
+      const { roomInstances, createUserDo } = createScopeRoomHarness(db)
+      const { doInst: viewerDo, getWebSockets: viewerSockets } = createUserDo("user-0")
       const viewerWs = createUserSocket({ userId: "user-0", targetUserId: "user-0", sessionId: "sess-0", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 0", discriminator: "0000", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       viewerSockets.mockReturnValue([viewerWs])
 
       // Register online presence in room:server:srv-1 at t = 0 and focus split-view [ch-1, ch-2] at t = 20s (startup offset).
       vi.setSystemTime(startMs + 20_000)
-      await viewerDo.webSocketMessage(
-        viewerWs as unknown as WebSocket,
-        JSON.stringify({
-          type: COMMUNITY_FOCUS_SET_EVENT,
-          serverId: "srv-1",
-          channelIds: ["ch-1", "ch-2"],
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      )
-      await roomInstances.get("room:server:srv-1")!.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-0", online: true }),
-      }))
+      await sendFocus(viewerDo, viewerWs, "srv-1", ["ch-1", "ch-2"])
+      await postRoom(roomInstances.get("room:server:srv-1")!, "/room/presence-change", { userId: "user-0", online: true })
 
       // Switch secondary channel every 5m while keeping srv-1 and split-view ch-1 unchanged,
       // and send connection.ping with sub-10m jitter (9m 30s intervals: 9.5m, 19m, 28.5m).
@@ -663,20 +550,9 @@ describe("scope room coordination", () => {
       for (const step of timelineEvents) {
         vi.setSystemTime(startMs + step.ms)
         if (step.kind === "switch") {
-          await viewerDo.webSocketMessage(
-            viewerWs as unknown as WebSocket,
-            JSON.stringify({
-              type: COMMUNITY_FOCUS_SET_EVENT,
-              serverId: "srv-1",
-              channelIds: ["ch-1", step.channel!],
-              schemaVersion: BUSINESS_SCHEMA_VERSION,
-            }),
-          )
+          await sendFocus(viewerDo, viewerWs, "srv-1", ["ch-1", step.channel!])
         } else {
-          await viewerDo.webSocketMessage(
-            viewerWs as unknown as WebSocket,
-            JSON.stringify({ type: "connection.ping", nonce: `jitter-${step.ms}` }),
-          )
+          await sendPing(viewerDo, viewerWs, `jitter-${step.ms}`)
           await vi.advanceTimersByTimeAsync(10)
           const attachment = viewerWs.deserializeAttachment() as { focusRenewedAt?: number }
           expect(attachment.focusRenewedAt).toBe(startMs + step.ms)
@@ -688,38 +564,25 @@ describe("scope room coordination", () => {
       viewerWs.send.mockClear()
 
       // Unchanged split-view channel ch-1 still delivers typing past 30m.
-      const ch1TypingRes = await roomInstances.get("room:channel:ch-1")!.fetch(new Request("http://internal/room/typing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          senderUserId: "user-1",
-          event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-1" },
-        }),
-      }))
+      const ch1TypingRes = await postRoom(roomInstances.get("room:channel:ch-1")!, "/room/typing", {
+        senderUserId: "user-1",
+        event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-1" },
+      })
       expect(await ch1TypingRes.json()).toEqual({ ok: true, notified: 1 })
 
       // Unchanged server room srv-1 still delivers broadcasts AND preserves online presence past 30m.
       const serverRoom = roomInstances.get("room:server:srv-1")!
-      const broadcastRes = await serverRoom.fetch(new Request("http://internal/room/server-broadcast", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: "user-1",
-          event: {
-            type: WS_EVENTS.STATUS_UPDATE,
-            userId: "user-1",
-            statusEmoji: "⚡",
-            statusText: "Active",
-          },
-        }),
-      }))
+      const broadcastRes = await postRoom(serverRoom, "/room/server-broadcast", {
+        userId: "user-1",
+        event: { type: WS_EVENTS.STATUS_UPDATE, userId: "user-1", statusEmoji: "⚡", statusText: "Active" },
+      })
       expect(await broadcastRes.json()).toEqual({ ok: true, notified: 1 })
 
-      const presenceSnapRes = await serverRoom.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", active: true, includeSnapshot: true }),
-      }))
+      const presenceSnapRes = await postRoom(serverRoom, "/room/focus", {
+        userId: "user-2",
+        active: true,
+        includeSnapshot: true,
+      })
       expect(await presenceSnapRes.json()).toEqual({ ok: true, onlineUserIds: ["user-0"] })
 
       const receivedTypes = viewerWs.send.mock.calls.map(([raw]) => (JSON.parse(String(raw)) as { type: string }).type)
@@ -741,47 +604,13 @@ describe("scope room coordination", () => {
       "INSERT INTO community_channel_member (id, channel_id, user_id, relation) VALUES ('dm-a', 'dm-0-1', 'user-0', 'access'), ('dm-b', 'dm-0-1', 'user-1', 'access')",
     ).run()
 
-    const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-    const userInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-    const env = {
-      DB: db.d1,
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((id: string) => ({
-          fetch: vi.fn(async (request: Request) => {
-            if (id.startsWith("room:")) {
-              let roomDo = roomInstances.get(id)
-              if (!roomDo) {
-                const { ctx } = createMockCtx()
-                roomDo = new WebSocketDurableObject(ctx, env)
-                roomInstances.set(id, roomDo)
-              }
-              return roomDo.fetch(request)
-            }
-            const targetDo = userInstances.get(id)
-            return targetDo ? targetDo.fetch(request) : Response.json({ sent: 0 })
-          }),
-        })),
-      },
-    } as unknown as Env
-
-    const { ctx: viewerCtx, getWebSockets: viewerSockets } = createMockCtx()
-    const viewerDo = new WebSocketDurableObject(viewerCtx, env)
-    userInstances.set("user:user-0", viewerDo)
-
+    const { createUserDo } = createScopeRoomHarness(db)
+    const { doInst: viewerDo, getWebSockets: viewerSockets } = createUserDo("user-0")
     const viewerWs = createUserSocket({ userId: "user-0", targetUserId: "user-0", sessionId: "sess-0", sessionValidUntil: Date.now() + 60 * 60_000, name: "User 0", discriminator: "0000", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: Date.now() })
     viewerSockets.mockReturnValue([viewerWs])
 
     // Focus the open DM while unblocked -> allowed.
-    await viewerDo.webSocketMessage(
-      viewerWs as unknown as WebSocket,
-      JSON.stringify({
-        type: COMMUNITY_FOCUS_SET_EVENT,
-        serverId: null,
-        channelIds: ["dm-0-1"],
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }),
-    )
+    await sendFocus(viewerDo, viewerWs, null, ["dm-0-1"])
     expect((viewerWs._attachment as { focusedChannelIds?: string[] }).focusedChannelIds).toEqual(["dm-0-1"])
 
     // User-0 blocks user-1 in D1 and receives community:friend.block control event.
@@ -810,15 +639,7 @@ describe("scope room coordination", () => {
     expect(viewerWs.send).not.toHaveBeenCalled()
 
     // Re-focusing the blocked DM via handleClientFocusSet is also rejected.
-    await viewerDo.webSocketMessage(
-      viewerWs as unknown as WebSocket,
-      JSON.stringify({
-        type: COMMUNITY_FOCUS_SET_EVENT,
-        serverId: null,
-        channelIds: ["dm-0-1"],
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }),
-    )
+    await sendFocus(viewerDo, viewerWs, null, ["dm-0-1"])
     expect((viewerWs._attachment as { focusedChannelIds?: string[] }).focusedChannelIds).toEqual([])
   })
 
@@ -831,47 +652,13 @@ describe("scope room coordination", () => {
       const db = createCountingSqliteD1(openDbs as never)
       seedServerWithMembers(db.sqlite, 3)
 
-      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-      const userInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-      const env = {
-        DB: db.d1,
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (request: Request) => {
-              if (id.startsWith("room:")) {
-                let roomDo = roomInstances.get(id)
-                if (!roomDo) {
-                  const { ctx } = createMockCtx()
-                  roomDo = new WebSocketDurableObject(ctx, env)
-                  roomInstances.set(id, roomDo)
-                }
-                return roomDo.fetch(request)
-              }
-              const targetDo = userInstances.get(id)
-              return targetDo ? targetDo.fetch(request) : Response.json({ sent: 0 })
-            }),
-          })),
-        },
-      } as unknown as Env
-
-      const { ctx: kickedCtx, getWebSockets: kickedSockets } = createMockCtx()
-      const kickedDo = new WebSocketDurableObject(kickedCtx, env)
-      userInstances.set("user:user-1", kickedDo)
-
+      const { roomInstances, createUserDo } = createScopeRoomHarness(db)
+      const { doInst: kickedDo, getWebSockets: kickedSockets } = createUserDo("user-1")
       const kickedWs = createUserSocket({ userId: "user-1", targetUserId: "user-1", sessionId: "sess-1", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 1", discriminator: "0001", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       kickedSockets.mockReturnValue([kickedWs])
 
       // Focus srv-1 + ch-1.
-      await kickedDo.webSocketMessage(
-        kickedWs as unknown as WebSocket,
-        JSON.stringify({
-          type: COMMUNITY_FOCUS_SET_EVENT,
-          serverId: "srv-1",
-          channelIds: ["ch-1"],
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      )
+      await sendFocus(kickedDo, kickedWs, "srv-1", ["ch-1"])
       expect((kickedWs._attachment as { focusedServerId?: string | null; focusedChannelIds?: string[] })).toMatchObject({
         focusedServerId: "srv-1",
         focusedChannelIds: ["ch-1"],
@@ -899,44 +686,23 @@ describe("scope room coordination", () => {
         { type: WS_EVENTS.PROFILE_UPDATE, userId: "user-0", name: "Renamed", discriminator: "0000", aboutMe: "Bio", bannerColor: null, kind: "human", ownerUserId: null },
         { type: WS_EVENTS.IDENTITY_UPDATE, userId: "user-0", avatar: "new-av", avatarVersion: 2 },
       ]
-      await serverRoom.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-0", online: true }),
-      }))
+      await postRoom(serverRoom, "/room/presence-change", { userId: "user-0", online: true })
       for (const event of controlEvents) {
-        await serverRoom.fetch(new Request("http://internal/room/server-broadcast", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: "user-0", event }),
-        }))
+        await postRoom(serverRoom, "/room/server-broadcast", { userId: "user-0", event })
       }
       expect(kickedWs.send).not.toHaveBeenCalled()
 
       // Now test direct renewal re-authorization: simulate a stale socket attachment that missed the leave event.
-      const { ctx: staleCtx, getWebSockets: staleSockets } = createMockCtx()
-      const staleDo = new WebSocketDurableObject(staleCtx, env)
-      userInstances.set("user:user-2", staleDo)
+      const { doInst: staleDo, getWebSockets: staleSockets } = createUserDo("user-2")
       const staleWs = createUserSocket({ userId: "user-2", targetUserId: "user-2", sessionId: "sess-2", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 2", discriminator: "0002", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       staleSockets.mockReturnValue([staleWs])
 
-      await staleDo.webSocketMessage(
-        staleWs as unknown as WebSocket,
-        JSON.stringify({
-          type: COMMUNITY_FOCUS_SET_EVENT,
-          serverId: "srv-1",
-          channelIds: ["ch-1"],
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      )
+      await sendFocus(staleDo, staleWs, "srv-1", ["ch-1"])
 
       // Remove user-2 in D1 WITHOUT delivering member.leave, then trigger 10m renewal via connection.ping.
       db.sqlite.prepare("DELETE FROM community_server_member WHERE server_id = 'srv-1' AND user_id = 'user-2'").run()
       vi.setSystemTime(startMs + 10 * 60_000)
-      await staleDo.webSocketMessage(
-        staleWs as unknown as WebSocket,
-        JSON.stringify({ type: "connection.ping", nonce: "renew-reauth" }),
-      )
+      await sendPing(staleDo, staleWs, "renew-reauth")
       await vi.advanceTimersByTimeAsync(10)
 
       expect((staleWs._attachment as { focusedServerId?: string | null; focusedChannelIds?: string[] })).toMatchObject({
@@ -945,17 +711,9 @@ describe("scope room coordination", () => {
       })
 
       staleWs.send.mockClear()
-      await serverRoom.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-0", online: false }),
-      }))
+      await postRoom(serverRoom, "/room/presence-change", { userId: "user-0", online: false })
       for (const event of controlEvents) {
-        await serverRoom.fetch(new Request("http://internal/room/server-broadcast", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: "user-0", event }),
-        }))
+        await postRoom(serverRoom, "/room/server-broadcast", { userId: "user-0", event })
       }
       expect(staleWs.send).not.toHaveBeenCalled()
     } finally {
@@ -969,69 +727,35 @@ describe("scope room coordination", () => {
       const startMs = Date.UTC(2026, 11, 13, 10, 0, 0)
       vi.setSystemTime(startMs)
 
-      const backing = new Map<string, unknown>()
-      let alarmAt: number | null = null
       let failGet = false
-      const deliveredToViewers: Array<{ target: string; body: Record<string, unknown> }> = []
-
-      const makeRoomDo = () => {
-        const { ctx } = createMockCtx()
-        const storage = {
-          get: vi.fn(async (key: string) => {
-            if (failGet) throw new Error("storage offline")
-            return backing.get(key)
-          }),
-          put: vi.fn(async (key: string, value: unknown) => { backing.set(key, value) }),
-          delete: vi.fn(async (key: string) => { backing.delete(key) }),
-          getAlarm: vi.fn(async () => alarmAt),
-          setAlarm: vi.fn(async (ts: number) => { alarmAt = ts }),
-          deleteAlarm: vi.fn(async () => { alarmAt = null }),
-        }
-        const env = {
-          WS_DO: {
-            idFromName: vi.fn((name: string) => name),
-            get: vi.fn((id: string) => ({
-              fetch: vi.fn(async (req: Request) => {
-                deliveredToViewers.push({ target: id, body: await req.clone().json() as Record<string, unknown> })
-                return Response.json({ sent: 1 })
-              }),
-            })),
-          },
-        } as unknown as Env
-        return new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, env)
-      }
+      const store = createMockStorage({
+        onGet: (key, map) => {
+          if (failGet) throw new Error("storage offline")
+          return map.get(key)
+        },
+      })
+      const { env, userDeliveries: deliveredToViewers } = createScopeRoomHarness()
+      const makeRoomDo = () => createRoomWithStorage(store.storage, env)
 
       // User-1 connects and user-2 focuses server room at t = 0.
-      await makeRoomDo().fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", online: true }),
-      }))
-      await makeRoomDo().fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
-      }))
-      expect(alarmAt).toBe(startMs + 30 * 60_000)
+      await postRoom(makeRoomDo(), "/room/presence-change", { userId: "user-1", online: true })
+      await postRoom(makeRoomDo(), "/room/focus", { userId: "user-2", active: true, markOnline: true })
+      expect(store.alarmAt).toBe(startMs + 30 * 60_000)
 
       // Cold-start instance recovers onlineUsers from ctx.storage via /room/online-users.
-      const hydrated = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      const hydrated = await postRoom(makeRoomDo(), "/room/online-users")
       expect(hydrated.status).toBe(200)
       expect(await hydrated.json()).toEqual({ ok: true, onlineUserIds: ["user-1", "user-2"] })
 
       // Storage failure fails closed with 503 instead of returning empty (false-offline).
       failGet = true
-      const failed = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      const failed = await postRoom(makeRoomDo(), "/room/online-users")
       expect(failed.status).toBe(503)
       failGet = false
 
       // Renew user-2 at t = 15m; user-1 crashes abnormally and never renews.
       vi.setSystemTime(startMs + 15 * 60_000)
-      await makeRoomDo().fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
-      }))
+      await postRoom(makeRoomDo(), "/room/focus", { userId: "user-2", active: true, markOnline: true })
 
       // Advance to user-1's exact 30m TTL boundary (t = 30m) and trigger DO alarm on a cold-started instance.
       // Verifies exact-boundary pruning (<= cutoff) with no spin loop: alarmAt must immediately advance to user-2's expiry.
@@ -1040,8 +764,7 @@ describe("scope room coordination", () => {
       await makeRoomDo().alarm()
 
       // User-1 is pruned and active viewer user-2 receives PRESENCE_UPDATE(offline) for user-1.
-      const afterAlarm = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
-      expect(await afterAlarm.json()).toEqual({ ok: true, onlineUserIds: ["user-2"] })
+      expect(await readRoomOnline(makeRoomDo())).toEqual(["user-2"])
       expect(deliveredToViewers).toEqual([
         {
           target: "user:user-2",
@@ -1052,14 +775,13 @@ describe("scope room coordination", () => {
           }),
         },
       ])
-      expect(alarmAt).toBe(startMs + 45 * 60_000)
+      expect(store.alarmAt).toBe(startMs + 45 * 60_000)
 
       // Advance to user-2's exact TTL boundary -> alarm sweeps everything and deletes the alarm.
       vi.setSystemTime(startMs + 45 * 60_000)
       await makeRoomDo().alarm()
-      const empty = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
-      expect(await empty.json()).toEqual({ ok: true, onlineUserIds: [] })
-      expect(alarmAt).toBeNull()
+      expect(await readRoomOnline(makeRoomDo())).toEqual([])
+      expect(store.alarmAt).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -1072,20 +794,8 @@ describe("scope room coordination", () => {
       vi.setSystemTime(startMs)
 
       // Part A: Non-room DO (empty storage) pays storage.get once on first alarm, then 0 on subsequent alarms.
-      const emptyBacking = new Map<string, unknown>()
-      const emptyStorage = {
-        get: vi.fn(async (key: string) => emptyBacking.get(key)),
-        put: vi.fn(async (key: string, val: unknown) => { emptyBacking.set(key, val) }),
-        delete: vi.fn(async (key: string) => { emptyBacking.delete(key) }),
-        getAlarm: vi.fn(async () => null),
-        setAlarm: vi.fn(async () => {}),
-        deleteAlarm: vi.fn(async () => {}),
-      }
-      const { ctx: machineCtx } = createMockCtx()
-      const machineDo = new WebSocketDurableObject(
-        { ...machineCtx, storage: emptyStorage } as unknown as DurableObjectState,
-        {} as unknown as Env,
-      )
+      const { storage: emptyStorage } = createMockStorage()
+      const machineDo = createRoomWithStorage(emptyStorage)
       await machineDo.alarm()
       expect(emptyStorage.get).toHaveBeenCalledWith("scope-room:active-viewers")
       expect(emptyStorage.get).toHaveBeenCalledWith("scope-room:online-users")
@@ -1095,7 +805,6 @@ describe("scope room coordination", () => {
       expect(emptyStorage.get).not.toHaveBeenCalledWith("scope-room:online-users")
 
       // Part B: Concurrent reconnect while alarm() is fanning out offline notifications.
-      const backing = new Map<string, unknown>()
       const delivered: Array<{ target: string; body: Record<string, unknown> }> = []
       let releaseFirstBroadcast!: () => void
       const firstBroadcastGate = new Promise<void>((resolve) => { releaseFirstBroadcast = resolve })
@@ -1103,51 +812,26 @@ describe("scope room coordination", () => {
       const firstBroadcastStartedPromise = new Promise<void>((resolve) => { firstBroadcastStarted = resolve })
       let broadcastCount = 0
 
-      const { ctx: roomCtx } = createMockCtx()
-      const storage = {
-        get: vi.fn(async (key: string) => backing.get(key)),
-        put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
-        delete: vi.fn(async (key: string) => { backing.delete(key) }),
-        getAlarm: vi.fn(async () => null),
-        setAlarm: vi.fn(async () => {}),
-        deleteAlarm: vi.fn(async () => {}),
-      }
-      const env = {
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (req: Request) => {
-              const body = await req.clone().json() as Record<string, unknown>
-              delivered.push({ target: id, body })
-              broadcastCount += 1
-              if (broadcastCount === 1) {
-                firstBroadcastStarted()
-                await firstBroadcastGate
-              }
-              return Response.json({ sent: 1 })
-            }),
-          })),
+      const { storage } = createMockStorage()
+      const { env } = createScopeRoomHarness(undefined, {
+        onFetch: async (id, req) => {
+          const body = await req.clone().json() as Record<string, unknown>
+          delivered.push({ target: id, body })
+          broadcastCount += 1
+          if (broadcastCount === 1) {
+            firstBroadcastStarted()
+            await firstBroadcastGate
+          }
+          return Response.json({ sent: 1 })
         },
-      } as unknown as Env
-      const roomDo = new WebSocketDurableObject({ ...roomCtx, storage } as unknown as DurableObjectState, env)
+      })
+      const roomDo = createRoomWithStorage(storage, env)
 
       // Seed expired user-1 and user-2, plus fresh active viewer user-3.
-      await roomDo.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", online: true }),
-      }))
-      await roomDo.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", online: true }),
-      }))
+      await postRoom(roomDo, "/room/presence-change", { userId: "user-1", online: true })
+      await postRoom(roomDo, "/room/presence-change", { userId: "user-2", online: true })
       vi.setSystemTime(startMs + 15 * 60_000)
-      await roomDo.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-3", active: true, markOnline: true }),
-      }))
+      await postRoom(roomDo, "/room/focus", { userId: "user-3", active: true, markOnline: true })
 
       // Fire alarm at t = 30m: user-1 and user-2 expire; pause while broadcasting user-1 offline,
       // and reconnect user-2 before alarm reaches user-2's offline broadcast.
@@ -1156,11 +840,7 @@ describe("scope room coordination", () => {
       const alarmPromise = roomDo.alarm()
       await firstBroadcastStartedPromise
 
-      await roomDo.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", online: true }),
-      }))
+      await postRoom(roomDo, "/room/presence-change", { userId: "user-2", online: true })
       releaseFirstBroadcast()
       await alarmPromise
 
@@ -1169,8 +849,7 @@ describe("scope room coordination", () => {
         .filter((d) => d.body.type === WS_EVENTS.PRESENCE_UPDATE && d.body.online === false)
         .map((d) => d.body.userId)
       expect(offlineUsersBroadcast).toEqual(["user-1"])
-      const snap = await roomDo.fetch(new Request("http://internal/room/online-users", { method: "POST" }))
-      expect(((await snap.json()) as { onlineUserIds: string[] }).onlineUserIds.sort()).toEqual(["user-2", "user-3"])
+      expect((await readRoomOnline(roomDo)).sort()).toEqual(["user-2", "user-3"])
     } finally {
       vi.useRealTimers()
     }
@@ -1185,77 +864,42 @@ describe("scope room coordination", () => {
       const db = createCountingSqliteD1(openDbs as never)
       seedServerWithMembers(db.sqlite, 3)
 
-      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
       let deferFocusRpc = false
       let releaseFocusRpc!: () => void
       let focusRpcStarted!: () => void
       const focusRpcStartedPromise = new Promise<void>((resolve) => { focusRpcStarted = resolve })
       const focusRpcGate = new Promise<void>((resolve) => { releaseFocusRpc = resolve })
 
-      const getRoom = (id: string) => {
-        let inst = roomInstances.get(id)
-        if (!inst) {
-          const { ctx } = createMockCtx()
-          inst = new WebSocketDurableObject(ctx, env)
-          roomInstances.set(id, inst)
-        }
-        return inst
-      }
-      const readRoomOnline = async (serverId: string) => {
-        const res = await getRoom(`room:server:${serverId}`).fetch(new Request("http://internal/room/online-users", { method: "POST" }))
-        return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
-      }
-
-      const env = {
-        DB: db.d1,
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (request: Request) => {
-              const url = new URL(request.url)
-              if (deferFocusRpc && id === "room:server:srv-1" && url.pathname === "/room/focus") {
-                deferFocusRpc = false
-                focusRpcStarted()
-                await focusRpcGate
-              }
-              if (id.startsWith("room:")) return getRoom(id).fetch(request)
-              return Response.json({ sent: 0 })
-            }),
-          })),
+      const { env, getRoom, createUserDo } = createScopeRoomHarness(db, {
+        onFetch: async (id, _request, url) => {
+          if (deferFocusRpc && id === "room:server:srv-1" && url.pathname === "/room/focus") {
+            deferFocusRpc = false
+            focusRpcStarted()
+            await focusRpcGate
+          }
+          return undefined
         },
-      } as unknown as Env
+      })
+      const readServerOnline = (serverId: string) => readRoomOnline(getRoom(`room:server:${serverId}`))
 
       // 1. Offline / bot user with 0 open sockets is still removed from room:server on MEMBER_LEAVE and SERVER_DELETE.
-      await getRoom("room:server:srv-1").fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", online: true }),
-      }))
-      await getRoom("room:server:srv-1").fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", online: true }),
-      }))
-      const { ctx: zeroCtx1 } = createMockCtx()
-      const zeroDo1 = new WebSocketDurableObject(zeroCtx1, env)
-      await zeroDo1.fetch(createInternalBrowserBroadcastRequest("user-1", {
+      await postRoom(getRoom("room:server:srv-1"), "/room/presence-change", { userId: "user-1", online: true })
+      await postRoom(getRoom("room:server:srv-1"), "/room/presence-change", { userId: "user-2", online: true })
+      await createUserDo().doInst.fetch(createInternalBrowserBroadcastRequest("user-1", {
         type: WS_EVENTS.MEMBER_LEAVE,
         serverId: "srv-1",
         userId: "user-1",
       }))
-      expect(await readRoomOnline("srv-1")).toEqual(["user-2"])
+      expect(await readServerOnline("srv-1")).toEqual(["user-2"])
 
-      const { ctx: zeroCtx2 } = createMockCtx()
-      const zeroDo2 = new WebSocketDurableObject(zeroCtx2, env)
-      await zeroDo2.fetch(createInternalBrowserBroadcastRequest("user-2", {
+      await createUserDo().doInst.fetch(createInternalBrowserBroadcastRequest("user-2", {
         type: WS_EVENTS.SERVER_DELETE,
         serverId: "srv-1",
       }))
-      expect(await readRoomOnline("srv-1")).toEqual([])
+      expect(await readServerOnline("srv-1")).toEqual([])
 
       // 2. In-flight handleClientFocusSet (markOnline: true) racing webSocketClose must finish offline.
-      const { ctx: raceCtx, webSockets } = createMockCtx()
-      const raceDo = new WebSocketDurableObject(raceCtx, env)
+      const { doInst: raceDo, webSockets } = createUserDo()
       const ws = createUserSocket({
         userId: "user-0",
         targetUserId: "user-0",
@@ -1267,21 +911,13 @@ describe("scope room coordination", () => {
       webSockets.push(ws)
 
       deferFocusRpc = true
-      const focusPromise = raceDo.webSocketMessage(
-        ws as unknown as WebSocket,
-        JSON.stringify({
-          type: COMMUNITY_FOCUS_SET_EVENT,
-          serverId: "srv-1",
-          channelIds: ["ch-1"],
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      )
+      const focusPromise = sendFocus(raceDo, ws, "srv-1", ["ch-1"])
       await focusRpcStartedPromise
 
       const closePromise = raceDo.webSocketClose(ws as unknown as WebSocket, 1000, "closed", true)
       releaseFocusRpc()
       await Promise.all([focusPromise, closePromise])
-      expect(await readRoomOnline("srv-1")).toEqual([])
+      expect(await readServerOnline("srv-1")).toEqual([])
 
       // 3. Stale connection.ping renewal racing webSocketClose must NOT resurrect the closed user.
       let deferServerList = false
@@ -1337,17 +973,14 @@ describe("scope room coordination", () => {
 
       vi.setSystemTime(startMs + 10 * 60_000)
       deferServerList = true
-      const pingPromise = renewDo.webSocketMessage(
-        renewWs as unknown as WebSocket,
-        JSON.stringify({ type: "connection.ping", nonce: "race-renew" }),
-      )
+      const pingPromise = sendPing(renewDo, renewWs, "race-renew")
       await serverListStartedPromise
 
       const renewClosePromise = renewDo.webSocketClose(renewWs as unknown as WebSocket, 1000, "closed", true)
       releaseServerList()
       await Promise.all([pingPromise, renewClosePromise])
       await vi.advanceTimersByTimeAsync(10)
-      expect(await readRoomOnline("srv-1")).toEqual([])
+      expect(await readServerOnline("srv-1")).toEqual([])
 
       // 4. Transient D1 failure in listDirectPresencePeerIds does not block server room presence,
       // and transient D1 failure in listServerIdsForUser during renewal resets focusRenewedAt to 0.
@@ -1379,20 +1012,14 @@ describe("scope room coordination", () => {
       const flakyWs = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
       flakySockets.push(flakyWs)
 
-      await flakyDo.webSocketMessage(
-        flakyWs as unknown as WebSocket,
-        JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-      )
+      await sendAuth(flakyDo, flakyWs)
       await vi.advanceTimersByTimeAsync(2_000)
-      expect(await readRoomOnline("srv-1")).toEqual(["user-0"])
+      expect(await readServerOnline("srv-1")).toEqual(["user-0"])
 
       failFriendsQuery = false
       failServerListQuery = true
       vi.setSystemTime(startMs + 25 * 60_000)
-      await flakyDo.webSocketMessage(
-        flakyWs as unknown as WebSocket,
-        JSON.stringify({ type: "connection.ping", nonce: "flaky-renew" }),
-      )
+      await sendPing(flakyDo, flakyWs, "flaky-renew")
       await vi.advanceTimersByTimeAsync(1_000)
       expect((flakyWs.deserializeAttachment() as { focusRenewedAt?: number }).focusRenewedAt).toBe(0)
     } finally {
@@ -1408,49 +1035,16 @@ describe("scope room coordination", () => {
       "INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at) VALUES ('srv-2', 'Srv2', '0002', '', 'user-0', ?)",
     ).run(nowIso)
 
-    const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-    const getRoom = (serverId: string) => {
-      const id = `room:server:${serverId}`
-      let inst = roomInstances.get(id)
-      if (!inst) {
-        const { ctx } = createMockCtx()
-        inst = new WebSocketDurableObject(ctx, env)
-        roomInstances.set(id, inst)
-      }
-      return inst
-    }
-    const readRoomOnline = async (serverId: string) => {
-      const res = await getRoom(serverId).fetch(new Request("http://internal/room/online-users", { method: "POST" }))
-      return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
-    }
-
-    const env = {
-      DB: db.d1,
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((id: string) => ({
-          fetch: vi.fn(async (request: Request) => {
-            if (id.startsWith("room:server:")) {
-              return getRoom(id.slice("room:server:".length)).fetch(request)
-            }
-            return Response.json({ sent: 0 })
-          }),
-        })),
-      },
-    } as unknown as Env
-
-    const { ctx: userCtx, webSockets } = createMockCtx()
-    const userDo = new WebSocketDurableObject(userCtx, env)
+    const { getRoom, createUserDo } = createScopeRoomHarness(db)
+    const readServerOnline = (serverId: string) => readRoomOnline(getRoom(`room:server:${serverId}`))
+    const { doInst: userDo, webSockets } = createUserDo()
 
     // Tab 1 authenticates -> user-0 is online in srv-1.
     const tab1 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
     webSockets.push(tab1)
-    await userDo.webSocketMessage(
-      tab1 as unknown as WebSocket,
-      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendAuth(userDo, tab1)
     await flush()
-    expect(await readRoomOnline("srv-1")).toEqual(["user-0"])
+    expect(await readServerOnline("srv-1")).toEqual(["user-0"])
 
     // Cross-server: user-0 joins srv-2 while already online -> member.join immediately marks user-0 online in srv-2.
     db.sqlite.prepare(
@@ -1471,7 +1065,7 @@ describe("scope room coordination", () => {
         joinedAt: nowIso,
       },
     }))
-    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+    expect(await readServerOnline("srv-2")).toEqual(["user-0"])
 
     // Cross-server: user-0 leaves srv-1 -> removed from srv-1, remains online in srv-2.
     db.sqlite.prepare("DELETE FROM community_server_member WHERE server_id = 'srv-1' AND user_id = 'user-0'").run()
@@ -1480,40 +1074,34 @@ describe("scope room coordination", () => {
       serverId: "srv-1",
       userId: "user-0",
     }))
-    expect(await readRoomOnline("srv-1")).toEqual([])
-    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+    expect(await readServerOnline("srv-1")).toEqual([])
+    expect(await readServerOnline("srv-2")).toEqual(["user-0"])
 
     // Multi-tab: Tab 2 connects; closing Tab 1 keeps user-0 online in srv-2.
     const tab2 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
     webSockets.push(tab2)
-    await userDo.webSocketMessage(
-      tab2 as unknown as WebSocket,
-      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendAuth(userDo, tab2)
     await flush()
     await userDo.webSocketClose(tab1 as unknown as WebSocket, 1000, "closed", true)
-    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+    expect(await readServerOnline("srv-2")).toEqual(["user-0"])
 
     // Abnormal error on last socket (Tab 2) immediately marks user-0 offline without waiting for webSocketClose.
     await userDo.webSocketError(tab2 as unknown as WebSocket, new Error("network reset"))
-    expect(await readRoomOnline("srv-2")).toEqual([])
+    expect(await readServerOnline("srv-2")).toEqual([])
 
     // Reconnect Tab 3, then revoke session in D1 and expire sessionValidUntil -> refreshUserSession clears presence.
     const tab3 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
     webSockets.length = 0
     webSockets.push(tab3)
-    await userDo.webSocketMessage(
-      tab3 as unknown as WebSocket,
-      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-    )
+    await sendAuth(userDo, tab3)
     await flush()
-    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+    expect(await readServerOnline("srv-2")).toEqual(["user-0"])
 
     db.sqlite.prepare("DELETE FROM session WHERE userId = 'user-0'").run()
     const att = tab3.deserializeAttachment() as Record<string, unknown>
     tab3.serializeAttachment({ ...att, sessionValidUntil: 0 })
     await userDo.fetch(new Request("http://internal/check-user-online?userId=user-0"))
-    expect(await readRoomOnline("srv-2")).toEqual([])
+    expect(await readServerOnline("srv-2")).toEqual([])
   })
 
   it("broadcasts online:true when presence-renew or focus(markOnline) resurrects a user after 30m alarm eviction, and restores immediately when Tab 2 opens while Tab 1 was idle >30m", async () => {
@@ -1525,89 +1113,41 @@ describe("scope room coordination", () => {
       const db = createCountingSqliteD1(openDbs as never)
       seedServerWithMembers(db.sqlite, 3)
 
-      const deliveredToViewers: Array<{ target: string; body: Record<string, unknown> }> = []
-      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
-
-      const getRoom = (id: string) => {
-        let inst = roomInstances.get(id)
-        if (!inst) {
-          const { ctx } = createMockCtx()
-          inst = new WebSocketDurableObject(ctx, env)
-          roomInstances.set(id, inst)
-        }
-        return inst
-      }
-      const readRoomOnline = async (serverId: string) => {
-        const res = await getRoom(`room:server:${serverId}`).fetch(new Request("http://internal/room/online-users", { method: "POST" }))
-        return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
-      }
-
-      const env = {
-        DB: db.d1,
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((id: string) => ({
-            fetch: vi.fn(async (request: Request) => {
-              if (id.startsWith("room:")) return getRoom(id).fetch(request)
-              deliveredToViewers.push({ target: id, body: await request.clone().json() as Record<string, unknown> })
-              return Response.json({ sent: 1 })
-            }),
-          })),
-        },
-      } as unknown as Env
+      const { getRoom, userDeliveries: deliveredToViewers, createUserDo } = createScopeRoomHarness(db)
+      const room = getRoom("room:server:srv-1")
+      const readServerOnline = () => readRoomOnline(room)
 
       // Part 1: user-1 is evicted by 30m alarm while viewer user-2 stays fresh;
       // subsequent /room/presence-renew must restore user-1 AND broadcast online:true to user-2.
-      const room = getRoom("room:server:srv-1")
-      await room.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", online: true }),
-      }))
+      await postRoom(room, "/room/presence-change", { userId: "user-1", online: true })
       vi.setSystemTime(startMs + 15 * 60_000)
-      await room.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
-      }))
+      await postRoom(room, "/room/focus", { userId: "user-2", active: true, markOnline: true })
 
       // Alarm evicts user-1 at t = 30m -> user-2 receives online:false.
       vi.setSystemTime(startMs + 30 * 60_000)
       deliveredToViewers.length = 0
       await room.alarm()
-      expect(await readRoomOnline("srv-1")).toEqual(["user-2"])
+      expect(await readServerOnline()).toEqual(["user-2"])
       expect(deliveredToViewers).toEqual([
         { target: "user:user-2", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-1", online: false }) },
       ])
 
       // user-1's live socket resumes and sends /room/presence-renew -> must broadcast online:true to user-2.
       deliveredToViewers.length = 0
-      await room.fetch(new Request("http://internal/room/presence-renew", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1" }),
-      }))
-      expect((await readRoomOnline("srv-1")).sort()).toEqual(["user-1", "user-2"])
+      await postRoom(room, "/room/presence-renew", { userId: "user-1" })
+      expect((await readServerOnline()).sort()).toEqual(["user-1", "user-2"])
       expect(deliveredToViewers).toEqual([
         { target: "user:user-2", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-1", online: true }) },
       ])
 
       // Renewing an ALREADY-online user must NOT spam duplicate online:true broadcasts.
       deliveredToViewers.length = 0
-      await room.fetch(new Request("http://internal/room/presence-renew", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1" }),
-      }))
+      await postRoom(room, "/room/presence-renew", { userId: "user-1" })
       expect(deliveredToViewers).toEqual([])
 
       // Focus with markOnline:true for an absent user also broadcasts online:true to other viewers.
       deliveredToViewers.length = 0
-      await room.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-0", active: true, markOnline: true }),
-      }))
+      await postRoom(room, "/room/focus", { userId: "user-0", active: true, markOnline: true })
       expect(deliveredToViewers).toEqual([
         { target: "user:user-2", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-0", online: true }) },
       ])
@@ -1615,42 +1155,31 @@ describe("scope room coordination", () => {
       // Part 2: Tab 1 authenticates for user-0, sits backgrounded > 30m (evicted by alarm),
       // then Tab 2 authenticates while Tab 1 is still open -> user-0 must immediately be
       // restored in room:server:srv-1 AND broadcast online:true to active viewer user-2.
-      const { ctx: userCtx, webSockets } = createMockCtx()
-      const userDo = new WebSocketDurableObject(userCtx, env)
+      const { doInst: userDo, webSockets } = createUserDo()
       const tab1Start = startMs + 31 * 60_000
       vi.setSystemTime(tab1Start)
       const tab1 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
       webSockets.push(tab1)
-      await userDo.webSocketMessage(
-        tab1 as unknown as WebSocket,
-        JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-      )
+      await sendAuth(userDo, tab1)
       await vi.advanceTimersByTimeAsync(10)
-      expect(await readRoomOnline("srv-1")).toContain("user-0")
+      expect(await readServerOnline()).toContain("user-0")
 
       // Keep viewer user-2 fresh at t+15m, while Tab 1 stays backgrounded without pinging.
       vi.setSystemTime(tab1Start + 15 * 60_000)
-      await room.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
-      }))
+      await postRoom(room, "/room/focus", { userId: "user-2", active: true, markOnline: true })
 
       // At t+31m, alarm evicts idle user-0 (even though Tab 1 socket is still open in userDo).
       vi.setSystemTime(tab1Start + 31 * 60_000)
       await room.alarm()
-      expect(await readRoomOnline("srv-1")).not.toContain("user-0")
+      expect(await readServerOnline()).not.toContain("user-0")
 
       // Now Tab 2 opens and authenticates while Tab 1 is still open -> must NOT skip online transition!
       deliveredToViewers.length = 0
       const tab2 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
       webSockets.push(tab2)
-      await userDo.webSocketMessage(
-        tab2 as unknown as WebSocket,
-        JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
-      )
+      await sendAuth(userDo, tab2)
       await vi.advanceTimersByTimeAsync(10)
-      expect(await readRoomOnline("srv-1")).toContain("user-0")
+      expect(await readServerOnline()).toContain("user-0")
       expect(deliveredToViewers).toContainEqual({
         target: "user:user-2",
         body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-0", online: true }),
@@ -1663,65 +1192,31 @@ describe("scope room coordination", () => {
   it("A7: /room/presence-renew batches { userIds } in 1 RPC and stays backward-compatible with { userId }", async () => {
     const db = createCountingSqliteD1(openDbs as never)
     seedServerWithMembers(db.sqlite, 4)
-    const delivered: Array<{ target: string; body: unknown }> = []
-    const roomEnv: Env = {
-      DB: db.d1,
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((target: string) => ({
-          fetch: vi.fn(async (req: Request) => {
-            delivered.push({ target, body: await req.json() })
-            return Response.json({ sent: 1 })
-          }),
-        })),
-      },
-    } as unknown as Env
+    const { env: roomEnv, userDeliveries: delivered } = createScopeRoomHarness(db)
     const { ctx } = createMockCtx()
     const room = new WebSocketDurableObject(ctx, roomEnv)
 
     // Register viewer user-3 in server room
-    await room.fetch(new Request("http://internal/room/focus", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "user-3", active: true }),
-    }))
+    await postRoom(room, "/room/focus", { userId: "user-3", active: true })
     delivered.length = 0
 
     // Batched { userIds } payload marks both user-1 and user-2 online in 1 RPC
-    const batchResp = await room.fetch(new Request("http://internal/room/presence-renew", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userIds: ["user-1", "user-2", "user-1"] }),
-    }))
+    const batchResp = await postRoom(room, "/room/presence-renew", { userIds: ["user-1", "user-2", "user-1"] })
     expect(await batchResp.json()).toEqual({ ok: true })
     expect(delivered.filter((d) => d.target === "user:user-3")).toHaveLength(2)
 
     // Re-renewing the same users produces 0 duplicate broadcasts
     delivered.length = 0
-    const repeatResp = await room.fetch(new Request("http://internal/room/presence-renew", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userIds: ["user-1", "user-2"] }),
-    }))
+    const repeatResp = await postRoom(room, "/room/presence-renew", { userIds: ["user-1", "user-2"] })
     expect(await repeatResp.json()).toEqual({ ok: true })
     expect(delivered).toHaveLength(0)
 
     // Legacy single { userId } payload continues working seamlessly
-    const legacyResp = await room.fetch(new Request("http://internal/room/presence-renew", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "user-0" }),
-    }))
+    const legacyResp = await postRoom(room, "/room/presence-renew", { userId: "user-0" })
     expect(await legacyResp.json()).toEqual({ ok: true })
     expect(delivered.filter((d) => d.target === "user:user-3")).toHaveLength(1)
 
-    const onlineResp = await room.fetch(new Request("http://internal/room/online-users", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    }))
-    const onlineBody = (await onlineResp.json()) as { onlineUserIds: string[] }
-    expect(onlineBody.onlineUserIds.sort()).toEqual(["user-0", "user-1", "user-2"])
+    expect((await readRoomOnline(room)).sort()).toEqual(["user-0", "user-1", "user-2"])
   })
 
   it("re-arms DO alarm after an early alarm fire when targetMs matches the previously scheduled alarm", async () => {
@@ -1729,34 +1224,20 @@ describe("scope room coordination", () => {
     try {
       const startMs = Date.UTC(2026, 11, 16, 12, 0, 0)
       vi.setSystemTime(startMs)
-      const backing = new Map<string, unknown>()
-      let alarmAt: number | null = null
       const setAlarmCalls: number[] = []
-      const storage = {
-        get: vi.fn(async (key: string) => backing.get(key)),
-        put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
-        delete: vi.fn(async (key: string) => { backing.delete(key) }),
-        getAlarm: vi.fn(async () => alarmAt),
-        setAlarm: vi.fn(async (ms: number) => { setAlarmCalls.push(ms); alarmAt = ms }),
-        deleteAlarm: vi.fn(async () => { alarmAt = null }),
-      }
-      const { ctx } = createMockCtx()
-      const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+      const store = createMockStorage({ onSetAlarm: (ms) => { setAlarmCalls.push(ms) } })
+      const room = createRoomWithStorage(store.storage)
 
-      const focusRes = await room.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", active: true, markOnline: false }),
-      }))
+      const focusRes = await postRoom(room, "/room/focus", { userId: "user-1", active: true, markOnline: false })
       expect(focusRes.status).toBe(200)
-      expect(alarmAt).toBe(startMs + 30 * 60_000)
+      expect(store.alarmAt).toBe(startMs + 30 * 60_000)
       expect(setAlarmCalls).toEqual([startMs + 30 * 60_000])
 
       // Simulate Cloudflare DO runtime clearing the alarm upon early/spurious wake before alarm() runs.
-      alarmAt = null
+      store.alarmAt = null
       await room.alarm()
 
-      expect(alarmAt).toBe(startMs + 30 * 60_000)
+      expect(store.alarmAt).toBe(startMs + 30 * 60_000)
       expect(setAlarmCalls).toEqual([startMs + 30 * 60_000, startMs + 30 * 60_000])
     } finally {
       vi.useRealTimers()
@@ -1768,68 +1249,44 @@ describe("scope room coordination", () => {
     try {
       const startMs = Date.UTC(2026, 11, 16, 12, 5, 0)
       vi.setSystemTime(startMs)
-      const backing = new Map<string, unknown>([
-        ["scope-room:active-viewers", { "user-1": startMs }],
-      ])
-      let alarmAt: number | null = startMs + 30 * 60_000
       let failFirstGetAlarm = true
-      const storage = {
-        get: vi.fn(async (key: string) => backing.get(key)),
-        put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
-        delete: vi.fn(async (key: string) => { backing.delete(key) }),
-        getAlarm: vi.fn(async () => {
+      const store = createMockStorage({
+        backing: new Map<string, unknown>([["scope-room:active-viewers", { "user-1": startMs }]]),
+        initialAlarm: startMs + 30 * 60_000,
+        onGetAlarm: (current) => {
           if (failFirstGetAlarm) {
             failFirstGetAlarm = false
             throw new Error("transient getAlarm failure")
           }
-          return alarmAt
-        }),
-        setAlarm: vi.fn(async (ms: number) => { alarmAt = ms }),
-        deleteAlarm: vi.fn(async () => { alarmAt = null }),
-      }
-      const { ctx } = createMockCtx()
-      const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+          return current()
+        },
+      })
+      const room = createRoomWithStorage(store.storage)
 
       // Unfocusing the only viewer hydrates (with transient getAlarm throw) and empties the room.
-      const res = await room.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "user-1", active: false }),
-      }))
+      const res = await postRoom(room, "/room/focus", { userId: "user-1", active: false })
       expect(res.status).toBe(200)
-      expect(storage.deleteAlarm).toHaveBeenCalledTimes(1)
-      expect(alarmAt).toBeNull()
+      expect(store.storage.deleteAlarm).toHaveBeenCalledTimes(1)
+      expect(store.alarmAt).toBeNull()
     } finally {
       vi.useRealTimers()
     }
   })
 
   it("coalesces concurrent /room/focus writes durably and fans out 1,200 viewers in parallel within <= 400 subrequests per DO", async () => {
-    const backing = new Map<string, unknown>()
     let putCalls = 0
-    let alarmAt: number | null = null
-    const storage = {
-      get: vi.fn(async (key: string) => backing.get(key)),
-      put: vi.fn(async (key: string, val: unknown) => {
+    const { backing, storage } = createMockStorage({
+      onPut: async (key, val, map) => {
         putCalls += 1
         await new Promise((r) => setTimeout(r, 2))
-        backing.set(key, val)
-      }),
-      delete: vi.fn(async (key: string) => { backing.delete(key) }),
-      getAlarm: vi.fn(async () => alarmAt),
-      setAlarm: vi.fn(async (ms: number) => { alarmAt = ms }),
-      deleteAlarm: vi.fn(async () => { alarmAt = null }),
-    }
-    const { ctx } = createMockCtx()
-    const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+        map.set(key, val)
+      },
+    })
+    const room = createRoomWithStorage(storage)
 
     const concurrentFocus = await Promise.all(
       Array.from({ length: 20 }, (_, i) =>
-        room.fetch(new Request("http://internal/room/focus", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: `user-${i}`, active: true, markOnline: true }),
-        })),
+        postRoom(room, "/room/focus", { userId: `user-${i}`, active: true, markOnline: true }),
       ),
     )
     expect(concurrentFocus.every((r) => r.status === 200)).toBe(true)
@@ -1839,7 +1296,7 @@ describe("scope room coordination", () => {
 
     const delivered = new Set<string>()
     const subrequestsByCaller = new Map<string, number>()
-    const relayInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+    const relayInstances = new Map<string, WsDoInstance>()
     const makeEnv = (callerId: string): Env => ({
       WS_DO: {
         idFromName: vi.fn((name: string) => name),
@@ -1862,29 +1319,17 @@ describe("scope room coordination", () => {
       },
     } as unknown as Env)
 
-    const { ctx: bigCtx } = createMockCtx()
-    const bigBacking = new Map<string, unknown>()
     const seedViewers: Record<string, number> = {}
     const now = Date.now()
     for (let i = 1; i <= 1200; i += 1) seedViewers[`user-${i}`] = now
-    bigBacking.set("scope-room:active-viewers", seedViewers)
-    const bigStorage = {
-      get: vi.fn(async (key: string) => bigBacking.get(key)),
-      put: vi.fn(async (key: string, val: unknown) => { bigBacking.set(key, val) }),
-      delete: vi.fn(async (key: string) => { bigBacking.delete(key) }),
-    }
-    const bigRoom = new WebSocketDurableObject(
-      { ...bigCtx, storage: bigStorage } as unknown as DurableObjectState,
-      makeEnv("room:channel:big"),
-    )
-    const res = await bigRoom.fetch(new Request("http://internal/room/typing", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        senderUserId: "user-0",
-        event: { type: WS_EVENTS.TYPING_START, channelId: "big", userId: "user-0" },
-      }),
-    }))
+    const { storage: bigStorage } = createMockStorage({
+      backing: new Map<string, unknown>([["scope-room:active-viewers", seedViewers]]),
+    })
+    const bigRoom = createRoomWithStorage(bigStorage, makeEnv("room:channel:big"))
+    const res = await postRoom(bigRoom, "/room/typing", {
+      senderUserId: "user-0",
+      event: { type: WS_EVENTS.TYPING_START, channelId: "big", userId: "user-0" },
+    })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, notified: 1200 })
     expect(delivered.size).toBe(1200)
@@ -1990,30 +1435,18 @@ describe("scope room coordination", () => {
   })
 
   it("bounds group-commit latency per caller without starving earlier requests behind continuous writes", async () => {
-    const backing = new Map<string, unknown>()
     const putGates: Array<() => void> = []
-    const storage = {
-      get: vi.fn(async (key: string) => backing.get(key)),
-      put: vi.fn((key: string, val: unknown) => new Promise<void>((resolve) => {
+    const { backing, storage } = createMockStorage({
+      onPut: (key, val, map) => new Promise<void>((resolve) => {
         putGates.push(() => {
-          backing.set(key, val)
+          map.set(key, val)
           resolve()
         })
-      })),
-      delete: vi.fn(async (key: string) => { backing.delete(key) }),
-      getAlarm: vi.fn(async () => null),
-      setAlarm: vi.fn(async () => undefined),
-      deleteAlarm: vi.fn(async () => undefined),
-    }
-    const { ctx } = createMockCtx()
-    const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+      }),
+    })
+    const room = createRoomWithStorage(storage)
 
-    const focus = (userId: string) =>
-      room.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, active: true, markOnline: false }),
-      }))
+    const focus = (userId: string) => postRoom(room, "/room/focus", { userId, active: true, markOnline: false })
 
     let req1Done = false
     const p1 = focus("user-1").then((r) => { req1Done = true; return r })
@@ -2051,96 +1484,63 @@ describe("scope room coordination", () => {
   })
 
   it("drains in-flight flushes before clearing alarm cache so a stale getAlarm cannot drop alarm re-arm", async () => {
-    const backing = new Map<string, unknown>()
-    let alarmAt: number | null = null
     let setAlarmCalls = 0
     let getAlarmCalls = 0
     let releaseStaleGetAlarm: (() => void) | null = null
     let holdNextGetAlarm = false
     let capturedStaleAlarm: number | null = null
-    const storage = {
-      get: vi.fn(async (key: string) => backing.get(key)),
-      put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
-      delete: vi.fn(async (key: string) => { backing.delete(key) }),
-      getAlarm: vi.fn(() => {
-        getAlarmCalls += 1
-        if (holdNextGetAlarm) {
-          holdNextGetAlarm = false
-          const snapshot = capturedStaleAlarm
-          return new Promise<number | null>((resolve) => {
-            releaseStaleGetAlarm = () => resolve(snapshot)
-          })
-        }
-        return Promise.resolve(alarmAt)
-      }),
-      setAlarm: vi.fn(async (ms: number) => {
-        setAlarmCalls += 1
-        alarmAt = ms
-      }),
-      deleteAlarm: vi.fn(async () => { alarmAt = null }),
+    const makeAlarmStore = (opts: { backing?: Map<string, unknown>; initialAlarm?: number | null; failFirst?: boolean } = {}) => {
+      let failFirstGetAlarm = opts.failFirst ?? false
+      return createMockStorage({
+        backing: opts.backing,
+        initialAlarm: opts.initialAlarm,
+        onGetAlarm: (current) => {
+          getAlarmCalls += 1
+          if (failFirstGetAlarm) {
+            failFirstGetAlarm = false
+            return Promise.reject(new Error("transient getAlarm error during hydration"))
+          }
+          if (holdNextGetAlarm) {
+            holdNextGetAlarm = false
+            const snapshot = capturedStaleAlarm
+            return new Promise<number | null>((resolve) => {
+              releaseStaleGetAlarm = () => resolve(snapshot)
+            })
+          }
+          return current()
+        },
+        onSetAlarm: () => { setAlarmCalls += 1 },
+      })
     }
-    const { ctx } = createMockCtx()
-    const room = new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, {} as Env)
+
+    const store1 = makeAlarmStore()
+    const room = createRoomWithStorage(store1.storage)
 
     // Seed initial viewer and arm alarm at T
-    const r1 = await room.fetch(new Request("http://internal/room/focus", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "user-1", active: true, markOnline: false }),
-    }))
+    const r1 = await postRoom(room, "/room/focus", { userId: "user-1", active: true, markOnline: false })
     expect(r1.status).toBe(200)
-    expect(alarmAt).not.toBeNull()
-    const initialAlarm = alarmAt!
+    expect(store1.alarmAt).not.toBeNull()
+    const initialAlarm = store1.alarmAt!
     expect(setAlarmCalls).toBe(1)
 
     // Simulate a room whose alarmKnown is reset (e.g. cold hydration where getAlarm failed transiently)
     // and an in-flight flush whose getAlarm() captured the pre-fire alarm timestamp right before alarm() fired.
-    const backing2 = new Map<string, unknown>([
-      ["scope-room:active-viewers", { "user-1": initialAlarm - 30 * 60 * 1000 }],
-    ])
-    alarmAt = initialAlarm
     setAlarmCalls = 0
     getAlarmCalls = 0
-    let failFirstGetAlarm = true
-    const storage2 = {
-      get: vi.fn(async (key: string) => backing2.get(key)),
-      put: vi.fn(async (key: string, val: unknown) => { backing2.set(key, val) }),
-      delete: vi.fn(async (key: string) => { backing2.delete(key) }),
-      getAlarm: vi.fn(() => {
-        getAlarmCalls += 1
-        if (failFirstGetAlarm) {
-          failFirstGetAlarm = false
-          return Promise.reject(new Error("transient getAlarm error during hydration"))
-        }
-        if (holdNextGetAlarm) {
-          holdNextGetAlarm = false
-          const snapshot = capturedStaleAlarm
-          return new Promise<number | null>((resolve) => {
-            releaseStaleGetAlarm = () => resolve(snapshot)
-          })
-        }
-        return Promise.resolve(alarmAt)
-      }),
-      setAlarm: vi.fn(async (ms: number) => {
-        setAlarmCalls += 1
-        alarmAt = ms
-      }),
-      deleteAlarm: vi.fn(async () => { alarmAt = null }),
-    }
-    const { ctx: ctx2 } = createMockCtx()
-    const room2 = new WebSocketDurableObject({ ...ctx2, storage: storage2 } as unknown as DurableObjectState, {} as Env)
+    const store2 = makeAlarmStore({
+      backing: new Map<string, unknown>([["scope-room:active-viewers", { "user-1": initialAlarm - 30 * 60 * 1000 }]]),
+      initialAlarm,
+      failFirst: true,
+    })
+    const room2 = createRoomWithStorage(store2.storage)
 
     capturedStaleAlarm = initialAlarm
     holdNextGetAlarm = true
-    const inFlightFocus = room2.fetch(new Request("http://internal/room/focus", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "user-2", active: true, markOnline: false }),
-    }))
+    const inFlightFocus = postRoom(room2, "/room/focus", { userId: "user-2", active: true, markOnline: false })
     await vi.waitFor(() => expect(releaseStaleGetAlarm).not.toBeNull())
 
     // Cloudflare fires the alarm and clears storage alarmAt = null while focus's getAlarm() is still in flight
-    alarmAt = null
+    store2.alarmAt = null
     const alarmPromise = room2.alarm()
     await Promise.resolve()
     await Promise.resolve()
@@ -2151,6 +1551,6 @@ describe("scope room coordination", () => {
     expect(focusRes.status).toBe(200)
     expect(getAlarmCalls).toBeGreaterThanOrEqual(3)
     expect(setAlarmCalls).toBeGreaterThanOrEqual(1)
-    expect(alarmAt).not.toBeNull()
+    expect(store2.alarmAt).not.toBeNull()
   })
 })

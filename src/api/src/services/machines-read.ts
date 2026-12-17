@@ -1,20 +1,9 @@
-import { calendarDayKeyDaysAgo, DAILY_QUOTA_HISTORY_WINDOW_DAYS, dayKeyInTimeZone, providerQuotaCapability, utcDayKey } from "@alook/shared"
+import { DAILY_QUOTA_HISTORY_WINDOW_DAYS, providerQuotaCapability } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { rollingDayWindow } from "./bot-lifecycle"
 
 function quotaHistoryDayWindow(now: Date, timeZone: string | null | undefined): Set<string> {
-  let today = utcDayKey(now)
-  if (timeZone) {
-    try {
-      today = dayKeyInTimeZone(now, timeZone)
-    } catch {
-      // Fall back to UTC day key when timezone string is invalid.
-    }
-  }
-  return new Set(
-    Array.from({ length: DAILY_QUOTA_HISTORY_WINDOW_DAYS }, (_, index) =>
-      calendarDayKeyDaysAgo(today, DAILY_QUOTA_HISTORY_WINDOW_DAYS - 1 - index),
-    ),
-  )
+  return new Set(rollingDayWindow(now, timeZone, DAILY_QUOTA_HISTORY_WINDOW_DAYS))
 }
 
 export async function readCommunityMachines(db: Database, userId: string) {
