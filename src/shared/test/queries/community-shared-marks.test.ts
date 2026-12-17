@@ -27,7 +27,7 @@ describe("shared bot progress with real SQLite permissions", () => {
       seed.insert(user).values({ id, name: id, email: `${id}@mark.test`, discriminator: "0001", isBot: !id.startsWith("human"), ownerUserId: id === "a" ? "human" : id === "b" ? "human2" : null, deletedAt: id === "gone" ? createdAt : null, createdAt, updatedAt: createdAt }).run()
     }
     seed.insert(communityServer).values({ id: "s", name: "test", discriminator: "0001", ownerId: "human", createdAt }).run()
-    for (const userId of ["a", "b", "human", "gone"]) seed.insert(communityServerMember).values({ serverId: "s", userId, role: "member", createdAt }).run()
+    for (const userId of ["a", "b", "human", "human2", "gone"]) seed.insert(communityServerMember).values({ serverId: "s", userId, role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true, createdAt }).run()
     seed.insert(communityCategory).values({ id: "private", serverId: "s", name: "private", private: 1, createdAt }).run()
     for (const id of ["public", "private"]) seed.insert(communityChannel).values({ id, name: id, type: "text", serverId: "s", categoryId: id === "private" ? "private" : null, createdAt }).run()
     seed.insert(communityChannel).values({ id: "thread", type: "thread", serverId: "s", parentChannelId: "private", createdAt }).run()
@@ -75,14 +75,39 @@ describe("shared bot progress with real SQLite permissions", () => {
     expect(await listOtherBotMarks(db, "a", ["public"])).toEqual(new Map())
   })
   it("isolates DMs and hides blocked conversations in either direction", async () => {
+    seed.insert(communityFriendship).values({ requesterId: "a", addresseeId: "b", status: "accepted", createdAt, updatedAt: createdAt }).run()
     await mark("b", "dm")
     expect((await listOtherBotMarks(db, "a", ["dm"])).get("dm")).toEqual([entry])
     expect(await listOtherBotMarks(db, "human", ["dm"])).toEqual(new Map())
+    sqlite.prepare("DELETE FROM community_friendship").run()
     for (const [requesterId, addresseeId] of [["a", "b"], ["b", "a"]]) {
       seed.insert(communityFriendship).values({ requesterId, addresseeId, status: "blocked", createdAt, updatedAt: createdAt }).run()
       expect(await listOtherBotMarks(db, "a", ["dm"])).toEqual(new Map())
       sqlite.prepare("DELETE FROM community_friendship").run()
     }
+  })
+  it("Cecilia R4 P1-1: hides unrelated bot marks in Group DMs and Group DM side threads unless same owner, bot owner, or accepted friend", async () => {
+    seed.insert(user).values({ id: "b2", name: "b2", email: "b2@mark.test", discriminator: "0001", isBot: true, ownerUserId: "human2", createdAt, updatedAt: createdAt }).run()
+    seed.insert(communityChannel).values({ id: "gdm", name: "Squad", type: "group_dm", creatorId: "human", createdAt }).run()
+    seed.insert(communityChannel).values({ id: "gdm_thread", name: "Side", type: "thread", parentChannelId: "gdm", creatorId: "human", createdAt }).run()
+    for (const userId of ["human", "human2", "a", "b", "b2"]) {
+      seed.insert(communityChannelMember).values({ channelId: "gdm", userId, relation: "access", createdAt }).run()
+    }
+    seed.insert(communityMessage).values({ id: "gdm_msg", channelId: "gdm", authorId: "human", seq: 1, content: "hi", createdAt }).run()
+    seed.insert(communityMessage).values({ id: "gdm_th_msg", channelId: "gdm_thread", authorId: "human", seq: 1, content: "side", createdAt }).run()
+    await markMessage(db, { userId: "b", messageId: "gdm_msg", channelId: "gdm", note: "secret-gdm" })
+    await markMessage(db, { userId: "b", messageId: "gdm_th_msg", channelId: "gdm_thread", note: "secret-thread" })
+
+    // Unrelated non-friend bot `a` and non-friend human `human` MUST NOT see `b`'s marks!
+    expect(await listOtherBotMarks(db, "a", ["gdm_msg", "gdm_th_msg"])).toEqual(new Map())
+    expect(await listOtherBotMarks(db, "human", ["gdm_msg", "gdm_th_msg"])).toEqual(new Map())
+    // Bot's own owner (`human2`) and same-owner sibling bot (`b2`) DO see `b`'s marks!
+    expect((await listOtherBotMarks(db, "human2", ["gdm_msg", "gdm_th_msg"])).get("gdm_msg")?.[0]?.note).toBe("secret-gdm")
+    expect((await listOtherBotMarks(db, "b2", ["gdm_msg", "gdm_th_msg"])).get("gdm_th_msg")?.[0]?.note).toBe("secret-thread")
+    // After accepted friendship, `a` sees `b`'s marks!
+    seed.insert(communityFriendship).values({ requesterId: "a", addresseeId: "b", status: "accepted", createdAt, updatedAt: createdAt }).run()
+    expect((await listOtherBotMarks(db, "a", ["gdm_msg", "gdm_th_msg"])).get("gdm_msg")?.[0]?.note).toBe("secret-gdm")
+    expect((await listOtherBotMarks(db, "a", ["gdm_msg", "gdm_th_msg"])).get("gdm_th_msg")?.[0]?.note).toBe("secret-thread")
   })
   it("batches all messages under D1's bind limit without duplicate peers", async () => {
     const ids = []

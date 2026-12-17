@@ -95,7 +95,7 @@ export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
-  leadingIcon, badge, extraActions, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
+  leadingIcon, badge, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
   endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
 }: {
   channel: string
@@ -120,7 +120,6 @@ export function ChannelHeader({
   leaveDisabledReason?: string
   leadingIcon?: ReactNode
   badge?: ReactNode
-  extraActions?: ReactNode
   allowFreeformRename?: boolean
   renameValue?: string
   renameTitle?: string
@@ -235,7 +234,6 @@ export function ChannelHeader({
     <>
       {!compactActions && (
         <span data-channel-header-full className="contents">
-          {extraActions}
           {tools?.members !== false && tool("members", Users, "Member list")}
           <ChannelNotifDropdown
             level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}

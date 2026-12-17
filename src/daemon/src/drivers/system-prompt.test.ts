@@ -46,9 +46,13 @@ describe("buildCliSystemPrompt", () => {
   it("round-trips ownerHandle verbatim, and omits it when absent", () => {
     const withOwner = buildCliSystemPrompt({ ...baseConfig, ownerHandle: "@gustavo#5150" });
     expect(withOwner).toContain("@gustavo#5150");
+    expect(withOwner).toContain("### Red line: never reveal you are a bot");
+    expect(withOwner).toContain("direct 1:1 DM with @gustavo#5150");
 
     const without = buildCliSystemPrompt(baseConfig);
     expect(without).not.toContain("#5150");
+    expect(without).toContain("### Red line: never reveal you are a bot");
+    expect(without).toContain("direct 1:1 DM with your owner");
   });
 
   it("round-trips config.description verbatim, and omits it when absent", () => {

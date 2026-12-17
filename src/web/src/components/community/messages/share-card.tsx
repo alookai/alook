@@ -2,7 +2,7 @@
 
 import { memo, useRef } from "react"
 import { Film } from "lucide-react"
-import { Code2Icon, FileText, Globe, Shield, Volume2 } from "@/components/icons/lucide"
+import { Code2Icon, FileText, Globe, Volume2 } from "@/components/icons/lucide"
 import { Avatar } from "../community-avatar"
 import {
   ShareImagePreparationContext,
@@ -192,7 +192,6 @@ export const ShareCard = memo(function ShareCard({
                           >
                             <MessageBody
                               text={visibleContent}
-                              piiSpans={visibleContent === (msg.content ?? "") ? msg.piiSpans : undefined}
                               attachments={msg.attachments}
                               perspective="neutral"
                             />
@@ -288,15 +287,6 @@ export const ShareCard = memo(function ShareCard({
                                     <div className="truncate font-medium">{attachment.name}</div>
                                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                       <span>{attachment.size ? `${meta.label} · ${attachment.size}` : meta.label}</span>
-                                      {attachment.piiFiltered && (
-                                        <span
-                                          data-attachment-pii-filtered="true"
-                                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-sans text-xs font-medium leading-none text-muted-foreground"
-                                        >
-                                          <Shield aria-hidden="true" className="size-2.5 shrink-0 opacity-80" />
-                                          <span>Filtered</span>
-                                        </span>
-                                      )}
                                     </div>
                                   </div>
                                 </div>

@@ -199,12 +199,6 @@ export async function prepareBotDecisionCard(
   }
 }
 
-export function mergeSerializedEmbeds(existingJson: string | undefined, extraEmbed: unknown): string {
-  if (!existingJson) return JSON.stringify([extraEmbed])
-  const parsed: unknown = JSON.parse(existingJson)
-  return JSON.stringify(Array.isArray(parsed) ? [...parsed, extraEmbed] : [extraEmbed])
-}
-
 export async function resolveBotLocalWakes(
   db: Database,
   botUserId: string,

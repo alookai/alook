@@ -432,6 +432,9 @@
     "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:userMatcher:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel-posters.ts:listReadableServerChannelMemberUserIds:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:addChannelPoster:inArray:1"
   },
   {
@@ -499,12 +502,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:listReadableMessageChannelsForUser:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:listReadableServerChannelMemberUserIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:listReadableServerChannelMemberUserIds:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
@@ -702,6 +699,21 @@
     "key": "src/shared/src/db/queries/community/mark.ts:unfollowMarksForUserInChannels:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getBotCoMemberAudienceSplit:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getVisibleBotCoMemberUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:3"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:1"
   },
   {
@@ -720,15 +732,6 @@
     "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:6"
   },
   {
-    "key": "src/shared/src/db/queries/community/member.ts:findRestrictedBotsForPrivateChannelAdd:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:findRestrictedBotsForPrivateChannelAdd:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:findRestrictedBotsForPrivateChannelAdd:inArray:3"
-  },
-  {
     "key": "src/shared/src/db/queries/community/member.ts:findServerMembersByHandles:inArray:1"
   },
   {
@@ -742,12 +745,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:listServerIdsForUsers:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:listUnattendedPrivateChannelsForOwnerBots:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:setAllowBotInPrivateWithoutOwner:values:1"
   },
   {
     "key": "src/shared/src/db/queries/community/members-resolver.ts:resolveScopeMembers:inArray:1"
@@ -981,7 +978,46 @@
     "key": "src/shared/src/db/queries/community/user-profile.ts:buildResourceProfilesQuery:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:buildResourceProfilesQuery:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/user-profile.ts:getProfilesByUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotChannelKeys:inArray:6"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsByUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsForViewer:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsForViewer:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsForViewer:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsForViewer:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsInServer:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/work-thread-channel.ts:listExistingWorkThreadChannelIds:inArray:1"

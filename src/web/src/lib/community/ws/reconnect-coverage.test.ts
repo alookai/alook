@@ -126,7 +126,6 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   channelPermissions: () => communityKeys.channelPermissions("ch_focus"),
   threadParticipants: () => communityKeys.threadParticipants("ch_focus"),
   pins: () => communityKeys.pins("ch_focus"),
-  channelFollowingBots: () => communityKeys.channelFollowingBots("ch_focus"),
   serverFollowingBots: () => communityKeys.serverFollowingBots("srv_b"),
   dmFollowingBots: () => communityKeys.dmFollowingBots(),
   threads: () => communityKeys.threads("ch_focus"),
@@ -407,7 +406,7 @@ describe("community WebSocket reconnect coverage contract", () => {
         client.setQueryData(communityKeys.message("m_opener"), { id: "m_opener" })
         client.setQueryData(communityKeys.channelMembers("ch_focus"), { members: [] })
         client.setQueryData(communityKeys.pins("ch_focus"), { pins: [] })
-        client.setQueryData(communityKeys.channelFollowingBots("ch_focus"), { bots: [] })
+        client.setQueryData(communityKeys.serverFollowingBots("srv_b"), { channels: {} })
         client.setQueryData(communityKeys.threads("ch_focus"), { threads: [] })
         client.setQueryData(communityKeys.inboxMarked(), { marks: [] })
         client.setQueryData(communityKeys.servers(), { servers: [] })

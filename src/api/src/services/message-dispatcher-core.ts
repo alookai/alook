@@ -1,6 +1,6 @@
-import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
+import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, projectCommunityResourceProfile, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { collectAttachmentPiiOwners, groupAttachments } from "./member-dto"
+import { groupAttachments } from "./member-dto"
 import {
   loadApiMessageContext,
   mapMessageForWs,
@@ -18,6 +18,8 @@ export type ApiCommittedMessageRow = Awaited<
 export interface ApiCommittedMessageCore {
   message: NonNullable<ApiCommittedMessageRow>
   channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+  channelIsPrivate?: boolean
+  anchorCreatorId?: string | null
   attachments: Awaited<ReturnType<typeof queries.communityAttachment.listMessageAttachments>>
   clientNonce: Awaited<
     ReturnType<typeof queries.communityMessage.getMessageClientNonceForDelivery>
@@ -259,6 +261,8 @@ export async function loadCommittedMessageCore(
   return {
     message,
     channel,
+    ...(committed?.channelIsPrivate !== undefined ? { channelIsPrivate: committed.channelIsPrivate } : {}),
+    anchorCreatorId: committed?.parentChannel?.creatorId ?? channel.creatorId,
     attachments,
     clientNonce,
     ...(committed?.authorResourceProfile
@@ -338,7 +342,7 @@ export async function resolveAudienceAndWake(
   }
   const notificationSet = new Set(core.notificationUserIds)
   const seenWakeBotIds = new Set<string>()
-  const eligibleWakeCandidates: ApiWakeCandidateRow[] = []
+  let eligibleWakeCandidates: ApiWakeCandidateRow[] = []
   for (const candidate of wakeCandidates) {
     browserExcludedBotUserIds.add(candidate.botUserId)
     if (isSystemMessage) continue
@@ -346,6 +350,45 @@ export async function resolveAudienceAndWake(
     if (!notificationSet.has(candidate.botUserId) || !allowed(candidate.botUserId)) continue
     seenWakeBotIds.add(candidate.botUserId)
     eligibleWakeCandidates.push(candidate)
+  }
+  if (
+    eligibleWakeCandidates.length > 0
+    && core.channel.serverId
+    && core.channelIsPrivate !== false
+    && (core.channelIsPrivate === true || core.channel.categoryId || core.channel.parentChannelId)
+  ) {
+    const anchorId = core.channel.parentChannelId ?? core.channel.id
+    let isPrivate: boolean | undefined = core.channelIsPrivate
+    let anchorCreatorId = core.anchorCreatorId ?? core.channel.creatorId
+    if (isPrivate === undefined) {
+      const [priv, anchor] = await Promise.all([
+        withD1Retry(() => queries.communityChannel.isChannelPrivate(db, anchorId), {
+          route: "message-dispatcher:private-anchor-check",
+        }),
+        core.channel.parentChannelId
+          ? withD1Retry(() => queries.communityChannel.getChannel(db, anchorId), {
+              route: "message-dispatcher:private-anchor-channel",
+            })
+          : Promise.resolve(core.channel),
+      ])
+      isPrivate = priv
+      anchorCreatorId = anchor?.creatorId ?? anchorCreatorId
+    }
+    if (isPrivate) {
+      const blockedBotIds = await withD1Retry(
+        () =>
+          queries.communityMember.findUnattendedPrivateChannelBotIds(db, {
+            serverId: core.channel.serverId!,
+            channelId: anchorId,
+            channelCreatorId: anchorCreatorId ?? null,
+            botUserIds: eligibleWakeCandidates.map((c) => c.botUserId),
+          }),
+        { route: "message-dispatcher:private-unattended-bots" },
+      )
+      if (blockedBotIds.size > 0) {
+        eligibleWakeCandidates = eligibleWakeCandidates.filter((c) => !blockedBotIds.has(c.botUserId))
+      }
+    }
   }
   const wakeBotUserIds = eligibleWakeCandidates.map((candidate) => candidate.botUserId)
   const candidatePushUserIds = uniqueIds([
@@ -384,7 +427,6 @@ export async function hydrateBrowserMessage(
 ): Promise<{
   operationId: CommunityDeliveryOperationId
   messageEvent: MessageDeliveryBatch["messageEvent"]
-  attachmentPiiOwnerById?: Record<string, string>
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
   const canHaveApprovalCards = channel.type === "dm" || channel.type === "work_thread"
@@ -422,7 +464,7 @@ export async function hydrateBrowserMessage(
       message.authorId,
       [],
       () => Promise.resolve(replyTarget ? [replyTarget] : []),
-      { skipEmpty: true, preservePiiMetadataForWsDelivery: true },
+      { skipEmpty: true },
     )
   )(message.channelId)
   const messageInput = {
@@ -447,24 +489,53 @@ export async function hydrateBrowserMessage(
   }
   const allMessages = [messageInput.message, ...(relatedContext.relatedMessages ?? [])]
   const requiredProfileIds = communityMessageProfileIds(allMessages)
-  const profiles =
+  const isGroupDmSurface = !channel.serverId && (channel.type === "group_dm" || channel.type === "thread")
+  let profiles: CommunityResourceProfile[]
+  if (
     core.authorResourceProfile
     && requiredProfileIds.length === 1
     && requiredProfileIds[0] === core.authorResourceProfile.id
-      ? [core.authorResourceProfile]
-      : await readCommunityMessageProfiles(db, allMessages)
+  ) {
+    let authorProfile = core.authorResourceProfile
+    const shouldMaskAuthor =
+      authorProfile.kind === "bot"
+      && (isGroupDmSurface
+        || (Boolean(channel.serverId)
+          && (await queries.communityUserProfile.resolveHiddenBotIdsInServer(db, channel.serverId, [
+            { id: authorProfile.id, isBot: true, ownerUserId: authorProfile.ownerUserId ?? null },
+          ])).has(authorProfile.id)))
+    if (shouldMaskAuthor) {
+      authorProfile = projectCommunityResourceProfile({
+        id: authorProfile.id,
+        name: authorProfile.name,
+        discriminator: authorProfile.discriminator,
+        image: authorProfile.avatar,
+        avatarVersion: authorProfile.avatarVersion,
+        isBot: true,
+        revealBot: false,
+        bannerColor: authorProfile.bannerColor ?? null,
+      })
+    }
+    profiles = [authorProfile]
+  } else {
+    profiles = await readCommunityMessageProfiles(
+      db,
+      allMessages,
+      undefined,
+      channel.serverId
+        ? { viewerId: "", serverId: channel.serverId }
+        : isGroupDmSurface
+          ? { viewerId: "", alwaysHideNonFriends: true }
+          : undefined,
+    )
+  }
   const messageResult = validateCommunityWsEvent({ ...messageInput, profiles }, contract)
   if (!messageResult.ok || messageResult.event.type !== WS_EVENTS.MESSAGE_CREATE) {
     throw new Error("Invalid committed message event")
   }
-  const attachmentPiiOwnerById = collectAttachmentPiiOwners(
-    attachments,
-    relatedContext.attachmentOwnerById,
-  )
   return {
     operationId,
     messageEvent: messageResult.event,
-    ...(attachmentPiiOwnerById ? { attachmentPiiOwnerById } : {}),
   }
 }
 
@@ -473,7 +544,6 @@ export function buildBrowserBatch(
   audience: ApiAudienceAndWakePlan,
   messageEvent: MessageDeliveryBatch["messageEvent"],
   contract: CommunityContract,
-  attachmentPiiOwnerById?: Record<string, string>,
 ): MessageDeliveryBatch {
   const { message, channel, contentUserIds, joinedParticipantUserIds } = core
   const excludeBots = (ids: readonly string[]) =>
@@ -515,6 +585,5 @@ export function buildBrowserBatch(
         }
       : {}),
     ...(parentProjection ? { parentProjection, parentProjectionUserIds } : {}),
-    ...(attachmentPiiOwnerById ? { attachmentPiiOwnerById } : {}),
   }
 }

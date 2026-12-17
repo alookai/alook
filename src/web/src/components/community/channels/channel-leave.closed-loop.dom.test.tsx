@@ -425,7 +425,7 @@ describe("Channel & Thread Leave — real SQLite + Hono DELETE route + UI closed
     fireEvent.click(await screen.findByRole("button", { name: "Leave" }))
     await waitFor(() => expect(deleteStatuses).toContainEqual({ path: "/api/community/channels/priv-solo/members/viewer", status: 409 }))
     expect(toastApiErrorMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: 409, message: "You are the last human member of this private channel — delete the channel instead" }),
+      expect.objectContaining({ status: 409, message: "You are the last remaining member of this private channel — delete the channel instead" }),
       "Failed to leave",
       expect.any(Function),
     )

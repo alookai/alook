@@ -78,7 +78,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       { id: "srv-empty", ownerId: "owner" },
     ]);
     await seedServerMembers(db, [
-      { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner" },
+      { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner", hideMyBots: false },
       { id: "sm-2", serverId: "srv-1", userId: "member", role: "member" },
       { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member" },
       { id: "sm-4", serverId: "srv-empty", userId: "owner", role: "owner" },
@@ -692,7 +692,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       { id: "srv-2", name: "BetaHub", discriminator: "5678", ownerId: "owner" },
     ]);
     await seedServerMembers(db, [
-      { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner", joinedAt: t1 },
+      { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner", hideMyBots: false, joinedAt: t1 },
       { id: "sm-2", serverId: "srv-1", userId: "member", role: "member", joinedAt: t1 },
       { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member", joinedAt: t1 },
       { id: "sm-4", serverId: "srv-2", userId: "member", role: "member", joinedAt: t2 },

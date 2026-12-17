@@ -146,7 +146,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       ]).run();
       await db.insert(communityServer).values({ id: "srv", name: "Studio", ownerId: "owner" }).run();
       await db.insert(communityServerMember).values([
-        { id: "sm-owner", serverId: "srv", userId: "owner", role: "owner" },
+        { id: "sm-owner", serverId: "srv", userId: "owner", role: "owner", hideMyBots: false },
         { id: "sm-member", serverId: "srv", userId: "member", role: "member" },
         { id: "sm-bot", serverId: "srv", userId: "bot", role: "member" },
       ]).run();
@@ -302,7 +302,7 @@ describe("read-only channel allowed posters through real SQLite", () => {
       ]).run();
       await db.insert(communityServer).values({ id: "srv", name: "Studio", ownerId: "owner" }).run();
       await db.insert(communityServerMember).values([
-        { id: "sm-owner", serverId: "srv", userId: "owner", role: "owner" },
+        { id: "sm-owner", serverId: "srv", userId: "owner", role: "owner", hideMyBots: false },
         { id: "sm-member", serverId: "srv", userId: "member", role: "member" },
         { id: "sm-bot", serverId: "srv", userId: "bot", role: "member" },
       ]).run();

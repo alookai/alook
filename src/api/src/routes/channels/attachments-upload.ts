@@ -1,4 +1,4 @@
-import { createLogger, decodePiiAttachmentFiltersHeader, PII_ATTACHMENT_FILTERS_HEADER, serializePiiAttachmentFilters } from "@alook/shared"
+import { createLogger } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
@@ -80,16 +80,6 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
         const rate = await rateLimitPromise
         if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
 
-        const rawPiiFiltersHeader = c.req.header(PII_ATTACHMENT_FILTERS_HEADER) ?? null
-        let piiFiltersJson: string | undefined
-        if (rawPiiFiltersHeader !== null) {
-          const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
-          if (!decoded.ok) {
-            return c.json({ error: "invalid pii filters" }, 400)
-          }
-          piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
-        }
-
         const db = getPrimaryDb(c.env.DB)
         const result = await handleAttachmentUpload(c.req.raw, c.env.COMMUNITY_MEDIA)
         if (!result.ok) return c.json({ error: result.error }, result.status)
@@ -104,7 +94,6 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           width: result.width,
           height: result.height,
           ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-          ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
         })
 
         return c.json({
@@ -154,16 +143,6 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           if (target !== null) return c.json({ error: "missing target query param" }, 400)
         }
 
-        const rawPiiFiltersHeader = c.req.header(PII_ATTACHMENT_FILTERS_HEADER) ?? null
-        let piiFiltersJson: string | undefined
-        if (rawPiiFiltersHeader !== null) {
-          const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
-          if (!decoded.ok) {
-            return c.json({ error: "invalid pii filters" }, 400)
-          }
-          piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
-        }
-
         const result = await handleAttachmentUpload(c.req.raw, c.env.COMMUNITY_MEDIA)
         if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -177,7 +156,6 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           width: result.width,
           height: result.height,
           ...(result.displayMode ? { displayMode: result.displayMode } : {}),
-          ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
         })
 
         return c.json({

@@ -1,4 +1,4 @@
-import { BANNER_COLOR_REGEX, CACHE_REVALIDATE, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseCommunityUserCardRead, parseNameAndTag, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
+import { BANNER_COLOR_REGEX, CACHE_REVALIDATE, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseCommunityUserCardRead, parseNameAndTag, projectCommunityUserFields, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -332,7 +332,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         subject,
         candidates: [persisted.previousObjectKey, persisted.avatarObjectKey],
       })
-      const url = communityBotAvatarUrl(userId, persisted.avatarVersion)
+      const url = communityUserAvatarUrl(userId, persisted.avatarVersion)
       void fanOutIdentityUpdate(fanoutDeps, userId, url, persisted.avatarVersion, actor.ownerUserId)
       return c.json({ url, avatarVersion: persisted.avatarVersion }, 200)
     }
@@ -455,10 +455,17 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const userId = c.req.param("userId")
     if (!userId) return c.json({ error: "missing user id" }, 400)
 
-    const state = await queries.user.getLiveHumanAvatarState(getDb(c.env.DB), userId)
+    const state = await queries.user.getLiveUserAvatarState(getDb(c.env.DB), userId)
     if (!state) return c.json({ error: "not found" }, 404)
+    const validImage =
+      state.image === communityUserAvatarUrl(userId)
+      || (state.isBot && state.image === communityBotAvatarUrl(userId))
+    if (!validImage) return c.json({ error: "not found" }, 404)
 
-    const resolved = resolveAvatarMediaKey({ kind: "human", id: userId }, state)
+    const resolved = resolveAvatarMediaKey(
+      { kind: state.isBot ? "bot" : "human", id: userId },
+      state,
+    )
     if (resolved.kind === "invalid") {
       avatarReadLog.warn("community_user_avatar_state_inconsistent", { stateKind: "invalid_pair" })
       return c.json({ error: "not found" }, 404)
@@ -504,21 +511,50 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     )
     if (!profile) return c.json({ error: "user not found" }, 404)
 
+    const serverId = c.req.query("serverId")?.trim() || null
     const [viewerServerIds, targetServerIds] = await Promise.all([
       queries.communityMember.listMemberServerIds(db, auth.userId),
       queries.communityMember.listMemberServerIds(db, id),
     ])
     const viewerSet = new Set(viewerServerIds)
+    const targetSet = new Set(targetServerIds)
     const mutualServers = targetServerIds.filter((sid) => viewerSet.has(sid)).length
+    let isHiddenBot = false
+    if (profile.identity.kind === "bot" && !profile.identity.ownedByViewer && profile.id !== auth.userId) {
+      if (serverId && (!viewerSet.has(serverId) || !targetSet.has(serverId))) {
+        // Fail closed when caller or target is not a member of the requested serverId!
+        isHiddenBot = true
+      } else {
+        const hiddenBotIds = await queries.communityUserProfile.resolveHiddenBotIdsForViewer(
+          db,
+          auth.userId,
+          [{ id: profile.id, isBot: true, ownerUserId: profile.identity.ownerProfile.id }],
+          serverId ? { serverId, revealToOwner: true } : { revealToOwner: true, preloadedViewerServerIds: viewerServerIds },
+        )
+        isHiddenBot = hiddenBotIds.has(profile.id)
+      }
+    }
     const includeRuntime = c.req.raw.headers.get("x-alook-profile-runtime") === "1"
-    const identity =
-      profile.identity.kind === "bot" && !includeRuntime
+    const projected = projectCommunityUserFields({
+      id: profile.id,
+      isBot: profile.identity.kind === "bot",
+      revealBot: profile.identity.kind === "bot" && !isHiddenBot,
+      image: profile.image,
+      avatarVersion: profile.avatarVersion,
+      aboutMe: profile.aboutMe,
+      bannerColor: profile.bannerColor,
+      statusEmoji: profile.statusEmoji,
+      statusText: profile.statusText,
+    })
+    const identity = projected.isBot && profile.identity.kind === "bot"
+      ? !includeRuntime
         ? {
             kind: "bot" as const,
             ownerProfile: profile.identity.ownerProfile,
             ownedByViewer: profile.identity.ownedByViewer,
           }
         : profile.identity
+      : ({ kind: "human" as const })
 
     return c.json(
       parseCommunityUserCardRead(
@@ -526,13 +562,13 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
           id: profile.id,
           name: profile.name,
           discriminator: profile.discriminator,
-          image: canonicalCommunityUserImage(profile.id, profile.image, profile.avatarVersion),
+          image: projected.avatar,
           avatarVersion: profile.avatarVersion,
-          aboutMe: profile.aboutMe,
-          bannerColor: profile.bannerColor,
+          aboutMe: projected.aboutMe,
+          bannerColor: projected.bannerColor,
           mutualServers,
-          statusEmoji: profile.statusEmoji,
-          statusText: profile.statusText,
+          statusEmoji: projected.statusEmoji,
+          statusText: projected.statusText,
           ...identity,
         },
         id,

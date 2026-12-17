@@ -1,4 +1,4 @@
-import { CACHE_REVALIDATE, communityBotAvatarUrl, createLogger } from "@alook/shared"
+import { CACHE_REVALIDATE, communityBotAvatarUrl, communityUserAvatarUrl, createLogger } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -21,6 +21,7 @@ const PRIVATE_NO_STORE = "private, no-store"
 
 export const botsAvatarRoutes = new Hono<AppEnv>()
   .get("/:id/avatar", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
     const botId = c.req.param("id")
     if (!botId) return c.json({ error: "missing bot id" }, 400)
 
@@ -28,7 +29,21 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
     const state = await withD1Retry(() => queries.communityBot.getLiveBotAvatar(db, botId), {
       route: "community/bots/avatar:get",
     })
-    if (!state || state.image !== communityBotAvatarUrl(botId)) {
+    if (
+      !state
+      || (state.image !== communityBotAvatarUrl(botId)
+        && state.image !== communityUserAvatarUrl(botId))
+    ) {
+      return c.json({ error: "not found" }, 404)
+    }
+    const hiddenBotIds = await withD1Retry(
+      () =>
+        queries.communityUserProfile.resolveHiddenBotIdsForViewer(db, authUser.userId, [
+          { id: botId, isBot: true, ownerUserId: state.ownerUserId },
+        ]),
+      { route: "community/bots/avatar:visibility" },
+    )
+    if (hiddenBotIds.has(botId)) {
       return c.json({ error: "not found" }, 404)
     }
 
@@ -44,7 +59,7 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
         return new Response(null, {
           status: 307,
           headers: {
-            Location: communityBotAvatarUrl(botId, resolved.version),
+            Location: communityUserAvatarUrl(botId, resolved.version),
             "Cache-Control": PRIVATE_NO_STORE,
           },
         })
@@ -53,7 +68,7 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
       return new Response(null, {
         status: 307,
         headers: {
-          Location: communityBotAvatarUrl(botId),
+          Location: communityUserAvatarUrl(botId),
           "Cache-Control": PRIVATE_NO_STORE,
         },
       })
@@ -105,7 +120,7 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
       },
     )
 
-    const url = communityBotAvatarUrl(botId, persisted.avatarVersion)
+    const url = communityUserAvatarUrl(botId, persisted.avatarVersion)
     void fanOutBotIdentityUpdate(
       makeFanoutDeps(c, db),
       botId,

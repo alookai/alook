@@ -5,7 +5,7 @@ import { flattenError } from "zod"
 import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
 import { broadcastToUser } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { fanOutToChannel } from "../../services/fanout"
+import { broadcastToUserSafe } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
 import type { AppEnv } from "../../types"
 import { runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
@@ -270,7 +270,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
     const fanoutDeps = { db, env: c.env }
     const fanoutTasks = cleared.clearedChannelIds.map(
       (channelId) => () =>
-        fanOutToChannel(fanoutDeps, channelId, {
+        broadcastToUserSafe(fanoutDeps, daemon.userId, {
           type: WS_EVENTS.BOT_FOLLOW_UPDATE,
           channelId,
           serverId: cleared.serverIdByChannelId.get(channelId) ?? null,

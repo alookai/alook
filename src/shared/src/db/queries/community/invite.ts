@@ -159,6 +159,7 @@ export async function useInvite(
           role: sql<string>`${"member"}`.as("role"),
           joinedAt: sql<string>`${joinedAt}`.as("joined_at"),
           allowBotInPrivateWithoutOwner: sql<number>`0`.as("allow_bot_in_private_without_owner"),
+          hideMyBots: sql<number>`1`.as("hide_my_bots"),
         })
         .from(communityServerInvite)
         .where(

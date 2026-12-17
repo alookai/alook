@@ -1636,6 +1636,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/settings/server-bot-privacy-panel.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-server-bot-privacy--desktop-light",
+        "region": "Server Settings → Personal → Bot privacy panel with Hide my bots (default on) and private-channel opt-in switches."
+      }
+    ],
+    "reason": "The authored story mounts ServerBotPrivacyView directly in the Server Settings shell across desktop light, desktop dark, and 390px mobile viewports."
+  },
   "src/web/src/components/community/settings/server-settings-channels.tsx": {
     "kind": "direct",
     "examples": [
@@ -1962,19 +1972,11 @@
     "kind": "composition",
     "examples": [
       {
-        "story": "web-business-channel-following-bots--channel-three-bots",
-        "region": "ChannelHeader toggle button and hanging FollowingBotsTray with running and idle bots"
-      },
-      {
-        "story": "web-business-channel-following-bots--twenty-bots-scale",
-        "region": "20-bot dense responsive grid with All / Running filter and scrollable tray"
-      },
-      {
-        "story": "web-business-channel-following-bots--dm-header-shelf",
-        "region": "DmHeader toggle button and hanging FollowingBotsTray composition"
+        "story": "web-business-conversation-headers--desktop-default",
+        "region": "Sidebar ChannelRowFollowingBots indicator showing the viewer's own running bots"
       }
     ],
-    "reason": "The authored stories mount FollowingBotsToggleButton and FollowingBotsTray inside real ChannelHeader, DmHeader, and ConversationSurface compositions."
+    "reason": "The authored story mounts DmFollowingBotsProvider and ChannelRowFollowingBots inside the real sidebar composition."
   },
   "src/web/src/components/community/channels/channel-header.tsx": {
     "kind": "composition",
@@ -3004,16 +3006,6 @@
       {
         "story": "web-business-full-message-markdown--rich",
         "region": "GitHub link in actual markdown renderer"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/messages/markdown/redacted-content.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-full-message-markdown--rich",
-        "region": "Full markdown plugin/redacted code integration; no independent renderer outside message body"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

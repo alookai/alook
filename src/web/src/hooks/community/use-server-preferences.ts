@@ -15,6 +15,7 @@ type UnattendedPrivateChannel = {
 export type ServerMyPreferences = {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
+  hideMyBots: boolean
   unattendedPrivateChannels: UnattendedPrivateChannel[]
   memberOwnedBotIds?: string[]
 }
@@ -22,6 +23,7 @@ export type ServerMyPreferences = {
 export type UpdateServerMyPreferencesResponse = {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
+  hideMyBots: boolean
   joinedChannels: UnattendedPrivateChannel[]
 }
 
@@ -45,16 +47,23 @@ export function useUpdateServerMyPreferences() {
   return useMutation<
     UpdateServerMyPreferencesResponse,
     Error,
-    { serverId: string; allowBotInPrivateWithoutOwner: boolean }
+    { serverId: string; allowBotInPrivateWithoutOwner?: boolean; hideMyBots?: boolean }
   >({
-    mutationFn: async ({ serverId, allowBotInPrivateWithoutOwner }) => {
+    mutationFn: async ({ serverId, allowBotInPrivateWithoutOwner, hideMyBots }) => {
       const { token } = origin.begin()
+      const payload: { allowBotInPrivateWithoutOwner?: boolean; hideMyBots?: boolean } = {}
+      if (allowBotInPrivateWithoutOwner !== undefined) {
+        payload.allowBotInPrivateWithoutOwner = allowBotInPrivateWithoutOwner
+      }
+      if (hideMyBots !== undefined) {
+        payload.hideMyBots = hideMyBots
+      }
       return origin.request<UpdateServerMyPreferencesResponse>(
         token,
         `/api/community/servers/${encodeURIComponent(serverId)}/my-preferences`,
         {
           method: "PATCH",
-          body: JSON.stringify({ allowBotInPrivateWithoutOwner }),
+          body: JSON.stringify(payload),
         },
       )
     },
@@ -64,12 +73,14 @@ export function useUpdateServerMyPreferences() {
         (current) => ({
           serverId: data.serverId,
           allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-          unattendedPrivateChannels: [],
+          hideMyBots: data.hideMyBots,
+          unattendedPrivateChannels: current?.unattendedPrivateChannels ?? [],
           memberOwnedBotIds: current?.memberOwnedBotIds ?? [],
         }),
       )
       void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
       void queryClient.invalidateQueries({ queryKey: communityKeys.server(data.serverId), exact: true })
+      void queryClient.invalidateQueries({ queryKey: communityKeys.members(data.serverId) })
       invalidateChannelAddableMembersForServer(queryClient, data.serverId)
     },
   })

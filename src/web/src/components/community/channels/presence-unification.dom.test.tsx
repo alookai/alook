@@ -14,7 +14,7 @@ import { tid } from "@/lib/community/testids"
 import { friendsPresenceQueryFn } from "@/hooks/community/use-friends"
 import { usePresence } from "@/hooks/community/use-server-panels"
 import { DmHeader } from "./dm/dm-header"
-import { FollowingBotsTray } from "./channel-following-bots"
+import { ChannelRowFollowingBots } from "./channel-following-bots"
 import { useGroupDmView } from "./dm/use-group-dm-view"
 import { MemberList } from "../members/member-list"
 
@@ -167,10 +167,9 @@ describe("presence unification across DM, group_dm, Following Bots, and server s
       <>
         <ConnectedIdleBotDmHeader />
         <GroupDmMembersHarness />
-        <FollowingBotsTray
-          id="tray-idle"
-          open
-          bots={[{
+        <ChannelRowFollowingBots
+          channelId="gdm_1"
+          previewBots={[{
             id: "bot_idle",
             name: "IdleBot",
             discriminator: "0002",
@@ -178,12 +177,6 @@ describe("presence unification across DM, group_dm, Following Bots, and server s
             running: false,
             lastActivityAt: "2026-12-07T09:00:00.000Z",
           }]}
-          runningCount={0}
-          showCount
-          loading={false}
-          error={false}
-          onFilterChange={() => {}}
-          onClose={() => {}}
         />
       </>,
       { wrapper: providerFor(owner) },
@@ -209,11 +202,8 @@ describe("presence unification across DM, group_dm, Following Bots, and server s
       expect(offlineRow.querySelector('[data-presence="offline"]')).not.toBeNull()
     })
 
-    // 3. Following Bots tray keeps the connected idle bot in Idle (not Running).
-    const tray = view.getByTestId(tid.followingBotsTray)
-    expect(tray.textContent).toContain("Running 0")
-    expect(tray.textContent).toContain("Idle 1")
-    expect(tray.textContent).toContain("IdleBot")
+    // 3. Sidebar ChannelRowFollowingBots hides the connected idle bot (not Running).
+    expect(view.queryByTestId(tid.channelRowFollowingBots("gdm_1"))).toBeNull()
   })
 
   it("reconciles offline users when returning to a server after switching away", async () => {

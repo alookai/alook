@@ -346,7 +346,7 @@ export async function handleActivityFrame(
           statusEmoji: preset.emoji,
           statusText: preset.text,
           isBot: true,
-        })
+        }, { ownerUserId: identity.userId })
         return
       }
       const statements: D1PreparedStatement[] = []
@@ -419,7 +419,7 @@ export async function handleActivityFrame(
           statusEmoji: preset.emoji,
           statusText: preset.text,
           isBot: true,
-        })
+        }, { ownerUserId: identity.userId })
       }
     },
   })

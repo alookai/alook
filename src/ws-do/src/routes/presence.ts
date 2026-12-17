@@ -112,6 +112,7 @@ export async function handleBatchPresence(ctx: RouterContext): Promise<Response 
   })
 
   online.push(...humanCheck.online)
+  online.sort()
   let staleCount = humanCheck.staleCount
   if (botLookup.stale) {
     // When D1 bot presence lookup degraded, any ID absent from user WS DOs may
@@ -120,6 +121,7 @@ export async function handleBatchPresence(ctx: RouterContext): Promise<Response 
   } else {
     offline.push(...humanCheck.offline)
   }
+  offline.sort()
 
   const offlineCount = offline.length
 

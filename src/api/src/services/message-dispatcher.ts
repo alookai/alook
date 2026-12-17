@@ -358,7 +358,6 @@ async function runCommittedMessageDispatch(
         audience,
         browser.messageEvent,
         contract,
-        browser.attachmentPiiOwnerById,
       )
       await sendMessageDeliveryBatch(deps.env, browserBatch, browser.operationId)
       return {

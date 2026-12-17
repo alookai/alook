@@ -9,8 +9,6 @@ import type { CommunityWsDispatchContext } from "./handler-context"
 import {
   applyBotFollowUpdateToCache,
   removeFollowingBotFromCache,
-  syncChannelFollowingBotsToSidebarCaches,
-  type ChannelFollowingBotsResponse,
   type SidebarFollowingBotsResponse,
 } from "@/hooks/community/use-channel-following-bots"
 
@@ -135,16 +133,6 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
         }],
       },
     })
-    owner.client.setQueryData<ChannelFollowingBotsResponse>(communityKeys.channelFollowingBots("th_gdm_1"), {
-      bots: [{
-        id: "peer_1",
-        name: "PeerBot",
-        discriminator: "0001",
-        avatar: "",
-        running: true,
-        lastActivityAt: "2026-12-07T00:02:00.000Z",
-      }],
-    })
 
     // 2. Non-viewer removal from parent group_dm cascades to child thread notify + following-bot caches.
     await dispatchCommunityWsEvents([{
@@ -157,7 +145,6 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
     }], context)
 
     expect(owner.registry.collections.channelMemberships.get(channelMembershipKey("th_gdm_1", "peer_1", "notify"))).toBeUndefined()
-    expect(owner.client.getQueryData<ChannelFollowingBotsResponse>(communityKeys.channelFollowingBots("th_gdm_1"))?.bots).toEqual([])
     expect(owner.client.getQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots())?.channels.th_gdm_1).toBeUndefined()
 
     // 3. Viewer removal from parent group_dm cascades revocation to child side thread!
@@ -197,7 +184,6 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
       pending: false,
     })
     owner.client.setQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots(), { channels: {} })
-    owner.client.setQueryData<ChannelFollowingBotsResponse>(communityKeys.channelFollowingBots("th_gdm_bot"), { bots: [] })
 
     const bot = {
       id: "bot_1",
@@ -207,7 +193,15 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
       lastActivityAt: "2026-12-07T00:05:00.000Z",
     }
 
-    syncChannelFollowingBotsToSidebarCaches(owner.client, "th_gdm_bot", [bot])
+    applyBotFollowUpdateToCache(owner.client, {
+      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+      serverId: null,
+      channelId: "th_gdm_bot",
+      botId: "bot_1",
+      state: "following",
+      updatedAt: "2026-12-07T00:05:00.000Z",
+      bot: { id: "bot_1", name: "HelperBot", discriminator: "0042", avatar: "" },
+    })
     expect(owner.client.getQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots())?.channels.th_gdm_bot).toEqual([bot])
 
     applyBotFollowUpdateToCache(owner.client, {
@@ -220,8 +214,10 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
     })
     expect(owner.client.getQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots())?.channels.th_gdm_bot).toBeUndefined()
 
-    owner.client.setQueryData<ChannelFollowingBotsResponse>(communityKeys.channelFollowingBots("th_gdm_bot"), { bots: [bot] })
+    owner.client.setQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots(), {
+      channels: { th_gdm_bot: [bot] },
+    })
     removeFollowingBotFromCache(owner.client, "bot_1", { serverId: null })
-    expect(owner.client.getQueryData<ChannelFollowingBotsResponse>(communityKeys.channelFollowingBots("th_gdm_bot"))?.bots).toEqual([])
+    expect(owner.client.getQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots())?.channels.th_gdm_bot).toBeUndefined()
   })
 })

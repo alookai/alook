@@ -4,7 +4,7 @@ import type { Context } from "hono"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { fanOutToChannel, type ApiFanoutDeps } from "../../services/fanout"
+import { broadcastToUserSafe, type ApiFanoutDeps } from "../../services/fanout"
 import {
   listForumTagsForActor,
   listReactionsForActor,
@@ -174,6 +174,7 @@ async function syncMarkChannelFollow(
   c: Context<AppEnv>,
   args: {
     botId: string
+    ownerUserId: string
     scope: Awaited<ReturnType<typeof resolveMarkFollowScope>>
     resetBackoff: boolean
   },
@@ -205,7 +206,7 @@ async function syncMarkChannelFollow(
           .getFollowingBotPublicProfile(db, args.botId)
           .catch(() => null)
         const bot = buildFollowingBotSnapshot(profile)
-        await fanOutToChannel(fanoutDeps, args.scope.channelId, {
+        await broadcastToUserSafe(fanoutDeps, args.ownerUserId, {
           type: WS_EVENTS.BOT_FOLLOW_UPDATE,
           channelId: args.scope.channelId,
           serverId: args.scope.serverId,
@@ -242,7 +243,7 @@ async function syncMarkChannelFollow(
       botId: args.botId,
       channelId: args.scope.channelId,
     })
-    void fanOutToChannel(fanoutDeps, args.scope.channelId, {
+    void broadcastToUserSafe(fanoutDeps, args.ownerUserId, {
       type: WS_EVENTS.BOT_FOLLOW_UPDATE,
       channelId: args.scope.channelId,
       serverId: args.scope.serverId,
@@ -405,6 +406,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     if (action === "remove") {
       const follow = await syncMarkChannelFollow(fanoutDeps, c, {
         botId: agentActor.userId,
+        ownerUserId: agentActor.ownerUserId,
         scope,
         resetBackoff: false,
       })
@@ -429,6 +431,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
         syncMarkChannelFollow(fanoutDeps, c, {
           botId: agentActor.userId,
+          ownerUserId: agentActor.ownerUserId,
           scope,
           resetBackoff,
         }),
@@ -452,6 +455,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const resetBackoff = following && (!prevMark || !prevMark.following)
     const follow = await syncMarkChannelFollow(fanoutDeps, c, {
       botId: agentActor.userId,
+      ownerUserId: agentActor.ownerUserId,
       scope,
       resetBackoff,
     })

@@ -61,6 +61,7 @@ export async function readCommunityResourceBundle(
       threadIds: readonly string[]
       onUnreadThreadIds: (ids: Set<string>) => void
     }
+    alwaysHideNonFriendBots?: boolean
   },
 ): Promise<CommunityResourceBundle> {
   const channelIds = new Set(input.channelIds)
@@ -147,6 +148,19 @@ export async function readCommunityResourceBundle(
       }
     | undefined
 
+  const allChannelsInSingleServer =
+    requestedServerIds.length === 1
+    && channels.every((ch) => ch.serverId === requestedServerIds[0])
+  const profileServerId =
+    !input.alwaysHideNonFriendBots && allChannelsInSingleServer && dmIds.length === 0
+      ? requestedServerIds[0]
+      : null
+  const profileMask = {
+    viewerId,
+    serverId: profileServerId,
+    alwaysHideNonFriends: input.alwaysHideNonFriendBots,
+  }
+
   if (canSidebarBatch && input.sidebarHydration) {
     const batched = await withD1Retry(
       () =>
@@ -185,6 +199,8 @@ export async function readCommunityResourceBundle(
       categoryIds,
       dmIds,
       initialProfileIds,
+      profileServerId,
+      alwaysHideNonFriendBots: input.alwaysHideNonFriendBots,
       ...(allMessagesPrefetched
         ? {
             contextMessageIds: prefetchedRequestedMessages.map((row) => row.id),
@@ -237,7 +253,7 @@ export async function readCommunityResourceBundle(
       dmIds.length
         ? queries.communityDm.listOtherDmAccessMembers(db, viewerId, dmIds)
         : Promise.resolve([]),
-      readCommunityResourceProfiles(db, initialProfileIds),
+      readCommunityResourceProfiles(db, initialProfileIds, profileMask),
     ])
     const fetchedMsgById = new Map(fetchedMessages.map((row) => [row.id, row] as const))
     messageRows = allMessagesPrefetched
@@ -322,7 +338,9 @@ export async function readCommunityResourceBundle(
     ]),
   ].filter((id) => !requestedProfileSet.has(id))
   const extraProfiles =
-    extraProfileIds.length > 0 ? await readCommunityResourceProfiles(db, extraProfileIds) : []
+    extraProfileIds.length > 0
+      ? await readCommunityResourceProfiles(db, extraProfileIds, profileMask)
+      : []
   const profiles =
     extraProfiles.length > 0
       ? [...new Map([...initialProfiles, ...extraProfiles].map((row) => [row.id, row])).values()]

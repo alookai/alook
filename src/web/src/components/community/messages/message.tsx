@@ -620,7 +620,6 @@ function useMessageRowView({
               <WorkTurnBlocks
                 messageId={m.id}
                 authorId={m.authorId}
-                piiSpans={m.piiSpans}
                 onOpenProfile={onOpenProfile}
                 perspective={
                   viewerUserId
@@ -643,7 +642,6 @@ function useMessageRowView({
                     messageId={m.id}
                     authorId={m.authorId}
                     text={visibleContent}
-                    piiSpans={m.piiSpans}
                     attachments={m.attachments}
                     onOpenProfile={onOpenProfile}
                     perspective={
@@ -686,7 +684,6 @@ function useMessageRowView({
                   authorAvatar={authorAvatar}
                   createdAt={m.createdAt}
                   messagePreview={m.decisionCard || m.botError ? messagePreviewText(m) : visibleContent}
-                  piiSpans={m.decisionCard || m.botError ? undefined : m.piiSpans}
                   attachments={m.attachments}
                   onOpenProfile={readOnly ? undefined : onOpenProfile}
                   perspective={

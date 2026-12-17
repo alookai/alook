@@ -462,7 +462,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(tableScroll).toHaveAttribute("data-scroll-fade-y", "bottom")
     expect(tableScroll).toHaveAttribute("data-scroll-fade-x", "right")
 
-    // 2. Regular code block matches thin-scrollbar selector; redacted code block uses ScrollArea and is excluded.
+    // 2. Both regular code blocks match thin-scrollbar selector.
     const allCodeBodies = Array.from(
       view!.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]'),
     )
@@ -471,14 +471,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     const nativeCodeBodies = Array.from(
       view!.container.querySelectorAll<HTMLElement>(CODE_BODY_SCROLL_SELECTOR),
     )
-    expect(nativeCodeBodies).toHaveLength(1)
-
-    const scrollAreaCodeBody = allCodeBodies.find(
-      (node) => node.getAttribute("data-slot") === "scroll-area-viewport",
-    )
-    expect(scrollAreaCodeBody).toBeDefined()
-    expect(scrollAreaCodeBody).toHaveClass("scrollbar-none")
-    expect(scrollAreaCodeBody!.matches(CODE_BODY_SCROLL_SELECTOR)).toBe(false)
+    expect(nativeCodeBodies).toHaveLength(2)
 
     // Scroll-fade still works on the regular code block.
     Object.defineProperties(nativeCodeBodies[0]!, {
@@ -545,8 +538,5 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     )
     expect(codeBlocks).toHaveLength(2)
     expect(codeBlocks.every((block) => block.matches('[data-streamdown="code-block"]'))).toBe(true)
-    const redactedBlock = codeBlocks[1]!
-    expect(redactedBlock.style.contentVisibility).toBe("visible")
-    expect(redactedBlock.style.containIntrinsicSize).toBe("none")
   })
 })

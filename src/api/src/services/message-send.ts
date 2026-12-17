@@ -55,6 +55,7 @@ async function humanMessageConfirmation(
   },
   status: number,
   prefetchedAuthorProfile?: CommunityResourceProfile,
+  profileMask?: { viewerId: string; serverId?: string | null },
 ): Promise<Response> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
   const allMessages = [message, ...(payload.relatedMessages ?? [])]
@@ -64,7 +65,7 @@ async function humanMessageConfirmation(
     && requiredProfileIds.length === 1
     && requiredProfileIds[0] === prefetchedAuthorProfile.id
       ? [prefetchedAuthorProfile]
-      : await readCommunityMessageProfiles(db, allMessages)
+      : await readCommunityMessageProfiles(db, allMessages, undefined, profileMask)
   return Response.json(
     CommunityMessagePostedSchema.parse({
       contractVersion: contract,
@@ -217,6 +218,7 @@ export async function handleHumanSend(
       },
       created.deduped ? 200 : 201,
       created.deduped ? undefined : created.authorResourceProfile,
+      { viewerId: userId, serverId: target.serverId },
     )
   }
 
@@ -249,6 +251,8 @@ export async function handleHumanSend(
         deduped: true,
       },
       200,
+      undefined,
+      { viewerId: userId, serverId: resolved.value.access.channel?.serverId ?? null },
     )
   }
 
@@ -315,6 +319,7 @@ export async function handleHumanSend(
     },
     201,
     result.deduped ? undefined : result.authorResourceProfile,
+    { viewerId: userId, serverId: resolvedChannel?.serverId ?? null },
   )
 }
 
@@ -365,5 +370,6 @@ export async function sendHumanForwardedMessage(
     { ...mapped, deduped: created.deduped },
     created.deduped ? 200 : 201,
     created.deduped ? undefined : created.authorResourceProfile,
+    { viewerId: params.authorId, serverId: "serverId" in params.target ? params.target.serverId : null },
   )
 }

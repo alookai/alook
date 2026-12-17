@@ -45,6 +45,13 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.user,
         getUsersByIds: (...args: unknown[]) => mockGetUsersByIds(...args),
         getLiveHumanAvatarState: (...args: unknown[]) => mockGetLiveHumanAvatarState(...args),
+        getLiveUserAvatarState: async (db: unknown, userId: string) => {
+          const isBot = userId.startsWith("b_")
+          const state = isBot
+            ? await mockGetLiveBotAvatar(db, userId)
+            : await mockGetLiveHumanAvatarState(db, userId)
+          return state ? { ...state, isBot } : null
+        },
       },
       communityBot: {
         ...actual.queries.communityBot,

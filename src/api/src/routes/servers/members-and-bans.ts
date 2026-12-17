@@ -1,11 +1,11 @@
-import { ASSIGNABLE_ROLES, canonicalCommunityUserImage, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, formatHandle, isAssignableRole, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, WS_EVENTS } from "@alook/shared"
+import { ASSIGNABLE_ROLES, canonicalCommunityUserImage, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, formatHandle, isAssignableRole, isHiddenServerBotRow, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, pickMaskedBotStatus, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastToUserSafe,
-  fanOutToChannel,
+  fanOutBotFollowUnfollowed,
   fanOutToServerMembers,
   publishServerMemberLeaves,
 } from "../../services/fanout"
@@ -186,12 +186,15 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
         page.members.map((r) => r.userId),
         serverId,
       )
-      const members = page.members.map((r) => ({
-        handle: formatHandle(r.userName ?? "", r.discriminator ?? "0000"),
-        role: r.role ?? "member",
-        online: onlineSet.has(r.userId),
-        status: toMemberStatus(r),
-      }))
+      const members = page.members.map((r) => {
+        const masked = isHiddenServerBotRow(r) ? pickMaskedBotStatus(r.userId) : null
+        return {
+          handle: formatHandle(r.userName ?? "", r.discriminator ?? "0000"),
+          role: r.role ?? "member",
+          online: onlineSet.has(r.userId),
+          status: toMemberStatus(masked ?? r),
+        }
+      })
       const cursorOut = page.cursor ? `${page.cursor.joinedAt}|${page.cursor.id}` : undefined
       return c.json({ members, hasMore: page.hasMore, cursor: cursorOut }, 200)
     }
@@ -436,17 +439,9 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
               }),
           ]
         : []),
-      ...removedFollows.map(
-        (follow) => () =>
-          fanOutToChannel(fanoutDeps, follow.channelId, {
-            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-            channelId: follow.channelId,
-            serverId: follow.serverId,
-            botId: follow.botId,
-            state: "unfollowed",
-            updatedAt,
-          }),
-      ),
+      ...(removedFollows.length > 0
+        ? [() => fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)]
+        : []),
     ])
 
     return c.body(null, 204)
@@ -469,7 +464,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       discriminator: row.userDiscriminator ?? "0000",
       avatar: canonicalCommunityUserImage(row.userId, row.userImage, row.userAvatarVersion),
       avatarVersion: row.userAvatarVersion ?? 0,
-      isBot: row.userIsBot === true,
+      isBot: row.userIsBot === true && row.ownerHideMyBots === false,
       reason: row.reason,
       bannedBy: row.bannedBy,
       bannedByName: row.bannedByName ?? "Deleted user",
@@ -528,6 +523,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     }
 
     const targetIsBot = targetUser.isBot === true
+    const hiddenBanBots = targetIsBot
+      ? await queries.communityUserProfile.resolveHiddenBotIdsInServer(db, serverId, [
+          { id: targetUser.id, isBot: true, ownerUserId: targetUser.ownerUserId },
+        ])
+      : new Set<string>()
     const botIdsToCascade = targetIsBot
       ? []
       : await queries.communityMember.listOwnerBotsInServer(db, serverId, targetUserId)
@@ -555,17 +555,9 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
               }),
           ]
         : []),
-      ...result.removedBotFollows.map(
-        (follow) => () =>
-          fanOutToChannel(fanoutDeps, follow.channelId, {
-            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-            channelId: follow.channelId,
-            serverId: follow.serverId,
-            botId: follow.botId,
-            state: "unfollowed",
-            updatedAt,
-          }),
-      ),
+      ...(result.removedBotFollows.length > 0
+        ? [() => fanOutBotFollowUnfollowed(fanoutDeps, result.removedBotFollows, updatedAt)]
+        : []),
     ])
 
     return c.json(
@@ -580,7 +572,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
             targetUser.avatarVersion,
           ),
           avatarVersion: targetUser.avatarVersion ?? 0,
-          isBot: targetIsBot,
+          isBot: targetIsBot && !hiddenBanBots.has(targetUser.id),
           reason: result.ban.reason,
           bannedBy: result.ban.bannedBy,
           createdAt: result.ban.createdAt,

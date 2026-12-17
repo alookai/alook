@@ -1,4 +1,4 @@
-import { canManageServer, canonicalCommunityUserImage, CommunityResourceWsEventSchema, evaluateChannelCapability, isChannelPermission, isGroupDm, isThread, isUniqueConstraintError, normalizeChannelPostingPolicy, resolveChannelPermission, WS_EVENTS } from "@alook/shared"
+import { canManageServer, canonicalCommunityUserImage, CommunityResourceWsEventSchema, evaluateChannelCapability, isChannelPermission, isGroupDm, isHiddenServerBotRow, isThread, isUniqueConstraintError, normalizeChannelPostingPolicy, resolveChannelPermission, WS_EVENTS } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -9,7 +9,12 @@ import {
 } from "../../services/attention-resources"
 import { requirePinnableSurface } from "../../services/channel-write-guard"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "../../services/fanout"
+import {
+  fanOutBotFollowUnfollowed,
+  fanOutToChannel,
+  fanOutToServerMembers,
+  fanOutToUsers,
+} from "../../services/fanout"
 import {
   requireChannelAccess,
   requireChannelMember,
@@ -65,7 +70,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
         avatar: canonicalCommunityUserImage(row.userId, row.image, row.avatarVersion ?? 0) ?? "",
         avatarVersion: row.avatarVersion ?? 0,
         role: row.role,
-        kind: row.isBot && row.ownerUserId === userId ? ("bot" as const) : ("human" as const),
+        kind:
+          row.isBot && row.ownerHideMyBots === false && row.ownerUserId === userId
+            ? ("bot" as const)
+            : ("human" as const),
         addedBy: row.addedBy,
         addedAt: row.addedAt,
       })),
@@ -120,7 +128,8 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     if (!targetMember) return c.json({ error: "user is not a member of this server" }, 404)
 
     const targetIsBot = Boolean(targetMember.userIsBot)
-    if (!targetIsBot && canManageServer(targetMember.role)) {
+    const targetIsVisibleBot = targetIsBot && !isHiddenServerBotRow(targetMember)
+    if (!targetIsVisibleBot && canManageServer(targetMember.role)) {
       return c.json({ error: "admins and owners always have full write permission" }, 400)
     }
 
@@ -174,17 +183,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     }
 
     if (result.removedFollows.length > 0) {
-      const now = new Date().toISOString()
-      for (const follow of result.removedFollows) {
-        void fanOutToChannel(fanoutDeps, follow.channelId, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: follow.botId,
-          state: "unfollowed",
-          updatedAt: now,
-        })
-      }
+      void fanOutBotFollowUnfollowed(fanoutDeps, result.removedFollows, new Date().toISOString())
     }
 
     return c.json({
@@ -233,13 +232,15 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     ])
     const targetMember = targetMembers[0]
     const targetIsBot = Boolean(targetMember?.userIsBot)
+    const hideImplicitDefault = Boolean(targetMember && isHiddenServerBotRow(targetMember))
+    const effectiveIsBot = targetIsBot && !hideImplicitDefault
     const resultingPermission = targetMember
       ? resolveChannelPermission(
           {
             postingPolicy: channel.postingPolicy,
             botDefaultPermission: channel.botDefaultPermission,
           },
-          { userId: targetUserId, role: targetMember.role, isBot: targetIsBot },
+          { userId: targetUserId, role: targetMember.role, isBot: effectiveIsBot },
           null,
         )
       : "none"
@@ -247,7 +248,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
       channelId: channel.id,
       userId: targetUserId,
-      targetIsBot,
+      targetIsBot: effectiveIsBot,
       resultingPermission,
     })
     if (!cleared.removed) return c.json({ error: "permission override not found" }, 404)
@@ -257,7 +258,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       serverId: channel.serverId,
       channelId: channel.id,
       userId: targetUserId,
-      permission: resultingPermission === "none" ? "none" : null,
+      permission: !hideImplicitDefault && resultingPermission === "none" ? "none" : null,
     })
     if (access.value.isPrivate) {
       await fanOutToChannel(fanoutDeps, channel.id, permEvent)
@@ -284,17 +285,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     }
 
     if (cleared.removedFollows.length > 0) {
-      const now = new Date().toISOString()
-      for (const follow of cleared.removedFollows) {
-        void fanOutToChannel(fanoutDeps, follow.channelId, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: follow.botId,
-          state: "unfollowed",
-          updatedAt: now,
-        })
-      }
+      void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
     }
 
     return c.json({
@@ -362,6 +353,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       : undefined
     const resources = await readCommunityResourceBundle(db, userId, {
       channelIds: [channelId],
+      ...(channelRow?.serverId ? { serverIds: [channelRow.serverId] } : {}),
       messageIds: pins.map((row) => row.id),
       ...(prefetchedChannels ? { prefetchedChannels } : {}),
       ...(prefetchedMessages ? { prefetchedMessages } : {}),
@@ -383,10 +375,11 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       return c.json({ error: "channel not found" }, 404)
     }
 
+    if (!access.ok) return c.json({ error: access.error }, access.status)
+
     const pinnable = requirePinnableSurface(channel.type)
     if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
 
-    if (!access.ok) return c.json({ error: access.error }, access.status)
     if (!canManageServer(access.value.member.role)) {
       return c.json({ error: "admin permission required" }, 403)
     }
@@ -436,10 +429,11 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       return c.json({ error: "channel not found" }, 404)
     }
 
+    if (!access.ok) return c.json({ error: access.error }, access.status)
+
     const pinnable = requirePinnableSurface(channel.type)
     if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
 
-    if (!access.ok) return c.json({ error: access.error }, access.status)
     if (!canManageServer(access.value.member.role)) {
       return c.json({ error: "admin permission required" }, 403)
     }
@@ -479,7 +473,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
         avatar: canonicalCommunityUserImage(row.userId, row.image, row.avatarVersion ?? 0) ?? "",
         avatarVersion: row.avatarVersion ?? 0,
         role: row.role,
-        kind: row.isBot ? ("bot" as const) : ("human" as const),
+        kind: row.isBot && row.ownerHideMyBots === false ? ("bot" as const) : ("human" as const),
         addedBy: row.addedBy,
         addedAt: row.addedAt,
       })),
@@ -529,7 +523,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const targetMember = targetMembers[0]
     if (!targetMember) return c.json({ error: "user is not a member of this server" }, 404)
 
-    if (!targetMember.userIsBot && canManageServer(targetMember.role)) {
+    const targetIsVisibleBot =
+      Boolean(targetMember.userIsBot) && !isHiddenServerBotRow(targetMember)
+    if (!targetIsVisibleBot && canManageServer(targetMember.role)) {
       return c.json({ error: "admins and owners can already post" }, 400)
     }
 
@@ -611,13 +607,15 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     ])
     const targetMember = targetMembers[0]
     const targetIsBot = Boolean(targetMember?.userIsBot)
+    const hideImplicitDefault = Boolean(targetMember && isHiddenServerBotRow(targetMember))
+    const effectiveIsBot = targetIsBot && !hideImplicitDefault
     const resultingPermission = targetMember
       ? resolveChannelPermission(
           {
             postingPolicy: channel.postingPolicy,
             botDefaultPermission: channel.botDefaultPermission,
           },
-          { userId: targetUserId, role: targetMember.role, isBot: targetIsBot },
+          { userId: targetUserId, role: targetMember.role, isBot: effectiveIsBot },
           null,
         )
       : "none"
@@ -625,7 +623,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
       channelId: channel.id,
       userId: targetUserId,
-      targetIsBot,
+      targetIsBot: effectiveIsBot,
       resultingPermission,
       onlyRelation: "poster",
     })
@@ -657,17 +655,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     }
 
     if (cleared.removedFollows.length > 0) {
-      const now = new Date().toISOString()
-      for (const follow of cleared.removedFollows) {
-        void fanOutToChannel(fanoutDeps, follow.channelId, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: follow.botId,
-          state: "unfollowed",
-          updatedAt: now,
-        })
-      }
+      void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
     }
 
     return c.json({ ok: true, channelId: channel.id, userId: targetUserId })

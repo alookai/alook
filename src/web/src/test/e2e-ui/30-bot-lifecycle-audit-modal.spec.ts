@@ -318,7 +318,19 @@ let caseJourneyFailure2Present = false
         bobMarkRequests.push(request.url())
       }
     })
+    // By default hide_my_bots is ON: non-owner Bob sees a masked human profile (zero owner link / mark sticker).
     await gotoAfterUserWsAuth(bob.page, route)
+    await openBotProfile(bob.page, botName)
+    await expect(bob.page.getByTestId(tid.profileOwnerLink)).toHaveCount(0)
+    await expect(bob.page.getByTestId(tid.botMarkSticker)).toHaveCount(0)
+    expect(bobMarkRequests).toEqual([])
+
+    // Once Alice disables Hide my bots in this server, Bob sees the owner link (still zero owner-only mark sticker).
+    await jsonRequest("alice", `/api/community/servers/${serverId}/my-preferences`, {
+      method: "PATCH",
+      body: JSON.stringify({ hideMyBots: false }),
+    })
+    await bob.page.reload({ waitUntil: "domcontentloaded" })
     await openBotProfile(bob.page, botName)
     await expect(bob.page.getByTestId(tid.profileOwnerLink)).toBeVisible()
     await expect(bob.page.getByTestId(tid.botMarkSticker)).toHaveCount(0)

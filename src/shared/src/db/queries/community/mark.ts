@@ -1,5 +1,6 @@
 import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } from "drizzle-orm";
-import { communityMessageMark, communityMessage, communityChannel } from "../../community-schema";
+import { alias } from "drizzle-orm/sqlite-core";
+import { communityMessageMark, communityMessage, communityChannel, communityFriendship, communityServerMember } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
@@ -373,6 +374,8 @@ export async function listOtherBotMarks(
   messageIds: string[],
 ): Promise<Map<string, OtherBotMark[]>> {
   const result = new Map<string, OtherBotMark[]>();
+  const uniqueIds = [...new Set(messageIds)];
+  if (uniqueIds.length === 0) return result;
   const channel = {
     id: communityChannel.id,
     type: communityChannel.type,
@@ -380,17 +383,51 @@ export async function listOtherBotMarks(
     parentChannelId: communityChannel.parentChannelId,
     creatorId: communityChannel.creatorId,
   };
-  for (const ids of chunk([...new Set(messageIds)], maxInParams(16))) {
+  const ownerMember = alias(communityServerMember, "mark_bot_owner_member");
+  const viewerUser = alias(user, "mark_viewer_user");
+  const friendFwd = alias(communityFriendship, "mark_friend_fwd");
+  const friendRev = alias(communityFriendship, "mark_friend_rev");
+  for (const ids of chunk(uniqueIds, maxInParams(20))) {
     const rows = await db.select({
       messageId: communityMessageMark.messageId,
       name: user.name,
       discriminator: user.discriminator,
       note: communityMessageMark.note,
       updatedAt: communityMessageMark.updatedAt,
+      botOwnerUserId: user.ownerUserId,
+      viewerOwnerUserId: viewerUser.ownerUserId,
+      serverId: communityChannel.serverId,
+      ownerHideMyBots: ownerMember.hideMyBots,
+      friendFwdId: sql<string | null>`${friendFwd.id}`.as("mark_friend_fwd_id"),
+      friendRevId: sql<string | null>`${friendRev.id}`.as("mark_friend_rev_id"),
     }).from(communityMessageMark)
       .crossJoin(user)
       .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
       .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+      .leftJoin(viewerUser, eq(viewerUser.id, viewerId))
+      .leftJoin(
+        ownerMember,
+        and(
+          eq(ownerMember.serverId, communityChannel.serverId),
+          eq(ownerMember.userId, user.ownerUserId),
+        ),
+      )
+      .leftJoin(
+        friendFwd,
+        and(
+          eq(friendFwd.addresseeId, user.id),
+          eq(friendFwd.status, "accepted"),
+          sql`+${friendFwd.requesterId} = ${viewerId}`,
+        ),
+      )
+      .leftJoin(
+        friendRev,
+        and(
+          eq(friendRev.requesterId, user.id),
+          eq(friendRev.status, "accepted"),
+          sql`+${friendRev.addresseeId} = ${viewerId}`,
+        ),
+      )
       .where(and(
         inArray(communityMessageMark.messageId, ids),
         eq(user.id, communityMessageMark.userId),
@@ -402,6 +439,14 @@ export async function listOtherBotMarks(
         or(ne(communityChannel.type, "dm"), dmPeerReadableSql(db, viewerId, communityChannel.id)),
       )).orderBy(asc(user.id));
     for (const row of rows) {
+      const sameOwner = Boolean(row.viewerOwnerUserId && row.botOwnerUserId === row.viewerOwnerUserId);
+      if (row.serverId) {
+        if (!sameOwner && row.ownerHideMyBots !== false) continue;
+      } else {
+        const isBotOwnerViewer = row.botOwnerUserId === viewerId;
+        const isAcceptedFriend = row.friendFwdId !== null || row.friendRevId !== null;
+        if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) continue;
+      }
       const entries = result.get(row.messageId) ?? [];
       entries.push({ handle: `@${formatHandle(row.name, row.discriminator)}`, note: row.note, updatedAt: row.updatedAt });
       result.set(row.messageId, entries);

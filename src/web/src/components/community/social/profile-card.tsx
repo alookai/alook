@@ -123,16 +123,25 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   const [interruptPending, setInterruptPending] = useAtom(useCreateAtom(false))
   const mobile = bp === "mobile"
   const globalProfile = useCanonicalCommunityProfile(data.userId)
-  const liveStatus = data.userId
+  const botIdentity = data.identity?.kind === "bot" ? data.identity : null
+  const isScopedHidden = Boolean(data.scoped) && !botIdentity
+  const isExplicitHuman = data.identity?.kind === "human"
+  const liveStatus = isScopedHidden
     ? {
-        statusEmoji: globalProfile?.statusEmoji,
-        statusText: globalProfile?.statusText,
+        statusEmoji: data.statusEmoji !== undefined ? data.statusEmoji : (initialStatusEmoji ?? null),
+        statusText: data.statusText !== undefined ? data.statusText : (initialStatusText ?? null),
       }
-    : undefined
+    : data.userId
+      ? {
+          statusEmoji: globalProfile?.statusEmoji,
+          statusText: globalProfile?.statusText,
+        }
+      : undefined
   const presence = data.userId ? (globalProfile?.presence ?? "offline") : data.presence
   const botPresence = presence === "online" || presence === "offline" ? presence : "offline"
-  const botIdentity = data.identity?.kind === "bot" ? data.identity : null
-  const isBotProfile = Boolean(botIdentity) || (Boolean(data.userId) && globalProfile?.kind === "bot")
+  const isBotProfile = isScopedHidden || isExplicitHuman
+    ? false
+    : Boolean(botIdentity) || (Boolean(data.userId) && globalProfile?.kind === "bot")
   const rawCardStatus = resolveCardStatus(liveStatus, initialStatusEmoji, initialStatusText)
   const cardBotState = isBotProfile
     ? deriveBotRuntimeState({ statusEmoji: rawCardStatus.emoji, statusText: rawCardStatus.text }, botPresence)
@@ -161,10 +170,14 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     ? (globalProfile?.avatar ?? avatarInitial(name))
     : (data.avatar ?? avatarInitial(name))
   const discriminator = data.userId ? globalProfile?.discriminator : data.discriminator
-  const about = data.userId ? globalProfile?.aboutMe : data.about
+  const about = isScopedHidden ? (data.about ?? "") : data.userId ? globalProfile?.aboutMe : data.about
   const mutual = data.mutual ?? 0
   const botRuntime = botIdentity
-    ? (data.userId ? (globalProfile?.botRuntime ?? botIdentity.runtime ?? null) : (botIdentity.runtime ?? null))
+    ? (data.scoped
+        ? (botIdentity.runtime ?? null)
+        : data.userId
+          ? (globalProfile?.botRuntime ?? botIdentity.runtime ?? null)
+          : (botIdentity.runtime ?? null))
     : null
   const botRuntimeLabel = botRuntime ? runtimeLabel(botRuntime) : null
   const showOwnedBotCard = Boolean(botIdentity?.ownedByViewer && data.userId)

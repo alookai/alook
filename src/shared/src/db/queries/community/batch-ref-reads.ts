@@ -1,4 +1,5 @@
 import { aliasedTable, and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityCategory,
@@ -29,6 +30,8 @@ import {
 
 const refAccessMember = aliasedTable(communityChannelMember, "ref_access_member");
 const refPermMember = aliasedTable(communityChannelMember, "ref_perm_member");
+const refBotOwnerMember = alias(communityServerMember, "ref_bot_owner_member");
+const refBotOwnerAccess = alias(communityChannelMember, "ref_bot_owner_access");
 const viewerGroupAccess = aliasedTable(communityChannelMember, "viewer_group_access");
 
 export type RefServerSummaryRow = {
@@ -70,6 +73,10 @@ type RawRefTopLevelChannelRow = CommunityChannelRow & {
   memberRole: string;
   viewerUserId: string | null;
   viewerIsBot: number | null;
+  viewerOwnerUserId: string | null;
+  botOwnerHideMyBots: boolean | null;
+  botOwnerAllowInPrivate: boolean | null;
+  botOwnerAccessId: string | null;
   accessMemberId: string | null;
   permRelation: string | null;
 };
@@ -181,6 +188,10 @@ export async function batchResolveRefContainersAndTopLevelChannels(
               memberRole: sql<string>`${communityServerMember.role}`.as("member_role"),
               viewerUserId: sql<string | null>`${user.id}`.as("viewer_user_id"),
               viewerIsBot: sql<number | null>`${user.isBot}`.as("viewer_is_bot"),
+              viewerOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("viewer_owner_user_id"),
+              botOwnerHideMyBots: refBotOwnerMember.hideMyBots,
+              botOwnerAllowInPrivate: refBotOwnerMember.allowBotInPrivateWithoutOwner,
+              botOwnerAccessId: sql<string | null>`${refBotOwnerAccess.id}`.as("ref_bot_owner_access_id"),
               accessMemberId: sql<string | null>`${refAccessMember.id}`.as("access_member_id"),
               permRelation: sql<string | null>`${refPermMember.relation}`.as("perm_relation"),
             })
@@ -193,6 +204,13 @@ export async function batchResolveRefContainersAndTopLevelChannels(
               ),
             )
             .leftJoin(user, eq(user.id, communityServerMember.userId))
+            .leftJoin(
+              refBotOwnerMember,
+              and(
+                eq(refBotOwnerMember.serverId, communityServer.id),
+                eq(refBotOwnerMember.userId, user.ownerUserId),
+              ),
+            )
             .innerJoin(
               communityChannel,
               and(
@@ -202,6 +220,14 @@ export async function batchResolveRefContainersAndTopLevelChannels(
               ),
             )
             .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+            .leftJoin(
+              refBotOwnerAccess,
+              and(
+                eq(refBotOwnerAccess.channelId, communityChannel.id),
+                eq(refBotOwnerAccess.userId, user.ownerUserId),
+                eq(refBotOwnerAccess.relation, "access"),
+              ),
+            )
             .leftJoin(
               refAccessMember,
               and(
@@ -320,6 +346,10 @@ export async function batchResolveRefContainersAndTopLevelChannels(
         memberRole: string;
         viewerUserId: string | null;
         viewerIsBot: number | null;
+        viewerOwnerUserId: string | null;
+        botOwnerHideMyBots: boolean | null;
+        botOwnerAllowInPrivate: boolean | null;
+        hasBotOwnerAccess: boolean;
         hasAccessMember: boolean;
         override: ChannelPermissionOverrideRelation | null;
       }
@@ -330,6 +360,10 @@ export async function batchResolveRefContainersAndTopLevelChannels(
         memberRole,
         viewerUserId,
         viewerIsBot,
+        viewerOwnerUserId,
+        botOwnerHideMyBots,
+        botOwnerAllowInPrivate,
+        botOwnerAccessId,
         accessMemberId,
         permRelation,
         ...channel
@@ -344,11 +378,16 @@ export async function batchResolveRefContainersAndTopLevelChannels(
           memberRole,
           viewerUserId,
           viewerIsBot,
+          viewerOwnerUserId,
+          botOwnerHideMyBots,
+          botOwnerAllowInPrivate,
+          hasBotOwnerAccess: botOwnerAccessId !== null,
           hasAccessMember: accessMemberId !== null,
           override: validOverride,
         });
       } else {
         if (accessMemberId !== null) existing.hasAccessMember = true;
+        if (botOwnerAccessId !== null) existing.hasBotOwnerAccess = true;
         if (validOverride) {
           existing.override = mergeOverridePrecedence(existing.override, validOverride);
         }
@@ -356,6 +395,11 @@ export async function batchResolveRefContainersAndTopLevelChannels(
     }
     for (const entry of foldedByChannelId.values()) {
       if (entry.viewerUserId === null) continue;
+      const isPrivate = (entry.categoryPrivate ?? 0) === 1;
+      const isUnattendedPrivateBot = Boolean(entry.viewerIsBot) && isPrivate
+        && Boolean(entry.viewerOwnerUserId) && entry.botOwnerAllowInPrivate !== true
+        && entry.channel.creatorId !== entry.viewerOwnerUserId && !entry.hasBotOwnerAccess;
+      const effectiveIsBot = Boolean(entry.viewerIsBot) && entry.botOwnerHideMyBots === false;
       const permission = resolveChannelPermission(
         {
           postingPolicy: entry.channel.postingPolicy,
@@ -364,16 +408,16 @@ export async function batchResolveRefContainersAndTopLevelChannels(
         {
           userId: input.viewerId,
           role: entry.memberRole,
-          isBot: Boolean(entry.viewerIsBot),
+          isBot: effectiveIsBot,
         },
         entry.override,
       );
       if (permission === "none") continue;
       topLevelChannels.push({
         channel: entry.channel,
-        isPrivate: (entry.categoryPrivate ?? 0) === 1,
+        isPrivate,
         isCreator: entry.channel.creatorId === input.viewerId,
-        isChannelMember: entry.hasAccessMember,
+        isChannelMember: entry.hasAccessMember && !isUnattendedPrivateBot,
       });
     }
   }

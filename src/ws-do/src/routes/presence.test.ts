@@ -219,7 +219,7 @@ describe("ws-do router", () => {
         }), env as any)
 
         expect(res.status).toBe(200)
-        await expect(res.json()).resolves.toEqual({ online: [], offline: ids })
+        await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
         expect(maximum).toBe(Math.min(targetCount, 40))
         if (targetCount > 40) expect(startedAfterCompleted[40]).toBe(40)
         if (targetCount > 80) expect(startedAfterCompleted[80]).toBe(80)
@@ -289,7 +289,7 @@ describe("ws-do router", () => {
       }), env as any)
 
       expect(res.status).toBe(200)
-      await expect(res.json()).resolves.toEqual({ online: [], offline: ids })
+      await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
       expect(doMock.stubFetch).toHaveBeenCalledTimes(401)
       expect(doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:1")
       expect(relayBodies).toEqual([{ userIds: ids.slice(400), hop: 1 }])

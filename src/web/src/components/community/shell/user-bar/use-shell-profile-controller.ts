@@ -227,19 +227,53 @@ export function useShellProfileController({
           pending: sendingFriendUserId === profileUserId,
         }
   const canonicalProfile = useCanonicalCommunityProfile(profileUserId)
-  useQuery({ queryKey: communityKeys.profile(profileUserId ?? "__none__"), enabled: !!profileUserId && profileUserId !== currentUser.id,
-    queryFn: userProfileQueryFn(profileUserId ?? ""), staleTime: PROFILE_STALE_TIME_MS })
-  const profile = useMemo<ShellProfileState | null>(() => profileTarget && profileUserId ? {
-    ...profileTarget,
-    data: {
-      userId: profileUserId,
-      contextLabel: resolveProfileContextLabel(profileServerId, members.find((member) => member.userId === profileUserId)),
-      mutual: canonicalProfile?.mutualServers ?? 0,
-      identity: canonicalProfile?.kind === "bot" && canonicalProfile.ownerUserId && canonicalProfile.ownerHandle
-        ? { kind: "bot", runtime: canonicalProfile.botRuntime ?? null, ownerProfile: { id: canonicalProfile.ownerUserId, handle: canonicalProfile.ownerHandle }, ownedByViewer: canonicalProfile.ownedByViewer ?? false }
-        : canonicalProfile?.kind === "human" || profileUserId === currentUser.id ? { kind: "human" } : undefined,
-    },
-  } : null, [profileTarget, profileServerId, members, profileUserId, canonicalProfile, currentUser.id])
+  const profileQuery = useQuery({
+    queryKey: communityKeys.profile(profileUserId ?? "__none__", profileServerId),
+    enabled: !!profileUserId && profileUserId !== currentUser.id,
+    queryFn: userProfileQueryFn(profileUserId ?? "", profileServerId),
+    staleTime: PROFILE_STALE_TIME_MS,
+  })
+  const profile = useMemo<ShellProfileState | null>(() => {
+    if (!profileTarget || !profileUserId) return null
+    const member = members.find((candidate) => candidate.userId === profileUserId)
+    const contextLabel = resolveProfileContextLabel(profileServerId, member)
+    if (profileServerId && profileUserId !== currentUser.id) {
+      const scopedCard = profileQuery.data
+      return {
+        ...profileTarget,
+        data: {
+          userId: profileUserId,
+          contextLabel,
+          scoped: true,
+          mutual: scopedCard?.mutualServers ?? 0,
+          about: scopedCard?.aboutMe ?? "",
+          statusEmoji: scopedCard ? scopedCard.statusEmoji : (member?.statusEmoji ?? null),
+          statusText: scopedCard ? scopedCard.statusText : (member?.statusText ?? null),
+          identity: scopedCard
+            ? scopedCard.kind === "bot"
+              ? {
+                  kind: "bot",
+                  runtime: scopedCard.runtime ?? null,
+                  ownerProfile: scopedCard.ownerProfile,
+                  ownedByViewer: scopedCard.ownedByViewer,
+                }
+              : { kind: "human" }
+            : undefined,
+        },
+      }
+    }
+    return {
+      ...profileTarget,
+      data: {
+        userId: profileUserId,
+        contextLabel,
+        mutual: profileQuery.data?.mutualServers ?? canonicalProfile?.mutualServers ?? 0,
+        identity: canonicalProfile?.kind === "bot" && canonicalProfile.ownerUserId && canonicalProfile.ownerHandle
+          ? { kind: "bot", runtime: canonicalProfile.botRuntime ?? null, ownerProfile: { id: canonicalProfile.ownerUserId, handle: canonicalProfile.ownerHandle }, ownedByViewer: canonicalProfile.ownedByViewer ?? false }
+          : canonicalProfile?.kind === "human" || profileUserId === currentUser.id ? { kind: "human" } : undefined,
+      },
+    }
+  }, [profileTarget, profileServerId, members, profileUserId, profileQuery.data, canonicalProfile, currentUser.id])
 
   const openProfileAt = useCallback((
     name: string,

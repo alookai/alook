@@ -57,7 +57,6 @@ export interface ForwardProxyRequestParams {
   filteredContentType?: string | undefined;
   filteredPrefix?: Buffer | undefined;
   pausedRequestGuard?: PausedRequestErrorGuard | undefined;
-  piiAttachmentFiltersHeader?: string | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
   requestHasAckCursors: boolean;
   requestAckPulled: boolean;
@@ -107,7 +106,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     filteredContentType,
     filteredPrefix,
     pausedRequestGuard,
-    piiAttachmentFiltersHeader,
     piiTriggeredFilters,
     requestHasAckCursors,
     requestAckPulled,
@@ -230,9 +228,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {
     outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
-  }
-  if (piiAttachmentFiltersHeader) {
-    outHeaders[PII_ATTACHMENT_FILTERS_HEADER] = piiAttachmentFiltersHeader;
   }
   if (filteredContentType) {
     outHeaders["content-type"] = filteredContentType;

@@ -34,8 +34,6 @@ import { cn } from "@/lib/utils"
 import { OpenAILogo } from "@/components/brand/provider-logo"
 import { AlookLogoMark } from "../../../brand/alook-logo-mark"
 import { MessageExternalLink } from "./message-external-link"
-import { restorePiiSentinelsInHref, restorePiiSentinelsToOriginal } from "./pii-sentinel"
-import { useRedactedContext } from "./redacted-text"
 
 const ICONS = {
   github: SiGithub,
@@ -73,16 +71,11 @@ type PlatformLinkBadgeProps = ComponentPropsWithoutRef<"a"> & {
 export function PlatformLinkBadge({
   children,
   className,
-  href: rawHref,
-  title: rawTitle,
+  href,
+  title,
   node: _node,
   ...props
 }: PlatformLinkBadgeProps) {
-  const { piiSpans, originalText } = useRedactedContext()
-  const href = restorePiiSentinelsInHref(rawHref, piiSpans, originalText)
-  const title = typeof rawTitle === "string"
-    ? restorePiiSentinelsToOriginal(rawTitle, piiSpans, originalText)
-    : rawTitle
   const platform = matchPlatformLink(href)
   const visibleLabel = typeof children === "string" ? children.trim() : ""
   if (!platform) {

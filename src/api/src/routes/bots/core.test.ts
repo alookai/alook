@@ -246,7 +246,7 @@ describe("community bots core routes", () => {
     expect(humanBody.limit).toBe(3)
     expect(humanBody.ownedCount).toBe(1)
     expect(humanBody.activeCount).toBe(1)
-    expect(humanBody.bots[0]?.image).toBe("/api/community/bots/bot-1/avatar?v=2")
+    expect(humanBody.bots[0]?.image).toBe("/api/community/users/bot-1/avatar?v=2")
     expect(humanBody.bots[0]?.tokenUsageTimeZone).toBeUndefined()
 
     const botRes = await app.request(

@@ -1,6 +1,5 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, communityReadSchemas, CommunityResourceProfileSchema, type CommunityContract } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION, communityReadSchemas, isHiddenServerBotRow, projectCommunityResourceProfile, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import { resourceProfile } from "./conversation-entry"
 import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess } from "./permissions"
 
 const DEFAULT_CHANNEL_MEMBERS_LIMIT = 200
@@ -152,38 +151,40 @@ export async function readCommunityMembers(
   }
   const memberByUser = new Map(serverMembers.map((row) => [row.userId, row]))
   const userProfileByUser = new Map(userProfiles.map((row) => [row.userId, row]))
+  const hiddenGroupBotIds = isGroupScoped
+    ? await queries.communityUserProfile.resolveHiddenBotIdsForViewer(
+        db,
+        userId,
+        users.map((row) => ({
+          id: row.id,
+          isBot: "isBot" in row ? row.isBot : false,
+          ownerUserId: "ownerUserId" in row ? row.ownerUserId : null,
+        })),
+        { alwaysHideNonFriends: true },
+      )
+    : new Set<string>()
   const profiles = users.map((row) => {
     const internal = "isBot" in row ? row : null
     const serverMember = memberByUser.get(row.id)
     const userProfile = userProfileByUser.get(row.id)
-    const isOwnServerBot =
-      !internal && serverMember?.userIsBot === true && serverMember.userOwnerUserId === userId
-    return resourceProfile({
+    const isBot = internal ? internal.isBot === true : Boolean(channel.serverId && serverMember?.userIsBot === true)
+    const revealBot = internal
+      ? internal.isBot === true && !hiddenGroupBotIds.has(row.id)
+      : Boolean(channel.serverId && serverMember?.userIsBot === true && !isHiddenServerBotRow(serverMember))
+    const ownerUserId = internal ? internal.ownerUserId : (serverMember?.userOwnerUserId ?? null)
+    return projectCommunityResourceProfile({
       id: row.id,
-      name: CommunityResourceProfileSchema.shape.name.parse(row.name),
+      name: row.name,
       discriminator: row.discriminator,
-      avatar: canonicalCommunityUserImage(row.id, row.image, row.avatarVersion),
+      image: row.image,
       avatarVersion: row.avatarVersion,
-      ...(internal?.isBot === true
-        ? {
-            kind: "bot" as const,
-            ...(internal.ownerUserId === userId
-              ? { ownerUserId: userId, ownedByViewer: true }
-              : {}),
-          }
-        : internal?.isBot === false
-          ? { kind: "human" as const }
-          : isOwnServerBot
-            ? { kind: "bot" as const, ownerUserId: userId, ownedByViewer: true }
-            : {}),
-      ...(serverMember
-        ? { statusEmoji: serverMember.statusEmoji, statusText: serverMember.statusText }
-        : !channel.serverId
-          ? {
-              statusEmoji: userProfile?.statusEmoji ?? null,
-              statusText: userProfile?.statusText ?? null,
-            }
-          : {}),
+      isBot,
+      revealBot,
+      ownerUserId,
+      viewerId: userId,
+      statusEmoji: serverMember ? serverMember.statusEmoji : (userProfile?.statusEmoji ?? null),
+      statusText: serverMember ? serverMember.statusText : (userProfile?.statusText ?? null),
+      includeStatus: Boolean(serverMember || !channel.serverId),
     })
   })
   const available = new Set(profiles.map((profile) => profile.id))

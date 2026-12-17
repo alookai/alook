@@ -7,11 +7,6 @@ import { FileDownloadButton } from "@/components/runtime/file-download-button"
 import { cn } from "@/lib/utils"
 import { useShareImageSource } from "./share-image-context"
 import { useRemoteImageAttempt } from "./remote-image-attempt"
-import {
-  restorePiiSentinelsInImageSrc,
-  restorePiiSentinelsToOriginal,
-} from "@/components/community/messages/markdown/pii-sentinel"
-import { useRedactedContext } from "@/components/community/messages/markdown/redacted-text"
 
 function dimension(value: unknown): number | undefined {
   const parsed = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""))
@@ -167,14 +162,7 @@ function MarkdownImageAttempt({
 }
 
 export function RemoteMarkdownImage(props: MarkdownImageProps) {
-  const { piiSpans, originalText } = useRedactedContext()
-  const src = restorePiiSentinelsInImageSrc(props.src, piiSpans, originalText)
-  const alt = typeof props.alt === "string"
-    ? restorePiiSentinelsToOriginal(props.alt, piiSpans, originalText)
-    : props.alt
-  const title = typeof props.title === "string"
-    ? restorePiiSentinelsToOriginal(props.title, piiSpans, originalText)
-    : props.title
+  const { src, alt, title } = props
   const sourceProps = useShareImageSource(src ?? "", "content")
   const modeKey = sourceProps["data-share-image-fallback"]
     ?? (sourceProps["data-share-byte-backed"] ? "byte-backed" : String("src" in sourceProps))

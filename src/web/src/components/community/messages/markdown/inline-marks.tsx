@@ -34,7 +34,7 @@ export function Spoiler({ children }: { children?: React.ReactNode }) {
       onClick={() => setShown(true)}
       className={[
         "rounded-[4px] px-1 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        shown ? "bg-muted text-foreground" : "bg-foreground/80 text-transparent select-none [&_[data-redacted]]:invisible",
+        shown ? "bg-muted text-foreground" : "bg-foreground/80 text-transparent select-none",
       ].join(" ")}
     >
       {children}

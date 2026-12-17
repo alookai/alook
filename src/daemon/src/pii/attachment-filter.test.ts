@@ -8,8 +8,6 @@ import {
   PII_ATTACHMENT_FILTERED_HEADER,
   PII_ATTACHMENT_FILTERS_HEADER,
   PII_ATTACHMENT_MAX_BYTES,
-  decodePiiAttachmentFiltersHeader,
-  encodePiiAttachmentFiltersHeader,
 } from "@alook/shared";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
@@ -173,7 +171,7 @@ describe("detectTextAttachmentForPii", () => {
 });
 
 describe("credential proxy attachment PII filtering", () => {
-  it("filters <=64 KiB text and application/octet-stream UTF-8 attachments, sends metadata header, and caches redacted bytes", async () => {
+  it("blocks <=64 KiB text and application/octet-stream UTF-8 attachments containing PII locally without forwarding upstream", async () => {
     const { seen, selfUploads, upload } = await createUploadProxyFixture();
 
     const mdRes = await upload(
@@ -181,61 +179,52 @@ describe("credential proxy attachment PII filtering", () => {
       "report.md",
       "text/markdown",
     );
-    expect(mdRes.status).toBe(200);
-    const mdJson = await mdRes.json() as { id: string; pii?: { triggeredFilters: { id: string; name: string }[] } };
-    expect(mdJson.pii?.triggeredFilters.map((f) => f.id)).toEqual(["builtin.secrets", "builtin.emails"]);
+    expect(mdRes.status).toBe(422);
+    const mdJson = await mdRes.json() as { error: string; code: string; hint: string; triggeredFilters: { id: string; name: string }[] };
+    expect(mdJson.code).toBe("PII_BLOCKED");
+    expect(mdJson.hint).toContain("owner's 1:1 DM");
+    expect(mdJson.triggeredFilters.map((f) => f.id)).toEqual(["builtin.secrets", "builtin.emails"]);
+    expect(JSON.stringify(mdJson)).not.toContain("person@company.cn");
+    expect(JSON.stringify(mdJson)).not.toContain("sk_test_");
+    expect(seen).toHaveLength(0);
+    expect(selfUploads!.get("bot-a", "att_1")).toBeNull();
 
-    expect(seen).toHaveLength(1);
-    const uploadedText = seen[0]!.fileBytes.toString("utf8");
-    expect(uploadedText).toBe("Owner email: [REDACTED_EMAIL]\nKey: [REDACTED_API_KEY]");
-    expect(uploadedText).not.toContain("person@company.cn");
-    const decoded = decodePiiAttachmentFiltersHeader(seen[0]!.headers[PII_ATTACHMENT_FILTERS_HEADER] as string);
-    expect(decoded).toEqual({
-      ok: true,
-      filters: [
-        { filterId: "builtin.secrets", filterName: "Keys" },
-        { filterId: "builtin.emails", filterName: "Email addresses" },
-      ],
-    });
-
-    // selfUploads cache must hold redacted bytes, never the raw secret.
-    const cached = selfUploads!.get("bot-a", mdJson.id);
-    expect(cached).toBeDefined();
-    expect(Buffer.from(cached!.bytes).toString("utf8")).toBe(uploadedText);
-
-    // Spoofed application/octet-stream with valid UTF-8 and unknown extension still gets filtered.
+    // Spoofed application/octet-stream with valid UTF-8 and unknown extension is also blocked locally.
     const spoofedRes = await upload(
       Buffer.from("reach me at leak@company.cn", "utf8"),
       "payload.bin",
       "application/octet-stream",
     );
-    expect(spoofedRes.status).toBe(200);
-    expect(seen[1]!.fileBytes.toString("utf8")).toBe("reach me at [REDACTED_EMAIL]");
-    expect(decodePiiAttachmentFiltersHeader(seen[1]!.headers[PII_ATTACHMENT_FILTERS_HEADER] as string)).toEqual({
-      ok: true,
-      filters: [{ filterId: "builtin.emails", filterName: "Email addresses" }],
+    expect(spoofedRes.status).toBe(422);
+    await expect(spoofedRes.json()).resolves.toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
     });
+    expect(seen).toHaveLength(0);
   });
 
-  it("handles an exact 64 KiB text file whose redaction expands slightly above 64 KiB and preserves multi-line PEM blocks", async () => {
+  it("blocks an exact 64 KiB text file containing PII and multi-line PEM blocks locally before contacting upstream", async () => {
     const { seen, upload } = await createUploadProxyFixture();
     const email = " a@b.cn";
     const body = ("# Report section\nSafe metrics line 12345.\n".repeat(2000)).slice(0, PII_ATTACHMENT_MAX_BYTES - email.length) + email;
     expect(Buffer.byteLength(body, "utf8")).toBe(PII_ATTACHMENT_MAX_BYTES);
 
     const res = await upload(Buffer.from(body, "utf8"), "exact64k.md", "text/markdown");
-    expect(res.status).toBe(200);
-    expect(seen[0]!.fileBytes.byteLength).toBeGreaterThan(PII_ATTACHMENT_MAX_BYTES);
-    expect(seen[0]!.fileBytes.toString("utf8")).toContain("[REDACTED_EMAIL]");
-    expect(seen[0]!.fileBytes.toString("utf8")).not.toContain("a@b.cn");
-    expect(seen[0]!.headers[PII_ATTACHMENT_FILTERS_HEADER]).toBeDefined();
+    expect(res.status).toBe(422);
+    await expect(res.json()).resolves.toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
+    });
 
-    // Multi-line PEM private key crossing the 1 KiB chunk boundary stays intact and gets redacted.
+    // Multi-line PEM private key crossing the 1 KiB chunk boundary is detected and blocked locally.
     const pemDoc = `${"line\n".repeat(200)}-----BEGIN PRIVATE KEY-----\n${"MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC\n".repeat(12)}-----END PRIVATE KEY-----\nfooter`;
     const pemRes = await upload(Buffer.from(pemDoc, "utf8"), "key.pem.txt", "text/plain");
-    expect(pemRes.status).toBe(200);
-    expect(seen[1]!.fileBytes.toString("utf8")).toContain("[REDACTED_PRIVATE_KEY]");
-    expect(seen[1]!.fileBytes.toString("utf8")).not.toContain("MIIEvgIBADAN");
+    expect(pemRes.status).toBe(422);
+    await expect(pemRes.json()).resolves.toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "builtin.secrets", name: "Keys" }],
+    });
+    expect(seen).toHaveLength(0);
   });
 
   it("passes through >64 KiB text, binary files, and 0-trigger clean text untouched without PII headers", async () => {
@@ -267,7 +256,7 @@ describe("credential proxy attachment PII filtering", () => {
 
   it("strips caller-supplied spoofed PII headers unconditionally and streams >384 KiB chunked uploads cleanly", async () => {
     const { proxy, bot, seen, upload } = await createUploadProxyFixture();
-    const spoofedHeader = encodePiiAttachmentFiltersHeader([{ filterId: "spoof", filterName: "Spoofed" }]);
+    const spoofedHeader = "spoofed-pii-filters-header";
 
     // Clean small upload with spoofed headers -> stripped!
     const cleanRes = await upload(
@@ -348,68 +337,36 @@ describe("credential proxy attachment PII filtering", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("redacts minified JSON emails/API keys, space-separated cards/phones/Bearer tokens, and PEM headers straddling offset 1024", async () => {
+  it("blocks minified JSON emails/API keys, space-separated cards/phones/Bearer tokens, and PEM headers straddling offset 1024", async () => {
     const { seen, upload } = await createUploadProxyFixture();
 
-    // (a) Minified single-line JSON email & API key straddling offset 1024
     const emailPrefix = '{"pad":"' + "x".repeat(1010) + '","email":"';
     const emailStraddle = `${emailPrefix}alice@example.com","key":"sk-proj-1234567890abcdef1234567890abcdef"}`;
     const keyOffsetPrefix = '{"blob":"' + "x".repeat(1008) + '","api":"';
     const keyStraddle = `${keyOffsetPrefix}sk-proj-abcdef1234567890abcdef1234567890","tail":"ok"}`;
-    const emailRes = await upload(Buffer.from(emailStraddle, "utf8"), "minified-email.json", "application/json");
-    expect(emailRes.status).toBe(200);
-    const emailOut = seen[0]!.fileBytes.toString("utf8");
-    expect(emailOut).toContain("[REDACTED_EMAIL]");
-    expect(emailOut).toContain("[REDACTED_API_KEY]");
-    expect(emailOut).not.toContain("alice@example.com");
-    expect(emailOut).not.toContain("sk-proj-1234567890abcdef1234567890abcdef");
+    expect((await upload(Buffer.from(emailStraddle, "utf8"), "minified-email.json", "application/json")).status).toBe(422);
+    expect((await upload(Buffer.from(keyStraddle, "utf8"), "minified-key.json", "application/json")).status).toBe(422);
 
-    const keyRes = await upload(Buffer.from(keyStraddle, "utf8"), "minified-key.json", "application/json");
-    expect(keyRes.status).toBe(200);
-    const keyOut = seen[1]!.fileBytes.toString("utf8");
-    expect(keyOut).toContain("[REDACTED_API_KEY]");
-    expect(keyOut).not.toContain("sk-proj-abcdef1234567890abcdef1234567890");
-    expect(keyOut).not.toContain("abcdef1234567890");
-
-    // (b) Space-separated bank card, phone, and Authorization: Bearer token straddling offset 1024
-    const cardPad = "word ".repeat(203); // 1015 chars -> "4532 0151 " | "1283 0366" crosses 1024
+    const cardPad = "word ".repeat(203);
     const cardDoc = `${cardPad}4532 0151 1283 0366 end`;
     expect(cardPad.length + "4532 0151".length).toBe(1024);
-    const cardRes = await upload(Buffer.from(cardDoc, "utf8"), "card.txt", "text/plain");
-    expect(cardRes.status).toBe(200);
-    const cardOut = seen[2]!.fileBytes.toString("utf8");
-    expect(cardOut).toContain("[REDACTED_BANK_CARD]");
-    expect(cardOut).not.toContain("4532 0151");
-    expect(cardOut).not.toContain("1283 0366");
+    expect((await upload(Buffer.from(cardDoc, "utf8"), "card.txt", "text/plain")).status).toBe(422);
 
-    const phonePad = "word ".repeat(203) + "ab "; // 1018 chars -> "+1 415 " | "555 0199" crosses 1024
+    const phonePad = "word ".repeat(203) + "ab ";
     const phoneDoc = `${phonePad}+1 415 555 0199 end`;
-    const phoneRes = await upload(Buffer.from(phoneDoc, "utf8"), "phone.txt", "text/plain");
-    expect(phoneRes.status).toBe(200);
-    const phoneOut = seen[3]!.fileBytes.toString("utf8");
-    expect(phoneOut).toContain("[REDACTED_PHONE]");
-    expect(phoneOut).not.toContain("415 555 0199");
+    expect((await upload(Buffer.from(phoneDoc, "utf8"), "phone.txt", "text/plain")).status).toBe(422);
 
-    const bearerPad = "word ".repeat(200) + "xy "; // 1003 chars -> "Authorization: Bearer " | "<token>" crosses 1024
+    const bearerPad = "word ".repeat(200) + "xy ";
     const bearerDoc = `${bearerPad}Authorization: Bearer opaqueSecretToken987654321 done`;
     expect(bearerPad.length + "Authorization: Bearer".length).toBe(1024);
-    const bearerRes = await upload(Buffer.from(bearerDoc, "utf8"), "bearer.txt", "text/plain");
-    expect(bearerRes.status).toBe(200);
-    const bearerOut = seen[4]!.fileBytes.toString("utf8");
-    expect(bearerOut).toContain("Authorization: Bearer [REDACTED_TOKEN]");
-    expect(bearerOut).not.toContain("opaqueSecretToken987654321");
+    expect((await upload(Buffer.from(bearerDoc, "utf8"), "bearer.txt", "text/plain")).status).toBe(422);
 
-    // (c) -----BEGIN PRIVATE KEY----- header split right across offset 1024 ("-----BEGIN PRI" | "VATE KEY-----")
-    const pemPad = "word ".repeat(202); // 1010 chars -> 1010 + 14 ("-----BEGIN PRI") = 1024
+    const pemPad = "word ".repeat(202);
     const pemHeaderStraddle =
       `${pemPad}-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC\n-----END PRIVATE KEY-----\ntail`;
     expect(pemPad.length + "-----BEGIN PRI".length).toBe(1024);
-    const pemRes = await upload(Buffer.from(pemHeaderStraddle, "utf8"), "pem-seam.txt", "text/plain");
-    expect(pemRes.status).toBe(200);
-    const pemOut = seen[5]!.fileBytes.toString("utf8");
-    expect(pemOut).toContain("[REDACTED_PRIVATE_KEY]");
-    expect(pemOut).not.toContain("BEGIN PRIVATE KEY");
-    expect(pemOut).not.toContain("MIIEvgIBADAN");
+    expect((await upload(Buffer.from(pemHeaderStraddle, "utf8"), "pem-seam.txt", "text/plain")).status).toBe(422);
+    expect(seen).toHaveLength(0);
   });
 
   it("does not bisect clean tokens at seam-window outer edges (pos - 256 and pos + 256)", async () => {

@@ -6,6 +6,7 @@ import {
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
+  filterPiiJsonStringsRequest,
   filterPiiRequest,
   writePiiError,
   type PiiProxy,
@@ -37,7 +38,6 @@ export type PreparedRequestBodyResult =
     filteredContentType: string | undefined;
     filteredPrefix: Buffer | undefined;
     pausedRequestGuard: PausedRequestErrorGuard | undefined;
-    piiAttachmentFiltersHeader: string | undefined;
     filteredSendChannel: string | undefined;
     sentAttachmentIds: string[];
     piiTriggeredFilters: { id: string; name: string }[];
@@ -70,7 +70,6 @@ export async function prepareRequestBodyAndAckState(params: {
   let filteredContentType: string | undefined;
   let filteredPrefix: Buffer | undefined;
   let pausedRequestGuard: PausedRequestErrorGuard | undefined;
-  let piiAttachmentFiltersHeader: string | undefined;
   let filteredSendChannel: string | undefined;
   let sentAttachmentIds: string[] = [];
   let piiTriggeredFilters: { id: string; name: string }[] = [];
@@ -114,7 +113,7 @@ export async function prepareRequestBodyAndAckState(params: {
     }
   };
 
-  if (matched?.spec.requestTransform === "piiExternalSend") {
+  if (matched?.requestTransform === "piiExternalSend") {
     try {
       extFiltered = await filterPiiExternalSendRequest(req, piiSubjectId, piiProxy);
       filteredBody = extFiltered.body;
@@ -124,7 +123,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (piiProxy && matched?.spec.requestTransform === "piiSend") {
+  } else if (piiProxy && matched?.requestTransform === "piiSend") {
     try {
       const filtered = await filterPiiRequest(req, piiSubjectId, piiProxy);
       filteredSendChannel = filtered.channel;
@@ -137,7 +136,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (piiProxy && matched?.spec.requestTransform === "piiDocWrite") {
+  } else if (piiProxy && matched?.requestTransform === "piiDocWrite") {
     try {
       const filtered = await filterPiiDocUpdateRequest(req, piiSubjectId, piiProxy);
       filteredBody = filtered.body;
@@ -147,17 +146,49 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (piiProxy && matched?.spec.requestTransform === "piiAttachmentUpload") {
+  } else if (piiProxy && matched?.requestTransform === "piiAttachmentUpload") {
     try {
       const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
       if (filtered.kind === "buffered") {
         filteredBody = filtered.body;
         filteredContentType = filtered.contentType;
-        piiAttachmentFiltersHeader = filtered.piiFiltersHeader;
         piiTriggeredFilters = filtered.triggeredFilters;
       } else if (filtered.prefix) {
         filteredPrefix = filtered.prefix;
         pausedRequestGuard = filtered.pausedRequestGuard;
+      }
+    } catch (error) {
+      writePiiError(res, error);
+      return { handled: true };
+    }
+    if (res.destroyed) return { handled: true };
+  } else if (
+    piiProxy
+    && (matched?.requestTransform === "piiJsonStrings" || matched?.requestTransform === "piiPageUpload")
+  ) {
+    try {
+      const contentType = req.headers["content-type"]?.toLowerCase() ?? "";
+      if (matched.requestTransform === "piiPageUpload" && contentType.startsWith("multipart/form-data")) {
+        const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
+        if (filtered.kind === "buffered") {
+          filteredBody = filtered.body;
+          filteredContentType = filtered.contentType;
+          piiTriggeredFilters = filtered.triggeredFilters;
+        } else if (filtered.prefix) {
+          filteredPrefix = filtered.prefix;
+          pausedRequestGuard = filtered.pausedRequestGuard;
+        }
+      } else {
+        const filtered = await filterPiiJsonStringsRequest(req, piiSubjectId, piiProxy);
+        filteredBody = filtered.body;
+        piiTriggeredFilters = filtered.triggeredFilters;
+        if (
+          isWorkThreadPageArchive
+          && typeof filtered.bodyObj.archiveAttachmentId === "string"
+          && filtered.bodyObj.archiveAttachmentId.trim()
+        ) {
+          sentAttachmentIds = [filtered.bodyObj.archiveAttachmentId.trim()];
+        }
       }
     } catch (error) {
       writePiiError(res, error);
@@ -243,7 +274,6 @@ export async function prepareRequestBodyAndAckState(params: {
     filteredContentType,
     filteredPrefix,
     pausedRequestGuard,
-    piiAttachmentFiltersHeader,
     filteredSendChannel,
     sentAttachmentIds,
     piiTriggeredFilters,

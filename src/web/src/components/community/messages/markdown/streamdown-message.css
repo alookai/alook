@@ -132,7 +132,7 @@
 
 [data-streamdown="code-block-body"] pre,
 [data-streamdown="code-block-body"] pre code,
-[data-streamdown="code-block-body"] pre code span:not([data-redacted]) {
+[data-streamdown="code-block-body"] pre code span {
   background-color: var(--code-block-bg, #24292e) !important;
   color: var(--code-block-fg, #e1e4e8) !important;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;

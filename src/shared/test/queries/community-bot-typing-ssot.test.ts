@@ -116,8 +116,16 @@ describe("bot typing & running SSOT SQLite queries (real migrations)", () => {
           ('sm_3', 'srv_1', 'bot_off_run', 'member', '2026-12-11T00:00:00Z');
       `);
 
+      const hiddenServerState = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_1");
+      expect(hiddenServerState.botUserIds.sort()).toEqual(["bot_off_run", "bot_on_idle", "bot_on_run"]);
+      expect(hiddenServerState.visibleBotUserIds).toEqual([]);
+      expect(hiddenServerState.onlineBotUserIds.sort()).toEqual(["bot_on_idle", "bot_on_run"]);
+      expect(hiddenServerState.botStatuses).toEqual([]);
+
+      sqlite.exec(`UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id = 'owner_1';`);
       const serverState = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_1");
       expect(serverState.botUserIds.sort()).toEqual(["bot_off_run", "bot_on_idle", "bot_on_run"]);
+      expect(serverState.visibleBotUserIds.sort()).toEqual(["bot_on_idle", "bot_on_run"]);
       expect(serverState.onlineBotUserIds.sort()).toEqual(["bot_on_idle", "bot_on_run"]);
       expect(serverState.botStatuses).toEqual([
         { userId: "bot_on_run", statusEmoji: RUNNING_PRESETS[0]!.emoji, statusText: RUNNING_PRESETS[0]!.text },

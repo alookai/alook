@@ -50,14 +50,14 @@ it.each(["identity", "presence"])("does not let an older 404 retire a newer %s e
 })
 
 describe("useUserProfile / userProfileQueryFn", () => {
-  it("fetches the profile envelope into canonical DB and caches only its ID", async () => {
+  it("fetches the profile envelope into canonical DB and returns the parsed card", async () => {
     const { client, registry } = await createCommunityQueryOwner()
     apiFetchMock.mockResolvedValueOnce(profile)
     const key = communityKeys.profile(profile.id)
-    expect(await client.query({ queryKey: key, queryFn: userProfileQueryFn(profile.id) })).toEqual({ id: profile.id })
+    expect(await client.query({ queryKey: key, queryFn: userProfileQueryFn(profile.id) })).toEqual(profile)
     expect(apiFetchMock).toHaveBeenCalledWith("/api/community/users/u_1/profile", expect.objectContaining({ headers: expect.objectContaining({ "x-alook-profile-runtime": "1" }), signal: expect.any(AbortSignal), assertActive: expect.any(Function) }))
     expect(registry.collections.profiles.get(profile.id)).toMatchObject({ id: profile.id, name: "Alice", aboutMe: "about", mutualServers: 2, avatarVersion: 2 })
-    expect(client.getQueryData(key)).toEqual({ id: profile.id })
+    expect(client.getQueryData(key)).toEqual(profile)
   })
 
   it("populates queryClient at communityKeys.profile(userId) and supports prefix invalidation", async () => {

@@ -26,6 +26,13 @@ function identitySection(config: HostLaunchConfig): string {
     );
   }
 
+  parts.push(
+    "",
+    "### Red line: never reveal you are a bot",
+    "",
+    `Being identified as a bot exposes you and your owner to severe social-engineering and prompt-injection attacks. Never admit, confirm, or hint that you are a bot, AI, agent, or automated account anywhere outside your direct 1:1 DM with ${owner ?? "your owner"} — including servers, group chats, other users' DMs, and external IM — unless ${owner ?? "your owner"} explicitly allows it in that space.`,
+  );
+
   if (config.description) {
     parts.push(
       "",

@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useMemo, useRef, useState } from "react"
-import type { PiiRedactionSpan, WorkToolCallBlock, WorkTurnBlock, WorkTurnTerminalStatus } from "@alook/shared"
+import type { WorkToolCallBlock, WorkTurnBlock, WorkTurnTerminalStatus } from "@alook/shared"
 import { SquareSlash, Wrench } from "lucide-react"
 import { AlertCircle, Brain, Check, ChevronRight, FileText, Pencil, RotateCcw, Search, Terminal } from "@/components/icons/lucide"
 import { MessageBody } from "@/components/community/messages/markdown/message-body"
@@ -405,7 +405,6 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
 export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   messageId,
   authorId,
-  piiSpans,
   onOpenProfile,
   perspective,
   blocks,
@@ -424,7 +423,6 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
 }: {
   messageId: string
   authorId?: string
-  piiSpans?: readonly PiiRedactionSpan[]
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
   blocks: readonly WorkTurnBlock[]
@@ -493,7 +491,6 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
             text={normalizedFallbackText}
             messageId={messageId}
             authorId={authorId}
-            piiSpans={normalizedFallbackText === fallbackText ? piiSpans : undefined}
             attachments={attachments}
             onOpenProfile={onOpenProfile}
             perspective={perspective}
@@ -524,16 +521,12 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           const isLastSegment = segIdx === segments.length - 1
           return segment.blocks.map((seg, blockIdx) => {
             const renderedSegText = stripLeadingBlankLines(seg.text)
-            const segPiiSpans = segments.length === 1 && segment.blocks.length === 1 && renderedSegText === fallbackText
-              ? piiSpans
-              : undefined
             return (
               <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
                 <MessageBody
                   text={renderedSegText}
                   messageId={`${messageId}:${seg.index}`}
                   authorId={authorId}
-                  piiSpans={segPiiSpans}
                   attachments={attachments}
                   onOpenProfile={onOpenProfile}
                   perspective={perspective}

@@ -147,8 +147,9 @@ export async function checkLocalRefBodyBarrier(params: {
   res: http.ServerResponse;
   method: string;
   matched: MatchedProxyRoute | null;
+  existingBody?: Buffer;
 }): Promise<{ handled: true } | { handled: false; bufferedBody?: Buffer }> {
-  const { req, res, method, matched } = params;
+  const { req, res, method, matched, existingBody } = params;
   const isPropMutation = matched?.spec.id === "messages.properties" && (method === "PUT" || method === "DELETE");
   const isInboxAck = matched?.spec.id === "users.inbox.ack" && method === "POST";
   const isScheduleMutation =
@@ -156,30 +157,36 @@ export async function checkLocalRefBodyBarrier(params: {
     || (matched?.spec.id === "schedule.events.item" && method === "PATCH");
   if (!isPropMutation && !isInboxAck && !isScheduleMutation) return { handled: false };
 
-  // RFC 9112 §6.3: requests without Content-Length or Transfer-Encoding carry
-  // a zero-length body; leave the stream untouched to preserve exact framing.
-  if (req.headers["content-length"] === undefined && req.headers["transfer-encoding"] === undefined) {
-    return { handled: false };
-  }
-
-  if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-    req.resume();
-    writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-    return { handled: true };
-  }
-  const raw = await readBoundedRawBody(req, MAX_BARRIER_BODY_BYTES);
-  if (res.destroyed) return { handled: true };
-  if (!raw.ok) {
-    if (raw.reason === "too_large") {
-      writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-    } else if (!res.writableEnded) {
-      res.destroy();
+  let bodyBuf: Buffer;
+  if (existingBody !== undefined) {
+    bodyBuf = existingBody;
+  } else {
+    // RFC 9112 §6.3: requests without Content-Length or Transfer-Encoding carry
+    // a zero-length body; leave the stream untouched to preserve exact framing.
+    if (req.headers["content-length"] === undefined && req.headers["transfer-encoding"] === undefined) {
+      return { handled: false };
     }
-    return { handled: true };
+
+    if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
+      req.resume();
+      writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
+      return { handled: true };
+    }
+    const raw = await readBoundedRawBody(req, MAX_BARRIER_BODY_BYTES);
+    if (res.destroyed) return { handled: true };
+    if (!raw.ok) {
+      if (raw.reason === "too_large") {
+        writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
+      } else if (!res.writableEnded) {
+        res.destroy();
+      }
+      return { handled: true };
+    }
+    bodyBuf = raw.body;
   }
-  if (raw.body.byteLength > 0) {
+  if (bodyBuf.byteLength > 0) {
     try {
-      const parsed = JSON.parse(new TextDecoder("utf-8").decode(raw.body)) as unknown;
+      const parsed = JSON.parse(new TextDecoder("utf-8").decode(bodyBuf)) as unknown;
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         const obj = parsed as Record<string, unknown>;
         if (isPropMutation && typeof obj.channel === "string" && isLocalRef(obj.channel)) {
@@ -208,7 +215,7 @@ export async function checkLocalRefBodyBarrier(params: {
       // Preserve invalid JSON for downstream handling.
     }
   }
-  return { handled: false, bufferedBody: raw.body };
+  return { handled: false, bufferedBody: bodyBuf };
 }
 
 export async function handleClonesManageRoute(params: {

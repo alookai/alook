@@ -96,6 +96,12 @@ export {
 } from "./constants/community";
 export type { NotificationLevelValue, NotifLevel, ParticipantSource, MentionKind } from "./constants/community";
 export {
+  HUMAN_STATUS_PRESETS,
+  isHiddenServerBotRow,
+  pickMaskedBotStatus,
+  type StatusPreset,
+} from "./community/status-presets";
+export {
   isChannelDefaultNotificationLevel,
   isNullableChannelDefaultNotificationLevel,
   resolveEffectiveNotificationLevelWithSource,

@@ -1,28 +1,9 @@
-/**
- * Preset status terms (emoji + short term) offered by `StatusEditor`, plus
- * the shared "is a status set" predicate every display surface uses.
- *
- * Tone is deliberately casual and fun, not work-mode.
- */
-export type StatusPreset = { emoji: string; text: string }
+import { HUMAN_STATUS_PRESETS, type StatusPreset } from "@alook/shared"
 
-export const STATUS_PRESETS: StatusPreset[] = [
-  { emoji: "🎧", text: "Vibing" },
-  { emoji: "🎮", text: "Gaming" },
-  { emoji: "🦥", text: "Chillin'" },
-  { emoji: "🍟", text: "Snack break" },
-  { emoji: "📞", text: "On a call" },
-  { emoji: "🚪", text: "Afk" },
-  { emoji: "😴", text: "Do not disturb" },
-]
+export type { StatusPreset }
 
-/**
- * The emoji and term can be set semi-independently (the emoji picker can
- * override the emoji without touching the term), so "does this user have a
- * status" must check both fields — not `statusText` truthiness alone (a
- * user could have an emoji with no term, or vice versa). Every surface that
- * decides whether to render/reserve space for a status uses this.
- */
+export const STATUS_PRESETS: readonly StatusPreset[] = HUMAN_STATUS_PRESETS
+
 export function hasStatus(emoji: string | null | undefined, text: string | null | undefined): boolean {
   return Boolean(emoji || text)
 }

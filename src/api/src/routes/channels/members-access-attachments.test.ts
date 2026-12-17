@@ -239,7 +239,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(res.status).toBe(403)
   })
 
-  it("enforces DM 400 guard on POST /api/community/channels/:id/pins", async () => {
+  it("enforces channel access before pinnable surface guard on POST /api/community/channels/:id/pins", async () => {
     mockGetChannel.mockResolvedValue({
       id: "dm_1",
       serverId: null,
@@ -250,7 +250,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       isPrivate: true,
     })
 
-    const res = await app.request(
+    const unauthorizedRes = await app.request(
       "https://alook.ai/api/community/channels/dm_1/pins",
       {
         method: "POST",
@@ -259,7 +259,52 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       },
       makeEnv(),
     )
-    expect(res.status).toBe(400)
+    expect(unauthorizedRes.status).toBe(403)
+
+    mockGetChannel.mockResolvedValue({
+      id: "dm_1",
+      serverId: null,
+      name: null,
+      type: "dm",
+      isPrivate: true,
+    })
+    mockResolveChannelAccessContext.mockResolvedValue({
+      channel: {
+        id: "dm_1",
+        serverId: null,
+        name: null,
+        type: "dm",
+        categoryId: null,
+        creatorId: "human_1",
+        parentChannelId: null,
+        parentMessageId: null,
+      },
+      anchor: {
+        id: "dm_1",
+        serverId: null,
+        name: null,
+        type: "dm",
+        categoryId: null,
+        creatorId: "human_1",
+        parentChannelId: null,
+        parentMessageId: null,
+      },
+      role: "admin",
+      isPrivate: false,
+      isCreator: true,
+      isChannelMember: true,
+      permission: "write",
+    })
+    const nonPinnableRes = await app.request(
+      "https://alook.ai/api/community/channels/dm_1/pins",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ messageId: "msg_1" }),
+      },
+      makeEnv(),
+    )
+    expect(nonPinnableRes.status).toBe(400)
   })
 
   it("sets and deletes channel permissions and notifies evicted user when permission is none", async () => {

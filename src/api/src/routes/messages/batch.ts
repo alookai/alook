@@ -1,3 +1,4 @@
+import { canonicalCommunityUserImage } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -45,9 +46,18 @@ export const messageBatchRoutes = new Hono<AppEnv>()
     const firstMessageRows = firstInChannelIds.length > 0
       ? await queries.communityMessage.getFirstMessageResourcesByChannelIds(db, firstInChannelIds)
       : []
-    const messages = rawMessages.map((row) =>
-      stripMessageRowPiiFilterMetadataForViewer(row, userId),
-    )
+    const messages = rawMessages.map((row) => {
+      const cleaned = stripMessageRowPiiFilterMetadataForViewer(row, userId)
+      const { authorEmail: _authorEmail, ...rest } = cleaned
+      return {
+        ...rest,
+        authorImage: canonicalCommunityUserImage(
+          row.authorId,
+          row.authorImage,
+          row.authorAvatarVersion ?? 0,
+        ),
+      }
+    })
     const firstMessages = firstMessageRows.map(({ channelId, content }) => ({ channelId, content }))
     return c.json({ messages, firstMessages })
   })

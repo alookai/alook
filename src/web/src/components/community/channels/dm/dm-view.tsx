@@ -42,7 +42,6 @@ import {
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import type { ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
 import { ConversationSurface } from "../conversation-surface"
-import { useConversationFollowingBots } from "../channel-following-bots"
 import { buildMessageListProps } from "../build-message-list-props"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -670,10 +669,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     conversationActive && routeCommitted && routeReady,
     ...(embedded ? [{ embedded: true }] : []),
   )
-  const followingBots = useConversationFollowingBots(dmId, {
-    enabled: historyAllowed && !dmBlocked && !readDenied,
-    showCount: isGroupDm,
-  })
 
   const hasDisplayableCache = historyAllowed && (messages.length > 0 || initialDisplayReady)
   const dmIdentityPending = !dm && !hasDisplayableCache && !metadata.revoked && !metadata.denied && !dmBlocked && navigationBlocked && !initialLoadError && metadata.status !== "retryable-error" && !isGroupDm
@@ -714,7 +709,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}
-          extraActions={followingBots.toggle}
           notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
           onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
             onError: (error) => toastApiError(error, "Failed to update notification level"),
@@ -725,7 +719,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         dm={dm}
         titleState={titleState}
         onBack={goBack}
-        extraActions={followingBots.toggle}
         onRetryIdentity={!peerProfile?.name ? () => { void dmsQuery.refetch({ cancelRefetch: false }) } : undefined}
         retryingIdentity={dmsQuery.isFetching}
         notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
@@ -733,7 +726,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           onError: (error) => toastApiError(error, "Failed to update notification level"),
         })}
       /> : <DmHeaderSkeleton titleState={titleState === "unavailable" ? "unavailable" : "pending"} onBack={goBack} onRetryIdentity={() => { void dmsQuery.refetch({ cancelRefetch: false }) }} retryingIdentity={dmsQuery.isFetching} />}
-      headerTray={followingBots.tray}
       bodyOverride={bodyOverride}
       messageListProps={bodyOverride === undefined ? {
         ...buildMessageListProps(dmFeed),

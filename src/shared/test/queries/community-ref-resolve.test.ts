@@ -18,18 +18,18 @@ describe("single-SQL community ref target resolution", () => {
       { id: "owner_1", name: "Owner", discriminator: "0001", isBot: false },
       { id: "human_1", name: "Alice", discriminator: "0002", isBot: false },
       { id: "outsider", name: "Bob", discriminator: "0003", isBot: false },
-      { id: "bot_1", name: "Maia", discriminator: "6751", isBot: true },
+      { id: "bot_1", name: "Maia", discriminator: "6751", isBot: true, ownerUserId: "owner_1" },
     ]);
 
     sqlite.exec(`
       INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
       VALUES ('srv_1', 'Alook', '5620', 'owner_1', '2026-01-01T00:00:00.000Z');
 
-      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
       VALUES
-        ('sm_owner', 'srv_1', 'owner_1', 'owner', '2026-01-01T00:00:00.000Z'),
-        ('sm_human', 'srv_1', 'human_1', 'member', '2026-01-01T00:00:00.000Z'),
-        ('sm_bot', 'srv_1', 'bot_1', 'member', '2026-01-01T00:00:00.000Z');
+        ('sm_owner', 'srv_1', 'owner_1', 'owner', 0, '2026-01-01T00:00:00.000Z'),
+        ('sm_human', 'srv_1', 'human_1', 'member', 1, '2026-01-01T00:00:00.000Z'),
+        ('sm_bot', 'srv_1', 'bot_1', 'member', 1, '2026-01-01T00:00:00.000Z');
 
       INSERT INTO community_channel (id, server_id, name, type, creator_id, bot_default_permission, created_at)
       VALUES

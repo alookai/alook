@@ -11,12 +11,13 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
   beforeEach(() => {
     sqlite = new Sqlite(":memory:");
     sqlite.exec(`
-      CREATE TABLE user (id TEXT PRIMARY KEY, isBot INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE user (id TEXT PRIMARY KEY, isBot INTEGER NOT NULL DEFAULT 0, ownerUserId TEXT);
       CREATE TABLE community_server (id TEXT PRIMARY KEY);
       CREATE TABLE community_category (id TEXT PRIMARY KEY, private INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE community_server_member (
         id TEXT PRIMARY KEY, server_id TEXT NOT NULL, user_id TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'member', joined_at TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member', hide_my_bots INTEGER NOT NULL DEFAULT 1,
+        allow_bot_in_private_without_owner INTEGER NOT NULL DEFAULT 0, joined_at TEXT NOT NULL,
         UNIQUE(server_id, user_id)
       );
       CREATE TABLE community_channel (

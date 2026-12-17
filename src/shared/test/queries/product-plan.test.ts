@@ -289,6 +289,7 @@ describe("generic product plan entitlement queries", () => {
     await seedServerMembers(db, [{ id: "sm_bot", serverId: "server", userId: "bot" }])
     await seedChannelMembers(db, [
       { id: "private_access", channelId: "private", userId: "bot", relation: "access" },
+      { id: "private_owner", channelId: "private", userId: "owner", relation: "access" },
       { id: "thread_notify", channelId: "thread", userId: "bot", relation: "notify" },
       { id: "dm_bot", channelId: "dm", userId: "bot", relation: "access" },
       { id: "dm_peer", channelId: "dm", userId: "peer", relation: "access" },

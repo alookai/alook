@@ -1,9 +1,9 @@
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, formatHandle, isDmRef, isGroupDm, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, formatHandle, isDmRef, isGroupDm, isHiddenServerBotRow, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, pickMaskedBotStatus, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe, fanOutToUsers } from "../../services/fanout"
+import { broadcastToUserSafe, fanOutBotFollowUnfollowed, fanOutToUsers } from "../../services/fanout"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "../../services/group-dm"
 import { parseBoundedInt } from "../../services/member-dto"
 import { readCommunityMembers } from "../../services/member-read"
@@ -35,12 +35,17 @@ async function hydrateBotMembers(
     rows.map((r) => r.userId),
     serverId,
   )
-  return rows.map((r) => ({
-    handle: formatHandle(r.userName ?? "", r.discriminator ?? "0000"),
-    role: r.role ?? "member",
-    online: onlineSet.has(r.userId),
-    status: toMemberStatus(r),
-  }))
+  return rows.map((r) => {
+    const maskedStatus = isHiddenServerBotRow(r) ? pickMaskedBotStatus(r.userId) : null
+    return {
+      handle: formatHandle(r.userName ?? "", r.discriminator ?? "0000"),
+      role: r.role ?? "member",
+      online: onlineSet.has(r.userId),
+      status: maskedStatus
+        ? { emoji: maskedStatus.statusEmoji, text: maskedStatus.statusText }
+        : toMemberStatus(r),
+    }
+  })
 }
 
 async function handleBotChannelMember(
@@ -81,17 +86,30 @@ async function handleBotChannelMember(
 
   if (isGroupDm(channel.type) || isWorkThread(channel.type)) {
     const groupMembers = await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)
-    const onlineSet = await fetchOnlineUserIds(
-      env,
-      groupMembers.map((m) => m.userId),
-      `group:${channelId}`,
-    )
-    const members: CommunityCliServerMember[] = groupMembers.map((m) => ({
-      handle: formatHandle(m.name ?? "", m.discriminator ?? "0000"),
-      role: m.userId === channel.creatorId ? "owner" : "member",
-      online: onlineSet.has(m.userId),
-      status: toMemberStatus(m),
-    }))
+    const [onlineSet, hiddenBotIds] = await Promise.all([
+      fetchOnlineUserIds(
+        env,
+        groupMembers.map((m) => m.userId),
+        `group:${channelId}`,
+      ),
+      queries.communityUserProfile.resolveHiddenBotIdsForViewer(
+        db,
+        botUserId,
+        groupMembers.map((m) => ({ id: m.userId, isBot: m.isBot, ownerUserId: m.ownerUserId })),
+        { alwaysHideNonFriends: true },
+      ),
+    ])
+    const members: CommunityCliServerMember[] = groupMembers.map((m) => {
+      const maskedStatus = m.isBot && hiddenBotIds.has(m.userId) ? pickMaskedBotStatus(m.userId) : null
+      return {
+        handle: formatHandle(m.name ?? "", m.discriminator ?? "0000"),
+        role: m.userId === channel.creatorId ? "owner" : "member",
+        online: onlineSet.has(m.userId),
+        status: maskedStatus
+          ? { emoji: maskedStatus.statusEmoji, text: maskedStatus.statusText }
+          : toMemberStatus(m),
+      }
+    })
     return Response.json({ visibility: "private", members, hasMore: false })
   }
 
@@ -99,27 +117,35 @@ async function handleBotChannelMember(
     const userIds = await queries.communityThread.listThreadParticipantUserIds(db, channelId)
     if (!channel.serverId) {
       const [users, userProfiles] = await Promise.all([
-        queries.user.getUsersByIds(db, userIds),
+        queries.user.getUsersByIdsInternal(db, userIds),
         userIds.length > 0
           ? queries.communityUserProfile.getProfilesByUserIds(db, userIds)
           : Promise.resolve([]),
       ])
+      const [onlineSet, hiddenBotIds] = await Promise.all([
+        fetchOnlineUserIds(
+          env,
+          users.map((u) => u.id),
+          `group-thread:${channelId}`,
+        ),
+        queries.communityUserProfile.resolveHiddenBotIdsForViewer(db, botUserId, users, {
+          alwaysHideNonFriends: true,
+        }),
+      ])
       const profileByUser = new Map(userProfiles.map((p) => [p.userId, p]))
-      const onlineSet = await fetchOnlineUserIds(
-        env,
-        users.map((u) => u.id),
-        `group-thread:${channelId}`,
-      )
       const members: CommunityCliServerMember[] = users.map((u) => {
         const profile = profileByUser.get(u.id)
+        const masked = u.isBot && hiddenBotIds.has(u.id) ? pickMaskedBotStatus(u.id) : null
         return {
           handle: formatHandle(u.name ?? "", u.discriminator ?? "0000"),
           role: "member",
           online: onlineSet.has(u.id),
-          status: toMemberStatus({
-            statusEmoji: profile?.statusEmoji ?? null,
-            statusText: profile?.statusText ?? null,
-          }),
+          status: masked
+            ? { emoji: masked.statusEmoji, text: masked.statusText }
+            : toMemberStatus({
+                statusEmoji: profile?.statusEmoji ?? null,
+                statusText: profile?.statusText ?? null,
+              }),
         }
       })
       return Response.json({ visibility: "private", members, hasMore: false })
@@ -293,7 +319,9 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       )
       if (restrictedBots.has(targetUserId)) {
         return c.json(
-          { error: "This bot's owner only allows adding it to private channels they are in" },
+          {
+            error: "This bot's owner only allows adding it to private channels they are in",
+          },
           403,
         )
       }
@@ -366,12 +394,14 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     if (!isSelf && !access.value.isCreator) return c.json({ error: "forbidden" }, 403)
 
     let cascadedBots: Array<{ userId: string; name: string }> = []
+    let targetHideMyBots = true
     if (!isGroup && access.value.isPrivate && channel.serverId) {
       const targetServerMember = await queries.communityMember.getMember(
         db,
         channel.serverId,
         targetUserId,
       )
+      targetHideMyBots = targetServerMember ? Boolean(targetServerMember.hideMyBots) : true
       if (targetServerMember && !targetServerMember.allowBotInPrivateWithoutOwner) {
         cascadedBots = await queries.communityMember.listOwnerBotsInPrivateChannel(
           db,
@@ -396,8 +426,8 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       return c.json(
         {
           error: isGroup
-            ? "You are the last human member of this group — dissolve the group instead"
-            : "You are the last human member of this private channel — delete the channel instead",
+            ? "You are the last remaining member of this group — dissolve the group instead"
+            : "You are the last remaining member of this private channel — delete the channel instead",
         },
         isGroup ? 400 : 409,
       )
@@ -444,6 +474,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       !isGroup
       && channel.serverId
       && channel.type === "text"
+      && !targetHideMyBots
       && removedBotNames.length > 0
       && recipients.length > 0
     ) {
@@ -479,15 +510,8 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     for (const event of membershipEvents) {
       void fanOutToUsers(fanoutDeps, notifyUsers, event)
     }
-    for (const follow of removedFollows) {
-      void fanOutToUsers(fanoutDeps, notifyUsers, {
-        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-        channelId: follow.channelId,
-        serverId: follow.serverId,
-        botId: follow.botId,
-        state: "unfollowed",
-        updatedAt,
-      })
+    if (removedFollows.length > 0) {
+      void fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)
     }
 
     if (isGroup && newCreatorId && newCreatorId !== targetUserId && recipients.length > 0) {
@@ -523,12 +547,30 @@ export const channelMembersRoutes = new Hono<AppEnv>()
 
     const parentId = channel.parentChannelId
     if (!parentId) return c.json({ error: "thread has no parent channel" }, 400)
-    const readableParent = await queries.communityChannel.getChannelForMember(
-      db,
-      parentId,
-      targetUserId,
-    )
-    if (!readableParent) {
+    let hasParentMembership: boolean
+    if (channel.serverId && access.value.isPrivate) {
+      // Anti-oracle guard (R2-P0-1): check private-parent `access` membership directly without
+      // running the bot-unattended gate so adding a hidden bot to a side thread inside a private
+      // channel behaves identically to a human (201) while reads/wakes stay fail-closed.
+      const [parentChannel, targetMember, hasAccess, hasPermNone] = await Promise.all([
+        queries.communityChannel.getChannel(db, parentId),
+        queries.communityMember.getMember(db, channel.serverId, targetUserId),
+        queries.communityChannel.isChannelMember(db, parentId, targetUserId, "access"),
+        queries.communityChannel.isChannelMember(db, parentId, targetUserId, "perm_none"),
+      ])
+      const isHumanManager =
+        Boolean(targetMember)
+        && (targetMember!.role === "owner" || targetMember!.role === "admin")
+      hasParentMembership =
+        Boolean(parentChannel && targetMember)
+        && (parentChannel!.creatorId === targetUserId || hasAccess)
+        && (isHumanManager || !hasPermNone)
+    } else {
+      hasParentMembership = Boolean(
+        await queries.communityChannel.getChannelForMember(db, parentId, targetUserId),
+      )
+    }
+    if (!hasParentMembership) {
       return c.json({ error: "user is not a member of the parent channel" }, 400)
     }
 

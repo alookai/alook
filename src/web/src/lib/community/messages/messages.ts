@@ -1,4 +1,4 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, parsePiiAttachmentFiltersJson, resolveAttachmentMediaUrls, type CommunityMessageAttachment } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, resolveAttachmentMediaUrls, type CommunityMessageAttachment } from "@alook/shared"
 import { attachmentThumbnailUrl, attachmentUrl } from "../storage"
 
 export function parsePositiveSeqParam(raw: string | null | undefined): number | undefined {
@@ -110,14 +110,12 @@ export function groupAttachments(
     width?: number | null
     height?: number | null
     uploaderId?: string | null
-    piiFilters?: string | null
     displayMode?: string | null
   }>
 ): Record<string, CommunityMessageAttachment[]> {
   const map: Record<string, CommunityMessageAttachment[]> = {}
   for (const a of attachments) {
     if (!a.messageId) continue
-    const parsedPiiFilters = parsePiiAttachmentFiltersJson(a.piiFilters)
     const { url, thumbnailUrl, isSticker } = resolveAttachmentMediaUrls(a, attachmentUrl, attachmentThumbnailUrl)
     const entry: CommunityMessageAttachment = {
       id: a.id,
@@ -129,11 +127,6 @@ export function groupAttachments(
       width: a.width ?? null,
       height: a.height ?? null,
       ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
-      ...(parsedPiiFilters ? {
-        piiFiltered: true as const,
-        piiFilters: parsedPiiFilters,
-        ...(a.uploaderId ? { piiBotId: a.uploaderId } : {}),
-      } : {}),
     }
     ;(map[a.messageId] ??= []).push(entry)
   }

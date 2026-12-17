@@ -147,7 +147,7 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
     cleanups.push(() => proxy.close());
     const reg = broker.mint("bot-a", "launch-a", ["send", "read"], REAL_KEY);
 
-    const response = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+    const blockedResponse = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${reg.voucher}`,
@@ -159,13 +159,31 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       }),
     });
 
+    expect(blockedResponse.status).toBe(422);
+    const blockedJson = (await blockedResponse.json()) as Record<string, unknown>;
+    expect(blockedJson).toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
+    });
+    expect(String(blockedJson.hint)).toContain("owner's 1:1 DM");
+
+    const response = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${reg.voucher}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        channel: "/team#1234/general",
+        content: { text: "All clear, proceeding with the task." },
+      }),
+    });
+
     expect(response.status).toBe(200);
-    expect(response.headers.get("etag")).toBeNull();
     const json = (await response.json()) as Record<string, unknown>;
     expect(json).toEqual({
       state: "sent",
       message: { channel: "/team#1234/general", seq: "#42" },
-      pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
     });
 
     const markResponse = await fetch(`${proxy.url}/api/community/messages/resolve/properties`, {

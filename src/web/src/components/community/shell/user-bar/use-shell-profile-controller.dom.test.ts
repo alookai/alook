@@ -306,7 +306,7 @@ describe("useShellProfileController", () => {
     expect(mocks.query).toHaveBeenCalledWith("/api/community/users/search?q=John%20Doe%230042", expect.anything())
     await act(async () => { lookup.resolve({ users: [{ id: "outside", name: "John Doe", discriminator: "0042", image: null, avatarVersion: 0 }] }) })
     await waitFor(() => expect(hook.current.profile?.data.userId).toBe("outside"))
-    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("/api/community/users/outside/profile", expect.anything()))
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("/api/community/users/outside/profile?serverId=s1", expect.anything()))
     expect(hook.current.profile?.data).not.toHaveProperty("name")
     expect(hook.registry.collections.profiles.get("outside")?.name).toBe("John Doe")
   })
@@ -351,8 +351,8 @@ describe("useShellProfileController", () => {
       userId: "remote",
       contextLabel: "Server member",
     })
-    expect(mocks.query).toHaveBeenCalledWith("/api/community/users/remote/profile", expect.objectContaining({ authenticationAccount: "self" }))
-    expect(hook.queryClient.getQueryCache().find({ queryKey: ["community", "profile", "remote"], exact: true })?.options.staleTime).toBe(300_000)
+    expect(mocks.query).toHaveBeenCalledWith("/api/community/users/remote/profile?serverId=s1", expect.objectContaining({ authenticationAccount: "self" }))
+    expect(hook.queryClient.getQueryCache().find({ queryKey: ["community", "profile", "remote", "s1"], exact: true })?.options.staleTime).toBe(300_000)
 
     await act(async () => response.resolve({
       id: "remote",

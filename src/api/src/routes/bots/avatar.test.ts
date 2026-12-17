@@ -10,6 +10,7 @@ const mockGetSessionWithUserByToken = vi.fn()
 const mockGetLiveBotAvatar = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockPublishOwnedBotAvatar = vi.fn()
+const mockGetListBotVisible = vi.fn()
 const mockGetCoMemberUserIds = vi.fn()
 const mockGetFriendUserIds = vi.fn()
 const mockListDmPeerUserIds = vi.fn()
@@ -36,6 +37,13 @@ vi.mock("@alook/shared/db", async () => {
         getLiveBotAvatar: (...args: unknown[]) => mockGetLiveBotAvatar(...args),
         getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
         publishOwnedBotAvatar: (...args: unknown[]) => mockPublishOwnedBotAvatar(...args),
+      },
+      communityUserProfile: {
+        ...actual.queries.communityUserProfile,
+        resolveHiddenBotIdsForViewer: async (_db: unknown, _viewerId: string, bots: Array<{ id: string }>) => {
+          const isHidden = await mockGetListBotVisible()
+          return isHidden ? new Set(bots.map((b) => b.id)) : new Set<string>()
+        },
       },
       communityMember: {
         ...actual.queries.communityMember,
@@ -137,10 +145,11 @@ describe("community bots avatar routes", () => {
       etag: '"etag-v3"',
     })
     mockGetLiveBotAvatar.mockResolvedValue({
-      image: "/api/community/bots/bot-1/avatar",
+      image: "/api/community/users/bot-1/avatar",
       avatarVersion: 3,
       avatarObjectKey: objectKey,
     })
+    mockGetListBotVisible.mockResolvedValue(false)
     const env = {
       DB: {} as D1Database,
       COMMUNITY_MEDIA: bucket,
@@ -153,7 +162,7 @@ describe("community bots avatar routes", () => {
       env,
     )
     expect(redirectRes.status).toBe(307)
-    expect(redirectRes.headers.get("Location")).toBe("/api/community/bots/bot-1/avatar?v=3")
+    expect(redirectRes.headers.get("Location")).toBe("/api/community/users/bot-1/avatar?v=3")
 
     const okRes = await app.request(
       "https://alook.ai/api/community/bots/bot-1/avatar?v=3",
@@ -225,7 +234,7 @@ describe("community bots avatar routes", () => {
     )
     expect(uploaded.status).toBe(200)
     await expect(uploaded.json()).resolves.toEqual({
-      url: "/api/community/bots/bot-1/avatar?v=1",
+      url: "/api/community/users/bot-1/avatar?v=1",
       avatarVersion: 1,
     })
   })

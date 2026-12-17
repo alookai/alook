@@ -182,7 +182,7 @@ export async function markIdentityOffline(
                 statusEmoji: null,
                 statusText: null,
                 isBot: true,
-              }),
+              }, { ownerUserId: identity.userId }),
             ),
           )
         } else {

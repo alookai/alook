@@ -281,7 +281,6 @@ export async function startCredentialProxy(
         filteredContentType,
         filteredPrefix,
         pausedRequestGuard,
-        piiAttachmentFiltersHeader,
         filteredSendChannel,
         sentAttachmentIds,
         piiTriggeredFilters,
@@ -304,11 +303,15 @@ export async function startCredentialProxy(
         writeJson(res, 403, WORK_THREAD_SEND_FORBIDDEN_BODY);
         return;
       }
-      if (!filteredBody) {
-        const bodyBarrier = await checkLocalRefBodyBarrier({ req, res, method, matched });
-        if (bodyBarrier.handled) return;
-        if (bodyBarrier.bufferedBody) filteredBody = bodyBarrier.bufferedBody;
-      }
+      const bodyBarrier = await checkLocalRefBodyBarrier({
+        req,
+        res,
+        method,
+        matched,
+        existingBody: filteredBody,
+      });
+      if (bodyBarrier.handled) return;
+      if (!filteredBody && bodyBarrier.bufferedBody) filteredBody = bodyBarrier.bufferedBody;
 
       // Main-bot `inbox pull --ack <localBeacon>` is resolved 100% locally.
       if (!reg.clone && !reg.workThread && matched.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
@@ -356,7 +359,7 @@ export async function startCredentialProxy(
 
       // ── 6. Cloud forwarding setup (send target, observers, pre-forward) ──
       let sendTarget: { channel?: string; channelId?: string } | undefined;
-      if (matched.spec.requestTransform === "piiSend") {
+      if (matched.requestTransform === "piiSend") {
         const pathChannelId = matched.params.channelId && matched.params.channelId !== "resolve"
           ? matched.params.channelId
           : undefined;
@@ -439,7 +442,6 @@ export async function startCredentialProxy(
         filteredContentType,
         filteredPrefix,
         pausedRequestGuard,
-        piiAttachmentFiltersHeader,
         piiTriggeredFilters,
         requestHasAckCursors,
         requestAckPulled,

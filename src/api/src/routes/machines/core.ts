@@ -6,7 +6,6 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
 import {
   broadcastToUserSafe,
-  fanOutToChannel,
   fanOutToServerMembers,
 } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
@@ -158,7 +157,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
         const followUpdatedAt = new Date().toISOString()
         for (const follow of priorFollows) {
           fanoutTasks.push(() =>
-            fanOutToChannel(cascadeFanoutDeps, follow.channelId, {
+            broadcastToUserSafe({ env: c.env }, human.userId, {
               type: WS_EVENTS.BOT_FOLLOW_UPDATE,
               channelId: follow.channelId,
               serverId: follow.serverId,

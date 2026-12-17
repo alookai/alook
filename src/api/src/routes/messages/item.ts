@@ -46,9 +46,11 @@ async function handleHumanGet(
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message) return Response.json({ error: "message not found" }, { status: 404 })
 
+  let messageServerId: string | null = null
   if (typeof (db as unknown as { select?: unknown })?.select === "function") {
     const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
     if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
+    messageServerId = auth.value.channel?.serverId ?? null
   } else {
     const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
     if (channelType === "dm") {
@@ -62,12 +64,15 @@ async function handleHumanGet(
           { status: auth.status },
         )
       }
+      messageServerId = auth.value.channel?.serverId ?? null
     } else {
       const auth = await requireChannelMember(db, message.channelId, userId)
       if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
+      messageServerId = auth.value.serverId ?? null
     }
   }
 
+  const profileMask = { viewerId: userId, serverId: messageServerId }
   const { prefetchedProfiles, ...payload } = await readCommunityMessageResource(
     db,
     userId,
@@ -75,6 +80,7 @@ async function handleHumanGet(
     contract,
     {
       ...(message.authorId ? { authorProfileIds: [message.authorId] } : {}),
+      serverId: messageServerId,
     },
   )
   const prefetchedById = new Map((prefetchedProfiles ?? []).map((p) => [p.id, p]))
@@ -84,7 +90,8 @@ async function handleHumanGet(
     prefetchedProfiles
       ? async (ids) => {
           const missing = ids.filter((id) => !prefetchedById.has(id))
-          const fetched = missing.length > 0 ? await readCommunityResourceProfiles(db, missing) : []
+          const fetched =
+            missing.length > 0 ? await readCommunityResourceProfiles(db, missing, profileMask) : []
           const byId = new Map(prefetchedById)
           for (const profile of fetched) byId.set(profile.id, profile)
           return ids
@@ -92,6 +99,7 @@ async function handleHumanGet(
             .filter((p): p is NonNullable<typeof p> => p !== undefined)
         }
       : undefined,
+    profileMask,
   )
   return writeCommunityContractJson(
     CommunityMessageReadSchema.parse({

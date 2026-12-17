@@ -8,10 +8,8 @@ export async function guardDmOpen(
   db: Database,
   senderId: string,
   peerId: string,
-  opts?: { callerKind?: "human" | "bot" },
+  _opts?: { callerKind?: "human" | "bot" },
 ): Promise<ApiGuardDmOpenResult> {
-  const callerKind = opts?.callerKind ?? "human"
-
   if (senderId === peerId) {
     return { ok: false, status: 400, error: "cannot DM yourself", code: "cannot_dm_self" }
   }
@@ -29,9 +27,6 @@ export async function guardDmOpen(
     return { ok: false, status: 403, error: "blocked", code: "blocked" }
   }
   if (!batch.acceptedTargetIds.has(peerId)) {
-    if (peer.isBot === true && callerKind === "human") {
-      return { ok: false, status: 404, error: "user not found", code: "user_not_found" }
-    }
     return { ok: false, status: 403, error: "not friends", code: "not_friends" }
   }
   return { ok: true }

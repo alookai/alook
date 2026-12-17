@@ -1,13 +1,14 @@
-import { AGENT_EVENT_PROMPT_MAX_LENGTH, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, CommunityServerOnboardRequestSchema, formatHandle, makeRuntimeConfig, readBoundedJsonRequest, resolveModelConfig, SERVER_SETUP_BODY_MAX_BYTES, ServerSetupDecisionSchema, ServerSetupSubmitSchema, WS_EVENTS } from "@alook/shared"
+import { AGENT_EVENT_PROMPT_MAX_LENGTH, CommunityServerOnboardRequestSchema, formatHandle, makeRuntimeConfig, readBoundedJsonRequest, resolveModelConfig, SERVER_SETUP_BODY_MAX_BYTES, ServerSetupDecisionSchema, ServerSetupSubmitSchema, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
+import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe, fanOutToUsers } from "../../services/fanout"
+import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
-import { createCommunityMessage, postChannelSystemMessage } from "../../services/message-create"
+import { createCommunityMessage } from "../../services/message-create"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
 import { requireServerAdmin, requireServerMember } from "../../services/permissions"
 import {
@@ -23,7 +24,6 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   requireBotOrWorkThreadActor,
-  runBoundedTasks,
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
@@ -170,27 +170,17 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
     const member = auth.value
 
-    const [unattendedPrivateChannels, memberOwnedBotIds] = await Promise.all([
-      withD1Retry(
-        () =>
-          queries.communityMember.listUnattendedPrivateChannelsForOwnerBots(
-            db,
-            serverId,
-            authUser.userId,
-          ),
-        { route: "community/servers/my-preferences:unattended" },
-      ),
-      withD1Retry(
-        () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, authUser.userId),
-        { route: "community/servers/my-preferences:owned-bots" },
-      ),
-    ])
+    const memberOwnedBotIds = await withD1Retry(
+      () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, authUser.userId),
+      { route: "community/servers/my-preferences:owned-bots" },
+    )
 
     return c.json(
       {
         serverId,
         allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
-        unattendedPrivateChannels,
+        hideMyBots: Boolean(member.hideMyBots),
+        unattendedPrivateChannels: [],
         memberOwnedBotIds,
       },
       200,
@@ -204,80 +194,99 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
 
     const auth = await requireServerMember(db, serverId, authUser.userId)
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const currentMember = auth.value
 
-    const [body, bodyErr] = await parseJsonBody<{ allowBotInPrivateWithoutOwner?: unknown }>(
-      c.req.raw,
-    )
+    const [body, bodyErr] = await parseJsonBody<{
+      allowBotInPrivateWithoutOwner?: unknown
+      hideMyBots?: unknown
+    }>(c.req.raw)
     if (bodyErr) return bodyErr
-    if (typeof body.allowBotInPrivateWithoutOwner !== "boolean") {
+
+    const hasAllow = body.allowBotInPrivateWithoutOwner !== undefined
+    const hasHide = body.hideMyBots !== undefined
+    if (!hasAllow && !hasHide) {
+      return c.json({ error: "allowBotInPrivateWithoutOwner or hideMyBots is required" }, 400)
+    }
+    if (hasAllow && typeof body.allowBotInPrivateWithoutOwner !== "boolean") {
       return c.json({ error: "allowBotInPrivateWithoutOwner must be a boolean" }, 400)
     }
+    if (hasHide && typeof body.hideMyBots !== "boolean") {
+      return c.json({ error: "hideMyBots must be a boolean" }, 400)
+    }
 
-    const updated = await queries.communityMember.setAllowBotInPrivateWithoutOwner(db, {
-      serverId,
-      userId: authUser.userId,
-      allow: body.allowBotInPrivateWithoutOwner,
-    })
-    if (!updated) return c.json({ error: "not a member of this server" }, 403)
+    let nextAllow = Boolean(currentMember.allowBotInPrivateWithoutOwner)
+    let nextHide = Boolean(currentMember.hideMyBots)
 
-    if (updated.joinedChannels.length > 0) {
-      const [owner] = await queries.user.getUsersByIds(db, [authUser.userId])
-      const ownerName = owner?.name || "A member"
-      const fanoutDeps = makeFanoutDeps(c, db)
-      const dispatchDeps = makeDispatchDeps(c, db)
+    if (hasHide) {
+      const updatedHide = await queries.communityMember.setHideMyBots(db, {
+        serverId,
+        userId: authUser.userId,
+        hide: body.hideMyBots as boolean,
+      })
+      if (!updatedHide) return c.json({ error: "not a member of this server" }, 403)
+      nextHide = updatedHide.hideMyBots
+    }
 
-      await runBoundedTasks(
-        updated.joinedChannels.map((entry) => async () => {
-          const channelRow = await queries.communityChannel.getChannel(db, entry.channelId)
-          if (!channelRow || channelRow.serverId !== serverId) return
+    if (hasAllow) {
+      const updated = await queries.communityMember.setAllowBotInPrivateWithoutOwner(db, {
+        serverId,
+        userId: authUser.userId,
+        allow: body.allowBotInPrivateWithoutOwner as boolean,
+      })
+      if (!updated) return c.json({ error: "not a member of this server" }, 403)
+      nextAllow = updated.allowBotInPrivateWithoutOwner
+    }
 
-          const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(
-            db,
-            entry.channelId,
-          )
-          const notifyUsers = [...new Set([...recipients, authUser.userId])]
+    const joinedChannels: Array<{
+      channelId: string
+      channelName: string
+      bots: Array<{ id: string; name: string }>
+    }> = []
 
-          await Promise.all([
-            fanOutToUsers(fanoutDeps, notifyUsers, {
-              type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-              relation: "access",
-              present: true,
-              serverId,
-              channelId: entry.channelId,
-              userId: authUser.userId,
-            }),
-            channelRow.type === "text" || channelRow.type === "forum"
-              ? broadcastToUserSafe(
-                  fanoutDeps,
-                  authUser.userId,
-                  CommunityResourceWsEventSchema.parse({
-                    type: WS_EVENTS.CHANNEL_CREATE,
-                    serverId,
-                    channel: communityChannelResourceFromStorage(channelRow),
-                  }),
-                )
-              : Promise.resolve(),
-          ])
-
-          if (channelRow.type === "text") {
-            const botList = entry.bots.map((bot) => bot.name).join(", ")
-            await postChannelSystemMessage(dispatchDeps, {
-              channelId: entry.channelId,
-              serverId,
-              authorId: authUser.userId,
-              authorKind: "human",
-              content: `${ownerName} joined because their bot (${botList}) is in this channel`,
-            })
-          }
-        }),
-      )
+    if (
+      hasHide
+      && nextHide !== Boolean(currentMember.hideMyBots)
+      && typeof queries.communityMember.listOwnedBotIdsInServer === "function"
+    ) {
+      const botIds = await queries.communityMember
+        .listOwnedBotIdsInServer(db, serverId, authUser.userId)
+        .catch(() => [] as string[])
+      if (botIds.length > 0) {
+        const [botUsers, botProfiles] = await Promise.all([
+          queries.user.getUsersByIds(db, botIds),
+          queries.communityUserProfile.getProfilesByUserIds(db, botIds),
+        ]).catch(() => [[], []] as const)
+        const profileById = new Map(botProfiles.map((p) => [p.userId, p]))
+        const fanoutDeps = makeFanoutDeps(c, db)
+        await fanOutServerBotVisibilityToggle(
+          fanoutDeps,
+          serverId,
+          botUsers.map((bot) => {
+            const p = profileById.get(bot.id)
+            return {
+              id: bot.id,
+              name: bot.name,
+              discriminator: bot.discriminator,
+              aboutMe: p?.aboutMe ?? "",
+              bannerColor: p?.bannerColor ?? null,
+              ownerUserId: authUser.userId,
+              status: {
+                statusEmoji: p?.statusEmoji ?? null,
+                statusText: p?.statusText ?? null,
+              },
+            }
+          }),
+          nextHide,
+        )
+      }
     }
 
     return c.json(
       {
         serverId,
-        allowBotInPrivateWithoutOwner: updated.allowBotInPrivateWithoutOwner,
-        joinedChannels: updated.joinedChannels,
+        allowBotInPrivateWithoutOwner: nextAllow,
+        hideMyBots: nextHide,
+        joinedChannels,
       },
       200,
     )

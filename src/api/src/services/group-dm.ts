@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, communityChannelResourceFromStorage, CommunityGroupDmReadItemSchema, CommunityResourceProfileSchema, MAX_GROUP_DM_NAME_LENGTH, type CommunityGroupDmReadItem } from "@alook/shared"
+import { communityChannelResourceFromStorage, CommunityGroupDmReadItemSchema, MAX_GROUP_DM_NAME_LENGTH, projectCommunityResourceProfile, type CommunityGroupDmReadItem } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createCommunityMessage } from "./message-create"
 import type { ApiDispatchDeps } from "./message-dispatcher"
@@ -71,6 +71,7 @@ export function serializeGroupDmConversation(
   viewerId: string,
   lastUnreadSeq?: number,
   pinnedAt?: string | null,
+  hiddenBotIds?: ReadonlySet<string>,
 ): CommunityGroupDmReadItem {
   return CommunityGroupDmReadItemSchema.parse({
     kind: "group_dm",
@@ -80,24 +81,19 @@ export function serializeGroupDmConversation(
     creatorId: row.channel.creatorId ?? null,
     memberCount: row.memberCount,
     memberPreviews: row.memberPreviews.map((m) =>
-      CommunityResourceProfileSchema.parse({
+      projectCommunityResourceProfile({
         id: m.userId,
         name: m.name,
         discriminator: m.discriminator,
-        avatar: canonicalCommunityUserImage(m.userId, m.image, m.avatarVersion),
+        image: m.image,
         avatarVersion: m.avatarVersion,
-        statusEmoji: m.statusEmoji ?? null,
-        statusText: m.statusText ?? null,
-        ...(m.isBot === true
-          ? {
-              kind: "bot" as const,
-              ...(m.ownerUserId === viewerId
-                ? { ownerUserId: viewerId, ownedByViewer: true }
-                : {}),
-            }
-          : m.isBot === false
-            ? { kind: "human" as const }
-            : {}),
+        isBot: m.isBot,
+        revealBot: m.isBot === true && !hiddenBotIds?.has(m.userId),
+        ownerUserId: m.ownerUserId,
+        viewerId,
+        statusEmoji: m.statusEmoji,
+        statusText: m.statusText,
+        includeStatus: true,
       }),
     ),
     preview: row.preview ?? "",

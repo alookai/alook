@@ -155,7 +155,7 @@ describe("community query contracts", () => {
     }
   })
 
-  it("setAllowBotInPrivateWithoutOwner toggles preference and auto-joins owner to unattended private bot channels", async () => {
+  it("setAllowBotInPrivateWithoutOwner toggles preference without uninvited auto-join", async () => {
     const { db, sqlite } = createMigratedDb()
     try {
       await seedUsers(db, [
@@ -165,7 +165,7 @@ describe("community query contracts", () => {
       ])
       await seedServers(db, [{ id: "srv-1", ownerId: "creator" }])
       await seedServerMembers(db, [
-        { id: "sm-owner", serverId: "srv-1", userId: "owner" },
+        { id: "sm-owner", serverId: "srv-1", userId: "owner", hideMyBots: false },
         { id: "sm-creator", serverId: "srv-1", userId: "creator" },
         { id: "sm-bot", serverId: "srv-1", userId: "bot-1" },
       ])
@@ -189,14 +189,13 @@ describe("community query contracts", () => {
         userId: "owner",
         allow: false,
       })
-      expect(disallowed?.allowBotInPrivateWithoutOwner).toBe(false)
-      expect(disallowed?.joinedChannels.map((c) => c.channelId)).toEqual(["ch-priv"])
+      expect(disallowed).toEqual({ allowBotInPrivateWithoutOwner: false, joinedChannels: [] })
 
       const ownerMemberships = await db
         .select()
         .from(communityChannelMember)
         .where(eq(communityChannelMember.userId, "owner"))
-      expect(ownerMemberships.map((m) => m.channelId)).toEqual(["ch-priv"])
+      expect(ownerMemberships).toEqual([])
 
       await expect(
         setAllowBotInPrivateWithoutOwner(db, { serverId: "srv-1", userId: "missing", allow: true }),

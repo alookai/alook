@@ -1,4 +1,5 @@
 import { aliasedTable, and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core"
 import { jsonTextSet } from "../json-set";
 import {
   communityMachineToken,
@@ -856,9 +857,11 @@ export async function listServerBotPresenceAndStatuses(
   serverId: string,
 ): Promise<{
   botUserIds: string[];
+  visibleBotUserIds: string[];
   onlineBotUserIds: string[];
   botStatuses: BotSnapshotStatus[];
 }> {
+  const ownerMember = alias(communityServerMember, "bot_presence_owner_member");
   const rows = await db
     .select({
       userId: user.id,
@@ -867,9 +870,17 @@ export async function listServerBotPresenceAndStatuses(
       status: communityMachine.status,
       statusEmoji: communityUserProfile.statusEmoji,
       statusText: communityUserProfile.statusText,
+      ownerHideMyBots: ownerMember.hideMyBots,
     })
     .from(communityServerMember)
     .innerJoin(user, eq(user.id, communityServerMember.userId))
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
     .leftJoin(
       communityBotBinding,
       eq(communityBotBinding.userId, user.id),
@@ -891,9 +902,12 @@ export async function listServerBotPresenceAndStatuses(
     );
   const botUserIds: string[] = [];
   const onlineBotUserIds: string[] = [];
+  const visibleBotUserIds: string[] = [];
   const botStatuses: BotSnapshotStatus[] = [];
   for (const row of rows) {
     botUserIds.push(row.userId);
+    const isVisibleBot = row.ownerHideMyBots === false;
+    if (isVisibleBot) visibleBotUserIds.push(row.userId);
     if (
       row.deletedAt === null
       && row.isActive === true
@@ -901,11 +915,13 @@ export async function listServerBotPresenceAndStatuses(
       && isPresenceOnline(row.status)
     ) {
       onlineBotUserIds.push(row.userId);
-      const activeStatus = toActiveBotSnapshotStatus(row.userId, row.statusEmoji, row.statusText);
-      if (activeStatus) botStatuses.push(activeStatus);
+      if (isVisibleBot) {
+        const activeStatus = toActiveBotSnapshotStatus(row.userId, row.statusEmoji, row.statusText);
+        if (activeStatus) botStatuses.push(activeStatus);
+      }
     }
   }
-  return { botUserIds, onlineBotUserIds, botStatuses };
+  return { botUserIds, visibleBotUserIds, onlineBotUserIds, botStatuses };
 }
 
 export async function listOwnedBotIds(

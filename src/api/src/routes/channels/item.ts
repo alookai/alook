@@ -1,4 +1,4 @@
-import { canManageServer, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
+import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -10,6 +10,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
   broadcastToUserSafe,
+  fanOutBotFollowUnfollowed,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -403,11 +404,17 @@ export const channelItemRoutes = new Hono<AppEnv>()
       })
     }
     if (preservedAdminBotIds.length > 0 && channel.serverId) {
-      const recipients = isPrivate
-        ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-        : await queries.communityMember.listMemberUserIds(db, channel.serverId)
+      const [recipients, hiddenPreserved] = await Promise.all([
+        isPrivate
+          ? queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+          : queries.communityMember.listMemberUserIds(db, channel.serverId),
+        queries.communityUserProfile.resolveHiddenBotIdsByUserIds(db, "", preservedAdminBotIds, {
+          serverId: channel.serverId,
+        }),
+      ])
+      const visiblePreserved = preservedAdminBotIds.filter((botId) => !hiddenPreserved.has(botId))
       await Promise.all(
-        preservedAdminBotIds.map((botId) => {
+        visiblePreserved.map((botId) => {
           const permEvent = CommunityResourceWsEventSchema.parse({
             type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
             serverId: channel.serverId,
@@ -420,17 +427,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       )
     }
     if (removedFollows.length > 0) {
-      const now = new Date().toISOString()
-      for (const follow of removedFollows) {
-        void fanOutToChannel(fanoutDeps, follow.channelId, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: follow.botId,
-          state: "unfollowed",
-          updatedAt: now,
-        })
-      }
+      void fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, new Date().toISOString())
     }
 
     return c.json(updated)
@@ -517,30 +514,6 @@ export const channelItemRoutes = new Hono<AppEnv>()
 
     return new Response(null, { status: 204 })
   })
-  .get("/:id/following-bots", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getDb(c.env.DB)
-    const access = await requireMessageSurfaceAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const rows = await withD1Retry(
-      () => queries.communityBotFollow.listFollowingBotsForChannel(db, channelId),
-      { route: "community/channels/following-bots:list" },
-    )
-
-    const bots = rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      discriminator: row.discriminator,
-      avatar: canonicalCommunityUserImage(row.id, row.image, row.avatarVersion),
-      lastActivityAt: row.lastActivityAt,
-    }))
-
-    return c.json({ bots })
-  })
   .get("/:id/presence", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
     if (!channelId) return c.json({ error: "missing channel id" }, 400)
@@ -566,6 +539,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
               channelId,
               undefined,
               auth.value.channel,
+              { forPresenceRoster: true },
             ),
           ),
         ]

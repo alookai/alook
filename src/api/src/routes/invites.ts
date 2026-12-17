@@ -180,7 +180,6 @@ export const invitesRoutes = new Hono<AppEnv>()
   .get("/:token/avatars/:userId", (c) => {
     const userId = c.req.param("userId")
     return serveInviteMedia(c, c.req.param("token"), async (db, invite) => {
-      let isBot = false
       if (invite.createdBy !== userId) {
         const members = await withD1Retry(
           () => queries.communityMember.listMembers(db, invite.serverId, { limit: MEMBER_PREVIEW_LIMIT }),
@@ -188,20 +187,22 @@ export const invitesRoutes = new Hono<AppEnv>()
         )
         const member = members.slice(0, MEMBER_PREVIEW_LIMIT).find((m) => m.userId === userId)
         if (!member) return null
-        isBot = Boolean(member.userIsBot) || member.userImage === communityBotAvatarUrl(userId)
       }
 
-      const state = isBot
-        ? await withD1Retry(() => queries.communityBot.getLiveBotAvatar(db, userId), {
-            route: "community/invites/avatar:bot",
-          })
-        : await withD1Retry(() => queries.user.getLiveHumanAvatarState(db, userId), {
-            route: "community/invites/avatar:human",
-          })
-      const expectedImage = isBot ? communityBotAvatarUrl(userId) : communityUserAvatarUrl(userId)
-      if (!state || state.image !== expectedImage) return null
+      const state = await withD1Retry(
+        () => queries.user.getLiveUserAvatarState(db, userId),
+        { route: "community/invites/avatar:user" },
+      )
+      if (!state) return null
+      const isValidImage =
+        state.image === communityUserAvatarUrl(userId)
+        || (state.isBot && state.image === communityBotAvatarUrl(userId))
+      if (!isValidImage) return null
 
-      const resolved = resolveAvatarMediaKey({ kind: isBot ? "bot" : "human", id: userId }, state)
+      const resolved = resolveAvatarMediaKey(
+        { kind: state.isBot ? "bot" : "human", id: userId },
+        state,
+      )
       return resolved.kind === "invalid" ? null : resolved.key
     })
   })

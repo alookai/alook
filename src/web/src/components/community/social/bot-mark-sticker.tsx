@@ -242,7 +242,7 @@ export function BotMarkStickerView({
                         </div>
                       </div>
                       <div className={styles.markedBody}>
-                        <MessageBody text={content} authorId={mark.m.authorId} piiSpans={hasContent ? mark.m.piiSpans : undefined} />
+                        <MessageBody text={content} authorId={mark.m.authorId} />
                       </div>
                     </div>
                   </article>

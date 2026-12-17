@@ -1,0 +1,419 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import Sqlite from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { describe, expect, it } from "vitest"
+import { HUMAN_STATUS_PRESETS, pickMaskedBotStatus } from "../../src/community/status-presets"
+import type { Database } from "../../src/db"
+import * as botFollow from "../../src/db/queries/community/bot-follow"
+import * as markQueries from "../../src/db/queries/community/mark"
+import * as memberQueries from "../../src/db/queries/community/member"
+import * as membersResolver from "../../src/db/queries/community/members-resolver"
+import * as threadQueries from "../../src/db/queries/community/thread"
+import * as userProfile from "../../src/db/queries/community/user-profile"
+
+const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../web/migrations")
+
+function openMigratedSqlite() {
+  const sqlite = new Sqlite(":memory:")
+  sqlite.pragma("foreign_keys = ON")
+  const files = readdirSync(MIGRATIONS_DIR)
+    .filter((name) => name.endsWith(".sql"))
+    .sort((a, b) => a.localeCompare(b))
+  for (const file of files) {
+    sqlite.exec(readFileSync(join(MIGRATIONS_DIR, file), "utf8"))
+  }
+  const db = drizzle(sqlite) as unknown as Database
+  return { sqlite, db }
+}
+
+function seedFixture(sqlite: Sqlite.Database) {
+  const now = "2026-12-16T10:00:00.000Z"
+  sqlite.exec(`
+    INSERT INTO user (id, name, email, emailVerified, image, avatarVersion, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt) VALUES
+      ('owner_a', 'Alice', 'alice@example.com', 1, NULL, 0, '${now}', '${now}', '1001', 0, NULL, NULL),
+      ('owner_b', 'Bob', 'bob@example.com', 1, NULL, 0, '${now}', '${now}', '1002', 0, NULL, NULL),
+      ('admin_u', 'AdminUser', 'admin@example.com', 1, NULL, 0, '${now}', '${now}', '1003', 0, NULL, NULL),
+      ('friend_u', 'FriendUser', 'friend@example.com', 1, NULL, 0, '${now}', '${now}', '1004', 0, NULL, NULL),
+      ('stranger_u', 'StrangerUser', 'stranger@example.com', 1, NULL, 0, '${now}', '${now}', '1005', 0, NULL, NULL),
+      ('bot_a1', 'Stealth', 'bot-stealth@bots.alook.local', 1, '/api/community/bots/bot_a1/avatar', 2, '${now}', '${now}', '6011', 1, 'owner_a', NULL),
+      ('bot_a2', 'SiblingBot', 'bot-sibling@bots.alook.local', 1, NULL, 0, '${now}', '${now}', '6012', 1, 'owner_a', NULL),
+      ('bot_b1', 'OtherBot', 'bot-other@bots.alook.local', 1, NULL, 0, '${now}', '${now}', '7011', 1, 'owner_b', NULL);
+
+    INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text) VALUES
+      ('bot_a1', 'Secret CLI agent description', '⚡', 'Working on it'),
+      ('bot_b1', 'Bob secret agent', '💭', 'Thinking');
+
+    INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at) VALUES
+      ('m_a', 'owner_a', 'MacA', 'online', '${now}', '${now}'),
+      ('m_b', 'owner_b', 'MacB', 'online', '${now}', '${now}');
+
+    INSERT INTO community_bot_binding (user_id, machine_id, runtime, instruction, is_active, created_at) VALUES
+      ('bot_a1', 'm_a', 'claude-code', '', 1, '${now}'),
+      ('bot_a2', 'm_a', 'claude-code', '', 1, '${now}'),
+      ('bot_b1', 'm_b', 'codex-cli', '', 1, '${now}');
+
+    INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+      ('srv_hidden', 'HiddenSrv', '5620', 'admin_u', '${now}'),
+      ('srv_open', 'OpenSrv', '5621', 'admin_u', '${now}');
+
+    -- Notice hide_my_bots is omitted on srv_hidden to assert migration 0162 DEFAULT 1!
+    INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+      ('sm_h_admin', 'srv_hidden', 'admin_u', 'owner', '${now}'),
+      ('sm_h_oa', 'srv_hidden', 'owner_a', 'member', '${now}'),
+      ('sm_h_ob', 'srv_hidden', 'owner_b', 'member', '${now}'),
+      ('sm_h_fr', 'srv_hidden', 'friend_u', 'member', '${now}'),
+      ('sm_h_st', 'srv_hidden', 'stranger_u', 'member', '${now}'),
+      ('sm_h_ba1', 'srv_hidden', 'bot_a1', 'member', '${now}'),
+      ('sm_h_ba2', 'srv_hidden', 'bot_a2', 'member', '${now}'),
+      ('sm_h_bb1', 'srv_hidden', 'bot_b1', 'member', '${now}');
+
+    INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+      ('sm_o_admin', 'srv_open', 'admin_u', 'owner', 1, '${now}'),
+      ('sm_o_oa', 'srv_open', 'owner_a', 'member', 0, '${now}'),
+      ('sm_o_st', 'srv_open', 'stranger_u', 'member', 1, '${now}'),
+      ('sm_o_ba1', 'srv_open', 'bot_a1', 'member', 1, '${now}'),
+      ('sm_o_bb1', 'srv_open', 'bot_b1', 'member', 1, '${now}');
+
+    INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
+      ('fr_1', 'friend_u', 'bot_a1', 'accepted', '${now}', '${now}');
+
+    INSERT INTO community_channel (id, server_id, name, type, created_at) VALUES
+      ('ch_hidden', 'srv_hidden', 'general', 'text', '${now}'),
+      ('ch_open', 'srv_open', 'general', 'text', '${now}'),
+      ('ch_dm', NULL, NULL, 'dm', '${now}'),
+      ('ch_group', NULL, 'squad', 'group_dm', '${now}'),
+      ('th_hidden', 'srv_hidden', 'side-thread', 'thread', '${now}');
+
+    INSERT INTO community_channel_member (channel_id, user_id, added_at) VALUES
+      ('ch_dm', 'owner_a', '${now}'),
+      ('ch_dm', 'bot_a1', '${now}'),
+      ('th_hidden', 'owner_a', '${now}'),
+      ('th_hidden', 'bot_a1', '${now}');
+
+    INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+      ('msg_h1', 'ch_hidden', 'owner_a', 'hello', 'default', 1, '${now}'),
+      ('msg_o1', 'ch_open', 'owner_a', 'hello open', 'default', 1, '${now}');
+
+    INSERT INTO community_message_mark (id, user_id, message_id, channel_id, note, created_at, updated_at) VALUES
+      ('mk_1', 'bot_a1', 'msg_h1', 'ch_hidden', NULL, '${now}', '${now}'),
+      ('mk_2', 'bot_a2', 'msg_h1', 'ch_hidden', NULL, '${now}', '${now}'),
+      ('mk_3', 'bot_b1', 'msg_h1', 'ch_hidden', NULL, '${now}', '${now}'),
+      ('mk_4', 'bot_a1', 'msg_o1', 'ch_open', NULL, '${now}', '${now}');
+
+    INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at) VALUES
+      ('bot_a1', 'ch_hidden', 'srv_hidden', '${now}', '${now}'),
+      ('bot_b1', 'ch_hidden', 'srv_hidden', '${now}', '${now}'),
+      ('bot_a1', 'ch_dm', NULL, '${now}', '${now}');
+  `)
+}
+
+describe("hide my bots D1 queries & security invariants", () => {
+  it("defaults hide_my_bots to 1 on community_server_member and masks uniformly per server", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    const memberRow = await memberQueries.getMember(db, "srv_hidden", "owner_a")
+    expect(memberRow?.hideMyBots).toBe(true)
+
+    const candidates = [
+      { id: "bot_a1", isBot: true, ownerUserId: "owner_a" },
+      { id: "owner_a", isBot: false, ownerUserId: null },
+    ]
+
+    // Uniform server hiding: admin, friend, stranger, AND owner all see hidden in server context without revealToOwner.
+    for (const viewerId of ["admin_u", "friend_u", "stranger_u", "owner_a"]) {
+      const hidden = await userProfile.resolveHiddenBotIdsForViewer(db, viewerId, candidates, {
+        serverId: "srv_hidden",
+      })
+      expect(hidden.has("bot_a1")).toBe(true)
+      expect(hidden.has("owner_a")).toBe(false)
+    }
+
+    // ProfileCard exception: revealToOwner reveals ONLY to owner_a (never to admin_u or friend_u).
+    expect(
+      (await userProfile.resolveHiddenBotIdsForViewer(db, "owner_a", candidates, {
+        serverId: "srv_hidden",
+        revealToOwner: true,
+      })).has("bot_a1"),
+    ).toBe(false)
+    expect(
+      (await userProfile.resolveHiddenBotIdsForViewer(db, "admin_u", candidates, {
+        serverId: "srv_hidden",
+        revealToOwner: true,
+      })).has("bot_a1"),
+    ).toBe(true)
+    expect(
+      (await userProfile.resolveHiddenBotIdsForViewer(db, "friend_u", candidates, {
+        serverId: "srv_hidden",
+        revealToOwner: true,
+      })).has("bot_a1"),
+    ).toBe(true)
+
+    // In srv_open (owner_a.hide_my_bots = 0), bot_a1 is visible to everyone.
+    expect(
+      (await userProfile.resolveHiddenBotIdsInServer(db, "srv_open", candidates)).has("bot_a1"),
+    ).toBe(false)
+
+    // Global (no serverId): accepted friend sees bot_a1; stranger_u shares srv_open so sees bot_a1;
+    // admin_u shares srv_open so sees bot_a1; owner_b only shares srv_hidden so bot_a1 is HIDDEN!
+    expect((await userProfile.resolveHiddenBotIdsForViewer(db, "friend_u", candidates)).has("bot_a1")).toBe(false)
+    expect((await userProfile.resolveHiddenBotIdsForViewer(db, "stranger_u", candidates)).has("bot_a1")).toBe(false)
+    expect((await userProfile.resolveHiddenBotIdsForViewer(db, "owner_b", candidates)).has("bot_a1")).toBe(true)
+
+    // Pre-friendship alwaysHideNonFriends (Friend Search / pending): hides bot_a1 even for stranger_u who shares srv_open!
+    expect(
+      (await userProfile.resolveHiddenBotIdsForViewer(db, "stranger_u", candidates, {
+        alwaysHideNonFriends: true,
+      })).has("bot_a1"),
+    ).toBe(true)
+    // Accepted friend and owner still see bot_a1 under alwaysHideNonFriends.
+    expect(
+      (await userProfile.resolveHiddenBotIdsForViewer(db, "friend_u", candidates, {
+        alwaysHideNonFriends: true,
+      })).has("bot_a1"),
+    ).toBe(false)
+    expect(
+      (await userProfile.resolveHiddenBotIdsForViewer(db, "owner_a", candidates, {
+        alwaysHideNonFriends: true,
+      })).has("bot_a1"),
+    ).toBe(false)
+
+    sqlite.close()
+  })
+
+  it("produces deterministic unchanging human status and masks resource profiles (avatar, aboutMe, kind, owner)", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    const preset1 = pickMaskedBotStatus("bot_a1")
+    const preset2 = pickMaskedBotStatus("bot_a1")
+    expect(preset1).toEqual(preset2)
+    expect(HUMAN_STATUS_PRESETS).toContainEqual({
+      emoji: preset1.statusEmoji,
+      text: preset1.statusText,
+    })
+
+    const maskedProfiles = await userProfile.getResourceProfiles(db, ["bot_a1", "owner_a"], {
+      viewerId: "stranger_u",
+      serverId: "srv_hidden",
+    })
+    const maskedBot = maskedProfiles.find((p) => p.id === "bot_a1")
+    expect(maskedBot).toMatchObject({
+      id: "bot_a1",
+      aboutMe: "",
+      avatar: "/api/community/users/bot_a1/avatar?v=2",
+      statusEmoji: preset1.statusEmoji,
+      statusText: preset1.statusText,
+    })
+    expect(maskedBot?.kind).toBe("human")
+    expect(maskedBot?.ownerUserId).toBeUndefined()
+
+    const unmaskedProfiles = await userProfile.getResourceProfiles(db, ["bot_a1"], {
+      viewerId: "stranger_u",
+      serverId: "srv_open",
+    })
+    expect(unmaskedProfiles.find((p) => p.id === "bot_a1")).toMatchObject({
+      id: "bot_a1",
+      kind: "bot",
+      ownerUserId: "owner_a",
+      aboutMe: "Secret CLI agent description",
+      avatar: "/api/community/users/bot_a1/avatar?v=2",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
+
+    sqlite.close()
+  })
+
+  it("resolveHiddenBotChannelKeys gates hidden server channels and owner-only unicast by real channel readability", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    // Private category + private channels (one with owner_a access, one unattended without owner_a,
+    // one side-thread of the unattended private channel, one public channel with perm_none on owner_a).
+    sqlite.exec(`
+      UPDATE community_server_member
+        SET allow_bot_in_private_without_owner = 1
+        WHERE server_id = 'srv_hidden' AND user_id = 'owner_a';
+      INSERT INTO community_category (id, server_id, name, position, private, creator_id) VALUES
+        ('cat_priv', 'srv_hidden', 'Secret', 1, 1, 'owner_b');
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
+        ('ch_priv_with_owner', 'srv_hidden', 'cat_priv', 'priv-ok', 'text', 'owner_b', '2026-12-16T10:00:00.000Z'),
+        ('ch_priv_unattended', 'srv_hidden', 'cat_priv', 'priv-secret', 'text', 'owner_b', '2026-12-16T10:00:00.000Z'),
+        ('ch_priv_created_by_owner', 'srv_hidden', 'cat_priv', 'priv-mine', 'text', 'owner_a', '2026-12-16T10:00:00.000Z'),
+        ('ch_perm_none', 'srv_hidden', NULL, 'no-owner', 'text', 'admin_u', '2026-12-16T10:00:00.000Z');
+      INSERT INTO community_channel (id, server_id, category_id, parent_channel_id, name, type, creator_id, created_at) VALUES
+        ('th_priv_unattended', 'srv_hidden', 'cat_priv', 'ch_priv_unattended', 'secret-thread', 'thread', 'owner_b', '2026-12-16T10:00:00.000Z'),
+        ('th_priv_with_owner', 'srv_hidden', 'cat_priv', 'ch_priv_with_owner', 'ok-thread', 'thread', 'owner_b', '2026-12-16T10:00:00.000Z');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_po_1', 'ch_priv_with_owner', 'owner_a', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_po_2', 'ch_priv_with_owner', 'bot_a1', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_pu_1', 'ch_priv_unattended', 'bot_a1', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_pc_1', 'ch_priv_created_by_owner', 'bot_a1', 'access', '2026-12-16T10:00:00.000Z'),
+        ('cm_pn_1', 'ch_perm_none', 'owner_a', 'perm_none', '2026-12-16T10:00:00.000Z');
+    `)
+
+    const hiddenTargets = await userProfile.resolveHiddenBotChannelKeys(db, [
+      { botId: "bot_a1", channelId: "ch_hidden" },
+      { botId: "bot_a1", channelId: "ch_priv_with_owner" },
+      { botId: "bot_a1", channelId: "th_priv_with_owner" },
+      { botId: "bot_a1", channelId: "ch_priv_created_by_owner" },
+      { botId: "bot_a1", channelId: "ch_priv_unattended" },
+      { botId: "bot_a1", channelId: "th_priv_unattended" },
+      { botId: "bot_a1", channelId: "ch_perm_none" },
+      { botId: "bot_a1", channelId: "ch_open" },
+      { botId: "bot_a1", channelId: "ch_dm" },
+      { botId: "bot_a1", channelId: "ch_group" },
+      { botId: "bot_b1", channelId: "ch_open" }, // owner_b is NOT in srv_open!
+    ])
+
+    // Hidden server public/readable private channels -> owner-only unicast target
+    expect(hiddenTargets.get("bot_a1\u0000ch_hidden")).toBe("owner_a")
+    expect(hiddenTargets.get("bot_a1\u0000ch_priv_with_owner")).toBe("owner_a")
+    expect(hiddenTargets.get("bot_a1\u0000th_priv_with_owner")).toBe("owner_a")
+    expect(hiddenTargets.get("bot_a1\u0000ch_priv_created_by_owner")).toBe("owner_a")
+
+    // Unattended private channel (and its side-thread), perm_none channel, and non-member owner -> fail-closed null (0 recipients!)
+    expect(hiddenTargets.has("bot_a1\u0000ch_priv_unattended")).toBe(true)
+    expect(hiddenTargets.get("bot_a1\u0000ch_priv_unattended")).toBeNull()
+    expect(hiddenTargets.has("bot_a1\u0000th_priv_unattended")).toBe(true)
+    expect(hiddenTargets.get("bot_a1\u0000th_priv_unattended")).toBeNull()
+    expect(hiddenTargets.has("bot_a1\u0000ch_perm_none")).toBe(true)
+    expect(hiddenTargets.get("bot_a1\u0000ch_perm_none")).toBeNull()
+    expect(hiddenTargets.has("bot_b1\u0000ch_open")).toBe(true)
+    expect(hiddenTargets.get("bot_b1\u0000ch_open")).toBeNull()
+
+    // Open server (`hide_my_bots = 0`), 1:1 DM, empty group -> visible (not in map)
+    expect(hiddenTargets.has("bot_a1\u0000ch_open")).toBe(false)
+    expect(hiddenTargets.has("bot_a1\u0000ch_dm")).toBe(false)
+    expect(hiddenTargets.has("bot_a1\u0000ch_group")).toBe(false)
+
+    sqlite.close()
+  })
+
+  it("H1: does not match synthetic bot emails via q='bot-' in member, scope, or thread searches", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    const serverSearch = await memberQueries.searchMembers(db, "srv_hidden", "bot-", { limit: 20 })
+    expect(serverSearch.members.some((m) => m.userId === "bot_a1")).toBe(false)
+
+    const scopeSearch = await membersResolver.resolveScopeMembers(db, "ch_hidden", {
+      q: "bot-",
+      limit: 20,
+    })
+    expect(scopeSearch.some((m) => m.userId === "bot_a1")).toBe(false)
+
+    const threadSearch = await threadQueries.listThreadParticipants(db, "th_hidden", { q: "bot-" })
+    expect(threadSearch.some((m) => m.userId === "bot_a1")).toBe(false)
+
+    sqlite.close()
+  })
+
+  it("M4: listOtherBotMarks hides hidden server bots from other owners' bots but reveals same-owner and open-server bots", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    // bot_a1 (owner_a) sees sibling bot_a2 (same owner), NOT bot_b1 (hidden, owner_b).
+    const marksForA1 = await markQueries.listOtherBotMarks(db, "bot_a1", ["msg_h1"])
+    expect(marksForA1.get("msg_h1")?.map((m) => m.handle)).toEqual(["@SiblingBot#6012"])
+
+    // bot_b1 (owner_b) sees NEITHER bot_a1 NOR bot_a2 in srv_hidden.
+    const marksForB1 = await markQueries.listOtherBotMarks(db, "bot_b1", ["msg_h1"])
+    expect(marksForB1.get("msg_h1") ?? []).toEqual([])
+
+    // In srv_open (owner_a.hide_my_bots = 0), bot_b1 sees bot_a1's mark.
+    const marksInOpen = await markQueries.listOtherBotMarks(db, "bot_b1", ["msg_o1"])
+    expect(marksInOpen.get("msg_o1")?.map((m) => m.handle)).toEqual(["@Stealth#6011"])
+
+    sqlite.close()
+  })
+
+  it("returns ONLY viewer-owned bots from following-bots queries across server and DMs, and covers R2 DB query helpers", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    const ownerAServer = await botFollow.listFollowingBotsForServer(db, "srv_hidden", "owner_a")
+    expect(ownerAServer.map((r) => ({ channelId: r.channelId, id: r.id }))).toEqual([
+      { channelId: "ch_hidden", id: "bot_a1" },
+    ])
+
+    const strangerServer = await botFollow.listFollowingBotsForServer(db, "srv_hidden", "stranger_u")
+    expect(strangerServer).toEqual([])
+
+    const ownerADms = await botFollow.listFollowingBotsForUserDms(db, "owner_a")
+    expect(ownerADms.map((r) => ({ channelId: r.channelId, id: r.id }))).toEqual([
+      { channelId: "ch_dm", id: "bot_a1" },
+    ])
+
+    // Cover setHideMyBots, listVisibleServerIdsForBot, getVisibleBotCoMemberUserIds,
+    // getBotCoMemberAudienceSplit, and findUnattendedPrivateChannelBotIds on real SQLite.
+    expect(await memberQueries.listVisibleServerIdsForBot(db, "bot_a1")).toEqual(["srv_open"])
+    const visibleCoMembers = await memberQueries.getVisibleBotCoMemberUserIds(db, "bot_a1")
+    expect(visibleCoMembers).toContain("stranger_u")
+    expect(visibleCoMembers).not.toContain("owner_b")
+
+    const split = await memberQueries.getBotCoMemberAudienceSplit(db, "bot_a1")
+    expect(split.visibleCoMembers).toContain("stranger_u")
+    expect(split.hiddenOnlyCoMembers).toContain("owner_b")
+    expect(split.hiddenOnlyCoMembers).not.toContain("stranger_u")
+
+    const unattended = await memberQueries.findUnattendedPrivateChannelBotIds(db, {
+      serverId: "srv_hidden",
+      channelId: "ch_hidden",
+      channelCreatorId: "owner_b",
+      botUserIds: ["bot_a1"],
+    })
+    expect(unattended.has("bot_a1")).toBe(true)
+
+    // P1-Sec-2 & P1-Perf-2: resolveHiddenBotChannelKeys covers server channels AND Group DM non-friend suppression + owner unicast gating
+    sqlite.exec(`
+      INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at) VALUES
+        ('gdm_mixed', NULL, 'Mixed Squad', 'group_dm', 'owner_a', '2026-12-16T00:00:00Z'),
+        ('gdm_thread', NULL, 'Mixed Thread', 'thread', 'owner_a', '2026-12-16T00:00:00Z'),
+        ('gdm_no_owner', NULL, 'Stranger Squad', 'group_dm', 'stranger_u', '2026-12-16T00:00:00Z'),
+        ('gdm_no_owner_thread', NULL, 'Stranger Thread', 'thread', 'stranger_u', '2026-12-16T00:00:00Z'),
+        ('gdm_owner_only', NULL, 'Owner Squad', 'group_dm', 'owner_a', '2026-12-16T00:00:00Z');
+      UPDATE community_channel SET parent_channel_id = 'gdm_mixed' WHERE id = 'gdm_thread';
+      UPDATE community_channel SET parent_channel_id = 'gdm_no_owner' WHERE id = 'gdm_no_owner_thread';
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('gm1', 'gdm_mixed', 'owner_a', 'access', '2026-12-16T00:00:00Z'),
+        ('gm2', 'gdm_mixed', 'bot_a1', 'access', '2026-12-16T00:00:00Z'),
+        ('gm3', 'gdm_mixed', 'stranger_u', 'access', '2026-12-16T00:00:00Z'),
+        ('gm4', 'gdm_owner_only', 'owner_a', 'access', '2026-12-16T00:00:00Z'),
+        ('gm5', 'gdm_owner_only', 'bot_a1', 'access', '2026-12-16T00:00:00Z'),
+        ('gm6', 'gdm_no_owner', 'bot_a1', 'access', '2026-12-16T00:00:00Z'),
+        ('gm7', 'gdm_no_owner', 'stranger_u', 'access', '2026-12-16T00:00:00Z');
+    `)
+    const wakeHidden = await userProfile.resolveHiddenBotChannelKeys(db, [
+      { botId: "bot_a1", channelId: "ch_hidden" },
+      { botId: "bot_a1", channelId: "ch_open" },
+      { botId: "bot_a1", channelId: "ch_dm" },
+      { botId: "bot_a1", channelId: "gdm_mixed" },
+      { botId: "bot_a1", channelId: "gdm_thread" },
+      { botId: "bot_a1", channelId: "gdm_no_owner" },
+      { botId: "bot_a1", channelId: "gdm_no_owner_thread" },
+      { botId: "bot_a1", channelId: "gdm_owner_only" },
+    ])
+    expect(wakeHidden.get("bot_a1\u0000ch_hidden")).toBe("owner_a")
+    expect(wakeHidden.has("bot_a1\u0000ch_open")).toBe(false)
+    expect(wakeHidden.has("bot_a1\u0000ch_dm")).toBe(false)
+    expect(wakeHidden.get("bot_a1\u0000gdm_mixed")).toBe("owner_a")
+    expect(wakeHidden.get("bot_a1\u0000gdm_thread")).toBe("owner_a")
+    expect(wakeHidden.has("bot_a1\u0000gdm_no_owner")).toBe(true)
+    expect(wakeHidden.get("bot_a1\u0000gdm_no_owner")).toBeNull()
+    expect(wakeHidden.has("bot_a1\u0000gdm_no_owner_thread")).toBe(true)
+    expect(wakeHidden.get("bot_a1\u0000gdm_no_owner_thread")).toBeNull()
+    expect(wakeHidden.has("bot_a1\u0000gdm_owner_only")).toBe(false)
+
+    await memberQueries.setHideMyBots(db, { serverId: "srv_hidden", userId: "owner_a", hide: false })
+    expect((await memberQueries.listVisibleServerIdsForBot(db, "bot_a1")).sort()).toEqual([
+      "srv_hidden",
+      "srv_open",
+    ])
+
+    sqlite.close()
+  })
+})

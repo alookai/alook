@@ -158,13 +158,9 @@ function projectApproval(
   };
 }
 
-async function loadApprovalMessageProfiles(
-  db: Database,
-  authorId: string,
-  approval: FriendApprovalPayload | undefined,
-) {
+async function loadApprovalMessageProfiles(db: Database, viewerId: string, authorId: string, approval: FriendApprovalPayload | undefined) {
   const requiredIds = communityMessageProfileIds([{ authorId, approval }]);
-  const resourceProfiles = await getResourceProfiles(db, requiredIds);
+  const resourceProfiles = await getResourceProfiles(db, requiredIds, { viewerId, alwaysHideNonFriends: true });
   const byId = new Map(resourceProfiles.map((profile) => [profile.id, profile]));
   const authorProfile = byId.get(authorId);
   if (!authorProfile || requiredIds.some((id) => !byId.has(id))) {
@@ -461,7 +457,7 @@ export async function sendRequest(
     });
     const approval =
       projectApproval(inserted, needsOwnerApproval, [botId, needsOwnerApproval], profiles) ?? undefined;
-    const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, botId, approval);
+    const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, needsOwnerApproval, botId, approval);
     broadcasts.push({
       userId: needsOwnerApproval,
       event: {
@@ -1147,7 +1143,7 @@ export async function ownerDecideOnRow(
         });
         const approval = projectApproval(updated, addresseeOwner, [row.addresseeId, addresseeOwner], profiles);
         if (approval) {
-          const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, row.addresseeId, approval);
+          const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, addresseeOwner, row.addresseeId, approval);
           broadcasts.push({
             userId: addresseeOwner,
             event: {

@@ -79,7 +79,6 @@ describe("WebSocketDurableObject", () => {
           userId: "bot_1",
           statusEmoji: "⚡",
           statusText: "Working on it",
-          isBot: true,
         })
       })
 

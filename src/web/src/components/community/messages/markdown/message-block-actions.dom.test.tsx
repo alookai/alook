@@ -649,13 +649,12 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close code preview" }))
     await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="code"]')).toBeNull())
 
-    // Open fullscreen on RedactedCode (2nd block) and verify redacted badge is preserved inside CodeBlockSheet
+    // Open fullscreen on the 2nd code block and verify content is preserved inside CodeBlockSheet
     fireEvent.click(fullscreenButtons[1]!)
-    const redactedSheet = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
-    expect(redactedSheet).not.toBeNull()
-    expect(redactedSheet).toHaveTextContent("Shell")
-    expect(redactedSheet).toHaveTextContent("Redacted · 1 line")
-    expect(redactedSheet.querySelector("[data-redacted]")).not.toBeNull()
+    const shellSheet = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
+    expect(shellSheet).not.toBeNull()
+    expect(shellSheet).toHaveTextContent("Shell")
+    expect(shellSheet).toHaveTextContent("1 line")
     fireEvent.click(screen.getByRole("button", { name: "Close code preview" }))
     await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="code"]')).toBeNull())
   })

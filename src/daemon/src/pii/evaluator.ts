@@ -4,8 +4,21 @@ import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
 import { resolveNativeBuiltin, transpilePiiSource, type NativeBuiltinFn } from "./native-builtins.js";
 
 export class PiiError extends Error {
-  constructor(readonly code: string, readonly pluginId?: string) {
-    super(pluginId ? `${code}: ${pluginId}` : code);
+  readonly hint?: string;
+  readonly triggeredFilters?: readonly { id: string; name: string }[];
+
+  constructor(
+    readonly code: string,
+    readonly pluginId?: string,
+    details?: {
+      message?: string;
+      hint?: string;
+      triggeredFilters?: readonly { id: string; name: string }[];
+    },
+  ) {
+    super(details?.message ?? (pluginId ? `${code}: ${pluginId}` : code));
+    this.hint = details?.hint;
+    this.triggeredFilters = details?.triggeredFilters;
   }
 }
 

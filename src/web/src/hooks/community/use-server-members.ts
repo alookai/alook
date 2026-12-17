@@ -7,14 +7,14 @@ import { apiFetch, toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
-import { beginCommunityProfileSeed, writeCommunityProfilePatches, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
+import { beginCommunityProfileSeed, writeCommunityProfilePatches, communityUserProfilePatch, patchProfilePreservingGlobalBot } from "@/lib/community/social/profile-seed"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { serverMembershipKey } from "@/lib/community-db/schema"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { communityKeys } from "@/lib/query-keys"
 import type { Member } from "@/lib/community/models/people"
-import { parseCommunityServerMembersRead } from "@alook/shared"
+import { parseCommunityServerMembersRead, pickMaskedBotStatus } from "@alook/shared"
 import type { CommunityMemberJoin, CommunityMemberLeave, CommunityMemberUpdate, CommunityRole } from "@alook/shared"
 import type { MemberWindow, MembersWindowCache } from "@/lib/community/directory-window-persistence"
 export type { MemberWindow } from "@/lib/community/directory-window-persistence"
@@ -75,12 +75,42 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     const data = parseCommunityServerMembersRead(await apiFetch<unknown>(path, communityRequestOptions(client, token, signal, assert)), serverId, registry.accountId!, !!search)
     assert()
     if (data.hasMore && !data.cursor) throw new Error("members page missing cursor")
-    const patches = data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) }))
+    const patches = data.members.map((member) =>
+      patchProfilePreservingGlobalBot(
+        registry,
+        member.userId,
+        {
+          ...member,
+          kind: member.isBot ? ("bot" as const) : ("human" as const),
+        },
+        () =>
+          communityUserProfilePatch(member.userId, {
+            ...member,
+            kind: member.isBot ? ("bot" as const) : ("human" as const),
+          }),
+      ),
+    )
     await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
-    seedBotActivityFromPatches(registry, overlaySnapshot, patches)
+    const visibleBotPatches = patches.filter((_, index) => Boolean(data.members[index]?.isBot))
+    if (visibleBotPatches.length > 0) seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
     await publishCommunityMembersSnapshot(client, serverId, data.members, { token, signal })
     assert()
-    return { members: data.members.map(({ id, userId }) => ({ id, userId })), hasMore: data.hasMore, cursor: data.cursor, limit: data.limit, ...("total" in data ? { total: data.total } : {}), liveRevision: protocol.liveRevision, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
+    return {
+      members: data.members.map(({ id, userId, isBot, statusEmoji, statusText }) => ({
+        id,
+        userId,
+        ...(isBot ? { isBot: true } : {}),
+        ...(statusEmoji != null ? { statusEmoji } : {}),
+        ...(statusText ? { statusText } : {}),
+      })),
+      hasMore: data.hasMore,
+      cursor: data.cursor,
+      limit: data.limit,
+      ...("total" in data ? { total: data.total } : {}),
+      liveRevision: protocol.liveRevision,
+      observed: true,
+      ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
+    }
   }
 
 function mergeMemberWindows(client: QueryClient, key: QueryKey, previous: unknown, next: unknown): MembersWindowCache {
@@ -139,15 +169,19 @@ export function patchMemberWindows(client: QueryClient, event: CommunityMemberJo
     let delta = 0
     let pages = current.pages.map((page) => ({ ...page, liveRevision: revision }))
     if (event.type === "community:member.join") {
+      const joinedIdentity = {
+        id: event.member.id,
+        userId: event.member.userId,
+      }
       if (pages.some((page) => page.members.some((member) => member.userId === event.member.userId))) {
         if (pages.some((page) => page.members.some((member) => member.id === event.member.id))) continue
-        pages = pages.map((page) => ({ ...page, members: page.members.map((member) => member.userId === event.member.userId ? { id: event.member.id, userId: event.member.userId } : member) }))
+        pages = pages.map((page) => ({ ...page, members: page.members.map((member) => member.userId === event.member.userId ? joinedIdentity : member) }))
         client.setQueryData(query.queryKey, { ...current, pages })
         continue
       }
       delta = 1
       const tail = pages.at(-1)!
-      if (!tail.hasMore) tail.members = [...tail.members, { id: event.member.id, userId: event.member.userId }]
+      if (!tail.hasMore) tail.members = [...tail.members, joinedIdentity]
     } else if (event.type === "community:member.leave") {
       delta = -1
       pages = pages.map((page) => ({ ...page, members: page.members.filter((member) => member.userId !== event.userId) }))
@@ -208,7 +242,31 @@ function useProjectedServerMemberWindow(
       const row = membershipByUserId.get(identity.userId)
       if (!row || row.memberId !== identity.id || !profileProjection.resourceProfiles.has(identity.userId)) return []
       const rawProfile = profiles.get(identity.userId)
+      const resourceProfile = profileProjection.resourceProfiles.get(identity.userId)
       const profile = readCommunityProfile(rawProfile, identity.userId)
+      const isServerBot = identity.isBot === true
+      // Never overlay global ws.botActivityById ("⚡ Thinking...") or global
+      // kind="bot" status onto a server member row unless this server explicitly
+      // marks identity.isBot === true, while preserving live human status updates!
+      const isGloballyKnownHiddenBot = !isServerBot && rawProfile?.kind === "bot"
+      const fallbackMasked =
+        isGloballyKnownHiddenBot && identity.statusEmoji === undefined && identity.statusText === undefined
+          ? pickMaskedBotStatus(identity.userId)
+          : null
+      const statusEmoji = isServerBot
+        ? profile.statusEmoji
+        : isGloballyKnownHiddenBot
+          ? (identity.statusEmoji !== undefined ? identity.statusEmoji : (fallbackMasked?.statusEmoji ?? null))
+          : resourceProfile !== undefined
+            ? (resourceProfile.statusEmoji ?? null)
+            : (identity.statusEmoji ?? null)
+      const statusText = isServerBot
+        ? profile.statusText
+        : isGloballyKnownHiddenBot
+          ? (identity.statusText !== undefined ? (identity.statusText ?? "") : (fallbackMasked?.statusText ?? ""))
+          : resourceProfile !== undefined
+            ? (resourceProfile.statusText ?? "")
+            : (identity.statusText ?? "")
       return [{
         id: identity.id,
         userId: identity.userId,
@@ -219,9 +277,9 @@ function useProjectedServerMemberWindow(
         role: row.role as CommunityRole,
         status: profile.presence,
         sub: "",
-        statusEmoji: profile.statusEmoji,
-        statusText: profile.statusText,
-        ...(rawProfile?.kind ? { kind: rawProfile.kind } : {}),
+        statusEmoji,
+        statusText,
+        kind: isServerBot ? ("bot" as const) : ("human" as const),
       }]
     })
   }, [identities, membershipByUserId, profiles, profileProjection.resourceProfiles])

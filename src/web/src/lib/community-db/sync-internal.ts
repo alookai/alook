@@ -10,7 +10,7 @@ import type { FoldersResponse, ServersResponse } from "@/lib/community/models/na
 import { messageProfileIds, type Msg } from "@/lib/community/models/message"
 import type { NotificationSettings } from "@/lib/community/models/notification"
 import { communityKeys } from "@/lib/query-keys"
-import { beginCommunityProfileSeed, type CommunityProfileSeedSnapshot, communityUserProfilePatch, writeCommunityProfilePatches, isCommunityProfileRetired } from "@/lib/community/social/profile-seed"
+import { beginCommunityProfileSeed, type CommunityProfileSeedSnapshot, communityUserProfilePatch, patchProfilePreservingGlobalBot, writeCommunityProfilePatches, isCommunityProfileRetired } from "@/lib/community/social/profile-seed"
 import { pruneChannelRefPointersAgainstDb } from "@/lib/community/messages/channel-ref-pointers"
 import { clearTypingIndicator } from "@/lib/community/messages/typing"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
@@ -718,7 +718,15 @@ export function withCommunityQueryProof<T>(queryClient: QueryClient, proof: Comm
 
 export function ingestResourceProfiles(registry: CommunityDbRegistry, profiles: readonly CommunityResourceProfile[], proof: CommunityFreshQueryProof) {
   const resources = profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
-  void writeCommunityProfilePatches(resources.map((profile) => communityUserProfilePatch(profile.id, profile)), registry, { snapshot: proof.token.profileSnapshot })
+  const patches = resources.map((profile) =>
+    patchProfilePreservingGlobalBot(
+      registry,
+      profile.id,
+      profile,
+      () => communityUserProfilePatch(profile.id, profile),
+    ),
+  )
+  void writeCommunityProfilePatches(patches, registry, { snapshot: proof.token.profileSnapshot })
 }
 
 export function captureCommunityLiveSnapshotToken(

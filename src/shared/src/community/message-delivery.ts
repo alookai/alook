@@ -27,7 +27,6 @@ export type MessageDeliveryBatch = {
   rosterRefreshUserId?: string;
   parentProjection?: CommunityChildChannelUpdate;
   parentProjectionUserIds?: string[];
-  attachmentPiiOwnerById?: Record<string, string>;
 };
 
 export type MessageDeliveryPartial = { failedUserIds: string[] };
@@ -47,10 +46,8 @@ const batchShape = z.strictObject({
   rosterRefreshUserId: target.optional(),
   parentProjection: z.unknown().optional(),
   parentProjectionUserIds: targetList.optional(),
-  attachmentPiiOwnerById: z
-    .record(z.string().min(1).max(128), target)
-    .refine((value) => Object.keys(value).length <= 64)
-    .optional(),
+  // Accepted and ignored for 1-release rolling-deploy compatibility with older API workers.
+  attachmentPiiOwnerById: z.record(z.string(), z.string()).optional(),
 });
 
 function hasDuplicates(values: readonly string[]): boolean {
@@ -152,9 +149,6 @@ export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchP
       ...(parentProjection ? { parentProjection } : {}),
       ...(data.parentProjectionUserIds
         ? { parentProjectionUserIds: data.parentProjectionUserIds }
-        : {}),
-      ...(data.attachmentPiiOwnerById && Object.keys(data.attachmentPiiOwnerById).length > 0
-        ? { attachmentPiiOwnerById: data.attachmentPiiOwnerById }
         : {}),
     },
   };

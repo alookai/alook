@@ -81,8 +81,6 @@
 @source "../components/community/messages/markdown/message-markdown.tsx";
 @source "../components/community/messages/markdown/message-markdown-blocks.tsx";
 @source "../components/community/messages/markdown/platform-link-badge.tsx";
-@source "../components/community/messages/markdown/redacted-content.tsx";
-@source "../components/community/messages/markdown/redacted-text.tsx";
 @source "../components/community/messages/markdown/server-ref-pill.tsx";
 @source "../components/community/messages/markdown/renderers/current-message-cell.tsx";
 @source "../components/community/messages/markdown/renderers/message-cell.tsx";
