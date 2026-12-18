@@ -643,7 +643,6 @@ describe("workStreamStore (Route B)", () => {
 
     const removed = removeFailedLocalWorkTurns("ch_rf_1")
     expect(removed.liveTurn?.turnId).toBe("t_fail_2")
-    expect(removed.pendingTerminals).toEqual([])
     expect(workStreamStore.state.get("ch_rf_1")).toBeUndefined()
     expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
 

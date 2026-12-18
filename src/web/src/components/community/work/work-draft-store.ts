@@ -407,6 +407,41 @@ export function openWorkDraft(
   }))
 }
 
+export function openWorkDraftForTarget(input: {
+  projectId: string | null
+  machineId: string | null
+  cwd: string | null
+  gitBranch?: string | null
+  runtime?: string | null
+  model?: string | null
+  effort?: string | null
+  targetMachine?: { id: string; availableRuntimes?: ReadonlyArray<string | { id: string; status?: string }> }
+  recentThreads?: ReadonlyArray<{
+    projectId: string | null
+    runtime: string
+    model: string | null
+    effort: string | null
+    archivedAt?: string | null
+  }>
+}): void {
+  const availableRuntimes = extractAvailableWorkRuntimeIds(input.targetMachine)
+  const hasExplicitDefaults = Boolean(input.runtime || input.model || input.effort)
+  openWorkDraft({
+    projectId: input.projectId,
+    machineId: input.machineId ?? input.targetMachine?.id ?? null,
+    cwd: input.cwd,
+    gitBranch: input.gitBranch ?? null,
+    runtime: input.runtime ?? null,
+    model: input.model ?? null,
+    effort: input.effort ?? null,
+    hasExplicitDefaults,
+    availableRuntimes,
+    recentFallback: hasExplicitDefaults
+      ? null
+      : pickRecentWorkThreadOptions(input.recentThreads, input.projectId, availableRuntimes),
+  })
+}
+
 export function patchWorkDraft(
   patch: Partial<Pick<WorkDraftTarget, "runtime" | "model" | "effort">>,
   scopeProjectId?: string | null,

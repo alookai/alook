@@ -44,9 +44,7 @@ import {
 } from "@/lib/community/work/work-threads-sidebar-dnd"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
 import {
-  extractAvailableWorkRuntimeIds,
-  openWorkDraft,
-  pickRecentWorkThreadOptions,
+  openWorkDraftForTarget,
   useWorkDraftProjectId,
   WORK_DRAFT_CHANNEL_ID,
 } from "./work-draft-store"
@@ -626,21 +624,16 @@ export function WorkThreadsSidebar({
   const handleNewThread = useCallback((project?: WorkProjectSummary) => {
     const { defaultMachine: fallbackMachine, machineMap: currentMachineMap } = newThreadTargetRef.current
     const targetMachine = (project?.machineId ? currentMachineMap.get(project.machineId) : undefined) ?? fallbackMachine
-    const availableRuntimes = extractAvailableWorkRuntimeIds(targetMachine)
-    const hasExplicitDefaults = Boolean(project && (project.defaultRuntime || project.defaultModel || project.defaultEffort))
-    openWorkDraft({
+    openWorkDraftForTarget({
       projectId: project?.id ?? null,
-      machineId: project?.machineId ?? targetMachine?.id ?? null,
+      machineId: project?.machineId ?? null,
       cwd: project?.cwd ?? null,
       gitBranch: project?.gitBranch ?? null,
       runtime: project?.defaultRuntime ?? null,
       model: project?.defaultModel ?? null,
       effort: project?.defaultEffort ?? null,
-      hasExplicitDefaults,
-      availableRuntimes,
-      recentFallback: hasExplicitDefaults
-        ? null
-        : pickRecentWorkThreadOptions(activeThreadsAllRef.current, project?.id ?? null, availableRuntimes),
+      targetMachine,
+      recentThreads: activeThreadsAllRef.current,
     })
     onSelectThreadRef.current(WORK_DRAFT_CHANNEL_ID)
   }, [activeThreadsAllRef, newThreadTargetRef, onSelectThreadRef])

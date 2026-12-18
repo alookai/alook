@@ -10,7 +10,7 @@ import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
-import { firstHealthyRuntimeId, normalizeRuntimes, resolveDefaultWorkRuntime, type MachineSummary } from "@/lib/community/bots/machines"
+import { normalizeRuntimes, resolveDefaultWorkRuntime, type MachineSummary } from "@/lib/community/bots/machines"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { commitLastCommunityRoute } from "@/lib/community/navigation/last-community-route"
@@ -81,7 +81,7 @@ export function pickDefaultWorkRuntime(
   const opts = normalizeRuntimes(machine)
   const healthyIds = opts.filter((r) => !r.unhealthy).map((r) => r.id)
   const candidateIds = healthyIds.length > 0 ? healthyIds : opts.map((r) => r.id)
-  return resolveDefaultWorkRuntime(candidateIds, bots) ?? firstHealthyRuntimeId(opts) ?? opts[0]?.id ?? "codex"
+  return resolveDefaultWorkRuntime(candidateIds, bots) || "codex"
 }
 
 function patchThreadCache(queryClient: QueryClient, thread: WorkThreadSummary, source: "server" | "local" = "server") {

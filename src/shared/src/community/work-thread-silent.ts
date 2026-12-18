@@ -182,3 +182,13 @@ export function isEmptyFailedWorkTurn(input: {
     (block) => block.kind === "text" && stripInvisibleTrim(block.text).length > 0,
   );
 }
+
+export function isHiddenWorkTurn(input: {
+  status: WorkTurnTerminalStatus;
+  finalText: string;
+  blocks: readonly WorkTurnBlock[];
+  error?: string | null;
+  attachmentCount?: number;
+}): boolean {
+  return isSilentCompletedWorkTurn(input) || isEmptyFailedWorkTurn(input);
+}

@@ -60,7 +60,7 @@ import {
 import { WorkMachineLabel } from "./work-running-bars"
 import { extractLeafFolder } from "./work-thread-chrome"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
-import { WorkDraftOptimisticStream } from "./work-thread-hero"
+import { WorkDraftOptimisticStream, WorkThreadHero } from "./work-thread-hero"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
 const MAX_WORK_ATTACHMENTS = 10
@@ -529,33 +529,25 @@ export function WorkDraftThreadView({
             <div
               data-slot="work-draft-hero"
               data-testid="work-draft-hero"
-              className="alook-fade-in mt-auto flex flex-col items-start gap-2 pt-4 pb-6"
+              className="alook-fade-in mt-auto flex flex-col items-start pb-2"
             >
-              <button
-                type="button"
-                data-slot="work-empty-icon"
-                data-testid="work-draft-empty-icon"
-                aria-label={`Choose agent (${compactRuntime})`}
-                title="Switch agent or model"
-                onClick={() => setRuntimePickerOpen(true)}
-                className="grid size-12 shrink-0 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                {resolvedRuntime ? (
-                  <ProviderLogo provider={resolvedRuntime} className="size-6" />
-                ) : (
-                  <Pointer className="size-6" aria-hidden="true" />
-                )}
-              </button>
-              <h1 className="text-base font-semibold tracking-tight text-foreground">
-                New thread
-              </h1>
-              <p className="max-w-md text-xs text-muted-foreground">
-                {resolvedCwd
-                  ? `Running ${compactRuntime} directly in ${resolvedCwd}.`
-                  : resolvedMachine
-                    ? `Running ${compactRuntime} directly on ${resolvedMachine.displayName}.`
-                    : "Connect a machine in Home → Machines to run sessions."}
-              </p>
+              <WorkThreadHero
+                runtime={resolvedRuntime}
+                compactRuntime={compactRuntime}
+                title="New thread"
+                headingLevel="h1"
+                iconTestId="work-draft-empty-icon"
+                ariaLabel={`Choose agent (${compactRuntime})`}
+                iconTitle="Switch agent or model"
+                onOpenRuntimePicker={() => setRuntimePickerOpen(true)}
+                description={
+                  resolvedCwd
+                    ? `Running ${compactRuntime} directly in ${resolvedCwd}.`
+                    : resolvedMachine
+                      ? `Running ${compactRuntime} directly on ${resolvedMachine.displayName}.`
+                      : "Connect a machine in Home → Machines to run sessions."
+                }
+              />
             </div>
           )}
         </ScrollArea>

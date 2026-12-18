@@ -3,9 +3,8 @@
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
-  isEmptyFailedWorkTurn,
+  isHiddenWorkTurn,
   isPresenceOnline,
-  isSilentCompletedWorkTurn,
   type WorkAttachmentRef,
   type WorkQueuedPrompt,
 } from "@alook/shared"
@@ -234,14 +233,10 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const { bindOverlay: bindFooterOverlay, bindSpacer: bindFooterTraySpacer } = useWorkFooterTrayInset()
-  const [renameState, setRenameState] = useState<{ channelId: string; active: boolean; draft: string }>({
+  const [renameState, setRenameState] = useState<{ channelId: string; target: "header" | "hero" | null; draft: string }>({
     channelId,
-    active: false,
+    target: null,
     draft: "",
-  })
-  const [heroRenameState, setHeroRenameState] = useState<{ channelId: string; active: boolean }>({
-    channelId,
-    active: false,
   })
   const [replyState, setReplyState] = useState<{ channelId: string; target: ReplyTarget | null }>({
     channelId,
@@ -262,8 +257,9 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     ids: new Set(),
   }))
 
-  const renaming = renameState.channelId === channelId && renameState.active
-  const heroRenaming = heroRenameState.channelId === channelId && heroRenameState.active
+  const activeRenameTarget = renameState.channelId === channelId ? renameState.target : null
+  const renaming = activeRenameTarget === "header"
+  const heroRenaming = activeRenameTarget === "hero"
   const renameDraft = renameState.channelId === channelId ? renameState.draft : ""
   const replyTo = replyState.channelId === channelId ? replyState.target : null
   const membersOpen = membersPanelState.channelId === channelId && membersPanelState.open
@@ -282,18 +278,21 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     }
     return ids
   }, [dmFeed.messages])
-  const visiblePendingTerminals = useMemo(() => {
-    if (pendingTerminalTurns.length === 0 || dmOverlay.outboxByNonce.size > 0) return []
+  const hasPendingOutbox = dmOverlay.outboxByNonce.size > 0
+  const latestHumanMessageMs = useMemo(() => {
     const lastMessage = dmFeed.messages.at(-1)
-    const latestHumanMs = lastMessage && !lastMessage.workTurn && !lastMessage.deletedAt && lastMessage.createdAt
+    return lastMessage && !lastMessage.workTurn && !lastMessage.deletedAt && lastMessage.createdAt
       ? Date.parse(lastMessage.createdAt)
       : Number.NaN
+  }, [dmFeed.messages])
+  const visiblePendingTerminals = useMemo(() => {
+    if (pendingTerminalTurns.length === 0 || hasPendingOutbox) return []
     return pendingTerminalTurns.filter((turn) => {
       if (persistedTurnIds.has(turn.turnId) || isEmptyLocalTerminalTurn(turn)) return false
-      if (Number.isFinite(latestHumanMs) && latestHumanMs >= turn.startedAtMs) return false
+      if (Number.isFinite(latestHumanMessageMs) && latestHumanMessageMs >= turn.startedAtMs) return false
       return true
     })
-  }, [dmFeed.messages, dmOverlay.outboxByNonce.size, pendingTerminalTurns, persistedTurnIds])
+  }, [hasPendingOutbox, latestHumanMessageMs, pendingTerminalTurns, persistedTurnIds])
   const persistedLocalTerminalKey = useMemo(() => {
     const ids: string[] = []
     if (liveTurnTerminalId && persistedTurnIds.has(liveTurnTerminalId)) ids.push(liveTurnTerminalId)
@@ -603,18 +602,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       || optimisticallyClearedMessageIds.has(msg.id)
       || Boolean(
         msg.workTurn
-        && (isSilentCompletedWorkTurn({
+        && isHiddenWorkTurn({
           status: msg.workTurn.status,
           finalText: msg.content ?? "",
           blocks: msg.workTurn.blocks,
           error: msg.workTurn.error,
           attachmentCount: msg.attachments?.length ?? 0,
-        }) || isEmptyFailedWorkTurn({
-          status: msg.workTurn.status,
-          finalText: msg.content ?? "",
-          blocks: msg.workTurn.blocks,
-          attachmentCount: msg.attachments?.length ?? 0,
-        })),
+        }),
       )
     let needsFilter = false
     for (const msg of base) {
@@ -658,21 +652,23 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     [handleRetryFailedTurn, retryDisabled, retryDisabledReason, retryablePersistedMessageId, thread?.cwd],
   )
 
+  const startRename = (target: "header" | "hero") => {
+    if (!thread) return
+    setRenameState({ channelId, target, draft: thread.title })
+  }
+
+  const updateRenameDraft = (draft: string) => {
+    setRenameState((prev) => (prev.channelId === channelId && prev.target ? { ...prev, draft } : prev))
+  }
+
+  const cancelRename = () => {
+    setRenameState({ channelId, target: null, draft: "" })
+  }
+
   const commitRename = () => {
     const nextTitle = renameDraft.trim()
-    setRenameState({ channelId, active: false, draft: "" })
+    setRenameState({ channelId, target: null, draft: "" })
     if (thread && nextTitle && nextTitle !== thread.title) handleUpdateThread({ title: nextTitle })
-  }
-
-  const handleHeroRenameTitle = (nextTitle: string) => {
-    if (thread && nextTitle && nextTitle !== thread.title) {
-      handleUpdateThread({ title: nextTitle })
-    }
-  }
-
-  const handleHeroRenamingChange = (active: boolean) => {
-    setHeroRenameState({ channelId, active })
-    if (active) setRenameState({ channelId, active: false, draft: "" })
   }
 
   if (!thread) {
@@ -750,13 +746,10 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
             headerMenuOpen={headerMenuOpen}
             onMobileBack={onMobileBack}
             onOpenRuntimePicker={() => setRuntimePickerOpen(true)}
-            onStartRename={() => {
-              setHeroRenameState({ channelId, active: false })
-              setRenameState({ channelId, active: true, draft: thread.title })
-            }}
-            onRenameDraftChange={(draft) => setRenameState({ channelId, active: true, draft })}
+            onStartRename={() => startRename("header")}
+            onRenameDraftChange={updateRenameDraft}
             onCommitRename={commitRename}
-            onCancelRename={() => setRenameState({ channelId, active: false, draft: "" })}
+            onCancelRename={cancelRename}
             onStopThread={handleStopThread}
             onToggleMembers={() => setMembersOpen(!membersOpen)}
             onHeaderMenuOpenChange={setHeaderMenuOpen}
@@ -818,6 +811,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 channelId={channelId}
                 thread={thread}
                 persistedTurnIds={persistedTurnIds}
+                hasPendingOutbox={hasPendingOutbox}
+                latestHumanMessageMs={latestHumanMessageMs}
                 isMobile={isMobile}
                 onQuoteBlock={handleQuoteBlock}
                 onOpenProfile={uiHandlers.openProfile}
@@ -838,11 +833,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               runtime={thread.runtime}
               compactRuntime={compactRuntime}
               title={thread.title || "New thread"}
-              renameValue={thread.title}
-              renameScopeKey={channelId}
-              forceCloseRename={renaming}
-              onRenameTitle={handleHeroRenameTitle}
-              onRenamingChange={handleHeroRenamingChange}
+              renaming={heroRenaming}
+              renameDraft={renameDraft}
+              onStartRename={() => startRename("hero")}
+              onRenameDraftChange={updateRenameDraft}
+              onCommitRename={commitRename}
+              onCancelRename={cancelRename}
               description={
                 thread.cwd
                   ? `Running ${compactRuntime} directly in ${thread.cwd}.`

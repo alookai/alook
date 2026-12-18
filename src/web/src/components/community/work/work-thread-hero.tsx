@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useRef } from "react"
 import { WORK_THREAD_TITLE_MAX_LENGTH } from "@alook/shared"
 import { Pencil, Pointer } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
@@ -79,60 +79,39 @@ export function WorkThreadHero({
   compactRuntime,
   title,
   description,
+  headingLevel = "p",
   disabled = false,
   iconTestId = "work-thread-empty-icon",
   ariaLabel,
   iconTitle,
   onOpenRuntimePicker,
-  renameValue,
-  renameScopeKey = "",
-  forceCloseRename = false,
-  onRenameTitle,
-  onRenamingChange,
+  renaming = false,
+  renameDraft = "",
+  onStartRename,
+  onRenameDraftChange,
+  onCommitRename,
+  onCancelRename,
 }: {
   runtime: string | null | undefined
   compactRuntime: string
   title: string
   description: string
+  headingLevel?: "h1" | "p"
   disabled?: boolean
   iconTestId?: string
   ariaLabel?: string
   iconTitle?: string
   onOpenRuntimePicker?: () => void
-  renameValue?: string
-  renameScopeKey?: string
-  forceCloseRename?: boolean
-  onRenameTitle?: (nextTitle: string) => void
-  onRenamingChange?: (active: boolean) => void
+  renaming?: boolean
+  renameDraft?: string
+  onStartRename?: () => void
+  onRenameDraftChange?: (draft: string) => void
+  onCommitRename?: () => void
+  onCancelRename?: () => void
 }) {
-  const [editState, setEditState] = useState<{ scopeKey: string; active: boolean; draft: string }>({
-    scopeKey: renameScopeKey,
-    active: false,
-    draft: "",
-  })
-  const canRename = Boolean(onRenameTitle)
-  const isEditing = canRename && !forceCloseRename && editState.scopeKey === renameScopeKey && editState.active
-
-  const startEditing = () => {
-    if (!canRename) return
-    setEditState({ scopeKey: renameScopeKey, active: true, draft: renameValue ?? title })
-    onRenamingChange?.(true)
-  }
-
-  const cancelEditing = () => {
-    setEditState({ scopeKey: renameScopeKey, active: false, draft: "" })
-    onRenamingChange?.(false)
-  }
-
-  const commitEditing = () => {
-    const nextTitle = editState.draft.trim()
-    setEditState({ scopeKey: renameScopeKey, active: false, draft: "" })
-    onRenamingChange?.(false)
-    const currentValue = (renameValue ?? title).trim()
-    if (nextTitle && nextTitle !== currentValue) {
-      onRenameTitle?.(nextTitle)
-    }
-  }
+  const canRename = Boolean(onStartRename)
+  const isEditing = Boolean(canRename && renaming && onRenameDraftChange && onCommitRename && onCancelRename)
+  const StaticTitleTag = headingLevel
 
   return (
     <div data-slot="work-thread-hero" className="flex w-full flex-col items-start gap-2 py-4">
@@ -144,7 +123,7 @@ export function WorkThreadHero({
         aria-label={ariaLabel ?? `Agent settings (${compactRuntime})`}
         title={iconTitle ?? (disabled ? compactRuntime : "Change model or effort")}
         onClick={onOpenRuntimePicker}
-        className="grid size-12 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default disabled:active:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="grid size-12 shrink-0 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default disabled:active:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         {runtime ? (
           <ProviderLogo provider={runtime} className="size-6" />
@@ -156,10 +135,10 @@ export function WorkThreadHero({
         <WorkThreadFramelessTitleInput
           slot="work-thread-hero-title-input"
           testId="work-thread-hero-title-input"
-          value={editState.draft}
-          onChange={(draft) => setEditState({ scopeKey: renameScopeKey, active: true, draft })}
-          onCommit={commitEditing}
-          onCancel={cancelEditing}
+          value={renameDraft}
+          onChange={onRenameDraftChange!}
+          onCommit={onCommitRename!}
+          onCancel={onCancelRename!}
           className="h-6 max-w-xl text-base leading-6"
         />
       ) : canRename ? (
@@ -169,7 +148,7 @@ export function WorkThreadHero({
             data-slot="work-thread-hero-title"
             data-testid="work-thread-hero-title"
             title="Click to rename"
-            onClick={startEditing}
+            onClick={onStartRename}
             className="min-w-0 cursor-text truncate rounded-sm px-0 py-0 text-left text-base font-semibold leading-6 tracking-tight text-foreground transition-colors hover:text-foreground/85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             {title}
@@ -180,12 +159,12 @@ export function WorkThreadHero({
           />
         </div>
       ) : (
-        <p
+        <StaticTitleTag
           data-slot="work-thread-hero-title"
           className="h-6 max-w-xl truncate text-base font-semibold leading-6 tracking-tight text-foreground"
         >
           {title}
-        </p>
+        </StaticTitleTag>
       )}
       <p className="max-w-md text-xs text-muted-foreground">
         {description}

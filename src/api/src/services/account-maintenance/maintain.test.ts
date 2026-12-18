@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   listChannelMemberUserIds: vi.fn<(...args: unknown[]) => Promise<string[]>>(async () => []),
   deleteChannelWithMedia: vi.fn<(...args: unknown[]) => Promise<{ deleted: boolean; cleanupKeys: string[]; readStateRevisions: Array<{ userId: string; revision: number }> }>>(),
   cleanupOrEnqueueCommunityMedia: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
-  scheduleWorkSessionClose: vi.fn(),
+  wsDoFetch: vi.fn<(...args: unknown[]) => Promise<Response>>(async () => new Response(JSON.stringify({ sent: 1, unsupported: 0 }), { status: 200 })),
   broadcastToUserSafe: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   broadcastDeliveriesSafe: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   fanOutToUsers: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
@@ -31,8 +31,8 @@ vi.mock("../media-cleanup", () => ({
   deleteCommunityMediaObjects: vi.fn(async () => []),
 }))
 
-vi.mock("../work-thread", () => ({
-  scheduleWorkSessionClose: mocks.scheduleWorkSessionClose,
+vi.mock("../ws-do-client", () => ({
+  wsDoFetch: mocks.wsDoFetch,
 }))
 
 vi.mock("../fanout", () => ({
@@ -148,14 +148,17 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
       ctx,
       expect.objectContaining({ keys: ["att/wt_expired_1/a.png"] }),
     )
-    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledTimes(1)
-    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(
+    expect(mocks.wsDoFetch).toHaveBeenCalledTimes(1)
+    expect(mocks.wsDoFetch).toHaveBeenCalledWith(
       expect.anything(),
-      ctx,
-      "mach_1",
-      "wt_expired_1",
-      { cleanupScratch: true },
+      "/community-machine/by-id/mach_1/work/command",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ type: "work:session_close", channelId: "wt_expired_1", cleanupScratch: true }),
+      }),
+      expect.objectContaining({ type: "work:session_close" }),
     )
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1)
     expect(mocks.broadcastDeliveriesSafe).toHaveBeenCalledTimes(1)
     expect(mocks.fanOutToUsers).toHaveBeenCalledWith(
       expect.anything(),
@@ -184,6 +187,56 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
     // Concurrently unarchived thread emitted zero WS events
     for (const call of mocks.broadcastToUserSafe.mock.calls) {
       expect((call[2] as { channelId?: string }).channelId).not.toBe("wt_raced_unarchive")
+    }
+  })
+
+  it("handles empty expired lists, single-recipient fanout, per-thread errors, pass-level query errors, and deadline cutoffs cleanly", async () => {
+    // 1. Empty batch short-circuits without calling deleteChannelWithMedia
+    mocks.listExpiredArchivedWorkThreads.mockResolvedValueOnce([])
+    await maintainAccounts(makeEnv(), undefined)
+    expect(mocks.deleteChannelWithMedia).not.toHaveBeenCalled()
+
+    // 2. Single-recipient delete uses broadcastToUserSafe (no fanOutToUsers), and a throwing thread does not abort subsequent threads
+    vi.clearAllMocks()
+    mocks.listChannelMemberUserIds.mockResolvedValue(["u1"])
+    mocks.listExpiredArchivedWorkThreads.mockResolvedValueOnce([
+      { channelId: "wt_throws", ownerUserId: "u1", machineId: null },
+      { channelId: "wt_solo", ownerUserId: "u1", machineId: null },
+    ])
+    mocks.deleteChannelWithMedia
+      .mockRejectedValueOnce(new Error("transient D1 error"))
+      .mockResolvedValueOnce({ deleted: true, cleanupKeys: [], readStateRevisions: [] })
+    await maintainAccounts(makeEnv(), undefined)
+    expect(mocks.deleteChannelWithMedia).toHaveBeenCalledTimes(2)
+    expect(mocks.fanOutToUsers).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "u1",
+      expect.objectContaining({ type: WS_EVENTS.CHANNEL_DELETE, channelId: "wt_solo" }),
+    )
+
+    // 3. Pass-level list query failure is caught and does not abort maintenance
+    vi.clearAllMocks()
+    mocks.listExpiredArchivedWorkThreads.mockRejectedValueOnce(new Error("index query failed"))
+    await expect(maintainAccounts(makeEnv(), undefined)).resolves.toBeUndefined()
+
+    // 4. Deadline exceeded mid-batch stops processing remaining expired rows
+    vi.clearAllMocks()
+    let currentNow = 1_800_000_000_000
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentNow)
+    try {
+      mocks.listExpiredArchivedWorkThreads.mockResolvedValueOnce([
+        { channelId: "wt_budget_1", ownerUserId: "u1", machineId: null },
+        { channelId: "wt_budget_2", ownerUserId: "u1", machineId: null },
+      ])
+      mocks.deleteChannelWithMedia.mockImplementation(async () => {
+        currentNow += 10 * 60_000
+        return { deleted: true, cleanupKeys: [], readStateRevisions: [] }
+      })
+      await maintainAccounts(makeEnv(), undefined)
+      expect(mocks.deleteChannelWithMedia).toHaveBeenCalledTimes(1)
+    } finally {
+      nowSpy.mockRestore()
     }
   })
 })

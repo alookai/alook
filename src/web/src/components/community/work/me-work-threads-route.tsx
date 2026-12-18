@@ -18,7 +18,7 @@ import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from 
 import { clearLastWorkThreadId, getLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useUiHandlers } from "@/stores/community"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
-import { extractAvailableWorkRuntimeIds, openWorkDraft, pickRecentWorkThreadOptions, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
+import { openWorkDraftForTarget, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 import { WorkThreadView } from "./work-thread-view"
 
@@ -102,22 +102,10 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
     effort?: string | null
   }) => {
     const targetMachine = (input.machineId ? machines.find((m) => m.id === input.machineId) : undefined) ?? defaultMachine
-    const availableRuntimes = extractAvailableWorkRuntimeIds(targetMachine)
-    const runtime = input.runtime ?? null
-    const hasExplicitDefaults = Boolean(input.runtime || input.model || input.effort)
-    openWorkDraft({
-      projectId: input.projectId,
-      machineId: input.machineId ?? targetMachine?.id ?? null,
-      cwd: input.cwd,
-      gitBranch: input.gitBranch ?? null,
-      runtime,
-      model: input.model ?? null,
-      effort: input.effort ?? null,
-      hasExplicitDefaults,
-      availableRuntimes,
-      recentFallback: hasExplicitDefaults
-        ? null
-        : pickRecentWorkThreadOptions(activeThreads, input.projectId, availableRuntimes),
+    openWorkDraftForTarget({
+      ...input,
+      targetMachine,
+      recentThreads: activeThreads,
     })
     router.push(workThreadHref(WORK_DRAFT_CHANNEL_ID))
   }, [activeThreads, defaultMachine, machines, router])

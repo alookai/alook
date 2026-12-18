@@ -1,18 +1,16 @@
-import { createLogger, WORK_THREAD_ARCHIVED_TTL_MS, WS_EVENTS } from "@alook/shared"
+import { createLogger, WORK_THREAD_ARCHIVED_TTL_MS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import { billingClient } from "../billing/client"
 import { reconcileBilling } from "../billing/reconcile"
 import type { ApiExecutionContextLike } from "../broadcast"
 import { getPrimaryDb } from "../db"
-import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "../fanout"
 import {
-  cleanupOrEnqueueCommunityMedia,
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
 } from "../media-cleanup"
 import { executeAccountDeletion } from "../account-deletion"
-import { scheduleWorkSessionClose } from "../work-thread"
+import { deleteWorkThreadAndFanout } from "../work-thread-delete"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"
@@ -40,59 +38,13 @@ async function purgeExpiredArchivedWorkThreads(
     for (const row of expired) {
       if (Date.now() >= deadline) break
       try {
-        const participatingUserIds =
-          typeof queries.communityChannel?.listChannelMemberUserIds === "function"
-            ? await queries.communityChannel.listChannelMemberUserIds(db, row.channelId).catch(() => [])
-            : []
-        const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
+        await deleteWorkThreadAndFanout(fanoutDeps, {
           channelId: row.channelId,
-          serverId: null,
+          ownerUserId: row.ownerUserId,
+          machineId: row.machineId,
           requireWorkThreadArchivedBefore: cutoffIso,
+          mediaCleanupWarningEvent: "archived_work_thread_purge_media_cleanup_failed",
         })
-        if (!result.deleted) continue
-        await cleanupOrEnqueueCommunityMedia(db, env.COMMUNITY_MEDIA, ctx, {
-          keys: result.cleanupKeys,
-          warning: { event: "archived_work_thread_purge_media_cleanup_failed", fields: { channelId: row.channelId } },
-        })
-        scheduleWorkSessionClose(env, ctx, row.machineId, row.channelId, { cleanupScratch: true })
-        const deleteRecipients = [...new Set([row.ownerUserId, ...participatingUserIds])]
-        const deleteEvent = {
-          type: WS_EVENTS.CHANNEL_DELETE,
-          serverId: null,
-          channelId: row.channelId,
-          parentChannelId: null,
-        } as const
-        await Promise.allSettled([
-          ...(result.readStateRevisions?.length
-            ? [
-                broadcastDeliveriesSafe(
-                  fanoutDeps,
-                  result.readStateRevisions.map((revision) => ({
-                    userId: revision.userId,
-                    event: {
-                      type: WS_EVENTS.READ_STATE_ADVANCED,
-                      revision: revision.revision,
-                      inboxChanged: true,
-                    },
-                  })),
-                ),
-              ]
-            : []),
-          deleteRecipients.length === 1
-            ? broadcastToUserSafe(fanoutDeps, deleteRecipients[0]!, deleteEvent)
-            : fanOutToUsers(fanoutDeps, deleteRecipients, deleteEvent),
-          broadcastToUserSafe(fanoutDeps, row.ownerUserId, {
-            type: WS_EVENTS.WORK_THREAD_UPDATED,
-            channelId: row.channelId,
-            thread: null,
-            deleted: true,
-          }),
-          broadcastToUserSafe(fanoutDeps, row.ownerUserId, {
-            type: WS_EVENTS.UNREAD_BUMP,
-            userId: row.ownerUserId,
-            channelId: row.channelId,
-          }),
-        ])
       } catch {
         log.warn("archived_work_thread_purge_failed", { channelId: row.channelId })
       }

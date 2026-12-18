@@ -499,13 +499,7 @@ export function useWorkThreadSend({
     const retryMsg = lastRetryableUserMessage
     const failedMessageIdsToClear = failedTurnMessageIdsAfterRetryable.slice()
     const suppressedLocalFailed = removeFailedLocalWorkTurns(channelId)
-    const suppressedLocalTurnIds: string[] = []
-    if (suppressedLocalFailed.liveTurn) suppressedLocalTurnIds.push(suppressedLocalFailed.liveTurn.turnId)
-    for (const turn of suppressedLocalFailed.pendingTerminals) {
-      if (!suppressedLocalTurnIds.includes(turn.turnId)) {
-        suppressedLocalTurnIds.push(turn.turnId)
-      }
-    }
+    const suppressedLocalTurnIds = suppressedLocalFailed.liveTurn ? [suppressedLocalFailed.liveTurn.turnId] : []
     const optimisticTurnId = `opt-retry-${crypto.randomUUID()}`
     optimisticIdleSendInFlightRef.current.add(channelId)
 

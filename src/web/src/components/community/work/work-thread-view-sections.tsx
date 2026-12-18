@@ -575,6 +575,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId,
   thread,
   persistedTurnIds,
+  hasPendingOutbox = false,
+  latestHumanMessageMs = Number.NaN,
   isMobile: _isMobile,
   onQuoteBlock,
   onOpenProfile,
@@ -585,6 +587,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId: string
   thread: WorkThreadSummary
   persistedTurnIds?: ReadonlySet<string>
+  hasPendingOutbox?: boolean
+  latestHumanMessageMs?: number
   isMobile: boolean
   onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
   onOpenProfile?: OpenProfile
@@ -597,7 +601,17 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const isWaitingInput = thread.status === "waiting_input"
   const activePersisted = Boolean(thread.activeTurnId && persistedTurnIds?.has(thread.activeTurnId))
   const livePersisted = Boolean(liveTurn?.turnId && persistedTurnIds?.has(liveTurn.turnId))
-  const matching = liveTurn && !livePersisted && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
+  const staleFailedTerminal = Boolean(
+    liveTurn?.terminal?.status === "failed"
+    && (hasPendingOutbox || (Number.isFinite(latestHumanMessageMs) && latestHumanMessageMs >= liveTurn.startedAtMs)),
+  )
+  const matching =
+    liveTurn
+    && !livePersisted
+    && !staleFailedTerminal
+    && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending)
+      ? liveTurn
+      : null
   const showActive = Boolean((isActive && !activePersisted) || matching)
   const realTurnId = matching?.turnId ?? thread.activeTurnId ?? null
   const activeTurnKey = realTurnId ?? "turn"

@@ -7,8 +7,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { Skeleton } from "@/components/ui/skeleton"
-import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { WorkPendingInputBody } from "@/components/community/work/work-pending-input-card"
 import type { InboxChannelReadAction } from "@/hooks/community/use-inbox-channel-messages"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
@@ -26,6 +24,7 @@ import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { CommunityNavigationLink } from "../community-navigation-link"
+import { InboxWorkPendingInputSkeleton } from "./inbox-work-pending-input-skeleton"
 import { InboxInlineReply } from "./inbox-inline-reply"
 import {
   INBOX_IDENTITY_ACTION_CLASS_NAME,
@@ -66,22 +65,7 @@ function InboxWorkPendingInputBody({
   onRespond?: (payload: InboxWorkThreadRespondPayload) => Promise<unknown>
 }) {
   if (loading) {
-    return (
-      <SkeletonGroup role="status" aria-label="Loading Workbench prompt" className="flex flex-col gap-3 py-1">
-        <div className="flex items-center gap-2">
-          <Skeleton className="size-5 rounded-md" />
-          <Skeleton className="h-3.5 w-24 rounded" />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Skeleton className="h-4 w-11/12 rounded" />
-          <Skeleton className="h-3 w-3/4 rounded opacity-75" />
-        </div>
-        <div className="flex flex-col gap-1.5 pt-1">
-          <Skeleton className="h-10 w-full rounded-lg" />
-          <Skeleton className="h-10 w-full rounded-lg opacity-80" />
-        </div>
-      </SkeletonGroup>
-    )
+    return <InboxWorkPendingInputSkeleton className="py-1" />
   }
 
   if (!pendingInput && responded) {

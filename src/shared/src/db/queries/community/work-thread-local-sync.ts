@@ -13,8 +13,7 @@ import {
   WorkTurnEmbedSchema,
   clampWorkTurnEmbed,
   hasWorkTurnEmbed,
-  isEmptyFailedWorkTurn,
-  isSilentCompletedWorkTurn,
+  isHiddenWorkTurn,
   sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
@@ -482,17 +481,11 @@ export async function reconcileUnsyncedLocalWorkTurn(
   const assistantAttachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
   const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
   const hasAssistantPayload =
-    !isSilentCompletedWorkTurn({
+    !isHiddenWorkTurn({
       status: input.status,
       finalText: input.finalText,
       blocks: rawBlocks,
       error: clampedError,
-      attachmentCount: assistantAttachmentIds.length,
-    })
-    && !isEmptyFailedWorkTurn({
-      status: input.status,
-      finalText: input.finalText,
-      blocks: rawBlocks,
       attachmentCount: assistantAttachmentIds.length,
     })
     && (input.finalText.length > 0 || rawBlocks.length > 0 || assistantAttachmentIds.length > 0 || Boolean(clampedError));

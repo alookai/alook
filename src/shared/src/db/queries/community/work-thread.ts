@@ -12,8 +12,7 @@ import {
   WORK_THREAD_MAX_QUEUED_PROMPTS,
   WORK_TURN_NONCE_PREFIX,
   clampWorkTurnEmbed,
-  isEmptyFailedWorkTurn,
-  isSilentCompletedWorkTurn,
+  isHiddenWorkTurn,
   sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
@@ -491,11 +490,8 @@ export async function completeWorkTurn(
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
   const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
-  const isSilentCompletedTurn = isSilentCompletedWorkTurn({
+  const skipAssistantMessage = isHiddenWorkTurn({
     status: input.status, finalText: input.finalText, blocks: rawBlocks, error: clampedError, attachmentCount: attachmentIds.length,
-  });
-  const skipAssistantMessage = isSilentCompletedTurn || isEmptyFailedWorkTurn({
-    status: input.status, finalText: input.finalText, blocks: rawBlocks, attachmentCount: attachmentIds.length,
   });
   const sanitized = skipAssistantMessage ? { blocks: rawBlocks, finalText: input.finalText } : sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
   const embed: WorkTurnEmbed = clampWorkTurnEmbed({

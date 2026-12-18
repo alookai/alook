@@ -2170,4 +2170,34 @@ describe("work threads on migrated SQLite", () => {
     expect(await dmQueries.listReadableDmAndGroupAnchorChannelsForUser(db, "bot_p16")).toEqual([]);
     expect((await requireMessageSurfaceAccess(db, thread.channelId, "bot_p16")).ok).toBe(false);
   });
+
+  it("reconcileUnsyncedLocalWorkTurn skips persisting an empty failed assistant message while settling thread error state", async () => {
+    const { db } = database;
+    const thread = await createOwnerThread(db);
+    const reconciled = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "turn_local_empty_fail",
+      { prompt: "Trigger empty failure" },
+      {
+        status: "failed",
+        finalText: "",
+        blocks: [{ kind: "reasoning", text: "Intermediate thought only" }],
+        error: "Provider disconnected",
+      },
+    );
+    expect(reconciled && !reconciled.alreadyPersisted).toBe(true);
+    if (reconciled && !reconciled.alreadyPersisted) {
+      expect(reconciled.userMessage?.content).toBe("Trigger empty failure");
+      expect(reconciled.assistantMessage).toBeNull();
+      expect(reconciled.thread.status).toBe("failed");
+      expect(reconciled.thread.lastError).toBe("Provider disconnected");
+    }
+    const stored = await db
+      .select()
+      .from(communityMessage)
+      .where(eq(communityMessage.channelId, thread.channelId));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.content).toBe("Trigger empty failure");
+  });
 });

@@ -7,6 +7,7 @@ import {
   deriveWorkThreadAutoTitle,
   formatWorkAgentIdentity,
   isEmptyFailedWorkTurn,
+  isHiddenWorkTurn,
   isReadOnlyWorkCommand,
   isSilentCompletedWorkTurn,
   LocalBridgeWorkSendRequestSchema,
@@ -360,5 +361,8 @@ describe("work-threads inline HTML prompt & rules", () => {
     })).toBe(false);
     expect(isEmptyFailedWorkTurn({ status: "failed", finalText: "", blocks: [], attachmentCount: 1 })).toBe(false);
     expect(isEmptyFailedWorkTurn({ status: "completed", finalText: "", blocks: [] })).toBe(false);
+    expect(isHiddenWorkTurn({ status: "failed", finalText: "", blocks: [] })).toBe(true);
+    expect(isHiddenWorkTurn({ status: "completed", finalText: "NO_REPLY", blocks: [] })).toBe(true);
+    expect(isHiddenWorkTurn({ status: "completed", finalText: "Done", blocks: [] })).toBe(false);
   });
 });

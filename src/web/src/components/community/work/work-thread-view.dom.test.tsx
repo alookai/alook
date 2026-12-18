@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => ({
     failed?: boolean
     type?: string
     deletedAt?: string | null
+    createdAt?: string
     clientNonce?: string
     attachments?: Array<{ id?: string; name: string; url: string; contentType?: string; sizeBytes?: number; kind: "file" | "image"; size?: string }>
     workTurn?: { turnId: string; runtime: string; status?: "completed" | "interrupted" | "failed"; error?: string | null; blocks?: unknown[] }
@@ -2742,17 +2743,38 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
     expect(mocks.updateThread).not.toHaveBeenCalled()
 
-    // Clicking hero title -> Enter commits trimmed changed title
+    // Clicking hero title -> whitespace-only does not commit; Enter + blur fires updateThread exactly once
+    fireEvent.click(view.getByTestId("work-thread-hero-title"))
+    const heroBlankInput = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
+    fireEvent.change(heroBlankInput, { target: { value: "   " } })
+    fireEvent.blur(heroBlankInput)
+    expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+
     fireEvent.click(view.getByTestId("work-thread-hero-title"))
     const heroInput2 = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
     fireEvent.change(heroInput2, { target: { value: "  Renamed from hero  " } })
     fireEvent.keyDown(heroInput2, { key: "Enter" })
+    fireEvent.blur(heroInput2)
+    expect(mocks.updateThread).toHaveBeenCalledTimes(1)
     expect(mocks.updateThread).toHaveBeenCalledWith(
       { channelId: "ch_wt_1", title: "Renamed from hero" },
       expect.any(Object),
     )
 
-    // Mutual exclusion: opening header rename closes hero rename; header input uses zero-shift frameless h-5 leading-5 (no h-7)
+    // Blur commits changed title directly
+    mocks.updateThread.mockClear()
+    fireEvent.click(view.getByTestId("work-thread-hero-title"))
+    const heroBlurInput = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
+    fireEvent.change(heroBlurInput, { target: { value: "Blur saved title" } })
+    fireEvent.blur(heroBlurInput)
+    expect(mocks.updateThread).toHaveBeenCalledTimes(1)
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "Blur saved title" },
+      expect.any(Object),
+    )
+
+    // Single rename state machine: opening header rename cancels hero rename, and Escape on header does NOT reopen hero edit
     fireEvent.click(view.getByTestId("work-thread-hero-title"))
     expect(view.getByTestId("work-thread-hero-title-input")).toBeInTheDocument()
     fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
@@ -2761,6 +2783,9 @@ describe("WorkThreadView (Route B)", () => {
     expect(headerInput).toHaveAttribute("data-variant", "frameless")
     expect(headerInput).toHaveClass("h-5", "leading-5")
     expect(headerInput).not.toHaveClass("h-7")
+    fireEvent.keyDown(headerInput, { key: "Escape" })
+    expect(view.queryByTestId("work-thread-header-title-input")).toBeNull()
+    expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
   })
 
   it("cancels empty failed turns and prevents old failed turns from rendering below newer user messages when sending follow-ups", () => {
@@ -2820,5 +2845,37 @@ describe("WorkThreadView (Route B)", () => {
     // Prior failed turn is NOT archived into pendingTerminals below the new user message
     expect(view.queryByTestId("work-pending-terminal-t_local_partial_fail")).toBeNull()
     expect(view.getByTestId("work-live-status")).toHaveTextContent("Reading")
+  })
+
+  it("hides a stale failed liveTurn when a newer cross-device human message arrives before the next turn starts", () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Previous crash" })]
+    mocks.messages = [
+      { id: "m_u_1", seq: 1, authorId: "u_owner", content: "First prompt", createdAt: "2026-12-18T10:00:00.000Z" },
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    act(() => {
+      applyLocalWorkTurnDone("ch_wt_1", {
+        turnId: "t_stale_fail",
+        status: "failed",
+        blocks: [{ kind: "text", text: "Partial before crash" }],
+        finalText: "Partial before crash",
+        error: "Previous crash",
+      })
+    })
+    expect(view.getByTestId("work-live-turn")).toBeInTheDocument()
+
+    // Newer human message arrives from another client/Inbox after the failed turn started
+    mocks.messages = [
+      ...mocks.messages,
+      {
+        id: "m_u_2",
+        seq: 2,
+        authorId: "u_owner",
+        content: "Follow-up from phone",
+        createdAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-live-turn")).toBeNull()
   })
 })
