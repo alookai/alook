@@ -199,6 +199,15 @@ describe("desktop system notification candidates", () => {
     })
   })
 
+  it("never builds a desktop notification for type=system events", () => {
+    expect(buildDesktopSystemNotificationCandidate(
+      { ...create, serverId: undefined, message: { ...create.message, type: "system", content: "Sent DM to @Alice#1234: secret" } },
+      { ...bump, serverId: undefined },
+      "viewer_1",
+      null,
+    )).toBeNull()
+  })
+
   it("uses the same server, parent channel, and thread title hierarchy as mobile", () => {
     expect(buildDesktopSystemNotificationCandidate({
       ...create,

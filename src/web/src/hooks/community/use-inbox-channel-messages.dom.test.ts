@@ -972,4 +972,59 @@ describe("exact Inbox channel check", () => {
       view.unmount()
     }
   })
+
+  it("filters bot DM and general type=system events out of Inbox unread cards without burning the preview truncation budget", async () => {
+    const owner = await setup()
+    const dmSystemEvents = Array.from({ length: 35 }, (_, index) => {
+      const seq = 3 + index
+      return messageResourceFixture({
+        id: `dm-sys-${seq}`, channelId: "dm", seq, type: "system", authorId: "bot-peer",
+        ...(index === 0 ? { systemKind: "thread" as const } : {}),
+        createdAt: `2026-10-01T00:01:${String(index).padStart(2, "0")}.000Z`,
+        content: index === 0 ? "Started a thread: Release notes"
+          : index % 2 === 0 ? `Sent DM to @Alice#1234: Outbound ping ${seq}`
+            : `Received DM from @Alice#1234: Inbound ping ${seq}`,
+      })
+    })
+    const realBotReply = messageResourceFixture({
+      id: "dm-chat-38", channelId: "dm", seq: 38, type: "chat", authorId: "bot-peer",
+      createdAt: "2026-10-01T00:02:00.000Z", content: "Real update for owner",
+    })
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [...dmSystemEvents, realBotReply], hasMore: false }))
+
+    const view = render(
+      createElement(InboxUnreadMessages, { channelId: "dm", channelType: "dm", throughSeq: 38, mentions: [], continuation: true }),
+      { wrapper: owner.wrapper },
+    )
+    try {
+      await waitFor(() => expect(view.getByText("Real update for owner")).toBeVisible())
+      expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).toBeNull()
+      expect(view.queryByText(/Sent DM to @Alice#1234|Received DM from @Alice#1234|Started a thread/)).toBeNull()
+      expect(view.container.querySelectorAll("[data-inbox-message-key]")).toHaveLength(1)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("never renders type=system messages on mentionsOnly Inbox cards", async () => {
+    const owner = await setup()
+    const systemMsg = { id: "sys-mention", seq: 40, type: "system" as const, authorId: "bot-peer", authorName: "Alli", content: "Received DM from @Alice#1234: Should never show in inbox", createdAt: "2026-10-01T00:03:00.000Z" }
+    const realMention = { id: "real-mention", seq: 41, type: "chat" as const, authorId: "u_alice", authorName: "Alice", content: "Legitimate @viewer mention", createdAt: "2026-10-01T00:03:05.000Z" }
+    const view = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "parent", throughSeq: 41, mentionsOnly: true,
+        mentions: [
+          { id: "men-sys", kind: "mention", server: "Workspace", serverId: "s1", channel: "general", channelId: "parent", m: systemMsg },
+          { id: "men-real", kind: "mention", server: "Workspace", serverId: "s1", channel: "general", channelId: "parent", m: realMention },
+        ],
+      }),
+      { wrapper: owner.wrapper },
+    )
+    try {
+      expect(view.getByText("Legitimate @viewer mention")).toBeVisible()
+      expect(view.queryByText(/Should never show in inbox/)).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
 })

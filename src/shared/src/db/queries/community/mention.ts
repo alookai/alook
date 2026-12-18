@@ -1,4 +1,4 @@
-import { eq, and, gt, inArray, desc, exists, lte, sql, type SQL } from "drizzle-orm";
+import { eq, and, gt, inArray, isNull, desc, exists, lte, sql, type SQL } from "drizzle-orm";
 import { communityChannel, communityMention, communityMessage, communityReadState } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -16,6 +16,11 @@ import {
   resolveEffectiveNotificationLevel,
   type NotificationSettingLookup,
 } from "./notification-eligibility";
+
+const liveNonSystemMentionMessageConds = [
+  isNull(communityMessage.deletedAt),
+  sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+];
 
 export async function listMessageAttentionTargets(
   db: Database,
@@ -61,6 +66,7 @@ export function buildUnreadMentionScopesAnchorScopedQuery(
       eq(communityMention.userId, userId),
       eq(communityMention.read, 0),
       eq(communityMessage.id, communityMention.messageId),
+      ...liveNonSystemMentionMessageConds,
       eq(communityChannel.id, communityMessage.channelId),
       gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
       inArray(
@@ -141,6 +147,7 @@ export async function listUnreadMentions(
       .where(
         and(
           ...baseConditions,
+          ...liveNonSystemMentionMessageConds,
           gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
           ...extra,
           ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),
@@ -196,6 +203,7 @@ export async function listUnreadMentions(
       )
       .where(and(
         ...baseConditions,
+        ...liveNonSystemMentionMessageConds,
         gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
         ...extra,
       ))
@@ -271,6 +279,7 @@ export async function listUnreadMentionScopes(
         eq(communityMention.userId, userId),
         eq(communityMention.read, 0),
         eq(communityMessage.id, communityMention.messageId),
+        ...liveNonSystemMentionMessageConds,
         eq(communityChannel.id, communityMessage.channelId),
         gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
         inArray(
@@ -306,6 +315,7 @@ export async function listUnreadMentionScopes(
             eq(communityMention.userId, userId),
             eq(communityMention.read, 0),
             eq(communityMessage.id, communityMention.messageId),
+            ...liveNonSystemMentionMessageConds,
             eq(communityChannel.id, communityMessage.channelId),
             gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
             inArray(communityChannel.id, ids),

@@ -394,7 +394,7 @@ export async function resolveNotificationEligibilityForUsers(
       isBot: user.isBot,
       currentLevel: currentEffectiveLevelSql(user.id, channelSql),
       hasAttention: attention,
-      isUnread: sql<boolean>`${communityMessage.deletedAt} IS NULL AND ${communityMessage.seq} > coalesce(${communityReadState.lastReadSeq}, 0)`,
+      isUnread: sql<boolean>`${communityMessage.deletedAt} IS NULL AND COALESCE(${communityMessage.type}, 'default') != 'system' AND ${communityMessage.seq} > coalesce(${communityReadState.lastReadSeq}, 0)`,
       isReadable: channelReadableSql(user.id, {
         id: communityChannel.id,
         type: communityChannel.type,

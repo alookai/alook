@@ -1,11 +1,11 @@
 import { WS_EVENTS } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { communityAttachment } from "../../../shared/src/db/community-schema"
+import { communityAttachment, communityChannel, communityMention, communityServer, communityServerMember } from "../../../shared/src/db/community-schema"
 import { communityBotBinding, communityMachine } from "../../../shared/src/db/community-machine-schema"
 import { user } from "../../../shared/src/db/schema"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
-import { createCommunityMessage } from "./message-create"
+import { createCommunityMessage, postChannelSystemMessage } from "./message-create"
 import { buildLocalMachineWakeCommands, type ApiDispatchDeps } from "./message-dispatcher"
 
 describe("bot third-party DM owner system events", () => {
@@ -414,5 +414,88 @@ describe("bot third-party DM owner system events", () => {
       { includePassive: true },
     )
     expect(ownerUnreadDms.some((row) => row.channelId === ownerDm.id)).toBe(false)
+  })
+
+  it("keeps bot DM system events out of owner and third-party Inbox attention projections, eligibility, and mentions while preserving real DMs and @mentions", async () => {
+    const deps = makeDeps()
+    const aliceBotDm = await queries.communityDm.createOrGetDM(database.db, { userId1: "u_alice", userId2: "u_bot_a" })
+
+    await createCommunityMessage(deps, {
+      authorId: "u_alice", authorKind: "human", source: "web",
+      target: { kind: "dm", channelId: aliceBotDm.id, otherUserId: "u_bot_a" },
+      body: { content: "Hi Alli, quick question for @Gus#1813" },
+    })
+    await createCommunityMessage(deps, {
+      authorId: "u_bot_a", authorKind: "bot", source: "cli",
+      target: { kind: "dm", channelId: aliceBotDm.id, otherUserId: "u_alice" },
+      body: { content: "Replying to Alice directly" },
+    })
+    await flushWaitUntil()
+
+    const ownerDm = (await queries.communityDm.getDMBetween(database.db, "u_owner", "u_bot_a"))!
+    const sysRows = listMessages(ownerDm.id).filter((r) => r.type === "system")
+    expect(sysRows).toHaveLength(2)
+
+    const ownerOnlySys = await queries.communityAttention.getAccountAttentionProjection(database.db, "u_owner")
+    expect(ownerOnlySys.scopes).toEqual([])
+    expect(ownerOnlySys.items).toEqual([])
+    expect(ownerOnlySys.included.dms).toEqual([])
+
+    const aliceProjection = await queries.communityAttention.getAccountAttentionProjection(database.db, "u_alice")
+    expect(aliceProjection.scopes.map((s) => s.channelId)).toEqual([aliceBotDm.id])
+    expect(aliceProjection.scopes[0]?.unreadCount).toBe(1)
+
+    const sysEligibility = await queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
+      database.db, ["u_owner"], sysRows[0]!.id,
+    )
+    expect(sysEligibility.get("u_owner")?.isUnread).toBe(false)
+
+    const realDm = await createCommunityMessage(deps, {
+      authorId: "u_bot_a", authorKind: "bot", source: "cli",
+      target: { kind: "dm", channelId: ownerDm.id, otherUserId: "u_owner" },
+      body: { content: "Hey Gus, real status update" },
+    })
+    expect(realDm.ok).toBe(true)
+    await flushWaitUntil()
+
+    const ownerWithReal = await queries.communityAttention.getAccountAttentionProjection(database.db, "u_owner")
+    expect(ownerWithReal.scopes).toHaveLength(1)
+    expect(ownerWithReal.scopes[0]).toMatchObject({
+      channelId: ownerDm.id, ordinaryUnread: true, unreadCount: 1,
+      lastUnreadSeq: realDm.ok ? realDm.row.seq : -1,
+    })
+
+    await database.db.insert(communityServer).values({ id: "srv_1", name: "Home", discriminator: "0001", ownerId: "u_owner" }).run()
+    await database.db.insert(communityServerMember).values([
+      { id: "sm_owner", serverId: "srv_1", userId: "u_owner", role: "owner", joinedAt: "2020-01-01T00:00:00.000Z" },
+      { id: "sm_alice", serverId: "srv_1", userId: "u_alice", role: "member", joinedAt: "2020-01-01T00:00:00.000Z" },
+    ]).run()
+    await database.db.insert(communityChannel).values({ id: "ch_general", serverId: "srv_1", name: "general", type: "text" }).run()
+
+    await postChannelSystemMessage(deps, {
+      channelId: "ch_general", serverId: "srv_1", authorId: "u_alice",
+      content: "Received DM from @Gus#1813",
+    })
+    const chSysRow = listMessages("ch_general").find((r) => r.type === "system")!
+    expect(await queries.communityMention.listMessageAttentionTargets(database.db, chSysRow.id)).toEqual([])
+
+    await database.db.insert(communityMention).values({
+      id: "hist_sys_mention", messageId: chSysRow.id, channelId: "ch_general",
+      messageSeq: chSysRow.seq, userId: "u_owner", kind: "mention", read: 0, createdAt: "2026-12-18T00:00:00.000Z",
+    }).run()
+
+    const realMentionRes = await createCommunityMessage(deps, {
+      authorId: "u_alice", authorKind: "human", source: "web",
+      target: { kind: "channel", channelId: "ch_general", serverId: "srv_1" },
+      body: { content: "Real ping for @Gus#1813" },
+    })
+    expect(realMentionRes.ok).toBe(true)
+    await flushWaitUntil()
+
+    const ownerWithMentions = await queries.communityAttention.getAccountAttentionProjection(database.db, "u_owner")
+    expect(ownerWithMentions.items.filter((i) => i.kind === "mention").map((i) => i.messageId)).toEqual([
+      realMentionRes.ok ? realMentionRes.row.id : "",
+    ])
+    expect(ownerWithMentions.scopes.find((s) => s.channelId === "ch_general")?.attentionCount).toBe(1)
   })
 })
