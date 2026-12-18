@@ -1,7 +1,6 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react"
 import { useBreakpoint, type Breakpoint } from "@/hooks/use-mobile"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -146,7 +145,15 @@ export function TextChannelSurface({
   const detectedBreakpoint = useBreakpoint()
   const breakpoint = breakpointProp ?? detectedBreakpoint
   const routeActive = useConversationActivity()
-  const [rightPanel, setRightPanel] = useAtom(useCreateAtom<RightPanel>(null))
+  const [panelState, setPanelState] = useState<{ channelId: string; panel: RightPanel }>({ channelId, panel: null })
+  const rightPanel: RightPanel = panelState.channelId === channelId ? panelState.panel : null
+  const setRightPanel = useCallback((next: RightPanel | ((current: RightPanel) => RightPanel)) => {
+    setPanelState((current) => {
+      const currentPanel = current.channelId === channelId ? current.panel : null
+      const resolved = typeof next === "function" ? next(currentPanel) : next
+      return current.channelId === channelId && current.panel === resolved ? current : { channelId, panel: resolved }
+    })
+  }, [channelId])
   const mentionInsertion = useAuthorMentionInsertion({
     members: composerMembers,
     viewerUserId: viewer.id,
@@ -160,9 +167,6 @@ export function TextChannelSurface({
     threadsEnabled: rightPanel === "threads",
   })
   useReportSkeletonVisibility(feed.messages.length === 0 && !feed.initialLoadError && Boolean(feed.isLoading))
-  useEffect(() => {
-    setRightPanel(null)
-  }, [channelId, setRightPanel])
 
   const togglePanel = useCallback((panel: Exclude<RightPanel, null>) => {
     setRightPanel((current) => current === panel ? null : panel)
@@ -344,7 +348,7 @@ export function TextChannelSurface({
                 replyingTo={controller.replyTo ?? undefined}
                 onCancelReply={controller.clearReply}
                 autoFocus={breakpoint === "desktop" && !embedded && !secondary}
-                deferEditorMount={breakpoint === "mobile" || embedded || secondary}
+                deferEditorMount={breakpoint !== "unknown" || embedded || secondary}
                 draftKey={`${serverId}/${channelId}`}
               />
           ) : (

@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
+import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import {
   hasOpenInboxChildOverlay,
   isInboxOutsideDismissExempt,
@@ -130,7 +131,11 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
               data-alook-userbar-card=""
               className={displayed.inbox ? "pointer-events-none origin-bottom" : "origin-bottom-left"}
             >
-              {displayed.children}
+              {displayed.inbox ? (
+                <InboxDeckStaggerContext value={true}>{displayed.children}</InboxDeckStaggerContext>
+              ) : (
+                displayed.children
+              )}
             </div>
           </PopoverPopup>
         </PopoverPositioner>

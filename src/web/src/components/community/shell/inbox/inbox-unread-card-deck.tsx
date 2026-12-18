@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useContext,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { flushSync } from "react-dom"
+import { InboxDeckStaggerContext, useStaggeredMountStage } from "@/hooks/use-deferred-mount"
 import {
   hasHorizontalScrollableAncestor,
   isSystemSwipeStart,
@@ -605,15 +607,21 @@ export function InboxUnreadCardDeck<T>({
     }
   }, [animateToStep, flushPendingSettle, items.length])
 
+  const staggerMount = useContext(InboxDeckStaggerContext)
+  const mountStage = useStaggeredMountStage(staggerMount, 2)
   const [mountedKeys, setMountedKeys] = useState<string[]>([])
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
-  if (clampedIndex > 2) slots.push({ index: clampedIndex - 3, slot: -3 })
-  if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
-  if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
+  if (mountStage >= 2) {
+    if (clampedIndex > 2) slots.push({ index: clampedIndex - 3, slot: -3 })
+    if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
+    if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
+  }
   if (clampedIndex < items.length) slots.push({ index: clampedIndex, slot: 0 })
-  if (clampedIndex + 1 < items.length) slots.push({ index: clampedIndex + 1, slot: 1 })
-  if (clampedIndex + 2 < items.length) slots.push({ index: clampedIndex + 2, slot: 2 })
-  if (clampedIndex + 3 < items.length) slots.push({ index: clampedIndex + 3, slot: 3 })
+  if (mountStage >= 2) {
+    if (clampedIndex + 1 < items.length) slots.push({ index: clampedIndex + 1, slot: 1 })
+    if (clampedIndex + 2 < items.length) slots.push({ index: clampedIndex + 2, slot: 2 })
+    if (clampedIndex + 3 < items.length) slots.push({ index: clampedIndex + 3, slot: 3 })
+  }
 
   const visibleByKey = new Map<string, { index: number; slot: DeckSlotOffset; item: T }>()
   const visibleOrder: string[] = []
@@ -792,7 +800,7 @@ export function InboxUnreadCardDeck<T>({
                         index,
                         slot,
                         isActive,
-                        isPreviewOnly: slot === 2 || slot === -2,
+                        isPreviewOnly: slot === 2 || slot === -2 || (isActive && mountStage < 1),
                       })}
                     </div>
                     {isInteractivePeek && (

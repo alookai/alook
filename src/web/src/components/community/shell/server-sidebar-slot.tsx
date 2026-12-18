@@ -7,7 +7,7 @@ import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
 import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
@@ -116,17 +116,73 @@ import {
   useRouteChannelProjection,
 } from "@/lib/community-db/projections"
 
-export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string; href?: string; routeCommitted?: boolean }) {
-  const { frame, ownerDeleteRouteScope } = useCommunityRouteFrame()
-  const target = normalizeCommunityHref(href ?? frame.href)
-  if (target.scope.kind !== "server" || target.scope.serverId !== serverId) return null
-  return <ServerSidebar serverId={serverId} href={target.href} routeCommitted={routeCommitted
-    && frame.scope.kind === "server" && frame.scope.serverId === serverId && ownerDeleteRouteScope?.serverId === serverId} />
+type ServerSidebarProps = {
+  serverId: string
+  href: string
+  routeCommitted: boolean
+  pathname: string
+  searchParams: ReturnType<typeof useCommunityApplicationLocation>["searchParams"]
+  navigation: ReturnType<typeof useCommunityRouteFrame>["navigation"]
+  ownerDeleteRouteScope: ReturnType<typeof useCommunityRouteFrame>["ownerDeleteRouteScope"]
 }
 
-function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; href: string; routeCommitted: boolean }) {
-  const { navigation, ownerDeleteRouteScope } = useCommunityRouteFrame()
+const MemoServerSidebar = memo(ServerSidebar)
+
+export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string; href?: string; routeCommitted?: boolean }) {
+  const { frame, navigation, ownerDeleteRouteScope, breakpoint } = useCommunityRouteFrame()
   const { pathname, searchParams } = useCommunityApplicationLocation()
+  const target = normalizeCommunityHref(href ?? frame.href)
+  const effectiveRouteCommitted = routeCommitted
+    && frame.scope.kind === "server"
+    && frame.scope.serverId === serverId
+    && ownerDeleteRouteScope?.serverId === serverId
+  const targetMatchesServer = target.scope.kind === "server" && target.scope.serverId === serverId
+  const targetProps = useMemo<ServerSidebarProps | null>(
+    () => (targetMatchesServer
+      ? {
+          serverId,
+          href: target.href,
+          routeCommitted: effectiveRouteCommitted,
+          pathname,
+          searchParams,
+          navigation,
+          ownerDeleteRouteScope,
+        }
+      : null),
+    [
+      effectiveRouteCommitted,
+      navigation,
+      ownerDeleteRouteScope,
+      pathname,
+      searchParams,
+      serverId,
+      target.href,
+      targetMatchesServer,
+    ],
+  )
+  const deferredProps = useDeferredValue(targetProps)
+  // On desktop server switches, keep ServerSidebar on the previous server for
+  // frame 0 so the main channel surface paints inside the click frame, then
+  // swap ServerSidebar on the immediate concurrent transition commit.
+  const displayed = breakpoint === "desktop"
+    && targetProps !== null
+    && deferredProps !== null
+    && deferredProps.serverId !== targetProps.serverId
+    ? deferredProps
+    : targetProps
+  if (!displayed) return null
+  return <MemoServerSidebar {...displayed} />
+}
+
+function ServerSidebar({
+  serverId,
+  href,
+  routeCommitted,
+  pathname,
+  searchParams,
+  navigation,
+  ownerDeleteRouteScope,
+}: ServerSidebarProps) {
   const modulePlan = resolveCommunityModulePlan(href)
   const routeChannelId = modulePlan.main.kind === "server-conversation" ? modulePlan.main.leafId : null
   const queryClient = useQueryClient()

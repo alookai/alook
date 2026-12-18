@@ -1,7 +1,7 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useEffect, useRef, type ReactNode } from "react"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { AtSign, Bell, BellOff, Lock, PencilOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
@@ -144,7 +144,7 @@ export function ChannelHeader({
       <Icon className="size-4" />
     </IconButton>
   )
-  const [renameOpen, setRenameOpen] = useAtom(useCreateAtom(false))
+  const [renameOpen, setRenameOpen] = useState(false)
   const hoverCapable = useHoverCapable()
   const canRename = Boolean(onRename && titleState === "ready")
   const showMobileRenameInMenu = Boolean(canRename && mobileBack)
@@ -291,7 +291,8 @@ function ChannelOverflowMenu({
   leaveDisabledReason?: string
 }) {
   const [confirmTarget, setConfirmTarget] = useAtom(useCreateAtom<{ channel: string; mode: "leave" | "dissolve" } | null>(null))
-  const [leaving, setLeaving] = useAtom(useCreateAtom(false))
+  const [leaving, setLeaving] = useState(false)
+  const [menuState, setMenuState] = useState<{ activated: boolean; defaultOpen: boolean }>({ activated: false, defaultOpen: false })
   const leavingRef = useRef(false)
   const active = useConversationActivity()
   const hoverCapable = useHoverCapable()
@@ -331,7 +332,21 @@ function ChannelOverflowMenu({
 
   return (
     <>
-      {showMenu && <DropdownMenu>
+      {showMenu && (!menuState.activated ? (
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          tooltip="More channel options"
+          aria-haspopup="menu"
+          aria-expanded={false}
+          onPointerEnter={() => setMenuState((current) => current.activated ? current : { activated: true, defaultOpen: false })}
+          onFocus={() => setMenuState((current) => current.activated ? current : { activated: true, defaultOpen: false })}
+          onClick={() => setMenuState({ activated: true, defaultOpen: true })}
+          className={`text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""} ${!hasDesktopItems && onMobileRename ? "sm:hidden" : ""}`}
+        >
+          <MoreHorizontal className="size-4" />
+        </IconButton>
+      ) : <DropdownMenu defaultOpen={menuState.defaultOpen}>
         {hoverCapable ? (
           <Tooltip>
             <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
@@ -398,7 +413,7 @@ function ChannelOverflowMenu({
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
-      </DropdownMenu>}
+      </DropdownMenu>)}
       {confirmOpen && (
         <ConfirmDialog
           open
@@ -469,6 +484,7 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
   defaultHint?: string
 }) {
   const hoverCapable = useHoverCapable()
+  const [menuState, setMenuState] = useState<{ activated: boolean; defaultOpen: boolean }>({ activated: false, defaultOpen: false })
   const effectiveLevel: NotifLevel = level === USE_SERVER_DEFAULT
     ? (inheritedLevel ?? "All Messages")
     : level
@@ -504,8 +520,27 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
     />
   )
   const triggerIcon = <NotifBellGlyph state={notifState} />
+  if (!menuState.activated) {
+    return (
+      <IconButton
+        variant="ghost"
+        size="icon-sm"
+        tooltip={tooltipLabel}
+        data-notif-state={notifState}
+        className={isMuted ? "text-destructive hover:text-destructive" : isMentionsOnly ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
+        aria-label="Channel notifications"
+        aria-haspopup="menu"
+        aria-expanded={false}
+        onPointerEnter={() => setMenuState((current) => current.activated ? current : { activated: true, defaultOpen: false })}
+        onFocus={() => setMenuState((current) => current.activated ? current : { activated: true, defaultOpen: false })}
+        onClick={() => setMenuState({ activated: true, defaultOpen: true })}
+      >
+        {triggerIcon}
+      </IconButton>
+    )
+  }
   return (
-    <DropdownMenu>
+    <DropdownMenu defaultOpen={menuState.defaultOpen}>
       {hoverCapable ? (
         <Tooltip>
           <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
@@ -558,7 +593,7 @@ function HeaderRenameDialog({
   dialogTitle?: string
 }) {
   const [draft, setDraft] = useAtom(useCreateAtom(label))
-  const [saving, setSaving] = useAtom(useCreateAtom(false))
+  const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   // Keep the draft mirror in sync with the upstream label whenever the dialog
   // is closed — covers WS-driven renames and channel switches (the parent

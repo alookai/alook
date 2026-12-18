@@ -7023,6 +7023,7 @@
       "application": "Web",
       "candidates": [
         "ImageCropDialog",
+        "MemoServerSidebar",
         "ServerSettings",
         "ServerSettingsHost",
         "ServerSidebar",

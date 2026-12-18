@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 
 export function useDeferredMount(defer: boolean) {
   const [mounted, setMounted] = useState(!defer)
@@ -231,4 +231,22 @@ export function useDeferredOptionScroll(
       optionNodesRef.current.get(id)?.scrollIntoView?.({ block: "nearest" })
     })
   }, [optionNodesRef])
+}
+
+export const InboxDeckStaggerContext = createContext(false)
+
+// Advance a mount stage 0 -> 1 -> ... -> maxStage across animation frames so
+// floating popovers can position on frame 0 with a minimal shell before
+// hydrating heavy message lists and background deck cards.
+export function useStaggeredMountStage(enabled: boolean, maxStage: number): number {
+  const [stage, setStage] = useState(enabled ? 0 : maxStage)
+  const effectiveStage = enabled ? stage : maxStage
+  useEffect(() => {
+    if (!enabled || stage >= maxStage) return
+    const frameId = window.requestAnimationFrame(() => {
+      setStage((current) => (current >= maxStage ? current : current + 1))
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [enabled, maxStage, stage])
+  return effectiveStage
 }

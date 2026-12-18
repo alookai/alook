@@ -637,10 +637,11 @@ export function useNotificationSettingsProjection() {
 export function useCanonicalIdentitiesProjection(userIds?: readonly string[], enabled = true) {
   const previewProfiles = useCommunityPreviewProfiles()
   const stableIds = useStableIds(userIds)
+  const active = enabled && (stableIds === undefined || stableIds.length > 0)
   const projection = useCollectionQuery(
     "profiles",
     ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.id, [...stableIds]),
-    enabled,
+    active,
     ["by-ids", stableIds === undefined ? "__all__" : stableIds.join("\0")],
   )
   const resourceProfiles: ReadonlyMap<string, CommunityResourceProfile> = useMemo(
@@ -651,7 +652,7 @@ export function useCanonicalIdentitiesProjection(userIds?: readonly string[], en
     if (previewProfiles) return previewProfiles
     return resourceProfiles
   }, [previewProfiles, resourceProfiles])
-  return { ...projection, data, resourceProfiles, isReady: !!previewProfiles || projection.isReady, isError: !previewProfiles && projection.isError, isEnabled: !!previewProfiles || projection.isEnabled }
+  return { ...projection, data, resourceProfiles, isReady: !!previewProfiles || !active || projection.isReady, isError: !previewProfiles && active && projection.isError, isEnabled: !!previewProfiles || (!active && enabled) || projection.isEnabled }
 }
 
 export function useCanonicalIdentitiesByUserId(userIds?: readonly string[], enabled = true): ReadonlyMap<string, CommunityProfile> {
@@ -886,7 +887,10 @@ export function getMemberReadState(
 
 export function useServerMemberProjection(serverId: string | null, userIds: readonly string[]) {
   const stableIds = useStableIds(userIds) ?? []
-  return useCollectionQuery("serverMemberships", ({ row }) => and(eq(row.serverId, serverId), inArray(row.userId, [...stableIds])), !!serverId, ["by-server-users", serverId ?? "", stableIds.join("\0")])
+  const active = !!serverId && stableIds.length > 0
+  const projection = useCollectionQuery("serverMemberships", ({ row }) => and(eq(row.serverId, serverId), inArray(row.userId, [...stableIds])), active, ["by-server-users", serverId ?? "", stableIds.join("\0")])
+  if (active) return projection
+  return { ...projection, isReady: true, isError: false, isEnabled: Boolean(serverId), data: undefined }
 }
 
 export function useServerMemberRows(serverId: string | null, userIds: readonly string[]) {
@@ -959,13 +963,13 @@ function useForumSidebarRows(serverId: string) {
   const channels = channelProjection.data
   const channelIds = useMemo(() => (channels ?? []).map(row => row.id), [channels])
   const stableChannelIds = useStableIds(channelIds) ?? []
-  const membershipProjection = useCollectionQuery("channelMemberships", ({ row }) => inArray(row.channelId, [...stableChannelIds]), true, ["by-channels", stableChannelIds.join("\0")])
+  const membershipProjection = useCollectionQuery("channelMemberships", ({ row }) => inArray(row.channelId, [...stableChannelIds]), stableChannelIds.length > 0, ["by-channels", stableChannelIds.join("\0")])
   const openerIds = useMemo(() => (channels ?? []).flatMap(row => row.parentMessageId ? [row.parentMessageId] : []), [channels])
   const stableOpenerIds = useStableIds(openerIds) ?? []
-  const messageProjection = useCollectionQuery("messages", ({ row }) => inArray(row.id, [...stableOpenerIds]), true, ["by-ids", stableOpenerIds.join("\0")])
-  const ready = serverProjection.isReady && channelProjection.isReady && membershipProjection.isReady && messageProjection.isReady
+  const messageProjection = useCollectionQuery("messages", ({ row }) => inArray(row.id, [...stableOpenerIds]), stableOpenerIds.length > 0, ["by-ids", stableOpenerIds.join("\0")])
+  const ready = serverProjection.isReady && channelProjection.isReady && (stableChannelIds.length === 0 || membershipProjection.isReady) && (stableOpenerIds.length === 0 || messageProjection.isReady)
   return { registry, ready, servers: serverProjection.data, channels,
-    channelMemberships: membershipProjection.data, messages: messageProjection.data, attention: useServerAttentionScopes(serverId) }
+    channelMemberships: stableChannelIds.length === 0 ? [] : membershipProjection.data, messages: stableOpenerIds.length === 0 ? [] : messageProjection.data, attention: useServerAttentionScopes(serverId) }
 }
 
 export function useServerSidebarProjection(

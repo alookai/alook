@@ -1,9 +1,9 @@
 "use client"
 
 import { overlayLoad } from "@/lib/overlay-load"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
 
-import { createElement, useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
+import { createElement, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react"
 import { toast } from "sonner"
 import { UserPlus } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -152,11 +152,11 @@ export function useChannelMemberViewModel({
   const panelServerMembers = panelMembersHook.members
   const composerServerMembers = composerMembersHook.members
   const [memberUi, setMemberUi] = useAtom(useCreateAtom({ channelId, query: "", dialogOpen: false }))
-  const [inviteDialogChannelId, setInviteDialogChannelId] = useAtom(useCreateAtom<string | null>(null))
+  const [inviteDialogChannelId, setInviteDialogChannelId] = useState<string | null>(null)
   const memberQuery = memberUi.channelId === channelId ? memberUi.query : ""
   const manageMembersOpen = memberUi.channelId === channelId && memberUi.dialogOpen
   const inviteDialogOpen = inviteDialogChannelId === channelId && Boolean(serverId)
-  const closeInviteDialog = useCallback(() => setInviteDialogChannelId(null), [setInviteDialogChannelId])
+  const closeInviteDialog = useCallback(() => setInviteDialogChannelId(null), [])
   const canInviteToServer = useMemo(() => {
     if (!serverId || !currentServer || myRole === undefined) return false
     return evaluateServerCapability(
@@ -270,15 +270,20 @@ export function useChannelMemberViewModel({
   )
   const setMemberRoleMut = useSetMemberRole()
   const kickMemberMut = useKickMember()
-  const profileIds = useMemo(() => [...new Set([
-    ...panelServerMembers.map((member) => member.userId),
-    ...composerServerMembers.map((member) => member.userId),
-    ...channelMembersHook.members.map((member) => member.userId),
-    ...privateComposerChannelMembersHook.members.map((member) => member.userId),
-    ...parentChannelMembersHook.members.map((member) => member.userId),
-    ...addableMembers.map((member) => member.userId),
-  ])], [panelServerMembers, composerServerMembers, channelMembersHook.members, privateComposerChannelMembersHook.members, parentChannelMembersHook.members, addableMembers])
-  const profilesByUserId = useCanonicalProfilesByUserId(profileIds)
+  const scopedDrawer = isNotifyUnit || currentChannelPrivate
+  const profileIds = useMemo(() => (
+    scopedDrawer
+      ? [...new Set([
+          ...panelServerMembers.map((member) => member.userId),
+          ...composerServerMembers.map((member) => member.userId),
+          ...channelMembersHook.members.map((member) => member.userId),
+          ...privateComposerChannelMembersHook.members.map((member) => member.userId),
+          ...parentChannelMembersHook.members.map((member) => member.userId),
+          ...addableMembers.map((member) => member.userId),
+        ])]
+      : []
+  ), [scopedDrawer, panelServerMembers, composerServerMembers, channelMembersHook.members, privateComposerChannelMembersHook.members, parentChannelMembersHook.members, addableMembers])
+  const profilesByUserId = useCanonicalProfilesByUserId(profileIds, scopedDrawer)
 
   const panelMembers = useMemo(() => {
     const query = memberQuery.trim().toLowerCase()
@@ -430,7 +435,6 @@ export function useChannelMemberViewModel({
     ? currentChannelMeta?.creatorId
     : channelInServer?.creatorId
   const viewerIsUnitCreator = !!unitCreatorId && unitCreatorId === currentUser.id
-  const scopedDrawer = isNotifyUnit || currentChannelPrivate
   const removeMember = isNotifyUnit ? removeThreadParticipantMut : removeChannelMemberMut
   const cachedNotifyRows = useChannelRosterRows(
     roleDisplayAllowed && isNotifyUnit ? channelId : "",

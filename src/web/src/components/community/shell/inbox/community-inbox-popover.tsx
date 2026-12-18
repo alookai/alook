@@ -399,7 +399,7 @@ function UnreadDeckCard({
           data-slot="inbox-card-footer"
           className="min-w-0 shrink-0 px-3 pt-1 pb-3"
         >
-          {isActive ? (
+          {isActive && !isPreviewOnly ? (
             <InboxReplyComposer
               ref={composerRef}
               channel={name}

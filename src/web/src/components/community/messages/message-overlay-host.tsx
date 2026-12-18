@@ -126,15 +126,16 @@ function SharedMessageMenuPortal({ store, closeMenu }: {
     },
   }), [activeMenu?.linkTarget])
 
+  if (!activeMenu) return null
+
   return (
     <DropdownMenu
-      open={Boolean(activeMenu)}
+      open
       onOpenChange={(open) => {
         if (!open) closeMenu()
       }}
     >
-      {activeMenu && (
-        <DropdownMenuContent
+      <DropdownMenuContent
           data-message-touch-menu={activeMenu.kind === "touch" ? "" : undefined}
           anchor={activeMenu.anchor}
           positionMethod="fixed"
@@ -157,7 +158,6 @@ function SharedMessageMenuPortal({ store, closeMenu }: {
             touch={activeMenu.kind === "touch"}
           />
         </DropdownMenuContent>
-      )}
     </DropdownMenu>
   )
 }
