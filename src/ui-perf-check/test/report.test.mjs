@@ -422,16 +422,27 @@ test('runUiPerfCheck enforces --max-warnings, fails closed on invalid values, an
     assert.match(clean.stdout, /"warningGateExceeded": false/)
     assert.doesNotMatch(clean.stdout, /Hazards \(/)
 
-    const warnDefault = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--skip-self-tests'])
-    assert.equal(warnDefault.exitCode, 0)
-    assert.match(warnDefault.stdout, /\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms \(warn>42ms, err>46ms\) \| frame=measureRow @ \/chunks\/app\.js:12:5/)
-
     const prevGha = process.env.GITHUB_ACTIONS
-    process.env.GITHUB_ACTIONS = 'true'
+    delete process.env.GITHUB_ACTIONS
     try {
-      const warnGha = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--skip-self-tests'])
-      assert.equal(warnGha.exitCode, 0)
-      assert.match(warnGha.stdout, /::warning title=ui-perf-check::\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms/)
+      const warnDefault = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--skip-self-tests'])
+      assert.equal(warnDefault.exitCode, 0)
+      assert.match(warnDefault.stdout, /\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms \(warn>42ms, err>46ms\) \| frame=measureRow @ \/chunks\/app\.js:12:5/)
+      assert.doesNotMatch(warnDefault.stdout, /::(warning|error) /)
+      assert.equal(JSON.parse(readFileSync(join(dir, '.out/report.json'), 'utf8')).outcome, 'passed')
+
+      process.env.GITHUB_ACTIONS = 'true'
+      const errorHazard = {
+        ruleId: 'runtime-unexpected-cls',
+        severity: 'error',
+        scenario: 'warm_room_switch',
+        clsScore: 0.01,
+        reason: 'CLS 0.01 (expected 0; 100% shiftedNodes=2)\r\ndetail',
+      }
+      const ghaOut = await runCaptured(mkCfg([warningHazard, errorHazard]), ['--runtime', '--skip-self-tests'])
+      assert.equal(ghaOut.exitCode, 1)
+      assert.match(ghaOut.stdout, /::warning title=ui-perf-check::\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms/)
+      assert.match(ghaOut.stdout, /::error title=ui-perf-check::\[ERROR\] runtime-unexpected-cls \(warm_room_switch\): CLS 0\.01 \(expected 0; 100%25 shiftedNodes=2\)%0D%0Adetail/)
     } finally {
       if (prevGha === undefined) delete process.env.GITHUB_ACTIONS
       else process.env.GITHUB_ACTIONS = prevGha
@@ -439,11 +450,15 @@ test('runUiPerfCheck enforces --max-warnings, fails closed on invalid values, an
 
     const warnFailZero = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--max-warnings', '0', '--skip-self-tests'])
     assert.equal(warnFailZero.exitCode, 1)
+    assert.match(warnFailZero.stdout, /"outcome": "failed"/)
     assert.match(warnFailZero.stdout, /"maxWarnings": 0/)
     assert.match(warnFailZero.stdout, /"warningGateExceeded": true/)
+    assert.equal(JSON.parse(readFileSync(join(dir, '.out/report.json'), 'utf8')).outcome, 'failed')
+    assert.match(readFileSync(join(dir, '.out/report.md'), 'utf8'), /- \*\*Outcome\*\*: `failed`/)
 
     const warnPassOne = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--max-warnings=1', '--skip-self-tests'])
     assert.equal(warnPassOne.exitCode, 0)
+    assert.match(warnPassOne.stdout, /"outcome": "passed"/)
     assert.match(warnPassOne.stdout, /"warningGateExceeded": false/)
 
     for (const badArgs of [['--max-warnings'], ['--max-warnings='], ['--max-warnings', '-1'], ['--max-warnings', '1.5'], ['--max-warnings', 'abc'], ['--max-warnings', '--static-only'], ['--max-warnings', '0', '--max-warnings', 'bad']]) {
@@ -453,9 +468,13 @@ test('runUiPerfCheck enforces --max-warnings, fails closed on invalid values, an
     }
 
     assert.deepEqual(formatHazardBreakdown({
-      runtimeHazards: [{ ruleId: 'runtime-loaf-forced-layout-stall', severity: 'warning', scenario: 'sheet_open_50kb', frameDurationMs: 170, forcedStyleAndLayoutMs: 54.9, warnThresholdMs: 50, errorThresholdMs: 55, topScript: { sourceFunctionName: 'flushLayout', sourceURL: '/chunks/sheet.js' } }],
+      runtimeHazards: [
+        { ruleId: 'runtime-loaf-forced-layout-stall', severity: 'warning', scenario: 'sheet_open_50kb', frameDurationMs: 170, forcedStyleAndLayoutMs: 54.9, warnThresholdMs: 50, errorThresholdMs: 55, topScript: { sourceFunctionName: 'flushLayout', sourceURL: '/chunks/sheet.js' } },
+        { ruleId: 'runtime-cls-layout-shift', severity: 'error', scenario: 'heavy_turn', clsScore: 0.01, reason: 'CLS 0.01 > 0 (expected 0; shiftedNodes=3)' },
+      ],
       staticHazards: [{ ruleId: 'css-root-has-selector', severity: 'error', file: 'ui/styles/globals.css', line: 12, reason: 'root has' }],
     }), [
+      '[ERROR] runtime-cls-layout-shift (heavy_turn): CLS 0.01 > 0 (expected 0; shiftedNodes=3)',
       '[ERROR] css-root-has-selector (ui/styles/globals.css:12): root has',
       '[WARNING] runtime-loaf-forced-layout-stall (sheet_open_50kb): 54.9ms (warn>50ms, err>55ms) | frame=flushLayout @ /chunks/sheet.js',
     ])

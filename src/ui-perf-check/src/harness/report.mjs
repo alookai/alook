@@ -13,6 +13,7 @@ export function buildReport({
   declaredSurfaces = [],
   limitations = null,
   extraRuntimeHazards = null,
+  maxWarnings = null,
 }) {
   const surfaceHazards = surfaceInventory?.hazards ?? []
   const staticSurfaceHazards = surfaceHazards.filter(h => !String(h.ruleId).startsWith('runtime-'))
@@ -46,8 +47,9 @@ export function buildReport({
     coveragePercent: 0,
   }
 
+  const warningGateExceeded = maxWarnings !== null && warningHazards.length > maxWarnings
   let outcome
-  if (errorHazards.length > 0 || runtimeErrors.length > 0) {
+  if (errorHazards.length > 0 || runtimeErrors.length > 0 || warningGateExceeded) {
     outcome = 'failed'
   } else if (!runtime || surfaceCoverage.uncovered.length > 0) {
     outcome = 'observed-surfaces-passed-with-coverage-gaps'
@@ -315,7 +317,6 @@ function formatHazardMetric(h) {
   const timed = h.forcedLayoutTotalMs ?? (h.ruleId === 'runtime-loaf-forced-layout-stall' ? h.forcedStyleAndLayoutMs : h.frameDurationMs)
   if (timed != null && h.warnThresholdMs != null) return `${timed}ms (warn>${h.warnThresholdMs}ms, err>${h.errorThresholdMs}ms)`
   if (h.timerFireCount != null && h.threshold != null) return `${h.timerFireCount} > ${h.threshold}`
-  if (h.clsScore != null) return `CLS=${h.clsScore} > 0.01`
   return h.reason || h.selector || h.declaration || h.classToken || h.target || ''
 }
 

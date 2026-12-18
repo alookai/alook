@@ -126,6 +126,7 @@ export async function runUiPerfCheck(config, cliArgs = process.argv.slice(2)) {
       declaredSurfaces: config.declaredSurfaces,
       limitations: config.report?.limitations,
       extraRuntimeHazards: config.report?.extraRuntimeHazards,
+      maxWarnings,
     })
     const md = markdownReport(report, config.report)
     writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n')
@@ -156,7 +157,6 @@ export async function runUiPerfCheck(config, cliArgs = process.argv.slice(2)) {
 
     const fail =
       report.outcome === 'failed' ||
-      warningGateExceeded ||
       (requireComplete && report.surfaceCoverage.uncovered.length > 0)
     return fail ? 1 : 0
   } catch (err) {
