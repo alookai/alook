@@ -348,6 +348,12 @@
     "key": "src/shared/src/db/queries/community/bot-trigger-request.ts:submitBotTriggerRequest:values:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-webhook.ts:buildSoftDeleteBotWebhookStatements:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-webhook.ts:buildSoftDeleteBotWebhookStatements:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-webhook.ts:listDaemonPollImTriggersForBots:inArray:1"
   },
   {

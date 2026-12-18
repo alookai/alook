@@ -264,6 +264,37 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
     )
     expect(crossOriginNewsletter.status).toBe(403)
 
+    for (const target of [
+      "https://alook.ai/api/newsletter/subscribe",
+      "https://alook.ai/api/privacy/analytics-consent",
+    ]) {
+      const httpDowngrade = await app.request(
+        target,
+        {
+          method: "POST",
+          headers: { Origin: "http://alook.ai", "Content-Type": "application/json" },
+          body: JSON.stringify({ decision: "granted", email: "user@example.com" }),
+        },
+        env,
+      )
+      expect(httpDowngrade.status, `http downgrade ${target}`).toBe(403)
+
+      const forgedForwardedHost = await app.request(
+        target,
+        {
+          method: "POST",
+          headers: {
+            Origin: "https://evil.example",
+            "X-Forwarded-Host": "evil.example",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ decision: "granted", email: "user@example.com" }),
+        },
+        env,
+      )
+      expect(forgedForwardedHost.status, `forged X-Forwarded-Host ${target}`).toBe(403)
+    }
+
     mockSubscribeResendNewsletter.mockResolvedValue("subscribed")
     const newsletterRes = await app.request(
       "https://alook.ai/api/newsletter/subscribe",

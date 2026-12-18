@@ -1,9 +1,12 @@
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildHeadlessBrowserArgs,
   captureLocalPagePreview,
   captureLocalSlidesPreview,
   defaultPreviewTimeoutMs,
@@ -525,5 +528,72 @@ describe("captureLocalSlidesPreview", () => {
     expect(preview.width).toBe(1280);
     expect(preview.height).toBe(800);
     expect(preview.data.byteLength).toBeGreaterThan(1000);
+  }, process.platform === "win32" ? 75_000 : 40_000);
+
+  it("isolates headless preview browser args (no --disable-popup-blocking, <-loopback> proxy bypass scoped to previewPort) and blocks worker/meta-refresh escapes to other loopback ports (RedTeam P2-9)", async () => {
+    const args = buildHeadlessBrowserArgs({ userDataDir: "/tmp/p", width: 1280, height: 800, previewPort: 41234 });
+    expect(args).not.toContain("--disable-popup-blocking");
+    expect(args).toContain("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+    expect(args).toContain("--proxy-server=http://127.0.0.1:1");
+
+    const browserPath = findLocalBrowser();
+    if (browserPath) {
+      const trapHits: string[] = [];
+      const previewHits: string[] = [];
+      const trapServer = createServer((req, res) => {
+        trapHits.push(req.url ?? "/");
+        res.statusCode = 200;
+        res.end("leaked");
+      });
+      const plainPreviewServer = createServer((req, res) => {
+        previewHits.push(req.url ?? "/");
+        res.statusCode = 200;
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.end(`<!doctype html><html><head><meta http-equiv="refresh" content="0;url=http://127.0.0.1:${trapPort}/leak-meta"></head><body><h1>Plain</h1><script>
+          const w = new Worker(URL.createObjectURL(new Blob([
+            'fetch("http://127.0.0.1:${trapPort}/leak-worker").catch(() => {});'
+          ], { type: "application/javascript" })));
+          void w;
+        </script></body></html>`);
+      });
+      await new Promise<void>(r => trapServer.listen(0, "127.0.0.1", r));
+      const trapPort = (trapServer.address() as { port: number }).port;
+      await new Promise<void>(r => plainPreviewServer.listen(0, "127.0.0.1", r));
+      const previewPort = (plainPreviewServer.address() as { port: number }).port;
+      const dir = await mkdtemp(join(tmpdir(), "alook-preview-isolation-"));
+      const profileDir = join(dir, "profile");
+      const pageDir = join(dir, "page");
+      try {
+        // 1. Direct browser-process isolation test (no CSP, no CDP Fetch.enable): only <-loopback>;127.0.0.1:previewPort stops meta-refresh and Blob Worker from reaching trapPort.
+        const launchArgs = [
+          ...buildHeadlessBrowserArgs({ userDataDir: profileDir, width: 800, height: 600, previewPort }).filter(a => a !== "about:blank"),
+          `http://127.0.0.1:${previewPort}/`,
+        ];
+        const child = spawn(browserPath, launchArgs, { stdio: "ignore" });
+        try {
+          await vi.waitFor(() => expect(previewHits.length).toBeGreaterThan(0), { timeout: 10_000 });
+          await new Promise(r => setTimeout(r, 600));
+        } finally {
+          child.kill("SIGKILL");
+        }
+        expect(trapHits).toEqual([]);
+
+        // 2. End-to-end captureLocalPagePreview still renders cleanly with <-loopback>;127.0.0.1:<previewPort>.
+        await mkdir(pageDir, { recursive: true });
+        await writeFile(join(pageDir, "index.html"), "<!doctype html><html><body><h1>Isolated Preview</h1></body></html>");
+        const preview = await captureLocalPagePreview(pageDir, {
+          browserPath,
+          settleMs: 150,
+          timeoutMs: process.platform === "win32" ? 60_000 : 35_000,
+        });
+        expect(preview.contentType).toBe("image/png");
+        expect(preview.data.byteLength).toBeGreaterThan(1000);
+      } finally {
+        await new Promise<void>(r => plainPreviewServer.close(() => r()));
+        await new Promise<void>(r => trapServer.close(() => r()));
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+    expect(args).toContain("--proxy-bypass-list=<-loopback>;127.0.0.1:41234");
   }, process.platform === "win32" ? 75_000 : 40_000);
 });

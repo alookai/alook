@@ -226,11 +226,18 @@ export function setWebViewAnalyticsCookie(
   headers.append("Set-Cookie", formatLastLoginMethodSetCookie(provider, secure))
 }
 
-export function nativeOauthCallbackUrls(baseUrl: string, attemptId: string) {
-  const create = (kind: "signin" | "signup" | "error") => {
+export type NativeOauthCallbackKind = "signin" | "signup" | "error"
+
+export function nativeOauthCallbackUrls(
+  baseUrl: string,
+  attemptId: string,
+  cbProofs: Record<NativeOauthCallbackKind, string>,
+) {
+  const create = (kind: NativeOauthCallbackKind) => {
     const url = new URL("/auth/native/callback", baseUrl)
     url.searchParams.set("attempt", attemptId)
     url.searchParams.set("kind", kind)
+    url.searchParams.set("cb", cbProofs[kind])
     return url.toString()
   }
   return {

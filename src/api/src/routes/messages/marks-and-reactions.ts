@@ -10,7 +10,6 @@ import {
   setReactionForActor,
 } from "../../services/message-properties"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
-import { resolveMessageRefForBot } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
 import { makeFanoutDeps, parseJsonBody } from "../route-helpers"
 
@@ -166,35 +165,23 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
   })
   .put("/:id/reactions/:emoji", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
+    if (actor.kind === "bot") return c.json({ error: "not found" }, 404)
+
+    const messageId = c.req.param("id")
     const rawEmoji = c.req.param("emoji")
-    if (!rawEmoji) return c.json({ error: "missing params" }, 400)
+    if (!messageId || messageId === "resolve" || !rawEmoji) {
+      return c.json({ error: "missing params" }, 400)
+    }
 
     const emoji = decodeReactionEmojiParam(c.req.url, rawEmoji)
     if (emoji === null) return c.json({ error: "invalid emoji" }, 400)
-    const userId = actor.userId
     const db = getPrimaryDb(c.env.DB)
 
-    let raw: unknown = undefined
-    if (actor.kind === "bot") {
-      try {
-        raw = await c.req.raw.json()
-      } catch {
-        return c.json({ error: "invalid JSON body" }, 400)
-      }
-    }
-    let messageId = c.req.param("id")
-    if (actor.kind === "bot") {
-      const target = await resolveMessageRefForBot(db, actor.userId, raw, {
-        requireSurfaceAccess: false,
-      })
-      if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
-      messageId = target.messageId
-    }
-    if (!messageId || messageId === "resolve") {
-      return c.json({ error: "missing message id" }, 400)
-    }
-
-    const result = await setReactionForActor(makeFanoutDeps(c, db), { messageId, userId, emoji })
+    const result = await setReactionForActor(makeFanoutDeps(c, db), {
+      messageId,
+      userId: actor.userId,
+      emoji,
+    })
     if (!result.ok) return c.json({ error: result.error }, result.status)
     if (!result.value.changed) return c.json({ ok: true, duplicate: true })
     return c.json(result.value.reaction)

@@ -264,10 +264,9 @@ describe("DEFAULT_CAPABILITY_RESOLVER", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/users/me/inbox/pull")).toBe("read");
   });
 
-  it("maps a reaction (canonical door PUT messages/{id}/reactions) to `send` (a read-only voucher must not react)", () => {
-    // Flat /api/reactAdd is DELETED (folded into the canonical reaction door).
-    // The write capability now attaches to the door shape.
-    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/reactions/%F0%9F%91%8D")).toBe("send");
+  it("denies legacy bot reaction doors PUT/DELETE messages/{id}/reactions (RedTeam P1-3)", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/reactions/%F0%9F%91%8D")).toBeUndefined();
+    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/m1/reactions/%F0%9F%91%8D")).toBeUndefined();
   });
 
   it("maps property reads to read and property mutations to send", () => {
@@ -329,9 +328,9 @@ describe("DEFAULT_CAPABILITY_RESOLVER", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/attachments")).not.toBe("send");
   });
 
-  it("maps the message-keyed write doors to `send` (reactions PUT/DELETE, threads POST, seq GET→read)", () => {
-    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/reactions/%F0%9F%91%8D")).toBe("send");
-    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/m1/reactions/%F0%9F%91%8D")).toBe("send");
+  it("maps seq GET→read and rejects legacy reactions PUT/DELETE", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/reactions/%F0%9F%91%8D")).toBeUndefined();
+    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/m1/reactions/%F0%9F%91%8D")).toBeUndefined();
     // the seq→id lookup is a read.
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages/seq/42")).toBe("read");
   });
@@ -339,8 +338,8 @@ describe("DEFAULT_CAPABILITY_RESOLVER", () => {
   it("maps the single-message hydrate door GET messages/{id} to `read` (folds `resolve`)", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/resolve?ref=%2Fs%2Fg&seq=42")).toBe("read");
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/m1")).toBe("read");
-    // must NOT shadow the more specific write sub-paths.
-    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/m1/reactions/x")).toBe("send");
+    // legacy reactions sub-path is denied, not shadowed as read.
+    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/m1/reactions/x")).toBeUndefined();
   });
 
   it("does not map deleted flat verbs in the declarative route table", () => {
@@ -2699,6 +2698,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
 
     const deniedPost = await proxyRequest(proxy.url, reg.voucher, "/api/community/pages/page_doc_1/doc", { body: {} });
     expect(deniedPost.status).toBe(404);
+    for (const method of ["PUT", "DELETE"] as const) {
+      const deniedReaction = await proxyRequest(proxy.url, reg.voucher, "/api/community/messages/m1/reactions/%F0%9F%91%8D", { method });
+      expect(deniedReaction.status, `${method} legacy reactions`).toBe(404);
+    }
     expect(seen).toHaveLength(2);
     expect(seen[1]!.body).not.toContain("SECRET_TOKEN");
   });

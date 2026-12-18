@@ -4,6 +4,7 @@ import { WS_EVENTS } from "@alook/shared"
 const mocks = vi.hoisted(() => ({
   getBotOwnedBy: vi.fn(),
   transitionMachineSessionEpoch: vi.fn(),
+  getBotWebhookById: vi.fn(),
   updateBotImDaemonStatus: vi.fn(),
   notify: vi.fn(),
 }))
@@ -17,22 +18,36 @@ vi.mock("@alook/shared/db", async (importOriginal) => {
       ...actual.queries,
       communityBot: { getBotOwnedBy: mocks.getBotOwnedBy },
       communityMachineSession: { transitionMachineSessionEpoch: mocks.transitionMachineSessionEpoch },
-      communityBotWebhook: { updateBotImDaemonStatus: mocks.updateBotImDaemonStatus },
+      communityBotWebhook: {
+        getBotWebhookById: mocks.getBotWebhookById,
+        updateBotImDaemonStatus: mocks.updateBotImDaemonStatus,
+      },
     },
   }
 })
 vi.mock("./presence-typing", () => ({ notifyUserDO: mocks.notify }))
 
-import { getCachedImQrStatus, handleImStatusFrame, waitForImQrStart } from "./machine-im"
+import { getCachedImQrStatus, handleImStatusFrame, MAX_IM_QR_CACHE_ENTRIES, waitForImQrStart } from "./machine-im"
 
 function makeContext() {
   const store = new Map<string, unknown>()
   return {
+    store,
     ctx: {
       storage: {
         get: vi.fn(async (k: string) => store.get(k)),
         put: vi.fn(async (k: string, v: unknown) => {
           store.set(k, v)
+        }),
+        delete: vi.fn(async (keys: string | string[]) => {
+          for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k)
+        }),
+        list: vi.fn(async (opts?: { prefix?: string }) => {
+          const out = new Map<string, unknown>()
+          for (const [k, v] of store.entries()) {
+            if (!opts?.prefix || k.startsWith(opts.prefix)) out.set(k, v)
+          }
+          return out
         }),
       },
     },
@@ -48,6 +63,7 @@ describe("ws-do machine-im handler", () => {
     vi.clearAllMocks()
     mocks.getBotOwnedBy.mockResolvedValue({ id: "bot_1", machineId: "mach_1" })
     mocks.transitionMachineSessionEpoch.mockResolvedValue({ type: "ok" })
+    mocks.getBotWebhookById.mockResolvedValue({ id: "bwh_1", ownerUserId: "owner_1", botUserId: "bot_1" })
     mocks.updateBotImDaemonStatus.mockResolvedValue({})
   })
 
@@ -162,5 +178,58 @@ describe("ws-do machine-im handler", () => {
       identity,
     )
     expect(mocks.notify).not.toHaveBeenCalled()
+  })
+
+  it("drops unknown/foreign triggerId without writing storage, deletes expired entries on read, and bounds im-qr:* cache (RedTeam P2-7)", async () => {
+    const context = makeContext()
+    mocks.getBotWebhookById.mockResolvedValueOnce(null)
+    expect(
+      await handleImStatusFrame(
+        context,
+        {
+          type: "im_status",
+          botId: "bot_1",
+          triggerId: "bwh_forged",
+          provider: "wechat",
+          status: "pending",
+          qrUrl: "https://example.test/qr",
+        },
+        identity,
+      ),
+    ).toBe(true)
+    expect(context.ctx.storage.put).not.toHaveBeenCalled()
+    expect(mocks.notify).not.toHaveBeenCalled()
+
+    // Expired entry is deleted on read.
+    context.store.set("im-qr:bwh_old", {
+      triggerId: "bwh_old",
+      botId: "bot_1",
+      qrStatus: "pending",
+      sessionId: null,
+      qrUrl: null,
+      expiresAt: null,
+      botAccountLabel: null,
+      error: null,
+      updatedAtMs: Date.now() - 11 * 60 * 1000,
+    })
+    expect(await getCachedImQrStatus(context, "bwh_old")).toBeNull()
+    expect(context.ctx.storage.delete).toHaveBeenCalledWith("im-qr:bwh_old")
+    expect(context.store.has("im-qr:bwh_old")).toBe(false)
+
+    // Writing > MAX_IM_QR_CACHE_ENTRIES evicts oldest keys and bounds storage size.
+    for (let i = 0; i < MAX_IM_QR_CACHE_ENTRIES + 4; i += 1) {
+      await handleImStatusFrame(
+        context,
+        {
+          type: "im_status",
+          botId: "bot_1",
+          triggerId: `bwh_${i}`,
+          provider: "wechat",
+          status: "pending",
+        },
+        identity,
+      )
+    }
+    expect(context.store.size).toBeLessThanOrEqual(MAX_IM_QR_CACHE_ENTRIES)
   })
 })

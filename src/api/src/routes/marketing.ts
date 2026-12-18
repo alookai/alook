@@ -172,7 +172,7 @@ export const privacyRoutes = new Hono<AppEnv>()
       )
     }
 
-    const secure = origin.protocol === "https:"
+    const secure = new URL(c.req.url).protocol === "https:" || isProductionMode(c.env)
     const proof = await createAnalyticsConsentProof(decision, c.env.BETTER_AUTH_SECRET, issuedAtMs)
     const headers = new Headers({
       "Content-Type": "application/json",

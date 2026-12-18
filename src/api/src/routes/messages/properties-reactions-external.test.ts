@@ -140,10 +140,16 @@ describe("community/messages marks, reactions, properties, and external-send rou
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
 
-  it("enforces bot 401 on GET /reactions and opaque 404 on DELETE /reactions/:emoji", async () => {
+  it("enforces bot 401 on GET /reactions and opaque 404 on PUT/DELETE /reactions/:emoji (RedTeam P1-3)", async () => {
     const getRes = await req.bot("GET", "/api/community/messages/msg_1/reactions")
     expect(getRes.status).toBe(401)
     await expect(getRes.json()).resolves.toEqual({ error: "human session required" })
+
+    const putRes = await req.bot("PUT", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D", {
+      body: { message: "/srv#1234/ch#1" },
+    })
+    expect(putRes.status).toBe(404)
+    await expect(putRes.json()).resolves.toEqual({ error: "not found" })
 
     const delRes = await req.bot("DELETE", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D")
     expect(delRes.status).toBe(404)

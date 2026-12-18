@@ -89,9 +89,13 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
         'return false;};' +
         'const exports={};\n' + plugin.code +
         '\nif(typeof exports.default!=="function")throw 0;const fn=exports.default;const _initDirty=_dirty();' +
-        'return function(input){const value=fn(input);const dirty=_initDirty||_dirty();' +
-        'if(typeof value!=="boolean")return -1;' +
-        'return (value?1:0)|(dirty?2:0);};})()';
+        'return function(input,strict){const value=fn(input);const dirty=_initDirty||_dirty();' +
+        'let triggered;' +
+        'if(typeof value==="boolean"){triggered=value;}' +
+        'else if(!strict&&typeof value==="string"){triggered=value!==input;}' +
+        'else if(!strict&&value&&typeof value==="object"&&!Array.isArray(value)&&typeof value.then!=="function"&&typeof value.text==="string"&&typeof value.triggered==="boolean"){triggered=value.triggered||value.text!==input;}' +
+        'else{return -1;}' +
+        'return (triggered?1:0)|(dirty?2:0);};})()';
       compiled = context.evalCode(program);
       if (compiled.error) {
         compiled.error.dispose();
@@ -110,7 +114,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       throw 0;
     }
   };
-  const runOne = (plugins, input, send) => {
+  const runOne = (plugins, input, send, strictBoolean) => {
     const triggers = [];
     for (const plugin of plugins) {
       send({ active: plugin.id });
@@ -122,7 +126,12 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
         entry.deadline = Date.now() + 100;
         entry.calls++;
         arg = entry.context.newString(input);
-        result = entry.context.callFunction(entry.fn, entry.context.undefined, arg);
+        result = entry.context.callFunction(
+          entry.fn,
+          entry.context.undefined,
+          arg,
+          strictBoolean ? entry.context.true : entry.context.false,
+        );
         if (result.error) {
           result.error.dispose();
           result = null;
@@ -162,12 +171,13 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
     }
     return { triggers };
   };
-  parentPort.on("message", ({ taskId, plugins, text: input, texts, stopOnTrigger }) => {
+  parentPort.on("message", ({ taskId, plugins, text: input, texts, stopOnTrigger, strictBoolean }) => {
     const send = message => parentPort.postMessage({ ...message, taskId });
+    const strict = Boolean(strictBoolean);
     if (Array.isArray(texts)) {
       const results = [];
       for (const item of texts) {
-        const res = runOne(plugins, item, send);
+        const res = runOne(plugins, item, send, strict);
         if (!res) return;
         results.push(res);
         if (stopOnTrigger && res.triggers.some(t => t.triggered)) break;
@@ -175,7 +185,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       send({ results });
       return;
     }
-    const res = runOne(plugins, input, send);
+    const res = runOne(plugins, input, send, strict);
     if (!res) return;
     send(res);
   });
@@ -214,7 +224,7 @@ function runNativeSegment(plugins: readonly NativePlugin[], input: string): PiiE
   return { triggers };
 }
 
-export type PiiBatchOptions = { stopOnTrigger?: boolean; priority?: "high" | "low" };
+export type PiiBatchOptions = { stopOnTrigger?: boolean; priority?: "high" | "low"; strictBoolean?: boolean };
 export type PiiEvaluation = { triggers: { pluginId: string; triggered: boolean }[] };
 
 function runNativeBatch(plugins: readonly NativePlugin[], texts: readonly string[], stopOnTrigger: boolean): PiiEvaluation[] {
@@ -263,13 +273,14 @@ export class PiiRunner {
       return Promise.resolve(texts.map(() => ({ triggers: [] })));
     }
     const stopOnTrigger = Boolean(options?.stopOnTrigger);
+    const strictBoolean = Boolean(options?.strictBoolean);
     const segments = partitionPlugins(plugins);
     const only = segments.length === 1 ? segments[0] : undefined;
     if (only?.kind === "native") {
       try { return Promise.resolve(runNativeBatch(only.plugins, texts, stopOnTrigger)); }
       catch (err) { return Promise.reject(err); }
     }
-    return this.enqueue(() => this.executeBatchSegments(segments, texts, stopOnTrigger), options?.priority ?? "high");
+    return this.enqueue(() => this.executeBatchSegments(segments, texts, stopOnTrigger, strictBoolean), options?.priority ?? "high");
   }
 
   private enqueue<T>(task: () => Promise<T>, priority: "high" | "low"): Promise<T> {
@@ -323,7 +334,9 @@ export class PiiRunner {
   private async executeSegments(segments: readonly ExecutionSegment[], text: string): Promise<PiiEvaluation> {
     if (segments.length === 1) {
       const only = segments[0]!;
-      return only.kind === "native" ? runNativeSegment(only.plugins, text) : this.executeSandbox(only.plugins, text);
+      return only.kind === "native"
+        ? runNativeSegment(only.plugins, text)
+        : this.executeSandbox(only.plugins, text);
     }
     const triggers: PiiEvaluation["triggers"] = [];
     for (const segment of segments) {
@@ -340,12 +353,13 @@ export class PiiRunner {
     segments: readonly ExecutionSegment[],
     texts: readonly string[],
     stopOnTrigger: boolean,
+    strictBoolean: boolean,
   ): Promise<PiiEvaluation[]> {
     if (segments.length === 1) {
       const only = segments[0]!;
       return only.kind === "native"
         ? runNativeBatch(only.plugins, texts, stopOnTrigger)
-        : this.executeBatchSandbox(only.plugins, texts, stopOnTrigger);
+        : this.executeBatchSandbox(only.plugins, texts, stopOnTrigger, strictBoolean);
     }
     const activeTexts = [...texts];
     const triggersByItem: PiiEvaluation["triggers"][] = texts.map(() => []);
@@ -362,7 +376,7 @@ export class PiiRunner {
           }
         }
       } else {
-        const results = await this.executeBatchSandbox(segment.plugins, activeTexts, stopOnTrigger);
+        const results = await this.executeBatchSandbox(segment.plugins, activeTexts, stopOnTrigger, strictBoolean);
         for (let i = 0; i < results.length; i++) triggersByItem[i]!.push(...results[i]!.triggers);
         if (stopOnTrigger && results.length < activeTexts.length) {
           activeTexts.length = results.length;
@@ -384,9 +398,16 @@ export class PiiRunner {
     plugins: readonly CompiledPlugin[],
     texts: readonly string[],
     stopOnTrigger: boolean,
+    strictBoolean: boolean,
   ): Promise<PiiEvaluation[]> {
     return this.runWorkerTask(
-      (taskId) => ({ taskId, plugins, texts, ...(stopOnTrigger ? { stopOnTrigger: true } : {}) }),
+      (taskId) => ({
+        taskId,
+        plugins,
+        texts,
+        ...(stopOnTrigger ? { stopOnTrigger: true } : {}),
+        ...(strictBoolean ? { strictBoolean: true } : {}),
+      }),
       (message) => (
         Array.isArray(message.results)
         && (stopOnTrigger

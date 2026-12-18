@@ -1,6 +1,9 @@
 import { queries } from "@alook/shared/db"
 import type { RouterContext } from "../router-context"
 
+const CMK_CREDENTIAL_RE = /^cmk_[A-Za-z0-9_-]{8,128}$/
+const WS_USER_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+
 export async function handleUpgrade({ request, env, url, traceId, log }: RouterContext): Promise<Response> {
   // Community-machine daemon WS upgrade — Bearer cmk_<credential> only.
   // Router names the DO from `sha256(bearer).slice(0,32)` without hitting
@@ -8,6 +11,9 @@ export async function handleUpgrade({ request, env, url, traceId, log }: RouterC
   const authHeader = request.headers.get("Authorization")
   if (authHeader?.startsWith("Bearer cmk_")) {
     const bearer = authHeader.slice(7).trim()
+    if (!CMK_CREDENTIAL_RE.test(bearer)) {
+      return new Response("Unauthorized", { status: 401 })
+    }
     const hash = await queries.communityMachine.hashCredential(bearer)
     const doName = queries.communityMachine.doNameFromHash(hash)
     const reqLog = log.child({ traceId })
@@ -24,6 +30,7 @@ export async function handleUpgrade({ request, env, url, traceId, log }: RouterC
 
   const userId = url.searchParams.get("userId")
   if (!userId) return new Response("userId required", { status: 400 })
+  if (!WS_USER_ID_RE.test(userId)) return new Response("invalid userId", { status: 400 })
 
   const reqLog = log.child({ traceId, userId })
   reqLog.info("websocket upgrade")

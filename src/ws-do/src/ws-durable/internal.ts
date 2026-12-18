@@ -23,6 +23,7 @@ export type ConnectionState =
     userId: string
     targetUserId?: string
     authenticated: boolean
+    authDeadlineMs?: number
     sessionId?: string
     sessionValidUntil?: number
     name?: string
@@ -64,6 +65,10 @@ export interface MachineIdentityCache {
   value: CommunityMachineIdentity | undefined
 }
 
+export interface UserAuthAlarmState {
+  isUserDo: boolean
+}
+
 export type CommunityMachineHandle = Pick<CommunityMachineIdentity, "userId" | "machineId">
 
 export const IDENTITY_KEY = "community-machine-identity"
@@ -102,4 +107,5 @@ export interface WsDurableContext {
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly workState?: WorkMachineState
   readonly machineIdentityCache?: MachineIdentityCache
+  readonly userAuthAlarm?: UserAuthAlarmState
 }

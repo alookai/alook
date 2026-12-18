@@ -15,6 +15,8 @@ import {
   isHtmlPreviewHostname,
   stripTrailingDots,
 } from "./services/html-preview-token"
+import { checkRateLimit } from "./services/rate-limit"
+import { isProductionMode, resolveRateLimitIpKey } from "./services/request-security"
 import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
@@ -218,6 +220,19 @@ const worker: ExportedHandler<ApiEnv> = {
     if (isWsUpgrade && isWsUpgradePath(url.pathname)) {
       if (signal?.aborted) {
         return clientClosedResponse()
+      }
+      if (env.WS_DO_WORKER) {
+        const ipKey = (await resolveRateLimitIpKey(sanitized, isProductionMode(env))).slice(0, 32)
+        const limit = await checkRateLimit(env, "ws:upgradeIp", ipKey)
+        if (!limit.allowed) {
+          return new Response("Too many requests", {
+            status: 429,
+            headers: {
+              "Retry-After": String(limit.retryAfterSec),
+              "Cache-Control": "no-store",
+            },
+          })
+        }
       }
       try {
         return await env.WS_DO_WORKER.fetch(sanitized)

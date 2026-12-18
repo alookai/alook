@@ -649,7 +649,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(badActivateJson.status).toBe(400)
     expect(badActivateJson.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
-    expect(badActivateJson.headers.get("Cache-Control")).toBeNull()
+    expect(badActivateJson.headers.get("Cache-Control")).toBe("private, no-store")
     await expect(badActivateJson.json()).resolves.toEqual({
       error: "invalid JSON body",
       sessionOutcome: "not_committed",
@@ -937,5 +937,6 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(res.status).toBe(500)
     await expect(res.json()).resolves.toEqual({ error: "activate failed" })
+    expect(res.headers.get("cache-control")).toBe("private, no-store")
   })
 })

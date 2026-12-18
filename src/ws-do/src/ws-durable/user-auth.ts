@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsConnectionPing, isValidCommunityUserTarget, WS_EVENTS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import {
   createCommunityDeliveryReceipt,
@@ -46,6 +46,10 @@ import {
 } from "./owned-bot-runtime"
 
 const USER_SESSION_CHECK_INTERVAL_MS = 60_000
+const MAX_UNAUTHENTICATED_USER_SOCKETS = 8
+const USER_AUTH_TIMEOUT_MS = 10_000
+const MAX_UNAUTH_USER_FRAME_BYTES = 4_096
+const MAX_AUTH_USER_FRAME_BYTES = 65_536
 
 type SessionRefreshResult = "ok" | "revoked" | "transient-error"
 
@@ -154,7 +158,7 @@ export async function handleUserFetch(
   url: URL,
 ): Promise<Response | null> {
   const unverifiedSockets = new Set<WebSocket>()
-  if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online"].includes(url.pathname)) {
+  if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
     for (const ws of context.ctx.getWebSockets()) {
       if (await refreshUserSession(context, ws) === "transient-error") {
         unverifiedSockets.add(ws)
@@ -193,7 +197,7 @@ export async function handleUserFetch(
   }
 
   if (url.pathname === "/owned-bot-runtime" && (request.method === "GET" || request.method === "POST")) {
-    return handleOwnedBotRuntimeRequest(context, request)
+    return handleOwnedBotRuntimeRequest(context, request, unverifiedSockets)
   }
 
   if (url.pathname === "/community-broadcast" && request.method === "POST") {
@@ -248,21 +252,94 @@ export async function handleUserFetch(
   return null
 }
 
+async function scheduleUserAuthAlarm(context: WsDurableContext, deadlineMs: number): Promise<void> {
+  const storage = context.ctx.storage
+  if (typeof storage?.setAlarm !== "function") return
+  const current = typeof storage.getAlarm === "function" ? await storage.getAlarm() : null
+  if (current == null || current <= Date.now() || current > deadlineMs) {
+    await storage.setAlarm(deadlineMs)
+  }
+}
+
+async function syncUserAuthAlarm(context: WsDurableContext, excludeWs?: WebSocket): Promise<void> {
+  const storage = context.ctx.storage
+  if (typeof storage?.setAlarm !== "function") return
+  let nextDeadline: number | null = null
+  for (const ws of context.ctx.getWebSockets()) {
+    if (ws === excludeWs) continue
+    const state = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (state?.type === "community-machine") return
+    if (state?.type === "user" && !state.authenticated && typeof state.authDeadlineMs === "number") {
+      if (nextDeadline === null || state.authDeadlineMs < nextDeadline) {
+        nextDeadline = state.authDeadlineMs
+      }
+    }
+  }
+  if (nextDeadline !== null) {
+    await storage.setAlarm(nextDeadline)
+  } else if (typeof storage.deleteAlarm === "function") {
+    await storage.deleteAlarm()
+  }
+}
+
+export async function handleUserAuthAlarm(context: WsDurableContext): Promise<boolean> {
+  const now = Date.now()
+  let hasUserSockets = false
+  let hasMachineSockets = false
+  let nextDeadline: number | null = null
+  for (const ws of context.ctx.getWebSockets()) {
+    const state = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (state?.type === "community-machine") {
+      hasMachineSockets = true
+      continue
+    }
+    if (state?.type !== "user") continue
+    hasUserSockets = true
+    if (state.authenticated || typeof state.authDeadlineMs !== "number") continue
+    if (state.authDeadlineMs <= now) {
+      try { ws.close(1008, "Auth timeout") } catch { }
+    } else if (nextDeadline === null || state.authDeadlineMs < nextDeadline) {
+      nextDeadline = state.authDeadlineMs
+    }
+  }
+  if (nextDeadline !== null) {
+    await scheduleUserAuthAlarm(context, nextDeadline)
+  }
+  if (hasUserSockets) return true
+  return !hasMachineSockets && context.userAuthAlarm?.isUserDo === true
+}
+
 export function acceptUserWebSocket(
   context: WsDurableContext,
   targetUserId?: string,
 ): Response {
+  if (context.userAuthAlarm) context.userAuthAlarm.isUserDo = true
+  let unauthenticatedCount = 0
+  for (const ws of context.ctx.getWebSockets()) {
+    const state = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (state?.type === "user" && !state.authenticated) unauthenticatedCount += 1
+  }
+  if (unauthenticatedCount >= MAX_UNAUTHENTICATED_USER_SOCKETS) {
+    return new Response("Too many unauthenticated connections", {
+      status: 429,
+      headers: { "Retry-After": "5" },
+    })
+  }
+
   const pair = new WebSocketPair()
   const [client, server] = Object.values(pair)
 
   context.ctx.acceptWebSocket(server)
 
+  const authDeadlineMs = Date.now() + USER_AUTH_TIMEOUT_MS
   server.serializeAttachment({
     type: "user",
     userId: "",
     targetUserId,
     authenticated: false,
+    authDeadlineMs,
   } as ConnectionState)
+  retainBackground(context, scheduleUserAuthAlarm(context, authDeadlineMs))
 
   context.ctx.setWebSocketAutoResponse(
     new WebSocketRequestResponsePair("ping", "pong")
@@ -277,12 +354,31 @@ export async function handleWebSocketMessage(
   message: string | ArrayBuffer,
   handleCommunityMachineMessage: (parsed: unknown) => Promise<void>,
 ): Promise<void> {
-  if (typeof message !== "string") return
+  const originalState = ws.deserializeAttachment() as ConnectionState | null | undefined
+  const isMachine = originalState?.type === "community-machine"
+  const isPreAuthUser = !isMachine && !originalState?.authenticated
+  if (typeof message !== "string") {
+    if (isPreAuthUser) ws.close(1008, "Not authenticated")
+    return
+  }
+  if (!isMachine) {
+    const limit = isPreAuthUser ? MAX_UNAUTH_USER_FRAME_BYTES : MAX_AUTH_USER_FRAME_BYTES
+    if (message.length > limit || utf8ByteLength(message) > limit) {
+      ws.close(1009, "Message too big")
+      return
+    }
+  }
 
   let parsed: unknown
   try { parsed = JSON.parse(message) } catch { ws.close(1008, "Invalid JSON"); return }
 
-  const originalState = ws.deserializeAttachment() as ConnectionState
+  if (isPreAuthUser) {
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || (parsed as Record<string, unknown>).type !== "auth") {
+      ws.close(1008, "Not authenticated")
+      return
+    }
+  }
+
   if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(context, ws, originalState)) return
   const sessionRefresh = await refreshUserSession(context, ws)
 
@@ -373,6 +469,9 @@ export async function handleWebSocketMessage(
     } as ConnectionState)
     context.log.debug("websocket authenticated", { userId })
     ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
+    if (isPreAuthUser) {
+      retainBackground(context, syncUserAuthAlarm(context))
+    }
     if (!hasFreshOnlineConnection) {
       retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws))
     }
@@ -423,8 +522,12 @@ export async function handleWebSocketClose(
   handleCommunityMachineClose: (state: CommunityMachineConnectionState) => Promise<void>,
 ): Promise<void> {
   const state = ws.deserializeAttachment() as ConnectionState
-  if (state?.type === "user" && state.authenticated) {
-    await deactivateUserSocket(context, ws)
+  if (state?.type === "user") {
+    if (state.authenticated) {
+      await deactivateUserSocket(context, ws)
+    } else {
+      await syncUserAuthAlarm(context, ws).catch(() => { })
+    }
   }
   if (state?.type === "community-machine" && state.authenticated) {
     await handleCommunityMachineClose(state)
@@ -437,7 +540,11 @@ export async function handleWebSocketError(
   error: unknown,
 ): Promise<void> {
   context.log.error("websocket error", { err: error instanceof Error ? error : String(error) })
+  const state = ws.deserializeAttachment() as ConnectionState | null | undefined
   await deactivateUserSocket(context, ws)
+  if (state?.type === "user" && !state.authenticated) {
+    await syncUserAuthAlarm(context, ws).catch(() => { })
+  }
   try { ws.close(1011, "Internal error") } catch { }
 }
 

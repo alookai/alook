@@ -4,6 +4,7 @@ import { pathToFileURL } from "url";
 import type { AdapterLaunchContext } from "../../internal/adapter.js";
 import { findPiSessionFile, resolvePiSdkEntryPath, resolvePiSessionDir } from "./paths.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
+import { scrubAgentSpawnEnv } from "../../internal/probe.js";
 
 const PI_SDK_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 
@@ -180,7 +181,7 @@ export function createPiSessionDependencies(
 
       const spawnEnv = opts.spawnEnv as NodeJS.ProcessEnv;
       const bashTool = sdk.createBashToolDefinition(cwd, {
-        spawnHook: (spawnCtx) => ({ ...spawnCtx, env: { ...spawnCtx.env, ...spawnEnv } }),
+        spawnHook: (spawnCtx) => ({ ...spawnCtx, env: { ...scrubAgentSpawnEnv(spawnCtx.env, true), ...spawnEnv } }),
       });
 
       const { session, sessionId } = await sdk.createAgentSession({

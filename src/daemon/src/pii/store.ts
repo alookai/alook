@@ -116,11 +116,15 @@ export class PiiStore {
     return this.snapshot(this.read(botId));
   }
 
+  hasEnabledFilters(botId: string): boolean {
+    return this.read(botId).plugins.some((plugin) => plugin.enabled);
+  }
+
   async local(botId: string, input: PiiLocalRequest): Promise<PiiSnapshot> {
     if (input.action === "list") return this.list(botId);
     const code = compilePiiSource(input.source);
     try {
-      await this.runner.evaluateBatchWithResult([{ id: "new-plugin", code }], REGISTRATION_PROBE_TEXTS);
+      await this.runner.evaluateBatchWithResult([{ id: "new-plugin", code }], REGISTRATION_PROBE_TEXTS, { strictBoolean: true });
     } catch (error) {
       if (error instanceof PiiError && error.code === "PII_INVALID_RESULT") {
         throw new PiiError("PII_INVALID_RESULT", undefined, {

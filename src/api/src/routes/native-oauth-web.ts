@@ -15,6 +15,7 @@ import {
   nativeOauthReturnUrl,
   sanitizeOauthFailure,
   sha256Hex,
+  type NativeOauthCallbackKind,
 } from "../services/native-oauth"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
@@ -26,13 +27,11 @@ const NATIVE_OAUTH_BIND_COOKIE = "alook_native_oauth_bind"
 const NATIVE_OAUTH_BIND_PATH = "/auth/native/callback"
 const NATIVE_OAUTH_BIND_MAX_AGE = 600
 
-type CallbackKind = "signin" | "signup" | "error"
-
-function isCallbackKind(value: string | null): value is CallbackKind {
+function isCallbackKind(value: string | null): value is NativeOauthCallbackKind {
   return value === "signin" || value === "signup" || value === "error"
 }
 
-async function signNativeOauthBind(secret: string, attemptId: string, nonce: string): Promise<string> {
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -40,7 +39,7 @@ async function signNativeOauthBind(secret: string, attemptId: string, nonce: str
     false,
     ["sign"],
   )
-  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${attemptId}:${nonce}`))
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message))
   return bytesToHex(new Uint8Array(mac))
 }
 
@@ -48,9 +47,13 @@ function formatBindCookie(value: string, secure: boolean, maxAge: number): strin
   return `${NATIVE_OAUTH_BIND_COOKIE}=${value}; Max-Age=${maxAge}; Path=${NATIVE_OAUTH_BIND_PATH}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`
 }
 
-async function createBindCookieHeader(secret: string, attemptId: string, secure: boolean): Promise<string> {
-  const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)))
-  const mac = await signNativeOauthBind(secret, attemptId, nonce)
+async function createBindCookieHeader(
+  secret: string,
+  attemptId: string,
+  nonce: string,
+  secure: boolean,
+): Promise<string> {
+  const mac = await hmacSha256Hex(secret, `${attemptId}:${nonce}`)
   return formatBindCookie(`${nonce}.${mac}`, secure, NATIVE_OAUTH_BIND_MAX_AGE)
 }
 
@@ -58,14 +61,16 @@ async function verifyBindCookie(
   raw: string | undefined,
   secret: string,
   attemptId: string,
-): Promise<boolean> {
-  if (!raw) return false
+): Promise<string | null> {
+  if (!raw) return null
   const dot = raw.indexOf(".")
-  if (dot <= 0 || dot !== raw.lastIndexOf(".")) return false
+  if (dot <= 0 || dot !== raw.lastIndexOf(".")) return null
   const nonce = raw.slice(0, dot)
   const mac = raw.slice(dot + 1)
-  if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(mac)) return false
-  return constantTimeStringEqual(mac, await signNativeOauthBind(secret, attemptId, nonce))
+  if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(mac)) return null
+  return constantTimeStringEqual(mac, await hmacSha256Hex(secret, `${attemptId}:${nonce}`))
+    ? nonce
+    : null
 }
 
 function redirectClearingBindCookie(
@@ -103,12 +108,22 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
       if (!attempt) return nativeOauthErrorPage(410)
 
       try {
+        const bindNonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)))
+        const [signinCb, signupCb, errorCb] = await Promise.all([
+          hmacSha256Hex(secret, `native-oauth-cb:${attempt.id}:${bindNonce}:signin`),
+          hmacSha256Hex(secret, `native-oauth-cb:${attempt.id}:${bindNonce}:signup`),
+          hmacSha256Hex(secret, `native-oauth-cb:${attempt.id}:${bindNonce}:error`),
+        ])
         const result = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
           getAuth(c.env).api.signInSocial({
             body: {
               provider: attempt.provider,
               disableRedirect: true,
-              ...nativeOauthCallbackUrls(baseUrl, attempt.id),
+              ...nativeOauthCallbackUrls(baseUrl, attempt.id, {
+                signin: signinCb,
+                signup: signupCb,
+                error: errorCb,
+              }),
             },
             headers: c.req.raw.headers,
             returnHeaders: true,
@@ -116,7 +131,7 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
         )
         if (!result.response.url) throw new Error("missing provider URL")
         const responseHeaders = new Headers(result.headers)
-        responseHeaders.append("Set-Cookie", await createBindCookieHeader(secret, attempt.id, secure))
+        responseHeaders.append("Set-Cookie", await createBindCookieHeader(secret, attempt.id, bindNonce, secure))
         return nativeOauthRedirect(result.response.url, responseHeaders)
       } catch {
         await queries.nativeOauth.failOpenedAttempt(db, attempt.id, "start_failed")
@@ -151,7 +166,14 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
       const attempt = await queries.nativeOauth.getOpenedAttempt(db, attemptId)
       if (!attempt) return nativeOauthErrorPage(410)
 
-      if (!(await verifyBindCookie(getCookie(c, NATIVE_OAUTH_BIND_COOKIE), secret, attempt.id))) {
+      const bindNonce = await verifyBindCookie(getCookie(c, NATIVE_OAUTH_BIND_COOKIE), secret, attempt.id)
+      const cb = requestUrl.searchParams.get("cb")
+      if (
+        bindNonce === null
+        || cb === null
+        || !/^[0-9a-f]{64}$/.test(cb)
+        || !constantTimeStringEqual(cb, await hmacSha256Hex(secret, `native-oauth-cb:${attempt.id}:${bindNonce}:${kind}`))
+      ) {
         return nativeOauthErrorPage(403)
       }
 

@@ -144,6 +144,53 @@ describe("PII pipeline", () => {
     expect(readFileSync(fileFor(path), "utf8")).toBe(before);
   });
 
+  it("keeps existing on-disk legacy string and { text, triggered } custom filters working at runtime without rewriting text", async () => {
+    const { store, path } = create();
+    const dir = join(path, "moose-bot", "pii");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "pipelines.json"), JSON.stringify({
+      version: 1,
+      revision: 3,
+      plugins: [
+        { id: "legacy-str", name: "Legacy String", description: "Redacts secret", enabled: true, source: 'export default (text: string) => text.replace(/secret/gi, "[REDACTED]");' },
+        { id: "legacy-obj", name: "Legacy Obj", description: "Detects token", enabled: true, source: 'export default (text: string) => ({ text, triggered: text.includes("token_xyz") });' },
+      ],
+    }));
+
+    expect(await store.filterWithResult("moose-bot", "my secret value")).toEqual({
+      text: "my secret value",
+      triggeredFilters: [{ id: "legacy-str", name: "Legacy String" }],
+    });
+    expect(await store.filterWithResult("moose-bot", "use token_xyz here")).toEqual({
+      text: "use token_xyz here",
+      triggeredFilters: [{ id: "legacy-obj", name: "Legacy Obj" }],
+    });
+    expect(await store.filterWithResult("moose-bot", "totally clean")).toEqual({
+      text: "totally clean",
+      triggeredFilters: [],
+    });
+    expect(await store.filterBatchWithResult("moose-bot", ["clean", "my secret"])).toEqual({
+      texts: ["clean", "my secret"],
+      triggeredFilters: [{ id: "legacy-str", name: "Legacy String" }],
+    });
+    expect(await store.manage("moose-bot", { action: "preview", text: "my secret", expectedRevision: 3 }))
+      .toMatchObject({ status: "complete", output: "my secret", triggeredFilters: [{ id: "legacy-str", name: "Legacy String" }] });
+
+    // New registrations via store.local still strictly reject legacy string / object shapes.
+    await expect(store.local("moose-bot", {
+      action: "add",
+      name: "New Legacy Str",
+      description: "rejected",
+      source: 'export default (text: string) => text.replace(/secret/gi, "[X]");',
+    })).rejects.toMatchObject({ code: "PII_INVALID_RESULT" });
+    await expect(store.local("moose-bot", {
+      action: "add",
+      name: "New Legacy Obj",
+      description: "rejected",
+      source: 'export default (text: string) => ({ text, triggered: text.includes("secret") });',
+    })).rejects.toMatchObject({ code: "PII_INVALID_RESULT" });
+  });
+
   it("auto-upgrades unmodified legacy on-disk builtin.* pipelines.json seamlessly while preserving enabled toggles and order", async () => {
     const { path } = create();
     const dir = join(path, "legacy-bot", "pii");

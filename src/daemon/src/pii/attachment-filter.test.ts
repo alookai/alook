@@ -10,6 +10,7 @@ import {
   PII_ATTACHMENT_FILTERS_HEADER,
   PII_ATTACHMENT_MAX_BYTES,
 } from "@alook/shared";
+import { createPageZip } from "@alook/shared/page-zip";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { PiiStore } from "./store.js";
@@ -388,7 +389,7 @@ describe("credential proxy attachment PII filtering", () => {
       ["JPEG header + binary", Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]), deterministicPseudoRandomBytes(64 * 1024, 0x6001)]), "photo.jpg", "image/jpeg"],
       ["WebP header + binary", Buffer.concat([Buffer.from("RIFF\x00\x00\x00\x00WEBP", "latin1"), deterministicPseudoRandomBytes(64 * 1024, 0x6002)]), "pic.webp", "image/webp"],
       ["PDF header + binary", Buffer.concat([Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1"), deterministicPseudoRandomBytes(64 * 1024, 0x6003)]), "doc.pdf", "application/pdf"],
-      ["ZIP header + binary", Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), deterministicPseudoRandomBytes(64 * 1024, 0x6004)]), "archive.zip", "application/zip"],
+      ["valid clean ZIP", Buffer.from(createPageZip([{ path: "data.bin", data: deterministicPseudoRandomBytes(64 * 1024, 0x6004) }], "archive")), "archive.zip", "application/zip"],
       ["5 MiB random binary", deterministicPseudoRandomBytes(5 * 1024 * 1024, 0x6005), "large-5m.bin", "application/octet-stream"],
     ];
 

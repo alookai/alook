@@ -6,6 +6,7 @@ import { notifyUserDO } from "./presence-typing"
 const IM_QR_CACHE_PREFIX = "im-qr:"
 const IM_QR_WAIT_TIMEOUT_MS = 15_000
 const IM_QR_CACHE_TTL_MS = 10 * 60 * 1000
+export const MAX_IM_QR_CACHE_ENTRIES = 16
 
 export interface CachedImQrState {
   triggerId: string
@@ -50,9 +51,13 @@ export async function getCachedImQrStatus(
   context: WsDurableContext,
   triggerId: string,
 ): Promise<CachedImQrState | null> {
-  const cached = await context.ctx.storage.get<CachedImQrState>(imQrCacheKey(triggerId))
+  const key = imQrCacheKey(triggerId)
+  const cached = await context.ctx.storage.get<CachedImQrState>(key)
   if (!cached) return null
-  if (Date.now() - cached.updatedAtMs > IM_QR_CACHE_TTL_MS) return null
+  if (Date.now() - cached.updatedAtMs > IM_QR_CACHE_TTL_MS) {
+    await context.ctx.storage.delete?.(key)
+    return null
+  }
   if (cached.qrStatus === "pending" && cached.expiresAt) {
     const expMs = Date.parse(cached.expiresAt)
     if (Number.isFinite(expMs) && expMs <= Date.now()) {
@@ -60,6 +65,34 @@ export async function getCachedImQrStatus(
     }
   }
   return cached
+}
+
+async function pruneImQrCacheForInsert(
+  context: WsDurableContext,
+  targetKey: string,
+  nowMs: number,
+): Promise<void> {
+  const storage = context.ctx.storage
+  if (typeof storage.list !== "function" || typeof storage.delete !== "function") return
+  const entries = await storage.list<CachedImQrState>({ prefix: IM_QR_CACHE_PREFIX })
+  const expiredKeys: string[] = []
+  const liveOther: Array<[string, number]> = []
+  for (const [key, value] of entries) {
+    if (key === targetKey) continue
+    if (!value || typeof value.updatedAtMs !== "number" || nowMs - value.updatedAtMs > IM_QR_CACHE_TTL_MS) {
+      expiredKeys.push(key)
+    } else {
+      liveOther.push([key, value.updatedAtMs])
+    }
+  }
+  const maxOthers = MAX_IM_QR_CACHE_ENTRIES - 1
+  if (liveOther.length > maxOthers) {
+    liveOther.sort((a, b) => a[1] - b[1])
+    expiredKeys.push(...liveOther.slice(0, liveOther.length - maxOthers).map(([k]) => k))
+  }
+  if (expiredKeys.length > 0) {
+    await storage.delete(expiredKeys)
+  }
 }
 
 export async function waitForImQrStart(
@@ -125,8 +158,18 @@ export async function handleImStatusFrame(
     })
     if (epoch.type === "stale_epoch") return true
 
+    const trigger = await queries.communityBotWebhook.getBotWebhookById(
+      db,
+      identity.userId,
+      input.data.botId,
+      input.data.triggerId,
+    )
+    if (!trigger) return true
+
     const nowMs = Date.now()
-    const prev = await context.ctx.storage.get<CachedImQrState>(imQrCacheKey(input.data.triggerId))
+    const key = imQrCacheKey(input.data.triggerId)
+    await pruneImQrCacheForInsert(context, key, nowMs)
+    const prev = await context.ctx.storage.get<CachedImQrState>(key)
     const nextCache: CachedImQrState = {
       triggerId: input.data.triggerId,
       botId: input.data.botId,
@@ -141,7 +184,7 @@ export async function handleImStatusFrame(
       error: input.data.error !== undefined ? input.data.error : null,
       updatedAtMs: nowMs,
     }
-    await context.ctx.storage.put(imQrCacheKey(input.data.triggerId), nextCache)
+    await context.ctx.storage.put(key, nextCache)
 
     const durableStatus = toDaemonStatus(input.data.status)
     if (durableStatus !== null) {
