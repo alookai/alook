@@ -43,7 +43,7 @@ When you want Claude itself to split the work and follow up across workers, [Cla
 
 In the API example, you talk to the lead while it keeps the caller review tied to the backend change and passes the interface update to the frontend worker. People still make the product and release calls; letting Claude coordinate doesn't expand its authority.
 
-Coordination still carries overhead when tasks block on one unsettled API decision. Adding more workers won't unblock a waiting frontend task; settle the decision first or assign independent work. For scripting larger runs or managing ongoing jobs alongside subagents and sessions, see the official [parallel-work guide](https://code.claude.com/docs/en/agents) covering agent view, dynamic workflows, and Projects.
+Coordination still carries overhead when tasks block on one unsettled API decision. Adding more workers won't unblock a waiting frontend task; settle the decision first or assign independent work. For a dedicated head-to-head breakdown of context windows, token burn, tmux split-pane limits, and when to move beyond a single session, read [Claude Code Agent Teams vs Subagents](/blog/claude-code-agent-teams-vs-subagents). For scripting larger runs or managing ongoing jobs alongside subagents and sessions, see the official [parallel-work guide](https://code.claude.com/docs/en/agents) covering agent view, dynamic workflows, and Projects.
 
 ## What changes when a teammate brings their own agent?
 

@@ -7,8 +7,12 @@ import { useCaseCards, useCaseCategories } from "@/lib/usecases";
 import { cn } from "@/lib/utils";
 import { RecentPosts } from "../blog/(index)/recent-posts";
 
-const description = "Real multi-agent setups teams run in Alook — from Slack triggers to client rooms.";
-export const metadata = buildPublicPageMetadata({ title: "Use cases — Alook", description, path: "/usecases" });
+const intro = "Real multi-agent setups teams run in Alook — from Slack triggers to client rooms.";
+export const metadata = buildPublicPageMetadata({
+  title: "AI Agent Team Use Cases: Code, Ops & Client Rooms — Alook",
+  description: "Explore real multi-agent team use cases in Alook: cross-CLI code reviews, Slack triggers, scheduled ops, and shared client rooms with zero seat fees.",
+  path: "/usecases",
+});
 
 const populatedCategories = useCaseCategories
   .filter(({ id }) => useCaseCards.some((card) => card.topicId === id))
@@ -21,7 +25,7 @@ export default function UseCasesPage() {
         <h1 className="font-sans text-3xl font-semibold leading-tight tracking-tight sm:text-[2.5rem] sm:leading-12">
           Team <HandAccent>use cases</HandAccent>
         </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">{description}</p>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">{intro}</p>
       </div>
       <div className={`${technostalgia.theme} flex shrink-0 flex-wrap items-center gap-3`}>
         <ZoneLink

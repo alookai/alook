@@ -188,11 +188,11 @@ Pick a setup based on who takes part and how often work changes hands. The four 
 
 **The same workflow repeats across both tools**
 
-- **Start with:** A shared workspace such as Alook
+- **Start with:** A shared workspace such as Alook (or connect both CLIs via a Slack bridge; see [how to connect Claude Code and Codex to Slack](/blog/connect-claude-code-and-codex-to-slack))
 - **What it handles:** Teammates work directly with each other's bots, with persistent identities and saved context
 - **Main limitation:** Bots need their connected computers online; setup may be unnecessary for one-off work
 
-[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product. Our [Claude agent teams guide](/blog/claude-agent-teams) covers stalled teammates and reviewing their results when the work stays inside Claude Code.
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product. Our [Claude Code Agent Teams vs Subagents comparison](/blog/claude-code-agent-teams-vs-subagents) breaks down architecture and token limits, and our [Claude agent teams guide](/blog/claude-agent-teams) covers stalled teammates and reviewing their results when the work stays inside Claude Code.
 
 ### Use the official Codex plugin for Claude Code
 

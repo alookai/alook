@@ -58,7 +58,7 @@ A fresh agent can inspect the current code and Git history and load project inst
 
 A project file tells an agent which test command the team uses. A pull request shows what changed and sometimes why. Neither automatically captures the discussion that led someone to reject a different approach.
 
-Claude Code can read a repository's `AGENTS.md` as project instructions in place of `CLAUDE.md`. By default, it chooses `AGENTS.md` when there are no project `CLAUDE.md` or `CLAUDE.local.md` instructions in the working directory or above it. Auto memory is on by default in local sessions. Claude loads a short index at startup when auto memory is enabled, then reads further notes as needed. The [Claude Code memory guide](/blog/claude-code-memory) covers the settings. [Codex memory](/blog/codex-memory) has its own settings and storage.
+Claude Code can read a repository's `AGENTS.md` as project instructions in place of `CLAUDE.md`. By default, it chooses `AGENTS.md` when there are no project `CLAUDE.md` or `CLAUDE.local.md` instructions in the working directory or above it (see [CLAUDE.md vs AGENTS.md vs SKILL.md](/blog/claude-md-vs-agents-md-vs-skill-md) for how to keep shared rules in sync across six coding agents). Auto memory is on by default in local sessions. Claude loads a short index at startup when auto memory is enabled, then reads further notes as needed. The [Claude Code memory guide](/blog/claude-code-memory) covers the settings. [Codex memory](/blog/codex-memory) has its own settings and storage.
 
 Resuming the same session is a good start. After compaction, the tool might continue from a summary rather than every earlier message. If the error or number you need is missing, return to the original record before acting.
 
