@@ -17,12 +17,10 @@ import {
   MAX_MEMBERS_PAGE_SIZE,
 } from "../../../constants/community";
 import { escapeLikePattern } from "../../../lib/sql-like";
-import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/community-roles";
 import { jsonTextSet } from "../json-set";
-import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
+import { buildCreatorHandoffStatement } from "./channel";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
-import { isThreadParticipant } from "./thread";
 import { chunk, maxInParams } from "../chunk";
 
 export async function addMember(
@@ -597,63 +595,6 @@ export function removeOwnerBotsFromServerStatement(
     ));
 }
 
-/**
- * Wake-dispatch access re-check (unread-wake rebuild path,
- * `buildUnreadWakeCommand`) — scoped in SQL before returning, per
- * AGENTS.md's "scope the queries before, not check ownership after". A
- * queued wake item can be stale by the time it's consumed (membership
- * revoked, DM peer changed); this must return false rather than let the
- * caller wake a bot that lost access to the scope.
- *
- * The gate applies BOTH visibility AND notification-set semantics: a public
- * child thread is technically READABLE by any server member, but wakes only
- * fire for its `community_channel_member(relation='notify')` set — same rule the human
- * inbox uses (`listEligibleUnreadChannels`). Without the
- * participation gate a bogus source query could still leak a wake for a
- * public-forum message whose scope has no
- * `community_channel_member(relation='notify')` row for the bot
- * (Mellicent's exact bug).
- *
- * A channel in a PRIVATE category is only readable by the bot if it's the
- * channel creator or has a `community_channel_member` row (server admins too);
- * public/uncategorized channels need only server membership. Child-thread
- * scopes must additionally hold a
- * `community_channel_member(relation='notify')` row on top of the access check.
- */
-export async function canBotReadWakeScope(
-  db: Database,
-  botUserId: string,
-  scope: { channelId: string }
-): Promise<boolean> {
-  const ctx = await resolveChannelAccessContext(db, scope.channelId, botUserId);
-  if (!ctx) return false;
-
-  // DM (type=dm) — access is resolved by `resolveChannelAccessContext` (a
-  // relation='access' member row), no server walk or notify narrowing.
-  if (ctx.channel.type === "dm") return true;
-
-  const accessible = !ctx.isPrivate || canSeePrivateChannel({ isCreator: ctx.isCreator, isChannelMember: ctx.isChannelMember });
-  if (!accessible) return false;
-  if (ctx.isPrivate && ctx.channel.serverId) {
-    const blocked = await findUnattendedPrivateChannelBotIds(db, {
-      serverId: ctx.channel.serverId,
-      channelId: ctx.anchor.id,
-      channelCreatorId: ctx.anchor.creatorId,
-      botUserIds: [botUserId],
-    });
-    if (blocked.has(botUserId)) return false;
-  }
-
-  // Notification-set narrowing — child-thread scopes only notify users with a
-  // `community_channel_member(relation='notify')` row (mirrors the human inbox).
-  // Bots are just users; notify rows are added the same way (spoke /
-  // mention / added), so the same predicate applies verbatim.
-  if (reachIsParticipantSet(ctx.channel.type)) {
-    return isThreadParticipant(db, scope.channelId, botUserId);
-  }
-  return true;
-}
-
 export async function listServerIdsForUser(db: Database, userId: string): Promise<string[]> {
   const rows = await db
     .selectDistinct({ serverId: communityServerMember.serverId })
@@ -760,8 +701,9 @@ export async function setAllowBotInPrivateWithoutOwner(
   return { allowBotInPrivateWithoutOwner: input.allow, joinedChannels: [] };
 }
 
-import { findUnattendedPrivateChannelBotIds } from "./member-bot-visibility";
 export {
+  canBotReadWakeScope,
+  canBotsReadWakeScope,
   findRestrictedBotsForPrivateChannelAdd,
   findUnattendedPrivateChannelBotIds,
   getBotCoMemberAudienceSplit,

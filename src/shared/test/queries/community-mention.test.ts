@@ -34,6 +34,10 @@ it("uses the viewer and visible scopes for real unread mention queries", async (
     await expect(mentionQueries.hasMentionForMessage(db, "direct", "reader")).resolves.toBe(true);
     await expect(mentionQueries.hasMentionForMessage(db, "reply", "reader")).resolves.toBe(false);
     await expect(mentionQueries.hasMentionForMessage(db, "direct", "neighbor")).resolves.toBe(false);
+    await expect(mentionQueries.listMentionedUserIdsForMessage(db, "direct", [])).resolves.toEqual(new Set());
+    await expect(mentionQueries.listMentionedUserIdsForMessage(db, "direct", ["reader", "neighbor", "reader"])).resolves.toEqual(new Set(["reader"]));
+    await expect(mentionQueries.listMentionedUserIdsForMessage(db, "reply", ["reader", "neighbor"])).resolves.toEqual(new Set());
+    await expect(mentionQueries.listMentionedUserIdsForMessage(db, "handled", ["reader", "neighbor"])).resolves.toEqual(new Set(["reader", "neighbor"]));
   } finally {
     sqlite.close();
   }

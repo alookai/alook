@@ -233,4 +233,103 @@ describe("schedule recurrence and timezone math", () => {
     expect(recurringPrompt).toContain("This is a recurring task. Before acting, review recent completed ackResult entries for continuity:")
     expect(recurringPrompt).toContain('$ALOOK_CLI schedule list --from "2026-11-10T09:00:00.000Z" --to "2026-11-24T09:00:00.000Z" --creator "@Alli#6011"')
   })
+
+  it("matches exact DST spring-forward gaps, fall-back folds (earlier instant), and month-end clamping", () => {
+    // 2026 US spring-forward: America/New_York skips 2026-03-08 02:00-02:59
+    const springGap = zonedDateTimeToUtcMs(
+      { year: 2026, month: 3, day: 8, hour: 2, minute: 30, second: 0 },
+      "America/New_York",
+    )
+    expect(new Date(springGap).toISOString()).toBe("2026-03-08T07:30:00.000Z")
+
+    // 2026 US fall-back: America/New_York repeats 2026-11-01 01:30 — must pick earlier (EDT, UTC-4 -> 05:30Z)
+    const fallFold = zonedDateTimeToUtcMs(
+      { year: 2026, month: 11, day: 1, hour: 1, minute: 30, second: 0 },
+      "America/New_York",
+    )
+    expect(new Date(fallFold).toISOString()).toBe("2026-11-01T05:30:00.000Z")
+
+    // Daily expansion across both DST transitions preserves local 09:00 wall time
+    const dailyAcrossSpring = expandScheduleOccurrences(
+      {
+        id: "sch_dst_spring",
+        startAtMs: Date.parse("2026-03-07T14:00:00.000Z"), // 09:00 EST
+        durationMinutes: 30,
+        timeZone: "America/New_York",
+        recurrence: { freq: "daily", interval: 1 },
+      },
+      Date.parse("2026-03-07T00:00:00.000Z"),
+      Date.parse("2026-03-10T00:00:00.000Z"),
+    )
+    expect(dailyAcrossSpring.map((o) => o.startAt)).toEqual([
+      "2026-03-07T14:00:00.000Z", // 09:00 EST (-05:00)
+      "2026-03-08T13:00:00.000Z", // 09:00 EDT (-04:00)
+      "2026-03-09T13:00:00.000Z", // 09:00 EDT (-04:00)
+    ])
+
+    // Monthly clamping Jan 31 -> Feb 28 -> Mar 31
+    const monthly = expandScheduleOccurrences(
+      {
+        id: "sch_month_clamp",
+        startAtMs: Date.parse("2026-01-31T08:00:00.000Z"),
+        durationMinutes: 30,
+        timeZone: "UTC",
+        recurrence: { freq: "monthly", interval: 1, count: 3 },
+      },
+      Date.parse("2026-01-01T00:00:00.000Z"),
+      Date.parse("2026-05-01T00:00:00.000Z"),
+    )
+    expect(monthly.map((o) => o.startAt)).toEqual([
+      "2026-01-31T08:00:00.000Z",
+      "2026-02-28T08:00:00.000Z",
+      "2026-03-31T08:00:00.000Z",
+    ])
+
+    // Australia/Lord_Howe 30-min DST: fall-back fold picks earlier instant (+11:00 -> +10:30 on 2026-04-05)
+    // and spring-forward gap shifts forward by pre-transition offset (+10:30 -> +11:00 on 2026-10-04)
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 4, day: 5, hour: 1, minute: 45, second: 0 }, "Australia/Lord_Howe")).toISOString())
+      .toBe("2026-04-04T14:45:00.000Z")
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 10, day: 4, hour: 2, minute: 15, second: 0 }, "Australia/Lord_Howe")).toISOString())
+      .toBe("2026-10-03T15:45:00.000Z")
+
+    const lordHoweDaily = expandScheduleOccurrences(
+      {
+        id: "sch_lord_howe_dst",
+        startAtMs: Date.parse("2026-04-03T22:00:00.000Z"), // 2026-04-04 09:00 +11:00
+        durationMinutes: 30,
+        timeZone: "Australia/Lord_Howe",
+        recurrence: { freq: "daily", interval: 1 },
+      },
+      Date.parse("2026-04-03T00:00:00.000Z"),
+      Date.parse("2026-04-06T00:00:00.000Z"),
+    )
+    expect(lordHoweDaily.map((o) => o.startAt)).toEqual([
+      "2026-04-03T22:00:00.000Z", // Apr 4 09:00 +11:00
+      "2026-04-04T22:30:00.000Z", // Apr 5 09:00 +10:30 (30-min DST fall-back)
+      "2026-04-05T22:30:00.000Z", // Apr 6 09:00 +10:30
+    ])
+
+    // Cross-year leap day clamping (Jan 31 -> 2028-02-29 -> 2028-03-31 -> ... -> 2029-02-28)
+    const leapMonthly = expandScheduleOccurrences(
+      {
+        id: "sch_leap",
+        startAtMs: Date.parse("2028-01-31T08:00:00.000Z"),
+        durationMinutes: 30,
+        timeZone: "UTC",
+        recurrence: { freq: "monthly", interval: 1, count: 14 },
+      },
+      Date.parse("2028-01-01T00:00:00.000Z"),
+      Date.parse("2029-04-01T00:00:00.000Z"),
+    )
+    expect(leapMonthly.map((o) => o.startAt.slice(0, 10)).slice(0, 3)).toEqual(["2028-01-31", "2028-02-29", "2028-03-31"])
+    expect(leapMonthly.at(-1)?.startAt.slice(0, 10)).toBe("2029-02-28")
+
+    // Half-hour negative offset DST (America/St_Johns -03:30 <-> -02:30) & 2-hour DST fold (Antarctica/Troll +02:00 -> +00:00)
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 3, day: 8, hour: 2, minute: 30, second: 0 }, "America/St_Johns")).toISOString())
+      .toBe("2026-03-08T06:00:00.000Z")
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 11, day: 1, hour: 1, minute: 30, second: 0 }, "America/St_Johns")).toISOString())
+      .toBe("2026-11-01T04:00:00.000Z")
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 10, day: 25, hour: 1, minute: 30, second: 0 }, "Antarctica/Troll")).toISOString())
+      .toBe("2026-10-24T23:30:00.000Z")
+  })
 })

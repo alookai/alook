@@ -1,5 +1,5 @@
 import { createLogger, type AlookQueueTask } from "@alook/shared"
-import { dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
+import { dispatchOneUnreadWake, type UnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import type { Database } from "@alook/shared/db"
 import { processMobilePush, type MobilePushBatchContext } from "./mobile-push"
 
@@ -18,6 +18,7 @@ const defaultDependencies: TaskHandlerDependencies = {
 type TaskHandlerOptions = {
   waitUntil?: (promise: Promise<unknown>) => void
   mobilePushBatchContext?: MobilePushBatchContext
+  botWakeBatchContext?: UnreadWakeBatchContext
 }
 
 export async function executeQueueTask(
@@ -29,8 +30,12 @@ export async function executeQueueTask(
 ): Promise<void> {
   if (task.kind === "bot-wake") {
     const payload = { messageId: task.messageId, botUserId: task.botUserId }
-    const result = options?.waitUntil
-      ? await dependencies.dispatchWake(db, env, payload, { waitUntil: options.waitUntil })
+    const dispatchOpts = {
+      ...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
+      ...(options?.botWakeBatchContext ? { batchContext: options.botWakeBatchContext } : {}),
+    }
+    const result = Object.keys(dispatchOpts).length > 0
+      ? await dependencies.dispatchWake(db, env, payload, dispatchOpts)
       : await dependencies.dispatchWake(db, env, payload)
     if (result.outcome === "skip") {
       log.info("bot_wake_skipped", {

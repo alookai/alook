@@ -23,159 +23,194 @@ export interface ScannedTimelineFile {
   stat: fs.BigIntStats | null;
 }
 
-export function scanTimelineFileWithStatus(filePath: string): ScannedTimelineFile | null {
+const RESUME_INITIAL_CHUNK_BYTES = 8_192;
+
+type BackwardPhysicalLineEvent =
+  | { kind: "line"; buf: Buffer; hadCr: boolean }
+  | { kind: "empty" }
+  | { kind: "oversized" }
+  | { kind: "incomplete_tail" };
+
+function scanPhysicalLinesBackward(
+  fd: number,
+  fileSize: number,
+  initialChunkBytes: number,
+  onEvent: (event: BackwardPhysicalLineEvent) => boolean,
+): boolean {
+  if (fileSize === 0) return true;
+  const last = Buffer.allocUnsafe(1);
+  if (fs.readSync(fd, last, 0, 1, fileSize - 1) !== 1) return false;
+  let discardIncompleteTail = last[0] !== 10;
+  if (discardIncompleteTail && !onEvent({ kind: "incomplete_tail" })) return true;
+
+  let chunk = Buffer.allocUnsafe(Math.min(fileSize, initialChunkBytes));
+  let parts: Buffer[] = [];
+  let partBytes = 0;
+  let oversized = false;
+  let stop = false;
+
+  const reset = (): void => {
+    parts = [];
+    partBytes = 0;
+    oversized = false;
+  };
+  const addPart = (part: Buffer): void => {
+    if (oversized) return;
+    if (partBytes + part.length > TIMELINE_MAX_BYTES) {
+      parts = [];
+      partBytes = 0;
+      oversized = true;
+      return;
+    }
+    if (part.length > 0) parts.push(Buffer.from(part));
+    partBytes += part.length;
+  };
+  const finishLine = (part: Buffer): void => {
+    if (discardIncompleteTail) {
+      discardIncompleteTail = false;
+      reset();
+      return;
+    }
+    const totalBytes = partBytes + part.length;
+    if (oversized || totalBytes > TIMELINE_MAX_BYTES) {
+      if (!onEvent({ kind: "oversized" })) stop = true;
+    } else if (totalBytes === 0) {
+      if (!onEvent({ kind: "empty" })) stop = true;
+    } else {
+      let physical = parts.length === 0
+        ? part
+        : (addPart(part), Buffer.concat([...parts].reverse(), partBytes));
+      const hadCr = physical[physical.length - 1] === 13;
+      if (hadCr) physical = physical.subarray(0, -1);
+      if (physical.length === 0) {
+        if (!onEvent({ kind: "empty" })) stop = true;
+      } else if (!onEvent({ kind: "line", buf: physical, hadCr })) {
+        stop = true;
+      }
+    }
+    reset();
+  };
+
+  let position = discardIncompleteTail ? fileSize : fileSize - 1;
+  while (position > 0 && !stop) {
+    const start = Math.max(0, position - chunk.length);
+    const requested = position - start;
+    let count = 0;
+    while (count < requested) {
+      const read = fs.readSync(fd, chunk, count, requested - count, start + count);
+      if (read <= 0) return false;
+      count += read;
+    }
+    let segmentEnd = count;
+    for (let index = count - 1; index >= 0; index--) {
+      if (chunk[index] !== 10) continue;
+      finishLine(chunk.subarray(index + 1, segmentEnd));
+      segmentEnd = index;
+      if (stop) break;
+    }
+    if (!stop && segmentEnd > 0) addPart(chunk.subarray(0, segmentEnd));
+    position = start;
+    if (position > 0 && chunk.length < TIMELINE_READ_CHUNK_BYTES) {
+      chunk = Buffer.allocUnsafe(TIMELINE_READ_CHUNK_BYTES);
+    }
+  }
+  if (!stop && position === 0 && (parts.length > 0 || oversized) && !discardIncompleteTail) {
+    finishLine(Buffer.alloc(0));
+  }
+  return true;
+}
+
+function withReadableRegularFile<T>(
+  filePath: string,
+  onMissing: T,
+  onError: T,
+  fn: (fd: number, size: number, source: fs.BigIntStats) => T,
+): T {
   let source: fs.BigIntStats;
   try {
     source = fs.lstatSync(filePath, { bigint: true });
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? { lines: [], totalBytes: 0, clean: true, stat: null }
-      : null;
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? onMissing : onError;
   }
-  if (!source.isFile()) return null;
+  if (!source.isFile()) return onError;
 
   let fd: number | null = null;
   try {
     fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return null;
-
-    const chunk = Buffer.allocUnsafe(TIMELINE_READ_CHUNK_BYTES);
-    const newest: TimelineLine[] = [];
-    let retainedBytes = 0;
-    let overflowed = false;
-    let suffixHasBarrier = false;
-    let latestEvictedBarrier: TimelineLine | null = null;
-    let parts: Buffer[] = [];
-    let partBytes = 0;
-    let oversized = false;
-    let stop = false;
-    let discardIncompleteTail = false;
-    let dirty = false;
-
-    if (stat.size > 0) {
-      const last = Buffer.allocUnsafe(1);
-      fs.readSync(fd, last, 0, 1, stat.size - 1);
-      discardIncompleteTail = last[0] !== 10;
-      if (discardIncompleteTail) dirty = true;
-    }
-
-    const resetPhysicalLine = (): void => {
-      parts = [];
-      partBytes = 0;
-      oversized = false;
-    };
-    const addPart = (part: Buffer): void => {
-      if (oversized) return;
-      if (partBytes + part.length > TIMELINE_MAX_BYTES) {
-        parts = [];
-        partBytes = 0;
-        oversized = true;
-        dirty = true;
-        return;
-      }
-      if (part.length > 0) parts.push(Buffer.from(part));
-      partBytes += part.length;
-    };
-    const retain = (line: TimelineLine): void => {
-      if (!overflowed && retainedBytes + line.bytes <= TIMELINE_MAX_BYTES) {
-        newest.push(line);
-        retainedBytes += line.bytes;
-        if (line.barrier) suffixHasBarrier = true;
-        return;
-      }
-      overflowed = true;
-      dirty = true;
-      if (suffixHasBarrier) {
-        stop = true;
-      } else if (line.barrier) {
-        latestEvictedBarrier = line;
-        stop = true;
-      }
-    };
-    const finishPhysicalLine = (part: Buffer): void => {
-      addPart(part);
-      if (discardIncompleteTail) {
-        discardIncompleteTail = false;
-        resetPhysicalLine();
-        return;
-      }
-      if (!oversized && partBytes > 0) {
-        let physical = Buffer.concat([...parts].reverse(), partBytes);
-        if (physical[physical.length - 1] === 13) {
-          physical = physical.subarray(0, -1);
-          dirty = true;
-        }
-        if (physical.length > 0) {
-          try {
-            const raw = physical.toString("utf8");
-            const entry = canonicalTimelineEntry(JSON.parse(raw));
-            const line = entry ? timelineLine(entry) : null;
-            if (line) {
-              if (line.text !== raw) dirty = true;
-              retain(line);
-            } else {
-              dirty = true;
-            }
-          } catch {
-            dirty = true;
-          }
-        } else {
-          dirty = true;
-        }
-      } else if (partBytes === 0 && !oversized) {
-        dirty = true;
-      }
-      resetPhysicalLine();
-    };
-
-    let position = discardIncompleteTail ? stat.size : Math.max(0, stat.size - 1);
-    while (position > 0 && !stop) {
-      const start = Math.max(0, position - chunk.length);
-      const requested = position - start;
-      let count = 0;
-      while (count < requested) {
-        const read = fs.readSync(fd, chunk, count, requested - count, start + count);
-        if (read <= 0) break;
-        count += read;
-      }
-      if (count !== requested) return null;
-      let segmentEnd = count;
-      for (let index = count - 1; index >= 0; index--) {
-        if (chunk[index] !== 10) continue;
-        finishPhysicalLine(chunk.subarray(index + 1, segmentEnd));
-        segmentEnd = index;
-        if (stop) break;
-      }
-      if (!stop && segmentEnd > 0) addPart(chunk.subarray(0, segmentEnd));
-      position = start;
-    }
-    if (!stop && position === 0 && (parts.length > 0 || oversized) && !discardIncompleteTail) {
-      finishPhysicalLine(Buffer.alloc(0));
-    }
-
-    const sentinel = latestEvictedBarrier as TimelineLine | null;
-    if (sentinel && !suffixHasBarrier) {
-      while (newest.length > 0 && sentinel.bytes + retainedBytes > TIMELINE_MAX_BYTES) {
-        retainedBytes -= newest.pop()!.bytes;
-      }
-    }
-    const chronological = newest.reverse();
-    const lines = sentinel && !suffixHasBarrier
-      ? [sentinel, ...chronological]
-      : chronological;
-    const totalBytes = sentinel && !suffixHasBarrier
-      ? sentinel.bytes + retainedBytes
-      : retainedBytes;
-    const clean = !dirty && !overflowed && Number(source.size) === totalBytes;
-    return { lines, totalBytes, clean, stat: source };
+    if (!stat.isFile()) return onError;
+    return fn(fd, stat.size, source);
   } catch {
-    return null;
+    return onError;
   } finally {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch {  }
+      try { fs.closeSync(fd); } catch { }
     }
   }
+}
+
+export function scanTimelineFileWithStatus(filePath: string): ScannedTimelineFile | null {
+  return withReadableRegularFile<ScannedTimelineFile | null>(
+    filePath,
+    { lines: [], totalBytes: 0, clean: true, stat: null },
+    null,
+    (fd, size, source) => {
+      const newest: TimelineLine[] = [];
+      let retainedBytes = 0;
+      let overflowed = false;
+      let suffixHasBarrier = false;
+      let latestEvictedBarrier: TimelineLine | null = null;
+      let dirty = false;
+
+      const ok = scanPhysicalLinesBackward(fd, size, TIMELINE_READ_CHUNK_BYTES, (event) => {
+        if (event.kind !== "line") {
+          dirty = true;
+          return true;
+        }
+        if (event.hadCr) dirty = true;
+        try {
+          const raw = event.buf.toString("utf8");
+          const entry = canonicalTimelineEntry(JSON.parse(raw));
+          const line = entry ? timelineLine(entry) : null;
+          if (!line) { dirty = true; return true; }
+          if (line.text !== raw) dirty = true;
+          if (!overflowed && retainedBytes + line.bytes <= TIMELINE_MAX_BYTES) {
+            newest.push(line);
+            retainedBytes += line.bytes;
+            if (line.barrier) suffixHasBarrier = true;
+            return true;
+          }
+          overflowed = true;
+          dirty = true;
+          if (suffixHasBarrier) return false;
+          if (line.barrier) {
+            latestEvictedBarrier = line;
+            return false;
+          }
+        } catch {
+          dirty = true;
+        }
+        return true;
+      });
+      if (!ok) return null;
+
+      const sentinel = latestEvictedBarrier as TimelineLine | null;
+      if (sentinel && !suffixHasBarrier) {
+        while (newest.length > 0 && sentinel.bytes + retainedBytes > TIMELINE_MAX_BYTES) {
+          retainedBytes -= newest.pop()!.bytes;
+        }
+      }
+      const chronological = newest.reverse();
+      const lines = sentinel && !suffixHasBarrier
+        ? [sentinel, ...chronological]
+        : chronological;
+      const totalBytes = sentinel && !suffixHasBarrier
+        ? sentinel.bytes + retainedBytes
+        : retainedBytes;
+      const clean = !dirty && !overflowed && Number(source.size) === totalBytes;
+      return { lines, totalBytes, clean, stat: source };
+    },
+  );
 }
 
 export function scanTimelineFile(filePath: string): TimelineLine[] | null {
@@ -249,6 +284,79 @@ export interface ReadRecentOptions {
  * filename (date) and append order within each file. This is the input the pure
  * resume helper consumes; it does NOT read files itself.
  */
+function visitTimelineFileBackward(
+  filePath: string,
+  visitor: (entry: ContextTimelineEntry) => boolean,
+): "done" | "continue" | "overflow" {
+  let fedAny = false;
+  const outcome = withReadableRegularFile<"done" | "continue" | "overflow" | "error">(
+    filePath,
+    "continue",
+    "error",
+    (fd, size) => {
+      if (size === 0) return "continue";
+      let retainedBytes = 0;
+      let status: "done" | "continue" | "overflow" = "continue";
+      const ok = scanPhysicalLinesBackward(fd, size, RESUME_INITIAL_CHUNK_BYTES, (event) => {
+        if (event.kind !== "line") return true;
+        try {
+          const entry = canonicalTimelineEntry(JSON.parse(event.buf.toString("utf8")));
+          if (entry) {
+            const entryBytes = entry.system
+              ? Buffer.byteLength(JSON.stringify(entry), "utf8") + 1
+              : event.buf.length + 1;
+            if (retainedBytes + entryBytes > TIMELINE_MAX_BYTES) {
+              status = "overflow";
+              return false;
+            }
+            retainedBytes += entryBytes;
+            fedAny = true;
+            if (visitor(entry)) {
+              status = "done";
+              return false;
+            }
+          }
+        } catch {
+          /* skip corrupt line, matching scanTimelineFileWithStatus */
+        }
+        return true;
+      });
+      return ok ? status : "overflow";
+    },
+  );
+  if (outcome === "error") return fedAny ? "overflow" : "continue";
+  return outcome;
+}
+
+export function resolveRecentSessionFromDir<T>(
+  timelineDir: string,
+  createScanner: () => { feed(entry: ContextTimelineEntry): boolean; finish(): T },
+  opts: ReadRecentOptions = {},
+): T {
+  const scanner = createScanner();
+  if (timelineDirectoryState(timelineDir) !== "safe") return scanner.finish();
+  const now = opts.now ?? new Date();
+  const maxDays = opts.maxDays ?? 7;
+  const filenames = recentFilenames(maxDays, now);
+  for (let i = 0; i < filenames.length; i++) {
+    const filePath = join(timelineDir, filenames[i]!);
+    const outcome = visitTimelineFileBackward(filePath, (entry) => scanner.feed(entry));
+    if (outcome === "done") return scanner.finish();
+    if (outcome === "overflow") {
+      // File exceeded TIMELINE_MAX_BYTES without settling: fall back to exact full scan.
+      const fallbackScanner = createScanner();
+      for (let j = 0; j < filenames.length; j++) {
+        const rows = readJsonl(join(timelineDir, filenames[j]!));
+        for (let k = rows.length - 1; k >= 0; k--) {
+          if (fallbackScanner.feed(rows[k]!)) return fallbackScanner.finish();
+        }
+      }
+      return fallbackScanner.finish();
+    }
+  }
+  return scanner.finish();
+}
+
 export function readRecentEntries(timelineDir: string, opts: ReadRecentOptions = {}): ContextTimelineEntry[] {
   if (timelineDirectoryState(timelineDir) !== "safe") return [];
   const now = opts.now ?? new Date();

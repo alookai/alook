@@ -6,7 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { createTimelineRecorder } from "./recorder";
 import type { TimelineRecorderLike, TimelineTurnOwner } from "./recorder";
-import { createTimelineEntry, filenameForDate, readRecentEntries, TIMELINE_MAX_BYTES } from "./timeline";
+import { createTimelineEntry, filenameForDate, readRecentEntries, resolveResumableSession, TIMELINE_MAX_BYTES } from "./timeline";
 import { acquireLock, lockPathFor, releaseLock } from "./filelock";
 import type { Message } from "../server/contract";
 
@@ -833,5 +833,121 @@ describe("createTimelineRecorder session and filesystem safety", () => {
     recorder.forgetSession("a");
 
     expect(fs.readdirSync(outside)).toEqual([]);
+  });
+
+  it("short-circuits fullBarrier without reading day files and resolves multi-day newest-first sessions", () => {
+    const dir = mkDir();
+    const dayToday = new Date("2026-08-29T10:00:00Z");
+    fs.writeFileSync(
+      path.join(dir, "2026-08-27.jsonl"),
+      JSON.stringify({ session_id: "sess-from-2d-ago", messages: [], agent_responses: [], provider: "claude" }) + "\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, "2026-08-29.jsonl"),
+      JSON.stringify({ system: { type: "commit", time: dayToday.toISOString(), no: 1 } }) + "\n"
+      + JSON.stringify({ session_id: "sess-other-provider", messages: [], agent_responses: [], provider: "codex" }) + "\n",
+    );
+    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: () => dayToday });
+    expect(recorder.resolveResumeSession("a", "claude")).toEqual({
+      kind: "session",
+      sessionId: "sess-from-2d-ago",
+      stalledSessionId: null,
+      fencedSessionId: null,
+    });
+
+    // After forgetSession writes fullBarrier, resume resolves to barrier even if today's file is absent/unreadable
+    recorder.forgetSession("a", "reset_session");
+    fs.unlinkSync(path.join(dir, "2026-08-29.jsonl"));
+    expect(recorder.resolveResumeSession("a", "claude")).toEqual({
+      kind: "barrier",
+      type: "reset_session",
+      forgottenSessionId: null,
+      fencedSessionId: null,
+    });
+  });
+
+  it("handles UTF-8 & CRLF splits across 8 KiB chunks, empty/incomplete/oversized lines, canonical system overflow, and mid-read short reads", () => {
+    const dayToday = new Date("2026-08-29T10:00:00Z");
+    const makeRec = (dir: string) =>
+      createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: () => dayToday });
+
+    // 1. Multi-byte UTF-8 + CRLF split across 8 KiB chunk boundary + incomplete tail + oversized line skipped
+    const dir1 = mkDir();
+    const utf8SessionId = `sess-utf8-\u00e9-\u20ac-\ud83d\ude80`;
+    const targetLine = JSON.stringify({
+      session_id: utf8SessionId,
+      messages: [{ from: "gus#1813", text: "\u00e9\u20ac\ud83d\ude80".repeat(600) }],
+      agent_responses: ["ok-\u20ac-\ud83d\ude80".repeat(200)],
+      provider: "claude",
+    }) + "\r\n";
+    const tailLine = JSON.stringify({
+      session_id: "sess-other-provider-tail",
+      messages: [{ from: "gus#1813", text: "a".repeat(7_600) }],
+      agent_responses: [],
+      provider: "codex",
+    }) + "\r\n";
+    const oversizedLine = JSON.stringify({
+      session_id: "sess-oversized",
+      messages: [{ from: "gus#1813", text: "z".repeat(TIMELINE_MAX_BYTES + 128) }],
+      agent_responses: [],
+      provider: "claude",
+    }) + "\n";
+    fs.writeFileSync(path.join(dir1, "2026-08-29.jsonl"), targetLine + oversizedLine + tailLine + "{\"incomplete\":", "utf8");
+    expect(makeRec(dir1).resolveResumeSession("a", "claude").kind).toBe("session");
+    expect(makeRec(dir1).resumeSessionId("a", "claude")).toBe(utf8SessionId);
+
+    // 2. Empty file -> kind "none"
+    const dirEmpty = mkDir();
+    fs.writeFileSync(path.join(dirEmpty, "2026-08-29.jsonl"), "");
+    expect(makeRec(dirEmpty).resolveResumeSession("a", "claude")).toEqual({
+      kind: "none",
+      stalledSessionId: null,
+      fencedSessionId: null,
+    });
+
+    // 3. Compact system commit rows: < TIMELINE_MAX_BYTES raw but > TIMELINE_MAX_BYTES canonical -> matches full scan ("none")
+    const dirSys = mkDir();
+    const oldSessionLine = JSON.stringify({ session_id: "sess-evicted", messages: [], agent_responses: [], provider: "claude" }) + "\n";
+    const compactCommit = "{\"system\":{\"type\":\"commit\",\"time\":\"2026-08-29T10:00:00.000Z\",\"no\":1}}\n";
+    // Raw ~64B, canonical ~120B (adds session_id/messages/agent_responses): 11,500 rows = ~736 KiB raw, ~1.38 MiB canonical
+    const commitsPayload = compactCommit.repeat(11_500);
+    expect(Buffer.byteLength(oldSessionLine + commitsPayload, "utf8")).toBeLessThan(TIMELINE_MAX_BYTES);
+    fs.writeFileSync(path.join(dirSys, "2026-08-29.jsonl"), oldSessionLine + commitsPayload, "utf8");
+    const expectedSys = resolveResumableSession(readRecentEntries(dirSys, { now: dayToday }), "claude");
+    expect(expectedSys.kind).toBe("none");
+    expect(makeRec(dirSys).resolveResumeSession("a", "claude")).toEqual(expectedSys);
+
+    // 4. Multi-chunk file (> 8 KiB) with reset_session barrier in earlier chunk and mid-read short read (readSync -> 0) falls back cleanly
+    const dirShort = mkDir();
+    fs.writeFileSync(
+      path.join(dirShort, "2026-08-28.jsonl"),
+      JSON.stringify({ session_id: "sess-before-barrier", messages: [], agent_responses: [], provider: "claude" }) + "\n",
+    );
+    const barrierLine = JSON.stringify({ system: { type: "reset_session", time: dayToday.toISOString() } }) + "\n";
+    const fillerCommit = JSON.stringify({ system: { type: "commit", time: dayToday.toISOString(), no: 1 } }) + "\n";
+    const paddedTail = JSON.stringify({ session_id: "sess-other", messages: [{ from: "u", text: "x".repeat(9_000) }], agent_responses: [], provider: "codex" }) + "\n";
+    fs.writeFileSync(path.join(dirShort, "2026-08-29.jsonl"), barrierLine + fillerCommit + paddedTail, "utf8");
+    const origReadSync = nodeFs.readSync;
+    let chunkReads = 0;
+    nodeFs.readSync = ((...args: Parameters<typeof nodeFs.readSync>) => {
+      const length = args[3];
+      if (typeof length === "number" && length > 1) {
+        chunkReads += 1;
+        if (chunkReads === 2) return 0; // simulate mid-read short read on second chunk of fast backward pass
+      }
+      return origReadSync(...args);
+    }) as typeof nodeFs.readSync;
+    syncBuiltinESMExports();
+    try {
+      expect(makeRec(dirShort).resolveResumeSession("a", "claude")).toEqual({
+        kind: "barrier",
+        type: "reset_session",
+        forgottenSessionId: null,
+        fencedSessionId: null,
+      });
+    } finally {
+      nodeFs.readSync = origReadSync;
+      syncBuiltinESMExports();
+    }
   });
 });

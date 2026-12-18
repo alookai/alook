@@ -293,4 +293,86 @@ describe("community schedule D1 queries", () => {
     expect(conflict?.status).toBe("completed")
     expect(await listPendingPrivateInboxEventsForBot(batchDb, "bot_1", 10)).toEqual([])
   })
+
+  it("batches latest and range runs across multiple events with exact overlap boundaries", async () => {
+    const baseMs = Date.parse("2026-11-26T10:00:00.000Z")
+    const evA = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Event A",
+      startAtMs: baseMs,
+      durationMinutes: 60,
+      timeZone: "UTC",
+      recurrence: { freq: "daily", interval: 1 },
+      sourceMessageId: "msg_a",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs - 60_000,
+    })
+    const evB = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Event B (no runs)",
+      startAtMs: baseMs + 60_000,
+      durationMinutes: 30,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_b",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs - 60_000,
+    })
+    expect(evA.ok && evB.ok).toBe(true)
+    if (!evA.ok || !evB.ok) return
+
+    // Seed 3 runs for evA: one overlapping fromMs via duration (60m), one inside range, one after range
+    const runTimes = [baseMs - 30 * 60_000, baseMs + 3_600_000, baseMs + 48 * 3_600_000]
+    for (const [idx, ts] of runTimes.entries()) {
+      sqlite.prepare(
+        `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
+         VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, 'msg_a', 'ch_1', 'Event A', '', 'completed', ?, ?)`,
+      ).run(`run_a_${idx}`, evA.event.id, ts, ts, ts)
+    }
+
+    const listed = await listOwnerScheduleEvents(db, "owner_1", {
+      fromMs: baseMs,
+      toMs: baseMs + 24 * 3_600_000,
+    })
+    expect(listed.latestRunByEvent[evA.event.id]?.scheduledAtMs).toBe(runTimes[2])
+    expect(listed.latestRunByEvent[evB.event.id]).toBeNull()
+    expect(listed.runsByEvent[evA.event.id]?.map((r) => r.scheduledAtMs)).toEqual([
+      runTimes[0],
+      runTimes[1],
+    ])
+    expect(listed.runsByEvent[evB.event.id]).toEqual([])
+
+    // !hasRange returns latestRunByEvent without populating runsByEvent, and isolates other owners
+    const noRange = await listOwnerScheduleEvents(db, "owner_1", {})
+    expect(noRange.latestRunByEvent[evA.event.id]?.scheduledAtMs).toBe(runTimes[2])
+    expect(noRange.runsByEvent).toEqual({})
+    expect((await listOwnerScheduleEvents(db, "owner_2", { fromMs: baseMs, toMs: baseMs + 24 * 3_600_000 })).events).toEqual([])
+
+    // RUNS_PER_EVENT_LIMIT (200) truncation + >100 events single json_each bind boundary
+    const insertRun = sqlite.prepare(
+      `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, 'msg_b', 'ch_1', 'Event B', '', 'completed', ?, ?)`,
+    )
+    for (let i = 0; i < 205; i++) {
+      const ts = baseMs + i * 60_000
+      insertRun.run(`run_b_${i}`, evB.event.id, ts, ts, ts)
+    }
+    const insertEvent = sqlite.prepare(
+      `INSERT INTO community_schedule_event (id, owner_user_id, created_by_user_id, title, description, start_at_ms, duration_minutes, time_zone, occurrence_count, next_run_at_ms, source_message_id, source_channel_id, version, created_at_ms, updated_at_ms)
+       VALUES (?, 'owner_1', 'bot_1', ?, '', ?, 30, 'UTC', 0, ?, 'msg_x', 'ch_1', 1, ?, ?)`,
+    )
+    for (let i = 0; i < 105; i++) {
+      insertEvent.run(`sch_bulk_${i}`, `Bulk ${i}`, baseMs + i * 1_000, baseMs + i * 1_000, baseMs, baseMs)
+    }
+    const bulkListed = await listOwnerScheduleEvents(db, "owner_1", {
+      fromMs: baseMs,
+      toMs: baseMs + 300 * 60_000,
+    })
+    expect(bulkListed.events.length).toBe(107)
+    expect(bulkListed.runsByEvent[evB.event.id]).toHaveLength(200)
+    expect(bulkListed.runsByEvent[evB.event.id]?.[0]?.scheduledAtMs).toBe(baseMs)
+    expect(bulkListed.latestRunByEvent[evB.event.id]?.scheduledAtMs).toBe(baseMs + 204 * 60_000)
+  })
 })

@@ -576,14 +576,7 @@ export async function getMessageSurfaceAccessContext(
     parentBotDefaultPermission: parentChannel.botDefaultPermission,
     anchorCategoryPrivate: anchorCategory.private,
     selfAccessId: selfAccess.id,
-    selfPermRelation: sql<string | null>`(
-      select ${communityChannelMember.relation} from ${communityChannelMember}
-      where ${communityChannelMember.channelId} = ${anchorChannelIdExpr}
-        and ${communityChannelMember.userId} = ${userId}
-        and ${communityChannelMember.relation} in ('poster', 'perm_read', 'perm_none')
-      order by case ${communityChannelMember.relation} when 'perm_none' then 0 when 'perm_read' then 1 else 2 end
-      limit 1
-    )`,
+    selfPermRelation: channelPermissionOverrideSql(anchorChannelIdExpr, userId),
     selfIsBot: selfUser.isBot,
     selfOwnerUserId: selfUser.ownerUserId,
     botOwnerHideMyBots: botOwnerMember.hideMyBots,
@@ -2184,6 +2177,7 @@ export async function resolveChannelAccessContext(
 // ---------------------------------------------------------------------------
 
 import {
+  channelPermissionOverrideSql,
   listChannelPosters,
   MAX_CHANNEL_POSTERS_LIMIT,
 } from "./channel-posters";

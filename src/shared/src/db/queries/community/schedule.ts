@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, gt, isNotNull, lt, lte } from "drizzle-orm"
+import { and, asc, desc, eq, getTableColumns, gt, isNotNull, lt, lte, sql } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
-import { runBatchDynamic } from "../../batch"
+import { runBatch, runBatchDynamic } from "../../batch"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
 import {
@@ -173,54 +173,77 @@ export async function listOwnerScheduleEvents(
     return { events, runsByEvent, latestRunByEvent }
   }
 
-  const statements: BatchItem<"sqlite">[] = []
-  const slots: Array<{ eventId: string; latestIdx: number; rangeIdx: number }> = []
-  for (const event of events) {
-    const latestIdx = statements.length
-    statements.push(
-      db
-        .select()
-        .from(communityScheduleRun)
-        .where(eq(communityScheduleRun.eventId, event.id))
-        .orderBy(desc(communityScheduleRun.scheduledAtMs))
-        .limit(1),
+  const encodedEventIds = JSON.stringify(events.map((event) => event.id))
+  const latestEventId = sql<string>`CAST(latest_event.value AS TEXT)`
+  const latestByEvent = db
+    .select({
+      eventId: latestEventId.as("latest_event_id"),
+      maxScheduledAtMs: sql<number | null>`(
+        SELECT MAX(latest_r.scheduled_at_ms)
+        FROM ${communityScheduleRun} AS latest_r
+        WHERE latest_r.event_id = ${latestEventId}
+      )`.as("max_scheduled_at_ms"),
+    })
+    .from(sql`json_each(${encodedEventIds}) AS latest_event`)
+    .as("latest_schedule_runs")
+
+  const scheduleRunColumns = getTableColumns(communityScheduleRun)
+
+  const latestRunsQuery = db
+    .select(scheduleRunColumns)
+    .from(latestByEvent)
+    .innerJoin(
+      communityScheduleRun,
+      and(
+        eq(communityScheduleRun.eventId, latestByEvent.eventId),
+        eq(communityScheduleRun.scheduledAtMs, latestByEvent.maxScheduledAtMs),
+      ),
     )
-    let rangeIdx = -1
-    if (hasRange) {
-      const durationMs = event.durationMinutes * 60_000
-      rangeIdx = statements.length
-      statements.push(
-        db
-          .select()
-          .from(communityScheduleRun)
-          .where(
-            and(
-              eq(communityScheduleRun.eventId, event.id),
-              gt(communityScheduleRun.scheduledAtMs, opts.fromMs! - durationMs),
-              lt(communityScheduleRun.scheduledAtMs, opts.toMs!),
-            ),
-          )
-          .orderBy(asc(communityScheduleRun.scheduledAtMs))
-          .limit(RUNS_PER_EVENT_LIMIT),
-      )
-    }
-    slots.push({ eventId: event.id, latestIdx, rangeIdx })
+
+  for (const event of events) {
+    latestRunByEvent[event.id] = null
+    if (hasRange) runsByEvent[event.id] = []
   }
 
-  const MAX_BATCH_STATEMENTS = 100
-  const batchResults: unknown[] = []
-  for (let offset = 0; offset < statements.length; offset += MAX_BATCH_STATEMENTS) {
-    const slice = statements.slice(offset, offset + MAX_BATCH_STATEMENTS)
-    const part = await runBatchDynamic(db, slice)
-    batchResults.push(...part)
-  }
-  for (const slot of slots) {
-    const latestRows = batchResults[slot.latestIdx] as Array<typeof communityScheduleRun.$inferSelect>
-    latestRunByEvent[slot.eventId] = latestRows[0] ? mapRunRow(latestRows[0]) : null
-    if (slot.rangeIdx >= 0) {
-      const rangeRows = batchResults[slot.rangeIdx] as Array<typeof communityScheduleRun.$inferSelect>
-      runsByEvent[slot.eventId] = rangeRows.map(mapRunRow)
+  let latestRows: Array<typeof communityScheduleRun.$inferSelect>
+  if (!hasRange) {
+    latestRows = await latestRunsQuery
+  } else {
+    const rangeTargetsJson = JSON.stringify(
+      events.map((event) => [event.id, opts.fromMs! - event.durationMinutes * 60_000]),
+    )
+    const rangeEventId = sql<string>`CAST(json_extract(range_target.value, '$[0]') AS TEXT)`
+    const rangeMinScheduledAtMs = sql<number>`CAST(json_extract(range_target.value, '$[1]') AS INTEGER)`
+    const rankedRangeRuns = db
+      .select({
+        ...scheduleRunColumns,
+        rn: sql<number>`ROW_NUMBER() OVER (PARTITION BY ${communityScheduleRun.eventId} ORDER BY ${communityScheduleRun.scheduledAtMs} ASC)`.as("rn"),
+      })
+      .from(sql`json_each(${rangeTargetsJson}) AS range_target`)
+      .innerJoin(
+        communityScheduleRun,
+        and(
+          eq(communityScheduleRun.eventId, rangeEventId),
+          gt(communityScheduleRun.scheduledAtMs, rangeMinScheduledAtMs),
+          lt(communityScheduleRun.scheduledAtMs, opts.toMs!),
+        ),
+      )
+      .as("ranked_schedule_runs")
+
+    const rangeRunsQuery = db
+      .select()
+      .from(rankedRangeRuns)
+      .where(lte(rankedRangeRuns.rn, RUNS_PER_EVENT_LIMIT))
+      .orderBy(asc(rankedRangeRuns.eventId), asc(rankedRangeRuns.scheduledAtMs))
+
+    const [batchedLatest, rangeRows] = await runBatch(db, [latestRunsQuery, rangeRunsQuery])
+    latestRows = batchedLatest
+    for (const row of rangeRows) {
+      runsByEvent[row.eventId]?.push(mapRunRow(row))
     }
+  }
+  for (const row of latestRows) {
+    latestRunByEvent[row.eventId] = mapRunRow(row)
   }
 
   return { events, runsByEvent, latestRunByEvent }

@@ -14,12 +14,10 @@
  * agent_responses, provider}` — no task id / datetime / status / pid.
  */
 import {
-  readRecentEntries,
   readResumeControlState,
   updateResumeControlState,
   createTimelineEntry,
   createSystemEntry,
-  resolveResumableSession,
   appendTrackedEntry,
   updateTrackedEntry,
   refreshTimelineEntryHandle,
@@ -28,6 +26,8 @@ import {
   TIMELINE_MAX_AGENT_RESPONSES,
   prepareTimelineDirectory,
 } from "./timeline.js";
+import { resolveRecentSessionFromDir } from "./timeline-io.js";
+import { createResumableSessionScanner } from "./timeline-resume.js";
 import type {
   ResumeSessionResolution,
   TimelineEntryHandle,
@@ -202,12 +202,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
   const sessionByAgent = new Map<string, string>();
   const resolveForAgent = (agentId: string, provider: string | null): ResumeSessionResolution => {
     const dir = dirFor(agentId);
-    const recent = resolveResumableSession(
-      readRecentEntries(dir, { now: now() }),
-      provider ?? undefined,
-    );
     const control = readResumeControlState(dir);
-    if (control.kind === "missing") return recent;
     if (control.kind === "invalid") {
       return {
         kind: "barrier",
@@ -216,15 +211,21 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         fencedSessionId: null,
       };
     }
-    const { attemptedSessionId, fencedSessionId, fullBarrier } = control.state;
-    if (fullBarrier !== null) {
+    if (control.kind === "state" && control.state.fullBarrier !== null) {
       return {
         kind: "barrier",
-        type: fullBarrier,
+        type: control.state.fullBarrier,
         forgottenSessionId: null,
-        fencedSessionId,
+        fencedSessionId: control.state.fencedSessionId,
       };
     }
+    const recent = resolveRecentSessionFromDir(
+      dir,
+      () => createResumableSessionScanner(provider ?? undefined),
+      { now: now() },
+    );
+    if (control.kind === "missing") return recent;
+    const { attemptedSessionId, fencedSessionId } = control.state;
     if (recent.kind === "session") {
       return {
         kind: "session",

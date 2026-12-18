@@ -686,6 +686,42 @@ type WakeCandidate = {
   runtimeConfigRevision: number;
 };
 
+const BOT_WAKE_COLUMNS = {
+  name: user.name,
+  discriminator: user.discriminator,
+  ownerUserId: user.ownerUserId,
+  isBot: user.isBot,
+  deletedAt: user.deletedAt,
+  machineId: communityBotBinding.machineId,
+  runtime: communityBotBinding.runtime,
+  modelName: communityBotBinding.modelName,
+  reasoningEffort: communityBotBinding.reasoningEffort,
+  runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
+};
+
+function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
+  name: TName;
+  discriminator: string;
+  ownerUserId: string | null;
+  machineId: string;
+  runtime: string;
+  modelName: string | null;
+  reasoningEffort: ReasoningEffort | null;
+  runtimeConfigRevision: number | null;
+}) {
+  return {
+    botUserId,
+    name: r.name,
+    discriminator: r.discriminator,
+    ownerUserId: r.ownerUserId ?? null,
+    machineId: r.machineId,
+    runtime: r.runtime,
+    modelName: r.modelName ?? null,
+    reasoningEffort: r.reasoningEffort ?? null,
+    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+  };
+}
+
 export async function findWakeCandidates(
   db: Database,
   opts: {
@@ -701,17 +737,8 @@ export async function findWakeCandidates(
   const rows = await db
     .select({
       botUserId: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      ownerUserId: user.ownerUserId,
-      isBot: user.isBot,
-      deletedAt: user.deletedAt,
+      ...BOT_WAKE_COLUMNS,
       instruction: communityUserProfile.aboutMe,
-      machineId: communityBotBinding.machineId,
-      runtime: communityBotBinding.runtime,
-      modelName: communityBotBinding.modelName,
-      reasoningEffort: communityBotBinding.reasoningEffort,
-      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
       lastReadSeq: communityReadState.lastReadSeq,
     })
     .from(communityBotBinding)
@@ -727,27 +754,9 @@ export async function findWakeCandidates(
 
   return rows
     .filter((r) => r.isBot && r.deletedAt === null && (r.lastReadSeq ?? 0) < opts.newSeq)
-    .map((r) => ({
-      botUserId: r.botUserId,
-      name: r.name,
-      discriminator: r.discriminator,
-      ownerUserId: r.ownerUserId ?? null,
-      instruction: r.instruction ?? "",
-      machineId: r.machineId,
-      runtime: r.runtime,
-      modelName: r.modelName ?? null,
-      reasoningEffort: r.reasoningEffort ?? null,
-      runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
-    }));
+    .map((r) => ({ ...toWakeBotFields(r.botUserId, r), instruction: r.instruction ?? "" }));
 }
 
-/**
- * Discriminated bot-state lookup for the unread-wake rebuild path
- * (`buildUnreadWakeCommand`). A single D1 hit that distinguishes exactly why
- * a bot isn't wake-able (missing / soft-deleted / no machine binding) from
- * the happy path — the caller `ack()`s the queue item for every non-`ready`
- * state, never `retry()`s a permanent miss.
- */
 export type BotWakeContext =
   | { state: "bot_missing" }
   | { state: "bot_deleted" }
@@ -766,43 +775,31 @@ export type BotWakeContext =
       ownerUserId: string | null;
     };
 
-export async function getBotWakeContext(db: Database, botUserId: string): Promise<BotWakeContext> {
+export async function getBotWakeContexts(
+  db: Database,
+  botUserIds: readonly string[],
+): Promise<Map<string, BotWakeContext>> {
+  const uniqueIds = [...new Set(botUserIds.filter((id) => id.length > 0))];
+  const result = new Map<string, BotWakeContext>(uniqueIds.map((id) => [id, { state: "bot_missing" }]));
+  if (uniqueIds.length === 0) return result;
   const rows = await db
-    .select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      isBot: user.isBot,
-      deletedAt: user.deletedAt,
-      ownerUserId: user.ownerUserId,
-      machineId: communityBotBinding.machineId,
-      runtime: communityBotBinding.runtime,
-      modelName: communityBotBinding.modelName,
-      reasoningEffort: communityBotBinding.reasoningEffort,
-      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
-      isActive: communityBotBinding.isActive,
-    })
+    .select({ id: user.id, ...BOT_WAKE_COLUMNS, isActive: communityBotBinding.isActive })
     .from(user)
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
-    .where(eq(user.id, botUserId))
-    .limit(1);
-  const r = rows[0];
-  if (!r || !r.isBot) return { state: "bot_missing" };
-  if (r.deletedAt) return { state: "bot_deleted" };
-  if (!r.machineId || !r.runtime) return { state: "bot_unbound" };
-  if (!r.isActive) return { state: "bot_inactive" };
-  return {
-    state: "ready",
-    botUserId: r.id,
-    name: r.name,
-    discriminator: r.discriminator,
-    machineId: r.machineId,
-    runtime: r.runtime,
-    modelName: r.modelName ?? null,
-    reasoningEffort: r.reasoningEffort ?? null,
-    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
-    ownerUserId: r.ownerUserId,
-  };
+    .where(uniqueIds.length === 1 ? eq(user.id, uniqueIds[0]!) : inArray(user.id, jsonTextSet(db, uniqueIds)))
+    .limit(uniqueIds.length);
+  for (const r of rows) {
+    if (!r.isBot) continue;
+    if (r.deletedAt) result.set(r.id, { state: "bot_deleted" });
+    else if (!r.machineId || !r.runtime) result.set(r.id, { state: "bot_unbound" });
+    else if (!r.isActive) result.set(r.id, { state: "bot_inactive" });
+    else result.set(r.id, { state: "ready", ...toWakeBotFields(r.id, { ...r, machineId: r.machineId, runtime: r.runtime }) });
+  }
+  return result;
+}
+
+export async function getBotWakeContext(db: Database, botUserId: string): Promise<BotWakeContext> {
+  return (await getBotWakeContexts(db, [botUserId])).get(botUserId) ?? { state: "bot_missing" };
 }
 
 export async function listBotsForMachine(

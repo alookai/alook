@@ -7,7 +7,7 @@ import {
   createPreparedInternalBrowserBroadcastRequest,
   prepareInternalBrowserBroadcastPayload,
 } from "../internal-user-broadcast"
-import { settleInBatches, settleWithConcurrency } from "../settle-in-batches"
+import { settleWithConcurrency } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 
 const ROOM_HOP_MAX_RECIPIENTS = 399
@@ -311,11 +311,19 @@ async function scheduleScopeRoomAlarm(context: WsDurableContext, room: ScopeRoom
   } catch { }
 }
 
-function partitionRelayHop0<T>(
+function partitionRelay<T>(
   items: readonly T[],
   maxPerHop: number,
+  hop: number,
+  directCap = maxPerHop,
 ): { direct: readonly T[]; relayChunks: Array<{ hop: number; items: readonly T[] }> } {
-  if (items.length <= maxPerHop) return { direct: items, relayChunks: [] }
+  if (items.length <= directCap) return { direct: items, relayChunks: [] }
+  if (hop > 0) {
+    return {
+      direct: items.slice(0, maxPerHop),
+      relayChunks: hop < MAX_RELAY_HOPS ? [{ hop: hop + 1, items: items.slice(maxPerHop) }] : [],
+    }
+  }
   const maxTotalSubrequests = maxPerHop + 1
   let relayCount = Math.min(MAX_RELAY_HOPS, Math.ceil((items.length - maxPerHop) / maxPerHop))
   while (relayCount < MAX_RELAY_HOPS && (maxTotalSubrequests - relayCount) + relayCount * maxPerHop < items.length) {
@@ -385,14 +393,7 @@ export async function fanOutToRecipientsWithRelay(
   hop = 0,
 ): Promise<number> {
   if (recipients.length === 0) return 0
-  const { direct, relayChunks } = hop === 0
-    ? partitionRelayHop0(recipients, ROOM_HOP_MAX_RECIPIENTS)
-    : {
-        direct: recipients.slice(0, ROOM_HOP_MAX_RECIPIENTS),
-        relayChunks: recipients.length > ROOM_HOP_MAX_RECIPIENTS && hop < MAX_RELAY_HOPS
-          ? [{ hop: hop + 1, items: recipients.slice(ROOM_HOP_MAX_RECIPIENTS) }]
-          : [],
-      }
+  const { direct, relayChunks } = partitionRelay(recipients, ROOM_HOP_MAX_RECIPIENTS, hop)
   let preparedPayload: ReturnType<typeof prepareInternalBrowserBroadcastPayload>
   try {
     preparedPayload = prepareInternalBrowserBroadcastPayload(payload)
@@ -436,14 +437,7 @@ export async function checkHumansOnlineWithRelay(
   hop = 0,
 ): Promise<string[]> {
   if (userIds.length === 0) return []
-  const { direct, relayChunks } = hop === 0
-    ? partitionRelayHop0(userIds, ROOM_HOP_MAX_RECIPIENTS)
-    : {
-        direct: userIds.slice(0, ROOM_HOP_MAX_RECIPIENTS),
-        relayChunks: userIds.length > ROOM_HOP_MAX_RECIPIENTS && hop < MAX_RELAY_HOPS
-          ? [{ hop: hop + 1, items: userIds.slice(ROOM_HOP_MAX_RECIPIENTS) }]
-          : [],
-      }
+  const { direct, relayChunks } = partitionRelay(userIds, ROOM_HOP_MAX_RECIPIENTS, hop)
 
   const directPromise = settleWithConcurrency(direct, async (memberId) => {
     const doId = context.env.WS_DO.idFromName("user:" + memberId)
@@ -531,12 +525,16 @@ export async function checkBatchPresenceTargetsWithRelay(
   },
 ): Promise<BatchPresenceHopResult> {
   const hop = options.hop ?? 0
-  const direct = userIds.slice(0, BATCH_PRESENCE_HOP_MAX_TARGETS)
-  const remainder = userIds.slice(BATCH_PRESENCE_HOP_MAX_TARGETS)
+  const { direct, relayChunks } = partitionRelay(
+    userIds,
+    BATCH_PRESENCE_HOP_MAX_TARGETS - 1,
+    hop,
+    BATCH_PRESENCE_HOP_MAX_TARGETS,
+  )
 
   let active = 0
   let maxActive = 0
-  const results = await settleInBatches(direct, async (id) => {
+  const directPromise = settleWithConcurrency(direct, async (id) => {
     active += 1
     maxActive = Math.max(maxActive, active)
     try {
@@ -545,6 +543,27 @@ export async function checkBatchPresenceTargetsWithRelay(
       active -= 1
     }
   }, options.batchSize)
+
+  const relayPromises = relayChunks.map(async (chunk): Promise<{ ok: true; data: Partial<BatchPresenceHopResult> } | { ok: false; kind: "non-ok" | "throw"; count: number }> => {
+    try {
+      const relayId = env.WS_DO.idFromName(relayBatchPresenceRoomDoName(chunk.hop))
+      const relayStub = env.WS_DO.get(relayId)
+      const resp = await relayStub.fetch(new Request("http://internal/room/relay-batch-presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userIds: chunk.items, hop: chunk.hop }),
+      }))
+      if (resp.ok) {
+        return { ok: true, data: await resp.json() as Partial<BatchPresenceHopResult> }
+      }
+      void resp.body?.cancel?.().catch?.(() => {})
+      return { ok: false, kind: "non-ok", count: chunk.items.length }
+    } catch {
+      return { ok: false, kind: "throw", count: chunk.items.length }
+    }
+  })
+
+  const [results, relayResults] = await Promise.all([directPromise, Promise.all(relayPromises)])
 
   const online: string[] = []
   const offline: string[] = []
@@ -580,59 +599,31 @@ export async function checkBatchPresenceTargetsWithRelay(
   let resultCount = results.length
   let batchCount = Math.ceil(direct.length / options.batchSize)
 
-  if (remainder.length > 0 && hop < MAX_RELAY_HOPS) {
-    const nextHop = hop + 1
-    const relayId = env.WS_DO.idFromName(relayBatchPresenceRoomDoName(nextHop))
-    const relayStub = env.WS_DO.get(relayId)
-    try {
-      const resp = await relayStub.fetch(new Request("http://internal/room/relay-batch-presence", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userIds: remainder, hop: nextHop }),
-      }))
-      if (resp.ok) {
-        const data = await resp.json() as Partial<BatchPresenceHopResult>
-        if (Array.isArray(data.online)) {
-          for (const id of data.online) {
-            if (typeof id === "string") online.push(id)
-          }
-        }
-        if (Array.isArray(data.offline)) {
-          for (const id of data.offline) {
-            if (typeof id === "string") offline.push(id)
-          }
-        }
-        if (typeof data.staleCount === "number" && Number.isFinite(data.staleCount)) {
-          staleCount += data.staleCount
-        }
-        if (typeof data.failureCount === "number" && Number.isFinite(data.failureCount)) {
-          failureCount += data.failureCount
-        }
-        if (isRecord(data.failureCounts)) {
-          for (const kind of ["throw", "non-ok", "invalid-json", "invalid-body"] as const) {
-            const count = data.failureCounts[kind]
-            if (typeof count === "number" && Number.isFinite(count)) {
-              failureCounts[kind] += count
-            }
-          }
-        }
-        if (typeof data.resultCount === "number" && Number.isFinite(data.resultCount)) {
-          resultCount += data.resultCount
-        }
-        if (typeof data.maxActive === "number" && Number.isFinite(data.maxActive)) {
-          maxActive = Math.max(maxActive, data.maxActive)
-        }
-        if (typeof data.batchCount === "number" && Number.isFinite(data.batchCount)) {
-          batchCount += data.batchCount
-        }
-      } else {
-        failureCount += remainder.length
-        failureCounts["non-ok"] += remainder.length
-      }
-    } catch {
-      failureCount += remainder.length
-      failureCounts.throw += remainder.length
+  const finiteOrZero = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+  const pushStrings = (dest: string[], src: unknown) => {
+    if (!Array.isArray(src)) return
+    for (const id of src) if (typeof id === "string") dest.push(id)
+  }
+
+  for (const relay of relayResults) {
+    if (!relay.ok) {
+      failureCount += relay.count
+      failureCounts[relay.kind] += relay.count
+      continue
     }
+    const { data } = relay
+    pushStrings(online, data.online)
+    pushStrings(offline, data.offline)
+    staleCount += finiteOrZero(data.staleCount)
+    failureCount += finiteOrZero(data.failureCount)
+    if (isRecord(data.failureCounts)) {
+      for (const kind of ["throw", "non-ok", "invalid-json", "invalid-body"] as const) {
+        failureCounts[kind] += finiteOrZero(data.failureCounts[kind])
+      }
+    }
+    resultCount += finiteOrZero(data.resultCount)
+    maxActive = Math.max(maxActive, finiteOrZero(data.maxActive))
+    batchCount += finiteOrZero(data.batchCount)
   }
 
   return {

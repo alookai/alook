@@ -372,6 +372,9 @@
     "key": "src/shared/src/db/queries/community/bot.ts:findWakeCandidates:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot.ts:getBotWakeContexts:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot.ts:publishOwnedBotAvatar:inArray:1"
   },
   {
@@ -702,10 +705,19 @@
     "key": "src/shared/src/db/queries/community/mark.ts:unfollowMarksForUserInChannels:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:canBotsReadWakeScope:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:canBotsReadWakeScope:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getBotCoMemberAudienceSplit:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getVisibleBotCoMemberUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listChannelMemberUserIdsByRelation:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:1"
@@ -763,6 +775,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:buildUnreadMentionScopesAnchorScopedQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mention.ts:listMentionedUserIdsForMessage:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:1"
