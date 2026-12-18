@@ -768,7 +768,7 @@
 
 /* Landing & marketing pages */
 html[data-landing-page] {
-  background-color: var(--app-edge-fade-color, var(--app-startup-background, #faf6ee));
+  background-color: var(--app-startup-background, #faf6ee);
 }
 
 body[data-landing-page] {

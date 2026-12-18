@@ -2,6 +2,14 @@ import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import {
+  type CssDeclaration,
+  findClose as findMatchingDelim,
+  parseCssDecls as parseDeclarations,
+  scanTopLevel,
+  splitTopLevel,
+  stripCssComments,
+} from "./css-scan-utils"
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const TECHNOSTALGIA_COMMUNITY_CSS_PATH = path.join(SRC_ROOT, "components/brand/technostalgia-community.css")
@@ -34,7 +42,6 @@ const LEGACY_UNCOVERED_CSS_ANIMATIONS = [
 type Specificity = readonly [number, number, number]
 type Combinator = " " | ">" | "+" | "~"
 
-interface CssDeclaration { property: string; value: string; important: boolean }
 interface ParsedCssRule { selectors: string[]; mediaStack: string[]; declarations: CssDeclaration[]; order: number }
 interface ParsedCompound {
   tag: string | null
@@ -80,104 +87,6 @@ function listCssFiles(dir: string): string[] {
 
 function relFromSrc(filePath: string): string {
   return `src/${path.relative(SRC_ROOT, filePath).replaceAll("\\", "/")}`
-}
-
-function skipQuoted(text: string, start: number): number {
-  const quote = text[start]
-  let i = start + 1
-  while (i < text.length) {
-    const ch = text[i]
-    if (ch === "\\" && i + 1 < text.length) { i += 2; continue }
-    i += 1
-    if (ch === quote) break
-  }
-  return i
-}
-
-function findMatchingDelim(text: string, openIndex: number, openChar: string, closeChar: string): number {
-  let depth = 1
-  let i = openIndex + 1
-  while (i < text.length && depth > 0) {
-    const ch = text[i]
-    if (ch === '"' || ch === "'") { i = skipQuoted(text, i); continue }
-    if (ch === openChar) depth += 1
-    else if (ch === closeChar) depth -= 1
-    i += 1
-  }
-  return i
-}
-
-// Unified balanced scanner invoking `onTopLevel` only when outside quotes, (), and [].
-// Returning a next index >= i jumps the cursor; returning -1 stops early.
-function scanTopLevel(input: string, start: number, onTopLevel: (index: number, ch: string) => number | void): number {
-  let parenDepth = 0
-  let bracketDepth = 0
-  let i = start
-  while (i < input.length) {
-    const ch = input[i]!
-    if (ch === '"' || ch === "'") { i = skipQuoted(input, i); continue }
-    if (ch === "(") { parenDepth += 1; i += 1; continue }
-    if (ch === ")" && parenDepth > 0) { parenDepth -= 1; i += 1; continue }
-    if (ch === "[") { bracketDepth += 1; i += 1; continue }
-    if (ch === "]" && bracketDepth > 0) { bracketDepth -= 1; i += 1; continue }
-    if (parenDepth === 0 && bracketDepth === 0) {
-      const action = onTopLevel(i, ch)
-      if (action === -1) return i
-      if (typeof action === "number") { i = action; continue }
-    }
-    i += 1
-  }
-  return i
-}
-
-function stripCssComments(css: string): string {
-  let out = ""
-  for (let i = 0; i < css.length; ) {
-    const ch = css[i]!
-    if (ch === '"' || ch === "'") {
-      const next = skipQuoted(css, i)
-      out += css.slice(i, next)
-      i = next
-      continue
-    }
-    if (ch === "/" && css[i + 1] === "*") {
-      const end = css.indexOf("*/", i + 2)
-      out += " "
-      i = end === -1 ? css.length : end + 2
-      continue
-    }
-    out += ch
-    i += 1
-  }
-  return out
-}
-
-function splitTopLevel(input: string, delimiter: string): string[] {
-  const out: string[] = []
-  let start = 0
-  scanTopLevel(input, 0, (i, ch) => {
-    if (ch !== delimiter) return
-    const part = input.slice(start, i).trim()
-    if (part) out.push(part)
-    start = i + 1
-  })
-  const tail = input.slice(start).trim()
-  if (tail) out.push(tail)
-  return out
-}
-
-function parseDeclarations(declBlock: string): CssDeclaration[] {
-  const out: CssDeclaration[] = []
-  for (const item of splitTopLevel(declBlock, ";")) {
-    const idx = item.indexOf(":")
-    if (idx === -1) continue
-    const property = item.slice(0, idx).trim().toLowerCase()
-    const rawValue = item.slice(idx + 1).trim()
-    const important = /\s*!important\s*$/i.test(rawValue)
-    const value = rawValue.replace(/\s*!important\s*$/i, "").trim()
-    if (property) out.push({ property, value, important })
-  }
-  return out
 }
 
 function walkCssBody(

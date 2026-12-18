@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { parseCssDecls, splitTopLevel, stripCssComments } from "./css-scan-utils"
 
 const webRoot = resolve(import.meta.dirname, "../../..")
 
@@ -73,134 +74,9 @@ function collectPrimitiveDarkOverrideViolations(fileLabel: string, sourceText: s
   return violations
 }
 
-function stripCssComments(css: string): string {
-  let out = ""
-  let quote: string | null = null
-  for (let i = 0; i < css.length; i += 1) {
-    const ch = css[i]!
-    const next = css[i + 1]
-    if (quote) {
-      out += ch
-      if (ch === "\\" && i + 1 < css.length) {
-        out += next!
-        i += 1
-      } else if (ch === quote) {
-        quote = null
-      }
-      continue
-    }
-    if (ch === "/" && next === "*") {
-      i += 2
-      while (i < css.length && !(css[i] === "*" && css[i + 1] === "/")) {
-        i += 1
-      }
-      i += 1
-      out += " "
-      continue
-    }
-    if (ch === '"' || ch === "'") quote = ch
-    out += ch
-  }
-  return out
-}
-
-function splitCssSelectorList(selectorList: string): string[] {
-  const out: string[] = []
-  let current = ""
-  let parenDepth = 0
-  let bracketDepth = 0
-  let quote: string | null = null
-
-  for (let i = 0; i < selectorList.length; i += 1) {
-    const ch = selectorList[i]!
-    if (quote) {
-      current += ch
-      if (ch === "\\" && i + 1 < selectorList.length) {
-        current += selectorList[i + 1]!
-        i += 1
-      } else if (ch === quote) {
-        quote = null
-      }
-      continue
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch
-      current += ch
-    } else if (ch === "(") {
-      parenDepth += 1
-      current += ch
-    } else if (ch === ")" && parenDepth > 0) {
-      parenDepth -= 1
-      current += ch
-    } else if (ch === "[") {
-      bracketDepth += 1
-      current += ch
-    } else if (ch === "]" && bracketDepth > 0) {
-      bracketDepth -= 1
-      current += ch
-    } else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
-      const trimmed = current.trim()
-      if (trimmed) out.push(trimmed)
-      current = ""
-    } else {
-      current += ch
-    }
-  }
-  const tail = current.trim()
-  if (tail) out.push(tail)
-  return out
-}
-
 type ParsedCssBlock = {
   selectors: string[]
   declarations: Array<{ property: string; value: string }>
-}
-
-function parseDeclarations(declBlock: string): Array<{ property: string; value: string }> {
-  const out: Array<{ property: string; value: string }> = []
-  let current = ""
-  let parenDepth = 0
-  let quote: string | null = null
-
-  const flush = () => {
-    const idx = current.indexOf(":")
-    if (idx !== -1) {
-      const property = current.slice(0, idx).trim().toLowerCase()
-      const value = current.slice(idx + 1).trim()
-      if (property) out.push({ property, value })
-    }
-    current = ""
-  }
-
-  for (let i = 0; i < declBlock.length; i += 1) {
-    const ch = declBlock[i]!
-    if (quote) {
-      current += ch
-      if (ch === "\\" && i + 1 < declBlock.length) {
-        current += declBlock[i + 1]!
-        i += 1
-      } else if (ch === quote) {
-        quote = null
-      }
-      continue
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch
-      current += ch
-    } else if (ch === "(") {
-      parenDepth += 1
-      current += ch
-    } else if (ch === ")" && parenDepth > 0) {
-      parenDepth -= 1
-      current += ch
-    } else if (ch === ";" && parenDepth === 0) {
-      flush()
-    } else {
-      current += ch
-    }
-  }
-  if (current.trim()) flush()
-  return out
 }
 
 function walkCssBlocks(css: string, parentSelectors: string[] = [], out: ParsedCssBlock[] = []): ParsedCssBlock[] {
@@ -274,7 +150,7 @@ function walkCssBlocks(css: string, parentSelectors: string[] = [], out: ParsedC
       continue
     }
 
-    const selectors = splitCssSelectorList(header)
+    const selectors = splitTopLevel(header, ",")
     const effectiveSelectors =
       parentSelectors.length === 0
         ? selectors
@@ -342,7 +218,7 @@ function walkCssBlocks(css: string, parentSelectors: string[] = [], out: ParsedC
 
     out.push({
       selectors: effectiveSelectors,
-      declarations: parseDeclarations(declBuf),
+      declarations: parseCssDecls(declBuf).map((d) => ({ property: d.property.toLowerCase(), value: d.rawValue })),
     })
     if (nestedBuf.trim()) {
       walkCssBlocks(nestedBuf, effectiveSelectors, out)
