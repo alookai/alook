@@ -68,13 +68,6 @@ function safeParseEmbeds(raw: string | null, messageId: string): unknown | undef
 export type CreateMessageData = {
   id?: string;
   authorId: string;
-  /**
-   * Human authors participate in the account read-state revision contract;
-   * bots intentionally keep their single-machine cursor semantics. The
-   * unified Web funnel passes this explicitly. Low-level/system callers
-   * default to bot so historical bot card writers cannot accidentally mint
-   * human realtime state.
-   */
   authorKind?: "human" | "bot";
   content: string;
   channelId: string;
@@ -82,23 +75,8 @@ export type CreateMessageData = {
   mentionType?: string;
   replyToId?: string;
   embeds?: string;
-  /** Back-reference stamped on friend-approval DM card messages only. */
   friendshipId?: string;
-  /**
-   * Client-supplied idempotency key. When present it is persisted so a resend
-   * carrying the same nonce dedupes on (author_id, client_nonce). NULL/absent =
-   * today's behavior (never deduped). See mutation-idempotency plan.
-   */
   clientNonce?: string;
-  /**
-   * Extra Drizzle statements to commit in the SAME atomic batch as the message
-   * insert (zero new round-trip). The bot-send routes use this to bump the
-   * per-day sent activity rollup for the heatmap; human sends pass nothing. The
-   * statements run only if the message row is written (they share the batch's
-   * all-or-nothing fate — a lost CAS rolls the whole batch back, so a lost race
-   * correctly skips them). This function stays
-   * identity-agnostic: the CALLER decides what to append, not `createMessage`.
-   */
   extraStatements?: unknown[];
   attachmentIds?: string[];
   mentions?: { userId: string; kind: string }[];
@@ -108,35 +86,10 @@ export type CreateMessageData = {
     serverId: string;
     name: string;
   };
-  /**
-   * When `type === "question"`, assignees to index in `community_question_todo`
-   * in the same atomic batch so Inbox Todo queries scan only the viewer's own
-   * assigned questions.
-   */
   questionAssigneeUserIds?: string[];
-  /**
-   * When set alongside `replyToId`, atomically gate the author's
-   * `community_read_state` watermark bump inside the same batch so it advances
-   * only when no other unread peer message (excluding already-answered
-   * `question` cards) remains in the channel.
-   */
   preserveReadStateWhenOtherUnread?: { serverId?: string };
-  /**
-   * When true alongside `replyToId`, mark the author's unread mention/reply
-   * row on `replyToId` as read in the same atomic batch.
-   */
   markReplyMentionRead?: boolean;
-  /**
-   * When true, select the author's user + profile fields inside the same atomic
-   * `db.batch` so callers (such as `POST /messages`) can build the API message
-   * and profile resources without post-insert read-back round-trips.
-   */
   includeAuthorProfile?: boolean;
-  /**
-   * When true, omit the author's `community_read_state` watermark upsert so
-   * system-authored bot cards (e.g. `bot_error` DM alerts) do not advance the
-   * bot's cursor past unread peer messages sent before the bot failed.
-   */
   skipAuthorWatermark?: boolean;
 };
 
@@ -286,86 +239,54 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       lastReadSeq: communityMessage.seq,
       revision: sql<number>`0`.as("revision"),
     };
-    const selected = preserve.serverId
-      ? db
-          .select(baseSelectFields)
-          .from(communityMessage)
-          .leftJoin(
-            existingReadState,
-            and(
-              eq(existingReadState.userId, data.authorId),
-              eq(existingReadState.channelId, data.channelId),
-            ),
-          )
-          .leftJoin(
-            communityServerMember,
-            and(
-              eq(communityServerMember.serverId, preserve.serverId),
-              eq(communityServerMember.userId, data.authorId),
-            ),
-          )
-          .where(
-            and(
-              eq(communityMessage.id, messageId),
-              notExists(
-                db
-                  .select({ one: sql<number>`1` })
-                  .from(otherMsg)
-                  .where(
-                    and(
-                      eq(otherMsg.channelId, data.channelId),
-                      ne(otherMsg.authorId, data.authorId),
-                      ne(otherMsg.id, messageId),
-                      ne(otherMsg.id, data.replyToId),
-                      or(
-                        and(
-                          isNotNull(existingReadState.id),
-                          gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`),
-                        ),
-                        and(
-                          isNull(existingReadState.id),
-                          isNotNull(communityServerMember.id),
-                          gt(otherMsg.createdAt, communityServerMember.joinedAt),
-                        ),
-                      ),
-                      notAnsweredByAuthor,
-                    ),
-                  ),
+    const unreadGuard = preserve.serverId
+      ? or(
+          and(
+            isNotNull(existingReadState.id),
+            gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`),
+          ),
+          and(
+            isNull(existingReadState.id),
+            isNotNull(communityServerMember.id),
+            gt(otherMsg.createdAt, communityServerMember.joinedAt),
+          ),
+        )
+      : gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`);
+    const baseSelect = db
+      .select(baseSelectFields)
+      .from(communityMessage)
+      .leftJoin(
+        existingReadState,
+        and(eq(existingReadState.userId, data.authorId), eq(existingReadState.channelId, data.channelId)),
+      );
+    const joinedSelect = preserve.serverId
+      ? baseSelect.leftJoin(
+          communityServerMember,
+          and(eq(communityServerMember.serverId, preserve.serverId), eq(communityServerMember.userId, data.authorId)),
+        )
+      : baseSelect;
+    const selected = joinedSelect
+      .where(
+        and(
+          eq(communityMessage.id, messageId),
+          notExists(
+            db
+              .select({ one: sql<number>`1` })
+              .from(otherMsg)
+              .where(
+                and(
+                  eq(otherMsg.channelId, data.channelId),
+                  ne(otherMsg.authorId, data.authorId),
+                  ne(otherMsg.id, messageId),
+                  ne(otherMsg.id, data.replyToId),
+                  unreadGuard,
+                  notAnsweredByAuthor,
+                ),
               ),
-            ),
-          )
-          .limit(1)
-      : db
-          .select(baseSelectFields)
-          .from(communityMessage)
-          .leftJoin(
-            existingReadState,
-            and(
-              eq(existingReadState.userId, data.authorId),
-              eq(existingReadState.channelId, data.channelId),
-            ),
-          )
-          .where(
-            and(
-              eq(communityMessage.id, messageId),
-              notExists(
-                db
-                  .select({ one: sql<number>`1` })
-                  .from(otherMsg)
-                  .where(
-                    and(
-                      eq(otherMsg.channelId, data.channelId),
-                      ne(otherMsg.authorId, data.authorId),
-                      ne(otherMsg.id, messageId),
-                      ne(otherMsg.id, data.replyToId),
-                      gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`),
-                      notAnsweredByAuthor,
-                    ),
-                  ),
-              ),
-            ),
-          )
-          .limit(1);
+          ),
+        ),
+      )
+      .limit(1);
 
     return db
       .insert(communityReadState)
@@ -489,25 +410,22 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     .slice(participantStart, participantStart + participantStatements.length)
     .flatMap((rows: Array<{ userId: string }>) => rows.map((row) => row.userId));
   const createdThread = data.forumThread ? { id: data.forumThread.id, name: data.forumThread.name, createdAt: now } : undefined;
-  if (!humanRevision) {
-    const results = (await db.batch(baseStatements as any)) as any[];
-    const updatedChannelMetrics = parseUpdatedChannelMetrics(results[2]);
-    const authorProfile = authorProfileIndex >= 0
-      ? parseInsertedAuthorProfile(results[authorProfileIndex] as AuthorProfileQueryRow[] | undefined)
-      : undefined;
-    return { ...(results[1] as InsertedMessage[])[0]!, ...(authorProfile ? { authorProfile } : {}), ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
-  }
-
   const results = (await db.batch(baseStatements as any)) as any[];
   const msg = (results[1] as InsertedMessage[])[0]!;
   const updatedChannelMetrics = parseUpdatedChannelMetrics(results[2]);
   const authorProfile = authorProfileIndex >= 0
     ? parseInsertedAuthorProfile(results[authorProfileIndex] as AuthorProfileQueryRow[] | undefined)
     : undefined;
-  const revisionRows = results[humanRevisionIndex] as Array<{ revision: number }> | undefined;
-  const revision = revisionRows?.[0]?.revision;
+  const extra = {
+    ...(authorProfile ? { authorProfile } : {}),
+    ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}),
+    joinedParticipantUserIds: joinedParticipants(results),
+    createdThread,
+  };
+  if (!humanRevision) return { ...msg, ...extra };
+  const revision = (results[humanRevisionIndex] as Array<{ revision: number }> | undefined)?.[0]?.revision;
   if (revision === undefined) throw new Error("human author read-state revision missing");
-  return { ...msg, readStateRevision: revision, ...(authorProfile ? { authorProfile } : {}), ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
+  return { ...msg, readStateRevision: revision, ...extra };
 }
 
 const messageProjection = {
@@ -544,6 +462,32 @@ export function parseEmbeds<T extends { id: string; embeds: string | null }>(row
   return { ...rest, embeds: safeParseEmbeds(embeds, row.id) };
 }
 
+function selectListedMessages(db: Database, tag?: string) {
+  const base = db
+    .select(listedMessageProjection)
+    .from(communityMessage)
+    .innerJoin(user, eq(communityMessage.authorId, user.id));
+  return tag
+    ? base.innerJoin(communityMessageTag, and(eq(communityMessageTag.messageId, communityMessage.id), eq(communityMessageTag.tag, tag)))
+    : base;
+}
+
+function messageCursorCondition(cursor: { createdAt: string; id: string }, dir: "lt" | "gt" | "gte") {
+  const isOlder = dir === "lt";
+  const idCmp = dir === "lt"
+    ? lt(communityMessage.id, cursor.id)
+    : dir === "gt"
+      ? gt(communityMessage.id, cursor.id)
+      : or(gt(communityMessage.id, cursor.id), eq(communityMessage.id, cursor.id))!;
+  return and(
+    (isOlder ? lte : gte)(communityMessage.createdAt, cursor.createdAt),
+    or(
+      (isOlder ? lt : gt)(communityMessage.createdAt, cursor.createdAt),
+      and(eq(communityMessage.createdAt, cursor.createdAt), idCmp),
+    )!,
+  )!;
+}
+
 export async function listMessages(
   db: Database,
   opts: {
@@ -554,57 +498,16 @@ export async function listMessages(
   }
 ) {
   const limit = opts.limit ?? DEFAULT_LIMIT;
-
-  const conditions: ReturnType<typeof eq>[] = [
-    eq(communityMessage.channelId, opts.channelId),
-  ];
-
-  if (opts.cursor) {
-    conditions.push(
-      lte(communityMessage.createdAt, opts.cursor.createdAt) as ReturnType<typeof eq>,
-      or(
-        lt(communityMessage.createdAt, opts.cursor.createdAt),
-        and(
-          eq(communityMessage.createdAt, opts.cursor.createdAt),
-          lt(communityMessage.id, opts.cursor.id)
-        )
-      )! as ReturnType<typeof eq>
-    );
-  }
-  const rows = opts.tag
-    ? await db
-      .select(listedMessageProjection)
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .innerJoin(communityMessageTag, and(
-        eq(communityMessageTag.messageId, communityMessage.id),
-        eq(communityMessageTag.tag, opts.tag),
-      ))
-      .where(and(...conditions))
-      .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
-      .limit(limit)
-    : await db
-      .select(listedMessageProjection)
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .where(and(...conditions))
-      .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
-      .limit(limit);
-
+  const where = opts.cursor
+    ? and(eq(communityMessage.channelId, opts.channelId), messageCursorCondition(opts.cursor, "lt"))
+    : eq(communityMessage.channelId, opts.channelId);
+  const rows = await selectListedMessages(db, opts.tag)
+    .where(where)
+    .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
+    .limit(limit);
   return rows.map(parseEmbeds);
 }
 
-/**
- * Windowed page centered on `anchor` — used by the client's "jump to unread"
- * and "jump to reply" flows. Returns the older half (strictly before the
- * anchor, DESC) and the newer half (INCLUSIVE of the anchor, ASC) separately
- * so the caller can encode `hasMoreOlder` / `hasMoreNewer` without re-deriving
- * boundary math.
- *
- * The two halves are fetched in parallel (`Promise.all`) — they share no state
- * beyond the anchor tuple. Each half fetches one extra row past the requested
- * window size to detect a "more available" boundary.
- */
 export async function listMessagesAround(
   db: Database,
   opts: {
@@ -622,86 +525,27 @@ export async function listMessagesAround(
   const limit = opts.limit ?? DEFAULT_LIMIT;
   const olderHalf = Math.ceil(limit / 2);
   const newerHalf = Math.floor(limit / 2);
-
-  const scopeConds: ReturnType<typeof eq>[] = [
-    eq(communityMessage.channelId, opts.channelId),
-  ];
-
-  const olderCond = and(
-    lte(communityMessage.createdAt, opts.anchor.createdAt),
-    or(
-      lt(communityMessage.createdAt, opts.anchor.createdAt),
-      and(
-        eq(communityMessage.createdAt, opts.anchor.createdAt),
-        lt(communityMessage.id, opts.anchor.id)
-      )
-    )
-  )! as ReturnType<typeof eq>;
-
-  const newerCond = and(
-    gte(communityMessage.createdAt, opts.anchor.createdAt),
-    or(
-      gt(communityMessage.createdAt, opts.anchor.createdAt),
-      and(
-        eq(communityMessage.createdAt, opts.anchor.createdAt),
-        // gte via (id > anchor.id OR id = anchor.id) — no ORM `gte` combinator on
-        // text; expressing it as two comparisons is the shortest Drizzle-only path.
-        or(
-          gt(communityMessage.id, opts.anchor.id),
-          eq(communityMessage.id, opts.anchor.id)
-        )!
-      )
-    )
-  )! as ReturnType<typeof eq>;
-
-  const selectOlder = () => db
-      .select(listedMessageProjection)
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
-  const selectNewer = () => db
-      .select(listedMessageProjection)
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
+  const channelCond = eq(communityMessage.channelId, opts.channelId);
 
   const [olderRows, newerRows] = await runBatch(db, [
-    (opts.tag
-      ? selectOlder().innerJoin(communityMessageTag, and(
-        eq(communityMessageTag.messageId, communityMessage.id),
-        eq(communityMessageTag.tag, opts.tag),
-      ))
-      : selectOlder())
-      .where(and(...scopeConds, olderCond))
+    selectListedMessages(db, opts.tag)
+      .where(and(channelCond, messageCursorCondition(opts.anchor, "lt")))
       .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
       .limit(olderHalf + 1),
-    (opts.tag
-      ? selectNewer().innerJoin(communityMessageTag, and(
-        eq(communityMessageTag.messageId, communityMessage.id),
-        eq(communityMessageTag.tag, opts.tag),
-      ))
-      : selectNewer())
-      .where(and(...scopeConds, newerCond))
+    selectListedMessages(db, opts.tag)
+      .where(and(channelCond, messageCursorCondition(opts.anchor, "gte")))
       .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
-      .limit(newerHalf + 1 + 1),
+      .limit(newerHalf + 2),
   ]);
 
   const hasMoreOlder = olderRows.length > olderHalf;
   const older = (hasMoreOlder ? olderRows.slice(0, olderHalf) : olderRows).map(parseEmbeds);
-
   const newerBudget = newerHalf + 1;
   const hasMoreNewer = newerRows.length > newerBudget;
   const newer = (hasMoreNewer ? newerRows.slice(0, newerBudget) : newerRows).map(parseEmbeds);
-
   return { older, newer, hasMoreOlder, hasMoreNewer };
 }
 
-/**
- * Rows strictly newer than `since`, in chronological ASC order. Used by the
- * client's cache-hydration and WS-reconnect catch-up flows to top-off a stale
- * cache without re-fetching everything.
- *
- * Returns `limit + 1` rows when more exist; the caller trims to `limit` and
- * sets `hasMoreNewer`.
- */
 export async function listMessagesSince(
   db: Database,
   opts: {
@@ -712,56 +556,21 @@ export async function listMessagesSince(
   }
 ): Promise<ListedMessageRow[]> {
   const limit = opts.limit ?? DEFAULT_LIMIT;
-  const conditions: ReturnType<typeof eq>[] = [
-    eq(communityMessage.channelId, opts.channelId),
-  ];
-
-  conditions.push(
-    gte(communityMessage.createdAt, opts.since.createdAt) as ReturnType<typeof eq>,
-    or(
-      gt(communityMessage.createdAt, opts.since.createdAt),
-      and(
-        eq(communityMessage.createdAt, opts.since.createdAt),
-        gt(communityMessage.id, opts.since.id)
-      )
-    )! as ReturnType<typeof eq>
-  );
-
-  const baseQuery = db
-    .select(listedMessageProjection)
-    .from(communityMessage)
-    .innerJoin(user, eq(communityMessage.authorId, user.id));
-  const rows = await (opts.tag
-    ? baseQuery.innerJoin(communityMessageTag, and(
-      eq(communityMessageTag.messageId, communityMessage.id),
-      eq(communityMessageTag.tag, opts.tag),
-    ))
-    : baseQuery)
-    .where(and(...conditions))
+  const rows = await selectListedMessages(db, opts.tag)
+    .where(and(eq(communityMessage.channelId, opts.channelId), messageCursorCondition(opts.since, "gt")))
     .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
     .limit(limit + 1);
-
   return rows.map(parseEmbeds);
 }
 
-/**
- * The largest `seq` value in a channel or DM scope, or `0` for an empty
- * scope. Consumed by the message-list envelope so the client can compute
- * `↓ N` (unread count vs. `latestSeq`) and drive `?since` catch-up without a
- * second round-trip.
- */
 export async function getLatestMessageSeq(
   db: Database,
   target: { channelId: string }
 ): Promise<number> {
-  // `MAX()` returns NULL when the channel is empty; coalesce to 0 to keep the
-  // shape of `latestSeq` scalar rather than optional. No ORM aggregator for
-  // MAX in Drizzle — same `sql\`MAX(...)\`` idiom as `getLatestMessagesByChannelIds`.
   const rows = await db
     .select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})` })
     .from(communityMessage)
     .where(eq(communityMessage.channelId, target.channelId));
-
   return rows[0]?.maxSeq ?? 0;
 }
 
@@ -943,25 +752,13 @@ export async function getWakeMessageScopeById(
 
 export async function getMessage(db: Database, messageId: string) {
   const rows = await db
-    .select({
-      ...messageProjection,
-      seq: communityMessage.seq,
-      friendshipId: communityMessage.friendshipId,
-      authorEmail: user.email,
-    })
+    .select({ ...messageProjection, seq: communityMessage.seq, friendshipId: communityMessage.friendshipId, authorEmail: user.email })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))
     .where(eq(communityMessage.id, messageId));
-  const row = rows[0];
-  if (!row) return null;
-  return parseEmbeds(row);
+  return rows[0] ? parseEmbeds(rows[0]) : null;
 }
 
-/**
- * Delivery-only optimistic correlation field. Kept out of the general
- * `getMessage` projection so unrelated readers cannot accidentally expose a
- * sender nonce; the committed-message dispatcher is the sole consumer.
- */
 export async function getMessageClientNonceForDelivery(
   db: Database,
   messageId: string,
@@ -974,72 +771,35 @@ export async function getMessageClientNonceForDelivery(
   return rows[0]?.clientNonce ?? null;
 }
 
-/**
- * Idempotency lookup for the message-send dedup path (mutation-idempotency
- * plan). Returns the message this author already committed under `nonce`, or
- * null if none. Backed by the partial
- * unique index `uq_message_author_client_nonce (author_id, client_nonce)`.
- */
 export async function getMessageByAuthorAndNonce(
   db: Database,
   authorId: string,
   nonce: string
 ) {
   const rows = await db
-    .select({
-      ...messageProjection,
-      seq: communityMessage.seq,
-      clientNonce: communityMessage.clientNonce,
-      authorEmail: user.email,
-    })
+    .select({ ...messageProjection, seq: communityMessage.seq, clientNonce: communityMessage.clientNonce, authorEmail: user.email })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))
-    .where(
-      and(
-        eq(communityMessage.authorId, authorId),
-        eq(communityMessage.clientNonce, nonce)
-      )
-    )
+    .where(and(eq(communityMessage.authorId, authorId), eq(communityMessage.clientNonce, nonce)))
     .limit(1);
-  const row = rows[0];
-  if (!row) return null;
-  return parseEmbeds(row);
+  return rows[0] ? parseEmbeds(rows[0]) : null;
 }
 
-/**
- * Every message stamped with `friendshipId` (approval-card DMs), with the two
- * access-member peer user ids of the DM channel it lives on. Backs the
- * `channel:message_updated` fanout on approve/deny/supersede/accept — the
- * caller emits one event per referencing message to each DM peer so both
- * first-hop and second-hop cards (J3) rehydrate without a refetch. Small result
- * set (≤2 in practice). Only DM-scoped card messages are ever stamped.
- */
 export async function listMessagesReferencingFriendship(
   db: Database,
   friendshipId: string
 ): Promise<Array<{ messageId: string; channelId: string; peerUserIds: string[] }>> {
   const msgRows = await db
-    .select({
-      messageId: communityMessage.id,
-      channelId: communityMessage.channelId,
-    })
+    .select({ messageId: communityMessage.id, channelId: communityMessage.channelId })
     .from(communityMessage)
     .where(eq(communityMessage.friendshipId, friendshipId));
   if (msgRows.length === 0) return [];
 
   const channelIds = [...new Set(msgRows.map((r) => r.channelId))];
   const memberRows = await db
-    .select({
-      channelId: communityChannelMember.channelId,
-      userId: communityChannelMember.userId,
-    })
+    .select({ channelId: communityChannelMember.channelId, userId: communityChannelMember.userId })
     .from(communityChannelMember)
-    .where(
-      and(
-        inArray(communityChannelMember.channelId, channelIds),
-        eq(communityChannelMember.relation, "access")
-      )
-    );
+    .where(and(inArray(communityChannelMember.channelId, channelIds), eq(communityChannelMember.relation, "access")));
   const peersByChannel = new Map<string, string[]>();
   for (const m of memberRows) {
     const list = peersByChannel.get(m.channelId) ?? [];
@@ -1056,31 +816,13 @@ export async function listMessagesReferencingFriendship(
 
 export type MessageScope = { channelId: string };
 
-function scopeCondition(scope: MessageScope) {
-  return eq(communityMessage.channelId, scope.channelId);
-}
-
-/**
- * Scope-first single-message lookup — `WHERE id = ? AND channelId = ?`.
- * Callers resolving a reply-target preview must use
- * this instead of `getMessage` + a post-hoc `.filter()`: a message whose id a
- * client supplies (e.g. `replyToId`) must never resolve outside the current
- * channel, and folding the check into the WHERE clause makes that
- * impossible to accidentally drop in a future refactor (see AGENTS.md:
- * "scope the queries before, not check the ownership after").
- */
 export async function getMessageInScope(db: Database, messageId: string, scope: MessageScope) {
   const rows = await db
-    .select({
-      ...messageProjection,
-      authorEmail: user.email,
-    })
+    .select({ ...messageProjection, authorEmail: user.email })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))
-    .where(and(eq(communityMessage.id, messageId), scopeCondition(scope)));
-  const row = rows[0];
-  if (!row) return null;
-  return parseEmbeds(row);
+    .where(and(eq(communityMessage.id, messageId), eq(communityMessage.channelId, scope.channelId)));
+  return rows[0] ? parseEmbeds(rows[0]) : null;
 }
 
 export async function getMessagesByIdsInScope(db: Database, ids: string[], scope: MessageScope) {

@@ -59,7 +59,7 @@
     "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:selectDistinct:6": 1,
     "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:update:1": 6,
     "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:update:2": 6,
-    "src/shared/src/db/queries/community/message.ts:buildAuthorWatermark:select:6": 1,
+    "src/shared/src/db/queries/community/message.ts:buildAuthorWatermark:select:4": 1,
     "src/shared/src/db/queries/community/message.ts:insertMessageRow:insert:2": 4,
     "src/shared/src/db/queries/community/notification-setting.ts:advanceReadStateRevisionsForServerDefaultNotificationChange:select:1": 1,
     "src/shared/src/db/queries/community/page.ts:getReadableResourceQuery:select:1": 4,
