@@ -3,6 +3,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { findClose, scanTopLevel as scanTop, skipQuoted, stripCssComments } from "./css-scan-utils"
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const UI_DIR = path.join(SRC_ROOT, "components/ui")
@@ -195,40 +196,6 @@ function findHoverCapableVarNames(fn: ts.FunctionLikeDeclaration | null): Set<st
 }
 
 interface ParsedCssHoverRule { selector: string; mediaContext: string[] }
-function skipQuoted(s: string, start: number): number {
-  let i = start + 1
-  while (i < s.length) if (s[i] === "\\" && i + 1 < s.length) i += 2; else if (s[i++] === s[start]) break
-  return i
-}
-function findClose(s: string, start: number, open: string, close: string): number {
-  let depth = 1
-  for (let i = start + 1; i < s.length; i += 1) {
-    if (s[i] === '"' || s[i] === "'") i = skipQuoted(s, i) - 1
-    else if (s[i] === open) depth += 1
-    else if (s[i] === close && --depth === 0) return i + 1
-  }
-  return s.length
-}
-function scanTop(s: string, start: number, onTop: (i: number, ch: string) => number | void): number {
-  for (let i = start; i < s.length; ) {
-    const ch = s[i]!
-    if (ch === '"' || ch === "'") { i = skipQuoted(s, i); continue }
-    if (ch === "(" || ch === "[") { i = findClose(s, i, ch, ch === "(" ? ")" : "]"); continue }
-    const next = onTop(i, ch)
-    if (next === -1) return i
-    i = typeof next === "number" ? next : i + 1
-  }
-  return s.length
-}
-function stripCssComments(css: string): string {
-  let out = ""
-  for (let i = 0; i < css.length; ) {
-    if (css[i] === '"' || css[i] === "'") { const n = skipQuoted(css, i); out += css.slice(i, n); i = n }
-    else if (css[i] === "/" && css[i + 1] === "*") { const e = css.indexOf("*/", i + 2); out += " "; i = e === -1 ? css.length : e + 2 }
-    else out += css[i++]
-  }
-  return out
-}
 function splitTop(input: string, sepLen: (i: number) => number): string[] {
   const out: string[] = []
   let start = 0
