@@ -752,20 +752,12 @@ export function useMessageListVirtualizer({
       .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
 
     if (widthBucketChanged || restoredFromHidden) {
+      const root = getScrollElement()
       const observedRect = virtualizer.scrollRect
       const hasObservedRect = Boolean(observedRect && observedRect.width > 0 && observedRect.height > 0)
-      let rootWidth = hasObservedRect ? observedRect!.width : 0
-      let rootHeight = hasObservedRect ? observedRect!.height : 0
-      const root = getScrollElement()
-      if (!root) {
-        wasHiddenRef.current = true
-        return
-      }
-      if (!hasObservedRect) {
-        rootWidth = root.clientWidth
-        rootHeight = root.clientHeight
-      }
-      if (rootWidth <= 0 || rootHeight <= 0) {
+      const rootWidth = hasObservedRect ? observedRect!.width : (root?.clientWidth ?? 0)
+      const rootHeight = hasObservedRect ? observedRect!.height : (root?.clientHeight ?? 0)
+      if (!root || rootWidth <= 0 || rootHeight <= 0) {
         wasHiddenRef.current = true
         return
       }
@@ -780,20 +772,11 @@ export function useMessageListVirtualizer({
       for (let i = 0; i < connectedNodes.length; i += 1) {
         const node = connectedNodes[i]!
         if (!node.isConnected) continue
-        if (preRead?.has(node)) {
-          premeasuredSizes.set(node, preRead.get(node)!)
-          nodesToMeasure.push(node)
-          continue
-        }
-        const idx = virtualizer.indexFromElement(node)
-        const item = Number.isInteger(idx) ? items[idx] : undefined
-        if (isHiddenLeadingItem(item)) {
-          premeasuredSizes.set(node, 0)
-          nodesToMeasure.push(node)
-          continue
-        }
-        const liveSize = readCommunityVirtualizerElementSize(node, undefined, virtualizer)
-        if (liveSize > 0) {
+        const preReadSize = preRead?.get(node)
+        const idx = preReadSize === undefined ? virtualizer.indexFromElement(node) : -1
+        const hiddenLeading = preReadSize === undefined && isHiddenLeadingItem(Number.isInteger(idx) ? items[idx] : undefined)
+        const liveSize = preReadSize ?? (hiddenLeading ? 0 : readCommunityVirtualizerElementSize(node, undefined, virtualizer))
+        if (preReadSize !== undefined || hiddenLeading || liveSize > 0) {
           premeasuredSizes.set(node, liveSize)
           nodesToMeasure.push(node)
         }
@@ -806,14 +789,12 @@ export function useMessageListVirtualizer({
         const resolveCacheKey = heightCacheRef.current.resolveItemCacheKey ?? defaultResolveItemCacheKey
         for (let i = 0; i < measurements.length; i += 1) {
           const measurement = measurements[i]!
-          const item = items[i]
-          const cacheKey = item ? resolveCacheKey(item) : null
-          const cachedForBucket = cacheKey !== null ? getCached?.(scopeKeyRef.current, cacheKey, liveWidthBucket) : undefined
-          if (cachedForBucket !== undefined && cachedForBucket > 0) {
-            const currentSize = virtualizer.itemSizeCache.get(measurement.key) ?? measurement.size
-            if (currentSize !== cachedForBucket) {
-              if (firstBucketRestore === null) firstBucketRestore = { index: i, size: cachedForBucket }
-              else virtualizer.itemSizeCache.set(measurement.key, cachedForBucket)
+          const cacheKey = items[i] ? resolveCacheKey(items[i]!) : null
+          const cached = cacheKey !== null ? getCached?.(scopeKeyRef.current, cacheKey, liveWidthBucket) : undefined
+          if (cached !== undefined && cached > 0) {
+            if ((virtualizer.itemSizeCache.get(measurement.key) ?? measurement.size) !== cached) {
+              if (firstBucketRestore === null) firstBucketRestore = { index: i, size: cached }
+              else virtualizer.itemSizeCache.set(measurement.key, cached)
             }
           } else if (measurement.size > 0 && !virtualizer.itemSizeCache.has(measurement.key)) {
             virtualizer.itemSizeCache.set(measurement.key, measurement.size)
@@ -824,13 +805,10 @@ export function useMessageListVirtualizer({
       isRemeasuringRef.current = true
       premeasuredBatchRef.current = { sizes: premeasuredSizes, scrollWidth: rootWidth, scrollVisible: true }
       try {
-        if (firstBucketRestore !== null) {
-          virtualizer.resizeItem(firstBucketRestore.index, firstBucketRestore.size)
-        }
+        if (firstBucketRestore) virtualizer.resizeItem(firstBucketRestore.index, firstBucketRestore.size)
         for (let i = 0; i < nodesToMeasure.length; i += 1) {
           const node = nodesToMeasure[i]!
-          if (!node.isConnected) continue
-          virtualizer.measureElement(node)
+          if (node.isConnected) virtualizer.measureElement(node)
         }
         flushPendingMeasured()
       } finally {
