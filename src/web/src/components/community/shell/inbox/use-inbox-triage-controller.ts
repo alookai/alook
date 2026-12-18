@@ -2,17 +2,18 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import type { QueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useMemo, useRef } from "react"
 import { toast } from "sonner"
 import { useMachines } from "@/hooks/community/use-machines"
 import { clearThreadOpenerReadHandoff } from "@/hooks/community/thread-opener-read-handoff"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { useMountGeneration } from "@/hooks/use-mount-generation"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import type { InboxTodo, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { DM } from "@/lib/community/models/people"
 import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
-import { buildInboxUnreadEntries, groupInboxTodos } from "@/components/community/shell/inbox/inbox-unread-deck-entries"
-import { muteInboxTriage, pickOnlineWorkMachine, useInboxTriageMuted, type InboxTriageProps } from "@/components/community/shell/inbox/inbox-unread-triage"
+import { buildInboxUnreadEntries, groupInboxTodos } from "./inbox-unread-deck-entries"
+import { muteInboxTriage, pickOnlineWorkMachine, useInboxTriageMuted, type InboxTriageProps } from "./inbox-unread-triage"
 
 export function useInboxTriageController({
   queryClient,
@@ -48,8 +49,6 @@ export function useInboxTriageController({
   const [pendingViewerId, setPendingViewerId] = useAtom(useCreateAtom<string | null>(null))
   const [errorState, setErrorState] = useAtom(useCreateAtom<{ viewerId: string; message: string } | null>(null))
   const pendingViewerRef = useRef<string | null>(null)
-  const mountedRef = useRef(true)
-  const requestGenRef = useRef(0)
 
   const latestRef = useLatestRef({
     viewerId,
@@ -65,21 +64,11 @@ export function useInboxTriageController({
     pushInboxHref,
   })
 
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      requestGenRef.current += 1
-      pendingViewerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    requestGenRef.current += 1
+  const beginRequest = useMountGeneration(viewerId, () => {
     pendingViewerRef.current = null
     setPendingViewerId(null)
     setErrorState(null)
-  }, [setErrorState, setPendingViewerId, viewerId])
+  })
 
   const onDismiss = useCallback(() => {
     setDismissedViewerId(latestRef.current.viewerId)
@@ -104,9 +93,8 @@ export function useInboxTriageController({
       toast.error(message)
       return
     }
-    const gen = ++requestGenRef.current
-    const isStale = () =>
-      !mountedRef.current || requestGenRef.current !== gen || latestRef.current.viewerId !== launchViewerId
+    const isGenerationStale = beginRequest()
+    const isStale = () => isGenerationStale() || latestRef.current.viewerId !== launchViewerId
 
     pendingViewerRef.current = launchViewerId
     setPendingViewerId(launchViewerId)
@@ -115,7 +103,7 @@ export function useInboxTriageController({
 
     void (async () => {
       try {
-        const { launchInboxTriageWorkThread } = await import("@/components/community/shell/inbox/inbox-unread-triage-launch")
+        const { launchInboxTriageWorkThread } = await import("./inbox-unread-triage-launch")
         if (isStale()) return
         const { todosByChannel } = groupInboxTodos(snapshot.todos)
         const unreadEntries = buildInboxUnreadEntries({
@@ -166,7 +154,7 @@ export function useInboxTriageController({
         }
       }
     })()
-  }, [latestRef, queryClient, setDismissedViewerId, setErrorState, setPendingViewerId])
+  }, [beginRequest, latestRef, queryClient, setDismissedViewerId, setErrorState, setPendingViewerId])
 
   const available = Boolean(triageMachine) && !triageMuted && dismissedViewerId !== viewerId
   const pending = pendingViewerId === viewerId

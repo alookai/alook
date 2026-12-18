@@ -22,7 +22,7 @@ import {
   type InboxTriagePromptContext,
 } from "./inbox-unread-triage"
 import { launchInboxTriageWorkThread, resolveInboxTriageWorkOptions } from "./inbox-unread-triage-launch"
-import { useInboxTriageController } from "@/hooks/community/use-inbox-triage-controller"
+import { useInboxTriageController } from "./use-inbox-triage-controller"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),

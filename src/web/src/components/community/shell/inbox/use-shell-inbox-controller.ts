@@ -51,7 +51,7 @@ import {
 import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
 import type { InboxPopover } from "./community-inbox-popover"
 import type { InboxTab } from "./community-inbox-popover"
-import { useInboxTriageController } from "@/hooks/community/use-inbox-triage-controller"
+import { useInboxTriageController } from "./use-inbox-triage-controller"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ShellRouter } from "../shell-frame-types"
 import {
