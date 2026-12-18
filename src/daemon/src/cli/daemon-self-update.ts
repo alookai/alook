@@ -15,6 +15,10 @@ const UPDATE_LOG_MAX_BYTES = 512 * 1024;
 
 const UPDATE_LOG_KEEP_BYTES = 256 * 1024;
 
+const UPDATE_RETRY_LOG_TAIL_BYTES = 8 * 1024;
+
+const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 15_000];
+
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
 export interface DaemonUpdateIntent extends DaemonOwnership {
@@ -31,6 +35,7 @@ export interface SelfUpdateDeps {
   npmLaunchPlatform?: NodeJS.Platform;
   npmLaunchNodePath?: string;
   npmLaunchFileProbe?: NpmLaunchFileProbe;
+  stopSignal?: AbortSignal;
   logger?: Pick<Logger, "info" | "warn">;
 }
 
@@ -319,13 +324,57 @@ export function openUpdateLog(baseDir: string, machineId: string): number {
   return fd;
 }
 
+function readAttemptLogTail(baseDir: string, machineId: string, startOffset: number): string {
+  try {
+    const filePath = updateLogPath(baseDir, machineId);
+    if (!fs.lstatSync(filePath).isFile()) return "";
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) return "";
+      const rotated = stat.size < startOffset;
+      const from = Math.max(rotated ? 0 : startOffset, stat.size - UPDATE_RETRY_LOG_TAIL_BYTES);
+      const length = stat.size - from;
+      if (length <= 0) return "";
+      const buffer = Buffer.alloc(length);
+      const bytesRead = fs.readSync(fd, buffer, 0, length, from);
+      const tail = buffer.subarray(0, bytesRead).toString("utf8");
+      if (!rotated) return tail;
+      const marker = '"event":"helper_spawn_requested"';
+      const markerIndex = tail.lastIndexOf(marker);
+      return markerIndex === -1 ? "" : tail.slice(markerIndex + marker.length);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
+}
+
+function isRetryablePropagationOutput(output: string): boolean {
+  return output.includes('"event":"replacement_not_newer"')
+    || /\b(?:ETARGET|E404)\b|No matching version found|is not in this registry/i.test(output);
+}
+
 export function createDaemonSelfUpdateHandler(
   context: DaemonSelfUpdateContext,
   deps: SelfUpdateDeps = {},
 ): () => void {
   let updateInFlight: ChildProcess | null = null;
-  return () => {
-    if (updateInFlight && updateInFlight.exitCode === null && updateInFlight.signalCode === null) return;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const hasActiveHelper = (): boolean =>
+    updateInFlight !== null && updateInFlight.exitCode === null && updateInFlight.signalCode === null;
+
+  const cancelRetry = (): void => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+  deps.stopSignal?.addEventListener("abort", cancelRetry, { once: true });
+
+  const launchAttempt = (attempt: number): void => {
+    if (deps.stopSignal?.aborted || hasActiveHelper()) return;
     let requestId = "";
     try {
       const current = readDaemonOwnership(readPidFile(pidfilePathById(context.baseDir, context.machineId)));
@@ -344,12 +393,16 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-      const childEnv = sanitizeChildEnv(envWithNodeDirOnPath(
-        deps.npmLaunchEnv ?? process.env,
-        deps.npmLaunchNodePath ?? process.execPath,
-        deps.npmLaunchPlatform ?? process.platform,
-      ));
+      const childEnv = sanitizeChildEnv(
+        envWithNodeDirOnPath(
+          deps.npmLaunchEnv ?? process.env,
+          deps.npmLaunchNodePath ?? process.execPath,
+          deps.npmLaunchPlatform ?? process.platform,
+        ),
+        { npm_config_prefer_online: "true" },
+      );
       const logFd = openUpdateLog(context.baseDir, context.machineId);
+      const logStartOffset = fs.fstatSync(logFd).size;
       try {
         const child = (deps.spawnProcess ?? spawn)(npmLaunch.file, [
           ...npmLaunch.prefixArgs,
@@ -367,15 +420,38 @@ export function createDaemonSelfUpdateHandler(
           stdio: ["ignore", logFd, logFd],
         });
         updateInFlight = child;
-        const clear = (event: string, fields: Record<string, unknown>): void => {
+        let settled = false;
+        const finish = (event: string, fields: Record<string, unknown>, allowRetry: boolean): void => {
+          if (settled) return;
+          settled = true;
+          const attemptOutput = allowRetry
+            ? readAttemptLogTail(context.baseDir, context.machineId, logStartOffset)
+            : "";
           appendUpdateLog(context.baseDir, context.machineId, event, fields);
           if (updateInFlight === child) updateInFlight = null;
           removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+          const delayMs = DEFAULT_RETRY_DELAYS_MS[attempt];
+          if (
+            allowRetry
+            && delayMs !== undefined
+            && !deps.stopSignal?.aborted
+            && isRetryablePropagationOutput(attemptOutput)
+          ) {
+            appendUpdateLog(context.baseDir, context.machineId, "helper_retry_scheduled", {
+              attempt: attempt + 1,
+              delayMs,
+            });
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              launchAttempt(attempt + 1);
+            }, delayMs);
+            retryTimer.unref?.();
+          }
         };
-        child.once("exit", (code, signal) => clear("helper_exited", { code, signal }));
-        child.once("error", (error) => clear("helper_process_error", { error }));
+        child.once("exit", (code, signal) => finish("helper_exited", { code, signal }, signal === null));
+        child.once("error", (error) => finish("helper_process_error", { error }, false));
         child.unref();
-        deps.logger?.info("daemon self-update helper launched", { machineId: context.machineId });
+        deps.logger?.info("daemon self-update helper launched", { machineId: context.machineId, attempt });
       } finally {
         fs.closeSync(logFd);
       }
@@ -384,5 +460,9 @@ export function createDaemonSelfUpdateHandler(
       appendUpdateLog(context.baseDir, context.machineId, "helper_spawn_failed", { error });
       deps.logger?.warn("daemon self-update helper launch failed", { machineId: context.machineId, error: scrub(error) });
     }
+  };
+
+  return () => {
+    if (retryTimer === null) launchAttempt(0);
   };
 }

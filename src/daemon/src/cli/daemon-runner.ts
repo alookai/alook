@@ -240,6 +240,7 @@ export async function runPreparedDaemon(
   }
   const { logger: log, logPath, sink: daemonLogSource } = processLogger;
   let shuttingDown = false;
+  const shutdownAbort = new AbortController();
   let daemon: Awaited<ReturnType<typeof createDaemon>> | null = null;
   const diagnosticLifecycle: {
     coordinator: ReturnType<typeof createDiagnosticReportCoordinator> | null;
@@ -305,6 +306,7 @@ export async function runPreparedDaemon(
   ): Promise<never> => {
     if (shuttingDown) return await new Promise<never>(() => {});
     shuttingDown = true;
+    shutdownAbort.abort();
     clearInterval(keepAlive);
     log.info("shutting down…");
     let actualExitCode = exitCode;
@@ -354,7 +356,7 @@ export async function runPreparedDaemon(
       pid: process.pid,
       startedAt: prepared.startedAt,
       ownerToken: prepared.ownerToken,
-    }, { logger: log });
+    }, { logger: log, stopSignal: shutdownAbort.signal });
     daemon = await createDaemon({
       machineId: prepared.machineId,
       ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),

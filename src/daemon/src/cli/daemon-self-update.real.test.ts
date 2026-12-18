@@ -365,6 +365,37 @@ describe("daemon self-update real package/process handoff", () => {
     });
   }, 120_000);
 
+  it("retries automatically after replacement_not_newer and upgrades once latest propagates to 9.9.1", async () => {
+    await withFixture(oldTgz, async (baseDir, control) => {
+      const firstReady = await startOld(baseDir, control);
+      const oldOwner = readOwner(baseDir);
+
+      firstReady.socket.send(JSON.stringify({ type: "machine:update" }));
+
+      await waitFor(() => updateEvents(baseDir).includes("helper_retry_scheduled"));
+      fs.writeFileSync(
+        path.join(daemonDir(baseDir), "update-package-map.json"),
+        JSON.stringify({ latest: newTgz, "9.9.0": oldTgz }),
+        { mode: 0o600 },
+      );
+
+      const nextReady = await waitFor(() => control.ready.find((entry) => entry.frame.daemonVersion === "9.9.1"));
+      expect(nextReady.frame.daemonVersion).toBe("9.9.1");
+      const newOwner = await waitFor(() => {
+        if (!fs.existsSync(pidfile(baseDir))) return false;
+        const owner = readOwner(baseDir);
+        return owner.pid !== oldOwner.pid ? owner : false;
+      });
+      expect(alive(oldOwner.pid)).toBe(false);
+      expect(alive(newOwner.pid)).toBe(true);
+      await waitFor(() => updateEvents(baseDir).includes("replacement_ready"));
+      const events = updateEvents(baseDir);
+      expect(events).toContain("replacement_not_newer");
+      expect(events).toContain("helper_retry_scheduled");
+      expect(events).toContain("replacement_ready");
+    });
+  }, 120_000);
+
   it("keeps the old PID and socket live when latest maps to a missing tgz", async () => {
     await withFixture(path.join(fixtureRoot, "missing-latest.tgz"), async (baseDir, control) => {
       const firstReady = await startOld(baseDir, control);
