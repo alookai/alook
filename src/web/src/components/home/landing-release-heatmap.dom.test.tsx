@@ -1,18 +1,39 @@
 import { describe, expect, it } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
-import { CHANGELOG_ENTRIES } from "@/lib/changelog"
+import { CHANGELOG_ENTRIES, type ChangelogEntry } from "@/lib/changelog"
 import {
   LandingReleaseSection,
   buildReleaseHeatmapWindow,
 } from "./landing-release-section"
 
+function makeEntry(version: ChangelogEntry["version"], date: string, summary: string): ChangelogEntry {
+  return {
+    version,
+    date,
+    summary,
+    highlights: [summary],
+    releaseUrl: `https://github.com/alookai/alook/releases/tag/${version}`,
+  }
+}
+
+const FIXED_ENTRIES: readonly ChangelogEntry[] = [
+  makeEntry("v0.1.102", "2026-12-18", "Latest desktop release"),
+  makeEntry("v0.1.100", "2026-12-16", "Desktop installer polish"),
+  makeEntry("v0.1.99", "2026-12-16", "Slides deck preview"),
+  makeEntry("v0.1.98", "2026-12-16", "Channelized work threads"),
+  makeEntry("v0.1.97", "2026-12-15", "Shared inbox filters"),
+  makeEntry("v0.1.96", "2026-12-15", "Faster reconnects"),
+  makeEntry("v0.1.95", "2026-12-14", "Bot schedule view"),
+  makeEntry("v0.1.70", "2026-11-18", "Out-of-window historical release"),
+]
+
 describe("30-day release heatmap and slide-in section", () => {
-  it("builds a deterministic 30-day UTC window anchored to entries[0].date", () => {
-    const windowData = buildReleaseHeatmapWindow(CHANGELOG_ENTRIES, 30)
-    expect(windowData.anchorDate).toBe(CHANGELOG_ENTRIES[0]!.date)
+  it("builds a deterministic 30-day UTC window anchored to entries[0].date and excludes older releases", () => {
+    const windowData = buildReleaseHeatmapWindow(FIXED_ENTRIES, 30)
+    expect(windowData.anchorDate).toBe("2026-12-18")
     expect(windowData.days).toHaveLength(30)
-    expect(windowData.totalReleases).toBe(32)
-    expect(windowData.activeDays).toBe(21)
+    expect(windowData.totalReleases).toBe(7)
+    expect(windowData.activeDays).toBe(4)
 
     const levels = new Set(windowData.days.map((day) => day.level))
     expect(levels).toEqual(new Set([0, 1, 2, 3]))
@@ -24,11 +45,12 @@ describe("30-day release heatmap and slide-in section", () => {
       level: 3,
       versions: ["v0.1.98", "v0.1.99", "v0.1.100"],
     })
+    expect(windowData.days.some((day) => day.date === "2026-11-18")).toBe(false)
   })
 
   it("renders h2 heading, 30 Button keycaps, legend-only footer, and 5 latest ships in resting state", () => {
     const { container } = render(
-      <LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />,
+      <LandingReleaseSection entries={FIXED_ENTRIES} containerClassName="site-container" />,
     )
 
     const section = screen.getByTestId("landing-release-section")
@@ -39,15 +61,15 @@ describe("30-day release heatmap and slide-in section", () => {
     const heatmap = screen.getByTestId("landing-release-heatmap")
     const cells = heatmap.querySelectorAll('button[data-slot="button"][data-date]')
     expect(cells).toHaveLength(30)
-    expect(heatmap).toHaveTextContent("32")
+    expect(heatmap).toHaveTextContent("7")
     expect(heatmap).toHaveTextContent("releases in 30 days")
-    expect(heatmap).toHaveTextContent("21 active days")
+    expect(heatmap).toHaveTextContent("4 active days")
     expect(heatmap).toHaveTextContent("Less")
     expect(heatmap).toHaveTextContent("More")
     expect(heatmap).not.toHaveTextContent("Nov 19")
     expect(container.querySelector('[data-testid="landing-release-heatmap-readout"]')).toBeNull()
 
-    for (const entry of CHANGELOG_ENTRIES.slice(0, 5)) {
+    for (const entry of FIXED_ENTRIES.slice(0, 5)) {
       expect(screen.getByTestId(`landing-release-card-${entry.version}`)).toHaveAttribute(
         "href",
         `/changelog#${entry.version}`,
@@ -59,7 +81,7 @@ describe("30-day release heatmap and slide-in section", () => {
 
   it("slides in selected day releases and restores focus via Back to latest, re-click, or Escape", () => {
     const { container } = render(
-      <LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />,
+      <LandingReleaseSection entries={FIXED_ENTRIES} containerClassName="site-container" />,
     )
 
     const dec16 = container.querySelector<HTMLButtonElement>('button[data-date="2026-12-16"]')!
@@ -95,5 +117,24 @@ describe("30-day release heatmap and slide-in section", () => {
     expect(screen.getByTestId("landing-release-day-panel")).toHaveTextContent("No releases shipped on")
     fireEvent.keyDown(emptyBtn, { key: "Escape" })
     expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
+  })
+
+  it("renders real CHANGELOG_ENTRIES dynamically with 30 keycaps and the latest 5 releases", () => {
+    const windowData = buildReleaseHeatmapWindow(CHANGELOG_ENTRIES, 30)
+    expect(windowData.anchorDate).toBe(CHANGELOG_ENTRIES[0]!.date)
+    expect(windowData.days).toHaveLength(30)
+    expect(windowData.totalReleases).toBeGreaterThanOrEqual(1)
+    expect(windowData.activeDays).toBeGreaterThanOrEqual(1)
+    expect(windowData.activeDays).toBeLessThanOrEqual(30)
+
+    render(<LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />)
+    const heatmap = screen.getByTestId("landing-release-heatmap")
+    expect(heatmap.querySelectorAll('button[data-slot="button"][data-date]')).toHaveLength(30)
+    for (const entry of CHANGELOG_ENTRIES.slice(0, 5)) {
+      expect(screen.getByTestId(`landing-release-card-${entry.version}`)).toHaveAttribute(
+        "href",
+        `/changelog#${entry.version}`,
+      )
+    }
   })
 })
