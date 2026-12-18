@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { RemoteContentImage, RemoteIdentityImage } from "./remote-image"
+import { clearKnownLoadedImageSources } from "./remote-image-attempt"
 import { scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
 import { RemoteMarkdownImage } from "./remote-markdown-image"
 import { ShareImagePreparationContext, ShareImageResolvedAssetsContext } from "./share-image-context"
@@ -30,6 +31,7 @@ function contentImage(container: HTMLElement) {
 }
 
 afterEach(() => {
+  clearKnownLoadedImageSources()
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -972,5 +974,88 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
     view.unmount()
     expect(revoke).toHaveBeenCalledTimes(1)
     expect(revoke).toHaveBeenCalledWith(blobUrl)
+  })
+
+  it("paints previously loaded content and Markdown images eagerly without skeleton on remount, and evicts on error", async () => {
+    const finishImageLoad = async (image: HTMLImageElement) => {
+      setImageMetrics(image)
+      fireEvent.load(image)
+      await act(async () => { await Promise.resolve() })
+    }
+    const contentUrl = "/api/community/attachments/resize-photo-1?thumb=1"
+    const markdownUrl = "https://cdn.example/resize-doc-1.png"
+
+    // First mount: cold load shows skeleton, lazy loading, and hidden image until ready.
+    const firstContent = renderCommunity(React.createElement(RemoteContentImage, {
+      src: contentUrl,
+      alt: "Photo",
+      loading: "lazy",
+    }))
+    const firstContentImg = contentImage(firstContent.container)
+    expect(firstContent.container.querySelector("[data-remote-image-placeholder]")).not.toBeNull()
+    expect(firstContentImg).toHaveAttribute("loading", "lazy")
+    expect(firstContentImg.className).toContain("opacity-0")
+    await finishImageLoad(firstContentImg)
+    firstContent.unmount()
+
+    const firstMarkdown = renderCommunity(React.createElement(RemoteMarkdownImage, {
+      src: markdownUrl,
+      alt: "Doc image",
+    }))
+    const firstMarkdownImg = contentImage(firstMarkdown.container)
+    expect(firstMarkdown.container.querySelector("[data-remote-image-placeholder]")).not.toBeNull()
+    expect(firstMarkdownImg).toHaveAttribute("loading", "lazy")
+    expect(firstMarkdownImg.className).toContain("opacity-0")
+    await finishImageLoad(firstMarkdownImg)
+    firstMarkdown.unmount()
+
+    // Remount with img.complete === false (Chromium lazy-remount behavior): paints eagerly with zero skeleton.
+    const remountContent = renderCommunity(React.createElement(RemoteContentImage, {
+      src: contentUrl,
+      alt: "Photo",
+      loading: "lazy",
+    }))
+    const remountContentImg = contentImage(remountContent.container)
+    expect(remountContent.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+    expect(remountContentImg).toHaveAttribute("loading", "eager")
+    expect(remountContentImg.className).toContain("opacity-100")
+    expect(remountContentImg.className).toContain("transition-none")
+
+    const remountMarkdown = renderCommunity(React.createElement(RemoteMarkdownImage, {
+      src: markdownUrl,
+      alt: "Doc image",
+    }))
+    const remountMarkdownImg = contentImage(remountMarkdown.container)
+    expect(remountMarkdown.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+    expect(remountMarkdownImg).toHaveAttribute("loading", "eager")
+    expect(remountMarkdownImg.className).toContain("opacity-100")
+
+    // If a subsequent load fails, evict from known-loaded cache and show the error + Retry state.
+    fireEvent.error(remountContentImg)
+    expect(remountContentImg).toHaveAttribute("data-remote-image-state", "error")
+    expect(remountContentImg.className).toContain("opacity-0")
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    remountContent.unmount()
+    remountMarkdown.unmount()
+
+    // Next mount after error must show skeleton + lazy loading again (evicted from cache).
+    const afterError = renderCommunity(React.createElement(RemoteContentImage, {
+      src: contentUrl,
+      alt: "Photo",
+      loading: "lazy",
+    }))
+    expect(afterError.container.querySelector("[data-remote-image-placeholder]")).not.toBeNull()
+    expect(contentImage(afterError.container)).toHaveAttribute("loading", "lazy")
+    afterError.unmount()
+
+    // Account cache clear resets remaining known-loaded URLs.
+    clearKnownLoadedImageSources()
+    const afterClear = renderCommunity(React.createElement(RemoteMarkdownImage, {
+      src: markdownUrl,
+      alt: "Doc image",
+    }))
+    expect(afterClear.container.querySelector("[data-remote-image-placeholder]")).not.toBeNull()
+    expect(contentImage(afterClear.container)).toHaveAttribute("loading", "lazy")
+    afterClear.unmount()
   })
 })

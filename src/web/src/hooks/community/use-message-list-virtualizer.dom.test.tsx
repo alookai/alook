@@ -1410,4 +1410,74 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       raf.restore()
     }
   })
+
+  it("preserves unmounted measured row heights and keeps visible tail rows mounted across width-bucket resizes", () => {
+    const scopeKey = "test:width-resize-preserves-visible-rows"
+    const items = makeMessageItems("img", 100)
+    const measuredHeight = 180
+    for (const item of items) {
+      rowHeightByKey.set(item.key, measuredHeight)
+      recordMeasuredItemSize(scopeKey, item.key, measuredHeight, 1200)
+    }
+    recordObservedScrollRect(scopeKey, 1200, 700)
+    scrollerSize = { width: 1200, height: 700 }
+    const scroller = createPreScrolledRoot(100 * measuredHeight - 700)
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, get: () => scrollerSize.width })
+    Object.defineProperty(scroller, "offsetWidth", { configurable: true, get: () => scrollerSize.width })
+
+    const virtualizerRef: { current: VirtualizerInstance | null } = { current: null }
+    const capture = (instance: VirtualizerInstance) => { virtualizerRef.current = instance }
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollElement={scroller}
+        scrollBridgeControl={createMockScrollBridgeControl()}
+        deferWarmScrollAttach={false}
+        onVirtualizer={capture}
+      />,
+      { container: scroller },
+    )
+    try {
+      const virtualizer = virtualizerRef.current!
+      const scrollerRo = findResizeObserver(scroller)
+      expect(scrollerRo).toBeDefined()
+
+      // Seed measured sizes in TanStack's itemSizeCache for unmounted prefix rows
+      // (simulating a user who scrolled down through a long image-rich channel).
+      for (let i = 0; i < 80; i += 1) {
+        virtualizer.itemSizeCache.set(items[i]!.key, measuredHeight)
+      }
+
+      const tailBefore = [95, 96, 97, 98, 99].map((idx) => view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`))
+      expect(tailBefore.every((node) => node !== null && node.isConnected)).toBe(true)
+
+      // Resize across multiple 16px width buckets (1200 -> 1000 -> 800) with slight mounted-row wrap growth.
+      for (const [nextWidth, nextMountedHeight] of [[1000, 188], [800, 196]] as const) {
+        scrollerSize = { width: nextWidth, height: 700 }
+        for (let i = 85; i < items.length; i += 1) {
+          rowHeightByKey.set(items[i]!.key, nextMountedHeight)
+        }
+        act(() => {
+          triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: nextWidth, height: 700 } })
+        })
+
+        // Unmounted prefix rows must retain their measured sizes (not wiped by virtualizer.measure()).
+        expect(virtualizer.itemSizeCache.get(items[0]!.key)).toBe(measuredHeight)
+        expect(virtualizer.itemSizeCache.get(items[40]!.key)).toBe(measuredHeight)
+
+        // Visible tail rows must remain the exact same connected DOM nodes (zero unmount/remount).
+        tailBefore.forEach((originalNode, offset) => {
+          const idx = 95 + offset
+          const currentNode = view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`)
+          expect(currentNode).toBe(originalNode)
+          expect(currentNode?.isConnected).toBe(true)
+        })
+        expect(getCachedItemSize(scopeKey, items[99]!.key, nextWidth)).toBe(nextMountedHeight)
+      }
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
+  })
 })

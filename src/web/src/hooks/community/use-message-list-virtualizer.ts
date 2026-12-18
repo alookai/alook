@@ -769,7 +769,7 @@ export function useMessageListVirtualizer({
         return
       }
 
-      // Pure read phase before virtualizer.measure() / measureElement() writes
+      // Pure read phase before measureElement() writes
       // eliminates interleaved Read-Write forced synchronous layouts on width resize.
       const preReadEntry = pendingResizePremeasureRef.current
       const preRead = preReadEntry && preReadEntry.bucket === liveWidthBucket ? preReadEntry.sizes : null
@@ -798,10 +798,19 @@ export function useMessageListVirtualizer({
         }
       }
 
+      if (widthBucketChanged) {
+        const measurements = virtualizer.measurementsCache
+        for (let i = 0; i < measurements.length; i += 1) {
+          const measurement = measurements[i]!
+          if (measurement.size > 0 && !virtualizer.itemSizeCache.has(measurement.key)) {
+            virtualizer.itemSizeCache.set(measurement.key, measurement.size)
+          }
+        }
+      }
+
       isRemeasuringRef.current = true
       premeasuredBatchRef.current = { sizes: premeasuredSizes, scrollWidth: rootWidth, scrollVisible: true }
       try {
-        virtualizer.measure()
         for (let i = 0; i < nodesToMeasure.length; i += 1) {
           const node = nodesToMeasure[i]!
           if (!node.isConnected) continue

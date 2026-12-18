@@ -4,8 +4,13 @@ import { USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { ChannelHeader, type ChannelNotifLevel } from "../channel-header"
+import { CommunityRouteContext } from "@/components/community/shell/community-route-context"
+import type { Breakpoint } from "@/hooks/use-mobile"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 
 const mocks = vi.hoisted(() => ({
+  breakpoint: "desktop" as Breakpoint,
+  threadMountCount: 0,
   channelNotifs: {} as Record<string, string>,
   setNotifMutate: vi.fn(),
   threadSurfaceProps: null as null | {
@@ -21,7 +26,13 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer", name: "Viewer", avatar: "V" }),
 }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
+vi.mock("@/hooks/use-mobile", () => ({
+  useBreakpoint: () => mocks.breakpoint,
+  useIsMobile: () => mocks.breakpoint === "mobile",
+}))
+vi.mock("./dm-view", () => ({
+  DmView: ({ dmId }: { dmId: string }) => React.createElement("div", { "data-testid": `dm-backdrop-${dmId}` }),
+}))
 vi.mock("@/hooks/community/use-channel-metadata", () => ({
   useChannelMetadata: () => ({
     status: "readable",
@@ -90,7 +101,14 @@ vi.mock("../thread-channel-surface", () => ({
     onSetNotificationLevel: (level: ChannelNotifLevel) => void
   }) => {
     mocks.threadSurfaceProps = props
-    return React.createElement(ChannelHeader, {
+    const mountedRef = React.useRef(false)
+    React.useEffect(() => {
+      if (!mountedRef.current) {
+        mountedRef.current = true
+        mocks.threadMountCount += 1
+      }
+    }, [])
+    return React.createElement("div", { "data-testid": "group-dm-thread-surface" }, React.createElement(ChannelHeader, {
       channel: props.channelName,
       kind: "thread",
       rightPanel: null,
@@ -100,7 +118,7 @@ vi.mock("../thread-channel-surface", () => ({
       notifLevel: props.notificationLevel,
       inheritedNotifLevel: props.inheritedNotificationLevel,
       onSetNotifLevel: props.onSetNotificationLevel,
-    })
+    }))
   },
 }))
 
@@ -109,6 +127,8 @@ import { DmRoute } from "./dm-route"
 describe("Group DM thread notification inheritance", () => {
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} })
+    mocks.breakpoint = "desktop"
+    mocks.threadMountCount = 0
     mocks.channelNotifs = {}
     mocks.setNotifMutate.mockReset()
     mocks.threadSurfaceProps = null
@@ -162,5 +182,50 @@ describe("Group DM thread notification inheritance", () => {
       { channelId: "th-gdm-1", level: USE_SERVER_DEFAULT },
       expect.any(Object),
     )
+  })
+
+  it("keeps the Group DM thread surface mounted without remounting across desktop and mobile breakpoints", () => {
+    const makeFrame = (breakpoint: Breakpoint) => ({
+      breakpoint,
+      frame: { ...normalizeCommunityHref("/c/me/th-gdm-1"), revision: 0 },
+      navigation: {
+        entryIntent: null,
+        captureIntent: () => () => true,
+        publishedHref: "/c/me/th-gdm-1",
+        navigationPending: false,
+        pendingHref: null,
+        push: vi.fn(),
+        pushImmediate: vi.fn(),
+        replace: vi.fn(),
+        resolveAndPush: vi.fn(async () => true),
+        cancelPendingNavigation: vi.fn(),
+      },
+      ownerDeleteRouteScope: undefined,
+    })
+    const tree = (breakpoint: Breakpoint) => React.createElement(
+      CommunityRouteContext.Provider,
+      { value: makeFrame(breakpoint) },
+      React.createElement(DmRoute, { dmId: "th-gdm-1" }),
+    )
+
+    const view = renderCommunity(tree("desktop"))
+    const initialSurface = screen.getByTestId("group-dm-thread-surface")
+    expect(mocks.threadMountCount).toBe(1)
+    expect(screen.queryByTestId("dm-backdrop-gdm-1")).toBeNull()
+
+    mocks.breakpoint = "mobile"
+    view.rerender(tree("mobile"))
+    expect(screen.getByTestId("group-dm-thread-surface")).toBe(initialSurface)
+    expect(initialSurface.isConnected).toBe(true)
+    expect(mocks.threadMountCount).toBe(1)
+    expect(screen.getByTestId("dm-backdrop-gdm-1")).toBeInTheDocument()
+
+    mocks.breakpoint = "desktop"
+    view.rerender(tree("desktop"))
+    expect(screen.getByTestId("group-dm-thread-surface")).toBe(initialSurface)
+    expect(initialSurface.isConnected).toBe(true)
+    expect(mocks.threadMountCount).toBe(1)
+    expect(screen.queryByTestId("dm-backdrop-gdm-1")).toBeNull()
+    view.unmount()
   })
 })

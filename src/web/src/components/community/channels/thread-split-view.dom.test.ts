@@ -405,4 +405,32 @@ describe("ThreadSplitView", () => {
     expect(screen.getByText("Mobile thread")).toBeVisible()
     mobileThread.unmount()
   })
+
+  it("keeps a desktop-opened thread DOM mounted across 880px split and 640px mobile resizes", () => {
+    const threadInput = createElement("input", { "data-testid": "thread-resize-input" })
+    const renderer = render(createElement(ThreadSplitView, {
+      allowSplit: true,
+      split: true,
+      conversationSubtype: "thread",
+      parent: createElement("span", null, "Parent"),
+      thread: threadInput,
+    }))
+    const mountedInput = screen.getByTestId("thread-resize-input") as HTMLInputElement
+    mountedInput.value = "Loaded preview state"
+
+    // Narrow below 880px (split -> full), then below 640px (allowSplit -> false), then widen back.
+    for (const [allowSplit, split] of [[true, false], [false, false], [true, false], [true, true]] as const) {
+      renderer.rerender(createElement(ThreadSplitView, {
+        allowSplit,
+        split,
+        conversationSubtype: "thread",
+        parent: split ? createElement("span", null, "Parent") : null,
+        thread: threadInput,
+      }))
+      expect(screen.getByTestId("thread-resize-input")).toBe(mountedInput)
+      expect(mountedInput.isConnected).toBe(true)
+      expect(mountedInput.value).toBe("Loaded preview state")
+    }
+    renderer.unmount()
+  })
 })

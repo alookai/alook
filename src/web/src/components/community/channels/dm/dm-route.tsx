@@ -207,9 +207,6 @@ export function DmRoute({
   const blocked = verification.denialCode === "blocked"
   const exitedTarget = useRef<string | null>(null)
 
-  const [mobileSeen, setMobileSeen] = useState(breakpoint === "mobile")
-  if (breakpoint === "mobile" && !mobileSeen) setMobileSeen(true)
-
   const forceFullscreen = new URLSearchParams(search).get(THREAD_VIEW_PARAM) === "full"
   const { modeMarkerRef, mode } = useThreadSplitMode({
     breakpoint,
@@ -290,39 +287,39 @@ export function DmRoute({
         onOpenThread={enterThread}
       />
     )
-    if (mobileSeen || breakpoint === "mobile") {
-      return (
-        <>
-          <ConversationActivityContext value={false}>
+    const showMobileBackdrop = Boolean(routeFrame && breakpoint === "mobile")
+    return (
+      <>
+        {showMobileBackdrop && (
+          <ConversationActivityContext key="group-dm-parent-backdrop" value={false}>
             <ConversationPresentationContext value={false}>
               <MobilePage active={false} backgroundVisible parentPath={ME_ROOT}>
                 <DmView dmId={parentGroupDmId} routeCommitted embedded onOpenThread={enterThread} onExitGroupDm={() => router.replace(ME_ROOT)} />
               </MobilePage>
             </ConversationPresentationContext>
           </ConversationActivityContext>
-          <ConversationActivityContext value={routeCommitted}>
-            <ConversationPresentationContext value>
-              <MobilePage active parentPath={dmHref(parentGroupDmId)}>
-                {threadPane}
-              </MobilePage>
-            </ConversationPresentationContext>
-          </ConversationActivityContext>
-        </>
-      )
-    }
-    return (
-      <div data-community-target-href={targetHref ?? dmHref(dmId)} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ThreadSplitView
-          modeMarkerRef={modeMarkerRef}
-          split={split}
-          layoutPending={layoutPending}
-          resolvingParent={false}
-          conversationSubtype="thread"
-          revealScopeKey={parentGroupDmId}
-          parent={split ? <DeferredGroupDmParent parentId={parentGroupDmId} onOpenThread={enterThread} /> : null}
-          thread={threadPane}
-        />
-      </div>
+        )}
+        <ConversationActivityContext key="group-dm-thread" value={routeCommitted}>
+          <ConversationPresentationContext value>
+            {wrapMobilePage(
+              <div data-community-target-href={targetHref ?? dmHref(dmId)} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <ThreadSplitView
+                  modeMarkerRef={breakpoint === "desktop" ? modeMarkerRef : undefined}
+                  allowSplit={breakpoint !== "mobile"}
+                  split={split}
+                  layoutPending={layoutPending}
+                  resolvingParent={false}
+                  conversationSubtype="thread"
+                  revealScopeKey={parentGroupDmId}
+                  parent={split ? <DeferredGroupDmParent parentId={parentGroupDmId} onOpenThread={enterThread} /> : null}
+                  thread={threadPane}
+                />
+              </div>,
+              dmHref(parentGroupDmId),
+            )}
+          </ConversationPresentationContext>
+        </ConversationActivityContext>
+      </>
     )
   }
 

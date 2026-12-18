@@ -37,6 +37,33 @@ function isImmediateLocalSource(source?: string): boolean {
   return Boolean(source && source.startsWith("blob:"))
 }
 
+const MAX_KNOWN_LOADED_IMAGE_SOURCES = 500
+const knownLoadedSources = new Set<string>()
+
+function isKnownLoadedSource(source?: string): boolean {
+  return Boolean(source && knownLoadedSources.has(source))
+}
+
+function markKnownLoadedSource(source?: string): void {
+  if (!source || isImmediateLocalSource(source)) return
+  knownLoadedSources.delete(source)
+  knownLoadedSources.add(source)
+  while (knownLoadedSources.size > MAX_KNOWN_LOADED_IMAGE_SOURCES) {
+    const oldest = knownLoadedSources.values().next().value
+    if (oldest === undefined) break
+    knownLoadedSources.delete(oldest)
+  }
+}
+
+function forgetKnownLoadedSource(source?: string): void {
+  if (!source) return
+  knownLoadedSources.delete(source)
+}
+
+export function clearKnownLoadedImageSources(): void {
+  knownLoadedSources.clear()
+}
+
 type AttemptState = {
   attempt: number
   status: RemoteImageStatus
@@ -86,7 +113,10 @@ function reduceAttempt(state: AttemptState, action: AttemptAction, retainImage: 
         image: action.image,
         retainedSource: undefined,
         settledWithoutFade: Boolean(
-          action.synchronous || state.retainedSource || isImmediateLocalSource(state.source),
+          action.synchronous
+          || state.retainedSource
+          || isImmediateLocalSource(state.source)
+          || isKnownLoadedSource(state.source),
         ),
       }
     : {
@@ -136,7 +166,10 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
   const dispatch = useCallback((action: AttemptAction, generation = store.get().generation) => store.setState((current) => {
     if (!current.active || current.generation !== generation) return current
     const next = reduceAttempt(current, action, retainImage)
-    return next === current ? current : { ...next, active: current.active, generation: current.generation }
+    if (next === current) return current
+    if (action.type === "ready" && next.status === "ready") markKnownLoadedSource(next.source)
+    else if (action.type === "error" && next.status === "error") forgetKnownLoadedSource(next.source)
+    return { ...next, active: current.active, generation: current.generation }
   }), [retainImage, store])
 
   const matchesSource = useCallback((image: HTMLImageElement) => source !== undefined && (
@@ -238,6 +271,7 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
     ? nextRetainedSource(state, retainImage)
     : state.retainedSource
   const immediate = isImmediateLocalSource(source)
+    || isKnownLoadedSource(source)
     || (!sourceChanged && Boolean(state.settledWithoutFade))
 
   return [

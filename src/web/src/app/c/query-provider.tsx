@@ -29,7 +29,8 @@ import { isRejectedSession } from "@/lib/session-rejection"
 import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
 import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-lifecycle"
-import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
+import { registerAccountCacheResetHook, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
+import { clearKnownLoadedImageSources } from "@/components/remote-image/remote-image-attempt"
 import { isCommunityAccountCleanForAutoReload } from "@/lib/community/auto-reload-cleanliness"
 import { hasPendingWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
@@ -44,6 +45,8 @@ import { restoreConversationDisplayWindows } from "@/lib/community/navigation/re
 import { cacheTransaction, IDB_RESTORE_TIMEOUT_MS } from "@/lib/query-cache-store"
 import { warmHtmlPreviewMemoryHeights } from "@/lib/community/media/html-preview-height-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
+
+registerAccountCacheResetHook(clearKnownLoadedImageSources)
 
 function createRestoreGate() {
   let release!: () => void
