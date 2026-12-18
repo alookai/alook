@@ -514,13 +514,15 @@ test("resizing viewport width preserves mounted message image previews without s
 
   try {
     await root.evaluate((scroller, { messageId, imageTestId }) => {
-      const messageEl = scroller.querySelector<HTMLElement>(`[data-msg-id="${messageId}"]`)
+      const initialMessageEl = scroller.querySelector<HTMLElement>(`[data-msg-id="${messageId}"]`)
       const initialImg = scroller.querySelector<HTMLImageElement>(`[data-testid="${imageTestId}"]`)
-      if (!messageEl || !initialImg) {
+      if (!initialMessageEl || !initialImg) {
         throw new Error("Expected mounted tail image preview before starting resize probe")
       }
       const probe = {
+        initialMessageEl,
         initialImg,
+        messageRemovedCount: 0,
         imgRemovedCount: 0,
         imgAddedCount: 0,
         placeholderCount: 0,
@@ -533,6 +535,9 @@ test("resizing viewport width preserves mounted message image previews without s
         for (const record of records) {
           if (record.type === "childList") {
             for (const removed of record.removedNodes) {
+              if (removed === initialMessageEl || (removed instanceof Element && removed.contains(initialMessageEl))) {
+                probe.messageRemovedCount += 1
+              }
               if (removed === initialImg || (removed instanceof Element && removed.contains(initialImg))) {
                 probe.imgRemovedCount += 1
               }
@@ -571,17 +576,45 @@ test("resizing viewport width preserves mounted message image previews without s
       ;(window as typeof window & { __imageResizeProbe?: typeof probe }).__imageResizeProbe = probe
     }, { messageId: imageMessage.message.id, imageTestId: imgTestId })
 
-    for (const width of [1180, 1020, 880, 720, 1200]) {
+    const rowOverlaps: Array<{ width: number; prevIndex: number; nextIndex: number; prevBottom: number; nextTop: number }> = []
+    for (const width of [1180, 1020, 880, 720, 580, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 })
       await page.evaluate(() => new Promise<void>((resolve) => {
         requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
       }))
+      const overlaps = await root.evaluate((scroller, currentWidth) => {
+        const container = scroller.querySelector<HTMLElement>("[data-message-rows]")
+        if (!container) return []
+        const rows = Array.from(container.children)
+          .filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-index"))
+          .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+          .map((el) => ({ index: Number(el.dataset.index), rect: el.getBoundingClientRect() }))
+          .filter((row) => Number.isFinite(row.index) && row.rect.height > 0.5)
+        const found: Array<{ width: number; prevIndex: number; nextIndex: number; prevBottom: number; nextTop: number }> = []
+        for (let i = 1; i < rows.length; i += 1) {
+          const prev = rows[i - 1]!
+          const next = rows[i]!
+          if (prev.rect.bottom > next.rect.top + 1) {
+            found.push({
+              width: currentWidth,
+              prevIndex: prev.index,
+              nextIndex: next.index,
+              prevBottom: Math.round(prev.rect.bottom * 10) / 10,
+              nextTop: Math.round(next.rect.top * 10) / 10,
+            })
+          }
+        }
+        return found
+      }, width)
+      rowOverlaps.push(...overlaps)
     }
 
-    const result = await root.evaluate((scroller, imageTestId) => {
+    const result = await root.evaluate((scroller, { messageId, imageTestId }) => {
       const win = window as typeof window & {
         __imageResizeProbe?: {
+          initialMessageEl: HTMLElement
           initialImg: HTMLImageElement
+          messageRemovedCount: number
           imgRemovedCount: number
           imgAddedCount: number
           placeholderCount: number
@@ -593,8 +626,12 @@ test("resizing viewport width preserves mounted message image previews without s
       if (!probe) throw new Error("Missing resize probe")
       probe.observer?.disconnect()
       delete win.__imageResizeProbe
+      const currentMessageEl = scroller.querySelector<HTMLElement>(`[data-msg-id="${messageId}"]`)
       const currentImg = scroller.querySelector<HTMLImageElement>(`[data-testid="${imageTestId}"]`)
       return {
+        sameMessageEl: currentMessageEl === probe.initialMessageEl,
+        messageConnected: Boolean(currentMessageEl?.isConnected),
+        messageRemovedCount: probe.messageRemovedCount,
         sameElement: currentImg === probe.initialImg,
         connected: Boolean(currentImg?.isConnected),
         complete: Boolean(currentImg?.complete),
@@ -605,9 +642,13 @@ test("resizing viewport width preserves mounted message image previews without s
         placeholderCount: probe.placeholderCount,
         pendingStateCount: probe.pendingStateCount,
       }
-    }, imgTestId)
+    }, { messageId: imageMessage.message.id, imageTestId: imgTestId })
 
+    expect(rowOverlaps).toEqual([])
     expect(result).toEqual({
+      sameMessageEl: true,
+      messageConnected: true,
+      messageRemovedCount: 0,
       sameElement: true,
       connected: true,
       complete: true,

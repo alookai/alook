@@ -41,23 +41,16 @@ const MAX_KNOWN_LOADED_IMAGE_SOURCES = 500
 const knownLoadedSources = new Set<string>()
 
 function isKnownLoadedSource(source?: string): boolean {
-  return Boolean(source && knownLoadedSources.has(source))
+  return Boolean(source && !source.startsWith("data:") && knownLoadedSources.has(source))
 }
 
 function markKnownLoadedSource(source?: string): void {
-  if (!source || isImmediateLocalSource(source)) return
+  if (!source || isImmediateLocalSource(source) || source.startsWith("data:")) return
   knownLoadedSources.delete(source)
   knownLoadedSources.add(source)
-  while (knownLoadedSources.size > MAX_KNOWN_LOADED_IMAGE_SOURCES) {
-    const oldest = knownLoadedSources.values().next().value
-    if (oldest === undefined) break
-    knownLoadedSources.delete(oldest)
+  if (knownLoadedSources.size > MAX_KNOWN_LOADED_IMAGE_SOURCES) {
+    knownLoadedSources.delete(knownLoadedSources.values().next().value!)
   }
-}
-
-function forgetKnownLoadedSource(source?: string): void {
-  if (!source) return
-  knownLoadedSources.delete(source)
 }
 
 export function clearKnownLoadedImageSources(): void {
@@ -168,7 +161,7 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
     const next = reduceAttempt(current, action, retainImage)
     if (next === current) return current
     if (action.type === "ready" && next.status === "ready") markKnownLoadedSource(next.source)
-    else if (action.type === "error" && next.status === "error") forgetKnownLoadedSource(next.source)
+    else if (action.type === "error" && next.status === "error" && next.source) knownLoadedSources.delete(next.source)
     return { ...next, active: current.active, generation: current.generation }
   }), [retainImage, store])
 

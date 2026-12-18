@@ -823,11 +823,7 @@ export function useMessageListVirtualizer({
         isRemeasuringRef.current = false
       }
 
-      const nextTotalSize = virtualizer.getTotalSize()
-      if (lastTotalSizeRef.current !== nextTotalSize) {
-        lastTotalSizeRef.current = nextTotalSize
-        scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true })
-      }
+      flushTotalSizeNotification(virtualizer)
       return
     }
 

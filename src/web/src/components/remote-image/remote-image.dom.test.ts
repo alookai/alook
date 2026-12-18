@@ -1058,4 +1058,88 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
     expect(contentImage(afterClear.container)).toHaveAttribute("loading", "lazy")
     afterClear.unmount()
   })
+
+  it("skips data URIs and evicts the least-recently-used URL past the 500-entry cap", async () => {
+    const dataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    const firstData = renderCommunity(React.createElement(RemoteContentImage, {
+      src: dataUrl,
+      alt: "Inline data",
+      loading: "lazy",
+    }))
+    const firstDataImg = contentImage(firstData.container)
+    setImageMetrics(firstDataImg)
+    fireEvent.load(firstDataImg)
+    await act(async () => { await Promise.resolve() })
+    firstData.unmount()
+
+    const remountData = renderCommunity(React.createElement(RemoteContentImage, {
+      src: dataUrl,
+      alt: "Inline data",
+      loading: "lazy",
+    }))
+    expect(remountData.container.querySelector("[data-remote-image-placeholder]")).not.toBeNull()
+    expect(contentImage(remountData.container)).toHaveAttribute("loading", "lazy")
+    remountData.unmount()
+
+    // Synchronously complete 500 unique URLs, refresh entry 0 so entry 1 becomes oldest,
+    // then add entry 500 to trigger single-entry LRU eviction.
+    const completeSpy = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true)
+    const widthSpy = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(16)
+    const heightSpy = vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(16)
+    const currentSrcSpy = vi.spyOn(HTMLImageElement.prototype, "currentSrc", "get").mockImplementation(function (this: HTMLImageElement) {
+      return this.src
+    })
+    try {
+      const loader = renderCommunity(React.createElement(RemoteContentImage, {
+        src: "/api/community/attachments/lru-0",
+        alt: "LRU",
+        loading: "lazy",
+      }))
+      for (let i = 1; i < 500; i += 1) {
+        loader.rerender(React.createElement(RemoteContentImage, {
+          src: `/api/community/attachments/lru-${i}`,
+          alt: "LRU",
+          loading: "lazy",
+        }))
+      }
+      // Refresh lru-0 so lru-1 is now the oldest entry, then insert the 501st URL (lru-500).
+      loader.rerender(React.createElement(RemoteContentImage, {
+        src: "/api/community/attachments/lru-0",
+        alt: "LRU",
+        loading: "lazy",
+      }))
+      loader.rerender(React.createElement(RemoteContentImage, {
+        src: "/api/community/attachments/lru-500",
+        alt: "LRU",
+        loading: "lazy",
+      }))
+      loader.unmount()
+    } finally {
+      completeSpy.mockRestore()
+      widthSpy.mockRestore()
+      heightSpy.mockRestore()
+      currentSrcSpy.mockRestore()
+    }
+
+    // lru-1 was evicted (shows skeleton + lazy), while refreshed lru-0 and newest lru-500 stay cached.
+    const evictedView = renderCommunity(React.createElement(RemoteContentImage, {
+      src: "/api/community/attachments/lru-1",
+      alt: "Evicted",
+      loading: "lazy",
+    }))
+    expect(evictedView.container.querySelector("[data-remote-image-placeholder]")).not.toBeNull()
+    expect(contentImage(evictedView.container)).toHaveAttribute("loading", "lazy")
+    evictedView.unmount()
+
+    for (const keptUrl of ["/api/community/attachments/lru-0", "/api/community/attachments/lru-500"]) {
+      const keptView = renderCommunity(React.createElement(RemoteContentImage, {
+        src: keptUrl,
+        alt: "Kept",
+        loading: "lazy",
+      }))
+      expect(keptView.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+      expect(contentImage(keptView.container)).toHaveAttribute("loading", "eager")
+      keptView.unmount()
+    }
+  })
 })

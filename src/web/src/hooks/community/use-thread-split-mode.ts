@@ -13,12 +13,13 @@ export function useThreadSplitMode({ breakpoint, enabled, forceFullscreen }: {
 }): { modeMarkerRef: RefCallback<HTMLElement>; mode: ThreadSplitMode } {
   const [marker, setMarker] = useAtom(useCreateAtom<HTMLElement | null>(null))
   const [cssMode, setCssMode] = useAtom(useCreateAtom<ThreadSplitMode>("pending"))
+  const measureEnabled = enabled && breakpoint === "desktop" && !forceFullscreen
   const modeMarkerRef = useCallback((node: HTMLElement | null) => {
+    if (!measureEnabled) return
     setCssMode("pending")
     setMarker(node)
-  }, [setMarker, setCssMode])
+  }, [measureEnabled, setMarker, setCssMode])
 
-  const measureEnabled = enabled && breakpoint === "desktop" && !forceFullscreen
   useLayoutEffect(() => {
     const container = marker?.parentElement
     if (!marker || !container || !measureEnabled) {

@@ -304,7 +304,7 @@ export function DmRoute({
             {wrapMobilePage(
               <div data-community-target-href={targetHref ?? dmHref(dmId)} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ThreadSplitView
-                  modeMarkerRef={breakpoint === "desktop" ? modeMarkerRef : undefined}
+                  modeMarkerRef={modeMarkerRef}
                   allowSplit={breakpoint !== "mobile"}
                   split={split}
                   layoutPending={layoutPending}
