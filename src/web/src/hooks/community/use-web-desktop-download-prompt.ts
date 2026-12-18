@@ -91,38 +91,39 @@ export function useWebDesktopDownloadPrompt({
   const connectedHostname = justConnectedMachine ? (justConnectedMachine.hostname || "machine") : null
 
   const promptVariant = isMobileExperience ? "mobile_welcome" : "desktop_download"
+  const analyticsGuard = useCallback(
+    () => (registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined),
+    [registry],
+  )
   const shownKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!open) { shownKeyRef.current = null; return }
     const key = `${accountId}:${promptVariant}`
     if (shownKeyRef.current === key) return
     shownKeyRef.current = key
-    const assertCurrent = registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined
-    trackWebDesktopPromptAction({ action: "shown", variant: promptVariant, platform: environment.platform }, assertCurrent)
-  }, [accountId, environment.platform, open, promptVariant, registry])
+    trackWebDesktopPromptAction({ action: "shown", variant: promptVariant, platform: environment.platform }, analyticsGuard())
+  }, [accountId, analyticsGuard, environment.platform, open, promptVariant])
 
   const handleDismiss = useCallback(() => {
-    const assertCurrent = registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined
-    trackWebDesktopPromptAction({ action: "dismissed", variant: promptVariant, platform: environment.platform }, assertCurrent)
+    trackWebDesktopPromptAction({ action: "dismissed", variant: promptVariant, platform: environment.platform }, analyticsGuard())
     dismissWebDesktopDownloadPrompt(accountId)
-  }, [accountId, environment.platform, promptVariant, registry])
+  }, [accountId, analyticsGuard, environment.platform, promptVariant])
 
   const handleDownload = useCallback((delivery: DesktopDownloadDelivery) => {
-    const assertCurrent = registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined
+    const assertCurrent = analyticsGuard()
     trackDesktopDownloadClicked({ surface: "web_prompt", platform: environment.platform, delivery }, assertCurrent)
     trackWebDesktopPromptAction({ action: "download_clicked", variant: "desktop_download", platform: environment.platform }, assertCurrent)
     dismissWebDesktopDownloadPrompt(accountId)
-  }, [accountId, environment.platform, registry])
+  }, [accountId, analyticsGuard, environment.platform])
 
   const handleWantBots = useCallback(() => {
-    const assertCurrent = registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined
-    trackWebDesktopPromptAction({ action: "switched_to_pair", variant: "mobile_welcome", platform: environment.platform }, assertCurrent)
+    trackWebDesktopPromptAction({ action: "switched_to_pair", variant: "mobile_welcome", platform: environment.platform }, analyticsGuard())
     dismissWebDesktopDownloadPrompt(accountId)
     setPendingTokenId(null)
     getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
     setPairMounted(true)
     setPairOpen(true)
-  }, [accountId, environment.platform, queryClient, registry])
+  }, [accountId, analyticsGuard, environment.platform, queryClient])
 
   const handlePairOpenChange = useCallback((nextOpen: boolean) => {
     setPairOpen(nextOpen)

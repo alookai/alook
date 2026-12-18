@@ -1443,36 +1443,42 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
   }
 
   it("submits an Inbox decision card answer, commits Todo removal, reconciles, and toasts", async () => {
-    const mod = await loadMod()
-    const canonical = await seedPendingQuestionTodo("m_q1", "ch_1")
-    const reply = postedMessage("m_reply_1", 5, "ch_1", {
-      replyToId: "m_q1",
-      content: "Ship tonight?: Yes",
-      clientNonce: "nonce-q1",
-    })
-    apiFetchMock.mockImplementation(async (path: string) => {
-      if (path === "/api/community/channels/ch_1/messages") {
-        return { message: reply, profiles: messageProfilesFixture([reply]) }
-      }
-      if (path === "/api/community/users/me/read-state") {
-        return { revision: 2, readStates: [] }
-      }
-      if (path === "/api/community/users/me/attention") {
-        return { ...canonical, items: [], included: { ...canonical.included, messages: [] } }
-      }
-      throw new Error("unexpected " + path)
-    })
+    const analytics = await import("@/lib/product-analytics")
+    const capture = vi.spyOn(analytics, "captureFirstHumanMessage").mockImplementation(() => {})
+    try {
+      const mod = await loadMod()
+      const canonical = await seedPendingQuestionTodo("m_q1", "ch_1")
+      canonicalRegistry!.collections.channels.utils.writeDelete("ch_1")
+      expect(canonicalRegistry!.collections.channels.get("ch_1")).toBeUndefined()
+      const reply = postedMessage("m_reply_1", 5, "ch_1", {
+        replyToId: "m_q1",
+        content: "Ship tonight?: Yes",
+        clientNonce: "nonce-q1",
+      })
+      apiFetchMock.mockImplementation(async (path: string) => {
+        if (path === "/api/community/channels/ch_1/messages") {
+          return { message: reply, profiles: messageProfilesFixture([reply]) }
+        }
+        if (path === "/api/community/users/me/read-state") {
+          return { revision: 2, readStates: [] }
+        }
+        if (path === "/api/community/users/me/attention") {
+          return { ...canonical, items: [], included: { ...canonical.included, messages: [] } }
+        }
+        throw new Error("unexpected " + path)
+      })
 
-    mountHook(() => mod.useSubmitInboxDecisionCard())
-    const { data } = await runMutation({
-      channelId: "ch_1",
-      messageId: "m_q1",
-      content: "Ship tonight?: Yes",
-      nonce: "nonce-q1",
-    })
+      mountHook(() => mod.useSubmitInboxDecisionCard())
+      const { data } = await runMutation({
+        channelId: "ch_1",
+        messageId: "m_q1",
+        content: "Ship tonight?: Yes",
+        nonce: "nonce-q1",
+      })
 
-    expect(data).toEqual({ replyToId: "m_q1" })
-    expect(apiFetchMock).toHaveBeenCalledWith(
+      expect(data).toEqual({ replyToId: "m_q1" })
+      expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "channel", expect.any(Function))
+      expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/community/channels/ch_1/messages",
       expect.objectContaining({
         method: "POST",
@@ -1484,9 +1490,22 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
         }),
       }),
     )
-    expect(canonicalRegistry.collections.messages.get("m_reply_1")?.content).toBe("Ship tonight?: Yes")
-    expect(canonicalRegistry.collections.attentionItems.get("question:m_q1")).toBeUndefined()
-    expect(toastMock).toHaveBeenCalledWith("Answer sent")
+      expect(canonicalRegistry.collections.messages.get("m_reply_1")?.content).toBe("Ship tonight?: Yes")
+      expect(canonicalRegistry.collections.attentionItems.get("question:m_q1")).toBeUndefined()
+      expect(toastMock).toHaveBeenCalledWith("Answer sent")
+
+      capture.mockClear()
+      canonicalRegistry!.collections.attentionScopes.utils.writeUpsert({
+        scopeId: "th_cold", channelId: "th_cold", serverId: "s_1", parentChannelId: "ch_parent",
+        ordinaryUnread: true, lastUnreadSeq: 2, lastAttentionSeq: 2, attentionCount: 1,
+      })
+      expect(canonicalRegistry!.collections.channels.get("th_cold")).toBeUndefined()
+      const threadReply = postedMessage("m_th_reply", 3, "th_cold", { clientNonce: "nonce-th-cold" })
+      apiFetchMock.mockResolvedValueOnce({ message: threadReply, profiles: messageProfilesFixture([threadReply]) })
+      mountHook(() => mod.useReplyInboxChannel())
+      await runMutation({ channelId: "th_cold", content: "On it", nonce: "nonce-th-cold" })
+      expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "thread", expect.any(Function))
+    } finally { capture.mockRestore() }
   })
 
   it("keeps the Todo item and skips toast when server returns a non-matching replyToId", async () => {

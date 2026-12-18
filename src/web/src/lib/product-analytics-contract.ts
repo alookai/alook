@@ -10,7 +10,7 @@ export type BlogNewsletterPlacement = typeof BLOG_NEWSLETTER_PLACEMENTS[number]
 
 export const ONBOARDING_ANALYTICS_STAGES = ["harness", "prompt_copied", "machine", "model", "initializing"] as const
 export const ONBOARDING_SETUP_MODES = ["agent", "manual"] as const
-export type OnboardingSetupMode = typeof ONBOARDING_SETUP_MODES[number]
+type OnboardingSetupMode = typeof ONBOARDING_SETUP_MODES[number]
 export const ONBOARDING_HARNESS_IDS = [
   "claude", "agy", "codex-app", "cursor", "grok", "opencode", "pi", "copilot",
   "codex-cli", "qoder", "cursor-sdk", "pi-durable", "codex", "antigravity",

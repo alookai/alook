@@ -592,18 +592,22 @@ export function useDeleteWorkThread() {
   })
 }
 
+export function captureWorkbenchFirstHumanMessage(queryClient: QueryClient, userId?: string | null): void {
+  const registry = getCommunityDbRegistry(queryClient)
+  captureFirstHumanMessage(
+    userId ?? registry?.accountId,
+    "workbench",
+    registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined,
+  )
+}
+
 export function useSendWorkTurn(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: SendWorkTurnInput) => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
     onSuccess: (res) => {
       if (res.thread && !res.localDispatched) patchThreadCache(queryClient, res.thread)
-      const registry = getCommunityDbRegistry(queryClient)
-      captureFirstHumanMessage(
-        currentUserId ?? registry?.accountId,
-        "workbench",
-        registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined,
-      )
+      captureWorkbenchFirstHumanMessage(queryClient, currentUserId)
     },
   })
 }
@@ -625,12 +629,7 @@ export function useRespondWorkInput(currentUserId?: string | null) {
   return useMutation({
     mutationFn: (input: RespondWorkInputPayload) => respondWorkInputLocalFirst(queryClient, input, currentUserId),
     onSuccess: () => {
-      const registry = getCommunityDbRegistry(queryClient)
-      captureFirstHumanMessage(
-        currentUserId ?? registry?.accountId,
-        "workbench",
-        registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined,
-      )
+      captureWorkbenchFirstHumanMessage(queryClient, currentUserId)
     },
   })
 }

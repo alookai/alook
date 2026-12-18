@@ -1,6 +1,6 @@
 "use client"
 
-import { useId } from "react"
+import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
 import { Loader2, RefreshCw } from "@/components/icons/lucide"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
@@ -28,10 +28,12 @@ import {
 } from "@/hooks/community/use-desktop-onboarding"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import type {
-  DesktopOnboardingAgent,
-  DesktopOnboardingConnectStage,
-  DesktopOnboardingViewState,
+import {
+  isDesktopOnboardingCompleted,
+  useDesktopOnboardingCompleted,
+  type DesktopOnboardingAgent,
+  type DesktopOnboardingConnectStage,
+  type DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -71,6 +73,7 @@ export function DesktopOnboardingDialog({
   onRefresh,
   onRetry,
   onSkip,
+  onOpenChangeComplete,
 }: {
   open: boolean
   state: DesktopOnboardingViewState
@@ -78,6 +81,7 @@ export function DesktopOnboardingDialog({
   onRefresh?: () => void
   onRetry?: () => void
   onSkip?: () => void
+  onOpenChangeComplete?: (open: boolean) => void
 }) {
   const id = useId()
   const isConnecting = state.kind === "connecting"
@@ -106,6 +110,7 @@ export function DesktopOnboardingDialog({
         }
         onSkip?.()
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
         data-alook={DESKTOP_ONBOARDING_DIALOG_MARKER}
@@ -371,9 +376,11 @@ export function DesktopOnboardingDialog({
 function DesktopOnboardingPromptLive({
   accountId,
   hasActiveShellOverlay,
+  onOpenChangeComplete,
 }: {
   accountId: string
   hasActiveShellOverlay: boolean
+  onOpenChangeComplete?: (open: boolean) => void
 }) {
   const {
     sessionActive,
@@ -400,6 +407,39 @@ function DesktopOnboardingPromptLive({
       onRefresh={handleRefresh}
       onRetry={handleRetry}
       onSkip={handleSkip}
+      onOpenChangeComplete={onOpenChangeComplete}
+    />
+  )
+}
+
+function DesktopOnboardingPromptGate({
+  accountId,
+  hasActiveShellOverlay,
+}: {
+  accountId: string
+  hasActiveShellOverlay: boolean
+}) {
+  const completed = useDesktopOnboardingCompleted(accountId)
+  const [keepMounted, setKeepMounted] = useState(() => !completed)
+
+  const handleOpenChangeComplete = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen && isDesktopOnboardingCompleted(accountId)) {
+        setKeepMounted(false)
+      }
+    },
+    [accountId],
+  )
+
+  if (completed && !keepMounted) {
+    return null
+  }
+
+  return (
+    <DesktopOnboardingPromptLive
+      accountId={accountId}
+      hasActiveShellOverlay={hasActiveShellOverlay}
+      onOpenChangeComplete={handleOpenChangeComplete}
     />
   )
 }
@@ -420,7 +460,8 @@ export function DesktopOnboardingPrompt({
   }
 
   return (
-    <DesktopOnboardingPromptLive
+    <DesktopOnboardingPromptGate
+      key={accountId}
       accountId={accountId}
       hasActiveShellOverlay={hasActiveShellOverlay}
     />

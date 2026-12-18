@@ -274,7 +274,7 @@ export function useDesktopOnboarding({
   }, [machinesQuery])
 
   const handleRetry = useCallback(() => {
-    if (retryingRuntimeRef.current || connectInFlightRef.current || connecting) return
+    if (retryingRuntimeRef.current || connectInFlightRef.current || connecting || !source.online) return
     setConnectSilentError(null)
     setHadConnectedMachine(false)
     setConnectElapsedSec(0)
@@ -305,7 +305,7 @@ export function useDesktopOnboarding({
     }
     autoConnectSignalRef.current = currentSignal
     void runConnect()
-  }, [connecting, refetchRuntimeCapability, runConnect, runtimeCapability?.available, source.signal])
+  }, [connecting, refetchRuntimeCapability, runConnect, runtimeCapability?.available, source.online, source.signal])
 
   const handlePickAgent = useCallback(
     async (agent: DesktopOnboardingAgent) => {
@@ -449,49 +449,16 @@ export function useDesktopOnboarding({
       }
     }
     const retrying = connecting || fetchingRuntime || retryingRuntime
-    if (!source.online) {
-      return {
-        kind: "error",
-        message: "You're offline. Check your connection and try again.",
-        retrying,
-      }
-    }
-    if (hadConnectedMachine && !connecting) {
-      return {
-        kind: "error",
-        message: "Lost connection to this computer. Try again.",
-        retrying,
-      }
-    }
-    if (!checkingRuntime && runtimeCapability && !runtimeCapability.available) {
-      return {
-        kind: "error",
-        message:
-          runtimeCapability.reason
-          ?? "Node.js 22.12+ and npm 10+ are required to connect this computer.",
-        retrying,
-      }
-    }
-    if (launchError) {
-      return {
-        kind: "error",
-        message: launchError,
-        retrying,
-      }
-    }
-    if (connectTimedOut) {
-      return {
-        kind: "error",
-        message: "Setup took too long. Try again.",
-        retrying,
-      }
-    }
-    if (connectSilentError) {
-      return {
-        kind: "error",
-        message: connectSilentError,
-        retrying,
-      }
+    const errorMessage = !source.online
+      ? "You're offline. Check your connection and try again."
+      : hadConnectedMachine && !connecting
+        ? "Lost connection to this computer. Try again."
+        : !checkingRuntime && runtimeCapability && !runtimeCapability.available
+          ? (runtimeCapability.reason ?? "Node.js 22.12+ and npm 10+ are required to connect this computer.")
+          : launchError
+            ?? (connectTimedOut ? "Setup took too long. Try again." : connectSilentError)
+    if (errorMessage) {
+      return { kind: "error", message: errorMessage, retrying }
     }
     const effectiveElapsedSec = isWaitingToConnect ? connectElapsedSec : 0
     return {

@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react"
 import { isTauri } from "@alook/shared/mode"
-import { isPublicAnalyticsPath, readAnalyticsConsent } from "./analytics-consent"
+import { clearLandingAttribution, isPublicAnalyticsPath, readAnalyticsConsent } from "./analytics-consent"
 import { ANALYTICS_ORIGIN, AUTH_ENTRY_SOURCES, LANDING_CTA_NAMES, type AuthEntrySource } from "./product-analytics-contract"
 
 const key = "alook:landing-sign-in-cta"
@@ -77,21 +77,25 @@ function clearAuthEntrySource(): void {
   try { window.sessionStorage?.removeItem(authEntrySourceKey) } catch {}
 }
 
-function hasPublicLandingOrigin(): boolean {
+function hasSameOriginPublicReferrer(): boolean {
+  try {
+    if (typeof document !== "undefined" && document.referrer) {
+      const ref = new URL(document.referrer)
+      return ref.origin === window.location.origin && isPublicAnalyticsPath(ref.pathname)
+    }
+  } catch {}
+  return false
+}
+
+function hasLandingAttribution(): boolean {
   try {
     const raw = window.sessionStorage?.getItem(landingAttributionKey)
     if (raw) {
       const { pageLocation, expiresAt } = JSON.parse(raw) as { pageLocation?: unknown; expiresAt?: unknown }
       if (typeof pageLocation === "string" && typeof expiresAt === "number" && expiresAt > Date.now()) {
         const url = new URL(pageLocation)
-        if (url.origin === window.location.origin && isPublicAnalyticsPath(url.pathname)) return true
+        return url.origin === window.location.origin && isPublicAnalyticsPath(url.pathname)
       }
-    }
-  } catch {}
-  try {
-    if (typeof document !== "undefined" && document.referrer) {
-      const ref = new URL(document.referrer)
-      if (ref.origin === window.location.origin && isPublicAnalyticsPath(ref.pathname)) return true
     }
   } catch {}
   return false
@@ -104,12 +108,13 @@ export function resolveSignInEntrySource(input: {
 }): AuthEntrySource {
   if (typeof window === "undefined") return "web_direct"
   if (isTauri()) { clearAuthEntrySource(); return "desktop" }
-  if (input.resetStored) clearAuthEntrySource()
+  if (input.resetStored) { clearAuthEntrySource(); clearLandingAttribution() }
   const resolved: AuthEntrySource = isInvitePath(input.postLoginUrl)
     ? "invite"
-    : input.hasLandingCta || (!input.resetStored && hasPublicLandingOrigin())
+    : input.hasLandingCta || (!input.resetStored && hasSameOriginPublicReferrer())
       ? "web_landing"
-      : (!input.resetStored ? readStoredAuthEntrySource(false) : null) ?? "web_direct"
+      : (!input.resetStored ? readStoredAuthEntrySource(false) : null)
+        ?? (!input.resetStored && hasLandingAttribution() ? "web_landing" : "web_direct")
   try {
     if (readAnalyticsConsent() === "denied") clearAuthEntrySource()
     else window.sessionStorage?.setItem(authEntrySourceKey, JSON.stringify([resolved, Date.now() + authEntrySourceTtlMs]))

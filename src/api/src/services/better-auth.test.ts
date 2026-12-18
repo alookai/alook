@@ -214,54 +214,23 @@ describe("createAuth anti-abuse & forensic hardening", () => {
       getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
     })
 
-    const options = capture.mock.calls[0]?.[0] as {
+    type HookCtx = { request?: Request; setCookie: ReturnType<typeof vi.fn>; getCookie: ReturnType<typeof vi.fn> }
+    const makeCtx = (url: string): HookCtx => ({ request: new Request(url), setCookie: vi.fn(), getCookie: vi.fn(() => undefined) })
+    const { databaseHooks } = capture.mock.calls[0]?.[0] as {
       databaseHooks: {
-        user: {
-          create: {
-            after: (
-              user: { id: string; email: string; name: string },
-              ctx?: { request?: Request; setCookie: ReturnType<typeof vi.fn>; getCookie: ReturnType<typeof vi.fn> },
-            ) => Promise<void>
-          }
-        }
-        session: {
-          create: {
-            after: (
-              session: { userId: string },
-              ctx?: { request?: Request; setCookie: ReturnType<typeof vi.fn>; getCookie: ReturnType<typeof vi.fn> },
-            ) => Promise<void>
-          }
-        }
+        user: { create: { after: (u: { id: string; email: string; name: string }, ctx?: HookCtx) => Promise<void> } }
+        session: { create: { after: (s: { userId: string }, ctx?: HookCtx) => Promise<void> } }
       }
     }
 
-    const signupRequest = new Request("https://alook.ai/api/auth/callback/google")
-    const signupSetCookie = vi.fn()
-    const signupCtx = {
-      request: signupRequest,
-      setCookie: signupSetCookie,
-      getCookie: vi.fn(() => undefined),
-    }
-    await options.databaseHooks.user.create.after(
-      { id: "u_fresh_1", email: "fresh@gmail.com", name: "Fresh" },
-      signupCtx,
-    )
-    await options.databaseHooks.session.create.after({ userId: "u_fresh_1" }, signupCtx)
-    expect(signupSetCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([
-      ["is_new_signup", "google"],
-    ])
+    const signupCtx = makeCtx("https://alook.ai/api/auth/callback/google")
+    await databaseHooks.user.create.after({ id: "u_fresh_1", email: "fresh@gmail.com", name: "Fresh" }, signupCtx)
+    await databaseHooks.session.create.after({ userId: "u_fresh_1" }, signupCtx)
+    expect(signupCtx.setCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([["is_new_signup", "google"]])
 
-    const loginRequest = new Request("https://alook.ai/api/auth/sign-in/email-otp")
-    const loginSetCookie = vi.fn()
-    const loginCtx = {
-      request: loginRequest,
-      setCookie: loginSetCookie,
-      getCookie: vi.fn(() => undefined),
-    }
-    await options.databaseHooks.session.create.after({ userId: "u_existing_1" }, loginCtx)
-    expect(loginSetCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([
-      ["is_sign_in", "email_otp"],
-    ])
+    const loginCtx = makeCtx("https://alook.ai/api/auth/sign-in/email-otp")
+    await databaseHooks.session.create.after({ userId: "u_existing_1" }, loginCtx)
+    expect(loginCtx.setCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([["is_sign_in", "email_otp"]])
   })
 
   it("enables rateLimit in self-hosted mode, enforces avatar URL allowlist (including userinfo/port rejection), and fails closed on session.create DB errors", async () => {

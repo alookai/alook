@@ -303,50 +303,53 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
   it("segments login_page_view by invite, desktop, landing attribution, OAuth retry, and logout reset", () => {
     const dom = Reflect.get(globalThis, "jsdom")
     const originalUrl = window.location.href
-    try {
-      // Invite redirect
-      sessionStorage.clear()
-      dom.reconfigure({ url: "https://alook.ai/sign-in?redirect=%2Fc%2Finvite%2Ftok1%3Fautojoin%3D1" })
+    const mountAt = (url: string) => {
+      dom.reconfigure({ url })
       mocks.searchParams = new URLSearchParams(window.location.search)
       render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+    }
+    const seedLandingAttribution = (pageLocation = "https://alook.ai/download") => {
+      sessionStorage.setItem("alook:landing-attribution", JSON.stringify({
+        pageLocation, pageReferrer: "", expiresAt: Date.now() + 60_000,
+      }))
+    }
+    try {
+      sessionStorage.clear()
+      seedLandingAttribution("https://alook.ai/")
+      mountAt("https://alook.ai/sign-in?redirect=%2Fc%2Finvite%2Ftok1%3Fautojoin%3D1")
       expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "invite" })
 
-      // Public landing attribution (SEO/compare/download pages without CTA handoff)
+      // OAuth callback error after landing -> invite preserves "invite" despite stale landing attribution
+      mountAt("https://alook.ai/sign-in?oauth_provider=google&error=access_denied")
+      expect(mocks.capture).toHaveBeenCalledWith({
+        event: "sign_in_failed", method: "google", failureStage: "provider_callback",
+        error: { code: "access_denied" }, entrySource: "invite",
+      })
+
       sessionStorage.clear()
-      sessionStorage.setItem("alook:landing-attribution", JSON.stringify({
-        pageLocation: "https://alook.ai/download",
-        pageReferrer: "",
-        expiresAt: Date.now() + 60_000,
-      }))
-      dom.reconfigure({ url: "https://alook.ai/sign-in?redirect=%2Fc%2Fme" })
-      mocks.searchParams = new URLSearchParams(window.location.search)
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      seedLandingAttribution()
+      mountAt("https://alook.ai/sign-in?redirect=%2Fc%2Fme")
       expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "web_landing" })
 
       // OAuth callback error preserves web_landing even after landing-attribution is consumed
       sessionStorage.removeItem("alook:landing-attribution")
-      dom.reconfigure({ url: "https://alook.ai/sign-in?oauth_provider=google&error=access_denied" })
-      mocks.searchParams = new URLSearchParams(window.location.search)
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      mountAt("https://alook.ai/sign-in?oauth_provider=google&error=access_denied")
       expect(mocks.capture).toHaveBeenCalledWith({
-        event: "sign_in_failed",
-        method: "google",
-        failureStage: "provider_callback",
-        error: { code: "access_denied" },
-        entrySource: "web_landing",
+        event: "sign_in_failed", method: "google", failureStage: "provider_callback",
+        error: { code: "access_denied" }, entrySource: "web_landing",
       })
 
-      // Logout resets stale web_landing back to web_direct
-      dom.reconfigure({ url: "https://alook.ai/sign-in?logout=1" })
-      mocks.searchParams = new URLSearchParams(window.location.search)
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      // Logout clears both auth entry source and landing attribution so subsequent reload/OAuth error stays web_direct
+      seedLandingAttribution()
+      mountAt("https://alook.ai/sign-in?logout=1")
+      expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "web_direct" })
+      expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
+      sessionStorage.removeItem("alook:auth-entry-source")
+      mountAt("https://alook.ai/sign-in")
       expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "web_direct" })
 
-      // Desktop Tauri
       mocks.tauri = true
-      dom.reconfigure({ url: "https://alook.ai/sign-in" })
-      mocks.searchParams = new URLSearchParams(window.location.search)
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      mountAt("https://alook.ai/sign-in")
       expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "desktop" })
     } finally {
       mocks.tauri = false

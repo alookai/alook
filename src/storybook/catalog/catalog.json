@@ -6382,6 +6382,7 @@
         "DesktopOnboardingDialog",
         "DesktopOnboardingEmblem",
         "DesktopOnboardingPrompt",
+        "DesktopOnboardingPromptGate",
         "DesktopOnboardingPromptLive"
       ],
       "kind": "direct",
@@ -7209,6 +7210,7 @@
         "PlatformBadgeIcon",
         "WebDesktopDownloadDialog",
         "WebDesktopDownloadPrompt",
+        "WebDesktopDownloadPromptGate",
         "WebDesktopDownloadPromptLive",
         "WebMobileWelcomeDialog"
       ],

@@ -6,6 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import {
+  dismissWebDesktopDownloadPrompt,
   isWebDesktopDownloadPromptDismissed,
 } from "@/lib/community/web-desktop-download-prompt"
 import { tid } from "@/lib/community/testids"
@@ -49,6 +50,7 @@ const mocks = vi.hoisted(() => ({
     isError: false,
     data: { threads: [] as Array<{ id: string }> } as { threads: Array<{ id: string }> } | undefined,
   },
+  useServersSpy: vi.fn(),
   servers: {
     servers: [] as Array<{ id: string }>,
     isPending: false,
@@ -116,7 +118,10 @@ vi.mock("@/hooks/community/use-work-threads", () => ({
 }))
 
 vi.mock("@/hooks/community/use-servers", () => ({
-  useServers: () => mocks.servers,
+  useServers: () => {
+    mocks.useServersSpy()
+    return mocks.servers
+  },
 }))
 
 vi.mock("@/hooks/community/use-dms", () => ({
@@ -129,25 +134,31 @@ import {
   WebMobileWelcomeDialog,
 } from "./web-desktop-download-dialog"
 
+function resetActivityMocks() {
+  mocks.machines = { machines: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
+  mocks.bots = { bots: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
+  mocks.workThreads = { isPending: false, isError: false, data: { threads: [] } }
+  mocks.servers = { servers: [], isPending: false, isError: false, data: [] }
+  mocks.dms = { dms: [], isPending: false, isError: false, data: { ids: [] } }
+}
+
 function renderPrompt(props?: Partial<React.ComponentProps<typeof WebDesktopDownloadPrompt>>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const registry = createCommunityDbRegistry(client, props?.accountId ?? "acct-1")
-  const view = render(
+  const tree = (nextProps?: Partial<React.ComponentProps<typeof WebDesktopDownloadPrompt>>) => (
     <CommunityTestProvider client={client} registry={registry}>
-      <WebDesktopDownloadPrompt
-        accountId="acct-1"
-        breakpoint="desktop"
-        {...props}
-      />
-    </CommunityTestProvider>,
+      <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" {...(nextProps ?? props)} />
+    </CommunityTestProvider>
   )
-  return { view, client, registry }
+  const view = render(tree())
+  return { view, rerender: (nextProps?: Partial<React.ComponentProps<typeof WebDesktopDownloadPrompt>>) => view.rerender(tree(nextProps)), client, registry }
 }
 
 describe("WebDesktopDownloadPrompt", () => {
   beforeEach(() => {
     clearAccountLocalStorage()
     localStorage.clear()
+    vi.clearAllMocks()
     mocks.tauri = false
     mocks.clientPlatform = "desktop"
     mocks.hydrated = true
@@ -161,37 +172,7 @@ describe("WebDesktopDownloadPrompt", () => {
         bytes: 18_000_000,
       },
     ]
-    mocks.machines = {
-      machines: [],
-      isPending: false,
-      isError: false,
-      isFetching: false,
-      data: { complete: true, source: "network" },
-    }
-    mocks.bots = {
-      bots: [],
-      isPending: false,
-      isError: false,
-      isFetching: false,
-      data: { complete: true, source: "network" },
-    }
-    mocks.workThreads = {
-      isPending: false,
-      isError: false,
-      data: { threads: [] },
-    }
-    mocks.servers = {
-      servers: [],
-      isPending: false,
-      isError: false,
-      data: [],
-    }
-    mocks.dms = {
-      dms: [],
-      isPending: false,
-      isError: false,
-      data: { ids: [] },
-    }
+    resetActivityMocks()
     mocks.lastBotsEnabled = undefined
     mocks.lastCatalogEnabled = undefined
     mocks.pairSheetProps = null
@@ -356,31 +337,32 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(onJustChat).toHaveBeenCalledTimes(1)
   })
 
-  it("auto-latches dismissal when a machine is present so deleting the last machine never opens the web prompt", () => {
-    mocks.machines.machines = [{ id: "m1", hostname: "MacBook", status: "online" }]
-    const { view, client, registry } = renderPrompt({ accountId: "acct-del-web" })
-    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
-    expect(isWebDesktopDownloadPromptDismissed("acct-del-web")).toBe(true)
-
-    mocks.machines.machines = []
-    view.rerender(
-      <CommunityTestProvider client={client} registry={registry}>
-        <WebDesktopDownloadPrompt accountId="acct-del-web" breakpoint="desktop" />
-      </CommunityTestProvider>,
-    )
-    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
-  })
-
   it.each([
+    ["machines", () => { mocks.machines.machines = [{ id: "m1", hostname: "MacBook", status: "online" }] }],
     ["servers", () => { mocks.servers = { servers: [{ id: "srv-1" }], isPending: false, isError: false, data: ["srv-1"] } }],
     ["dms", () => { mocks.dms = { dms: [{ id: "dm-1" }], isPending: false, isError: false, data: { ids: ["dm-1"] } } }],
     ["workThreads", () => { mocks.workThreads = { isPending: false, isError: false, data: { threads: [{ id: "wt-1" }] } } }],
-  ])("suppresses and latches web prompt when %s already exist", (label, seed) => {
+  ])("suppresses and latches web prompt when %s already exist so later deletion never opens it", (label, seed) => {
     seed()
     const accountId = `acct-${label}`
-    renderPrompt({ accountId, breakpoint: "desktop" })
+    const { rerender } = renderPrompt({ accountId, breakpoint: "desktop" })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     expect(isWebDesktopDownloadPromptDismissed(accountId)).toBe(true)
+
+    resetActivityMocks()
+    rerender({ accountId, breakpoint: "desktop" })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+  })
+
+  it("short-circuits dismissed returning web users before subscribing to useServers", () => {
+    dismissWebDesktopDownloadPrompt("acct-returning-web")
+    const { rerender } = renderPrompt({ accountId: "acct-returning-web", breakpoint: "desktop" })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(mocks.useServersSpy).not.toHaveBeenCalled()
+
+    mocks.servers = { servers: [{ id: "srv-unread" }], isPending: false, isError: false, data: ["srv-unread"] }
+    rerender({ accountId: "acct-returning-web", breakpoint: "desktop" })
+    expect(mocks.useServersSpy).not.toHaveBeenCalled()
   })
 
   it("prefetches the desktop download catalog on Web PC before open once machines and servers settle empty", () => {
@@ -395,11 +377,7 @@ describe("WebDesktopDownloadPrompt", () => {
     const promptSpy = vi.spyOn(analytics, "trackWebDesktopPromptAction").mockImplementation(() => {})
     try {
       const desktopRun = renderPrompt({ accountId: "acct-analytics-1", breakpoint: "desktop" })
-      desktopRun.view.rerender(
-        <CommunityTestProvider client={desktopRun.client} registry={desktopRun.registry}>
-          <WebDesktopDownloadPrompt accountId="acct-analytics-1" breakpoint="desktop" />
-        </CommunityTestProvider>,
-      )
+      desktopRun.rerender()
       expect(promptSpy).toHaveBeenCalledTimes(1)
       expect(promptSpy).toHaveBeenCalledWith(
         { action: "shown", variant: "desktop_download", platform: "macos" },

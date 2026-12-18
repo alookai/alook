@@ -13,8 +13,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { toast } from "sonner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { captureAnalyticsOwner } from "@/lib/analytics-owner"
-import { captureFirstHumanMessage } from "@/lib/product-analytics"
+import { captureWorkbenchFirstHumanMessage } from "@/hooks/community/use-work-threads"
 import { channelHref, dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
 import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, InboxWorkThreadRespondPayload, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { DM } from "@/lib/community/models/people"
@@ -485,12 +484,8 @@ export function useShellInboxController({
       patchWorkThreadCacheSafe(queryClient, result.thread, { source: "server" })
     }
     toast("Reply sent")
+    captureWorkbenchFirstHumanMessage(queryClient, viewerId)
     const registry = getCommunityDbRegistry(queryClient)
-    captureFirstHumanMessage(
-      viewerId,
-      "workbench",
-      registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined,
-    )
     const scope = registry?.collections.attentionScopes.get(channelId)
     if (registry && scope && !scope.needsInput && scope.lastUnreadSeq > 0) {
       void commitConfirmedAttentionScopeRead(registry, channelId, scope.lastUnreadSeq)
@@ -513,12 +508,7 @@ export function useShellInboxController({
       viewerId,
     )
     toast("Response sent")
-    const registry = getCommunityDbRegistry(queryClient)
-    captureFirstHumanMessage(
-      viewerId,
-      "workbench",
-      registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined,
-    )
+    captureWorkbenchFirstHumanMessage(queryClient, viewerId)
     markWorkPendingInputResponded(channelId, payload.requestId)
     patchWorkLiveTurnMeta(channelId, payload.turnId, { pendingInput: null, sessionPhase: "running" })
     queryClient.removeQueries({
