@@ -416,19 +416,16 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   const authorProfile = authorProfileIndex >= 0
     ? parseInsertedAuthorProfile(results[authorProfileIndex] as AuthorProfileQueryRow[] | undefined)
     : undefined;
-  let readStateRevision: number | undefined;
-  if (humanRevision) {
-    readStateRevision = (results[humanRevisionIndex] as Array<{ revision: number }> | undefined)?.[0]?.revision;
-    if (readStateRevision === undefined) throw new Error("human author read-state revision missing");
-  }
-  return {
-    ...msg,
-    ...(readStateRevision !== undefined ? { readStateRevision } : {}),
+  const extra = {
     ...(authorProfile ? { authorProfile } : {}),
     ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}),
     joinedParticipantUserIds: joinedParticipants(results),
     createdThread,
   };
+  if (!humanRevision) return { ...msg, ...extra };
+  const revision = (results[humanRevisionIndex] as Array<{ revision: number }> | undefined)?.[0]?.revision;
+  if (revision === undefined) throw new Error("human author read-state revision missing");
+  return { ...msg, readStateRevision: revision, ...extra };
 }
 
 const messageProjection = {

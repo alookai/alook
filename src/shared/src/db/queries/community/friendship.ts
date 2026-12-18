@@ -207,13 +207,13 @@ async function createApprovalCardAndBroadcast(
   ownerId: string,
   botId: string,
   otherId: string,
-  opts?: { skipBroadcastWhenMissingApproval?: boolean },
+  opts: { authorKind: "human" | "bot"; skipBroadcastWhenMissingApproval?: boolean },
 ) {
   const dm = await createOrGetDM(db, { userId1: botId, userId2: ownerId });
   const profiles = await loadProfiles(db, [botId, otherId, ownerId, friendship.addresseeId]);
   const content = cardContent(profiles.get(otherId)?.name ?? "Someone", profiles.get(botId)?.name ?? "your bot");
   const msg = await createMessage(db, {
-    authorKind: "bot",
+    authorKind: opts.authorKind,
     authorId: botId,
     channelId: dm.id,
     content,
@@ -221,7 +221,7 @@ async function createApprovalCardAndBroadcast(
   });
   const approval = projectApproval(friendship, ownerId, [botId, ownerId], profiles) ?? undefined;
   let broadcast: FriendshipBroadcast | undefined;
-  if (approval || !opts?.skipBroadcastWhenMissingApproval) {
+  if (approval || !opts.skipBroadcastWhenMissingApproval) {
     const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, ownerId, botId, approval);
     broadcast = {
       userId: ownerId,
@@ -423,7 +423,7 @@ export async function sendRequest(
   if (needsOwnerApproval != null) {
     const botId = requester?.isBot && requester.ownerUserId === needsOwnerApproval ? data.requesterId : data.addresseeId;
     const otherId = botId === data.requesterId ? data.addresseeId : data.requesterId;
-    const { msg, approval, broadcast } = await createApprovalCardAndBroadcast(db, inserted, needsOwnerApproval, botId, otherId);
+    const { msg, approval, broadcast } = await createApprovalCardAndBroadcast(db, inserted, needsOwnerApproval, botId, otherId, { authorKind: "bot" });
     if (broadcast) broadcasts.push(broadcast);
     return {
       kind: "created",
@@ -908,9 +908,7 @@ export async function ownerDecideOnRow(
       if (!updated) return { ok: false, reason: "already_resolved" };
       const broadcasts: FriendshipBroadcast[] = [];
       if (addresseeOwner) {
-        const { broadcast } = await createApprovalCardAndBroadcast(db, updated, addresseeOwner, row.addresseeId, row.requesterId, {
-          skipBroadcastWhenMissingApproval: true,
-        });
+        const { broadcast } = await createApprovalCardAndBroadcast(db, updated, addresseeOwner, row.addresseeId, row.requesterId, { authorKind: "bot", skipBroadcastWhenMissingApproval: true });
         if (broadcast) broadcasts.push(broadcast);
       }
       broadcasts.push(...(await buildCardUpdateBroadcasts(db, updated)));
