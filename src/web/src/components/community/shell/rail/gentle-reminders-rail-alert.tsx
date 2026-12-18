@@ -1,43 +1,40 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useState } from "react"
 import { ArrowRight, Gauge } from "@/components/icons/lucide"
 import { MachineQuotaCard } from "@/components/community/bots/bot-quota-summary"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useInboxOutsideDismiss } from "@/hooks/community/use-inbox-outside-dismiss"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { useRailGentleReminders, type RailGentleReminder } from "@/lib/community/rail/gentle-reminders"
+import { useRailGentleReminders } from "@/lib/community/rail/gentle-reminders"
 import { tid } from "@/lib/community/testids"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
-const OUTSIDE_DISMISS_EXEMPT = `[data-testid="${tid.serverRailGentleRemindersPopover}"], [data-testid="${tid.serverRailGentleReminders}"]`
-const NOOP_SELECT_DAY = () => {}
-
-function isOutsideDismissExempt(target: EventTarget | null): boolean {
-  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
-  return !el || Boolean(el.closest(OUTSIDE_DISMISS_EXEMPT))
-}
-
-function GentleRemindersRailAlertView({
-  reminders,
-  onDismiss,
+export function GentleRemindersRailAlert({
   onNavigate,
 }: {
-  reminders: readonly RailGentleReminder[]
-  onDismiss: (reminder: RailGentleReminder) => void
   onNavigate?: (href: string) => void
 }) {
+  const isPreview = useCommunityPreviewNavigation()
+  const hydratedClient = useHydratedClient()
+  const registry = useOptionalCommunityDbRegistry()
+  const enabled = !isPreview && hydratedClient && Boolean(registry)
   const isMobile = useIsMobile()
+  const { reminders, dismiss } = useRailGentleReminders(enabled)
   const [open, setOpen] = useState(false)
-  const close = useCallback(() => setOpen(false), [])
-  useInboxOutsideDismiss(open && isMobile && reminders.length > 0, close, isOutsideDismissExempt)
+  const [hadReminders, setHadReminders] = useState(false)
 
-  if (reminders.length === 0) return null
+  const hasReminders = enabled && reminders.length > 0
+  if (hasReminders !== hadReminders) {
+    setHadReminders(hasReminders)
+    if (!hasReminders && open) setOpen(false)
+  }
+
+  if (!hasReminders) return null
 
   const first = reminders[0]!
   const label = reminders.length === 1
@@ -82,7 +79,6 @@ function GentleRemindersRailAlertView({
         alignOffset={isMobile ? 6 : undefined}
         sideOffset={10}
         initialFocus={(openType) => openType === "keyboard"}
-        finalFocus={false}
         data-testid={tid.serverRailGentleRemindersPopover}
         data-slot="community-server-rail-gentle-reminders-popover"
         className="flex max-h-[min(34rem,calc(var(--app-overlay-safe-height)-2rem))] w-[calc(100vw-1.5rem)] max-w-96 flex-col overflow-hidden p-0 sm:w-96"
@@ -109,8 +105,8 @@ function GentleRemindersRailAlertView({
                   type="button"
                   data-testid={tid.serverRailGentleReminderDismiss(item.id)}
                   onClick={() => {
-                    if (reminders.length <= 1) close()
-                    onDismiss(item)
+                    if (reminders.length <= 1) setOpen(false)
+                    dismiss(item)
                   }}
                   className="-my-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-opacity duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:my-0 sm:min-h-6 sm:px-1.5"
                 >
@@ -119,8 +115,7 @@ function GentleRemindersRailAlertView({
               </div>
               <MachineQuotaCard
                 entry={item.quotaEntry}
-                selectedDay={null}
-                onSelectDay={NOOP_SELECT_DAY}
+                headlineLimitOverride={item.triggeringLimit}
                 hideHistory
               />
             </div>
@@ -134,31 +129,16 @@ function GentleRemindersRailAlertView({
             size="sm"
             data-testid={tid.serverRailGentleRemindersAction}
             onClick={() => {
-              close()
-              onNavigate?.(first.actionHref)
+              setOpen(false)
+              onNavigate?.("/c/me/bots")
             }}
             className="w-full justify-between"
           >
-            <span>{first.actionLabel}</span>
+            <span>View usage</span>
             <ArrowRight className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       </PopoverContent>
     </Popover>
   )
-}
-
-export function GentleRemindersRailAlert({
-  onNavigate,
-}: {
-  onNavigate?: (href: string) => void
-}) {
-  const isPreview = useCommunityPreviewNavigation()
-  const hydratedClient = useHydratedClient()
-  const registry = useOptionalCommunityDbRegistry()
-  const enabled = !isPreview && hydratedClient && Boolean(registry)
-  const { reminders, dismiss } = useRailGentleReminders(enabled)
-
-  if (!enabled || reminders.length === 0) return null
-  return <GentleRemindersRailAlertView reminders={reminders} onDismiss={dismiss} onNavigate={onNavigate} />
 }

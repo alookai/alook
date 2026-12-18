@@ -265,8 +265,9 @@ describe("useShellRailController", () => {
     await act(async () => {
       hook.current.railProps.onServerNavigate("s2")
       hook.current.railProps.onHome()
+      hook.current.onOpenHref("/c/me/bots")
     })
-    expect(hook.pushed).toEqual(["/c/channels/s2", "/c/me/friends"])
+    expect(hook.pushed).toEqual(["/c/channels/s2", "/c/me/friends", "/c/me/bots"])
     expect(hook.queryClient.query).not.toHaveBeenCalled()
   })
 

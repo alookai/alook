@@ -849,6 +849,29 @@ describe("useCommunityWs — machines", () => {
       status: "stale",
       limits: [expect.objectContaining({ usedPercent: 97 })],
     })
+
+    // Appending a 2nd backend to an existing machine with an error (no prior snapshot) records status: "error"
+    await dispatchMachine({
+      type: "community:machine.quota_updated",
+      machineId: "m_1",
+      observedAt: "2026-12-18T10:06:00.000Z",
+      quota: {
+        agentBackendId: "codex-cli",
+        observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unavailable", retryable: false },
+      },
+    } satisfies CommunityMachineQuotaUpdated)
+    const withSecondBackend = capturedQueryClient.getQueryData<typeof updated>(obsKey)
+    expect(withSecondBackend?.quotas[0]?.quota).toHaveLength(2)
+    expect(withSecondBackend?.quotas[0]?.quota[1]?.snapshot).toEqual({ status: "error", code: "unavailable" })
+
+    // Appending a brand-new machine row preserves existing machine rows
+    await dispatchMachine({
+      ...quotaEvent,
+      machineId: "m_2",
+    })
+    const withSecondMachine = capturedQueryClient.getQueryData<typeof updated>(obsKey)
+    expect(withSecondMachine?.quotas.map((row) => row.machineId)).toEqual(["m_1", "m_2"])
+
     expect(fetchSpy).not.toHaveBeenCalled()
     fetchSpy.mockRestore()
   })

@@ -6832,8 +6832,7 @@
       "source": "src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx",
       "application": "Web",
       "candidates": [
-        "GentleRemindersRailAlert",
-        "GentleRemindersRailAlertView"
+        "GentleRemindersRailAlert"
       ],
       "kind": "environment",
       "examples": [],

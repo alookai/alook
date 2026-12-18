@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import type { QuotaLimit } from "@alook/shared"
 import {
   backendLabel,
   isPrimaryPoolLimit,
@@ -14,24 +15,21 @@ import { machineName } from "@/lib/community/bots/machine-name"
 
 const LOW_CLI_QUOTA_THRESHOLD_PERCENT = 5
 const GENTLE_REMINDER_DISMISS_STORAGE_PREFIX = "community:railGentleRemindersDismissed:"
-
 const MAX_DISMISSED_ENTRIES = 64
-const MAX_EXPIRY_TIMER_MS = 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
 
 export type RailGentleReminder = {
   readonly id: string
-  readonly kind: "cli_quota_low"
   readonly dismissKey: string
   readonly expiresAtMs: number | null
   readonly title: string
   readonly machineName: string
   readonly remainingPercent: number
+  readonly triggeringLimit: QuotaLimit
   readonly quotaEntry: MachineBackendQuota
-  readonly actionLabel: string
-  readonly actionHref: string
 }
 
-type DismissedMap = Record<string, number | null>
+type DismissedMap = Record<string, number>
 
 export function gentleReminderDismissStorageKey(accountId: string): string {
   return `${GENTLE_REMINDER_DISMISS_STORAGE_PREFIX}${accountId}`
@@ -40,7 +38,7 @@ export function gentleReminderDismissStorageKey(accountId: string): string {
 function pruneDismissedMap(map: DismissedMap, nowMs: number): DismissedMap {
   return Object.fromEntries(
     Object.entries(map)
-      .filter(([, exp]) => exp === null || (typeof exp === "number" && Number.isFinite(exp) && exp > nowMs))
+      .filter(([, exp]) => typeof exp === "number" && Number.isFinite(exp) && exp > nowMs)
       .slice(-MAX_DISMISSED_ENTRIES),
   )
 }
@@ -51,11 +49,7 @@ export function readDismissedGentleReminders(accountId: string, nowMs = Date.now
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
-    const cleaned = pruneDismissedMap(parsed as DismissedMap, nowMs)
-    if (Object.keys(cleaned).length !== Object.keys(parsed as DismissedMap).length) {
-      writeDismissedGentleReminders(accountId, cleaned, nowMs)
-    }
-    return cleaned
+    return pruneDismissedMap(parsed as DismissedMap, nowMs)
   } catch {
     return {}
   }
@@ -98,6 +92,7 @@ export function collectLowQuotaReminders(
       const lowPrimaryLimits = entry.snapshot.limits.filter((limit) => {
         if (!isPrimaryPoolLimit(limit)) return false
         const resetMs = parseResetMs(limit.resetsAt)
+        if (resetMs === null && machine.status === "offline") return false
         return (resetMs === null || resetMs > nowMs) && remainingPercent(limit) < LOW_CLI_QUOTA_THRESHOLD_PERCENT
       })
       const mostConstrained = selectMostConstrainedLimit(lowPrimaryLimits)
@@ -107,15 +102,13 @@ export function collectLowQuotaReminders(
       const bucketId = quotaBucketIdentity(mostConstrained).replaceAll("\u0000", "|")
       reminders.push({
         id,
-        kind: "cli_quota_low",
         dismissKey: `${id}:${bucketId}:${mostConstrained.resetsAt ?? "none"}`,
         expiresAtMs: parseResetMs(mostConstrained.resetsAt),
         title: backendLabel(backendId),
         machineName: labelOfMachine,
         remainingPercent: remainingPercent(mostConstrained),
+        triggeringLimit: mostConstrained,
         quotaEntry: entry,
-        actionLabel: "View usage",
-        actionHref: "/c/me/bots",
       })
     }
   }
@@ -133,14 +126,14 @@ export function useRailGentleReminders(enabled: boolean): {
 } {
   const accountId = useOptionalCommunityDbRegistry()?.accountId ?? "anon"
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [dismissedOverride, setDismissedOverride] = useState<{ accountId: string; map: DismissedMap } | null>(null)
+  const [dismissed, setDismissed] = useState<{ accountId: string; map: DismissedMap } | null>(null)
   const dismissedMap = useMemo<DismissedMap>(
     () => !enabled
       ? {}
-      : dismissedOverride?.accountId === accountId
-        ? dismissedOverride.map
+      : dismissed?.accountId === accountId
+        ? dismissed.map
         : readDismissedGentleReminders(accountId, nowMs),
-    [accountId, dismissedOverride, enabled, nowMs],
+    [accountId, dismissed, enabled, nowMs],
   )
 
   const { machines } = useMachines({ enabled })
@@ -148,7 +141,7 @@ export function useRailGentleReminders(enabled: boolean): {
   const reminders = useMemo(
     () => rawReminders.filter((item) => {
       const dismissedUntil = dismissedMap[item.dismissKey]
-      return dismissedUntil === undefined || (dismissedUntil !== null && dismissedUntil <= nowMs)
+      return dismissedUntil === undefined || dismissedUntil <= nowMs
     }),
     [dismissedMap, nowMs, rawReminders],
   )
@@ -160,29 +153,25 @@ export function useRailGentleReminders(enabled: boolean): {
       null,
     )
     if (nextResetMs === null) return
-    const delayMs = nextResetMs - Date.now() + 50
-    if (delayMs <= 0 || delayMs > MAX_EXPIRY_TIMER_MS) return
+    const delayMs = Math.min(Math.max(0, nextResetMs - Date.now() + 50), DAY_MS)
     const timer = window.setTimeout(() => {
       const nextNow = Date.now()
+      const pruned = readDismissedGentleReminders(accountId, nextNow)
+      writeDismissedGentleReminders(accountId, pruned, nextNow)
       setNowMs(nextNow)
-      setDismissedOverride((prev) => {
-        if (prev?.accountId !== accountId) return null
-        const pruned = pruneDismissedMap(prev.map, nextNow)
-        writeDismissedGentleReminders(accountId, pruned, nextNow)
-        return { accountId, map: pruned }
-      })
+      setDismissed({ accountId, map: pruned })
     }, delayMs)
     return () => window.clearTimeout(timer)
-  }, [accountId, enabled, rawReminders])
+  }, [accountId, enabled, nowMs, rawReminders])
 
   const dismiss = useCallback((reminder: RailGentleReminder) => {
     const currentNow = Date.now()
-    setDismissedOverride((prev) => {
-      const base = prev?.accountId === accountId ? prev.map : readDismissedGentleReminders(accountId, currentNow)
-      const next = pruneDismissedMap({ ...base, [reminder.dismissKey]: reminder.expiresAtMs }, currentNow)
-      writeDismissedGentleReminders(accountId, next, currentNow)
-      return { accountId, map: next }
-    })
+    const next = pruneDismissedMap(
+      { ...readDismissedGentleReminders(accountId, currentNow), [reminder.dismissKey]: reminder.expiresAtMs ?? currentNow + DAY_MS },
+      currentNow,
+    )
+    writeDismissedGentleReminders(accountId, next, currentNow)
+    setDismissed({ accountId, map: next })
   }, [accountId])
 
   return { reminders, dismiss }

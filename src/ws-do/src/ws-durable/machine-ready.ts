@@ -248,7 +248,7 @@ export async function handleReadyFrame(
           context.quotaPersistenceCache?.record(identity.machineId, snapshot, quotaDay, nowMs)
         }
         if (quotasChanged.length > 0) {
-          await Promise.allSettled(
+          await Promise.all(
             quotasChanged.map((snapshot) => notifyMachineQuotaUpdated(context, identity, nowIso, snapshot))
           )
         }

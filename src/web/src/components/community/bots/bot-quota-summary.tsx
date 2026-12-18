@@ -415,14 +415,16 @@ function QuotaHistoryBarStrip({
 
 export function MachineQuotaCard({
   entry,
-  selectedDay,
+  selectedDay = null,
   onSelectDay,
   hideHistory = false,
+  headlineLimitOverride,
 }: {
   entry: MachineBackendQuota
-  selectedDay: string | null
-  onSelectDay: (day: string | null) => void
+  selectedDay?: string | null
+  onSelectDay?: (day: string | null) => void
   hideHistory?: boolean
+  headlineLimitOverride?: QuotaLimit
 }) {
   const backendId = entry.scope.agentBackendId
   const label = backendLabel(backendId)
@@ -454,7 +456,7 @@ export function MachineQuotaCard({
             {isAvailable ? "Unavailable" : backendPlaceholder(entry)}
           </span>
         </div>
-        {hasHistory && (
+        {hasHistory && onSelectDay && (
           <QuotaHistoryBarStrip
             backendId={backendId}
             label={label}
@@ -467,7 +469,7 @@ export function MachineQuotaCard({
     )
   }
 
-  const primaryLiveLimit = selectPrimaryDailyQuotaLimit(snapshot.limits)
+  const primaryLiveLimit = headlineLimitOverride ?? selectPrimaryDailyQuotaLimit(snapshot.limits)
   const headlineLimit = selectedPoint ? selectedPoint.primaryLimit : primaryLiveLimit
   const headlinePct = headlineLimit ? remainingPercent(headlineLimit) : null
   const primaryWindow = primaryLiveLimit ? quotaWindowShortLabel(primaryLiveLimit) : null
@@ -528,7 +530,7 @@ export function MachineQuotaCard({
           {selectedPoint ? (
             <button
               type="button"
-              onClick={() => onSelectDay(null)}
+              onClick={() => onSelectDay?.(null)}
               className="shrink-0 text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               Live
@@ -541,7 +543,7 @@ export function MachineQuotaCard({
         </div>
       </div>
 
-      {hasHistory && (
+      {hasHistory && onSelectDay && (
         <QuotaHistoryBarStrip
           backendId={backendId}
           label={label}
