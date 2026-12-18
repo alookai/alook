@@ -101,6 +101,8 @@ Claude Code ships with lightweight built-in workers (such as read-only Explore a
 - **Per-agent model selection:** Route routine repository scans to a faster, cheaper Claude model while keeping your main session on Opus for architecture decisions.
 - **Resumable agent IDs:** Custom and general-purpose subagents can be resumed inside the parent session when a follow-up question arises instead of re-reading the codebase from scratch.
 
+To draft read-only subagent templates, `PreToolUse` hooks, and tested `settings.json` permission rules before running parallel workers, use our browser-local [Claude Code guardrails and hooks builder](/tools/claude-code-guardrails-builder).
+
 ### Where subagents shine—and where they stop
 
 Subagents are the right default for 80% of solo Claude Code tasks. Because only the concise summary lands back in your main conversation, you avoid context rot and keep five-hour allowance burn predictable.

@@ -115,7 +115,7 @@ Codex's local workspace-write sandbox allows edits and commands inside the proje
 
 Saved settings or organization policies can override these starting modes. [Codex's launch rules](https://learn.chatgpt.com/docs/agent-approvals-security) call its workspace-write preset Auto and recommend it for Git folders, with read-only for non-Git folders. The desktop app labels that same workspace boundary Ask for approval. The names are easy to mix up. Codex's Auto preset sets file access and approval boundaries. Claude's auto mode brings in an AI reviewer.
 
-A sandbox limits which files and network resources a command can touch. Approval decides whether the command runs at all.
+A sandbox limits which files and network resources a command can touch. Approval decides whether the command runs at all. To configure Codex `sandbox_mode`, `approval_policy`, and custom providers in `config.toml` without syntax mistakes, use our browser-local [Codex config.toml generator and validator](/tools/codex-config-generator).
 
 [![Code context goes to a hosted model, a person approves npm test, and a command runs within a configured sandbox boundary.](/blog/claude-code-vs-codex/permissions.webp)](/blog/claude-code-vs-codex/permissions.webp)
 
