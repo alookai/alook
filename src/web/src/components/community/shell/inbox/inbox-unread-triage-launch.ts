@@ -20,8 +20,7 @@ import {
   rememberWorkRuntimeDefaults,
   resolveWorkDraftOptions,
 } from "../../work/work-draft-store"
-import { buildInboxTriagePrompt, INBOX_TRIAGE_THREAD_TITLE, type InboxTriagePromptContext } from "./inbox-unread-triage"
-import type { UnreadRowEntry } from "./inbox-unread-deck-entries"
+import { INBOX_TRIAGE_PROMPT, INBOX_TRIAGE_THREAD_TITLE } from "./inbox-unread-triage"
 
 export function resolveInboxTriageWorkOptions({
   machine,
@@ -53,16 +52,12 @@ export async function launchInboxTriageWorkThread({
   queryClient,
   viewerId,
   machine,
-  unreadEntries,
-  dmsByChannelId,
   onNavigateToThread,
   isStale,
 }: {
   queryClient: QueryClient
   viewerId: string
   machine: MachineSummary
-  unreadEntries: readonly UnreadRowEntry[]
-  dmsByChannelId?: InboxTriagePromptContext["dms"]
   onNavigateToThread: (channelId: string, href: string) => void
   isStale?: () => boolean
 }): Promise<{ channelId: string } | null> {
@@ -73,15 +68,6 @@ export async function launchInboxTriageWorkThread({
   const recentThreads = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads
   const { runtime, model, effort } = resolveInboxTriageWorkOptions({ machine, bots, recentThreads })
 
-  const registry = getCommunityDbRegistry(queryClient)
-  const prompt = buildInboxTriagePrompt(unreadEntries, {
-    servers: registry?.collections.servers,
-    channels: registry?.collections.channels,
-    profiles: registry?.collections.profiles,
-    readStates: registry?.collections.readStates,
-    dms: dmsByChannelId,
-  })
-
   const { thread } = await apiFetch<{ thread: WorkThreadSummary }>("/api/work/threads", {
     method: "POST",
     body: JSON.stringify({ projectId: null, machineId: machine.id, cwd: null, title: INBOX_TRIAGE_THREAD_TITLE, runtime, model, effort }),
@@ -91,6 +77,7 @@ export async function launchInboxTriageWorkThread({
   patchWorkThreadCacheSafe(queryClient, thread, { source: "server" })
   rememberWorkRuntimeDefaults(null, { runtime, model, effort })
 
+  const registry = getCommunityDbRegistry(queryClient)
   const targetChannelId = thread.channelId
   const viewerProfile = registry?.collections.profiles.get(viewerId)
   const clientNonce = crypto.randomUUID()
@@ -98,7 +85,7 @@ export async function launchInboxTriageWorkThread({
 
   if (registry?.runtime) {
     acceptMessageIntent(registry.runtime, { kind: "dm", id: targetChannelId }, {
-      content: prompt,
+      content: INBOX_TRIAGE_PROMPT,
       author: { id: viewerId, name: viewerProfile?.name ?? "You", avatar: viewerProfile?.avatar ?? "" },
       nonce: clientNonce,
     })
@@ -113,7 +100,7 @@ export async function launchInboxTriageWorkThread({
       : undefined
     const res = await sendWorkTurnLocalFirst(
       queryClient,
-      { channelId: targetChannelId, content: prompt, clientNonce, runtime, model, effort, ...(ownerHandle ? { ownerHandle } : {}) },
+      { channelId: targetChannelId, content: INBOX_TRIAGE_PROMPT, clientNonce, runtime, model, effort, ...(ownerHandle ? { ownerHandle } : {}) },
       viewerId,
     )
     if (isStale?.()) return null
@@ -123,7 +110,7 @@ export async function launchInboxTriageWorkThread({
   } catch (err) {
     rollbackWorkChannelOptimisticSend(registry, targetChannelId, clientNonce, optimisticTurnId)
     if (isStale?.()) return null
-    enqueueWorkThreadPromptRestore(targetChannelId, { text: prompt })
+    enqueueWorkThreadPromptRestore(targetChannelId, { text: INBOX_TRIAGE_PROMPT })
     throw err
   }
 

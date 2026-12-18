@@ -9,10 +9,7 @@ import { clearThreadOpenerReadHandoff } from "@/hooks/community/thread-opener-re
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useMountGeneration } from "@/hooks/use-mount-generation"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
-import type { InboxTodo, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
-import type { DM } from "@/lib/community/models/people"
 import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
-import { buildInboxUnreadEntries, groupInboxTodos } from "./inbox-unread-deck-entries"
 import { muteInboxTriage, pickOnlineWorkMachine, useInboxTriageMuted, type InboxTriageProps } from "./inbox-unread-triage"
 
 export function useInboxTriageController({
@@ -23,11 +20,6 @@ export function useInboxTriageController({
   cancelPendingNavigation,
   invalidateReplyJump,
   pushInboxHref,
-  unreadFeed,
-  unreadDms,
-  unreadWorkThreads,
-  todos,
-  dms,
 }: {
   queryClient: QueryClient
   viewerId: string
@@ -36,11 +28,6 @@ export function useInboxTriageController({
   cancelPendingNavigation: () => void
   invalidateReplyJump: () => void
   pushInboxHref: (href: string, prepare?: () => void) => void
-  unreadFeed: readonly UnreadServer[]
-  unreadDms: readonly UnreadDm[]
-  unreadWorkThreads: readonly UnreadWorkThread[]
-  todos: readonly InboxTodo[]
-  dms: readonly DM[]
 }): InboxTriageProps {
   const machinesQuery = useMachines({ enabled: inboxOpen })
   const triageMachine = useMemo(() => pickOnlineWorkMachine(machinesQuery.machines), [machinesQuery.machines])
@@ -53,11 +40,6 @@ export function useInboxTriageController({
   const latestRef = useLatestRef({
     viewerId,
     machines: machinesQuery.machines,
-    unreadFeed,
-    unreadDms,
-    unreadWorkThreads,
-    todos,
-    dms,
     closeInbox,
     cancelPendingNavigation,
     invalidateReplyJump,
@@ -105,20 +87,10 @@ export function useInboxTriageController({
       try {
         const { launchInboxTriageWorkThread } = await import("./inbox-unread-triage-launch")
         if (isStale()) return
-        const { todosByChannel } = groupInboxTodos(snapshot.todos)
-        const unreadEntries = buildInboxUnreadEntries({
-          workThreads: snapshot.unreadWorkThreads,
-          todos: snapshot.todos,
-          dms: snapshot.unreadDms,
-          servers: snapshot.unreadFeed,
-          todosByChannel,
-        })
         await launchInboxTriageWorkThread({
           queryClient,
           viewerId: launchViewerId,
           machine,
-          unreadEntries,
-          dmsByChannelId: new Map(snapshot.dms.map((dm) => [dm.id, dm])),
           isStale,
           onNavigateToThread: (channelId, href) => {
             if (isStale()) return
