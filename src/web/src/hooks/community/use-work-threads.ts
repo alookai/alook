@@ -10,7 +10,7 @@ import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
-import { firstHealthyRuntimeId, normalizeRuntimes, type MachineSummary } from "@/lib/community/bots/machines"
+import { normalizeRuntimes, resolveDefaultWorkRuntime, type MachineSummary } from "@/lib/community/bots/machines"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { commitLastCommunityRoute } from "@/lib/community/navigation/last-community-route"
@@ -74,9 +74,14 @@ function reconcileAndClearLiveTurn(queryClient: QueryClient, channelId: string, 
     })
 }
 
-export function pickDefaultWorkRuntime(machine: MachineSummary | undefined): string {
+export function pickDefaultWorkRuntime(
+  machine: MachineSummary | undefined,
+  bots?: ReadonlyArray<{ runtime?: string | null; isActive?: boolean }> | null,
+): string {
   const opts = normalizeRuntimes(machine)
-  return firstHealthyRuntimeId(opts) || opts[0]?.id || "codex"
+  const healthyIds = opts.filter((r) => !r.unhealthy).map((r) => r.id)
+  const candidateIds = healthyIds.length > 0 ? healthyIds : opts.map((r) => r.id)
+  return resolveDefaultWorkRuntime(candidateIds, bots) || "codex"
 }
 
 function patchThreadCache(queryClient: QueryClient, thread: WorkThreadSummary, source: "server" | "local" = "server") {
@@ -558,7 +563,26 @@ export function useCreateWorkThread() {
   return useMutation({
     mutationFn: (input: { projectId?: string | null; machineId?: string | null; cwd?: string | null; title?: string; runtime: string; model?: string | null; effort?: string | null }) =>
       apiFetch<{ thread: WorkThreadSummary }>("/api/work/threads", { method: "POST", body: JSON.stringify(input) }),
-    onSuccess: ({ thread }) => patchThreadCache(queryClient, thread),
+    onSuccess: ({ thread }) => {
+      patchThreadCache(queryClient, thread)
+      if (thread.projectId) {
+        queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
+          if (!prev) return prev
+          let changed = false
+          const projects = prev.projects.map((project) => {
+            if (project.id !== thread.projectId || project.defaultRuntime) return project
+            changed = true
+            return {
+              ...project,
+              defaultRuntime: thread.runtime,
+              defaultModel: thread.model,
+              defaultEffort: thread.effort,
+            }
+          })
+          return changed ? { ...prev, projects } : prev
+        })
+      }
+    },
   })
 }
 

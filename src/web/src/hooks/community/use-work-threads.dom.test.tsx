@@ -50,6 +50,8 @@ import {
 } from "./use-work-threads-prefs"
 import {
   checkWorkProjectCwd,
+  pickDefaultWorkRuntime,
+  useCreateWorkThread,
   useRespondWorkInput,
   useSendWorkTurn,
   useStopWorkThread,
@@ -2438,5 +2440,102 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it("pickDefaultWorkRuntime falls back to codex when machine is missing or empty, and skips unhealthy majority bot runtimes", () => {
+    expect(pickDefaultWorkRuntime(undefined)).toBe("codex")
+    expect(pickDefaultWorkRuntime({ id: "m_empty", displayName: "Empty", status: "online", availableRuntimes: [] } as never)).toBe("codex")
+    expect(
+      pickDefaultWorkRuntime(
+        {
+          id: "m_mixed",
+          displayName: "Mixed",
+          status: "online",
+          availableRuntimes: [
+            { id: "codex-app", status: "unhealthy" },
+            { id: "claude", status: "healthy" },
+            { id: "agy", status: "healthy" },
+          ],
+        } as never,
+        [
+          { runtime: "codex-app", isActive: true },
+          { runtime: "codex-app", isActive: true },
+          { runtime: "agy", isActive: true },
+        ],
+      ),
+    ).toBe("agy")
+  })
+
+  it("useCreateWorkThread backfills null project defaults optimistically without overwriting existing project defaults", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const blankProject = {
+      id: "proj_blank",
+      machineId: "m_1",
+      name: "Blank",
+      cwd: "/repo/blank",
+      gitBranch: "main",
+      defaultRuntime: null,
+      defaultModel: null,
+      defaultEffort: null,
+      createdAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    }
+    const configuredProject = {
+      ...blankProject,
+      id: "proj_set",
+      name: "Configured",
+      cwd: "/repo/configured",
+      defaultRuntime: "claude",
+      defaultModel: "claude-sonnet-4-6",
+      defaultEffort: "medium",
+    }
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [blankProject, configuredProject],
+      threads: [],
+    })
+
+    const createdBlank = makeThread({
+      channelId: "ch_new_blank",
+      projectId: "proj_blank",
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "high",
+    })
+    const createdConfigured = makeThread({
+      channelId: "ch_new_set",
+      projectId: "proj_set",
+      runtime: "agy",
+      model: "gemini-3.1-pro",
+      effort: "low",
+    })
+    mocks.apiFetch
+      .mockResolvedValueOnce({ thread: createdBlank })
+      .mockResolvedValueOnce({ thread: createdConfigured })
+
+    const { result, unmount } = renderHook(
+      () => useCreateWorkThread().mutateAsync,
+      { wrapper: ({ children }) => withQueryClient(queryClient, children) },
+    )
+
+    await act(async () => {
+      await result.current({ projectId: "proj_blank", runtime: "codex-app", model: "gpt-5.4", effort: "high" })
+    })
+    const afterBlank = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+    expect(afterBlank?.projects.find((p) => p.id === "proj_blank")).toMatchObject({
+      defaultRuntime: "codex-app",
+      defaultModel: "gpt-5.4",
+      defaultEffort: "high",
+    })
+
+    await act(async () => {
+      await result.current({ projectId: "proj_set", runtime: "agy", model: "gemini-3.1-pro", effort: "low" })
+    })
+    const afterSet = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+    expect(afterSet?.projects.find((p) => p.id === "proj_set")).toMatchObject({
+      defaultRuntime: "claude",
+      defaultModel: "claude-sonnet-4-6",
+      defaultEffort: "medium",
+    })
+    unmount()
   })
 })

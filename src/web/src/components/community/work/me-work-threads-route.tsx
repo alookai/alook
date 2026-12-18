@@ -11,14 +11,14 @@ import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/c
 import { Button } from "@/components/ui/button"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { pickDefaultWorkRuntime, useWorkThreadRouteSync, useWorkThreads } from "@/hooks/community/use-work-threads"
+import { useWorkThreadRouteSync, useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useLocalWorkBridgeSubscription } from "@/hooks/community/use-work-local-win"
 import { workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from "@/lib/community/navigation/last-community-route"
 import { clearLastWorkThreadId, getLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useUiHandlers } from "@/stores/community"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
-import { extractAvailableWorkRuntimeIds, openWorkDraft, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
+import { openWorkDraftForTarget, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 import { WorkThreadView } from "./work-thread-view"
 
@@ -102,21 +102,13 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
     effort?: string | null
   }) => {
     const targetMachine = (input.machineId ? machines.find((m) => m.id === input.machineId) : undefined) ?? defaultMachine
-    const runtime = input.runtime ?? pickDefaultWorkRuntime(targetMachine)
-    const hasExplicitDefaults = Boolean(input.runtime || input.model || input.effort)
-    openWorkDraft({
-      projectId: input.projectId,
-      machineId: input.machineId ?? targetMachine?.id ?? null,
-      cwd: input.cwd,
-      gitBranch: input.gitBranch ?? null,
-      runtime,
-      model: input.model ?? null,
-      effort: input.effort ?? null,
-      hasExplicitDefaults,
-      availableRuntimes: extractAvailableWorkRuntimeIds(targetMachine),
+    openWorkDraftForTarget({
+      ...input,
+      targetMachine,
+      recentThreads: activeThreads,
     })
     router.push(workThreadHref(WORK_DRAFT_CHANNEL_ID))
-  }, [defaultMachine, machines, router])
+  }, [activeThreads, defaultMachine, machines, router])
 
   const handleDraftCreated = useCallback((newChannelId: string) => {
     setLastWorkThreadId(newChannelId)

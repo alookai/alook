@@ -795,28 +795,48 @@ describe("work WS events (Route B)", () => {
     expect(workStreamStore.state.get("ch_wt_1")?.terminal).toBeUndefined()
   })
 
-  it("does NOT clear a failed local terminal turn with error text as empty on cloud idle before persistence", async () => {
+  it("drops empty failed local terminal turns immediately, while keeping non-empty failed turns until persistence", async () => {
     const queryClient = new QueryClient()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "running", activeTurnId: "wt_fail_empty_1" })],
+    })
+
+    // Empty failed turn (no assistant text) is dropped immediately instead of lingering as a zombie card
+    handleLocalWorkFrame(
+      {
+        type: "work:turn_done",
+        channelId: "ch_wt_1",
+        turnId: "wt_fail_empty_1",
+        status: "failed",
+        blocks: [{ kind: "reasoning", text: "Thinking..." }],
+        finalText: "",
+        error: "API quota exceeded",
+      },
+      { queryClient },
+    )
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+
+    // Non-empty failed turn (produced partial assistant text) stays visible until cloud persistence reconciles
     queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
       projects: [],
       threads: [makeThread({ status: "running", activeTurnId: "wt_fail_err_1" })],
     })
-
     handleLocalWorkFrame(
       {
         type: "work:turn_done",
         channelId: "ch_wt_1",
         turnId: "wt_fail_err_1",
         status: "failed",
-        blocks: [],
-        finalText: "",
+        blocks: [{ kind: "text", text: "Partial reply before error" }],
+        finalText: "Partial reply before error",
         error: "API quota exceeded",
       },
       { queryClient },
     )
     expect(workStreamStore.state.get("ch_wt_1")?.terminal).toMatchObject({
       status: "failed",
-      finalText: "",
+      finalText: "Partial reply before error",
       error: "API quota exceeded",
     })
 

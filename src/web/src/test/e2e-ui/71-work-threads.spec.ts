@@ -195,18 +195,19 @@ test.describe("home work threads", () => {
     expect(eagerThreadCreates).toBe(0)
     alice.page.off("request", countEagerThreadCreate)
 
-    // Switch Agent (Claude -> Codex CLI) on the draft view where canChangeAgent is true before sending.
+    // New folder drafts inherit the most recent active thread's runtime (t2: Codex CLI)
+    // instead of resetting to Claude, while still letting the user override Agent before Turn 1.
     const runtimeBar = alice.page.locator('[data-slot="work-thread-runtime-bar"]')
     const runtimeTrigger = runtimeBar.getByRole("button", { name: /Claude|Codex/i })
-    await expect(runtimeTrigger).toContainText(/Claude/i, { timeout: 10_000 })
+    await expect(runtimeTrigger).toContainText(/Codex/i, { timeout: 10_000 })
     await runtimeTrigger.click()
     const runtimeSubTrigger = alice.page.getByRole("menuitem", { name: /^Agent/i })
     await expect(runtimeSubTrigger).toBeVisible({ timeout: 10_000 })
     await runtimeSubTrigger.click()
-    const codexOption = alice.page.getByRole("menuitemradio", { name: /Codex CLI/i })
-    await expect(codexOption).toBeVisible({ timeout: 10_000 })
-    await codexOption.click()
-    await expect(runtimeTrigger).toContainText(/Codex/i, { timeout: 10_000 })
+    const claudeOption = alice.page.getByRole("menuitemradio", { name: /Claude/i })
+    await expect(claudeOption).toBeVisible({ timeout: 10_000 })
+    await claudeOption.click()
+    await expect(runtimeTrigger).toContainText(/Claude/i, { timeout: 10_000 })
 
     // First send in the draft composer lazily creates the project thread via POST /api/work/threads.
     const createProjectThreadRes = alice.page.waitForResponse(
@@ -225,7 +226,7 @@ test.describe("home work threads", () => {
       thread: { channelId: string; projectId: string | null; runtime: string }
     }
     expect(projThread.projectId).toBe(project.id)
-    expect(projThread.runtime).toBe("codex-cli")
+    expect(projThread.runtime).toBe("claude")
     onCleanup(async () => {
       await alice.page.request.delete(`/api/work/threads/${projThread.channelId}`).catch(() => {})
     })

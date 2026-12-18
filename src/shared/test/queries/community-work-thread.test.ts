@@ -681,6 +681,7 @@ describe("work threads on migrated SQLite", () => {
     // Duplicate user clientNonce with a new turnId does not duplicate the user message.
     const dupUserNonce = await reconcileLocalTurn(db, thread.channelId, "local_turn_02", origin, {
       status: "failed",
+      finalText: "Partial output before failure",
       error: "CLI exited 1",
     });
     expect(dupUserNonce?.alreadyPersisted).toBe(false);
@@ -1772,12 +1773,27 @@ describe("work threads on migrated SQLite", () => {
     // requireFailedStatus rejects idle thread
     expect(await startOwnerTurn(db, thread.channelId, "turn_retry_idle_reject", { requireFailedStatus: true })).toBeNull();
 
+    // Empty failed turn (no assistant text, only intermediate thinking) is dropped cleanly while recording thread error
+    const emptyFailedDone = await seedWorkTurn(db, thread.channelId, "turn_retry_empty_fail", {
+      status: "failed",
+      finalText: "",
+      blocks: [{ kind: "reasoning", text: "Checking provider..." }],
+      error: "Provider overloaded",
+    });
+    expect(emptyFailedDone && !emptyFailedDone.isDuplicate).toBe(true);
+    if (emptyFailedDone && !emptyFailedDone.isDuplicate) {
+      expect(emptyFailedDone.message).toBeNull();
+      expect(emptyFailedDone.thread.status).toBe("failed");
+      expect(emptyFailedDone.thread.lastError).toBe("Provider overloaded");
+    }
+
     const failedDone = await seedWorkTurn(db, thread.channelId, "turn_retry_fail_3", {
       status: "failed",
+      finalText: "Partial failed reply",
       error: "Provider overloaded",
     });
     expect(failedDone && !failedDone.isDuplicate).toBe(true);
-    const failedMsgId = failedDone && !failedDone.isDuplicate ? failedDone.message.id : "";
+    const failedMsgId = failedDone && !failedDone.isDuplicate ? failedDone.message!.id : "";
 
     // Scoped retry lookup hydrates attachments, tracks hasNewerHumanMessage, and rejects wrong channel / wrong author
     const retryTarget = await workThread.getWorkThreadMessageForRetry(db, {
@@ -1820,10 +1836,11 @@ describe("work threads on migrated SQLite", () => {
     const fastFailDone = await seedWorkTurn(db, thread.channelId, "turn_retry_fast_fail_4", {
       start: { requireFailedStatus: true },
       status: "failed",
+      finalText: "Partial fast-fail output",
       error: "Fast fail on new retry",
     });
     expect(fastFailDone && !fastFailDone.isDuplicate).toBe(true);
-    const fastFailMsgId = fastFailDone && !fastFailDone.isDuplicate ? fastFailDone.message.id : "";
+    const fastFailMsgId = fastFailDone && !fastFailDone.isDuplicate ? fastFailDone.message!.id : "";
 
     const failedExcludingNew = await workThread.listFailedWorkTurnMessagesAfterSeq(db, {
       channelId: thread.channelId,
@@ -2152,5 +2169,35 @@ describe("work threads on migrated SQLite", () => {
     expect(await channelQueries.getChannelForMember(db, thread.channelId, "bot_p16")).toBeNull();
     expect(await dmQueries.listReadableDmAndGroupAnchorChannelsForUser(db, "bot_p16")).toEqual([]);
     expect((await requireMessageSurfaceAccess(db, thread.channelId, "bot_p16")).ok).toBe(false);
+  });
+
+  it("reconcileUnsyncedLocalWorkTurn skips persisting an empty failed assistant message while settling thread error state", async () => {
+    const { db } = database;
+    const thread = await createOwnerThread(db);
+    const reconciled = await reconcileLocalTurn(
+      db,
+      thread.channelId,
+      "turn_local_empty_fail",
+      { prompt: "Trigger empty failure" },
+      {
+        status: "failed",
+        finalText: "",
+        blocks: [{ kind: "reasoning", text: "Intermediate thought only" }],
+        error: "Provider disconnected",
+      },
+    );
+    expect(reconciled && !reconciled.alreadyPersisted).toBe(true);
+    if (reconciled && !reconciled.alreadyPersisted) {
+      expect(reconciled.userMessage?.content).toBe("Trigger empty failure");
+      expect(reconciled.assistantMessage).toBeNull();
+      expect(reconciled.thread.status).toBe("failed");
+      expect(reconciled.thread.lastError).toBe("Provider disconnected");
+    }
+    const stored = await db
+      .select()
+      .from(communityMessage)
+      .where(eq(communityMessage.channelId, thread.channelId));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.content).toBe("Trigger empty failure");
   });
 });

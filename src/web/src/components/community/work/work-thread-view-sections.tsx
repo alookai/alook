@@ -13,9 +13,7 @@ import type {
 import { ListOrdered } from "lucide-react"
 import { AlertCircle, Check, ChevronDown, CircleHelp, Copy, RefreshCw, RotateCcw, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { Avatar } from "@/components/community/community-avatar"
 import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
-import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
 import {
   MessageBlockActionsContext,
@@ -33,7 +31,6 @@ import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channe
 import { useSilentWorkTurnExit } from "@/hooks/community/use-silent-work-turn-exit"
 import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
-import { formatMessageTime } from "@/lib/community/format-time"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
@@ -403,7 +400,7 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
   )
 })
 
-function WorkTurnRow({
+export function WorkTurnRow({
   avatar,
   actions = null,
   rowClassName,
@@ -465,7 +462,7 @@ function useWorkTurnBlockActions(
   }), [messageId, onQuoteBlock, selectMode])
 }
 
-function WorkLiveAvatar({ runtime, loading = false }: { runtime: string; loading?: boolean }) {
+export function WorkLiveAvatar({ runtime, loading = false }: { runtime: string; loading?: boolean }) {
   return (
     <div
       data-slot="work-live-avatar"
@@ -578,6 +575,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId,
   thread,
   persistedTurnIds,
+  hasPendingOutbox = false,
+  latestHumanMessageMs = Number.NaN,
   isMobile: _isMobile,
   onQuoteBlock,
   onOpenProfile,
@@ -588,6 +587,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId: string
   thread: WorkThreadSummary
   persistedTurnIds?: ReadonlySet<string>
+  hasPendingOutbox?: boolean
+  latestHumanMessageMs?: number
   isMobile: boolean
   onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
   onOpenProfile?: OpenProfile
@@ -600,7 +601,17 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const isWaitingInput = thread.status === "waiting_input"
   const activePersisted = Boolean(thread.activeTurnId && persistedTurnIds?.has(thread.activeTurnId))
   const livePersisted = Boolean(liveTurn?.turnId && persistedTurnIds?.has(liveTurn.turnId))
-  const matching = liveTurn && !livePersisted && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
+  const staleFailedTerminal = Boolean(
+    liveTurn?.terminal?.status === "failed"
+    && (hasPendingOutbox || (Number.isFinite(latestHumanMessageMs) && latestHumanMessageMs >= liveTurn.startedAtMs)),
+  )
+  const matching =
+    liveTurn
+    && !livePersisted
+    && !staleFailedTerminal
+    && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending)
+      ? liveTurn
+      : null
   const showActive = Boolean((isActive && !activePersisted) || matching)
   const realTurnId = matching?.turnId ?? thread.activeTurnId ?? null
   const activeTurnKey = realTurnId ?? "turn"
@@ -805,82 +816,3 @@ export const WorkThreadFooterBanners = memo(function WorkThreadFooterBanners({
     </>
   )
 })
-
-export function WorkDraftOptimisticStream({
-  author,
-  content,
-  attachmentNames,
-  createdAt,
-  runtime,
-  model,
-  effort,
-}: {
-  author: { id: string; name?: string | null; avatar?: string | null }
-  content: string
-  attachmentNames: readonly string[]
-  createdAt: string
-  runtime: string
-  model: string | null
-  effort: string | null
-}) {
-  const workMeta = formatWorkTurnMetadata(model, effort)
-  return (
-    <div data-testid="work-draft-optimistic-stream" className="flex flex-col pb-6">
-      <div data-testid="work-draft-optimistic-user-message" className="flow-root pt-4 pb-0">
-        <WorkTurnRow
-          avatar={
-            <div className="shrink-0 self-start">
-              <Avatar label={author.avatar ?? author.name ?? "Y"} seed={author.id} size={40} />
-            </div>
-          }
-        >
-          <div className="relative flex min-w-0 items-baseline gap-2">
-            <MessageAuthorLine
-              authorName={author.name || "You"}
-              color="var(--foreground)"
-              variant="message"
-              timestamp={formatMessageTime(createdAt)}
-              timestampProps={{ dateTime: createdAt }}
-            />
-          </div>
-          <div className="min-w-0">
-            {content && <MessageBody text={content} authorId={author.id} perspective="sender" />}
-            {attachmentNames.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {attachmentNames.map((name, idx) => (
-                  <span
-                    key={`${name}-${idx}`}
-                    className="inline-flex max-w-56 items-center truncate rounded-md border border-border/60 bg-muted/60 px-2 py-0.5 font-mono text-xs text-muted-foreground"
-                  >
-                    {name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </WorkTurnRow>
-      </div>
-      <div data-testid="work-draft-optimistic-live-turn" className="alook-work-turn-enter flow-root pt-4 pb-0">
-        <WorkTurnRow avatar={<WorkLiveAvatar runtime={runtime} loading />}>
-          <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
-            <MessageAuthorLine
-              authorName={compactRuntimeLabel(runtime)}
-              color="var(--foreground)"
-              metadata={workMeta.label}
-              metadataTitle={workMeta.title}
-              variant="message"
-            />
-            <span
-              data-testid="work-live-status"
-              data-state="working"
-              className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-muted/75 px-2 font-sans text-xs font-medium leading-none whitespace-nowrap text-foreground/80 select-none dark:bg-muted/65"
-            >
-              <WorkRunningBars size="sm" tone="muted" align="center" className="h-2.5" />
-              <span data-slot="work-live-status-label" className="leading-none">Reading</span>
-            </span>
-          </div>
-        </WorkTurnRow>
-      </div>
-    </div>
-  )
-}

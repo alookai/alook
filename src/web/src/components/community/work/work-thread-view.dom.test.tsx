@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => ({
     failed?: boolean
     type?: string
     deletedAt?: string | null
+    createdAt?: string
     clientNonce?: string
     attachments?: Array<{ id?: string; name: string; url: string; contentType?: string; sizeBytes?: number; kind: "file" | "image"; size?: string }>
     workTurn?: { turnId: string; runtime: string; status?: "completed" | "interrupted" | "failed"; error?: string | null; blocks?: unknown[] }
@@ -102,8 +103,13 @@ const mocks = vi.hoisted(() => ({
   composerRenderCount: 0,
   composerMountCount: 0,
   mountRealAccessoryRail: false,
+  renderHero: false,
+  dmLoading: false,
+  dmHistoryStartKnown: true,
   latestMessageListProps: null as null | {
     typingScope?: string
+    historyStartKnown?: boolean
+    hero?: React.ReactNode
     onToggleReaction?: (messageId: string, emoji: string) => void
     onReact?: (messageId: string, emoji: string) => void
     resolveUserName?: (userId: string) => string
@@ -209,12 +215,12 @@ vi.mock("@/hooks/community/use-runtime-models", () => ({
 vi.mock("@/hooks/community/use-messages", () => ({
   useDmMessages: () => ({
     messages: mocks.messages,
-    isLoading: false,
+    isLoading: mocks.dmLoading,
     isFetching: false,
     isPending: false,
     isError: false,
     hasMore: false,
-    historyStartKnown: true,
+    historyStartKnown: mocks.dmHistoryStartKnown,
     isFetchingOlder: false,
     hasMoreNewer: false,
     isFetchingNewer: false,
@@ -255,6 +261,8 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
     header: React.ReactNode
     messageListProps?: {
       alignTop?: boolean
+      historyStartKnown?: boolean
+      hero?: React.ReactNode
       trailingContent?: React.ReactNode
       messages?: Array<{ id: string }>
       resolveExtraQuotableMessage?: (messageId: string) => { id: string; authorName: string; content: string } | undefined
@@ -279,6 +287,7 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
         data-typing-scope={messageListProps?.typingScope ?? ""}
       >
         {header}
+        {mocks.renderHero && messageListProps?.hero}
         {messageListProps?.messages?.map((m) => (
           <div key={m.id} data-testid={`mock-msg-${m.id}`}>
             {retryCtx?.retryableMessageId === m.id && (
@@ -512,6 +521,9 @@ describe("WorkThreadView (Route B)", () => {
     mocks.composerRenderCount = 0
     mocks.composerMountCount = 0
     mocks.mountRealAccessoryRail = false
+    mocks.renderHero = false
+    mocks.dmLoading = false
+    mocks.dmHistoryStartKnown = true
     mocks.latestMessageListProps = null
     mocks.useRealComposerController = false
     mocks.useRealComposerAutoFocus = false
@@ -2086,8 +2098,8 @@ describe("WorkThreadView (Route B)", () => {
       {
         id: "m_err_4",
         seq: 4,
-        content: "",
-        workTurn: { turnId: "t_fail_4", runtime: "codex", status: "failed", error: "Provider 500", blocks: [] },
+        content: "Partial failed reply",
+        workTurn: { turnId: "t_fail_4", runtime: "codex", status: "failed", error: "Provider 500", blocks: [{ kind: "text", text: "Partial failed reply" }] },
       },
     ]
 
@@ -2160,8 +2172,8 @@ describe("WorkThreadView (Route B)", () => {
     applyLocalWorkTurnDone("ch_wt_1", {
       turnId: "t_local_fail",
       status: "failed",
-      blocks: [],
-      finalText: "",
+      blocks: [{ kind: "text", text: "Partial build output" }],
+      finalText: "Partial build output",
       error: "Local daemon error",
     })
 
@@ -2225,7 +2237,7 @@ describe("WorkThreadView (Route B)", () => {
     mocks.messages = [
       { id: "m_u_old", seq: 1, content: "Older persisted prompt" },
       { id: "m_u_new", seq: 2, content: "Persisted newest prompt" },
-      { id: "m_err_3", seq: 3, content: "", workTurn: { turnId: "t_err", runtime: "codex", status: "failed", error: "Send failed", blocks: [] } },
+      { id: "m_err_3", seq: 3, content: "Partial failed reply", workTurn: { turnId: "t_err", runtime: "codex", status: "failed", error: "Send failed", blocks: [{ kind: "text", text: "Partial failed reply" }] } },
     ]
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("mock-persisted-retry-m_err_3")).not.toBeDisabled()
@@ -2409,7 +2421,7 @@ describe("WorkThreadView (Route B)", () => {
     mocks.messages = [
       { id: "m_owner_1", seq: 1, authorId: "u_owner", content: "Fix the bug" },
       { id: "m_bot_1", seq: 2, authorId: "bot_evan", authorName: "Evan You", content: "I checked the logs" },
-      { id: "m_err_1", seq: 3, authorId: "u_owner", content: "", workTurn: { turnId: "t_fail_1", runtime: "codex", status: "failed", error: "Agent failed", blocks: [] } },
+      { id: "m_err_1", seq: 3, authorId: "u_owner", content: "Partial failed output", workTurn: { turnId: "t_fail_1", runtime: "codex", status: "failed", error: "Agent failed", blocks: [{ kind: "text", text: "Partial failed output" }] } },
     ]
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     const retryBtn = view.getByTestId("mock-persisted-retry-m_err_1")
@@ -2696,5 +2708,174 @@ describe("WorkThreadView (Route B)", () => {
       "bot_alpha",
       "bot_delta",
     ])
+  })
+
+  it("keeps historyStartKnown true during initial dmFeed.isLoading when outbox/live rows exist, and supports zero-shift frameless inline rename on both WorkThreadHero and WorkThreadHeader mutually exclusively", () => {
+    mocks.renderHero = true
+    mocks.dmLoading = true
+    mocks.dmHistoryStartKnown = false
+    mocks.threads = [runningThread({ title: "Fix mobile jump", status: "idle", activeTurnId: null })]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    // No outbox/live rows yet -> follows dmFeed.historyStartKnown (false)
+    expect(mocks.latestMessageListProps?.historyStartKnown).toBe(false)
+
+    // With an optimistic outbox row queued during dmFeed.isLoading -> stays true (no hero flicker)
+    act(() => {
+      mocks.lastSubmit?.("Optimistic message")
+    })
+    expect(mocks.latestMessageListProps?.historyStartKnown).toBe(true)
+
+    // Hero displays thread.title (not project.name)
+    const heroTitleBtn = view.getByTestId("work-thread-hero-title")
+    expect(heroTitleBtn).toHaveTextContent("Fix mobile jump")
+
+    // Clicking hero title opens canonical frameless Input; IME composing Enter is ignored; Escape cancels
+    fireEvent.click(heroTitleBtn)
+    const heroInput = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
+    expect(heroInput).toHaveAttribute("data-variant", "frameless")
+    expect(heroInput).toHaveClass("h-6", "leading-6")
+    fireEvent.change(heroInput, { target: { value: "Draft IME" } })
+    fireEvent.keyDown(heroInput, { key: "Enter", isComposing: true })
+    expect(view.getByTestId("work-thread-hero-title-input")).toBeInTheDocument()
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+    fireEvent.keyDown(heroInput, { key: "Escape" })
+    expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+
+    // Clicking hero title -> whitespace-only does not commit; Enter + blur fires updateThread exactly once
+    fireEvent.click(view.getByTestId("work-thread-hero-title"))
+    const heroBlankInput = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
+    fireEvent.change(heroBlankInput, { target: { value: "   " } })
+    fireEvent.blur(heroBlankInput)
+    expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByTestId("work-thread-hero-title"))
+    const heroInput2 = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
+    fireEvent.change(heroInput2, { target: { value: "  Renamed from hero  " } })
+    fireEvent.keyDown(heroInput2, { key: "Enter" })
+    fireEvent.blur(heroInput2)
+    expect(mocks.updateThread).toHaveBeenCalledTimes(1)
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "Renamed from hero" },
+      expect.any(Object),
+    )
+
+    // Blur commits changed title directly
+    mocks.updateThread.mockClear()
+    fireEvent.click(view.getByTestId("work-thread-hero-title"))
+    const heroBlurInput = view.getByTestId("work-thread-hero-title-input") as HTMLInputElement
+    fireEvent.change(heroBlurInput, { target: { value: "Blur saved title" } })
+    fireEvent.blur(heroBlurInput)
+    expect(mocks.updateThread).toHaveBeenCalledTimes(1)
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "Blur saved title" },
+      expect.any(Object),
+    )
+
+    // Single rename state machine: opening header rename cancels hero rename, and Escape on header does NOT reopen hero edit
+    fireEvent.click(view.getByTestId("work-thread-hero-title"))
+    expect(view.getByTestId("work-thread-hero-title-input")).toBeInTheDocument()
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
+    const headerInput = view.getByTestId("work-thread-header-title-input") as HTMLInputElement
+    expect(headerInput).toHaveAttribute("data-variant", "frameless")
+    expect(headerInput).toHaveClass("h-5", "leading-5")
+    expect(headerInput).not.toHaveClass("h-7")
+    fireEvent.keyDown(headerInput, { key: "Escape" })
+    expect(view.queryByTestId("work-thread-header-title-input")).toBeNull()
+    expect(view.queryByTestId("work-thread-hero-title-input")).toBeNull()
+  })
+
+  it("cancels empty failed turns and prevents old failed turns from rendering below newer user messages when sending follow-ups", () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Agent failed" })]
+    mocks.messages = [
+      { id: "m_u_1", seq: 1, authorId: "u_owner", content: "First prompt" },
+      {
+        id: "m_empty_fail",
+        seq: 2,
+        authorId: "u_owner",
+        content: "",
+        workTurn: {
+          turnId: "t_empty_fail",
+          runtime: "codex",
+          status: "failed",
+          error: "Agent failed",
+          blocks: [{ kind: "reasoning", text: "Intermediate thinking only" }],
+        },
+      },
+    ]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    // Empty failed turn with only intermediate reasoning is suppressed from the message timeline
+    expect(view.queryByTestId("mock-msg-m_empty_fail")).toBeNull()
+    expect(view.getByTestId("mock-msg-m_u_1")).toBeInTheDocument()
+    // Quiet footer error banner + Retry remains available
+    expect(view.getByTestId("work-thread-error-banner")).toBeInTheDocument()
+
+    // Local-done empty failed turn is also dropped cleanly instead of lingering in workStreamStore
+    act(() => {
+      applyLocalWorkTurnDone("ch_wt_1", {
+        turnId: "t_local_empty_fail",
+        status: "failed",
+        blocks: [{ kind: "reasoning", text: "Trying tool..." }],
+        finalText: "",
+        error: "Rate limited",
+      })
+    })
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+
+    // Non-empty failed local terminal turn is cleared immediately when user sends a newer prompt (never sandwiched below it)
+    act(() => {
+      applyLocalWorkTurnDone("ch_wt_1", {
+        turnId: "t_local_partial_fail",
+        status: "failed",
+        blocks: [{ kind: "text", text: "Half reply before crash" }],
+        finalText: "Half reply before crash",
+        error: "Crash",
+      })
+    })
+    expect(view.getByTestId("work-live-turn")).toBeInTheDocument()
+
+    mocks.sendTurn.mockResolvedValueOnce({ thread: runningThread({ status: "running", activeTurnId: "t_next" }), turnId: "t_next" })
+    act(() => {
+      mocks.lastSubmit?.("New user message must be newest")
+    })
+    // Prior failed turn is NOT archived into pendingTerminals below the new user message
+    expect(view.queryByTestId("work-pending-terminal-t_local_partial_fail")).toBeNull()
+    expect(view.getByTestId("work-live-status")).toHaveTextContent("Reading")
+  })
+
+  it("hides a stale failed liveTurn when a newer cross-device human message arrives before the next turn starts", () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Previous crash" })]
+    mocks.messages = [
+      { id: "m_u_1", seq: 1, authorId: "u_owner", content: "First prompt", createdAt: "2026-12-18T10:00:00.000Z" },
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    act(() => {
+      applyLocalWorkTurnDone("ch_wt_1", {
+        turnId: "t_stale_fail",
+        status: "failed",
+        blocks: [{ kind: "text", text: "Partial before crash" }],
+        finalText: "Partial before crash",
+        error: "Previous crash",
+      })
+    })
+    expect(view.getByTestId("work-live-turn")).toBeInTheDocument()
+
+    // Newer human message arrives from another client/Inbox after the failed turn started
+    mocks.messages = [
+      ...mocks.messages,
+      {
+        id: "m_u_2",
+        seq: 2,
+        authorId: "u_owner",
+        content: "Follow-up from phone",
+        createdAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-live-turn")).toBeNull()
   })
 })

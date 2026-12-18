@@ -603,46 +603,57 @@ describe("workStreamStore (Route B)", () => {
     expect(workStreamStore.state.get("ch_lw_2")).toBeUndefined()
   })
 
-  it("removes and restores failed local live + pending terminal turns while preserving non-failed terminals and finalized/active guards", () => {
-    // Seed a completed pending terminal turn + a failed pending terminal turn + a failed live terminal turn
+  it("drops empty failed local turns immediately, never archives failed turns into pending terminals, and removes/restores non-empty failed live turns cleanly", () => {
+    // Seed a completed terminal turn -> archived into pending terminals when a newer turn completes
     applyLocalWorkTurnDone("ch_rf_1", {
       turnId: "t_done_ok",
       status: "completed",
       blocks: [],
       finalText: "ok",
     })
+    // Empty failed turn is cancelled immediately and never enters workStreamStore or pending terminals
+    applyLocalWorkTurnDone("ch_rf_1", {
+      turnId: "t_fail_empty",
+      status: "failed",
+      blocks: [{ kind: "reasoning", text: "Only thinking" }],
+      finalText: "",
+      error: "Empty failure",
+    })
+    expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_done_ok")
+    expect(getWorkPendingTerminalTurns("ch_rf_1")).toEqual([])
+
+    // Non-empty failed turn replaces t_done_ok (archiving t_done_ok), and a second non-empty failed turn does NOT archive t_fail_1
     applyLocalWorkTurnDone("ch_rf_1", {
       turnId: "t_fail_1",
       status: "failed",
-      blocks: [],
-      finalText: "",
+      blocks: [{ kind: "text", text: "Partial 1" }],
+      finalText: "Partial 1",
       error: "First error",
     })
     applyLocalWorkTurnDone("ch_rf_1", {
       turnId: "t_fail_2",
       status: "failed",
-      blocks: [],
-      finalText: "",
+      blocks: [{ kind: "text", text: "Partial 2" }],
+      finalText: "Partial 2",
       error: "Second error",
     })
 
     expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_fail_2")
-    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok", "t_fail_1"])
+    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
 
     const removed = removeFailedLocalWorkTurns("ch_rf_1")
     expect(removed.liveTurn?.turnId).toBe("t_fail_2")
-    expect(removed.pendingTerminals.map((t) => t.turnId)).toEqual(["t_fail_1"])
     expect(workStreamStore.state.get("ch_rf_1")).toBeUndefined()
     expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
 
-    // Restore brings both failed turns back without duplicating t_done_ok
+    // Restore brings back the failed live turn without duplicating t_done_ok
     restoreFailedLocalWorkTurns("ch_rf_1", removed)
     expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_fail_2")
-    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok", "t_fail_1"])
+    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
 
     // Restore does NOT overwrite an active turn and skips finalized turns
     const removed2 = removeFailedLocalWorkTurns("ch_rf_1")
-    clearWorkLiveTurn("ch_rf_1", "t_fail_1")
+    clearWorkLiveTurn("ch_rf_1", "t_fail_2")
     startOptimisticWorkLiveTurn("ch_rf_1", "t_active_new")
     restoreFailedLocalWorkTurns("ch_rf_1", removed2)
     expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_active_new")

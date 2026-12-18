@@ -1574,4 +1574,78 @@ describe("Hono /api/work/* routes", () => {
     )
     expect(claimRaceRes.status).toBe(409)
   })
+
+  it("backfills work_project default runtime/model/effort on POST /api/work/threads only when null", async () => {
+    mocks.getWorkProjectForOwner.mockResolvedValueOnce({
+      ...sampleProject,
+      defaultRuntime: null,
+      defaultModel: null,
+      defaultEffort: null,
+    })
+    mocks.createWorkThread.mockResolvedValueOnce({
+      ...sampleThread,
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "high",
+    })
+    mocks.updateWorkProject.mockResolvedValueOnce({
+      ...sampleProject,
+      defaultRuntime: "codex-app",
+      defaultModel: "gpt-5.4",
+      defaultEffort: "high",
+    })
+
+    const resNull = await app.request(
+      "https://alook.ai/api/work/threads",
+      {
+        method: "POST",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: sampleProject.id,
+          runtime: "codex-app",
+          model: "gpt-5.4",
+          effort: "high",
+        }),
+      },
+      testEnv,
+    )
+    expect(resNull.status).toBe(201)
+    expect(mocks.updateWorkProject).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      sampleProject.id,
+      { defaultRuntime: "codex-app", defaultModel: "gpt-5.4", defaultEffort: "high" },
+    )
+
+    mocks.updateWorkProject.mockClear()
+    mocks.getWorkProjectForOwner.mockResolvedValueOnce({
+      ...sampleProject,
+      defaultRuntime: "claude",
+      defaultModel: "claude-sonnet-4-6",
+      defaultEffort: "medium",
+    })
+    mocks.createWorkThread.mockResolvedValueOnce({
+      ...sampleThread,
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "high",
+    })
+
+    const resExisting = await app.request(
+      "https://alook.ai/api/work/threads",
+      {
+        method: "POST",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: sampleProject.id,
+          runtime: "codex-app",
+          model: "gpt-5.4",
+          effort: "high",
+        }),
+      },
+      testEnv,
+    )
+    expect(resExisting.status).toBe(201)
+    expect(mocks.updateWorkProject).not.toHaveBeenCalled()
+  })
 })

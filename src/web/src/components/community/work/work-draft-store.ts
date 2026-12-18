@@ -236,6 +236,33 @@ function readCachedWorkDraftOptions(
   return null
 }
 
+export function pickRecentWorkThreadOptions(
+  threads: ReadonlyArray<{
+    projectId: string | null
+    runtime: string
+    model: string | null
+    effort: string | null
+    archivedAt?: string | null
+  }> | undefined,
+  projectId: string | null | undefined,
+  availableRuntimes?: readonly string[],
+): WorkDraftScopeOptions | null {
+  if (!threads || threads.length === 0) return null
+  let anyScope: WorkDraftScopeOptions | null = null
+  const normalizedProjectId = projectId ?? null
+  for (const thread of threads) {
+    if (thread.archivedAt || !isRuntimeAllowed(thread.runtime, availableRuntimes)) continue
+    const candidate: WorkDraftScopeOptions = {
+      runtime: thread.runtime,
+      model: thread.model ?? null,
+      effort: thread.effort ?? null,
+    }
+    if ((thread.projectId ?? null) === normalizedProjectId) return candidate
+    if (!anyScope) anyScope = candidate
+  }
+  return anyScope
+}
+
 export function resolveWorkDraftOptions(input: {
   projectId: string | null | undefined
   draftRuntime: string | null
@@ -244,6 +271,7 @@ export function resolveWorkDraftOptions(input: {
   defaultRuntime?: string | null
   defaultModel?: string | null
   defaultEffort?: string | null
+  recentFallback?: WorkDraftScopeOptions | null
   fallbackRuntime: string
   availableRuntimes?: readonly string[]
 }): { runtime: string; model: string | null; effort: string | null } {
@@ -292,6 +320,14 @@ export function resolveWorkDraftOptions(input: {
     }
   }
 
+  if (input.recentFallback?.runtime && isRuntimeAllowed(input.recentFallback.runtime, availableRuntimes)) {
+    return {
+      runtime: input.recentFallback.runtime,
+      model: input.recentFallback.model,
+      effort: input.recentFallback.effort,
+    }
+  }
+
   const runtimeFallback = readCachedWorkRuntimeModel(fallbackRuntime)
   return {
     runtime: fallbackRuntime,
@@ -319,9 +355,10 @@ export function openWorkDraft(
   input: Omit<WorkDraftTarget, "revision"> & {
     hasExplicitDefaults?: boolean
     availableRuntimes?: readonly string[]
+    recentFallback?: WorkDraftScopeOptions | null
   },
 ): void {
-  const { hasExplicitDefaults, availableRuntimes, ...target } = input
+  const { hasExplicitDefaults, availableRuntimes, recentFallback, ...target } = input
   const targetRuntimeValid = isRuntimeAllowed(target.runtime, availableRuntimes)
   const fallbackMachineRuntime =
     availableRuntimes && availableRuntimes.length > 0 ? availableRuntimes[0]! : null
@@ -342,17 +379,22 @@ export function openWorkDraft(
   }
 
   const cached = readCachedWorkDraftOptions(target.projectId, { availableRuntimes })
-  const runtime = cached?.runtime
+  const inherited = cached ?? (
+    recentFallback?.runtime && isRuntimeAllowed(recentFallback.runtime, availableRuntimes)
+      ? recentFallback
+      : null
+  )
+  const runtime = inherited?.runtime
     ?? (targetRuntimeValid ? target.runtime : (target.runtime ? fallbackMachineRuntime : null))
   const runtimeChangedFromTarget = Boolean(target.runtime && runtime && runtime !== target.runtime)
-  const runtimeFallback = !cached && runtime ? readCachedWorkRuntimeModel(runtime) : null
-  const model = cached
-    ? cached.model
+  const runtimeFallback = !inherited && runtime ? readCachedWorkRuntimeModel(runtime) : null
+  const model = inherited
+    ? inherited.model
     : runtimeChangedFromTarget
       ? (runtimeFallback?.model ?? null)
       : (target.model ?? runtimeFallback?.model ?? null)
-  const effort = cached
-    ? cached.effort
+  const effort = inherited
+    ? inherited.effort
     : runtimeChangedFromTarget
       ? (runtimeFallback?.effort ?? null)
       : (target.effort ?? runtimeFallback?.effort ?? null)
@@ -363,6 +405,41 @@ export function openWorkDraft(
     effort,
     revision: prev.revision + 1,
   }))
+}
+
+export function openWorkDraftForTarget(input: {
+  projectId: string | null
+  machineId: string | null
+  cwd: string | null
+  gitBranch?: string | null
+  runtime?: string | null
+  model?: string | null
+  effort?: string | null
+  targetMachine?: { id: string; availableRuntimes?: ReadonlyArray<string | { id: string; status?: string }> }
+  recentThreads?: ReadonlyArray<{
+    projectId: string | null
+    runtime: string
+    model: string | null
+    effort: string | null
+    archivedAt?: string | null
+  }>
+}): void {
+  const availableRuntimes = extractAvailableWorkRuntimeIds(input.targetMachine)
+  const hasExplicitDefaults = Boolean(input.runtime || input.model || input.effort)
+  openWorkDraft({
+    projectId: input.projectId,
+    machineId: input.machineId ?? input.targetMachine?.id ?? null,
+    cwd: input.cwd,
+    gitBranch: input.gitBranch ?? null,
+    runtime: input.runtime ?? null,
+    model: input.model ?? null,
+    effort: input.effort ?? null,
+    hasExplicitDefaults,
+    availableRuntimes,
+    recentFallback: hasExplicitDefaults
+      ? null
+      : pickRecentWorkThreadOptions(input.recentThreads, input.projectId, availableRuntimes),
+  })
 }
 
 export function patchWorkDraft(

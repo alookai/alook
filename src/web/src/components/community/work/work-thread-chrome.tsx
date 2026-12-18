@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useCallback, useMemo, useState } from "react"
-import { WORK_THREAD_TITLE_MAX_LENGTH, type WorkThreadSummary } from "@alook/shared"
+import type { WorkThreadSummary } from "@alook/shared"
 import { GitBranch, PinOff } from "lucide-react"
 import {
   Archive,
@@ -27,16 +27,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
-import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useFollowedWorkingBotsInChannel } from "@/hooks/community/use-channel-following-bots"
 import { useChannelMembers } from "@/hooks/community/use-channel-members"
-import { isImeComposingKeyEvent } from "@/hooks/community/use-work-escape-stop"
 import type { Msg, Thread } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { useTypingNamesForScope, useTypingUsersForScope } from "@/stores/community"
 import { cn } from "@/lib/utils"
 import { WorkMachineLabel } from "./work-running-bars"
+import { WorkThreadFramelessTitleInput } from "./work-thread-hero"
 import { WorkHeaderWaitingBadge } from "./work-thread-view-sections"
 
 const EMPTY_TYPING_NAMES: string[] = []
@@ -123,40 +122,38 @@ export function WorkThreadHeader({
             <ProviderLogo provider={thread.runtime} className="size-4" />
           </button>
           <div className="min-w-0 flex-1">
-            {renaming ? (
-              <Input
-                value={renameDraft}
-                onChange={(e) => onRenameDraftChange(e.target.value)}
-                onBlur={onCommitRename}
-                onKeyDown={(e) => {
-                  if (isImeComposingKeyEvent(e)) return
-                  if (e.key === "Enter") onCommitRename()
-                  if (e.key === "Escape") onCancelRename()
-                }}
-                maxLength={WORK_THREAD_TITLE_MAX_LENGTH}
-                autoFocus
-                className="h-7 border-0 bg-transparent px-0 text-sm font-semibold"
-              />
-            ) : (
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span
-                  data-testid="work-thread-header-title"
-                  title="Double-click to rename"
-                  onDoubleClick={onStartRename}
-                  className="min-w-0 cursor-text truncate text-sm font-semibold leading-tight tracking-tight text-foreground"
-                >
-                  {thread.title || "New thread"}
-                </span>
-                <WorkHeaderWaitingBadge
-                  channelId={channelId}
-                  isWaitingInput={isWaitingInput}
-                  activeTurnId={thread.activeTurnId}
+            <div className="flex h-5 min-w-0 items-center gap-1.5">
+              {renaming ? (
+                <WorkThreadFramelessTitleInput
+                  slot="work-thread-header-title-input"
+                  testId="work-thread-header-title-input"
+                  value={renameDraft}
+                  onChange={onRenameDraftChange}
+                  onCommit={onCommitRename}
+                  onCancel={onCancelRename}
+                  className="h-5 text-sm leading-5"
                 />
-                {thread.archivedAt && (
-                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Archived</span>
-                )}
-              </div>
-            )}
+              ) : (
+                <>
+                  <span
+                    data-testid="work-thread-header-title"
+                    title="Double-click to rename"
+                    onDoubleClick={onStartRename}
+                    className="min-w-0 cursor-text truncate text-sm font-semibold leading-5 tracking-tight text-foreground"
+                  >
+                    {thread.title || "New thread"}
+                  </span>
+                  <WorkHeaderWaitingBadge
+                    channelId={channelId}
+                    isWaitingInput={isWaitingInput}
+                    activeTurnId={thread.activeTurnId}
+                  />
+                  {thread.archivedAt && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Archived</span>
+                  )}
+                </>
+              )}
+            </div>
             <div
               data-testid="work-header-subtitle-mobile"
               className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:hidden"

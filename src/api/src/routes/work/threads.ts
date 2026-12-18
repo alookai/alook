@@ -3,13 +3,13 @@ import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"
-import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "../../services/fanout"
-import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
+import { broadcastToUserSafe } from "../../services/fanout"
 import {
   dispatchWorkCommand,
   fetchLiveWorkTurn,
   scheduleWorkSessionClose,
 } from "../../services/work-thread"
+import { deleteWorkThreadAndFanout } from "../../services/work-thread-delete"
 import type { AppEnv } from "../../types"
 import { makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
@@ -38,12 +38,14 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     let cwd: string | null = parsed.data.cwd ?? null
     let gitBranch: string | null = null
 
+    let shouldBackfillProjectDefaults = false
     if (projectId) {
       const project = await queries.communityWorkThread.getWorkProjectForOwner(db, userId, projectId)
       if (!project) return c.json({ error: "project not found" }, 404)
       machineId = project.machineId
       cwd = project.cwd
       gitBranch = project.gitBranch
+      shouldBackfillProjectDefaults = !project.defaultRuntime
     } else if (machineId) {
       const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
       if (!machine) return c.json({ error: "machine not found" }, 404)
@@ -59,6 +61,15 @@ export const workThreadsRoutes = new Hono<AppEnv>()
       model: parsed.data.model ?? null,
       effort: parsed.data.effort ?? null,
     })
+    if (projectId && shouldBackfillProjectDefaults) {
+      await queries.communityWorkThread
+        .updateWorkProject(db, userId, projectId, {
+          defaultRuntime: parsed.data.runtime,
+          defaultModel: parsed.data.model ?? null,
+          defaultEffort: parsed.data.effort ?? null,
+        })
+        .catch(() => {})
+    }
     const summary = queries.communityWorkThread.toWorkThreadSummary(created)
     await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
       type: WS_EVENTS.WORK_THREAD_UPDATED,
@@ -148,60 +159,16 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const existing = await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
     if (!existing) return c.json({ error: "work thread not found" }, 404)
-    const participatingUserIds =
-      typeof queries.communityChannel?.listChannelMemberUserIds === "function"
-        ? await queries.communityChannel.listChannelMemberUserIds(db, channelId).catch(() => [])
-        : []
-    const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
-      channelId,
-      serverId: null,
-    })
-    if (!result.deleted) return c.json({ error: "work thread not found" }, 404)
-    const execCtx = tryGetExecutionCtx(c)
-    await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
-      keys: result.cleanupKeys,
-      warning: { event: "work_thread_delete_media_cleanup_failed", fields: { channelId } },
-    })
-    scheduleWorkSessionClose(c.env, execCtx, existing.machineId, channelId, { cleanupScratch: true })
-    const fanoutDeps = makeFanoutDeps(c, db)
-    const deleteRecipients = [...new Set([userId, ...participatingUserIds])]
-    const deleteEvent = {
-      type: WS_EVENTS.CHANNEL_DELETE,
-      serverId: null,
-      channelId,
-      parentChannelId: null,
-    } as const
-    await Promise.allSettled([
-      ...(result.readStateRevisions?.length
-        ? [
-            broadcastDeliveriesSafe(
-              fanoutDeps,
-              result.readStateRevisions.map((revision) => ({
-                userId: revision.userId,
-                event: {
-                  type: WS_EVENTS.READ_STATE_ADVANCED,
-                  revision: revision.revision,
-                  inboxChanged: true,
-                },
-              })),
-            ),
-          ]
-        : []),
-      deleteRecipients.length === 1
-        ? broadcastToUserSafe(fanoutDeps, deleteRecipients[0]!, deleteEvent)
-        : fanOutToUsers(fanoutDeps, deleteRecipients, deleteEvent),
-      broadcastToUserSafe(fanoutDeps, userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
+    const deleted = await deleteWorkThreadAndFanout(
+      { db, env: c.env, executionCtx: tryGetExecutionCtx(c) },
+      {
         channelId,
-        thread: null,
-        deleted: true,
-      }),
-      broadcastToUserSafe(fanoutDeps, userId, {
-        type: WS_EVENTS.UNREAD_BUMP,
-        userId,
-        channelId,
-      }),
-    ])
+        ownerUserId: userId,
+        machineId: existing.machineId,
+        mediaCleanupWarningEvent: "work_thread_delete_media_cleanup_failed",
+      },
+    )
+    if (!deleted) return c.json({ error: "work thread not found" }, 404)
     return new Response(null, { status: 204 })
   })
   .get("/:id/live", requireHumanAuth(), async (c) => {

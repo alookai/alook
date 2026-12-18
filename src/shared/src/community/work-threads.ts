@@ -27,6 +27,13 @@ export const WORK_TURN_PROMPT_MAX_LENGTH = 16_000;
 export const WORK_TURN_FINAL_TEXT_MAX_LENGTH = 60_000;
 export const WORK_PROJECT_NAME_MAX_LENGTH = 80;
 export const WORK_THREAD_TITLE_MAX_LENGTH = 120;
+export const WORK_THREAD_ARCHIVED_TTL_DAYS = 15;
+export const WORK_THREAD_ARCHIVED_TTL_MS = WORK_THREAD_ARCHIVED_TTL_DAYS * 24 * 60 * 60 * 1000;
+
+export function deriveWorkThreadAutoTitle(content: string): string | undefined {
+  const firstLine = content.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH).trim();
+  return firstLine || undefined;
+}
 export const WORK_CWD_MAX_LENGTH = 1_024;
 export const WORK_BRANCH_MAX_LENGTH = 256;
 export const WORK_ERROR_MAX_LENGTH = 2_000;

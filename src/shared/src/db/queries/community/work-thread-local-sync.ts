@@ -6,14 +6,14 @@ import { workProject, workThreadMeta, type WorkThreadMetaRow } from "../../work-
 import {
   WORK_ERROR_MAX_LENGTH,
   WORK_THREAD_MAX_QUEUED_PROMPTS,
-  WORK_THREAD_TITLE_MAX_LENGTH,
+  deriveWorkThreadAutoTitle,
   WORK_TURN_NONCE_PREFIX,
   WorkQueuedPromptSchema,
   WorkSessionUsageSchema,
   WorkTurnEmbedSchema,
   clampWorkTurnEmbed,
   hasWorkTurnEmbed,
-  isSilentCompletedWorkTurn,
+  isHiddenWorkTurn,
   sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
@@ -382,7 +382,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
     const attachmentIds = hydratedAttachments.map((att) => att.id);
 
     if (input.localOrigin.prompt.trim().length > 0 || attachmentIds.length > 0) {
-      const autoTitle = input.localOrigin.prompt.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH);
+      const autoTitle = deriveWorkThreadAutoTitle(input.localOrigin.prompt);
       const titleUpdate = !existing.title.trim() && autoTitle
         ? [
             db
@@ -481,7 +481,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
   const assistantAttachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
   const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
   const hasAssistantPayload =
-    !isSilentCompletedWorkTurn({
+    !isHiddenWorkTurn({
       status: input.status,
       finalText: input.finalText,
       blocks: rawBlocks,

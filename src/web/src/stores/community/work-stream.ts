@@ -1,7 +1,7 @@
 import { Store, useSelector } from "@tanstack/react-store"
 import {
   applyWorkStreamPatch,
-  isSilentCompletedWorkTurn,
+  isHiddenWorkTurn,
   type CommunityWorkStream,
   type WorkLiveTurnSnapshot,
   type WorkPendingInput,
@@ -113,7 +113,7 @@ export function isEmptyLocalTerminalTurn(turn: WorkLiveTurnState | null | undefi
     (turn.blocks.length === 0
       && turn.terminal.finalText.trim().length === 0
       && !turn.terminal.error?.trim())
-    || isSilentCompletedWorkTurn({
+    || isHiddenWorkTurn({
       status: turn.terminal.status,
       finalText: turn.terminal.finalText,
       blocks: turn.blocks,
@@ -176,7 +176,14 @@ export function waitForWorkTurnFinalized(turnId: string, timeoutMs: number): Pro
 }
 
 function archivePendingTerminalTurn(channelId: string, entry: WorkLiveTurnState | undefined): void {
-  if (!entry?.terminal || isWorkTurnFinalized(entry.turnId)) return
+  if (
+    !entry?.terminal
+    || entry.terminal.status === "failed"
+    || isWorkTurnFinalized(entry.turnId)
+    || isEmptyLocalTerminalTurn(entry)
+  ) {
+    return
+  }
   workPendingTerminalStore.setState((current) => {
     const existing = current.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS
     if (existing.some((item) => item.turnId === entry.turnId)) return current
@@ -204,6 +211,18 @@ function removePendingTerminalTurn(channelId: string, turnId?: string): void {
     const next = new Map(current)
     if (filtered.length === 0) next.delete(channelId)
     else next.set(channelId, filtered)
+    return next
+  })
+}
+
+export function clearPendingTerminalTurns(channelId: string): void {
+  removePendingTerminalTurn(channelId)
+  workStreamStore.setState((current) => {
+    const existing = current.get(channelId)
+    if (!existing?.terminal) return current
+    clearBufferedPatches(channelId)
+    const next = new Map(current)
+    next.delete(channelId)
     return next
   })
 }
@@ -391,9 +410,13 @@ export function startOptimisticWorkLiveTurn(
   options?: WorkLiveTurnMeta & { localPendingSync?: boolean; optimisticPending?: boolean },
 ): void {
   if (!turnId || isWorkTurnEnded(turnId)) return
-  const currentExisting = workStreamStore.state.get(channelId)
-  if (currentExisting && currentExisting.turnId !== turnId && currentExisting.terminal) {
-    archivePendingTerminalTurn(channelId, currentExisting)
+  if (options?.optimisticPending) {
+    clearPendingTerminalTurns(channelId)
+  } else {
+    const currentExisting = workStreamStore.state.get(channelId)
+    if (currentExisting && currentExisting.turnId !== turnId && currentExisting.terminal) {
+      archivePendingTerminalTurn(channelId, currentExisting)
+    }
   }
   const { localPendingSync, optimisticPending, ...meta } = options ?? {}
   workStreamStore.setState((current) => {
@@ -519,7 +542,7 @@ export function applyLocalWorkTurnDone(
 ): void {
   if (!frame.turnId || isWorkTurnFinalized(frame.turnId)) return
   if (
-    isSilentCompletedWorkTurn({
+    isHiddenWorkTurn({
       status: frame.status,
       finalText: frame.finalText,
       blocks: frame.blocks,
@@ -712,7 +735,6 @@ export function flushBufferedWorkLiveTurn(channelId: string, turnId?: string): v
 
 export type SuppressedFailedWorkTurns = {
   liveTurn: WorkLiveTurnState | null
-  pendingTerminals: readonly WorkLiveTurnState[]
 }
 
 export function removeFailedLocalWorkTurns(channelId: string): SuppressedFailedWorkTurns {
@@ -728,40 +750,13 @@ export function removeFailedLocalWorkTurns(channelId: string): SuppressedFailedW
       return next
     })
   }
-  const existingPending = workPendingTerminalStore.state.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS
-  const removedPending = existingPending.filter((turn) => turn.terminal?.status === "failed")
-  if (removedPending.length > 0) {
-    workPendingTerminalStore.setState((current) => {
-      const list = current.get(channelId)
-      if (!list || list.length === 0) return current
-      const kept = list.filter((turn) => turn.terminal?.status !== "failed")
-      if (kept.length === list.length) return current
-      const next = new Map(current)
-      if (kept.length === 0) next.delete(channelId)
-      else next.set(channelId, kept)
-      return next
-    })
-  }
-  return { liveTurn: removedLive, pendingTerminals: removedPending }
+  return { liveTurn: removedLive }
 }
 
 export function restoreFailedLocalWorkTurns(
   channelId: string,
   snapshot: SuppressedFailedWorkTurns,
 ): void {
-  if (snapshot.pendingTerminals.length > 0) {
-    workPendingTerminalStore.setState((current) => {
-      const existing = current.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS
-      const existingIds = new Set(existing.map((item) => item.turnId))
-      const toRestore = snapshot.pendingTerminals.filter(
-        (item) => !existingIds.has(item.turnId) && !isWorkTurnFinalized(item.turnId),
-      )
-      if (toRestore.length === 0) return current
-      const next = new Map(current)
-      next.set(channelId, [...existing, ...toRestore].slice(-MAX_PENDING_TERMINAL_TURNS_PER_CHANNEL))
-      return next
-    })
-  }
   if (snapshot.liveTurn && !isWorkTurnFinalized(snapshot.liveTurn.turnId)) {
     workStreamStore.setState((current) => {
       if (current.has(channelId)) return current

@@ -251,7 +251,7 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
           : "flex max-h-[min(34rem,calc(100dvh-7.5rem))] w-80 flex-col overflow-hidden p-0"}
       >
         {open && (
-          <LazyPopoverBody.Component loadControl={{ dismiss: close }} snapshot={snapshot} live={live} showClose={pinned && !isMobile} closeOnNavigate={isMobile} onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
+          <LazyPopoverBody.Component loadControl={{ dismiss: close }} snapshot={snapshot} live={live} showClose={pinned && !isMobile} onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
         )}
       </PopoverContent>
     </Popover>

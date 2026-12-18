@@ -552,20 +552,25 @@ describe("ActiveSessionsRailCounterView", () => {
       expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
     }
 
-    // Clicking chevron toggles tasks WITHOUT triggering onOpenBot
+    // Clicking chevron toggles tasks WITHOUT triggering onOpenBot or closing pinned panel
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-alli")))
     expect(onOpenBot).not.toHaveBeenCalled()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
 
-    // Clicking Bot row & Workbench Thread row fire callbacks and keep pinned desktop panel open
+    // Clicking Bot row & Workbench Thread row fire callbacks and auto-close the pinned desktop panel
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-alli")))
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
+    fireEvent.click(trigger)
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-1")))
     expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
     // Compact × button closes pinned panel
+    fireEvent.click(trigger)
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsClose))
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
@@ -1096,19 +1101,27 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-cached"))).toBeInTheDocument()
     })
 
-    // Cached Bot DM navigates directly without creating
+    // Cached Bot DM navigates directly without creating and auto-closes popup
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-cached")))
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-cached-1")
     expect(mocks.createDm).not.toHaveBeenCalled()
 
-    // Uncached Bot DM creates/fetches via useCreateOrGetDm and navigates
+    // Reopen popover, then click uncached Bot DM
+    fireEvent.click(getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-new"))).toBeInTheDocument()
+    })
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-new")))
     await waitFor(() => {
       expect(mocks.createDm).toHaveBeenCalledExactlyOnceWith({ userId: "bot-new" })
       expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-created-2")
     })
 
-    // Workbench thread row clears channel selection and navigates to /c/me/threads/<id>
+    // Reopen popover, then click Workbench thread row
+    fireEvent.click(getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-live-1"))).toBeInTheDocument()
+    })
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-live-1")))
     expect(mocks.setCurrentChannelId).toHaveBeenCalledWith(null)
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/wt-live-1")

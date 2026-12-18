@@ -545,7 +545,8 @@ function scrubDehydratedClient(
   }
 }
 
-export type QualifiedPersister = Persister & { stopPersisting: () => void; flushPendingPersist?: () => Promise<void>; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: () => Promise<boolean>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
+export type PersisterRetirementStatus = "current" | "account" | "device"
+export type QualifiedPersister = Persister & { stopPersisting: () => void; flushPendingPersist?: () => Promise<void>; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: (options?: { fallbackOnTimeout?: boolean }) => Promise<boolean>; getRetirementStatus?: (options?: { fallbackOnTimeout?: boolean }) => Promise<PersisterRetirementStatus>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
 function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
   return isVideoPreviewCacheKey(key)
     || isHtmlPreviewHeightCacheKey(key)
@@ -686,7 +687,28 @@ export function createIdbPersister(
       return token
     },
   })
-  const isCurrent = () => withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true), IDB_RESTORE_TIMEOUT_MS, false)
+  const getRetirementStatus = (options?: { fallbackOnTimeout?: boolean }): Promise<PersisterRetirementStatus> =>
+    withIdbTimeout(
+      (async () => {
+        const expected = await eligibility
+        return cacheTransaction("readonly", async (store) => {
+          const current = await readEligibility(store, key, userId)
+          if (current.device !== expected.device) return "device"
+          if (
+            communityScopeEpoch(current.scope) !== expected.scope
+            || current.account !== expected.account
+            || !isChannelFences(current.channels)
+          ) {
+            return "account"
+          }
+          return "current"
+        })
+      })(),
+      IDB_RESTORE_TIMEOUT_MS,
+      options?.fallbackOnTimeout ? "current" : "device",
+    )
+  const isCurrent = (options?: { fallbackOnTimeout?: boolean }) =>
+    getRetirementStatus(options).then((status) => status === "current")
   const persister: Persister = {
     persistClient: (client) => {
       if (!persisting) return
@@ -749,6 +771,7 @@ export function createIdbPersister(
       },
     ),
     isCurrent,
+    getRetirementStatus,
     retireChannels: (ids: Iterable<string>, deleted = false) => {
       discardInitialSnapshot()
       return withEligiblePersister(key, userId, eligibility, "readwrite", undefined, (store, current) => retireChannelRows(store, key, userId, current, ids, deleted, domain))

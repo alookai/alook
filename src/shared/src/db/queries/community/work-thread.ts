@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
@@ -12,7 +12,7 @@ import {
   WORK_THREAD_MAX_QUEUED_PROMPTS,
   WORK_TURN_NONCE_PREFIX,
   clampWorkTurnEmbed,
-  isSilentCompletedWorkTurn,
+  isHiddenWorkTurn,
   sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
@@ -43,6 +43,19 @@ import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql, buildRecordSettledTurnSql } from "./work-thread-usage";
 
 const MAX_QUEUE_CAS_ATTEMPTS = 3;
+
+export async function listExpiredArchivedWorkThreads(
+  db: Database,
+  cutoffIso: string,
+  limit = 50,
+): Promise<Array<{ channelId: string; ownerUserId: string; machineId: string | null }>> {
+  return db
+    .select({ channelId: workThreadMeta.channelId, ownerUserId: workThreadMeta.ownerUserId, machineId: workThreadMeta.machineId })
+    .from(workThreadMeta)
+    .where(and(isNotNull(workThreadMeta.archivedAt), lte(workThreadMeta.archivedAt, cutoffIso)))
+    .orderBy(asc(workThreadMeta.archivedAt), asc(workThreadMeta.channelId))
+    .limit(limit);
+}
 
 export type CompleteWorkTurnResult =
   | {
@@ -477,16 +490,10 @@ export async function completeWorkTurn(
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
   const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
-  const isSilentCompletedTurn = isSilentCompletedWorkTurn({
-    status: input.status,
-    finalText: input.finalText,
-    blocks: rawBlocks,
-    error: clampedError,
-    attachmentCount: attachmentIds.length,
+  const skipAssistantMessage = isHiddenWorkTurn({
+    status: input.status, finalText: input.finalText, blocks: rawBlocks, error: clampedError, attachmentCount: attachmentIds.length,
   });
-  const sanitized = isSilentCompletedTurn
-    ? { blocks: rawBlocks, finalText: input.finalText }
-    : sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
+  const sanitized = skipAssistantMessage ? { blocks: rawBlocks, finalText: input.finalText } : sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
   const embed: WorkTurnEmbed = clampWorkTurnEmbed({
     kind: "work_turn",
     turnId: input.turnId,
@@ -501,7 +508,7 @@ export async function completeWorkTurn(
   });
 
   const assistantMessageId = nanoid();
-  const retention = isSilentCompletedTurn
+  const retention = skipAssistantMessage
     ? null
     : planWorkTurnMetaRetention(db, {
         channelId: input.channelId,
@@ -531,7 +538,7 @@ export async function completeWorkTurn(
             lastUsageJson: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
             totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
           }
-        : isSilentCompletedTurn
+        : skipAssistantMessage
           ? { totalUsageJson: buildRecordSettledTurnSql(workThreadMeta.totalUsageJson, input.turnId) }
           : {}),
       ...(retention?.metaMessageIdsJsonSql ? { metaMessageIdsJson: retention.metaMessageIdsJsonSql } : {}),
@@ -553,7 +560,7 @@ export async function completeWorkTurn(
     : [];
 
   let message: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
-  if (isSilentCompletedTurn) {
+  if (skipAssistantMessage) {
     await runBatchDynamic(db, [metaUpdate, ...projectUpdate]);
   } else {
     try {

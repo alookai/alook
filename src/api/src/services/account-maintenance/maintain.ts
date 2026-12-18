@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger, WORK_THREAD_ARCHIVED_TTL_MS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import { billingClient } from "../billing/client"
@@ -10,15 +10,58 @@ import {
   deleteCommunityMediaObjects,
 } from "../media-cleanup"
 import { executeAccountDeletion } from "../account-deletion"
+import { deleteWorkThreadAndFanout } from "../work-thread-delete"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"
 const orphanAttachmentCursorKey = "account-maintenance:orphan-attachment-cursor"
 const RELIABILITY_BUDGET_MS = 2 * 60_000
 const RELIABILITY_BATCH_LIMIT = 200
+const ARCHIVED_WORK_THREAD_PURGE_LIMIT = 50
 
-async function maintainReliabilityStorage(db: Database, env: ApiEnv) {
+async function purgeExpiredArchivedWorkThreads(
+  db: Database,
+  env: ApiEnv,
+  ctx: ApiExecutionContextLike | undefined,
+  deadline: number,
+): Promise<void> {
+  if (Date.now() >= deadline) return
+  try {
+    const cutoffIso = new Date(Date.now() - WORK_THREAD_ARCHIVED_TTL_MS).toISOString()
+    const expired = await queries.communityWorkThread.listExpiredArchivedWorkThreads(
+      db,
+      cutoffIso,
+      ARCHIVED_WORK_THREAD_PURGE_LIMIT,
+    )
+    if (expired.length === 0) return
+    const fanoutDeps = { db, env, executionCtx: ctx }
+    for (const row of expired) {
+      if (Date.now() >= deadline) break
+      try {
+        await deleteWorkThreadAndFanout(fanoutDeps, {
+          channelId: row.channelId,
+          ownerUserId: row.ownerUserId,
+          machineId: row.machineId,
+          requireWorkThreadArchivedBefore: cutoffIso,
+          mediaCleanupWarningEvent: "archived_work_thread_purge_media_cleanup_failed",
+        })
+      } catch {
+        log.warn("archived_work_thread_purge_failed", { channelId: row.channelId })
+      }
+    }
+  } catch {
+    log.warn("archived_work_thread_purge_pass_failed")
+  }
+}
+
+async function maintainReliabilityStorage(
+  db: Database,
+  env: ApiEnv,
+  ctx?: ApiExecutionContextLike,
+) {
   const deadline = Date.now() + RELIABILITY_BUDGET_MS
+
+  await purgeExpiredArchivedWorkThreads(db, env, ctx, deadline)
 
   if (Date.now() < deadline && env.COMMUNITY_MEDIA) {
     try {
@@ -249,5 +292,5 @@ export async function maintainAccounts(
       }
     }
   }
-  await maintainReliabilityStorage(db, env)
+  await maintainReliabilityStorage(db, env, ctx)
 }

@@ -2,14 +2,21 @@
 
 import type { ComponentProps, ReactNode } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
+import { InboxWorkPendingInputSkeleton } from "./inbox-work-pending-input-skeleton"
 
-const WorkThreadCard = createPreloadableLazy(
+const workThreadCardLazy = createPreloadableLazy(
   () => import("./inbox-work-thread-card").then((mod) => mod.InboxWorkThreadCard),
   undefined, { label: "work thread" },
-).Component
+)
+const WorkThreadCard = workThreadCardLazy.Component
+
+export function preloadInboxWorkThreadCard(): void {
+  void workThreadCardLazy.preload().catch(() => undefined)
+}
 
 function WorkThreadFrame({ children }: { children?: ReactNode }) {
   return (
@@ -26,10 +33,105 @@ function WorkThreadFrame({ children }: { children?: ReactNode }) {
   )
 }
 
+function InboxCardHeaderSkeleton({
+  titleClassName,
+  subtitleClassName,
+  trailing,
+}: {
+  titleClassName: string
+  subtitleClassName: string
+  trailing: ReactNode
+}) {
+  return (
+    <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2 py-0.5">
+        <Skeleton className="size-8 shrink-0 rounded-lg" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Skeleton className={cn("h-3.5 rounded", titleClassName)} />
+          <Skeleton className={cn("h-2.5 rounded opacity-70", subtitleClassName)} />
+        </div>
+      </div>
+      {trailing}
+    </div>
+  )
+}
+
+const MESSAGE_ROW_SKELETONS = [
+  { key: "r1", opacity: "", avatar: true, name: "w-24", time: "w-10", lines: ["w-11/12", "w-3/4"] },
+  { key: "r2", opacity: "opacity-70", avatar: true, name: "w-20", time: "w-9", lines: ["w-5/6", "w-2/3"] },
+  { key: "r3", opacity: "opacity-40", avatar: false, name: "", time: "", lines: ["w-1/2"] },
+] as const
+
+function InboxCardMessageRowsSkeleton() {
+  return (
+    <>
+      {MESSAGE_ROW_SKELETONS.map((row) => (
+        <div key={row.key} className={cn("flex items-start gap-2", row.opacity)}>
+          {row.avatar ? <Skeleton className="size-8 shrink-0 rounded-full" /> : <div className="w-8 shrink-0" />}
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            {row.avatar && (
+              <div className="flex items-center gap-2">
+                <Skeleton className={cn("h-3 rounded", row.name)} />
+                <Skeleton className={cn("h-2.5 rounded opacity-70", row.time)} />
+              </div>
+            )}
+            {row.lines.map((width) => (
+              <Skeleton key={width} className={cn("h-3.5 rounded", width)} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </>
+  )
+}
+
+const DEFAULT_HEADER_TRAILING = (
+  <div className="flex shrink-0 items-center gap-1.5">
+    <Skeleton className="h-6 w-6 rounded-full" />
+    <Skeleton className="size-8 rounded-full" />
+  </div>
+)
+
+export function InboxWorkThreadCardSkeleton({
+  needsInput = false,
+  showComposer = true,
+}: {
+  needsInput?: boolean
+  showComposer?: boolean
+}) {
+  return (
+    <SkeletonGroup
+      role="status"
+      aria-label={needsInput ? "Loading Workbench prompt" : "Loading Workbench thread"}
+      data-slot="inbox-work-thread-card-skeleton"
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <InboxCardHeaderSkeleton
+        titleClassName="w-36 max-w-[65%]"
+        subtitleClassName="w-20"
+        trailing={needsInput ? <Skeleton className="h-6 w-20 shrink-0 rounded-full" /> : DEFAULT_HEADER_TRAILING}
+      />
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 pt-2 pb-6">
+        {needsInput ? <InboxWorkPendingInputSkeleton /> : <InboxCardMessageRowsSkeleton />}
+      </div>
+      {showComposer && (
+        <div className="shrink-0 px-3 pt-1 pb-3">
+          <Skeleton className="h-12 w-full rounded-(--community-composer-top-radius) opacity-75" />
+        </div>
+      )}
+    </SkeletonGroup>
+  )
+}
+
 export function LazyInboxWorkThreadCard(props: ComponentProps<typeof WorkThreadCard>) {
   return <WorkThreadCard {...props} loadControl={{
     active: props.isActive && !props.isPreviewOnly,
     inactive: <WorkThreadFrame />,
+    fallback: (
+      <WorkThreadFrame>
+        <InboxWorkThreadCardSkeleton needsInput={props.workThread.needsInput} />
+      </WorkThreadFrame>
+    ),
     wrapStatus: status => <WorkThreadFrame>{status}</WorkThreadFrame>,
   }} />
 }
@@ -67,46 +169,13 @@ export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: b
               styles.deckCard,
             )}
           >
-            <div className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
-              <Skeleton className="size-8 shrink-0 rounded-lg" />
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <Skeleton className="h-3.5 w-2/5 rounded" />
-                <Skeleton className="h-2.5 w-1/4 rounded opacity-70" />
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Skeleton className="h-6 w-6 rounded-full" />
-                <Skeleton className="size-8 rounded-full" />
-              </div>
-            </div>
+            <InboxCardHeaderSkeleton
+              titleClassName="w-2/5"
+              subtitleClassName="w-1/4"
+              trailing={DEFAULT_HEADER_TRAILING}
+            />
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 py-2.5">
-              <div className="flex items-start gap-2">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 w-24 rounded" />
-                    <Skeleton className="h-2.5 w-10 rounded opacity-65" />
-                  </div>
-                  <Skeleton className="h-3.5 w-11/12 rounded" />
-                  <Skeleton className="h-3.5 w-4/5 rounded" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 opacity-70">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 w-20 rounded" />
-                    <Skeleton className="h-2.5 w-9 rounded opacity-65" />
-                  </div>
-                  <Skeleton className="h-3.5 w-5/6 rounded" />
-                  <Skeleton className="h-3.5 w-3/5 rounded" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 opacity-40">
-                <div className="w-8 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <Skeleton className="h-3.5 w-1/2 rounded" />
-                </div>
-              </div>
+              <InboxCardMessageRowsSkeleton />
             </div>
             {showComposer && (
               <div className="shrink-0 px-3 pt-1 pb-3">

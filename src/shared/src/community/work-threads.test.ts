@@ -4,13 +4,17 @@ import { formatCanonicalRef, isReservedServerName, parseRef, RESERVED_SERVER_NAM
 import {
   buildWorkThreadSystemPromptAppend,
   couldBeSilentWorkReplyPrefix,
+  deriveWorkThreadAutoTitle,
   formatWorkAgentIdentity,
+  isEmptyFailedWorkTurn,
+  isHiddenWorkTurn,
   isReadOnlyWorkCommand,
   isSilentCompletedWorkTurn,
   LocalBridgeWorkSendRequestSchema,
   stripWorkTurnBlocksDetails,
   truncateWorkToolTarget,
   WORK_THREAD_CLI_GUIDE_CONTENT,
+  WORK_THREAD_TITLE_MAX_LENGTH,
   WorkSendCommandSchema,
   WorkSessionCloseCommandSchema,
 } from "./work-threads";
@@ -333,5 +337,32 @@ describe("work-threads inline HTML prompt & rules", () => {
     for (const badRuntime of ["claude&calc", "../bin/sh", "-v"]) {
       expect(WorkSendCommandSchema.safeParse({ ...baseSend, runtime: badRuntime }).success).toBe(false);
     }
+  });
+
+  it("derives first-line bounded thread auto-titles consistently across client and server", () => {
+    expect(deriveWorkThreadAutoTitle("  First line\nSecond line  ")).toBe("First line");
+    expect(deriveWorkThreadAutoTitle("   \n\t  ")).toBeUndefined();
+    const longLine = `${"a".repeat(WORK_THREAD_TITLE_MAX_LENGTH - 1)}   overflow`;
+    expect(deriveWorkThreadAutoTitle(longLine)).toBe("a".repeat(WORK_THREAD_TITLE_MAX_LENGTH - 1));
+  });
+
+  it("identifies empty failed work turns while keeping failed turns with text or attachments", () => {
+    expect(isEmptyFailedWorkTurn({ status: "failed", finalText: "", blocks: [] })).toBe(true);
+    expect(isEmptyFailedWorkTurn({
+      status: "failed",
+      finalText: "   ",
+      blocks: [{ kind: "reasoning", text: "Thinking..." }, { kind: "tool_call", callId: "c1", name: "Read", category: "read", status: "completed" }],
+    })).toBe(true);
+    expect(isEmptyFailedWorkTurn({ status: "failed", finalText: "Partial answer", blocks: [] })).toBe(false);
+    expect(isEmptyFailedWorkTurn({
+      status: "failed",
+      finalText: "",
+      blocks: [{ kind: "text", text: "Streamed chunk before error" }],
+    })).toBe(false);
+    expect(isEmptyFailedWorkTurn({ status: "failed", finalText: "", blocks: [], attachmentCount: 1 })).toBe(false);
+    expect(isEmptyFailedWorkTurn({ status: "completed", finalText: "", blocks: [] })).toBe(false);
+    expect(isHiddenWorkTurn({ status: "failed", finalText: "", blocks: [] })).toBe(true);
+    expect(isHiddenWorkTurn({ status: "completed", finalText: "NO_REPLY", blocks: [] })).toBe(true);
+    expect(isHiddenWorkTurn({ status: "completed", finalText: "Done", blocks: [] })).toBe(false);
   });
 });
