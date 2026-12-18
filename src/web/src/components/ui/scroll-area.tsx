@@ -94,7 +94,7 @@ function ScrollAreaViewport({
       ),
       style,
       onScroll: (event: React.UIEvent<HTMLDivElement>) => {
-        ctx?.onViewportScroll()
+        ctx?.onViewportScroll(event)
         onScroll?.(event)
       },
     },

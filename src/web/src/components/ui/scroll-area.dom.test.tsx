@@ -13,9 +13,22 @@ import {
 } from "./scroll-area"
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+async function flushFrame() {
+  await act(async () => {
+    if (typeof requestAnimationFrame === "function") await new Promise((r) => requestAnimationFrame(() => r(undefined)))
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
+
+async function flushIdleResize() {
+  await act(async () => { await new Promise((r) => setTimeout(r, 110)) })
+  await flushFrame()
+}
 
 describe("ScrollArea", () => {
   it("renders a zero-gutter Base UI scroll viewport and ScrollAreaContent without fit-content minWidth", () => {
@@ -113,16 +126,16 @@ describe("ScrollArea", () => {
     await act(async () => {
       await Promise.resolve()
       contentObserver!.callback([], {} as ResizeObserver)
-      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await flushFrame()
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
     expect(root).not.toHaveAttribute("data-overflow-y-end")
 
     scrollHeight = 1200
     await act(async () => {
       contentObserver!.callback([], {} as ResizeObserver)
-      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await flushIdleResize()
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).not.toBeNull()
     expect(root).toHaveAttribute("data-overflow-y-end")
   })
@@ -325,8 +338,8 @@ describe("ScrollArea", () => {
     expect(viewportObserver).toBeDefined()
     await act(async () => {
       viewportObserver!.callback([], {} as ResizeObserver)
-      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await flushFrame()
     expect(scrollHeightReads).toBeGreaterThan(0)
     const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')
     const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')
@@ -338,8 +351,8 @@ describe("ScrollArea", () => {
     expect(scrollbarObserver).toBeDefined()
     await act(async () => {
       scrollbarObserver!.callback([], {} as ResizeObserver)
-      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await flushIdleResize()
     expect(thumb!.style.height).toBe("50px")
     expect(thumb!.style.transform).toBe("translate3d(0,0px,0)")
   })
@@ -403,8 +416,8 @@ describe("ScrollArea", () => {
     await act(async () => {
       obsA.callback([], {} as ResizeObserver)
       obsB.callback([], {} as ResizeObserver)
-      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await flushFrame()
 
     const firstWrite = order.findIndex((entry) => entry.startsWith("write:"))
     const lastRead = order.findLastIndex((entry) => entry.startsWith("read:"))
@@ -516,12 +529,10 @@ describe("ScrollArea", () => {
         })
       }
 
-      // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight.
+      // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight on the next frame.
       const vpObs = observers.find((entry) => entry.targets.includes(viewport))!
-      await act(async () => {
-        vpObs.callback([], {} as ResizeObserver)
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      })
+      act(() => { vpObs.callback([], {} as ResizeObserver) })
+      await flushRafAndPostFrame()
       const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
       const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
       expect(scrollbar).not.toBeNull()
@@ -577,13 +588,14 @@ describe("ScrollArea", () => {
       expect(trackHeightReads).toBe(0)
       expect(thumb.style.height).toBe("33px")
 
-      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight in a post-paint macrotask.
+      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight after the idle coalesce window.
       clientHeight = 250
       trackHeight = 250
       await act(async () => {
         vpObs.callback([], {} as ResizeObserver)
-        await new Promise((resolve) => setTimeout(resolve, 0))
+        await new Promise((resolve) => setTimeout(resolve, 110))
       })
+      await flushRafAndPostFrame()
       expect(clientHeightReads).toBe(1)
       expect(trackHeightReads).toBe(1)
       expect(thumb.style.height).toBe("52px")
@@ -649,20 +661,13 @@ describe("ScrollArea", () => {
 
     const vpObs = observers.find((e) => e.targets.includes(viewport))!
     const contentObs = observers.find((e) => e.targets.includes(content))!
-    const flush = async () => {
-      await act(async () => {
-        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      })
-    }
-
     // Deliver realistic ResizeObserver entries with padded contentRect and content borderBox === viewport width.
     vpObs.callback([{ contentRect: { width: 200, height: 200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
     contentObs.callback([{
       contentRect: { width: 200, height: 600 },
       borderBoxSize: [{ inlineSize: 200, blockSize: 600 }],
     } as unknown as ResizeObserverEntry], {} as ResizeObserver)
-    await flush()
+    await flushFrame()
 
     // (a) Horizontal scrollbar + overflow edge must mount despite content borderBoxSize === clientWidth.
     const hBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]')
@@ -677,7 +682,7 @@ describe("ScrollArea", () => {
     const vThumb = vBar!.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
     const vBarObs = observers.find((e) => e.targets.includes(vBar!))!
     vBarObs.callback([], {} as ResizeObserver)
-    await flush()
+    await flushIdleResize()
     expect(vThumb.style.height).toBe("90px")
 
     // (c) Programmatic scrollTop jump + content shrink without a scroll event updates thumb & edges.
@@ -687,9 +692,86 @@ describe("ScrollArea", () => {
       contentRect: { width: 200, height: 400 },
       borderBoxSize: [{ inlineSize: 200, blockSize: 400 }],
     } as unknown as ResizeObserverEntry], {} as ResizeObserver)
-    await flush()
+    await flushIdleResize()
     expect(root).toHaveAttribute("data-overflow-y-start")
     expect(root).not.toHaveAttribute("data-overflow-y-end")
     expect(vThumb.style.transform).not.toBe("translate3d(0,0px,0)")
+  })
+
+  it("flushes initial mount and scroll on next frame, coalesces per-instance idle ResizeObserver bursts without starving siblings, and flushes on hover", async () => {
+    vi.useFakeTimers()
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+      constructor(callback: ResizeObserverCallback) { this.entry = { callback, targets: [] }; observers.push(this.entry) }
+      observe(target: Element) { this.entry.targets.push(target) }
+      disconnect() {}
+      unobserve() {}
+    })
+    const view = render(
+      <>
+        <ScrollAreaRoot className="h-50 w-40">
+          <ScrollAreaViewport data-testid="vp-stream"><ScrollAreaContent data-testid="ct-stream"><div>A</div></ScrollAreaContent></ScrollAreaViewport>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>
+        <ScrollAreaRoot className="h-50 w-40">
+          <ScrollAreaViewport data-testid="vp-sibling"><ScrollAreaContent data-testid="ct-sibling"><div>B</div></ScrollAreaContent></ScrollAreaViewport>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>
+      </>,
+    )
+    const [rootA, rootB] = view.container.querySelectorAll<HTMLElement>('[data-slot="scroll-area"]')
+    const [vpA, vpB] = [view.getByTestId("vp-stream"), view.getByTestId("vp-sibling")]
+    const [ctA, ctB] = [view.getByTestId("ct-stream"), view.getByTestId("ct-sibling")]
+    let hA = 600, hB = 600, readsA = 0, readsB = 0
+    for (const [vp, getH, onRead] of [[vpA, () => hA, () => { readsA += 1 }], [vpB, () => hB, () => { readsB += 1 }]] as const) {
+      Object.defineProperty(vp, "clientHeight", { configurable: true, value: 200 })
+      Object.defineProperty(vp, "scrollHeight", { configurable: true, get() { onRead(); return getH() } })
+      Object.defineProperty(vp, "clientWidth", { configurable: true, value: 200 })
+      Object.defineProperty(vp, "scrollWidth", { configurable: true, value: 200 })
+    }
+    const obsA = observers.find((e) => e.targets.includes(ctA))!
+    const obsB = observers.find((e) => e.targets.includes(ctB))!
+
+    // (a) Initial mount and programmatic scrollTop + scroll update overflow edges in one frame (no 96ms idle delay).
+    await act(async () => {
+      obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      obsB.callback([{ contentRect: { width: 200, height: hB } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(20)
+    })
+    expect(rootA!).toHaveAttribute("data-overflow-y-end")
+    expect(rootB!).toHaveAttribute("data-overflow-y-end")
+    await act(async () => {
+      vpB.scrollTop = 40
+      fireEvent.scroll(vpB)
+      await vi.advanceTimersByTimeAsync(20)
+    })
+    expect(rootB!).toHaveAttribute("data-overflow-y-start")
+
+    // (b) 8 rapid idle ResizeObserver bursts on A coalesce into 1 read and NEVER starve B's independent deadline.
+    readsA = 0; readsB = 0; hB = 200
+    await act(async () => { obsB.callback([{ contentRect: { width: 200, height: hB } } as unknown as ResizeObserverEntry], {} as ResizeObserver) })
+    for (let tick = 1; tick <= 8; tick += 1) {
+      hA = 600 + tick * 80
+      await act(async () => {
+        obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+        await vi.advanceTimersByTimeAsync(18)
+      })
+    }
+    expect(readsA).toBe(0)
+    expect(readsB).toBe(1)
+    expect(rootB!).not.toHaveAttribute("data-overflow-y-end")
+    await act(async () => { await vi.advanceTimersByTimeAsync(120) })
+    expect(readsA).toBe(1)
+
+    // (c) Hovering flushes a pending idle resize immediately.
+    readsA = 0; hA = 1600
+    await act(async () => {
+      obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(16)
+    })
+    expect(readsA).toBe(0)
+    await act(async () => { fireEvent.pointerEnter(rootA!, { pointerType: "mouse" }) })
+    expect(readsA).toBe(1)
   })
 })
