@@ -4,6 +4,7 @@ import {
   collectBlogAssetErrors,
   findBlogImageErrors,
   findDuplicateMdxH1Errors,
+  findPreservedAnchorErrors,
   isDraftBlogPost,
   readBlogMetadata,
   runValidateBlogAssetsCli,
@@ -112,6 +113,34 @@ describe("findDuplicateMdxH1Errors", () => {
   });
 });
 
+describe("findPreservedAnchorErrors", () => {
+  it("accepts empty span/a anchors, spans without id, links with href, and code examples", () => {
+    const content = [
+      '<span id="legacy-self-closing" />',
+      '<span id="legacy-paired"></span>',
+      '<a id="legacy-anchor"></a>',
+      '<span className="num">01</span>',
+      '<a id="top-link" href="#top">Back</a>',
+      'Inline `<span id="in-code">text</span>` example.',
+      "```html\r\n<span id=\"fenced-code\">text</span>\r\n```",
+    ].join("\n");
+    expect(findPreservedAnchorErrors(content, "demo")).toEqual([]);
+  });
+
+  it("rejects empty ids and non-empty preserved anchors that bypass :empty scroll-margin-top", () => {
+    const content = [
+      '<span id="   " />',
+      '<span id="whitespace-anchor"> </span>',
+      '<span className="outer"><a id="text-anchor">Legacy heading</a></span>',
+    ].join("\n");
+    expect(findPreservedAnchorErrors(content, "demo")).toEqual([
+      '[post: demo] Preserved <span id=""> anchor must have a non-empty id.',
+      '[post: demo] Preserved <span id="whitespace-anchor"> anchor must be empty (<span id="whitespace-anchor" />) so .blog-prose applies scroll-margin-top.',
+      '[post: demo] Preserved <a id="text-anchor"> anchor must be empty (<a id="text-anchor" />) so .blog-prose applies scroll-margin-top.',
+    ]);
+  });
+});
+
 describe("findBlogImageErrors", () => {
   it("requires /blog/ image prefix", () => {
     const content = "![alt](/images/hero.png)\n";
@@ -154,9 +183,9 @@ describe("findBlogImageErrors", () => {
 });
 
 describe("collectBlogAssetErrors", () => {
-  it("combines H1 and image errors", () => {
-    const content = "# Title\n\n![x](/bad.png)\n";
-    expect(collectBlogAssetErrors(content, "demo", "/public", () => true)).toHaveLength(2);
+  it("combines H1, preserved anchor, and image errors", () => {
+    const content = '# Title\n\n<span id="bad">text</span>\n\n![x](/bad.png)\n';
+    expect(collectBlogAssetErrors(content, "demo", "/public", () => true)).toHaveLength(3);
   });
 });
 
