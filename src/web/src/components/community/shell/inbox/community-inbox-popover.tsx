@@ -478,11 +478,13 @@ function UnreadsTab({
     fallbackIndex: number
     promotedKey: string | null
     seenErrorKeys: readonly string[]
+    userSelected: boolean
   }>({
     key: null,
     fallbackIndex: 0,
     promotedKey: null,
     seenErrorKeys: [],
+    userSelected: false,
   })
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
@@ -589,13 +591,16 @@ function UnreadsTab({
   const matchedIndex = selection.key
     ? deckEntries.findIndex((entry) => entry.key === selection.key)
     : -1
+  const promoteTriage = showTriageCard && !selection.userSelected && selection.key !== INBOX_TRIAGE_ENTRY_KEY
   const activeIndex = deckEntries.length === 0
     ? 0
     : rollbackIndex !== -1
       ? rollbackIndex
-      : matchedIndex !== -1
-        ? matchedIndex
-        : Math.max(0, Math.min(selection.fallbackIndex, deckEntries.length - 1))
+      : promoteTriage
+        ? 0
+        : matchedIndex !== -1
+          ? matchedIndex
+          : Math.max(0, Math.min(selection.fallbackIndex, deckEntries.length - 1))
   const activeEntry = deckEntries[activeIndex] ?? null
   if (deckEntries.length === 0) {
     if (
@@ -603,33 +608,19 @@ function UnreadsTab({
       || selection.fallbackIndex !== 0
       || selection.promotedKey !== null
       || selection.seenErrorKeys.length > 0
+      || selection.userSelected
     ) {
-      setSelection({ key: null, fallbackIndex: 0, promotedKey: null, seenErrorKeys: [] })
+      setSelection({ key: null, fallbackIndex: 0, promotedKey: null, seenErrorKeys: [], userSelected: false })
     }
   } else if (activeEntry) {
     if (rollbackIndex !== -1) {
-      setSelection({
-        key: activeEntry.key,
-        fallbackIndex: rollbackIndex,
-        promotedKey: null,
-        seenErrorKeys: errorKeys,
-      })
-    } else if (selection.key === null) {
-      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex, promotedKey: null, seenErrorKeys: errorKeys })
+      setSelection({ key: activeEntry.key, fallbackIndex: rollbackIndex, promotedKey: null, seenErrorKeys: errorKeys, userSelected: selection.userSelected })
+    } else if (promoteTriage || selection.key === null) {
+      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex, promotedKey: null, seenErrorKeys: errorKeys, userSelected: false })
     } else if (matchedIndex === -1) {
-      setSelection({
-        key: activeEntry.key,
-        fallbackIndex: activeIndex,
-        promotedKey: activeEntry.key,
-        seenErrorKeys: errorKeys,
-      })
+      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex, promotedKey: activeEntry.key, seenErrorKeys: errorKeys, userSelected: selection.userSelected })
     } else if (selection.fallbackIndex !== matchedIndex || seenErrorKeysChanged) {
-      setSelection({
-        key: activeEntry.key,
-        fallbackIndex: matchedIndex,
-        promotedKey: selection.promotedKey,
-        seenErrorKeys: errorKeys,
-      })
+      setSelection({ key: activeEntry.key, fallbackIndex: matchedIndex, promotedKey: selection.promotedKey, seenErrorKeys: errorKeys, userSelected: selection.userSelected })
     }
   }
   const promotedKey = activeEntry && selection.promotedKey === activeEntry.key
@@ -644,6 +635,7 @@ function UnreadsTab({
       fallbackIndex: clamped,
       promotedKey: null,
       seenErrorKeys: current.seenErrorKeys,
+      userSelected: true,
     }))
   }, [deckEntries])
 
@@ -659,6 +651,7 @@ function UnreadsTab({
         fallbackIndex: activeIndex,
         promotedKey: null,
         seenErrorKeys: current.seenErrorKeys,
+        userSelected: true,
       }))
     }
   }, [activeEntry, activeIndex])

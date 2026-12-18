@@ -743,12 +743,12 @@ export function InboxUnreadCardDeck<T>({
               : slot === -1
                 ? tid.inboxDeckPrev
                 : undefined
-            const peekAriaLabel = slot === 1
-              ? `Next ${itemLabel}`
-              : slot === -1
-                ? `Previous ${itemLabel}`
-                : leadingCardOffset > 0 && index < leadingCardOffset
-                  ? "Inbox triage suggestion"
+            const peekAriaLabel = leadingCardOffset > 0 && index < leadingCardOffset
+              ? "Inbox triage suggestion"
+              : slot === 1
+                ? `Next ${itemLabel}`
+                : slot === -1
+                  ? `Previous ${itemLabel}`
                   : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1 - leadingCardOffset} of ${countedTotal}`
             return (
               <div

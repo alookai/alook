@@ -24,26 +24,19 @@ export function InboxUnreadTriageCard({
   onMute?: () => void
 }) {
   const buttonTabIndex = isActive ? undefined : -1
-
   return (
     <article
       data-testid={tid.inboxTriageCard}
       data-slot="inbox-deck-card"
       data-triage-card="true"
       aria-label={`You have ${unreadCount} unreads`}
-      className={cn(
-        "relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
-        styles.triageCardSurface,
-      )}
+      className={cn("relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl", styles.triageCardSurface)}
     >
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pt-5 pb-3 text-center">
         <div
           aria-hidden="true"
           data-slot="inbox-triage-sticker"
-          className={cn(
-            "mb-4 grid size-20 shrink-0 place-items-center select-none sm:mb-5 sm:size-22",
-            styles.triageSticker,
-          )}
+          className={cn("mb-4 grid size-20 shrink-0 place-items-center select-none sm:mb-5 sm:size-22", styles.triageSticker)}
         >
           <span className="text-5xl leading-none">🤯</span>
         </div>
@@ -56,19 +49,13 @@ export function InboxUnreadTriageCard({
         </p>
 
         {error && (
-          <p
-            role="alert"
-            className="mt-3 max-w-[30ch] rounded-xl bg-destructive/10 px-3 py-1.5 text-xs leading-snug text-destructive"
-          >
+          <p role="alert" className="mt-3 max-w-[30ch] rounded-xl bg-destructive/10 px-3 py-1.5 text-xs leading-snug text-destructive">
             {error}
           </p>
         )}
       </div>
 
-      <footer
-        data-slot="inbox-card-footer"
-        className="flex shrink-0 flex-col items-center gap-2 px-4 pt-1 pb-4 sm:px-5"
-      >
+      <footer data-slot="inbox-card-footer" className="flex shrink-0 flex-col items-center gap-2 px-4 pt-1 pb-4 sm:px-5">
         <div className="grid w-full grid-cols-2 gap-2">
           <Button
             type="button"
@@ -78,7 +65,7 @@ export function InboxUnreadTriageCard({
             disabled={pending}
             data-testid={tid.inboxTriageDismiss}
             onClick={onDismiss}
-            className={cn("h-11 w-full sm:h-10", styles.triageDismissButton)}
+            className="h-11 w-full border-foreground/15 bg-background/95 hover:bg-card dark:border-foreground/20 dark:bg-foreground/10 dark:hover:bg-foreground/15 sm:h-10"
           >
             No
           </Button>
@@ -98,9 +85,7 @@ export function InboxUnreadTriageCard({
                 <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                 <span>Starting…</span>
               </>
-            ) : (
-              "Yes"
-            )}
+            ) : "Yes"}
           </Button>
         </div>
 
@@ -112,7 +97,7 @@ export function InboxUnreadTriageCard({
           disabled={pending}
           data-testid={tid.inboxTriageMute}
           onClick={onMute}
-          className="h-8 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground sm:h-7"
+          className="relative h-8 rounded-full px-3 text-xs font-medium text-muted-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 hover:text-foreground sm:h-7 sm:after:hidden"
         >
           Don&apos;t remind me
         </Button>

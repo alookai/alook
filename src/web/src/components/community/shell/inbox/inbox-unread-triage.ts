@@ -1,27 +1,18 @@
 import { useSyncExternalStore } from "react"
 import { formatCanonicalRef, formatHandle, isPresenceOnline } from "@alook/shared"
-import type { MachineSummary } from "@/lib/community/bots/machines"
-import {
-  readNavigationMemory,
-  subscribeNavigationMemory,
-  writeNavigationMemory,
-} from "@/lib/community/navigation/navigation-memory"
+import { firstHealthyRuntimeId, normalizeRuntimes, type MachineSummary } from "@/lib/community/bots/machines"
+import { readNavigationMemory, subscribeNavigationMemory, writeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import type { UnreadRowEntry } from "./inbox-unread-deck-entries"
 
 export const INBOX_TRIAGE_MIN_UNREAD_CARDS = 8
 export const INBOX_TRIAGE_ENTRY_KEY = "__inbox_triage__"
-const INBOX_TRIAGE_MUTED_PREFIX = "community:inboxTriageMuted:"
 export const INBOX_TRIAGE_THREAD_TITLE = "Sort out my inbox"
-export const INBOX_TRIAGE_MAX_PROMPT_ENTRIES = 30
+const INBOX_TRIAGE_MAX_PROMPT_ENTRIES = 30
+const INBOX_TRIAGE_MUTED_PREFIX = "community:inboxTriageMuted:"
 
-const PROMPT_HEADER =
-  "Sort out my unread Alook conversations listed below. Put anything urgent or needing my reply or decision at the top, group the rest into a quick FYI summary, and keep clickable refs so I can jump straight in:"
-
-const PROMPT_FOOTER =
-  "Don't mark anything read or send any replies until I confirm."
-
-const PROMPT_FALLBACK =
-  "Sort out my unread Alook conversations. Put anything urgent or needing my reply or decision at the top, group the rest into a quick FYI summary, and keep clickable refs so I can jump straight in. Don't mark anything read or send any replies until I confirm."
+const PROMPT_INSTRUCTION =
+  "Put anything urgent or needing my reply or decision at the top, group the rest into a quick FYI summary, and keep clickable refs so I can jump straight in"
+const PROMPT_FOOTER = "Don't mark anything read or send any replies until I confirm."
 
 export type InboxTriageProps = {
   available: boolean
@@ -32,159 +23,112 @@ export type InboxTriageProps = {
   onMute?: () => void
 }
 
-type KeyedLookup<V> = {
-  get(key: string): V | undefined
-}
+type KeyedLookup<V> = { get(key: string): V | undefined }
 
 export type InboxTriagePromptContext = {
   servers?: KeyedLookup<{ name: string; discriminator?: string | null }>
-  channels?: KeyedLookup<{
-    type?: string
-    name?: string | null
-    parentChannelId?: string | null
-    openerSeq?: number
-  }>
+  channels?: KeyedLookup<{ type?: string; name?: string | null; parentChannelId?: string | null; openerSeq?: number }>
   profiles?: KeyedLookup<{ name?: string | null; discriminator?: string | null }>
   readStates?: KeyedLookup<{ lastReadSeq?: number }>
-  dms?: KeyedLookup<{
-    kind?: "dm" | "group_dm"
-    name?: string | null
-    userId?: string | null
-    discriminator?: string | null
-  }>
+  dms?: KeyedLookup<{ kind?: "dm" | "group_dm"; name?: string | null; userId?: string | null; discriminator?: string | null }>
 }
 
-function positiveSeq(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined
-}
+const positiveSeq = (v: number | undefined): number | undefined =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined
 
-function serverHandleOf(
-  serverId: string | null | undefined,
-  fallbackName: string,
-  context?: InboxTriagePromptContext,
-): string | null {
+function serverHandleOf(serverId: string | null | undefined, fallbackName: string, ctx?: InboxTriagePromptContext): string | null {
   if (!serverId) return null
-  const server = context?.servers?.get(serverId)
+  const server = ctx?.servers?.get(serverId)
   const name = server?.name || fallbackName
   return name && server?.discriminator ? formatHandle(name, server.discriminator) : null
 }
 
-function formatGroupRef(
-  groupId: string,
-  isThread: boolean,
-  channelId: string,
-  context?: InboxTriagePromptContext,
-  seq?: number,
-): string | null {
-  const rootSeq = isThread ? positiveSeq(context?.channels?.get(channelId)?.openerSeq) : undefined
+const serverChannelRef = (serverHandle: string, channelType: string | undefined, name: string, seq?: number): string | null =>
+  formatCanonicalRef({ type: channelType === "forum" ? "forum" : "text", serverHandle, name, seq })
+
+function groupRef(groupId: string, isThread: boolean, channelId: string, ctx?: InboxTriagePromptContext, seq?: number): string | null {
+  const rootSeq = isThread ? positiveSeq(ctx?.channels?.get(channelId)?.openerSeq) : undefined
   return rootSeq !== undefined
     ? formatCanonicalRef({ type: "thread", groupId, rootSeq, seq })
-    : formatCanonicalRef({ type: "group_dm", groupId, seq })
+    : formatCanonicalRef({ type: "group_dm", groupId, seq: isThread ? undefined : seq })
 }
 
-function formatDmPeerRef(
-  name: string | null | undefined,
-  discriminator: string | null | undefined,
-  seq?: number,
-): string | null {
-  if (!name || !discriminator) return null
-  return formatCanonicalRef({ type: "dm", peerSegment: formatHandle(name, discriminator), seq })
-}
+const dmPeerRef = (name: string | null | undefined, disc: string | null | undefined, seq?: number): string | null =>
+  name && disc ? formatCanonicalRef({ type: "dm", peerSegment: formatHandle(name, disc), seq }) : null
 
-function formatDetails(parts: Array<string | null | undefined>): string {
-  const filtered = parts.filter((part): part is string => Boolean(part))
+function formatDetails(
+  parts: Array<string | null | undefined>,
+  unreadCount?: number,
+  channelId?: string,
+  ctx?: InboxTriagePromptContext,
+): string {
+  const afterSeq = channelId ? positiveSeq(ctx?.readStates?.get(channelId)?.lastReadSeq) : undefined
+  const filtered = [
+    ...parts,
+    typeof unreadCount === "number" && unreadCount > 0 ? `${unreadCount} unread` : null,
+    afterSeq !== undefined ? `after #${afterSeq}` : null,
+  ].filter((part): part is string => Boolean(part))
   return filtered.length > 0 ? ` (${filtered.join(", ")})` : ""
 }
 
-function unreadCountPart(count: number | undefined): string | null {
-  return typeof count === "number" && count > 0 ? `${count} unread` : null
-}
-
-function afterSeqPart(channelId: string, context?: InboxTriagePromptContext): string | null {
-  const seq = positiveSeq(context?.readStates?.get(channelId)?.lastReadSeq)
-  return seq !== undefined ? `after #${seq}` : null
-}
-
-function formatEntryBullet(entry: UnreadRowEntry, context?: InboxTriagePromptContext): string {
+function formatEntryBullet(entry: UnreadRowEntry, ctx?: InboxTriagePromptContext): string {
   switch (entry.kind) {
     case "channel": {
-      const serverHandle = serverHandleOf(entry.server.serverId, entry.server.serverName, context)
-      const ref = serverHandle
-        ? formatCanonicalRef({
-            type: entry.channel.type === "forum" ? "forum" : "text",
-            serverHandle,
-            name: entry.channel.channelName,
-          })
-        : null
-      const label = ref ?? `${entry.server.serverName} / ${entry.channel.channelName}`
-      return `- ${label}${formatDetails([unreadCountPart(entry.channel.unreadCount), afterSeqPart(entry.channel.channelId, context)])}`
+      const serverHandle = serverHandleOf(entry.server.serverId, entry.server.serverName, ctx)
+      const label = (serverHandle && serverChannelRef(serverHandle, entry.channel.type, entry.channel.channelName))
+        || `${entry.server.serverName} / ${entry.channel.channelName}`
+      return `- ${label}${formatDetails([], entry.channel.unreadCount, entry.channel.channelId, ctx)}`
     }
     case "child": {
-      const serverHandle = serverHandleOf(entry.server.serverId, entry.server.serverName, context)
-      const rootSeq = positiveSeq(entry.child.openerSeq ?? context?.channels?.get(entry.child.channelId)?.openerSeq)
+      const serverHandle = serverHandleOf(entry.server.serverId, entry.server.serverName, ctx)
+      const rootSeq = positiveSeq(entry.child.openerSeq ?? ctx?.channels?.get(entry.child.channelId)?.openerSeq)
       const ref = serverHandle && rootSeq !== undefined
         ? formatCanonicalRef({ type: "thread", serverHandle, parentName: entry.channel.channelName, rootSeq })
         : null
-      const parentRef = !ref && serverHandle
-        ? formatCanonicalRef({
-            type: entry.channel.type === "forum" ? "forum" : "text",
-            serverHandle,
-            name: entry.channel.channelName,
-          })
-        : null
+      const parentRef = !ref && serverHandle ? serverChannelRef(serverHandle, entry.channel.type, entry.channel.channelName) : null
       const label = ref ?? `${parentRef ?? `${entry.server.serverName} / ${entry.channel.channelName}`} — ${entry.child.channelName}`
-      return `- ${label}${formatDetails([
-        ref && entry.child.channelName ? `"${entry.child.channelName}"` : null,
-        unreadCountPart(entry.child.unreadCount),
-        afterSeqPart(entry.child.channelId, context),
-      ])}`
+      return `- ${label}${formatDetails([ref && entry.child.channelName ? `"${entry.child.channelName}"` : null], entry.child.unreadCount, entry.child.channelId, ctx)}`
     }
     case "dm": {
       const { dm } = entry
       const isGroupThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
       if (dm.kind === "group_dm" || isGroupThread) {
-        const ref = formatGroupRef(dm.parentChannelId ?? dm.channelId, isGroupThread, dm.channelId, context)
+        const ref = groupRef(dm.parentChannelId ?? dm.channelId, isGroupThread, dm.channelId, ctx)
         const title = isGroupThread && dm.threadName ? `${dm.otherUserName} · ${dm.threadName}` : dm.otherUserName
-        return `- ${ref ?? title}${formatDetails([
-          title ? `"${title}"` : null,
-          unreadCountPart(dm.unreadCount),
-          afterSeqPart(dm.channelId, context),
-        ])}`
+        return `- ${ref ?? title}${formatDetails([title ? `"${title}"` : null], dm.unreadCount, dm.channelId, ctx)}`
       }
-      const profile = context?.profiles?.get(dm.otherUserId)
+      const profile = ctx?.profiles?.get(dm.otherUserId)
       const peerName = profile?.name || dm.otherUserName
-      const ref = formatDmPeerRef(peerName, profile?.discriminator || dm.otherUserDiscriminator)
-      return `- ${ref ?? peerName}${formatDetails([unreadCountPart(dm.unreadCount), afterSeqPart(dm.channelId, context)])}`
+      const ref = dmPeerRef(peerName, profile?.discriminator || dm.otherUserDiscriminator)
+      return `- ${ref ?? peerName}${formatDetails([], dm.unreadCount, dm.channelId, ctx)}`
     }
     case "todo": {
       const { todo } = entry
       const msgSeq = positiveSeq(todo.m.seq)
-      const channelRow = context?.channels?.get(todo.channelId)
+      const channelRow = ctx?.channels?.get(todo.channelId)
       let ref: string | null = null
       if (todo.serverId) {
-        const serverHandle = serverHandleOf(todo.serverId, todo.server, context)
+        const serverHandle = serverHandleOf(todo.serverId, todo.server, ctx)
         const parentId = todo.parentChannelId ?? channelRow?.parentChannelId
-        const parentName = parentId ? context?.channels?.get(parentId)?.name : null
+        const parentRow = parentId ? ctx?.channels?.get(parentId) : undefined
         const rootSeq = parentId ? positiveSeq(channelRow?.openerSeq) : undefined
-        if (serverHandle && parentName && rootSeq !== undefined) {
-          ref = formatCanonicalRef({ type: "thread", serverHandle, parentName, rootSeq, seq: msgSeq })
-        } else if (serverHandle) {
-          ref = formatCanonicalRef({
-            type: channelRow?.type === "forum" ? "forum" : "text",
-            serverHandle,
-            name: channelRow?.name || todo.channel,
-            seq: msgSeq,
-          })
+        if (serverHandle && parentRow?.name && rootSeq !== undefined) {
+          ref = formatCanonicalRef({ type: "thread", serverHandle, parentName: parentRow.name, rootSeq, seq: msgSeq })
+        } else if (serverHandle && !parentId) {
+          ref = serverChannelRef(serverHandle, channelRow?.type, channelRow?.name || todo.channel, msgSeq)
+        } else if (parentId && serverHandle && parentRow?.name) {
+          const parentRef = serverChannelRef(serverHandle, parentRow.type, parentRow.name)
+          if (parentRef) ref = `${parentRef} — ${todo.channel}`
         }
       } else {
-        const peer = context?.dms?.get(todo.parentChannelId ?? todo.channelId)
+        const peer = ctx?.dms?.get(todo.parentChannelId ?? todo.channelId)
         const isGroupThread = Boolean(todo.parentChannelId || channelRow?.type === "thread")
         if (isGroupThread || peer?.kind === "group_dm" || channelRow?.type === "group_dm") {
-          ref = formatGroupRef(todo.parentChannelId ?? todo.channelId, isGroupThread, todo.channelId, context, msgSeq)
+          ref = groupRef(todo.parentChannelId ?? todo.channelId, isGroupThread, todo.channelId, ctx, msgSeq)
         } else {
-          const peerProfile = peer?.userId ? context?.profiles?.get(peer.userId) : undefined
-          const authorProfile = todo.m.authorId ? context?.profiles?.get(todo.m.authorId) : undefined
-          ref = formatDmPeerRef(
+          const peerProfile = peer?.userId ? ctx?.profiles?.get(peer.userId) : undefined
+          const authorProfile = todo.m.authorId ? ctx?.profiles?.get(todo.m.authorId) : undefined
+          ref = dmPeerRef(
             peerProfile?.name || peer?.name || authorProfile?.name || todo.channel,
             peerProfile?.discriminator || peer?.discriminator || authorProfile?.discriminator,
             msgSeq,
@@ -196,56 +140,37 @@ function formatEntryBullet(entry: UnreadRowEntry, context?: InboxTriagePromptCon
     case "work_thread": {
       const { workThread } = entry
       const ref = formatCanonicalRef({ type: "work_thread", workThreadId: workThread.channelId })
-      return `- ${ref ?? workThread.title ?? "Workbench thread"}${formatDetails([
-        workThread.title ? `"${workThread.title}"` : null,
-        workThread.needsInput ? "needs input" : null,
-        unreadCountPart(workThread.unreadCount),
-      ])}`
+      return `- ${ref ?? workThread.title ?? "Workbench thread"}${formatDetails(
+        [workThread.title ? `"${workThread.title}"` : null, workThread.needsInput ? "needs input" : null],
+        workThread.unreadCount,
+      )}`
     }
   }
 }
 
-export function buildInboxTriagePrompt(
-  entries: readonly UnreadRowEntry[],
-  context?: InboxTriagePromptContext,
-): string {
-  if (entries.length === 0) return PROMPT_FALLBACK
+export function buildInboxTriagePrompt(entries: readonly UnreadRowEntry[], ctx?: InboxTriagePromptContext): string {
+  if (entries.length === 0) return `Sort out my unread Alook conversations. ${PROMPT_INSTRUCTION}. ${PROMPT_FOOTER}`
   const capped = entries.slice(0, INBOX_TRIAGE_MAX_PROMPT_ENTRIES)
-  const lines = capped.map((entry) => formatEntryBullet(entry, context))
-  const overflow = entries.length - capped.length
-  if (overflow > 0) lines.push(`- ...and ${overflow} more`)
-  return `${PROMPT_HEADER}\n\n${lines.join("\n")}\n\n${PROMPT_FOOTER}`
+  const lines = capped.map((entry) => formatEntryBullet(entry, ctx))
+  if (entries.length > capped.length) lines.push(`- ...and ${entries.length - capped.length} more`)
+  return `Sort out my unread Alook conversations listed below. ${PROMPT_INSTRUCTION}:\n\n${lines.join("\n")}\n\n${PROMPT_FOOTER}`
 }
 
-export function inboxTriageMutedKey(accountId: string): string {
-  return `${INBOX_TRIAGE_MUTED_PREFIX}${accountId}`
-}
-
-export function isInboxTriageMuted(accountId: string): boolean {
-  if (!accountId) return true
-  return readNavigationMemory(inboxTriageMutedKey(accountId)) === "1"
-}
-
-export function muteInboxTriage(accountId: string): void {
-  if (!accountId) return
-  writeNavigationMemory(inboxTriageMutedKey(accountId), "1")
-}
-
-export function useInboxTriageMuted(accountId: string): boolean {
-  return useSyncExternalStore(
-    subscribeNavigationMemory,
-    () => isInboxTriageMuted(accountId),
-    () => true,
-  )
-}
+export const inboxTriageMutedKey = (accountId: string): string => `${INBOX_TRIAGE_MUTED_PREFIX}${accountId}`
+export const isInboxTriageMuted = (accountId: string): boolean => !accountId || readNavigationMemory(inboxTriageMutedKey(accountId)) === "1"
+export const muteInboxTriage = (accountId: string): void => { if (accountId) writeNavigationMemory(inboxTriageMutedKey(accountId), "1") }
+export const useInboxTriageMuted = (accountId: string): boolean =>
+  useSyncExternalStore(subscribeNavigationMemory, () => isInboxTriageMuted(accountId), () => true)
 
 export function pickOnlineWorkMachine(machines: readonly MachineSummary[]): MachineSummary | null {
+  let firstWithRuntime: MachineSummary | null = null
   let firstOnline: MachineSummary | null = null
   for (const machine of machines) {
     if (!isPresenceOnline(machine.status)) continue
-    const hasRuntime = machine.availableRuntimes?.some((entry) => entry.id.length > 0)
-    if (hasRuntime) return machine
+    const runtimes = normalizeRuntimes(machine)
+    if (firstHealthyRuntimeId(runtimes)) return machine
+    if (!firstWithRuntime && runtimes.length > 0) firstWithRuntime = machine
     if (!firstOnline) firstOnline = machine
   }
-  return firstOnline
+  return firstWithRuntime ?? firstOnline
 }
