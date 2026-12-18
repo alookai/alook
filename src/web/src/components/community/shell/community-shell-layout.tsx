@@ -921,6 +921,7 @@ export function CommunityShellLayout({
           <div
             ref={userBarOverlayRef}
             data-slot="community-user-bar-overlay"
+            data-mobile-detail={isMobileDetail ? "true" : undefined}
             {...shellScopeDomProps}
             inert={mobileRailHidden}
             aria-hidden={mobileRailHidden || undefined}

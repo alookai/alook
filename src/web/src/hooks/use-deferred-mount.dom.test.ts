@@ -154,25 +154,44 @@ describe("useStaggeredMobileBackground", () => {
   afterEach(() => vi.restoreAllMocks())
 
   it("staggers rail then sidebar on narrow viewports and never flickers sidebarHidden on rapid list->detail->list", () => {
+    const prevWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
     vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(max-width: 639px)" }) as MediaQueryList)
     const { flush } = stubRaf()
     function BgHarness({ detail }: { detail: boolean }) {
       const { railHidden, sidebarHidden } = useStaggeredMobileBackground(detail)
       return createElement("div", { "data-testid": "bg", "data-rail": String(railHidden), "data-sidebar": String(sidebarHidden) })
     }
-    const view = render(createElement(BgHarness, { detail: false }))
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "false")
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
+    try {
+      const view = render(createElement(BgHarness, { detail: false }))
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
 
-    // Rapid list -> detail (1 frame: rail=true, sidebar=false) -> list must never set sidebar=true.
-    view.rerender(createElement(BgHarness, { detail: true }))
-    act(flush)
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "true")
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
+      // Rapid list -> detail (1 frame: rail=true, sidebar=false) -> list never flickers sidebarHidden.
+      view.rerender(createElement(BgHarness, { detail: true }))
+      act(flush)
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "true")
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
+      view.rerender(createElement(BgHarness, { detail: false }))
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
+      act(flush)
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "false")
 
-    view.rerender(createElement(BgHarness, { detail: false }))
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "false")
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
-    view.unmount()
+      // Full settled detail -> list staggers rail (frame 1) then sidebar (frame 2).
+      view.rerender(createElement(BgHarness, { detail: true }))
+      act(flush)
+      act(flush)
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "true")
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "true")
+      view.rerender(createElement(BgHarness, { detail: false }))
+      act(flush)
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "true")
+      act(flush)
+      expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
+      view.unmount()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth })
+    }
   })
 })

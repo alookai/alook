@@ -614,11 +614,11 @@ export function InboxUnreadCardDeck<T>({
   if (mountStage >= 2) {
     if (clampedIndex > 2) slots.push({ index: clampedIndex - 3, slot: -3 })
     if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
-    if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
   }
+  if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
   if (clampedIndex < items.length) slots.push({ index: clampedIndex, slot: 0 })
+  if (clampedIndex + 1 < items.length) slots.push({ index: clampedIndex + 1, slot: 1 })
   if (mountStage >= 2) {
-    if (clampedIndex + 1 < items.length) slots.push({ index: clampedIndex + 1, slot: 1 })
     if (clampedIndex + 2 < items.length) slots.push({ index: clampedIndex + 2, slot: 2 })
     if (clampedIndex + 3 < items.length) slots.push({ index: clampedIndex + 3, slot: 3 })
   }
@@ -796,12 +796,12 @@ export function InboxUnreadCardDeck<T>({
                       inert={isInteractivePeek || undefined}
                       className={isInteractivePeek ? "pointer-events-none h-full w-full" : "h-full w-full"}
                     >
-                      {renderCard(item, {
+                      {(isActive || mountStage >= 2) ? renderCard(item, {
                         index,
                         slot,
                         isActive,
                         isPreviewOnly: slot === 2 || slot === -2 || (isActive && mountStage < 1),
-                      })}
+                      }) : null}
                     </div>
                     {isInteractivePeek && (
                       <button

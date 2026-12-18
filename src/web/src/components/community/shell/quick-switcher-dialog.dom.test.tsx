@@ -481,7 +481,7 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     })
 
     // Workspace entry + non-archived threads appear, archived thread stays hidden on empty query
-    expect(screen.getByText("Workbench")).toBeInTheDocument()
+    expect(await screen.findByText("Workbench")).toBeInTheDocument()
     expect(screen.getByText("Work Threads")).toBeInTheDocument()
     expect(screen.getByText("Fix Spotlight focus trap")).toBeInTheDocument()
     expect(screen.getByText("Migrate D1 retention index")).toBeInTheDocument()

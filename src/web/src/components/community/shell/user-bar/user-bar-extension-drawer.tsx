@@ -41,7 +41,7 @@ export function UserBarExtensionDrawer({
       setRetained(children)
       return
     }
-    if (host?.closest("[data-slot='community-user-bar-overlay'][aria-hidden='true']")) {
+    if (host?.closest("[data-slot='community-user-bar-overlay'][data-mobile-detail='true'], [data-slot='community-user-bar-overlay'][aria-hidden='true']")) {
       setRetained(null)
     }
   }, [children, host, setRetained])
