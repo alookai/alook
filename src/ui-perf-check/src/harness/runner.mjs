@@ -5,7 +5,7 @@ import { walkMatchingFiles } from '../config.mjs'
 import { analyzeCssTree } from '../analyzers/css.mjs'
 import { analyzeSourceTree } from '../analyzers/source.mjs'
 import { analyzeSurfaceCoverage } from '../analyzers/surface-inventory.mjs'
-import { buildReport, markdownReport } from './report.mjs'
+import { buildReport, formatHazardBreakdown, markdownReport } from './report.mjs'
 
 export function discoverSelfTests(root, dirs = []) {
   const files = []
@@ -23,12 +23,32 @@ function argValue(args, flag, fallback = null) {
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : fallback
 }
 
+function parseMaxWarnings(args) {
+  let maxWarnings = null
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]
+    let raw
+    if (arg === '--max-warnings') {
+      raw = i + 1 < args.length ? args[++i] : undefined
+    } else if (arg.startsWith('--max-warnings=')) {
+      raw = arg.slice('--max-warnings='.length)
+    } else {
+      continue
+    }
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+      throw new Error(`Invalid --max-warnings value: ${JSON.stringify(raw ?? '')} (expected a non-negative integer)`)
+    }
+    maxWarnings = Number(raw)
+  }
+  return maxWarnings
+}
+
 export async function runUiPerfCheck(config, cliArgs = process.argv.slice(2)) {
   const { root } = config
   if (cliArgs.includes('--help')) {
     console.log(
       config.report?.usage ?? (
-        `Usage: ui-perf-check [--target-root <dir>] [--static-only | --runtime --web-url <http://localhost:PORT>] [--out-dir <dir>] [--require-complete] [--skip-self-tests]\n` +
+        `Usage: ui-perf-check [--target-root <dir>] [--static-only | --runtime --web-url <http://localhost:PORT>] [--out-dir <dir>] [--require-complete] [--max-warnings <N>] [--skip-self-tests]\n` +
         `Runs checker self-tests, static CSS/TSX engine-defect scans, and optional Chrome CDP Trace + scaling + leak probes.\n` +
         `Writes report.json and report.md into ${config.outputDir}/ (or --out-dir).`
       ),
@@ -50,6 +70,8 @@ export async function runUiPerfCheck(config, cliArgs = process.argv.slice(2)) {
   }
 
   try {
+    const maxWarnings = parseMaxWarnings(cliArgs)
+
     if (!skipSelfTests) {
       const selfTests = discoverSelfTests(root, config.selfTestDirs)
       if (selfTests.length > 0) {
@@ -109,15 +131,24 @@ export async function runUiPerfCheck(config, cliArgs = process.argv.slice(2)) {
     writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n')
     writeFileSync(join(outDir, 'report.md'), md)
 
+    const warningGateExceeded = maxWarnings !== null && report.summary.warningHazards > maxWarnings
     console.log(JSON.stringify({
       outcome: report.outcome,
       head,
       ...report.summary,
+      ...(maxWarnings !== null ? { maxWarnings, warningGateExceeded } : {}),
       reportMd: join(outDir, 'report.md'),
     }, null, 2))
 
+    const breakdown = formatHazardBreakdown(report)
+    if (breakdown.length > 0) {
+      console.log(`Hazards (${report.summary.errorHazards} errors, ${report.summary.warningHazards} warnings):`)
+      for (const line of breakdown) console.log(`  ${line}`)
+    }
+
     const fail =
       report.outcome === 'failed' ||
+      warningGateExceeded ||
       (requireComplete && report.surfaceCoverage.uncovered.length > 0)
     return fail ? 1 : 0
   } catch (err) {

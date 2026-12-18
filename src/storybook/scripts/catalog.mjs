@@ -65,7 +65,7 @@ const entries = roots.flatMap((directory) => list(path.join(root, directory))).f
 })
 for (const source of Object.keys(mappings)) if (!seenMappings.has(source)) throw new Error(`Mapping refers to a removed source: ${source}`)
 const summary = entries.reduce((counts, entry) => ({ ...counts, [entry.kind]: (counts[entry.kind] ?? 0) + 1 }), {})
-const output = JSON.stringify({ boundary: "Declared source-to-story exposures and exclusions. Story registration and dependency scans are not evidence of rendering, interactions or complete runtime coverage.", roots, summary, entries, stories }, null, 2) + "\n"
+const output = JSON.stringify({ boundary: "Declared source-to-story exposures and exclusions. Story registration and dependency scans are not evidence of rendering, interactions or complete runtime coverage.", roots, entries, stories }, null, 2) + "\n"
 const target = path.join(workspace, "catalog/catalog.json")
 if (process.argv.includes("--check")) {
   if (!fs.existsSync(target) || fs.readFileSync(target, "utf8") !== output) throw new Error("Catalog is stale. Run pnpm --filter @alook/storybook catalog.")

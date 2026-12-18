@@ -6,13 +6,6 @@
     "src/web/blog/src/components",
     "src/web/blog/src/app"
   ],
-  "summary": {
-    "server-output": 4,
-    "composition": 454,
-    "environment": 25,
-    "direct": 203,
-    "nonvisual": 32
-  },
   "entries": [
     {
       "source": "src/web/blog/src/app/blog/(index)/opengraph-image.tsx",

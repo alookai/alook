@@ -7,6 +7,7 @@ import {
   buildReport,
   defineUiPerfCheckConfig,
   discoverSelfTests,
+  formatHazardBreakdown,
   markdownReport,
   runUiPerfCheck,
 } from '../src/index.mjs'
@@ -367,6 +368,86 @@ test('runUiPerfCheck returns exit code 1 on error hazards, --require-complete ga
     const crashFailure = JSON.parse(readFileSync(join(dir, '.out/failure.json'), 'utf8'))
     assert.equal(typeof crashFailure.error, 'string')
     assert.match(crashFailure.error, /simulated browser probe crash/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runUiPerfCheck enforces --max-warnings, fails closed on invalid values, and logs compact hazard breakdown to stdout', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ui-perf-check-warn-gate-'))
+  const runCaptured = async (cfg, args) => {
+    const lines = []
+    const { log, error } = console
+    console.log = (...a) => lines.push(a.join(' '))
+    console.error = () => {}
+    try {
+      return { exitCode: await runUiPerfCheck(cfg, args), stdout: lines.join('\n') }
+    } finally {
+      console.log = log
+      console.error = error
+    }
+  }
+  const mkCfg = (hazards) => defineUiPerfCheckConfig({
+    root: dir,
+    outputDir: '.out',
+    declaredSurfaces: ['shell_cssom'],
+    css: { roots: ['ui'] },
+    source: { roots: ['ui'] },
+    runtime: {
+      run: async () => ({
+        webUrl: 'http://localhost:3160',
+        runtimeErrors: [],
+        scenarioTraces: [{ scenario: 'warm_room_switch', metrics: { totalDomNodes: 500, recalcMaxElements: 40, layoutMaxDirtyObjects: 30, forcedReflowSites: hazards.length, forcedLayoutTotalMs: 44.2, timerFireCount: 2, maxLoafMs: 80, clsScore: 0 }, forcedReflowDiagnostics: [], hazards }],
+        surfaceCoverage: { declared: 1, covered: ['shell_cssom'], uncovered: [], coveragePercent: 100 },
+      }),
+    },
+  })
+  try {
+    mkdirSync(join(dir, 'ui'), { recursive: true })
+    writeFileSync(join(dir, 'ui/app.css'), '.panel { transition: opacity 150ms ease; }\n')
+    writeFileSync(join(dir, 'ui/app.tsx'), 'export const App = () => <div />\n')
+
+    const warningHazard = {
+      ruleId: 'runtime-forced-layout-total-budget',
+      severity: 'warning',
+      scenario: 'warm_room_switch',
+      forcedLayoutTotalMs: 44.2,
+      warnThresholdMs: 42,
+      errorThresholdMs: 46,
+      topFrame: 'measureRow @ /chunks/app.js:12:5',
+    }
+
+    const clean = await runCaptured(mkCfg([]), ['--runtime', '--max-warnings', '0', '--skip-self-tests'])
+    assert.equal(clean.exitCode, 0)
+    assert.match(clean.stdout, /"warningGateExceeded": false/)
+    assert.doesNotMatch(clean.stdout, /Hazards \(/)
+
+    const warnDefault = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--skip-self-tests'])
+    assert.equal(warnDefault.exitCode, 0)
+    assert.match(warnDefault.stdout, /\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms \(warn>42ms, err>46ms\) \| frame=measureRow @ \/chunks\/app\.js:12:5/)
+
+    const warnFailZero = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--max-warnings', '0', '--skip-self-tests'])
+    assert.equal(warnFailZero.exitCode, 1)
+    assert.match(warnFailZero.stdout, /"maxWarnings": 0/)
+    assert.match(warnFailZero.stdout, /"warningGateExceeded": true/)
+
+    const warnPassOne = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--max-warnings=1', '--skip-self-tests'])
+    assert.equal(warnPassOne.exitCode, 0)
+    assert.match(warnPassOne.stdout, /"warningGateExceeded": false/)
+
+    for (const badArgs of [['--max-warnings'], ['--max-warnings='], ['--max-warnings', '-1'], ['--max-warnings', '1.5'], ['--max-warnings', 'abc'], ['--max-warnings', '--static-only'], ['--max-warnings', '0', '--max-warnings', 'bad']]) {
+      const bad = await runCaptured(mkCfg([]), ['--static-only', '--skip-self-tests', ...badArgs])
+      assert.equal(bad.exitCode, 1, `expected exit 1 for ${badArgs.join(' ')}`)
+      assert.match(JSON.parse(readFileSync(join(dir, '.out/failure.json'), 'utf8')).error, /Invalid --max-warnings value/)
+    }
+
+    assert.deepEqual(formatHazardBreakdown({
+      runtimeHazards: [{ ruleId: 'runtime-loaf-forced-layout-stall', severity: 'warning', scenario: 'sheet_open_50kb', frameDurationMs: 170, forcedStyleAndLayoutMs: 54.9, warnThresholdMs: 50, errorThresholdMs: 55, topScript: { sourceFunctionName: 'flushLayout', sourceURL: '/chunks/sheet.js' } }],
+      staticHazards: [{ ruleId: 'css-root-has-selector', severity: 'error', file: 'ui/styles/globals.css', line: 12, reason: 'root has' }],
+    }), [
+      '[ERROR] css-root-has-selector (ui/styles/globals.css:12): root has',
+      '[WARNING] runtime-loaf-forced-layout-stall (sheet_open_50kb): 54.9ms (warn>50ms, err>55ms) | frame=flushLayout @ /chunks/sheet.js',
+    ])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -83,6 +83,8 @@ async function main() {
         path.resolve(repoRoot, "scripts/ui-perf-check/run.mjs"),
         "--runtime",
         "--require-complete",
+        "--max-warnings",
+        "0",
         "--web-url",
         WEB_URL,
         "--out-dir",
