@@ -544,4 +544,72 @@ describe("InboxPopover Workbench integration", () => {
     expect(followUpInput.placeholder).toBe("Follow up in Workbench…")
     void resolveFirst
   })
+
+  it("caches hydrated /live pending input across deck unmount/remount within 15s staleTime so deck flips do not re-fetch", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    apiFetchMock.mockResolvedValue({
+      live: {
+        channelId: "wt-cache-flip",
+        turnId: "turn-cache-1",
+        runtime: "claude",
+        streamSeq: 1,
+        blocks: [],
+        startedAt: "2026-12-14T10:00:00.000Z",
+        pendingInput: {
+          requestId: "req-cache-1",
+          turnId: "turn-cache-1",
+          kind: "approval",
+          title: "Approve cached command",
+          options: [{ id: "allow", label: "Allow", style: "primary" }],
+          allowFreeText: false,
+          createdAt: "2026-12-14T10:05:00.000Z",
+        },
+      },
+    })
+
+    const unhydratedThread: UnreadWorkThread = {
+      ...needsInputThread,
+      channelId: "wt-cache-flip",
+      hydratedPendingInput: null,
+      pendingInput: {
+        requestId: "req-cache-1",
+        turnId: "turn-cache-1",
+        kind: "approval",
+        title: "Approve cached command",
+      },
+    }
+
+    const renderPopover = () => (
+      <QueryClientProvider client={client}>
+        <CommunityDbProvider registry={registry}>
+          <TooltipProvider>
+            <InboxPopover
+              unreads={[]}
+              unreadDms={[]}
+              unreadWorkThreads={[unhydratedThread]}
+              mentions={[]}
+              todos={[]}
+              marked={[]}
+              hasProjectedUnreads
+              hasProjectedMentions={false}
+              onOpenWorkThread={vi.fn()}
+              onSendWorkTurn={vi.fn().mockResolvedValue({ ok: true })}
+              onRespondWorkInput={vi.fn().mockResolvedValue({ ok: true })}
+            />
+          </TooltipProvider>
+        </CommunityDbProvider>
+      </QueryClientProvider>
+    )
+
+    const first = render(renderPopover())
+    expect(await screen.findByText("Approve cached command")).toBeInTheDocument()
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    // Remounting card (e.g., flipping deck back) serves cached /live immediately without re-fetching
+    const second = render(renderPopover())
+    expect(await screen.findByText("Approve cached command")).toBeInTheDocument()
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    second.unmount()
+  })
 })

@@ -1,24 +1,115 @@
-import { createLogger } from "@alook/shared"
+import { createLogger, WORK_THREAD_ARCHIVED_TTL_MS, WS_EVENTS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import { billingClient } from "../billing/client"
 import { reconcileBilling } from "../billing/reconcile"
 import type { ApiExecutionContextLike } from "../broadcast"
 import { getPrimaryDb } from "../db"
+import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "../fanout"
 import {
+  cleanupOrEnqueueCommunityMedia,
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
 } from "../media-cleanup"
 import { executeAccountDeletion } from "../account-deletion"
+import { scheduleWorkSessionClose } from "../work-thread"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"
 const orphanAttachmentCursorKey = "account-maintenance:orphan-attachment-cursor"
 const RELIABILITY_BUDGET_MS = 2 * 60_000
 const RELIABILITY_BATCH_LIMIT = 200
+const ARCHIVED_WORK_THREAD_PURGE_LIMIT = 50
 
-async function maintainReliabilityStorage(db: Database, env: ApiEnv) {
+async function purgeExpiredArchivedWorkThreads(
+  db: Database,
+  env: ApiEnv,
+  ctx: ApiExecutionContextLike | undefined,
+  deadline: number,
+): Promise<void> {
+  if (Date.now() >= deadline) return
+  try {
+    const cutoffIso = new Date(Date.now() - WORK_THREAD_ARCHIVED_TTL_MS).toISOString()
+    const expired = await queries.communityWorkThread.listExpiredArchivedWorkThreads(
+      db,
+      cutoffIso,
+      ARCHIVED_WORK_THREAD_PURGE_LIMIT,
+    )
+    if (expired.length === 0) return
+    const fanoutDeps = { db, env, executionCtx: ctx }
+    for (const row of expired) {
+      if (Date.now() >= deadline) break
+      try {
+        const participatingUserIds =
+          typeof queries.communityChannel?.listChannelMemberUserIds === "function"
+            ? await queries.communityChannel.listChannelMemberUserIds(db, row.channelId).catch(() => [])
+            : []
+        const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
+          channelId: row.channelId,
+          serverId: null,
+          requireWorkThreadArchivedBefore: cutoffIso,
+        })
+        if (!result.deleted) continue
+        await cleanupOrEnqueueCommunityMedia(db, env.COMMUNITY_MEDIA, ctx, {
+          keys: result.cleanupKeys,
+          warning: { event: "archived_work_thread_purge_media_cleanup_failed", fields: { channelId: row.channelId } },
+        })
+        scheduleWorkSessionClose(env, ctx, row.machineId, row.channelId, { cleanupScratch: true })
+        const deleteRecipients = [...new Set([row.ownerUserId, ...participatingUserIds])]
+        const deleteEvent = {
+          type: WS_EVENTS.CHANNEL_DELETE,
+          serverId: null,
+          channelId: row.channelId,
+          parentChannelId: null,
+        } as const
+        await Promise.allSettled([
+          ...(result.readStateRevisions?.length
+            ? [
+                broadcastDeliveriesSafe(
+                  fanoutDeps,
+                  result.readStateRevisions.map((revision) => ({
+                    userId: revision.userId,
+                    event: {
+                      type: WS_EVENTS.READ_STATE_ADVANCED,
+                      revision: revision.revision,
+                      inboxChanged: true,
+                    },
+                  })),
+                ),
+              ]
+            : []),
+          deleteRecipients.length === 1
+            ? broadcastToUserSafe(fanoutDeps, deleteRecipients[0]!, deleteEvent)
+            : fanOutToUsers(fanoutDeps, deleteRecipients, deleteEvent),
+          broadcastToUserSafe(fanoutDeps, row.ownerUserId, {
+            type: WS_EVENTS.WORK_THREAD_UPDATED,
+            channelId: row.channelId,
+            thread: null,
+            deleted: true,
+          }),
+          broadcastToUserSafe(fanoutDeps, row.ownerUserId, {
+            type: WS_EVENTS.UNREAD_BUMP,
+            userId: row.ownerUserId,
+            channelId: row.channelId,
+          }),
+        ])
+      } catch {
+        log.warn("archived_work_thread_purge_failed", { channelId: row.channelId })
+      }
+    }
+  } catch {
+    log.warn("archived_work_thread_purge_pass_failed")
+  }
+}
+
+async function maintainReliabilityStorage(
+  db: Database,
+  env: ApiEnv,
+  ctx?: ApiExecutionContextLike,
+) {
   const deadline = Date.now() + RELIABILITY_BUDGET_MS
+
+  await purgeExpiredArchivedWorkThreads(db, env, ctx, deadline)
 
   if (Date.now() < deadline && env.COMMUNITY_MEDIA) {
     try {
@@ -249,5 +340,5 @@ export async function maintainAccounts(
       }
     }
   }
-  await maintainReliabilityStorage(db, env)
+  await maintainReliabilityStorage(db, env, ctx)
 }

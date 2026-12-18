@@ -19,7 +19,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
 type ActiveSessionsPopoverBodyProps = {
-  snapshot: ActiveSessionsSnapshot; showClose?: boolean; closeOnNavigate?: boolean; onClose?: () => void; onOpenBot?: (botId: string) => void; onOpenThread?: (channelId: string) => void
+  snapshot: ActiveSessionsSnapshot; showClose?: boolean; onClose?: () => void; onOpenBot?: (botId: string) => void; onOpenThread?: (channelId: string) => void
 }
 
 const SectionHeading = ({ title, showClose, onClose }: { title: string; showClose?: boolean; onClose?: () => void }) => (
@@ -33,11 +33,11 @@ const SectionHeading = ({ title, showClose, onClose }: { title: string; showClos
   </div>
 )
 
-function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, closeOnNavigate = false, onClose, onOpenBot, onOpenThread }: ActiveSessionsPopoverBodyProps) {
+function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, onOpenBot, onOpenThread }: ActiveSessionsPopoverBodyProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
-  const openBot = (botId: string) => { onOpenBot?.(botId); if (closeOnNavigate) onClose?.() }
-  const openThread = (channelId: string) => { onOpenThread?.(channelId); if (closeOnNavigate) onClose?.() }
+  const openBot = (botId: string) => { onOpenBot?.(botId); onClose?.() }
+  const openThread = (channelId: string) => { onOpenThread?.(channelId); onClose?.() }
   const hasBots = snapshot.botGroups.length > 0
 
   return (

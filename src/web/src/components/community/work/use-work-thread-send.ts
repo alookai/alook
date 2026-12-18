@@ -18,6 +18,7 @@ import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import {
+  clearPendingTerminalTurns,
   clearWorkLiveTurn,
   promoteOptimisticWorkLiveTurn,
   removeFailedLocalWorkTurns,
@@ -349,6 +350,9 @@ export function useWorkThreadSend({
         onLocalSubmit()
       }
 
+      if (hasOptimisticUserBubble) {
+        clearPendingTerminalTurns(channelId)
+      }
       if (hasOptimisticUserBubble && registry?.runtime) {
         acceptMessageIntent(
           registry.runtime,

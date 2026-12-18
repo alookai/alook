@@ -14,7 +14,6 @@ import {
   WorkSidebarDndContext,
 } from "@/hooks/community/use-work-threads-dnd"
 import {
-  pickDefaultWorkRuntime,
   useDeleteWorkProject,
   useDeleteWorkThread,
   useUpdateWorkThread,
@@ -47,6 +46,7 @@ import { AddWorkProjectDialog } from "./add-work-project-dialog"
 import {
   extractAvailableWorkRuntimeIds,
   openWorkDraft,
+  pickRecentWorkThreadOptions,
   useWorkDraftProjectId,
   WORK_DRAFT_CHANNEL_ID,
 } from "./work-draft-store"
@@ -626,20 +626,24 @@ export function WorkThreadsSidebar({
   const handleNewThread = useCallback((project?: WorkProjectSummary) => {
     const { defaultMachine: fallbackMachine, machineMap: currentMachineMap } = newThreadTargetRef.current
     const targetMachine = (project?.machineId ? currentMachineMap.get(project.machineId) : undefined) ?? fallbackMachine
+    const availableRuntimes = extractAvailableWorkRuntimeIds(targetMachine)
     const hasExplicitDefaults = Boolean(project && (project.defaultRuntime || project.defaultModel || project.defaultEffort))
     openWorkDraft({
       projectId: project?.id ?? null,
       machineId: project?.machineId ?? targetMachine?.id ?? null,
       cwd: project?.cwd ?? null,
       gitBranch: project?.gitBranch ?? null,
-      runtime: project?.defaultRuntime ?? pickDefaultWorkRuntime(targetMachine),
+      runtime: project?.defaultRuntime ?? null,
       model: project?.defaultModel ?? null,
       effort: project?.defaultEffort ?? null,
       hasExplicitDefaults,
-      availableRuntimes: extractAvailableWorkRuntimeIds(targetMachine),
+      availableRuntimes,
+      recentFallback: hasExplicitDefaults
+        ? null
+        : pickRecentWorkThreadOptions(activeThreadsAllRef.current, project?.id ?? null, availableRuntimes),
     })
     onSelectThreadRef.current(WORK_DRAFT_CHANNEL_ID)
-  }, [newThreadTargetRef, onSelectThreadRef])
+  }, [activeThreadsAllRef, newThreadTargetRef, onSelectThreadRef])
 
   const handleNewScratchThread = useCallback(() => {
     if (!newThreadTargetRef.current.defaultMachine) {

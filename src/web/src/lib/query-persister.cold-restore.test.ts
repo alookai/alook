@@ -165,14 +165,30 @@ describe("cold IDB snapshot processing", () => {
     const reader = persistence.createIdbPersister("hung-user")
     const restorePromise = reader.restoreClient()
     const currentPromise = reader.isCurrent()
+    const lifecycleCurrentPromise = reader.isCurrent({ fallbackOnTimeout: true })
+    const lifecycleStatusPromise = reader.getRetirementStatus?.({ fallbackOnTimeout: true })
     const claimPromise = capturePersistedAccountIdentity()
     const readIdentityPromise = persistence.readPersistedAccountIdentity()
     await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RESTORE_TIMEOUT_MS)
     expect(await restorePromise).toBeUndefined()
     expect(await currentPromise).toBe(false)
+    expect(await lifecycleCurrentPromise).toBe(true)
+    expect(await lifecycleStatusPromise).toBe("current")
     expect(await claimPromise).toBeUndefined()
     expect(await readIdentityPromise).toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("distinguishes same-account retirement from all-device invalidation in getRetirementStatus", async () => {
+    const user = "retirement-scope-user"
+    const reader = persistence.createIdbPersister(user)
+    expect(await reader.getRetirementStatus?.({ fallbackOnTimeout: true })).toBe("current")
+    await persistence.clearPersistedCache(user)
+    expect(await reader.getRetirementStatus?.({ fallbackOnTimeout: true })).toBe("account")
+    const freshReader = persistence.createIdbPersister(user)
+    expect(await freshReader.getRetirementStatus?.({ fallbackOnTimeout: true })).toBe("current")
+    await persistence.clearAllPersistedCaches()
+    expect(await freshReader.getRetirementStatus?.({ fallbackOnTimeout: true })).toBe("device")
   })
 
   it("unblocks restoreClient at 3s and still runs a post-read readonly eligibility check when the held IDB read settles late", async () => {

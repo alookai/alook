@@ -6,13 +6,14 @@ import { workProject, workThreadMeta, type WorkThreadMetaRow } from "../../work-
 import {
   WORK_ERROR_MAX_LENGTH,
   WORK_THREAD_MAX_QUEUED_PROMPTS,
-  WORK_THREAD_TITLE_MAX_LENGTH,
+  deriveWorkThreadAutoTitle,
   WORK_TURN_NONCE_PREFIX,
   WorkQueuedPromptSchema,
   WorkSessionUsageSchema,
   WorkTurnEmbedSchema,
   clampWorkTurnEmbed,
   hasWorkTurnEmbed,
+  isEmptyFailedWorkTurn,
   isSilentCompletedWorkTurn,
   sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
@@ -382,7 +383,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
     const attachmentIds = hydratedAttachments.map((att) => att.id);
 
     if (input.localOrigin.prompt.trim().length > 0 || attachmentIds.length > 0) {
-      const autoTitle = input.localOrigin.prompt.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH);
+      const autoTitle = deriveWorkThreadAutoTitle(input.localOrigin.prompt);
       const titleUpdate = !existing.title.trim() && autoTitle
         ? [
             db
@@ -486,6 +487,12 @@ export async function reconcileUnsyncedLocalWorkTurn(
       finalText: input.finalText,
       blocks: rawBlocks,
       error: clampedError,
+      attachmentCount: assistantAttachmentIds.length,
+    })
+    && !isEmptyFailedWorkTurn({
+      status: input.status,
+      finalText: input.finalText,
+      blocks: rawBlocks,
       attachmentCount: assistantAttachmentIds.length,
     })
     && (input.finalText.length > 0 || rawBlocks.length > 0 || assistantAttachmentIds.length > 0 || Boolean(clampedError));

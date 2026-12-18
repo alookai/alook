@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 449,
+    "composition": 450,
     "environment": 25,
     "direct": 202,
     "nonvisual": 32
@@ -6528,6 +6528,7 @@
       "application": "Web",
       "candidates": [
         "InboxUnreadsSkeleton",
+        "InboxWorkThreadCardSkeleton",
         "LazyInboxWorkThreadCard",
         "WorkThreadCard",
         "WorkThreadFrame"
@@ -7628,6 +7629,23 @@
       "reason": "WorkThreadView header chrome, channel-members panel, and typing indicator wired to live community stores and hooks; their underlying MessageHeader, CommunityPanel, and TypingIndicator render in dedicated stories."
     },
     {
+      "source": "src/web/src/components/community/work/work-thread-hero.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkDraftOptimisticStream",
+        "WorkThreadFramelessTitleInput",
+        "WorkThreadHero"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--rail-threads-workbench",
+          "region": "Shared Workbench thread hero, frameless inline title input, and optimistic Turn 1 stream rendered inside WorkThreadView and WorkDraftThreadView"
+        }
+      ],
+      "reason": "Shared hero, frameless inline title rename input, and optimistic first-message stream composed inside WorkThreadView, WorkThreadHeader, and WorkDraftThreadView."
+    },
+    {
       "source": "src/web/src/components/community/work/work-thread-runtime-bar.tsx",
       "application": "Web",
       "candidates": [
@@ -7646,7 +7664,6 @@
       "source": "src/web/src/components/community/work/work-thread-view-sections.tsx",
       "application": "Web",
       "candidates": [
-        "WorkDraftOptimisticStream",
         "WorkElapsedText",
         "WorkFooterTrays",
         "WorkHeaderWaitingBadge",

@@ -7087,6 +7087,16 @@
     "examples": [],
     "reason": "Live-store-subscribed footer trays, header waiting badge, and pending/live turn row helpers rendered inside WorkThreadView; their underlying WorkPendingInputCard, WorkQueuedPromptsStrip, and WorkTurnBlocks render directly in Work Threads stories."
   },
+  "src/web/src/components/community/work/work-thread-hero.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-work-threads--rail-threads-workbench",
+        "region": "Shared Workbench thread hero, frameless inline title input, and optimistic Turn 1 stream rendered inside WorkThreadView and WorkDraftThreadView"
+      }
+    ],
+    "reason": "Shared hero, frameless inline title rename input, and optimistic first-message stream composed inside WorkThreadView, WorkThreadHeader, and WorkDraftThreadView."
+  },
   "src/web/src/components/community/work/work-draft-thread-view.tsx": {
     "kind": "environment",
     "examples": [],

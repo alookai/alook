@@ -75,6 +75,9 @@ export const workThreadMeta = sqliteTable(
       .on(t.projectId)
       .where(sql`${t.projectId} IS NOT NULL`),
     index("idx_work_thread_meta_machine_status").on(t.machineId, t.status),
+    index("idx_work_thread_meta_archived_at")
+      .on(t.archivedAt, t.channelId)
+      .where(sql`${t.archivedAt} IS NOT NULL`),
   ],
 );
 

@@ -191,11 +191,14 @@ function ScopedQueryProvider({
     void communityDb.retireDisk().catch(() => undefined)
     if (!session.data?.user.id) router.replace("/sign-in")
   }, [communityDb, identityChanged, restoreGate, router, session.data?.user.id, sessionViewer, userId])
-  const onRetired = useCallback(() => {
+  const onRetired = useCallback((reason: "account" | "device" = "device") => {
     if (!communityDb.runtime.lifecycle.get().active) return
-    retireCommunityAccount(communityDb)
+    const viewer = sessionViewer()
+    retireCommunityAccount(communityDb, {
+      clearLocalStorage: reason === "device" || (viewer !== undefined && viewer !== userId),
+    })
     window.location.reload()
-  }, [communityDb])
+  }, [communityDb, sessionViewer, userId])
   usePersistedAccountLifecycle(persister, onRetired)
   const hydrated = useHydratedClient()
   const showDevtools = process.env.NODE_ENV !== "production" && hydrated && new URLSearchParams(window.location.search).get("query-devtools") === "1"

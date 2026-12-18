@@ -168,3 +168,17 @@ export function isSilentCompletedWorkTurn(input: {
         && !(block.category === "command" && isReadOnlyWorkCommand(block.target))),
   );
 }
+
+export function isEmptyFailedWorkTurn(input: {
+  status: WorkTurnTerminalStatus;
+  finalText: string;
+  blocks: readonly WorkTurnBlock[];
+  attachmentCount?: number;
+}): boolean {
+  if (input.status !== "failed") return false;
+  if ((input.attachmentCount ?? 0) > 0) return false;
+  if (stripInvisibleTrim(input.finalText).length > 0) return false;
+  return !input.blocks.some(
+    (block) => block.kind === "text" && stripInvisibleTrim(block.text).length > 0,
+  );
+}

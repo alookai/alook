@@ -6,6 +6,7 @@ import {
   subscribeWorkThreadPromptRestore,
   type WorkThreadPromptRestorePayload,
 } from "@/stores/community/work-prompt-restore"
+import { resolveDefaultWorkRuntime } from "@/lib/community/bots/machines"
 import {
   extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
@@ -70,6 +71,27 @@ const mocks = vi.hoisted(() => ({
     createdAt: string
     updatedAt: string
   }>,
+  threads: [] as Array<{
+    channelId: string
+    projectId: string | null
+    machineId: string | null
+    cwd: string | null
+    gitBranch: string | null
+    title: string
+    runtime: string
+    model: string | null
+    effort: string | null
+    status: "idle" | "running" | "waiting_input" | "failed"
+    activeTurnId: string | null
+    externalSessionId: string | null
+    lastError: string | null
+    pinnedAt: string | null
+    archivedAt: string | null
+    lastMessageAt: string | null
+    createdAt: string
+    updatedAt: string
+  }>,
+  bots: [] as Array<{ id: string; runtime: string; isActive?: boolean }>,
 }))
 
 vi.mock("sonner", () => ({
@@ -98,6 +120,12 @@ vi.mock("@/hooks/community/use-machines", () => ({
   }),
 }))
 
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: () => ({
+    bots: mocks.bots,
+  }),
+}))
+
 vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
   useCrossServerChannelRefCandidates: () => ({
     channelRefCandidates: [],
@@ -111,7 +139,7 @@ vi.mock("@/hooks/community/use-work-threads", async (importOriginal) => {
   return {
     pickDefaultWorkRuntime: actual.pickDefaultWorkRuntime,
     useIsMountedRef: actual.useIsMountedRef,
-    useWorkThreads: () => ({ data: { projects: mocks.projects, threads: [] } }),
+    useWorkThreads: () => ({ data: { projects: mocks.projects, threads: mocks.threads } }),
     useCreateWorkThread: () => ({ isPending: false, mutateAsync: mocks.createThread }),
     useSendWorkTurn: () => ({ isPending: false, mutateAsync: mocks.sendTurn }),
     useUpdateWorkProject: () => ({ isPending: false, mutate: mocks.updateProject }),
@@ -803,5 +831,137 @@ describe("WorkDraftThreadView submit races & retry params", () => {
     expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
     expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "")
     expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "")
+  })
+
+  it("inherits runtime/model/effort from the latest thread when localStorage and project defaults are empty, and renders hero + optimistic title on Turn 1 send", async () => {
+    localStorage.clear()
+    mocks.projects = [
+      {
+        id: "proj-null",
+        machineId: "m-1",
+        name: "alook",
+        cwd: "/repo/alook",
+        gitBranch: "main",
+        defaultRuntime: null,
+        defaultModel: null,
+        defaultEffort: null,
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    ]
+    mocks.threads = [
+      {
+        channelId: "wt-latest",
+        projectId: "proj-null",
+        machineId: "m-1",
+        cwd: "/repo/alook",
+        gitBranch: "main",
+        title: "Latest thread",
+        runtime: "codex-app",
+        model: "gpt-5.4",
+        effort: "high",
+        status: "idle",
+        activeTurnId: null,
+        externalSessionId: null,
+        lastError: null,
+        pinnedAt: null,
+        archivedAt: null,
+        lastMessageAt: "2026-12-18T10:00:00.000Z",
+        createdAt: "2026-12-18T09:00:00.000Z",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+      },
+    ]
+
+    let resolveCreate!: (val: unknown) => void
+    mocks.createThread.mockImplementationOnce(() => new Promise((resolve) => { resolveCreate = resolve }))
+
+    act(() => {
+      resetWorkDraft()
+      openWorkDraft({
+        projectId: "proj-null",
+        machineId: "m-1",
+        cwd: "/repo/alook",
+        gitBranch: "main",
+        runtime: null,
+        model: null,
+        effort: null,
+      })
+    })
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "gpt-5.4")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "high")
+
+    act(() => {
+      mocks.onAcceptSend?.("Fix Workbench jump\nSecond detail line")
+    })
+    expect(view.getByTestId("work-draft-header-title")).toHaveTextContent("Fix Workbench jump")
+    const stream = view.getByTestId("work-draft-optimistic-stream")
+    expect(stream.querySelector('[data-slot="work-thread-hero"]')).not.toBeNull()
+    expect(stream.querySelector('[data-slot="work-thread-hero-title"]')).toHaveTextContent("Fix Workbench jump")
+    expect(stream.querySelector('[data-message-row-key="date:optimistic"]')).not.toBeNull()
+
+    void resolveCreate
+    mocks.threads = []
+  })
+
+  it("defaults runtime to the most frequent active bot runtime available on the machine, and always lets user overrides win", () => {
+    // Pure standalone resolver checks
+    expect(resolveDefaultWorkRuntime(["claude", "codex-app"], [])).toBe("claude")
+    expect(resolveDefaultWorkRuntime(["claude", "codex-app"], [
+      { runtime: "codex-app" },
+      { runtime: "codex-app" },
+      { runtime: "codex-app" },
+      { runtime: "claude" },
+    ])).toBe("codex-app")
+    // Winning bot runtime unavailable on target machine -> picks next highest available bot runtime
+    expect(resolveDefaultWorkRuntime(["claude", "codex-app"], [
+      { runtime: "agy" },
+      { runtime: "agy" },
+      { runtime: "agy" },
+      { runtime: "codex-app" },
+    ])).toBe("codex-app")
+    // Inactive bots are excluded
+    expect(resolveDefaultWorkRuntime(["claude", "codex-app"], [
+      { runtime: "codex-app", isActive: false },
+      { runtime: "codex-app", isActive: false },
+      { runtime: "claude", isActive: true },
+    ])).toBe("claude")
+
+    // Live WorkDraftThreadView integration: 3 codex-app bots + 1 claude bot, no user override -> defaults to codex-app (default model/effort = null)
+    localStorage.clear()
+    mocks.projects = []
+    mocks.threads = []
+    mocks.bots = [
+      { id: "b1", runtime: "codex-app", isActive: true },
+      { id: "b2", runtime: "codex-app", isActive: true },
+      { id: "b3", runtime: "codex-app", isActive: true },
+      { id: "b4", runtime: "claude", isActive: true },
+    ]
+    act(() => {
+      resetWorkDraft()
+      openWorkDraft({
+        projectId: null,
+        machineId: "m-1",
+        cwd: null,
+        gitBranch: null,
+        runtime: null,
+        model: null,
+        effort: null,
+      })
+    })
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "")
+
+    // User explicitly overwrites to claude -> ALWAYS respects user override even with 3 codex-app bots
+    act(() => {
+      mocks.onUpdateDraft?.({ runtime: "claude", model: "claude-sonnet-4-6", effort: "medium" })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "claude")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "claude-sonnet-4-6")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "medium")
+    mocks.bots = []
   })
 })

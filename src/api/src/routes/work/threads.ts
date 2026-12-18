@@ -38,12 +38,14 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     let cwd: string | null = parsed.data.cwd ?? null
     let gitBranch: string | null = null
 
+    let shouldBackfillProjectDefaults = false
     if (projectId) {
       const project = await queries.communityWorkThread.getWorkProjectForOwner(db, userId, projectId)
       if (!project) return c.json({ error: "project not found" }, 404)
       machineId = project.machineId
       cwd = project.cwd
       gitBranch = project.gitBranch
+      shouldBackfillProjectDefaults = !project.defaultRuntime
     } else if (machineId) {
       const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
       if (!machine) return c.json({ error: "machine not found" }, 404)
@@ -59,6 +61,15 @@ export const workThreadsRoutes = new Hono<AppEnv>()
       model: parsed.data.model ?? null,
       effort: parsed.data.effort ?? null,
     })
+    if (projectId && shouldBackfillProjectDefaults) {
+      await queries.communityWorkThread
+        .updateWorkProject(db, userId, projectId, {
+          defaultRuntime: parsed.data.runtime,
+          defaultModel: parsed.data.model ?? null,
+          defaultEffort: parsed.data.effort ?? null,
+        })
+        .catch(() => {})
+    }
     const summary = queries.communityWorkThread.toWorkThreadSummary(created)
     await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
       type: WS_EVENTS.WORK_THREAD_UPDATED,

@@ -35,15 +35,19 @@ export function useInboxWorkPendingInput(
     ?.threads.find((thread) => thread.channelId === workThread.channelId)
     ?.pendingInput ?? null
 
+  const requestKey = `${workThread.pendingInput?.requestId ?? ""}:${workThread.pendingInput?.turnId ?? ""}`
+  const liveQueryKey = [...communityKeys.workThreads(), "inbox-live", workThread.channelId, requestKey] as const
+  const cachedLiveResponse = queryClient?.getQueryData<{ thread?: WorkThreadSummary; live: WorkLiveTurnSnapshot | null }>(liveQueryKey)
+  const cachedLivePendingInput = cachedLiveResponse?.live?.pendingInput ?? cachedLiveResponse?.thread?.pendingInput ?? null
+
   const isResponded = (requestId: string | null | undefined): boolean =>
     Boolean(requestId && respondedInputIds.includes(requestId))
 
   const rawExisting = workThread.hydratedPendingInput
     ?? (livePendingInput && !isResponded(livePendingInput.requestId) ? livePendingInput : null)
     ?? (cachedThreadPendingInput && !isResponded(cachedThreadPendingInput.requestId) ? cachedThreadPendingInput : null)
+    ?? (cachedLivePendingInput && !isResponded(cachedLivePendingInput.requestId) ? cachedLivePendingInput : null)
     ?? null
-
-  const requestKey = `${workThread.pendingInput?.requestId ?? ""}:${workThread.pendingInput?.turnId ?? ""}`
 
   const [prevChannelId, setPrevChannelId] = useState(workThread.channelId)
   const [prevNeedsInput, setPrevNeedsInput] = useState(workThread.needsInput)
@@ -86,8 +90,8 @@ export function useInboxWorkPendingInput(
             `/api/work/threads/${encodeURIComponent(channelId)}/live`,
             { signal },
           ),
-        staleTime: 0,
-        gcTime: 0,
+        staleTime: 15_000,
+        gcTime: 60_000,
       })
       .then((response) => {
         if (cancelled) return

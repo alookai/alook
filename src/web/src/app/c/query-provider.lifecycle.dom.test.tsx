@@ -9,7 +9,7 @@ import { act, render, waitFor } from "@/test/react-dom-harness"
 import { QueryProvider } from "./query-provider"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
-import { clearAllPersistedCaches, createIdbPersister, CACHE_INVALIDATION_STORAGE_KEY, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, type QualifiedPersister } from "@/lib/query-persister"
+import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister, CACHE_INVALIDATION_STORAGE_KEY, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, type QualifiedPersister } from "@/lib/query-persister"
 import { communityKeys } from "@/lib/query-keys"
 import { fullResourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
@@ -274,6 +274,15 @@ describe("actual native community account provider", () => {
     await act(async () => old.queryClient.setQueryData(["private"], { private: "A" })); await act(async () => clearAllPersistedCaches())
     await waitFor(() => expect(old.runtime.lifecycle.get().active).toBe(false)); await waitFor(() => expect(old.queryClient.getQueryCache().getAll()).toHaveLength(0)); expect(reload).toHaveBeenCalledOnce()
     expectAccountLocalStorageCleared("A")
+  })
+  it("same-account cache retirement reloads without wiping persisted workbench draft options", async () => {
+    render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() }); const old = registry
+    seedAccountLocalStorage("A")
+    localStorage.setItem("alook:work-threads:draft-options:proj-1", JSON.stringify({ runtime: "codex-app", model: "gpt-5.4", effort: "high" }))
+    await act(async () => clearPersistedCache("A"))
+    await waitFor(() => expect(old.runtime.lifecycle.get().active).toBe(false)); expect(reload).toHaveBeenCalledOnce()
+    expectAccountLocalStoragePreserved("A")
+    expect(localStorage.getItem("alook:work-threads:draft-options:proj-1")).toBe(JSON.stringify({ runtime: "codex-app", model: "gpt-5.4", effort: "high" }))
   })
   it("an untrusted storage hint cannot retire a durably eligible native owner", async () => {
     render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() })

@@ -3,8 +3,8 @@
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
+  deriveWorkThreadAutoTitle,
   isPresenceOnline,
-  WORK_THREAD_TITLE_MAX_LENGTH,
   type WorkAttachmentRef,
   type WorkThreadSummary,
 } from "@alook/shared"
@@ -19,6 +19,7 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { useBots } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { useUploadFile } from "@/hooks/community/mutations"
@@ -48,6 +49,7 @@ import {
   extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
   patchWorkDraft,
+  pickRecentWorkThreadOptions,
   readCachedWorkRuntimeModel,
   resetWorkDraft,
   resolveWorkDraftOptions,
@@ -58,7 +60,7 @@ import {
 import { WorkMachineLabel } from "./work-running-bars"
 import { extractLeafFolder } from "./work-thread-chrome"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
-import { WorkDraftOptimisticStream } from "./work-thread-view-sections"
+import { WorkDraftOptimisticStream } from "./work-thread-hero"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
 const MAX_WORK_ATTACHMENTS = 10
@@ -89,6 +91,7 @@ export function WorkDraftThreadView({
   const registry = useOptionalCommunityDbRegistry()
   const conversationActive = useConversationActivity()
   const { machines } = useMachines()
+  const { bots } = useBots()
   const threadsQuery = useWorkThreads()
   const draft = useWorkDraft()
   const createThread = useCreateWorkThread()
@@ -132,6 +135,10 @@ export function WorkDraftThreadView({
     () => extractAvailableWorkRuntimeIds(resolvedMachine),
     [resolvedMachine],
   )
+  const recentThreadFallback = useMemo(
+    () => pickRecentWorkThreadOptions(threadsQuery.data?.threads, resolvedProjectId, availableRuntimes),
+    [availableRuntimes, resolvedProjectId, threadsQuery.data?.threads],
+  )
   const {
     runtime: resolvedRuntime,
     model: resolvedModel,
@@ -144,7 +151,8 @@ export function WorkDraftThreadView({
     defaultRuntime: project?.defaultRuntime,
     defaultModel: project?.defaultModel,
     defaultEffort: project?.defaultEffort,
-    fallbackRuntime: pickDefaultWorkRuntime(resolvedMachine),
+    recentFallback: recentThreadFallback,
+    fallbackRuntime: pickDefaultWorkRuntime(resolvedMachine, bots),
     availableRuntimes,
   })
 
@@ -277,9 +285,7 @@ export function WorkDraftThreadView({
         let stage: "start" | "upload" | "send" = "start"
 
         try {
-          const autoTitle = trimmed
-            ? trimmed.split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
-            : undefined
+          const autoTitle = deriveWorkThreadAutoTitle(trimmed)
           const { thread } = await createThread.mutateAsync({
             projectId: submitProjectId,
             machineId: submitMachineId,
@@ -418,6 +424,10 @@ export function WorkDraftThreadView({
     ],
   )
 
+  const optimisticTitle = activePendingSend
+    ? (deriveWorkThreadAutoTitle(activePendingSend.content) ?? "New thread")
+    : "New thread"
+
   return (
     <ConversationSurface
       channelId={WORK_DRAFT_CHANNEL_ID}
@@ -444,12 +454,12 @@ export function WorkDraftThreadView({
                 )}
               </button>
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5">
+                <div className="flex h-5 min-w-0 items-center gap-1.5">
                   <span
                     data-testid="work-draft-header-title"
-                    className="min-w-0 truncate text-sm font-semibold leading-tight tracking-tight text-foreground"
+                    className="min-w-0 truncate text-sm font-semibold leading-5 tracking-tight text-foreground"
                   >
-                    New thread
+                    {optimisticTitle}
                   </span>
                 </div>
                 <div
@@ -508,6 +518,12 @@ export function WorkDraftThreadView({
               runtime={activePendingSend.runtime}
               model={activePendingSend.model}
               effort={activePendingSend.effort}
+              heroTitle={optimisticTitle}
+              heroDescription={
+                resolvedCwd
+                  ? `Running ${compactRuntimeLabel(activePendingSend.runtime)} directly in ${resolvedCwd}.`
+                  : `Running ${compactRuntimeLabel(activePendingSend.runtime)} directly on ${resolvedMachine?.displayName ?? "your machine"}.`
+              }
             />
           ) : (
             <div

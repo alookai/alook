@@ -3,7 +3,7 @@ import {
   hasWorkTurnEmbed,
   SendWorkTurnSchema,
   WORK_LOCAL_MACHINE_HEADER,
-  WORK_THREAD_TITLE_MAX_LENGTH,
+  deriveWorkThreadAutoTitle,
   WORK_TURN_NONCE_PREFIX,
   WS_EVENTS,
   type WorkAttachmentRef,
@@ -288,10 +288,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       current: NonNullable<typeof thread>,
       content: string,
     ): Promise<NonNullable<typeof thread>> => {
-      const autoTitle = content
-        .trim()
-        .split(/\r?\n/, 1)[0]
-        ?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
+      const autoTitle = deriveWorkThreadAutoTitle(content)
       if (!current.title.trim() && autoTitle) {
         try {
           const titled = await queries.communityWorkThread.updateWorkThreadMeta(

@@ -2,14 +2,20 @@
 
 import type { ComponentProps, ReactNode } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
 
-const WorkThreadCard = createPreloadableLazy(
+const workThreadCardLazy = createPreloadableLazy(
   () => import("./inbox-work-thread-card").then((mod) => mod.InboxWorkThreadCard),
   undefined, { label: "work thread" },
-).Component
+)
+const WorkThreadCard = workThreadCardLazy.Component
+
+export function preloadInboxWorkThreadCard(): void {
+  void workThreadCardLazy.preload().catch(() => undefined)
+}
 
 function WorkThreadFrame({ children }: { children?: ReactNode }) {
   return (
@@ -26,10 +32,104 @@ function WorkThreadFrame({ children }: { children?: ReactNode }) {
   )
 }
 
+export function InboxWorkThreadCardSkeleton({
+  needsInput = false,
+  showComposer = true,
+}: {
+  needsInput?: boolean
+  showComposer?: boolean
+}) {
+  return (
+    <SkeletonGroup
+      role="status"
+      aria-label={needsInput ? "Loading Workbench prompt" : "Loading Workbench thread"}
+      data-slot="inbox-work-thread-card-skeleton"
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2 py-0.5">
+          <Skeleton className="size-8 shrink-0 rounded-lg" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3.5 w-36 max-w-[65%] rounded" />
+            <Skeleton className="h-2.5 w-20 rounded opacity-70" />
+          </div>
+        </div>
+        {needsInput ? (
+          <Skeleton className="h-6 w-20 shrink-0 rounded-full" />
+        ) : (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Skeleton className="h-6 w-6 rounded-full" />
+            <Skeleton className="size-8 rounded-full" />
+          </div>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 pt-2 pb-6">
+        {needsInput ? (
+          <>
+            <div className="flex items-center gap-2">
+              <Skeleton className="size-5 rounded-md" />
+              <Skeleton className="h-3.5 w-24 rounded" />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-11/12 rounded" />
+              <Skeleton className="h-3 w-3/4 rounded opacity-75" />
+            </div>
+            <div className="flex flex-col gap-2 pt-1">
+              <Skeleton className="h-10 w-full rounded-lg" />
+              <Skeleton className="h-10 w-full rounded-lg opacity-80" />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-start gap-2">
+              <Skeleton className="size-8 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <Skeleton className="h-3 w-24 rounded" />
+                  <Skeleton className="h-2.5 w-10 rounded opacity-70" />
+                </div>
+                <Skeleton className="h-3.5 w-11/12 rounded" />
+                <Skeleton className="h-3.5 w-3/4 rounded" />
+              </div>
+            </div>
+            <div className="flex items-start gap-2 opacity-70">
+              <Skeleton className="size-8 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <Skeleton className="h-3 w-20 rounded" />
+                  <Skeleton className="h-2.5 w-9 rounded opacity-70" />
+                </div>
+                <Skeleton className="h-3.5 w-5/6 rounded" />
+                <Skeleton className="h-3.5 w-2/3 rounded" />
+              </div>
+            </div>
+            <div className="flex items-start gap-2 opacity-40">
+              <div className="w-8 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <Skeleton className="h-3.5 w-1/2 rounded" />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      {showComposer && (
+        <div className="shrink-0 px-3 pt-1 pb-3">
+          <Skeleton className="h-12 w-full rounded-(--community-composer-top-radius) opacity-75" />
+        </div>
+      )}
+    </SkeletonGroup>
+  )
+}
+
 export function LazyInboxWorkThreadCard(props: ComponentProps<typeof WorkThreadCard>) {
   return <WorkThreadCard {...props} loadControl={{
     active: props.isActive && !props.isPreviewOnly,
     inactive: <WorkThreadFrame />,
+    fallback: (
+      <WorkThreadFrame>
+        <InboxWorkThreadCardSkeleton needsInput={props.workThread.needsInput} />
+      </WorkThreadFrame>
+    ),
     wrapStatus: status => <WorkThreadFrame>{status}</WorkThreadFrame>,
   }} />
 }
