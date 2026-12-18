@@ -26,6 +26,7 @@ type ScrollAreaContextValue = {
   thumbXRef: React.RefObject<HTMLDivElement | null>
   bindRootRef: (node: HTMLDivElement | null) => void
   bindViewportRef: (node: HTMLDivElement | null) => void
+  bindContentRef: (node: HTMLDivElement | null) => void
   bindScrollbarYRef: (node: HTMLDivElement | null) => void
   bindScrollbarXRef: (node: HTMLDivElement | null) => void
   hiddenState: ScrollAreaHiddenState
@@ -184,6 +185,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const scrollbarXRef = React.useRef<HTMLDivElement | null>(null)
   const thumbXRef = React.useRef<HTMLDivElement | null>(null)
   const dragRef = React.useRef<DragState | null>(null)
+  const contentMountedRef = React.useRef(false)
   const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncTaskRef = React.useRef<ScrollAreaSyncTask | null>(null)
   const cachedDimsRef = React.useRef<CachedScrollAreaDimensions>({
@@ -241,6 +243,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     viewportRef.current = node
     if (node) applyEdgeAttributes(node, overflowEdgesRef.current)
   }, [invalidateDimensions])
+  const bindContentRef = React.useCallback((node: HTMLDivElement | null) => {
+    contentMountedRef.current = node !== null
+  }, [])
   const bindScrollbarYRef = React.useCallback((node: HTMLDivElement | null) => {
     if (scrollbarYRef.current !== node) cachedDimsRef.current.trackHeight = null
     scrollbarYRef.current = node
@@ -430,6 +435,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     dims.trackHeight = null
     dims.trackWidth = null
     if (entries?.length && !hasSize) return
+    if (entries?.length && contentMountedRef.current && dims.contentHeight === null) return
     scheduleResizeMeasure()
   }, [scheduleResizeMeasure])
 
@@ -454,7 +460,15 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   }, [hiddenState.x, hiddenState.y, syncThumbPositionNow])
 
   const onViewportScroll = React.useCallback(() => {
-    scrollOffsetDirtyRef.current = true
+    const viewport = viewportRef.current
+    if (viewport) {
+      const dims = cachedDimsRef.current
+      dims.lastScrollTop = viewport.scrollTop
+      dims.lastScrollLeft = viewport.scrollLeft
+      scrollOffsetDirtyRef.current = false
+    } else {
+      scrollOffsetDirtyRef.current = true
+    }
     if (typeof ResizeObserver === "undefined" || typeof requestAnimationFrame !== "function") {
       syncThumbPositionNow()
     } else {
@@ -582,6 +596,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       thumbXRef,
       bindRootRef,
       bindViewportRef,
+      bindContentRef,
       bindScrollbarYRef,
       bindScrollbarXRef,
       hiddenState,
@@ -597,6 +612,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       onThumbPointerUp,
     }),
     [
+      bindContentRef,
       bindRootRef,
       bindScrollbarXRef,
       bindScrollbarYRef,

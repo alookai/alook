@@ -165,26 +165,25 @@ export function useMessageListVirtualizer({
   const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
   const compactInitialRowLimit = useCompactInitialWindow(Boolean(compactOverscan), scopeKey)
-  const warmDeferFrames: 0 | 1 | 2 = typeof window !== "undefined" && window.innerWidth > 0 ? (window.innerWidth < 640 ? 1 : initialObserved.hasObserved ? 2 : 0) : 0
-  const warmSwitchOverscanReady = useWarmSwitchDeferredOverscan(scopeKey, warmDeferFrames)
-  // On warm tail mounts with a verified viewport rect, defer attaching
-  // scrollElement by one frame so `_willUpdate()` skips synchronous reads.
-  const [scrollElementAttached, setScrollElementAttached] = useState(() => {
-    if (!deferWarmScrollAttach || !initialObserved.hasObserved || !initialObserved.exact || hasInitialPositionTarget || initialObserved.widthBucket === undefined) {
-      return true
-    }
+  const [hasWarmTailCache] = useState(() => {
+    if (!initialObserved.hasObserved || !initialObserved.exact || hasInitialPositionTarget || initialObserved.widthBucket === undefined) return false
     const getCached = heightCache.getCachedItemSize
-    if (!getCached) return true
+    if (!getCached) return false
     const resolveCacheKey = heightCache.resolveItemCacheKey ?? defaultResolveItemCacheKey
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i]
       if (item?.kind === "message") {
         const cacheKey = resolveCacheKey(item)
-        return cacheKey === null || getCached(scopeKey, cacheKey, initialObserved.widthBucket) === undefined
+        return cacheKey !== null && getCached(scopeKey, cacheKey, initialObserved.widthBucket) !== undefined
       }
     }
-    return true
+    return false
   })
+  const warmDeferFrames: 0 | 1 | 2 = typeof window !== "undefined" && window.innerWidth > 0 && (window.innerWidth < 640 || hasWarmTailCache) ? 2 : 0
+  const warmSwitchOverscanReady = useWarmSwitchDeferredOverscan(scopeKey, warmDeferFrames)
+  // On warm tail mounts with a verified viewport rect, defer attaching
+  // scrollElement by one frame so `_willUpdate()` skips synchronous reads.
+  const [scrollElementAttached, setScrollElementAttached] = useState(() => !(deferWarmScrollAttach && hasWarmTailCache))
   const deferredScrollAttachRef = useRef(!scrollElementAttached)
   useEffect(() => {
     if (scrollElementAttached) return
@@ -551,7 +550,7 @@ export function useMessageListVirtualizer({
     [getScrollElement],
   )
 
-  const frameRowLimit = compactInitialRowLimit ?? (!warmSwitchOverscanReady ? 6 : null)
+  const frameRowLimit = compactInitialRowLimit ?? (hasWarmTailCache && !warmSwitchOverscanReady ? 5 : null)
   const rangeExtractor = useCallback(
     (range: Range) => {
       let base: number[]

@@ -421,7 +421,7 @@ export function estimateFlatItemSize(
   if (m.thread) bodyHeight += THREAD_PILL_HEIGHT_PX
   if (m.failed) bodyHeight += FAILED_BAR_HEIGHT_PX
 
-  const minBodyHeight = m.grouped ? 24 : 49
+  const minBodyHeight = m.grouped ? 44 : 49
   return Math.ceil(padTop + padBottom + Math.max(minBodyHeight, bodyHeight))
 }
 

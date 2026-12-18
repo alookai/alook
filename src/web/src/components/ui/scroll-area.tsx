@@ -114,7 +114,8 @@ function ScrollAreaContent({
 }: ScrollAreaContentProps) {
   const ctx = useScrollAreaContext()
   const contentRef = React.useRef<HTMLDivElement | null>(null)
-  const mergedRef = useMergedRef(contentRef, ref)
+  const contentWithCtxRef = useMergedRef(contentRef, ctx?.bindContentRef)
+  const mergedRef = useMergedRef(contentWithCtxRef, ref)
 
   useScrollAreaElementObserver(contentRef, ctx?.onContentResize, false)
 

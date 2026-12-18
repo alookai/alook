@@ -75,33 +75,34 @@ export function useStaggeredMobileInert(isMobileDetail: boolean): {
   railInert: boolean
   sidebarInert: boolean
 } {
-  const [state, setState] = useState<{ target: boolean; stage: 0 | 1 | 2 | 3 }>({
+  const [state, setState] = useState<{ target: boolean; stage: 0 | 1 | 2 | 3 | 4 }>({
     target: isMobileDetail,
-    stage: 3,
+    stage: 4,
   })
   // Returning to list hides `main` immediately (~0 recalc), so rail+userBar
-  // clear `inert` on frame 0 (stage 2) and sidebar clears on frame 1 (stage 3).
+  // clear `inert` on frame 0 (stage 3) and sidebar clears on frame 1 (stage 4).
   // Entering detail on a real mobile viewport (< 640px) starts at stage 0 so
-  // frame 0 paints `main` and frame 1 expands rows before rail (frame 2) and
-  // sidebar (frame 3) toggle `inert`; non-mobile viewports settle immediately.
+  // frame 0 paints `main`, frame 1 attaches the virtualizer scroller, and
+  // frame 2 expands rows before rail (frame 3) and sidebar (frame 4) toggle
+  // `inert`; non-mobile viewports settle immediately.
   if (state.target !== isMobileDetail) {
     const isNarrowViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 640
-    setState({ target: isMobileDetail, stage: isMobileDetail ? (isNarrowViewport ? 0 : 3) : 2 })
+    setState({ target: isMobileDetail, stage: isMobileDetail ? (isNarrowViewport ? 0 : 4) : 3 })
   }
   useEffect(() => {
-    if (state.stage >= 3) return
+    if (state.stage >= 4) return
     const frameId = window.requestAnimationFrame(() => {
       setState((current) =>
-        current.stage >= 3
+        current.stage >= 4
           ? current
-          : { ...current, stage: (current.stage + 1) as 1 | 2 | 3 },
+          : { ...current, stage: (current.stage + 1) as 1 | 2 | 3 | 4 },
       )
     })
     return () => window.cancelAnimationFrame(frameId)
   }, [state.stage, state.target])
   return {
-    railInert: state.stage >= 2 ? state.target : !state.target,
-    sidebarInert: state.stage >= 3 ? state.target : !state.target,
+    railInert: state.stage >= 3 ? state.target : !state.target,
+    sidebarInert: state.stage >= 4 ? state.target : !state.target,
   }
 }
 

@@ -455,7 +455,7 @@ export function useComposerController(
             if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== active) {
               editor.setEditable(active, false)
             }
-          }, isMobileViewport ? 60 : 0)
+          }, isMobileViewport ? (active ? 60 : 250) : 0)
         })
       })
       return () => {

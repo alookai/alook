@@ -467,7 +467,8 @@ function createScrollEngine(
       return
     }
     if (Math.abs(geo.scrollTop - clamped) > 0.5) {
-      root.scrollTop = clamped
+      if (writeFence?.smooth && typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: "instant" })
+      if (Math.abs(root.scrollTop - clamped) > 0.5) root.scrollTop = clamped
       const writtenTop = root.scrollTop
       fenceGeneration += 1
       const gen = fenceGeneration
@@ -509,37 +510,29 @@ function createScrollEngine(
       const computed = computeTargetScrollTop(root, state.kind, state.targetId, state.align, props.viewportInsetEnd, props.items, props.virtualizerBridge)
       if (!computed) return false
       const { top, estimated } = computed
+      const snappedFromSmooth = Boolean(opts?.forceSnap && writeFence?.smooth)
       const needsMove = Math.abs(root.scrollTop - top) > 1
       const useSmooth = state.behavior === "smooth" && !opts?.forceSnap && messageScrollBehavior("smooth") === "smooth"
       if (needsMove) {
         if (useSmooth) {
           const resized = trigger === "viewport-resize" || trigger === "footer-resize"
           if (!writeFence?.smooth || resized || Math.abs(writeFence.top - top) > 1) {
-            state.deadlineAt = performance.now() + SMOOTH_HARD_DEADLINE_MS
-            writeScrollTop(top, true)
-            armSmoothSnap(epoch, state.deadlineAt)
+            state.deadlineAt = performance.now() + SMOOTH_HARD_DEADLINE_MS; writeScrollTop(top, true); armSmoothSnap(epoch, state.deadlineAt)
           }
-        } else {
-          writeScrollTop(top, false)
-        }
+        } else writeScrollTop(top, false)
       }
       if (Math.abs(root.scrollTop - top) > 1) {
-        if (useSmooth && smoothSnapTimer === null) {
-          state.deadlineAt ??= performance.now() + SMOOTH_HARD_DEADLINE_MS
-          armSmoothSnap(epoch, state.deadlineAt)
-        }
+        if (useSmooth && smoothSnapTimer === null) { state.deadlineAt ??= performance.now() + SMOOTH_HARD_DEADLINE_MS; armSmoothSnap(epoch, state.deadlineAt) }
         return false
       }
-      if (estimated) {
-        if (writeFence?.smooth) writeScrollTop(top, false)
+      if (estimated || snappedFromSmooth) {
+        if (writeFence?.smooth || Math.abs(root.scrollTop - top) > 0.5) writeScrollTop(top, false)
         else props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
+        if (snappedFromSmooth) state = { ...state, behavior: "auto" }
         jumpPassCount += 1
-        if (jumpPassCount < MAX_JUMP_PASSES) {
-          scheduleFrame()
-          return false
-        }
+        if (jumpPassCount < MAX_JUMP_PASSES) { scheduleFrame(); return false }
       }
-      if (writeFence?.smooth) writeScrollTop(top, false)
+      if (writeFence?.smooth || Math.abs(root.scrollTop - top) > 0.5) writeScrollTop(top, false)
       clearSmoothSnapTimer()
       jumpPassCount = 0
       writeFence = null

@@ -210,6 +210,10 @@ describe("useStaggeredMobileInert", () => {
       expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
 
       act(flush)
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
+
+      act(flush)
       expect(screen.getByTestId("inert-state")).toHaveAttribute("data-rail", "true")
       expect(screen.getByTestId("inert-state")).toHaveAttribute("data-sidebar", "false")
 
