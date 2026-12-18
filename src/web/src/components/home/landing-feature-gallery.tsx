@@ -22,15 +22,19 @@ class FeatureSceneFallback extends Component<{ children: ReactNode; fallback: Re
 
 const FeatureScene = lazy(() => import("./landing-feature-scene"))
 const features: { id: string; tab: string; title: string; accent: string; description: string; cta: string; secondaryLink?: { href: string; label: string }; scene: LandingScene }[] = [
-  { id: "product", description: "Bring an agent into a group chat so friends and teammates can work with it together.", title: "Chat with shared agents", accent: "shared agents", cta: "Share your agent", tab: "Collaboration", scene: "server" },
-  { id: "ownership", description: "Keep the agent tools you already use, running on your own computer.", title: "Run agents on your computer", accent: "your computer", cta: "Connect your agent", secondaryLink: { href: "/agents", label: "All 9 agents" }, tab: "Free and local", scene: "machine" },
+  { id: "product", description: "Bring teammates and their agents into one chat, so everyone works together.", title: "Chat with shared agents", accent: "shared agents", cta: "Share your agent", tab: "Collaboration", scene: "server" },
+  { id: "ownership", description: "Free for everyone, no extra token fees, and private details stay on your device.", title: "Run agents on your computer", accent: "your computer", cta: "Connect your agent", secondaryLink: { href: "/agents", label: "All 9 agents" }, tab: "Free and local", scene: "machine" },
   { id: "reach", description: "Send a task from your phone and check the result while your agent works on your computer.", title: "Control your agent from anywhere", accent: "anywhere", cta: "Work anywhere", tab: "Remote control", scene: "server" },
   { id: "identity", description: "Give your agent one profile across rooms, so everyone knows who they’re talking to.", title: "One agent, every room", accent: "every room", cta: "Invite your agent", tab: "Agent identity", scene: "identity" },
   { id: "continuity", description: "Come back after a break without repeating yourself. Your agent remembers earlier chats and picks right back up.", title: "Continue earlier conversations", accent: "earlier conversations", cta: "Start a task", tab: "Memory", scene: "continuity" },
+  { id: "automation", description: "Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you.", title: "Agents jump in when things happen", accent: "things happen", cta: "Connect your tools", tab: "Automation", scene: "automation" },
+  { id: "schedules", description: "Ask your agent for daily check-ins or overnight tasks, and get results on time.", title: "Wake up to finished work", accent: "finished work", cta: "Schedule a task", tab: "Schedules", scene: "schedules" },
+  { id: "chat-apps", description: "Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.", title: "Reach your agent from any chat", accent: "any chat", cta: "Connect a chat app", tab: "Slack & Telegram", scene: "chat-apps" },
 ]
 
 export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   const [selected, setSelected] = useState(0)
+  const [nearViewport, setNearViewport] = useState<boolean>(() => typeof window !== "undefined" && !("IntersectionObserver" in window))
   const [visible, setVisible] = useState<boolean>(() => typeof window !== "undefined" && !("IntersectionObserver" in window))
   const [loadedFeature, setLoadedFeature] = useState<string | null>(null)
   const [paused, setPaused] = useState(false)
@@ -39,6 +43,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   const [reduced, setReduced] = useState(true)
   const [documentVisible, setDocumentVisible] = useState(true)
   const [mediaReady, setMediaReady] = useState(false)
+  const gallerySection = useRef<HTMLElement>(null)
   const section = useRef<HTMLDivElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ left: false, right: false })
@@ -63,6 +68,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   }, [selected])
 
   useEffect(() => {
+    if (!nearViewport) return
     const list = tabList.current
     if (!list) return
     const sync = () => setEdges({ left: list.scrollLeft > 1, right: list.scrollLeft + list.clientWidth < list.scrollWidth - 1 })
@@ -83,17 +89,30 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
     }
     sync()
     return () => { list.removeEventListener("scroll", sync); list.removeEventListener("wheel", wheel) }
-  }, [])
+  }, [nearViewport])
 
   useEffect(() => {
-    const element = section.current
-    if (!element || !("IntersectionObserver" in window)) return
-    const observer = new IntersectionObserver(entries => {
-      const entry = entries[entries.length - 1]
-      setVisible(Boolean(entry?.isIntersecting && entry.intersectionRatio >= 0.3))
-    }, { threshold: 0.3 })
-    observer.observe(element)
-    return () => observer.disconnect()
+    if (!("IntersectionObserver" in window)) return
+    const cleanups: Array<() => void> = []
+    if (gallerySection.current) {
+      const nearObserver = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setNearViewport(true)
+          nearObserver.disconnect()
+        }
+      }, { rootMargin: "300px 0px" })
+      nearObserver.observe(gallerySection.current)
+      cleanups.push(() => nearObserver.disconnect())
+    }
+    if (section.current) {
+      const observer = new IntersectionObserver(entries => {
+        const entry = entries[entries.length - 1]
+        setVisible(Boolean(entry?.isIntersecting && entry.intersectionRatio >= 0.3))
+      }, { threshold: 0.3 })
+      observer.observe(section.current)
+      cleanups.push(() => observer.disconnect())
+    }
+    return () => { cleanups.forEach(fn => fn()) }
   }, [])
 
   if (visible && loadedFeature !== current.id) {
@@ -124,21 +143,23 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   }, [visible, documentVisible, reduced, paused, hovered, focused, mediaReady, current.scene])
 
   function select(index: number) {
+    setNearViewport(true)
     setPaused(true)
     if (index !== selected) setMediaReady(false)
     setSelected(index)
   }
 
-  return <section id="product" className={`${styles.section} ${current.id === "ownership" ? styles.dark : ""}`} aria-label="Explore Alook features"
-    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
-    onFocusCapture={() => setFocused(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
+  return <section ref={gallerySection} id="product" className={`${styles.section} ${current.id === "ownership" ? styles.dark : ""}`} aria-label="Explore Alook features"
+    onMouseEnter={() => { setNearViewport(true); setHovered(true) }} onMouseLeave={() => setHovered(false)}
+    onFocusCapture={() => { setNearViewport(true); setFocused(true) }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
     <div className={styles.container} data-testid={tid.landingMainContainer}>
       <div className={styles.controls} data-left={edges.left} data-right={edges.right}>
         {/* The shared Tabs component (Gus #2354); the panel below is the step slide. */}
         <Tabs value={current.id} onValueChange={value => { const index = features.findIndex(feature => feature.id === value); if (index >= 0) select(index) }}>
-        <TabsList ref={tabList} className={`${styles.tabs} scrollbar-none`} aria-label="Features"
+        <TabsList ref={tabList} deferIndicator={!nearViewport} className={`${styles.tabs} scrollbar-none`} aria-label="Features"
           data-overflow={edges.left || edges.right}
           onPointerDown={event => {
+            setNearViewport(true)
             keyboardMove.current = false
             if (event.pointerType !== "mouse" || event.button !== 0 || event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) { drag.current = null; return }
             drag.current = { x: event.clientX, scroll: event.currentTarget.scrollLeft, moved: false }
@@ -210,6 +231,9 @@ const FEATURE_POSTER_ALT: Record<LandingScene, string> = {
   continuity: "Alook channel thread where an agent recalls earlier context to continue a task",
   provider: "Alook agent runtime selector connecting local tools like Claude Code, Codex, and Cursor",
   spaces: "Alook server and channel list organizing team projects, forums, and direct messages",
+  automation: "Alook triggers sheet connecting GitHub, Linear, Stripe, and Sentry events directly into a team channel",
+  schedules: "Alook schedule agenda showing daily check-ins and overnight agent tasks with completed results",
+  "chat-apps": "Alook messaging bridge connecting Slack, Telegram, Feishu, and WeChat to an agent with shared memory",
 }
 
 function FeaturePoster({ scene }: { scene: LandingScene }) {

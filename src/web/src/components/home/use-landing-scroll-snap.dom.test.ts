@@ -1,5 +1,7 @@
+import { createElement, useRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { attachLandingScrollSnap } from "./use-landing-scroll-snap"
+import { render } from "@/test/react-dom-harness"
+import { attachLandingScrollSnap, useLandingScrollSnap } from "./use-landing-scroll-snap"
 
 let y: number
 let clock: number
@@ -277,5 +279,20 @@ describe("hero <-> section 2 passive scroll snap", () => {
     frameAt(100)
     expect(frames.size).toBe(0)
     expect(y).toBe(1400)
+  })
+
+  it("defers useLandingScrollSnap attachment past initial mount effect so window.scrollY is not read synchronously during hydration", () => {
+    const scrollYSpy = vi.fn(() => y)
+    Object.defineProperty(window, "scrollY", { configurable: true, get: scrollYSpy })
+    function Harness() {
+      const ref = useRef<HTMLElement>(null)
+      useLandingScrollSnap(ref)
+      return createElement("main", { ref })
+    }
+    const view = render(createElement(Harness))
+    expect(scrollYSpy).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(0)
+    expect(scrollYSpy).toHaveBeenCalled()
+    view.unmount()
   })
 })

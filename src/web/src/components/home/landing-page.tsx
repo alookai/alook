@@ -5,8 +5,6 @@ import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
 
 import Image from "next/image"
-import Link from "next/link"
-import { ArrowRight, ChevronRight } from "lucide-react"
 import { useCallback, useRef, useState, type ReactNode } from "react"
 import { CHANGELOG_ENTRIES } from "@/lib/changelog"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
@@ -28,6 +26,7 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 import { LandingClosingCollage } from "./landing-closing-collage"
+import { LandingReleaseSection } from "./landing-release-section"
 import styles from "./landing-page.module.css"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import { tid } from "@/lib/community/testids"
@@ -70,163 +69,13 @@ type LandingPageShellProps = {
   }
 }
 
-function formatShortReleaseDate(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  })
-}
-
-function leadReleaseTitle(summary: string): string {
-  let depth = 0
-  for (let i = 0; i < summary.length; i++) {
-    const ch = summary[i]
-    if (ch === "(") depth++
-    else if (ch === ")" && depth > 0) depth--
-    else if (depth === 0 && (summary.startsWith(" + ", i) || summary.startsWith(", ", i))) {
-      return summary.slice(0, i).trim()
-    }
-  }
-  return summary.trim()
-}
-
 export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
-  const recentReleases = CHANGELOG_ENTRIES.slice(0, 5)
-  const releaseSection = recentReleases.length > 0 ? (
-    <section
-      aria-label="Recently shipped"
-      data-testid="landing-release-section"
-      className="bg-(--landing-section-bg) py-12"
-    >
-      <div className={styles.siteContainer}>
-        <div
-          className="grid gap-6 lg:grid-cols-12"
-          style={{ columnGap: "clamp(32px, 5vw, 72px)" }}
-        >
-          <div className="flex flex-col justify-start lg:col-span-5">
-            <p className="font-mono text-xs text-muted-foreground">Changelog</p>
-            <p
-              className="mt-2 text-balance text-foreground"
-              style={{
-                fontWeight: 800,
-                fontSize: "clamp(2.75rem, 5vw, 4.75rem)",
-                letterSpacing: "-0.035em",
-                lineHeight: 0.96,
-              }}
-            >
-              Recently <HandAccent>shipped</HandAccent>
-            </p>
-          </div>
-
-          <div className="min-w-0 lg:col-span-7">
-            <ul className="divide-y divide-border/70 border-y border-border/70">
-              {recentReleases.map((entry, index) => {
-                const leadTitle = leadReleaseTitle(entry.summary)
-                const extraCount = Math.max(0, entry.highlights.length - 1)
-                if (index === 0) {
-                  return (
-                    <li key={entry.version} className="py-6">
-                      <div className="flex items-baseline gap-4">
-                        <time
-                          dateTime={entry.date}
-                          className="w-14 shrink-0 font-mono text-xs font-medium text-foreground tabular-nums sm:text-sm"
-                        >
-                          {formatShortReleaseDate(entry.date)}
-                        </time>
-                        <div className="flex min-w-0 flex-1 flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-                          <Link
-                            href={`/changelog#${entry.version}`}
-                            prefetch={false}
-                            data-testid={`landing-release-card-${entry.version}`}
-                            className="group min-w-0 flex-1 rounded-lg text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
-                          >
-                            <span className="inline-flex items-baseline gap-2">
-                              <span className="font-mono text-sm font-bold tracking-tight text-foreground tabular-nums sm:text-base">
-                                {entry.version}
-                              </span>
-                              <span className="text-xs font-medium text-primary">Latest</span>
-                            </span>
-                            <span className="mt-1 block text-base font-semibold leading-snug">
-                              <span>{leadTitle}</span>
-                              {extraCount > 0 ? (
-                                <span className="whitespace-nowrap text-sm font-normal text-muted-foreground">
-                                  {" "}+{extraCount} more
-                                </span>
-                              ) : null}
-                            </span>
-                          </Link>
-                          <Link
-                            href="/download"
-                            prefetch={false}
-                            data-variant="default"
-                            data-testid="landing-release-featured"
-                            className={cn(buttonVariants({ size: "sm" }), "shrink-0 gap-1.5")}
-                          >
-                            <span>Try latest</span>
-                            <ArrowRight className="size-3.5" aria-hidden="true" />
-                          </Link>
-                        </div>
-                      </div>
-                    </li>
-                  )
-                }
-                return (
-                  <li key={entry.version}>
-                    <Link
-                      href={`/changelog#${entry.version}`}
-                      prefetch={false}
-                      data-testid={`landing-release-card-${entry.version}`}
-                      className="group flex min-h-11 items-baseline gap-4 rounded-lg py-4 text-sm text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
-                    >
-                      <time
-                        dateTime={entry.date}
-                        className="w-14 shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:text-sm"
-                      >
-                        {formatShortReleaseDate(entry.date)}
-                      </time>
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2">
-                          <span className="font-medium">{leadTitle}</span>
-                          {extraCount > 0 ? (
-                            <span className="whitespace-nowrap text-muted-foreground">
-                              {" "}+{extraCount} more
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="mt-1 block font-mono text-xs text-muted-foreground tabular-nums sm:hidden">
-                          {entry.version}
-                        </span>
-                      </span>
-                      <span className="hidden w-16 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">
-                        {entry.version}
-                      </span>
-                      <ChevronRight
-                        className="size-4 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                        aria-hidden="true"
-                      />
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-            <Link
-              href="/changelog"
-              prefetch={false}
-              data-testid="landing-release-explore-more"
-              className="group mt-6 -ml-3 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-primary transition-colors duration-150 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
-            >
-              <span>Explore more</span>
-              <ArrowRight
-                className="size-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                aria-hidden="true"
-              />
-            </Link>
-          </div>
-        </div>
-      </div>
-    </section>
-  ) : null
+  const releaseSection = (
+    <LandingReleaseSection
+      entries={CHANGELOG_ENTRIES}
+      containerClassName={styles.siteContainer}
+    />
+  )
 
   return (
     <LandingPageShell

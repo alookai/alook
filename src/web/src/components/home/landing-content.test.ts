@@ -70,6 +70,9 @@ describe("landing content contract", () => {
       "spaces",
       "provider",
       "machine",
+      "automation",
+      "schedules",
+      "chat-apps",
     ])
     expect(LANDING_GALLERY.every((story) => !("description" in story))).toBe(true)
     expect(LANDING_MACHINE_INTRO).toContain("computer stays online")
@@ -91,7 +94,7 @@ describe("landing content contract", () => {
     expect(LANDING_AGENT).toMatchObject({ name: "Alli", handle: "Alli#8145" })
     expect(LANDING_CONTINUITY).toMatchObject({
       kicker: "Keep the context",
-      headline: "Pick up where you left off.",
+      headline: "Pick up where you left off",
     })
     expect(LANDING_CONTINUITY.description).toBe(
       "Your agent uses earlier conversations and saved notes to check with teammates and bring back an update.",

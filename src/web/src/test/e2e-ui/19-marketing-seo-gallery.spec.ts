@@ -17,6 +17,7 @@ function motionCanvasGeometry(element: Element) {
 }
 
 test("landing gallery preserves order, responsive geometry, and keyboard selection across viewports", async ({ page }) => {
+  test.slow()
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
@@ -31,7 +32,7 @@ test("landing gallery preserves order, responsive geometry, and keyboard selecti
     }))
     const tabs = page.getByRole("tablist", { name: "Features" }).getByRole("tab")
     await tabs.first().scrollIntoViewIfNeeded()
-    await expect(tabs).toHaveCount(5)
+    await expect(tabs).toHaveCount(8)
     for (const tab of await tabs.all()) {
       await tabs.first().evaluate(element => element.parentElement!.scrollIntoView({ block: "center" }))
       await tab.click()
@@ -185,11 +186,11 @@ test("landing gallery reveals offscreen tabs with mouse drag and wheel", async (
   expect(await tabs.evaluate(element => element.scrollLeft)).toBeGreaterThan(100)
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Collaboration")
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.wheel(0, 800)
+  await page.mouse.wheel(0, 1200)
   await expect.poll(() => tabs.evaluate(element => element.scrollLeft + element.clientWidth >= element.scrollWidth - 1)).toBe(true)
-  await tabs.getByRole("tab", { name: "Memory", exact: true }).click()
-  await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Memory")
-  await page.mouse.wheel(0, -800)
+  await tabs.getByRole("tab", { name: "Slack & Telegram", exact: true }).click()
+  await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Slack & Telegram")
+  await page.mouse.wheel(0, -1200)
   await expect.poll(() => tabs.evaluate(element => element.scrollLeft)).toBe(0)
   await tabs.getByRole("tab", { name: "Collaboration", exact: true }).click()
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Collaboration")

@@ -22,6 +22,7 @@ import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { DmHero } from "@/components/community/channels/dm/dm-hero"
+import { GroupDmHeader, GroupDmHero } from "@/components/community/channels/dm/group-dm-chrome"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { Composer } from "@/components/community/messages/composer/composer"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
@@ -57,7 +58,7 @@ import { LandingShellBotAnnotation } from "./landing-shell-bot-annotation"
 import { LandingWorkspaceSkeleton } from "./landing-workspace-skeleton"
 import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider, resolveServerThemeScope, useShellThemeScope } from "@/lib/theme/theme-scope"
-import styles from "./landing-interactive-shell.module.css"
+import styles from "./landing-interactive-demo-frame.module.css"
 
 const WorkspaceHome = dynamic(() => import("./landing-workspace-home").then((module) => module.WorkspaceHome), {
   loading: () => <LandingWorkspaceSkeleton />,
@@ -144,6 +145,11 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const activeGroup = categories.find((item) => item.channels.some((room) => room.id === conversation))
   const channel = activeGroup?.channels.find((item) => item.id === conversation)
   const dm = DEMO_DMS.find((item) => item.id === conversation) ?? DEMO_DMS[0]
+  const isGroupDm = direct && dm.kind === "group_dm"
+  const groupMemberCount = dm.memberCount ?? dm.memberPreviews?.length ?? 0
+  const activeMembers = isGroupDm
+    ? members.filter((member) => dm.memberPreviews?.some((preview) => preview.id === member.userId))
+    : members
   const displayWorkThreads = useMemo(() => stampDemoWorkThreads(workThreads, clientNowMs), [clientNowMs, workThreads])
   const activeWorkThread = displayWorkThreads.find((item) => item.channelId === activeWorkThreadId) ?? displayWorkThreads[0]!
   const activeWorkProject = activeWorkThread.projectId ? DEMO_WORK_PROJECTS.find((project) => project.id === activeWorkThread.projectId) ?? null : null
@@ -286,7 +292,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const sidebar = isWorkbench
     ? <WorkThreadsSidebarView projects={DEMO_WORK_PROJECTS} threads={displayWorkThreads} machines={DEMO_WORK_MACHINES} activeChannelId={activeWorkThread.channelId} unreadChannelIds={workUnreadIds} onSelectThread={openWorkThread} />
     : homePage
-      ? <DmSidebar dms={DEMO_DMS} activeDm={direct ? conversation : null} onPickDm={pickDm} onShowFriends={() => showHome("friends")} onShowBots={() => showHome("bots")} onShowMachines={() => showHome("machines")} friendsActive={homePage === "friends"} botsActive={homePage === "bots"} machinesActive={homePage === "machines"} />
+      ? <DmSidebar dms={DEMO_DMS} activeDm={direct ? conversation : null} onPickDm={pickDm} onShowFriends={() => showHome("friends")} onShowBots={() => showHome("bots")} onShowMachines={() => showHome("machines")} onNewFriend={() => showHome("friends")} onNewBot={() => showHome("bots")} friendsActive={homePage === "friends"} botsActive={homePage === "bots"} machinesActive={homePage === "machines"} />
       : <ChannelSidebarTreeOwner key={serverId} scopeKey={`landing:${serverId}`} categories={categories.map((group) => ({ ...group, channels: group.channels.map((item) => ({ ...item, active: item.id === conversation, unread: (unread[item.id] ?? 0) > 0 })) }))} serverName={server.name} activeChannel={conversation} setActiveChannel={pickConversation} isAdmin={false} currentUserId="demo-gus" />
 
   const workIsActive = isWorkThreadActiveStatus(activeWorkThread.status)
@@ -328,19 +334,33 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     </main>
   </>
 
+  const groupDmChrome = {
+    displayName: dm.name,
+    memberCount: groupMemberCount,
+    memberPreviews: dm.memberPreviews ?? [],
+    rightPanel: membersOpen ? ("members" as const) : null,
+    toggleRightPanel: () => setMembersOpen((open) => !open),
+  }
+
   const conversationView = <>
-    {direct ? <DmHeader dm={dm} titleAs="div" onBack={() => setSurface("list")} /> : <ChannelHeader channel={channel?.name ?? "general"} rightPanel={membersOpen ? "members" : null} onToggle={() => setMembersOpen((open) => !open)} mobileBack={() => setSurface("list")} tools={{ threads: false, pinned: false }} notifLevel={notification} onSetNotifLevel={setNotification} onLeave={activeGroup?.private ? () => { const fallback = categories[0]?.channels[0]?.id ?? "demo-general"; setLeftChannelIds((ids) => [...ids, conversation]); setConversation(fallback); if (breakpoint === "mobile") setSurface("list") } : undefined} />}
+    {isGroupDm ? (
+      <GroupDmHeader group={groupDmChrome} notifLevel={notification === "Use Server Default" ? "All Messages" : notification} onSetNotifLevel={setNotification} onBack={() => setSurface("list")} showThreadsTool={false} />
+    ) : direct ? (
+      <DmHeader dm={dm} titleAs="div" onBack={() => setSurface("list")} />
+    ) : (
+      <ChannelHeader channel={channel?.name ?? "general"} rightPanel={membersOpen ? "members" : null} onToggle={() => setMembersOpen((open) => !open)} mobileBack={() => setSurface("list")} tools={{ threads: false, pinned: false }} notifLevel={notification} onSetNotifLevel={setNotification} onLeave={activeGroup?.private ? () => { const fallback = categories[0]?.channels[0]?.id ?? "demo-general"; setLeftChannelIds((ids) => [...ids, conversation]); setConversation(fallback); if (breakpoint === "mobile") setSurface("list") } : undefined} />
+    )}
     <main data-slot="community-conversation-surface" className={`${styles.messageSurface} flex min-h-0 flex-1 flex-col`}>
       <ConversationFooterSlotProvider>
         <MessageList key={conversation} channel={direct ? dm.name : channel?.name ?? "general"} variant={direct ? "dm" : "channel"} messages={allRows} typingUsers={conversation === "demo-general" ? ["Alli"] : []}
-          hero={direct ? <DmHero dm={dm} onOpenProfile={openProfile} /> : undefined}
+          hero={isGroupDm ? <GroupDmHero group={groupDmChrome} /> : direct ? <DmHero dm={dm} onOpenProfile={openProfile} /> : undefined}
           newDividerBefore={DEMO_UNREADS[conversation] ? DEMO_MESSAGES[conversation].at(-DEMO_UNREADS[conversation])?.id : undefined} initialPositionMessageId={pending ? allRows[0]?.id : undefined} historyStartKnown
           onScrollRoot={setScrollRoot} unreadCount={pending} onJumpToPresent={catchUp} presentVersion={presentVersion} localSubmitVersion={submitVersion} viewerUserId="demo-gus"
           onOpenProfile={openProfile} onOpenThread={(id) => setThread(allRows.find((row) => row.id === id) ?? null)} onCreateThread={(id) => setThread(allRows.find((row) => row.id === id) ?? null)}
           onReply={(id) => setReply(allRows.find((row) => row.id === id) ?? null)} resolveUserName={(id) => DEMO_PROFILES.get(id)?.name ?? "Member"}
           onToggleReaction={(id, emoji) => setMessages((current) => ({ ...current, [conversation]: current[conversation].map((row) => row.id === id ? { ...row, reactions: applyMessageReaction(row.reactions, emoji, "demo-gus", !row.reactions?.some((reaction) => reaction.emoji === emoji && reaction.me), "demo-gus") } : row) }))}
           onMark={(id) => { const row = allRows.find((row) => row.id === id); if (row) setMarked((items) => items.some((item) => item.m.id === id) ? items.filter((item) => item.m.id !== id) : [...items, { id, server: server.name, serverId, channel: channel?.name ?? dm.name, channelId: conversation, m: row }]) }} />
-        <ConversationFooterShell><Composer key={conversation} channel={direct ? dm.name : channel?.name ?? "general"} context={direct ? "dm" : "channel"} members={members} sendContract="accepted" onAcceptSend={send} autoFocus={false}
+        <ConversationFooterShell><Composer key={conversation} channel={direct ? dm.name : channel?.name ?? "general"} context={direct ? "dm" : "channel"} members={activeMembers} sendContract="accepted" onAcceptSend={send} autoFocus={false}
           replyingTo={reply ? { authorId: reply.authorId, authorName: DEMO_PROFILES.get(reply.authorId ?? "")?.name ?? "", text: reply.content ?? "" } : undefined} onCancelReply={() => setReply(null)} /></ConversationFooterShell>
       </ConversationFooterSlotProvider>
     </main>
@@ -374,7 +394,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
       {profile && <ProfileCard key={profile.id} data={profileData(profile.id)} secondaryCard={DEMO_PROFILES.get(profile.id)?.kind === "bot" ? <LandingBotLog key={profile.id} botId={profile.id} /> : undefined} x={profile.x} y={profile.y} bp={breakpoint} onClose={() => setProfile(null)} canMessage={profile.id !== "demo-gus"}
         onMessage={(id, text) => { messagePerson(id); if (text.trim()) setMessages((items) => { const target = DEMO_DMS.find((item) => item.userId === id)?.id ?? `demo-dm-${id.slice(5)}`; return { ...items, [target]: [...(items[target] ?? []), { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", content: text, createdAt: new Date().toISOString() }] } }); setProfile(null) }}
         onOpenOwnerProfile={(owner) => setProfile({ ...profile, id: owner.id })} />}
-      <Sheet open={membersOpen} onOpenChange={setMembersOpen}><SheetContent><SheetHeader><SheetTitle>Members</SheetTitle></SheetHeader><MemberList members={members} onOpenProfile={openProfile} /></SheetContent></Sheet>
+      <Sheet open={membersOpen} onOpenChange={setMembersOpen}><SheetContent><SheetHeader><SheetTitle>Members</SheetTitle></SheetHeader><MemberList members={activeMembers} onOpenProfile={openProfile} /></SheetContent></Sheet>
       <Sheet open={!!thread} onOpenChange={(open) => { if (!open) setThread(null) }}><SheetContent className="flex flex-col p-0"><SheetHeader className="p-4"><SheetTitle>Thread</SheetTitle></SheetHeader>{thread && <ConversationFooterSlotProvider><MessageList channel="Thread" kind="thread" messages={[thread, ...(threadMessages[thread.id] ?? [])]} onOpenThread={() => {}} onOpenProfile={openProfile} viewerUserId="demo-gus" /><ConversationFooterShell><Composer channel="Thread" context="channel" members={members} sendContract="accepted" autoFocus={false} onAcceptSend={(text) => { if (!text.trim()) return false; setThreadMessages((items) => ({ ...items, [thread.id]: [...(items[thread.id] ?? []), { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", content: text, createdAt: new Date().toISOString() }] })); return true }} /></ConversationFooterShell></ConversationFooterSlotProvider>}</SheetContent></Sheet>
     </ThemeScopeProvider>} />
 }

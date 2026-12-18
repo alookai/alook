@@ -25,10 +25,12 @@
 @source "../components/community/official-server-badge.tsx";
 @source "../components/community/presence-status.tsx";
 @source "../components/community/server-icon.tsx";
+@source "../components/community/bots/bot-active-summary.tsx";
 @source "../components/community/bots/bot-card-view.tsx";
 @source "../components/community/bots/bot-form-fields.tsx";
 @source "../components/community/bots/bot-runtime-fields.tsx";
 @source "../components/community/bots/bot-select-menu.tsx";
+@source "../components/community/bots/bot-triggers-list-panel.tsx";
 @source "../components/community/bots/model-field.tsx";
 @source "../components/community/bots/reasoning-effort-field.tsx";
 @source "../components/community/bots/webhook-provider-icon.tsx";
@@ -97,6 +99,9 @@
 @source "../components/community/onboarding-tiles/connect-tile.tsx";
 @source "../components/community/onboarding-tiles/tile-defs.tsx";
 @source "../components/community/pages/page-loading-overlay.tsx";
+@source "../components/community/schedule/schedule-actor.tsx";
+@source "../components/community/schedule/schedule-agenda-view.tsx";
+@source "../components/community/schedule/schedule-status.tsx";
 @source "../components/community/settings/create-dialog-shell.tsx";
 @source "../components/community/shell/community-navigation-link.tsx";
 @source "../components/community/shell/community-preview-navigation.tsx";

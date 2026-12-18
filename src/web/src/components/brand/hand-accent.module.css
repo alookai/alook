@@ -6,7 +6,9 @@
   font-weight: 700;
   letter-spacing: 0;
   line-height: 0.9;
-  /* A hand-drawn word sits a touch off the baseline, like a margin note. */
+  /* A hand-drawn word sits a touch off the baseline, like a margin note.
+   * Trailing padding clears Caveat's right-slanted terminal overhang before upright text or punctuation. */
+  padding-inline-end: 0.15em;
   transform: rotate(-1.5deg) translateY(0.02em);
   transform-origin: 0 70%;
 }

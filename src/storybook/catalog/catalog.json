@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 451,
+    "composition": 454,
     "environment": 25,
     "direct": 202,
     "nonvisual": 32
@@ -2639,6 +2639,24 @@
       "reason": "Shared Trigger UI primitives reused by both BotWebhooksSheet and BotTriggerRequestCard."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-triggers-list-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTriggerHistoryList",
+        "BotTriggersListPanel",
+        "TriggerRowIconAction",
+        "TriggerStatusBadge"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Activity and memberships > Triggers"
+        }
+      ],
+      "reason": "Pure presentational trigger list and delivery history panel extracted from BotWebhooksSheet and reused by the lazy landing shell motion scenes."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-webhook-filter-fields.tsx",
       "application": "Web",
       "candidates": [
@@ -2665,10 +2683,8 @@
         "CredentialsReveal",
         "ImPairingPanel",
         "ImPairingSection",
-        "StatusDotLabel",
         "TriggerForm",
         "TriggerHistoryPanel",
-        "TriggerStatusBadge",
         "WeChatQrPanel"
       ],
       "kind": "composition",
@@ -8320,6 +8336,23 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/home/landing-release-section.tsx",
+      "application": "Web",
+      "candidates": [
+        "LandingReleaseHeatmap",
+        "LandingReleaseSection",
+        "ReleaseRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Original current homepage; scroll to the Recently shipped release heatmap and changelog list section"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/home/landing-shell-bot-annotation.tsx",
       "application": "Web",
       "candidates": [
@@ -8343,6 +8376,7 @@
         "IdentityScene",
         "LandingMobileChatMotion",
         "LandingShellMotion",
+        "LazyLandingTier1Scene",
         "MachineScene",
         "OverviewComposer",
         "OverviewTypingAccessory",
@@ -8399,6 +8433,24 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/landing-tier1-scenes.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentSetupDmView",
+        "BotTriggersScene",
+        "LandingTier1Scene",
+        "SchedulesScene"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Original current homepage; scroll to the feature gallery section and switch to Automation, Schedules, or Chat apps"
+        }
+      ],
+      "reason": "Lazy-loaded feature gallery scenes extracted from landing-shell-motion.tsx and composed inside the homepage feature gallery."
     },
     {
       "source": "src/web/src/components/home/landing-use-cases.tsx",

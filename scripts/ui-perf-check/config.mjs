@@ -162,7 +162,6 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/components/community/shell/quick-switcher-dialog.module.css::.keycap::box-shadow,filter',
       'src/web/src/components/download/download-page.module.css::.platform summary::after::box-shadow',
       'src/web/src/components/download/download-page.module.css::.unavailable, .store::box-shadow',
-      'src/web/src/components/home/landing-interactive-shell.module.css::.botAnnotation::filter',
       'src/web/src/components/home/landing-page.module.css::.collagePiece::filter',
       'src/web/src/components/home/landing-page.module.css::.faqMarker::box-shadow',
       'src/web/src/components/home/landing-page.module.css::.footerPlate::box-shadow',

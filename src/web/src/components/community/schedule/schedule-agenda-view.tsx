@@ -1,20 +1,18 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import { CalendarDays, Check } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
-import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import {
   formatAgendaDayLabel,
   formatOccurrenceTime,
   groupOccurrencesByDay,
   resolveOccurrenceAck,
 } from "./schedule-date"
-import { ScheduleAgendaInlineSkeleton } from "./schedule-skeleton"
 import {
   ScheduleBotDot,
   ScheduleRecurrenceBadge,
@@ -22,8 +20,14 @@ import {
   ScheduleSourceRefPill,
   ScheduleSourceStatusBadge,
 } from "./schedule-status"
-import type { ScheduleActor, ScheduleOccurrenceItem } from "./schedule-types"
-import styles from "./schedule.module.css"
+import type { ScheduleOccurrenceItem } from "./schedule-types"
+
+export type ScheduleAgendaMotionStyles = {
+  slideFromRight?: string
+  slideFromLeft?: string
+  todayDisc?: string
+  ledgerRow?: string
+}
 
 export function ScheduleLedgerEventBody({
   occurrence,
@@ -61,7 +65,7 @@ export function ScheduleLedgerEventBody({
       <div className="flex min-w-0 flex-col gap-1">
         <div className="text-sm leading-snug font-medium text-foreground">{event.title}</div>
         {event.description ? (
-          <p className={cn("line-clamp-2 text-xs leading-relaxed text-muted-foreground", constrainCopy && "max-w-[68ch]")}>
+          <p className={cn("line-clamp-2 text-xs leading-relaxed text-muted-foreground", constrainCopy && "max-w-2xl")}>
             {event.description}
           </p>
         ) : null}
@@ -71,8 +75,8 @@ export function ScheduleLedgerEventBody({
         <div
           data-schedule-ack-result="preview"
           className={cn(
-            "flex items-start gap-1.5 rounded-md border border-border/55 bg-muted/45 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5",
-            constrainCopy && "max-w-[68ch]",
+            "flex items-start gap-1.5 rounded-md border border-border/55 bg-muted/40 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5",
+            constrainCopy && "max-w-2xl",
           )}
         >
           <Check className="mt-0.5 size-3.5 shrink-0 text-approval-pass" aria-hidden />
@@ -104,14 +108,10 @@ export function ScheduleAgendaView({
   occurrences,
   selectedOccurrenceKey,
   onSelectOccurrence,
-  bots,
-  botsLoading = false,
-  selectedBot = null,
-  onAskBot,
-  askingBot = false,
-  onOpenBots,
-  onClearBotFilter,
+  loadingSkeleton,
+  emptyState,
   emptyLabel,
+  motionStyles,
 }: {
   rangeKey?: string
   direction?: -1 | 0 | 1
@@ -119,28 +119,24 @@ export function ScheduleAgendaView({
   occurrences: readonly ScheduleOccurrenceItem[]
   selectedOccurrenceKey: string | null
   onSelectOccurrence: (occurrence: ScheduleOccurrenceItem) => void
-  bots?: readonly ScheduleActor[]
-  botsLoading?: boolean
-  selectedBot?: ScheduleActor | null
-  onAskBot?: (botId: string, prompt?: string) => void
-  askingBot?: boolean
-  onOpenBots?: () => void
-  onClearBotFilter?: () => void
+  loadingSkeleton?: ReactNode
+  emptyState?: ReactNode
   emptyLabel?: string
+  motionStyles?: ScheduleAgendaMotionStyles
 }) {
   const now = useMemo(() => new Date(), [])
   const groups = useMemo(() => groupOccurrencesByDay(occurrences), [occurrences])
   const rangeMotionClass = direction > 0
-    ? styles.slideFromRight
+    ? motionStyles?.slideFromRight
     : direction < 0
-      ? styles.slideFromLeft
+      ? motionStyles?.slideFromLeft
       : undefined
 
   return (
     <ScrollArea className="min-h-0 flex-1 bg-background" contentClassName="flex min-h-full flex-col overflow-x-hidden">
       {refreshing ? (
         <div data-testid={tid.scheduleAgenda} className="flex flex-1 flex-col">
-          <ScheduleAgendaInlineSkeleton />
+          {loadingSkeleton ?? null}
         </div>
       ) : groups.length === 0 ? (
         <div
@@ -153,23 +149,14 @@ export function ScheduleAgendaView({
               <EmptyState icon={CalendarDays} label={emptyLabel} />
             </div>
           ) : (
-            <ScheduleEmptyCatalog
-              bots={bots ?? []}
-              botsLoading={botsLoading}
-              selectedBot={selectedBot}
-              onAskBot={onAskBot}
-              askingBot={askingBot}
-              onOpenBots={onOpenBots}
-              onClearBotFilter={onClearBotFilter}
-              includeEmptyTestId
-            />
+            emptyState ?? null
           )}
         </div>
       ) : (
         <div
           key={rangeKey ?? "agenda"}
           data-testid={tid.scheduleAgenda}
-          className={cn("flex flex-col divide-y divide-border/50 pb-6", rangeMotionClass)}
+          className={cn("flex flex-col divide-y divide-border/70 pb-6", rangeMotionClass)}
         >
           {groups.map((group) => {
             const heading = formatAgendaDayLabel(group.date, now)
@@ -184,7 +171,7 @@ export function ScheduleAgendaView({
                     className={cn(
                       "grid size-9 shrink-0 place-items-center rounded-full font-mono text-base font-semibold tabular-nums",
                       heading.isToday
-                        ? styles.todayDisc
+                        ? (motionStyles?.todayDisc ?? "bg-primary text-primary-foreground shadow-xs")
                         : "bg-muted text-foreground",
                     )}
                   >
@@ -224,10 +211,10 @@ export function ScheduleAgendaView({
                             }
                           }}
                           className={cn(
-                            styles.ledgerRow,
-                            "-mx-3 flex min-h-11 w-[calc(100%+1.5rem)] cursor-pointer flex-col gap-2 rounded-xl px-3 py-2.5 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-3",
-                            degraded && "bg-warning/6 hover:bg-warning/11",
-                            selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/65 ring-1 ring-ring/50",
+                            motionStyles?.ledgerRow ?? "transition-colors duration-150 ease-out motion-reduce:transition-none",
+                            "-mx-3 flex min-h-11 cursor-pointer flex-col gap-2 rounded-xl px-3 py-2.5 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-3",
+                            degraded && "bg-warning/5 hover:bg-warning/15",
+                            selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/60 ring-1 ring-ring",
                           )}
                         >
                           <ScheduleLedgerEventBody occurrence={occurrence} constrainCopy />

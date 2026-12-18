@@ -45,7 +45,7 @@
 }
 
 .landingHeroAccent {
-  margin-inline-end: 0.14em;
+  margin-inline-end: 0;
   font-size: 1.16em;
   white-space: nowrap;
 }
@@ -1395,6 +1395,8 @@
 
 main.page > .footer {
   padding-top: 64px;
+  margin-bottom: calc(-1 * var(--app-safe-area-bottom));
+  padding-bottom: var(--app-safe-area-bottom);
 }
 
 .footerLayout {
@@ -2421,11 +2423,12 @@ main.page > .footer {
 @media (max-width: 639px) {
   .footer {
     background: var(--landing-bg);
-    padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+    padding-bottom: max(24px, var(--app-safe-area-bottom));
   }
 
   main.page > .footer {
     background: var(--landing-section-bg);
+    padding-bottom: max(24px, var(--app-safe-area-bottom));
   }
 
   .footerWordmark {

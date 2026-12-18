@@ -50,6 +50,7 @@ const FORBIDDEN_STATIC_PACKAGES: readonly {
   { specifier: "react-easy-crop", reason: "Avatar cropper must not leak into `/`." },
   { specifier: "mermaid", reason: "Diagram runtime must not leak into `/`." },
   { specifier: "katex", reason: "Math renderer must not leak into `/`." },
+  { specifier: "@floating-ui", reason: "Floating UI runtime must stay isolated from `/` to prevent mobile hydration reflows." },
 ]
 
 const FORBIDDEN_INTERNAL_PREFIXES: readonly {
@@ -64,6 +65,8 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
   { prefix: "lib/community/notifications/desktop-system-notification.ts", reason: "Sign-out notification cleanup must be lazy-imported inside signOut." },
   { prefix: "lib/community/notifications/mobile-system-notification.ts", reason: "Mobile push cleanup must be lazy-imported inside signOut." },
   { prefix: "lib/community/messages/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
+  { prefix: "components/community/schedule/", reason: "Schedule UI must stay behind the lazy feature scene boundary." },
+  { prefix: "components/community/bots/", reason: "Bot Triggers & management UI must stay behind lazy boundaries." },
 ]
 
 // Baseline after PR #1631: 111 static internal modules (down from 319 on pre-fix main).

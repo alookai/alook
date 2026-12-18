@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest"
+import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { CHANGELOG_ENTRIES } from "@/lib/changelog"
+import {
+  LandingReleaseSection,
+  buildReleaseHeatmapWindow,
+} from "./landing-release-section"
+
+describe("30-day release heatmap and slide-in section", () => {
+  it("builds a deterministic 30-day UTC window anchored to entries[0].date", () => {
+    const windowData = buildReleaseHeatmapWindow(CHANGELOG_ENTRIES, 30)
+    expect(windowData.anchorDate).toBe(CHANGELOG_ENTRIES[0]!.date)
+    expect(windowData.days).toHaveLength(30)
+    expect(windowData.totalReleases).toBe(32)
+    expect(windowData.activeDays).toBe(21)
+
+    const levels = new Set(windowData.days.map((day) => day.level))
+    expect(levels).toEqual(new Set([0, 1, 2, 3]))
+
+    const surgeDay = windowData.days.find((day) => day.date === "2026-12-16")
+    expect(surgeDay).toMatchObject({
+      label: "Dec 16",
+      count: 3,
+      level: 3,
+      versions: ["v0.1.98", "v0.1.99", "v0.1.100"],
+    })
+  })
+
+  it("renders h2 heading, 30 Button keycaps, legend-only footer, and 5 latest ships in resting state", () => {
+    const { container } = render(
+      <LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />,
+    )
+
+    const section = screen.getByTestId("landing-release-section")
+    expect(section).toHaveAttribute("aria-label", "Recently shipped")
+    expect(section.getAttribute("id")).toBeNull()
+    expect(screen.getByRole("heading", { level: 2, name: /Recently shipped/i })).toBeVisible()
+
+    const heatmap = screen.getByTestId("landing-release-heatmap")
+    const cells = heatmap.querySelectorAll('button[data-slot="button"][data-date]')
+    expect(cells).toHaveLength(30)
+    expect(heatmap).toHaveTextContent("32")
+    expect(heatmap).toHaveTextContent("releases in 30 days")
+    expect(heatmap).toHaveTextContent("21 active days")
+    expect(heatmap).toHaveTextContent("Less")
+    expect(heatmap).toHaveTextContent("More")
+    expect(heatmap).not.toHaveTextContent("Nov 19")
+    expect(container.querySelector('[data-testid="landing-release-heatmap-readout"]')).toBeNull()
+
+    for (const entry of CHANGELOG_ENTRIES.slice(0, 5)) {
+      expect(screen.getByTestId(`landing-release-card-${entry.version}`)).toHaveAttribute(
+        "href",
+        `/changelog#${entry.version}`,
+      )
+    }
+    expect(screen.getByTestId("landing-release-featured")).toHaveAttribute("href", "/download")
+    expect(screen.getByTestId("landing-release-explore-more")).toHaveAttribute("href", "/changelog")
+  })
+
+  it("slides in selected day releases and restores focus via Back to latest, re-click, or Escape", () => {
+    const { container } = render(
+      <LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />,
+    )
+
+    const dec16 = container.querySelector<HTMLButtonElement>('button[data-date="2026-12-16"]')!
+    expect(dec16).not.toBeNull()
+
+    fireEvent.click(dec16)
+    expect(dec16).toHaveAttribute("aria-pressed", "true")
+    expect(dec16).toHaveAttribute("data-selected", "true")
+
+    const dayPanel = screen.getByTestId("landing-release-day-panel")
+    expect(dayPanel).toHaveTextContent("Dec 16")
+    expect(dayPanel).toHaveTextContent("3 releases")
+    expect(screen.getByTestId("landing-release-card-v0.1.100")).toBeVisible()
+    expect(screen.getByTestId("landing-release-card-v0.1.99")).toBeVisible()
+    expect(screen.getByTestId("landing-release-card-v0.1.98")).toBeVisible()
+    expect(screen.queryByTestId("landing-release-featured")).toBeNull()
+
+    const backButton = screen.getByTestId("landing-release-back-latest")
+    expect(backButton).toHaveAttribute("data-slot", "button")
+    fireEvent.click(backButton)
+    expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
+    expect(dec16).toHaveAttribute("aria-pressed", "false")
+    expect(document.activeElement).toBe(dec16)
+    expect(screen.getByTestId("landing-release-featured")).toBeVisible()
+
+    fireEvent.click(dec16)
+    expect(screen.getByTestId("landing-release-day-panel")).toBeVisible()
+    fireEvent.click(dec16)
+    expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
+
+    const emptyBtn = container.querySelector<HTMLButtonElement>('button[data-level="0"]')!
+    fireEvent.click(emptyBtn)
+    expect(screen.getByTestId("landing-release-day-panel")).toHaveTextContent("No releases shipped on")
+    fireEvent.keyDown(emptyBtn, { key: "Escape" })
+    expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
+  })
+})

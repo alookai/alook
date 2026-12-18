@@ -8,17 +8,29 @@ vi.mock("./landing-feature-scene", () => ({ default: ({ feature }: { feature: st
 vi.mock("@/lib/analytics", () => ({ trackLandingCtaClicked: vi.fn() }))
 let intersect: IntersectionObserverCallback
 let observedTarget: Element
+let intersectNear: IntersectionObserverCallback | undefined
+let observedNearTarget: Element | undefined
 let reduced = false
 const disconnect = vi.fn()
 
 beforeEach(() => {
   vi.useFakeTimers()
   reduced = false
+  intersectNear = undefined
+  observedNearTarget = undefined
   disconnect.mockClear()
   duration.mockReturnValue(1000)
   vi.stubGlobal("IntersectionObserver", class {
-    constructor(callback: IntersectionObserverCallback) { intersect = callback }
-    observe(target: Element) { observedTarget = target }
+    private isNear: boolean
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.isNear = Boolean(options?.rootMargin)
+      if (this.isNear) intersectNear = callback
+      else intersect = callback
+    }
+    observe(target: Element) {
+      if (this.isNear) observedNearTarget = target
+      else observedTarget = target
+    }
     disconnect = disconnect
   })
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
@@ -122,10 +134,10 @@ describe("feature gallery", () => {
     act(() => tab.focus())
     fireEvent.keyDown(tab, { key: "End" })
     await advance(50)
-    expect(screen.getByRole("tab", { name: "Memory" })).toHaveFocus()
-    expect(screen.getByRole("heading")).toHaveTextContent("Continue earlier conversations")
-    expect(screen.getByRole("link", { name: "Start a task" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Memory" }), { key: "ArrowRight" })
+    expect(screen.getByRole("tab", { name: "Slack & Telegram" })).toHaveFocus()
+    expect(screen.getByRole("heading")).toHaveTextContent("Reach your agent from any chat")
+    expect(screen.getByRole("link", { name: "Connect a chat app" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Slack & Telegram" }), { key: "ArrowRight" })
     await advance(50)
     expect(tab).toHaveFocus()
     await advance()
@@ -163,5 +175,49 @@ describe("feature gallery", () => {
     await show(false)
     await advance()
     expect(screen.getByTestId("active-feature")).toHaveTextContent("product")
+  })
+
+  it("defers the sliding TabsIndicator until near viewport or user interaction and renders updated Tier 1 descriptions", async () => {
+    const { container } = render(<LandingFeatureGallery isLoggedIn={false} />)
+    expect(container.querySelector('[data-slot="tabs-indicator"]')).toBeNull()
+    expect(screen.getByText("Bring teammates and their agents into one chat, so everyone works together.")).toBeInTheDocument()
+
+    await act(async () => {
+      intersectNear?.([{ target: observedNearTarget!, time: performance.now(), isIntersecting: true, intersectionRatio: 0.01 } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    expect(container.querySelector('[data-slot="tabs-indicator"]')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Free and local" }))
+    expect(screen.getByText("Free for everyone, no extra token fees, and private details stay on your device.")).toBeInTheDocument()
+  })
+
+  it("exposes all 8 Tier 1 feature tabs including Automation, Schedules, and Slack & Telegram with agent-first copy", async () => {
+    render(<LandingFeatureGallery isLoggedIn={false} />)
+    await show()
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Collaboration",
+      "Free and local",
+      "Remote control",
+      "Agent identity",
+      "Memory",
+      "Automation",
+      "Schedules",
+      "Slack & Telegram",
+    ])
+
+    fireEvent.click(screen.getByRole("tab", { name: "Automation" }))
+    expect(screen.getByRole("heading")).toHaveTextContent("Agents jump in when things happen")
+    expect(screen.getByText("Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you.")).toBeInTheDocument()
+    expect(screen.getByTestId("active-feature")).toHaveTextContent("automation")
+
+    fireEvent.click(screen.getByRole("tab", { name: "Schedules" }))
+    expect(screen.getByRole("heading")).toHaveTextContent("Wake up to finished work")
+    expect(screen.getByText("Ask your agent for daily check-ins or overnight tasks, and get results on time.")).toBeInTheDocument()
+    expect(screen.getByTestId("active-feature")).toHaveTextContent("schedules")
+
+    fireEvent.click(screen.getByRole("tab", { name: "Slack & Telegram" }))
+    expect(screen.getByRole("heading")).toHaveTextContent("Reach your agent from any chat")
+    expect(screen.getByText("Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.")).toBeInTheDocument()
+    expect(screen.getByTestId("active-feature")).toHaveTextContent("chat-apps")
   })
 })

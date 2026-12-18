@@ -3,15 +3,8 @@
 import "@/app/community-preview.css"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-} from "react"
+import dynamic from "next/dynamic"
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createPortal } from "react-dom"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
@@ -68,6 +61,8 @@ import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { useLandingMotionPlayback } from "./use-landing-motion-playback"
 
+const LazyLandingTier1Scene = dynamic(() => import("./landing-tier1-scenes"), { ssr: false })
+
 const SERVERS: NavigationServer[] = [
   { id: "gus", name: "Gus", initial: "G", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
 ]
@@ -103,61 +98,16 @@ const CHANNELS: Category[] = [
 
 const SPACE_CHANNELS: Record<LandingRoom, Category[]> = {
   work: [
-    {
-      id: "cat_work_public",
-      name: "Public",
-      channels: [
-        { id: "work-general", name: "general", active: true, unread: false, type: "text" },
-        { id: "work-design", name: "design-review", active: false, unread: false, type: "text" },
-      ],
-    },
-    {
-      id: "cat_work_private",
-      name: "Private",
-      private: true,
-      channels: [
-        { id: "work-launch", name: "launch-room", active: false, unread: false, type: "text" },
-        { id: "work-release", name: "release-notes", active: false, unread: false, type: "text" },
-      ],
-    },
+    { id: "cat_work_public", name: "Public", channels: [{ id: "work-general", name: "general", active: true, unread: false, type: "text" }, { id: "work-design", name: "design-review", active: false, unread: false, type: "text" }] },
+    { id: "cat_work_private", name: "Private", private: true, channels: [{ id: "work-launch", name: "launch-room", active: false, unread: false, type: "text" }, { id: "work-release", name: "release-notes", active: false, unread: false, type: "text" }] },
   ],
   life: [
-    {
-      id: "cat_life_public",
-      name: "Public",
-      channels: [
-        { id: "life-kitchen", name: "kitchen", active: true, unread: false, type: "text" },
-        { id: "life-photos", name: "photos", active: false, unread: false, type: "text" },
-      ],
-    },
-    {
-      id: "cat_life_private",
-      name: "Private",
-      private: true,
-      channels: [
-        { id: "life-plans", name: "family-plans", active: false, unread: false, type: "text" },
-        { id: "life-travel", name: "travel", active: false, unread: false, type: "text" },
-      ],
-    },
+    { id: "cat_life_public", name: "Public", channels: [{ id: "life-kitchen", name: "kitchen", active: true, unread: false, type: "text" }, { id: "life-photos", name: "photos", active: false, unread: false, type: "text" }] },
+    { id: "cat_life_private", name: "Private", private: true, channels: [{ id: "life-plans", name: "family-plans", active: false, unread: false, type: "text" }, { id: "life-travel", name: "travel", active: false, unread: false, type: "text" }] },
   ],
   play: [
-    {
-      id: "cat_play_public",
-      name: "Public",
-      channels: [
-        { id: "play-lobby", name: "lobby", active: true, unread: false, type: "text" },
-        { id: "play-clips", name: "clips", active: false, unread: false, type: "text" },
-      ],
-    },
-    {
-      id: "cat_play_private",
-      name: "Private",
-      private: true,
-      channels: [
-        { id: "play-party", name: "party-chat", active: false, unread: false, type: "text" },
-        { id: "play-strategy", name: "strategy", active: false, unread: false, type: "text" },
-      ],
-    },
+    { id: "cat_play_public", name: "Public", channels: [{ id: "play-lobby", name: "lobby", active: true, unread: false, type: "text" }, { id: "play-clips", name: "clips", active: false, unread: false, type: "text" }] },
+    { id: "cat_play_private", name: "Private", private: true, channels: [{ id: "play-party", name: "party-chat", active: false, unread: false, type: "text" }, { id: "play-strategy", name: "strategy", active: false, unread: false, type: "text" }] },
   ],
 }
 
@@ -578,7 +528,7 @@ function useTargetCursor(
 
     const sync = () => {
       const target = camera.querySelector<HTMLElement>(
-        `[data-motion-target="${targetId}"]`,
+        `[data-motion-target="${targetId}"], [data-testid="${targetId}"]`,
       )
       if (!target) {
         setCursor((current) =>
@@ -969,6 +919,17 @@ function PrototypeSceneContent({ scene, snapshot, machineIntroDescription, overv
   if (scene === "provider") return <ProviderScene snapshot={snapshot} />
   if (scene === "spaces") return <SpacesScene snapshot={snapshot} />
   if (scene === "identity") return <IdentityScene snapshot={snapshot} />
+  if (scene === "automation" || scene === "schedules" || scene === "chat-apps") {
+    return (
+      <LazyLandingTier1Scene
+        scene={scene}
+        snapshot={snapshot}
+        dm={DMS[0]}
+        composer={<PrototypeComposer snapshot={snapshot} target="agent-setup-composer" placeholder="Message @Alli" />}
+        renderSheet={(label, open, children) => <PrototypeSheet label={label} open={open}>{children}</PrototypeSheet>}
+      />
+    )
+  }
   return <ContinuityScene snapshot={snapshot} />
 }
 
@@ -1061,7 +1022,7 @@ function PrototypeUserBar({
         breakpoint="desktop"
         user={{ id: "gus", name: "Gus", avatar: userAvatar ?? LANDING_HUMAN_AVATARS.gus, runningBotCount: 1 }}
         onEditProfile={() => {}}
-        inbox={scene === "continuity" || scene === "server" || scene === "machine" ? <span /> : undefined}
+        inbox={scene === "continuity" || scene === "server" || scene === "machine" || scene === "automation" || scene === "schedules" || scene === "chat-apps" ? <span /> : undefined}
         hasUnread={hasUnread}
         inboxOpen={false}
         onInboxOpenChange={() => {}}
@@ -1194,15 +1155,27 @@ function PrototypeDmSidebar({
   const sidebarRef = useRef<HTMLDivElement>(null)
   const dmOpen =
     (scene === "provider" && snapshot.beat >= 6) ||
-    (scene === "continuity" && snapshot.beat < 5)
+    (scene === "continuity" && snapshot.beat < 5) ||
+    ((scene === "automation" || scene === "chat-apps") && snapshot.beat < 4) ||
+    (scene === "schedules" && snapshot.beat < 3)
 
   useLayoutEffect(() => {
     const row = sidebarRef.current?.querySelector<HTMLElement>(
       `[data-testid="${tid.dmRow("dm-alli")}"]`,
     )
+    const botsRow = sidebarRef.current?.querySelector<HTMLElement>(
+      'a[href="/c/me/bots"]',
+    )
+    const scheduleRow = sidebarRef.current?.querySelector<HTMLElement>(
+      `[data-testid="${tid.scheduleShortcut}"]`,
+    )
     row?.setAttribute("data-motion-target", "dm-alli")
+    botsRow?.setAttribute("data-motion-target", "my-bots-shortcut")
+    scheduleRow?.setAttribute("data-motion-target", "schedule-shortcut")
     return () => {
       row?.removeAttribute("data-motion-target")
+      botsRow?.removeAttribute("data-motion-target")
+      scheduleRow?.removeAttribute("data-motion-target")
     }
   }, [])
 
@@ -1215,8 +1188,13 @@ function PrototypeDmSidebar({
         onShowFriends={() => {}}
         onShowMachines={() => {}}
         onShowBots={() => {}}
+        onShowSchedule={() => {}}
         machinesActive={scene === "machine"}
-        botsActive={scene === "provider" && !dmOpen && !activeDm}
+        botsActive={
+          (scene === "provider" && !dmOpen && !activeDm) ||
+          ((scene === "automation" || scene === "chat-apps") && !dmOpen)
+        }
+        scheduleActive={scene === "schedules" && !dmOpen}
       />
     </div>
   )
@@ -1483,7 +1461,7 @@ export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLi
       className={styles.inviteSurface}
     >
       <header className="border-b border-border/50 px-4 py-3">
-        <div className="truncate font-heading text-sm font-semibold leading-[1.2] tracking-[-0.015em]">
+        <div className="truncate font-heading text-sm font-semibold leading-snug tracking-tight">
           Invite friends to {serverName}
         </div>
       </header>
@@ -1606,7 +1584,7 @@ function MachineScene({
               </div>
             </div>
             <div className="flex flex-col gap-1">
-              <div className="font-heading text-lg font-medium leading-[1.2] tracking-[-0.015em] text-foreground">
+              <div className="font-heading text-lg font-medium leading-snug tracking-tight text-foreground">
                 No machines yet
               </div>
               <p className="max-w-md text-sm text-muted-foreground">
@@ -1637,7 +1615,7 @@ function MachineScene({
         >
           <header className="flex items-center justify-between">
             <div>
-              <div className="font-heading text-xl font-medium leading-[1.15] tracking-[-0.015em] text-foreground">
+              <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
                 Machines
               </div>
               <p className="text-sm text-muted-foreground">
@@ -1658,7 +1636,7 @@ function MachineScene({
 
       <PrototypeSheet label="Connect a machine" open={pairOpen}>
         <SheetHeader>
-          <div className="font-heading text-lg leading-tight font-semibold tracking-[-0.015em]">
+          <div className="font-heading text-lg leading-tight font-semibold tracking-tight">
             Connect a machine
           </div>
         </SheetHeader>
@@ -1725,7 +1703,7 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
           className={`${styles.stateLayer} flex min-w-0 flex-col gap-6 overflow-hidden p-6`}
         >
           <header>
-            <div className="font-heading text-xl font-medium leading-[1.15] tracking-[-0.015em] text-foreground">
+            <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
               My Bots
             </div>
           </header>
@@ -1772,7 +1750,7 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
 
       <PrototypeSheet label="Edit Alli" open={sheetOpen}>
         <SheetHeader>
-          <div className="font-heading text-lg leading-tight font-semibold tracking-[-0.015em]">Edit Alli</div>
+          <div className="font-heading text-lg leading-tight font-semibold tracking-tight">Edit Alli</div>
         </SheetHeader>
         <SheetBody ref={sheetBodyRef} className="flex flex-col gap-6">
           <BotFormFields

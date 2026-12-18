@@ -90,7 +90,7 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
     hero: MULTIPLAYER_AI_HERO,
     demoHeading: {
       lead: "One shared room.",
-      accent: "Humans and AI together.",
+      accent: "Humans and AI together",
     },
     values: MULTIPLAYER_AI_VALUES,
     priorityTestimonialHandles: MULTIPLAYER_AI_PRIORITY_TESTIMONIAL_HANDLES,
@@ -123,7 +123,7 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
     },
     demoHeading: {
       lead: "One group chat.",
-      accent: "Everyone and AI inside.",
+      accent: "Everyone and AI inside",
     },
     values: [
       {
@@ -206,7 +206,7 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
     },
     demoHeading: {
       lead: "Your Claude in the room.",
-      accent: "Your team right beside it.",
+      accent: "Your team right beside it",
     },
     values: [
       {

@@ -74,7 +74,7 @@ describe("MultiplayerAiPage render", () => {
       ])
 
       expect(doc.querySelector("#workspace-heading")?.textContent).toContain("One shared room.")
-      expect(doc.querySelector("#workspace-heading")?.textContent).toContain("Humans and AI together.")
+      expect(doc.querySelector("#workspace-heading")?.textContent).toContain("Humans and AI together")
       expect(doc.querySelector("#use-cases")).toBeNull()
 
       const valueTitles = Array.from(doc.querySelectorAll('[data-testid^="landing-value-"] h2')).map(h => h.textContent)

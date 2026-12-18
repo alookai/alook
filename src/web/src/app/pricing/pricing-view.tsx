@@ -139,7 +139,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     </section>
 
     <section className={styles.includedSection} aria-labelledby="pricing-included-title">
-      <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent>.</h2>
+      <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent></h2>
       <p className={styles.includedSubline}>Zero per-seat fees. Zero token markup.</p>
       <ul className={styles.includedGrid}>
         <li className={`${styles.includedItem} stagger-enter`}>
@@ -162,7 +162,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     </section>
 
     <section className={styles.faq} aria-labelledby="pricing-faq-title">
-      <h2 id="pricing-faq-title">Questions, <HandAccent>answered</HandAccent>.</h2>
+      <h2 id="pricing-faq-title">Questions, <HandAccent>answered</HandAccent></h2>
       <dl className={styles.faqGrid}>
         {PRICING_FAQS.map((item) => {
           const suffix = "linkHref" in item ? ` Read ${item.linkLabel}.` : null

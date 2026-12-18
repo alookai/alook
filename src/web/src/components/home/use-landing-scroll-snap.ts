@@ -20,7 +20,14 @@ export function landingScrollTop(target: HTMLElement) {
 
 export function useLandingScrollSnap(root: RefObject<HTMLElement | null>) {
   useEffect(() => {
-    if (root.current) return attachLandingScrollSnap(root.current)
+    let cleanup: (() => void) | undefined
+    const timer = window.setTimeout(() => {
+      if (root.current) cleanup = attachLandingScrollSnap(root.current)
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      cleanup?.()
+    }
   }, [root])
 }
 

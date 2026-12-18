@@ -41,9 +41,11 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = "default",
+  deferIndicator = false,
   children,
   ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+}: TabsPrimitive.List.Props &
+  VariantProps<typeof tabsListVariants> & { deferIndicator?: boolean }) {
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
@@ -53,7 +55,9 @@ function TabsList({
     >
       {/* Render the sliding indicator before tab triggers so natural paint order
           always keeps the indicator beneath tab labels across compositors. */}
-      <TabsPrimitive.Indicator data-slot="tabs-indicator" className="pointer-events-none z-0 hidden" />
+      {!deferIndicator && (
+        <TabsPrimitive.Indicator data-slot="tabs-indicator" className="pointer-events-none z-0 hidden" />
+      )}
       {children}
     </TabsPrimitive.List>
   )

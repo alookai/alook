@@ -3,13 +3,12 @@
 import { Component, createRef, type ReactNode } from "react"
 
 type Props = { step: string; order: number; children: ReactNode; className?: string; testId?: string }
-type Snapshot = { previous: HTMLElement | null; forward: boolean; restoreFocus: boolean } | null
+type Snapshot = { previous: HTMLElement | null; fromHeight: number; forward: boolean; restoreFocus: boolean } | null
 
 export class StepSlide extends Component<Props> {
   private viewport = createRef<HTMLDivElement>()
   private content = createRef<HTMLDivElement>()
   private cleanup: (() => void) | undefined
-  private observer: ResizeObserver | undefined
   private resizeAnimation: Animation | undefined
   private resizeFrame: number | undefined
   private stopResize = () => {
@@ -17,26 +16,22 @@ export class StepSlide extends Component<Props> {
     this.resizeAnimation = undefined
     if (this.resizeFrame !== undefined) cancelAnimationFrame(this.resizeFrame)
     this.resizeFrame = undefined
+    if (this.viewport.current) this.viewport.current.style.height = ""
   }
-  private targetHeight: number | undefined
   private motion: MediaQueryList | undefined
   private reduceMotion = () => {
     if (this.motion?.matches) this.stopResize()
   }
 
-  private resize = () => {
+  private animateHeight = (from: number) => {
     const viewport = this.viewport.current
     const content = this.content.current
     if (!viewport || !content) return
     const style = getComputedStyle(viewport)
     const height = content.getBoundingClientRect().height + [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].reduce((total, value) => total + (parseFloat(value) || 0), 0)
-    if (height === this.targetHeight) return
-    const initialized = this.targetHeight !== undefined
-    const from = initialized ? viewport.getBoundingClientRect().height : height
-    this.targetHeight = height
     this.stopResize()
+    if (Math.abs(from - height) < 0.5 || !viewport.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
     viewport.style.height = `${height}px`
-    if (!initialized || Math.abs(from - height) < 0.5 || !viewport.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
     const animation = viewport.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration: 500, easing: "ease-in-out" })
     this.resizeAnimation = animation
     animation.pause()
@@ -57,22 +52,18 @@ export class StepSlide extends Component<Props> {
   componentDidMount() {
     this.motion = window.matchMedia("(prefers-reduced-motion: reduce)")
     this.motion.addEventListener("change", this.reduceMotion)
-    if (typeof ResizeObserver !== "undefined") {
-      this.observer = new ResizeObserver(this.resize)
-      this.observer.observe(this.content.current!)
-    } else {
-      this.resize()
-    }
   }
 
   getSnapshotBeforeUpdate(previous: Props): Snapshot {
     if (previous.step === this.props.step) return null
     this.cleanup?.()
+    const viewport = this.viewport.current
     const content = this.content.current
-    if (!content) return null
+    if (!viewport || !content) return null
+    const fromHeight = viewport.getBoundingClientRect().height
     const restoreFocus = content.contains(document.activeElement)
     if (restoreFocus && document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !content.animate) return { previous: null, forward: true, restoreFocus }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !content.animate) return { previous: null, fromHeight, forward: true, restoreFocus }
     const clone = content.cloneNode(true) as HTMLElement
     const computed = getComputedStyle(content)
     for (const property of computed) {
@@ -83,12 +74,12 @@ export class StepSlide extends Component<Props> {
     clone.setAttribute("aria-hidden", "true")
     clone.removeAttribute("id")
     clone.querySelectorAll("[id], [data-testid]").forEach(element => { element.removeAttribute("id"); element.removeAttribute("data-testid") })
-    return { previous: clone, forward: this.props.order >= previous.order, restoreFocus }
+    return { previous: clone, fromHeight, forward: this.props.order >= previous.order, restoreFocus }
   }
 
   componentDidUpdate(_previous: Props, _state: unknown, snapshot: Snapshot) {
-    this.resize()
     if (!snapshot) return
+    this.animateHeight(snapshot.fromHeight)
     const viewport = this.viewport.current!
     const content = this.content.current!
     const { previous, forward, restoreFocus } = snapshot
@@ -127,7 +118,7 @@ export class StepSlide extends Component<Props> {
     incoming.onfinish = finish
   }
 
-  componentWillUnmount() { this.cleanup?.(); this.observer?.disconnect(); this.stopResize(); this.motion?.removeEventListener("change", this.reduceMotion) }
+  componentWillUnmount() { this.cleanup?.(); this.stopResize(); this.motion?.removeEventListener("change", this.reduceMotion) }
 
   render() {
     return <div ref={this.viewport} data-testid={this.props.testId} className={`relative min-h-0 overflow-hidden ${this.props.className ?? ""}`}>
