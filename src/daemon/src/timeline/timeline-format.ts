@@ -5,6 +5,7 @@ import type { ContextTimelineEntry, SystemEntryType, TimelineMessage } from "./t
 export const TIMELINE_MAX_AGENT_RESPONSES = 5;
 export const TIMELINE_MAX_BYTES = 1_048_576;
 export const TIMELINE_READ_CHUNK_BYTES = 65_536;
+export const DEFAULT_TIMELINE_RETENTION_DAYS = 90;
 export const DATE_FILENAME_PATTERN = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 
 export interface TimelineLine {
@@ -142,6 +143,15 @@ export function recentFilenames(maxDays: number, now: Date): string[] {
     out.push(filenameForDate(d));
   }
   return out;
+}
+
+export function cutoffFilenameForRetention(retentionDays: number, now: Date): string {
+  const days = Number.isFinite(retentionDays) && retentionDays >= 1
+    ? Math.floor(retentionDays)
+    : DEFAULT_TIMELINE_RETENTION_DAYS;
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  d.setDate(d.getDate() - (days - 1));
+  return filenameForDate(d);
 }
 
 export function isRealDirectory(path: string): boolean {

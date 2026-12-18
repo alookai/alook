@@ -5526,4 +5526,100 @@ describe("createDaemon — follow hydration", () => {
       await daemon.stop();
     }
   });
+
+  it("awaits stop & mid-spawn teardown before deleting managed bot dir, and skips deletion on stop failure or deactivation", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-bot-removed-dir-"));
+    const sockets: FakeSocket[] = [];
+    const botIds = ["bot_pause", "bot_pending", "bot_fail_stop", "bot_mid_spawn"] as const;
+    for (const id of botIds) {
+      mkdirSync(join(root, id, ".context_timeline"), { recursive: true });
+      writeFileSync(join(root, id, "memory.md"), `# ${id}\n`);
+    }
+
+    let releasePendingStop!: () => void;
+    const pendingStopGate = new Promise<void>((r) => { releasePendingStop = r; });
+    let releaseMidSpawn!: () => void;
+    const midSpawnGate = new Promise<void>((r) => { releaseMidSpawn = r; });
+    const started = new Set<string>();
+    const spawnStarted = new Set<string>();
+
+    stubDaemonFetch({
+      bots: botIds.map((id) => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
+      follows: {},
+      runnerKey: "runner_test",
+    });
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_bot_rm",
+      workingDirectoryBase: root,
+      daemonDir: join(root, "daemons", "cm_test_bot_rm"),
+      serverUrl: "http://server.invalid",
+      sessionFactory: async ({ agentId, ctx }) => {
+        spawnStarted.add(agentId);
+        if (agentId === "bot_mid_spawn") {
+          await midSpawnGate;
+          // Simulate late adapter init touching workingDirectory right before returning session
+          mkdirSync(ctx.workingDirectory, { recursive: true });
+          writeFileSync(join(ctx.workingDirectory, "late-file.txt"), "late\n");
+        }
+        const session = daemonFakeSession({
+          onStart: () => { started.add(agentId); },
+        });
+        let failStopOnce = true;
+        const origStop = session.stop.bind(session);
+        session.stop = async (opts) => {
+          if (agentId === "bot_pending") await pendingStopGate;
+          if (agentId === "bot_fail_stop" && failStopOnce) {
+            failStopOnce = false;
+            return { status: "failed", error: new Error("still alive") } as never;
+          }
+          return origStop(opts);
+        };
+        return session;
+      },
+    });
+    try {
+      sockets[0]!.emit("open");
+      for (const id of ["bot_pending", "bot_fail_stop", "bot_mid_spawn"]) {
+        sockets[0]!.emit("message", makeWakeFrame(id, {
+          launchId: `wake-${id}`,
+          unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
+        }));
+      }
+      await vi.waitFor(() => {
+        expect(started.has("bot_pending")).toBe(true);
+        expect(started.has("bot_fail_stop")).toBe(true);
+        expect(spawnStarted.has("bot_mid_spawn")).toBe(true);
+      });
+
+      // 1. Deactivation without reason preserves workspace
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_pause" }));
+      // 2. Live bot with pending stop stays intact until stop resolves
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_pending", reason: "deleted" }));
+      // 3. Failed stop skips workspace deletion
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_fail_stop", reason: "deleted" }));
+      // 4. Mid-spawn deletion awaits spawn factory & stops late session before rmSync
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_mid_spawn", reason: "deleted" }));
+
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(existsSync(join(root, "bot_pause"))).toBe(true);
+      expect(existsSync(join(root, "bot_pending"))).toBe(true);
+      expect(existsSync(join(root, "bot_fail_stop"))).toBe(true);
+      expect(existsSync(join(root, "bot_mid_spawn"))).toBe(true);
+
+      releasePendingStop();
+      releaseMidSpawn();
+      await vi.waitFor(() => {
+        expect(existsSync(join(root, "bot_pending"))).toBe(false);
+        expect(existsSync(join(root, "bot_mid_spawn"))).toBe(false);
+      });
+      expect(existsSync(join(root, "bot_pause"))).toBe(true);
+      expect(existsSync(join(root, "bot_fail_stop"))).toBe(true);
+    } finally {
+      releasePendingStop();
+      releaseMidSpawn();
+      await daemon.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -447,8 +447,15 @@ describe("community/users notifications & account deletion routes", () => {
       identity: { id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null },
       identities: [{ id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null }],
       providers: [{ accountId: "a1", providerId: "apple", accessToken: "tok", refreshToken: "ref" }],
-      machineDoNames: ["do_1"],
-      botBindings: [],
+      machineDoNames: ["do_1", "do_2"],
+      machineCredentials: [
+        { doName: "do_1", machineId: "cm_1" },
+        { doName: "do_2", machineId: "cm_2" },
+      ],
+      botBindings: [
+        { botId: "bot_a", machineId: "cm_1" },
+        { botId: "bot_b", machineId: "cm_1" },
+      ],
       ownedServers: [],
       readStateUserIds: [],
       media: {
@@ -484,6 +491,26 @@ describe("community/users notifications & account deletion routes", () => {
       expect.stringContaining("appleid.apple.com/auth/revoke"),
       expect.anything(),
     )
+    const wsFetchCalls = (env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mock.calls
+    const forceCloseRequests = await Promise.all(
+      wsFetchCalls
+        .map(([input, init]) => (input instanceof Request ? input : new Request(String(input), init)))
+        .filter((req) => req.url.includes("/force-close"))
+        .map(async (req) => ({
+          url: req.url,
+          body: JSON.parse(await req.clone().text()) as Record<string, unknown>,
+        })),
+    )
+    expect(forceCloseRequests).toEqual(expect.arrayContaining([
+      {
+        url: expect.stringContaining("/community-machine/do_1/force-close"),
+        body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] },
+      },
+      {
+        url: expect.stringContaining("/community-machine/do_2/force-close"),
+        body: { reason: "machine_deleted" },
+      },
+    ]))
   })
 
   it("cleans up orphaned meme R2 keys when deleteAccountRows throws ambiguously after committing deletion", async () => {
@@ -513,6 +540,7 @@ describe("community/users notifications & account deletion routes", () => {
       identities: [{ id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null }],
       providers: [],
       machineDoNames: [],
+      machineCredentials: [],
       botBindings: [],
       ownedServers: [],
       readStateUserIds: [],

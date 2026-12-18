@@ -50,6 +50,8 @@ export interface RotatingFileSink {
   write(line: string): void;
   /** Opens rotated then active synchronously and pins each generation's size. */
   openSnapshot(): RotatingFileSnapshot;
+  /** Seals the sink so subsequent writes and snapshots become no-ops. */
+  close(): void;
 }
 
 export interface RotatingFileSinkOptions {
@@ -130,11 +132,15 @@ export function createRotatingFileSink(
     }
   };
 
+  let closed = false;
+
   const sink: RotatingFileSink = {
     secure(): boolean {
+      if (closed) return false;
       return secureGeneration(`${path}.1`) && secureGeneration(path);
     },
     write(line: string): void {
+      if (closed) return;
       try {
         if (!sink.secure()) return;
         const serialized = line + "\n";
@@ -157,6 +163,7 @@ export function createRotatingFileSink(
       }
     },
     openSnapshot(): RotatingFileSnapshot {
+      if (closed) return { files: [], close: () => {} };
       const files: RotatingFileSnapshot["files"] = [];
       try {
         for (const candidate of [`${path}.1`, path]) {
@@ -180,17 +187,20 @@ export function createRotatingFileSink(
         report("snapshot", error);
         return { files: [], close: () => {} };
       }
-      let closed = false;
+      let snapshotClosed = false;
       return {
         files,
         close(): void {
-          if (closed) return;
-          closed = true;
+          if (snapshotClosed) return;
+          snapshotClosed = true;
           for (const file of files) {
             try { closeSync(file.fd); } catch {  }
           }
         },
       };
+    },
+    close(): void {
+      closed = true;
     },
   };
   return sink;

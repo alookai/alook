@@ -88,6 +88,22 @@ export type MachineControlHooks = Readonly<{
   fanOutMachineUpdated: (userId: string, machineId: string) => Promise<void>
 }>
 
+async function parseForceCloseOpts(
+  request: Request,
+): Promise<{ reason: "machine_deleted"; deletedBotIds?: string[] } | undefined> {
+  if (!request.body) return undefined
+  const parsed = await readBoundedJsonRequest(request, 16 * 1024)
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return undefined
+  const body = parsed.value as { reason?: unknown; deletedBotIds?: unknown }
+  if (body.reason !== "machine_deleted") return undefined
+  const deletedBotIds = Array.isArray(body.deletedBotIds)
+    ? body.deletedBotIds
+        .filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 128)
+        .slice(0, 256)
+    : []
+  return { reason: "machine_deleted", ...(deletedBotIds.length > 0 ? { deletedBotIds } : {}) }
+}
+
 export async function handleMachineControlFetch(
   context: WsDurableContext,
   request: Request,
@@ -95,7 +111,8 @@ export async function handleMachineControlFetch(
   hooks: MachineControlHooks,
 ): Promise<Response | null> {
   if (url.pathname === "/force-close" && request.method === "POST") {
-    const closed = await forceCloseCommunityMachine(context, hooks.fanOutMachineUpdated)
+    const opts = await parseForceCloseOpts(request)
+    const closed = await forceCloseCommunityMachine(context, hooks.fanOutMachineUpdated, opts)
     return Response.json({ closed })
   }
 
@@ -391,14 +408,21 @@ export async function acceptCommunityMachineWebSocket(
 async function forceCloseCommunityMachine(
   context: WsDurableContext,
   fanOutMachineUpdated: (userId: string, machineId: string) => Promise<void>,
+  opts?: { reason?: "machine_deleted"; deletedBotIds?: readonly string[] },
 ): Promise<number> {
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  const frame = JSON.stringify({
+    type: "error",
+    code: "AUTH_REJECTED",
+    ...(opts?.reason ? { reason: opts.reason } : {}),
+    ...(opts?.deletedBotIds && opts.deletedBotIds.length > 0 ? { deletedBotIds: opts.deletedBotIds } : {}),
+  })
   let closed = 0
   for (const ws of context.ctx.getWebSockets()) {
     const s = ws.deserializeAttachment() as ConnectionState
     if (s?.type === "community-machine") {
       try {
-        ws.send(JSON.stringify({ type: "error", code: "AUTH_REJECTED" }))
+        ws.send(frame)
         ws.close(1008, "Revoked")
         closed++
       } catch { /* ok */ }

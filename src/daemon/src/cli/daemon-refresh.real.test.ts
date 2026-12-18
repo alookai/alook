@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -8,12 +8,18 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { readDaemonVersion } from "../version";
+import { cleanupDaemonTestBaseDir, createRealDaemonCleanupTracker } from "../test-utils/real-daemon-cleanup.js";
+
+const cleanupTracker = createRealDaemonCleanupTracker();
+
+afterEach(() => cleanupTracker.cleanupAll());
 
 it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI runner and rolls back after a %dms startup receipt failure", async (receiptTimeoutMs) => {
   const root = mkdtempSync(join(tmpdir(), "alook-refresh-real-"));
   const machineId = "cm_refresh_real_1234";
   const machineKey = "cmk_SYNTHETIC_REFRESH_TEST_ONLY";
   const baseDir = join(root, "data");
+  cleanupTracker.trackDir(baseDir, root);
   const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
   const cli = join(packageRoot, "src/cli/index.ts");
   const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
@@ -47,13 +53,13 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
     });
   });
   const cliRun = async (args: string[]) => {
-    const child = spawn(process.execPath, ["--import", loader, cli, "daemon", ...args], {
+    const child = cleanupTracker.trackChild(spawn(process.execPath, ["--import", loader, cli, "daemon", ...args], {
       cwd: packageRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env,
         HOME: root, SHELL: shell, PATH: `${bin}:/usr/bin:/bin`, REFRESH_TEST_VALUE: "v1", REFRESH_OLD_ONLY: "stale", ALOOK_LOG_LEVEL: "warn" },
-    });
+    }));
     let output = "";
-    child.stdout.on("data", (data) => { output += String(data); });
-    child.stderr.on("data", (data) => { output += String(data); });
+    child.stdout?.on("data", (data) => { output += String(data); });
+    child.stderr?.on("data", (data) => { output += String(data); });
     return await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code) => resolve({ code, output }));
@@ -68,7 +74,11 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
   };
   const pidfile = join(baseDir, "daemons", machineId, "daemon.pid");
   const recordPath = join(baseDir, "daemons", `${machineId}.credential.json`);
-  const owner = () => JSON.parse(readFileSync(pidfile, "utf8")) as { pid: number; machineId: string };
+  const owner = () => {
+    const parsed = JSON.parse(readFileSync(pidfile, "utf8")) as { pid: number; machineId: string };
+    cleanupTracker.recordPid(baseDir, parsed.pid);
+    return parsed;
+  };
   let started = false;
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -121,11 +131,15 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
     expect(readFileSync(observationFile, "utf8").trim().split("\n").at(-1)).toBe("v2|");
 
   } finally {
-    if (started && existsSync(pidfile)) await cliRun(["stop", machineId, "--base-dir", baseDir]);
+    try {
+      if (started && existsSync(pidfile)) await cliRun(["stop", machineId, "--base-dir", baseDir]);
+    } catch { /* fallback below enforces termination */ }
+    await cleanupDaemonTestBaseDir(baseDir, { extraPids: cleanupTracker.pidsFor(baseDir), removeDir: false });
     for (const socket of sockets) socket.terminate();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    rmSync(root, { recursive: true, force: true });
+    cleanupTracker.untrackDir(baseDir);
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }, 60000);

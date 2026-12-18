@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
@@ -7,12 +7,18 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { commandShimShell, execPackageManagerSync } from "../test-package-manager.js";
+import {
+  cleanupDaemonTestBaseDir,
+  createRealDaemonCleanupTracker,
+  isTestPidAlive as alive,
+} from "../test-utils/real-daemon-cleanup.js";
 
 const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
 const machineId = "cm_self_update_real_123456";
 const credential = "cmk_REAL_SELF_UPDATE_SECRET";
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-self-update-fixtures-"));
 const fixtureCleanups = new Set<Promise<void>>();
+const cleanupTracker = createRealDaemonCleanupTracker();
 let retainFixtures = false;
 let oldTgz = "";
 let newTgz = "";
@@ -69,7 +75,7 @@ function runNpmPackage(
     const packageCommand = withoutNpmExecPath
       ? [process.execPath, strippedNpmContextLauncher]
       : ["alook-daemon"];
-    execFile("npm", ["exec", "--yes", "--no-audit", `--package=${tgz}`, "--", ...packageCommand, ...args], {
+    cleanupTracker.trackChild(execFile("npm", ["exec", "--yes", "--no-audit", `--package=${tgz}`, "--", ...packageCommand, ...args], {
       env: { ...process.env, ...env },
       maxBuffer: 10 * 1024 * 1024,
       shell: commandShimShell(),
@@ -84,7 +90,7 @@ function runNpmPackage(
           : 0,
         output: `${stdout}${stderr}`,
       });
-    });
+    }));
   });
 }
 
@@ -136,6 +142,7 @@ async function createControlServer(): Promise<ControlServer> {
 
 function makeBaseDir(control: ControlServer, latestPath: string): string {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-self-update-real-"));
+  cleanupTracker.trackDir(baseDir);
   const daemons = path.join(baseDir, "daemons");
   const daemonDir = path.join(daemons, machineId);
   fs.mkdirSync(daemonDir, { recursive: true, mode: 0o700 });
@@ -162,11 +169,14 @@ function daemonDir(baseDir: string): string {
 }
 
 function readOwner(baseDir: string): { pid: number; machineId: string; startedAt: string; ownerToken: string } {
-  return JSON.parse(fs.readFileSync(pidfile(baseDir), "utf8"));
-}
-
-function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch { return false; }
+  const parsed = JSON.parse(fs.readFileSync(pidfile(baseDir), "utf8")) as {
+    pid: number;
+    machineId: string;
+    startedAt: string;
+    ownerToken: string;
+  };
+  cleanupTracker.recordPid(baseDir, parsed.pid);
+  return parsed;
 }
 
 async function waitFor<T>(read: () => T | undefined | false, timeoutMs = 90_000): Promise<T> {
@@ -197,16 +207,10 @@ async function startOld(
 }
 
 async function terminateCurrent(baseDir: string): Promise<void> {
-  if (!fs.existsSync(pidfile(baseDir))) return;
-  const owner = readOwner(baseDir);
-  if (alive(owner.pid)) {
-    try { process.kill(owner.pid, "SIGTERM"); } catch { /* best effort */ }
-    await waitFor(() => !alive(owner.pid), 15_000).catch(async () => {
-      try { process.kill(owner.pid, "SIGKILL"); } catch { /* best effort */ }
-      await waitFor(() => !alive(owner.pid), 5_000).catch(() => false);
-      return true;
-    });
-  }
+  await cleanupDaemonTestBaseDir(baseDir, {
+    extraPids: cleanupTracker.pidsFor(baseDir),
+    removeDir: false,
+  });
 }
 
 function updateEvents(baseDir: string): string[] {
@@ -282,7 +286,10 @@ async function withFixture(
         if (owner && alive(owner.pid)) {
           retainFixtures = true;
           cleanupFailure ??= new Error("self-update fixture daemon remained alive after cleanup");
-        } else if (helperSettled) fs.rmSync(directory, { recursive: true, force: true });
+        } else if (helperSettled) {
+          cleanupTracker.untrackDir(directory);
+          fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        }
       }
       if (cleanupFailure) throw cleanupFailure;
     })();
@@ -293,9 +300,12 @@ async function withFixture(
   if (failure) throw failure;
 }
 
+afterEach(() => cleanupTracker.cleanupAll({ removeDirs: !retainFixtures }));
+
 afterAll(async () => {
   await Promise.allSettled([...fixtureCleanups]);
-  if (!retainFixtures) fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  await cleanupTracker.cleanupAll({ removeDirs: !retainFixtures });
+  if (!retainFixtures) fs.rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
 describe("daemon self-update real package/process handoff", () => {
@@ -314,6 +324,7 @@ describe("daemon self-update real package/process handoff", () => {
         return owner.pid !== oldOwner.pid ? owner : false;
       });
       expect(alive(oldOwner.pid)).toBe(false);
+      cleanupTracker.untrackPid(baseDir, oldOwner.pid);
       expect(alive(newOwner.pid)).toBe(true);
       expect(newOwner.machineId).toBe(oldOwner.machineId);
       const record = JSON.parse(fs.readFileSync(path.join(baseDir, "daemons", `${machineId}.credential.json`), "utf8"));
@@ -346,6 +357,7 @@ describe("daemon self-update real package/process handoff", () => {
       });
       expect(nextReady.frame.daemonVersion).toBe("9.9.1");
       expect(alive(oldOwner.pid)).toBe(false);
+      cleanupTracker.untrackPid(baseDir, oldOwner.pid);
       expect(alive(newOwner.pid)).toBe(true);
       expect(newOwner.machineId).toBe(oldOwner.machineId);
       await waitFor(() => updateEvents(baseDir).includes("replacement_ready"));
@@ -383,6 +395,7 @@ describe("daemon self-update real package/process handoff", () => {
       const rollbackOwner = readOwner(baseDir);
       expect(rollbackOwner.pid).not.toBe(oldOwner.pid);
       expect(alive(oldOwner.pid)).toBe(false);
+      cleanupTracker.untrackPid(baseDir, oldOwner.pid);
       expect(alive(rollbackOwner.pid)).toBe(true);
       expect(updateEvents(baseDir).filter((event) => event === "replacement_start_failed")).toHaveLength(1);
       expect(updateEvents(baseDir).filter((event) => event === "rollback_ready")).toHaveLength(1);
@@ -401,6 +414,7 @@ describe("daemon self-update real package/process handoff", () => {
       await waitFor(() => updateEvents(baseDir).includes("replacement_terminal_failure"));
       await waitFor(() => !fs.existsSync(path.join(daemonDir(baseDir), "daemon.replace.lock")));
       expect(alive(oldOwner.pid)).toBe(false);
+      cleanupTracker.untrackPid(baseDir, oldOwner.pid);
       expect(fs.existsSync(pidfile(baseDir))).toBe(false);
       expect(updateEvents(baseDir).filter((event) => event === "replacement_start_failed")).toHaveLength(1);
       expect(updateEvents(baseDir).filter((event) => event === "replacement_terminal_failure")).toHaveLength(1);

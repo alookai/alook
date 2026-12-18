@@ -271,4 +271,19 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     snapshot.close();
     expect(() => snapshot.close()).not.toThrow();
   });
+
+  it("stops writing and returns empty snapshots after close() without recreating deleted files", () => {
+    const path = join(dir, "daemon.log");
+    const sink = createRotatingFileSink(path, 1024, { mode: 0o600, hardMaxBytes: true });
+    sink.write("before-close");
+    expect(existsSync(path)).toBe(true);
+
+    sink.close();
+    rmSync(path, { force: true });
+    sink.write("after-close");
+
+    expect(existsSync(path)).toBe(false);
+    expect(sink.secure()).toBe(false);
+    expect(sink.openSnapshot().files).toEqual([]);
+  });
 });

@@ -695,7 +695,7 @@ export type BotUpdatedFrame = {
   ownerDiscriminator: string
 }
 
-export type BotRemovedFrame = { type: "bot:removed"; botId: string }
+export type BotRemovedFrame = { type: "bot:removed"; botId: string; reason?: "deleted" }
 export type CommunityBotHostFrame = BotAddedFrame | BotUpdatedFrame | BotRemovedFrame
 
 export const WS_EVENTS = {

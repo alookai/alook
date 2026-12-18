@@ -11,6 +11,7 @@ import { PiiStore } from "../pii/store.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
+import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { WorkThreadManager } from "../work-threads/index.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
@@ -109,9 +110,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getBotSync: () => botSync,
   });
 
-  void sweepTimelineHistory(workingDirectoryBase).catch(() => {
+  void sweepTimelineHistory(workingDirectoryBase, { signal: stopAbort.signal }).catch(() => {
     log.warn("timeline startup sweep failed");
   });
+  const timelineSweepTimer = setInterval(() => {
+    if (stopping) return;
+    void sweepTimelineHistory(workingDirectoryBase, { signal: stopAbort.signal }).catch(() => {
+      log.warn("timeline periodic sweep failed");
+    });
+  }, 24 * 60 * 60 * 1000);
+  timelineSweepTimer.unref?.();
 
   const resolvedCliPath = resolveAlookCliPathWithFallback(opts.agentCliPath);
   const onRuntimeRawLine = createRuntimeRawLineTap({
@@ -186,6 +194,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
+    removeManagedBotDirectory: (botId) => {
+      removeManagedBotDirectory(workingDirectoryBase, botId, log);
+    },
   });
 
   const recovery = createDaemonRecovery({
@@ -534,6 +545,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           // stopAll joins factories, closed results and the unique consumers.
           // No accepted source can append usage after this sealing point.
           await telemetry.sealAndDrain();
+          diagnosticTrace.source?.close();
         }
         if (failures.length) throw new AggregateError(failures, "Daemon shutdown did not complete cleanly");
       });
@@ -543,6 +555,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       followSync.stop();
       telemetry.stopAllActivityReasserts();
       if (statusTimer) clearInterval(statusTimer);
+      clearInterval(timelineSweepTimer);
       try { channel.close(); } catch (error) { failures.push(error); }
       return stopPromise;
     },

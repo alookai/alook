@@ -6,7 +6,9 @@ import type { ContextTimelineEntry } from "./types.js";
 import { deleteCachedTimeline } from "./timeline-cache.js";
 import {
   canonicalTimelineEntry,
+  cutoffFilenameForRetention,
   DATE_FILENAME_PATTERN,
+  DEFAULT_TIMELINE_RETENTION_DAYS,
   isRealDirectory,
   recentFilenames,
   TIMELINE_MAX_BYTES,
@@ -372,6 +374,9 @@ export function readRecentEntries(timelineDir: string, opts: ReadRecentOptions =
 
 export interface TimelineSweepOptions {
   yieldAfterFile?: (filePath: string) => Promise<void>;
+  now?: Date;
+  retentionDays?: number;
+  signal?: AbortSignal;
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -383,8 +388,14 @@ export async function sweepTimelineHistory(
   opts: TimelineSweepOptions = {},
 ): Promise<void> {
   const yieldAfterFile = opts.yieldAfterFile ?? (() => yieldToEventLoop());
+  if (opts.signal?.aborted) return;
   if (!opts.yieldAfterFile) await yieldToEventLoop();
-  if (!isRealDirectory(workingDirectoryBase)) return;
+  if (opts.signal?.aborted || !isRealDirectory(workingDirectoryBase)) return;
+
+  const cutoffFilename = cutoffFilenameForRetention(
+    opts.retentionDays ?? DEFAULT_TIMELINE_RETENTION_DAYS,
+    opts.now ?? new Date(),
+  );
 
   let agentNames: string[];
   try {
@@ -393,6 +404,7 @@ export async function sweepTimelineHistory(
     return;
   }
   for (const agentName of agentNames) {
+    if (opts.signal?.aborted) return;
     const agentDir = join(workingDirectoryBase, agentName);
     if (!isRealDirectory(agentDir)) continue;
     const timelineDir = join(agentDir, ".context_timeline");
@@ -407,6 +419,7 @@ export async function sweepTimelineHistory(
       continue;
     }
     for (const filename of filenames) {
+      if (opts.signal?.aborted) return;
       const filePath = join(timelineDir, filename);
       let source: fs.Stats;
       try {
@@ -420,10 +433,18 @@ export async function sweepTimelineHistory(
         const lockPath = lockPathFor(timelineDir, filename);
         if (acquireLock(lockPath)) {
           try {
-            const scanned = scanTimelineFileWithStatus(filePath);
-            if (scanned && !scanned.clean) {
-              atomicReplaceTimeline(filePath, scanned.lines);
-              deleteCachedTimeline(filePath);
+            if (filename < cutoffFilename) {
+              const current = fs.lstatSync(filePath);
+              if (current.isFile()) {
+                fs.unlinkSync(filePath);
+                deleteCachedTimeline(filePath);
+              }
+            } else {
+              const scanned = scanTimelineFileWithStatus(filePath);
+              if (scanned && !scanned.clean) {
+                atomicReplaceTimeline(filePath, scanned.lines);
+                deleteCachedTimeline(filePath);
+              }
             }
           } finally {
             releaseLock(lockPath);

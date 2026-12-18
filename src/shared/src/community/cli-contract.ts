@@ -1001,7 +1001,7 @@ export type HostCommand =
   }
   | {
     type: "bot:removed";
-    botId: AgentId;
+    botId: AgentId; reason?: "deleted";
   }
   | DiagnosticCollectCommand;
 
@@ -1673,7 +1673,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   // `bot:*` frames mutate/evict the daemon's `botsById` cache; keep descriptive fields optional.
   z.object({ type: z.literal("bot:added"), ...botProfileFields }),
   z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
-  z.object({ type: z.literal("bot:removed"), botId: z.string().min(1) }),
+  z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
   DiagnosticCollectCommandSchema,
   ...WorkHostCommandSchema.options,
 ]);

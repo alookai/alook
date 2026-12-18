@@ -100,7 +100,7 @@ describe("Wave 2 B5: daemon non-blocking cwd-check, native PII fast-path, and cl
     fs.writeFileSync(filePath, `${line.text}\n`, "utf8");
     const beforeIno = fs.lstatSync(filePath).ino;
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async () => {} });
+    await sweepTimelineHistory(base, { now: new Date(2026, 11, 14, 12, 0, 0), yieldAfterFile: async () => {} });
     const afterIno = fs.lstatSync(filePath).ino;
     expect(afterIno).toBe(beforeIno);
   });

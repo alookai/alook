@@ -7,18 +7,18 @@ import * as path from "node:path";
 import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { daemonStart } from "./daemon-start";
+import { createRealDaemonCleanupTracker, isTestPidAlive as alive } from "../test-utils/real-daemon-cleanup.js";
 
 const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 const cli = path.join(packageRoot, "src", "cli", "index.ts");
 const secret = "cmk_B0_REAL_PROCESS_SECRET";
 const machineId = "cm_machine_real_123456";
-const tempDirs: string[] = [];
-const spawnedProcesses = new Set<ChildProcess>();
+const cleanupTracker = createRealDaemonCleanupTracker();
 
 function makeBaseDir(): string {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-b0-real-"));
-  tempDirs.push(baseDir);
+  cleanupTracker.trackDir(baseDir);
   const daemonsDir = path.join(baseDir, "daemons");
   fs.mkdirSync(daemonsDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(
@@ -35,7 +35,7 @@ function makeBaseDir(): string {
 
 function makeEmptyBaseDir(): string {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-b0-real-empty-"));
-  tempDirs.push(baseDir);
+  cleanupTracker.trackDir(baseDir);
   return baseDir;
 }
 
@@ -53,13 +53,11 @@ function cliArgs(baseDir: string, foreground = false): string[] {
 }
 
 function spawnCli(args: string[], env: NodeJS.ProcessEnv = {}): ChildProcess {
-  const child = spawn(process.execPath, ["--import", tsxLoader, ...args], {
+  return cleanupTracker.trackChild(spawn(process.execPath, ["--import", tsxLoader, ...args], {
     cwd: packageRoot,
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
-  });
-  spawnedProcesses.add(child);
-  return child;
+  }));
 }
 
 async function collect(child: ChildProcess): Promise<{ code: number | null; output: string }> {
@@ -68,10 +66,7 @@ async function collect(child: ChildProcess): Promise<{ code: number | null; outp
   child.stderr?.on("data", (chunk) => { output += String(chunk); });
   return await new Promise((resolve, reject) => {
     child.once("error", reject);
-    child.once("exit", (code) => {
-      spawnedProcesses.delete(child);
-      resolve({ code, output });
-    });
+    child.once("exit", (code) => resolve({ code, output }));
   });
 }
 
@@ -121,21 +116,6 @@ function daemonIsReady(baseDir: string): boolean {
   }
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-  if (process.platform === "win32") return true;
-  try {
-    const state = execFileSync("ps", ["-p", String(pid), "-o", "stat="], { encoding: "utf8" }).trim();
-    return state.length > 0 && !state.startsWith("Z");
-  } catch {
-    return false;
-  }
-}
-
 function processDescription(pid: number): string {
   if (process.platform === "win32") {
     return execFileSync("powershell.exe", [
@@ -152,25 +132,7 @@ async function stop(baseDir: string): Promise<void> {
   await runCli([cli, "daemon", "stop", machineId, "--base-dir", baseDir]);
 }
 
-afterEach(async () => {
-  for (const child of spawnedProcesses) {
-    if (child.pid && alive(child.pid)) process.kill(child.pid, "SIGKILL");
-  }
-  spawnedProcesses.clear();
-  for (const baseDir of tempDirs.splice(0)) {
-    if (fs.existsSync(pidfile(baseDir))) {
-      const owner = readOwner(baseDir);
-      if (alive(owner.pid)) process.kill(owner.pid, "SIGKILL");
-    }
-    for (const file of fs.readdirSync(baseDir).filter((entry) => entry.startsWith("checkpoint-") && entry.endsWith(".json"))) {
-      const checkpoint = JSON.parse(fs.readFileSync(path.join(baseDir, file), "utf8")) as { parentPid: number; childPid: number };
-      for (const pid of [checkpoint.parentPid, checkpoint.childPid]) {
-        if (alive(pid)) process.kill(pid, "SIGKILL");
-      }
-    }
-    fs.rmSync(baseDir, { recursive: true, force: true });
-  }
-});
+afterEach(() => cleanupTracker.cleanupAll());
 
 describe("daemon lifecycle real processes", () => {
   it("reconnects without a local record, persists the exact machine, and stops the real daemon", async () => {

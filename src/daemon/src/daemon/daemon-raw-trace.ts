@@ -76,6 +76,34 @@ export function deriveAuditLogSubcommand(pathname: string, method?: string): str
   return resolveProxyAuditOperation(pathname, method);
 }
 
+const TOOL_METRIC_TRACE_KEYS = ["outstandingToolUses", "anonymousOutstandingToolUses", "toolLifecycleMismatchCount"] as const;
+const OPTIONAL_NULL_TRACE_KEYS = ["turnId", "backendTurnId", "nativeDeadlineAt", "lastNativeActivityKind", "launchIdSnapshot"] as const;
+const OPTIONAL_ZERO_TRACE_KEYS = ["recoveryExtensionsUsed", ...TOOL_METRIC_TRACE_KEYS] as const;
+const ROUTINE_OMIT_TRACE_KEYS = [
+  "physicalOpenCount", "turnCount", "commandAdmissionCount", "commandAdmissionLatencyTotalMs",
+  "queueDwellCount", "queueDwellTotalMs", "sseReconnectCount", ...TOOL_METRIC_TRACE_KEYS,
+  "resumeOutcome", "terminalOwnerKind",
+  "traceTurnId", "daemonTurnOrdinal", "spawnOrdinal", "turnOrdinal", "launchIdSnapshot",
+  "lastNativeActivityAt", "turnSilenceBudgetMs", "sinceNativeActivityMs",
+] as const;
+const ROUTINE_COMPACT_FSM_EVENTS = new Set(["tick", "root_work", "runtime_signal", "wake"]);
+
+export function serializeFsmTraceRecord(rec: ManagerTraceRecord): string {
+  if (rec.recordKind !== "fsm") return JSON.stringify(rec);
+  const compact: Record<string, unknown> = { ...rec };
+  for (const key of OPTIONAL_NULL_TRACE_KEYS) if (compact[key] === null) delete compact[key];
+  for (const key of OPTIONAL_ZERO_TRACE_KEYS) if (compact[key] === 0) delete compact[key];
+  if (compact.lastNativeActivityAt === compact.lastProgressAt) {
+    delete compact.lastNativeActivityAt;
+    delete compact.sinceNativeActivityMs;
+  }
+  if (compact.runtimePhase === "idle") delete compact.runtimePhase;
+  if (ROUTINE_COMPACT_FSM_EVENTS.has(rec.event) && rec.effects.length === 0) {
+    for (const key of ROUTINE_OMIT_TRACE_KEYS) delete compact[key];
+  }
+  return JSON.stringify(compact);
+}
+
 export interface DiagnosticFsmTrace {
   source: RotatingFileSink | null;
   onFsmTransition?: (rec: ManagerTraceRecord) => void;
@@ -105,7 +133,7 @@ export function createDiagnosticFsmTrace(fsmTraceDir?: string): DiagnosticFsmTra
     `${fsmTraceDir}/fsm-trace.jsonl`,
     DEFAULT_TRACE_FILE_MAX_BYTES,
   );
-  const sampler = createTraceSampler((rec) => source.write(JSON.stringify(rec)));
+  const sampler = createTraceSampler((rec) => source.write(serializeFsmTraceRecord(rec as ManagerTraceRecord)));
   return {
     source,
     onFsmTransition: (rec: ManagerTraceRecord) => sampler.offer(rec),

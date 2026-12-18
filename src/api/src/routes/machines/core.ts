@@ -123,6 +123,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const cascadeFanoutDeps = { db, env: c.env }
     const fanoutTasks: Array<() => Promise<void>> = []
     const avatarKeys: string[] = []
+    const deletedBotIds: string[] = []
     let cascadeCompleted = false
     try {
       for (const bot of bots) {
@@ -134,6 +135,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
         ])
         const deleted = await queries.communityBot.softDeleteBot(db, bot.id, human.userId)
         if (!deleted) continue
+        deletedBotIds.push(bot.id)
         if (before.avatarObjectKey && isOwnedBotAvatarObjectKey(before.avatarObjectKey, bot.id)) {
           avatarKeys.push(before.avatarObjectKey)
         }
@@ -191,7 +193,10 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       id,
     )
     await queries.communityMachine.revokeRunnerKeysForMachine(db, id)
-    await forceCloseCommunityMachinesByDoNames(c.env, doNames)
+    await forceCloseCommunityMachinesByDoNames(c.env, doNames, {
+      reason: "machine_deleted",
+      ...(deletedBotIds.length > 0 ? { deletedBotIds } : {}),
+    })
     await queries.communityMachine.deleteMachineForUser(db, human.userId, id)
 
     const event: CommunityWsEvent = { type: WS_EVENTS.MACHINE_REMOVED, machineId: id }

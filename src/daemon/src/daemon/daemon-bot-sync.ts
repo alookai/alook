@@ -24,6 +24,7 @@ export interface DaemonBotSyncDeps {
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
+  removeManagedBotDirectory?: (botId: string) => void;
 }
 
 export interface DaemonBotSyncController {
@@ -236,15 +237,37 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         }
         break;
       }
-      case "bot:removed":
-        void deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed");
+      case "bot:removed": {
+        const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed"));
         botsById.delete(cmd.botId);
         enrolledKeys.delete(cmd.botId);
         inFlightEnrollments.delete(cmd.botId);
-        enrollEpochs.set(cmd.botId, (enrollEpochs.get(cmd.botId) ?? 0) + 1);
-        log.debug("bot:removed", { botId: cmd.botId });
-        void manager?.stop(cmd.botId);
+        const removedEpoch = (enrollEpochs.get(cmd.botId) ?? 0) + 1;
+        enrollEpochs.set(cmd.botId, removedEpoch);
+        log.debug("bot:removed", { botId: cmd.botId, ...(cmd.reason ? { reason: cmd.reason } : {}) });
+        const deleteManagedDir = cmd.reason === "deleted" && Boolean(deps.removeManagedBotDirectory);
+        const stopWork = Promise.resolve(
+          manager?.stop(cmd.botId, deleteManagedDir ? { awaitPendingSpawn: true, throwOnStopFailure: true } : undefined),
+        );
+        if (deleteManagedDir) {
+          void Promise.all([stopWork, clonesWipe]).then(
+            () => {
+              if (deps.isStopping() || botsById.has(cmd.botId) || enrollEpochs.get(cmd.botId) !== removedEpoch) return;
+              deps.removeManagedBotDirectory!(cmd.botId);
+            },
+            (error) => {
+              log.warn("skipped removing deleted bot directory after teardown failure", {
+                botId: cmd.botId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            },
+          );
+        } else {
+          void stopWork.catch(() => {});
+          void clonesWipe.catch(() => {});
+        }
         break;
+      }
       default:
         break;
     }

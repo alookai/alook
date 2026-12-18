@@ -405,5 +405,20 @@ describe("ws-do router", () => {
       await handler.fetch(req, env as any)
       expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:" + doName)
     })
+
+    it("forwards optional machine_deleted JSON body intact to DO /force-close", async () => {
+      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ closed: 1 })))
+      const doName = "b".repeat(32)
+      const payload = { reason: "machine_deleted", deletedBotIds: ["bot_1"] }
+      const req = new Request(`http://localhost/community-machine/${doName}/force-close`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      await handler.fetch(req, env as any)
+      const internal = doMock.stubFetch.mock.calls[0][0] as Request
+      expect(internal.url).toBe("http://internal/force-close")
+      expect(await internal.json()).toEqual(payload)
+    })
   })
 })

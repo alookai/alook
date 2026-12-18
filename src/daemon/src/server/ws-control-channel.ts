@@ -52,6 +52,11 @@ const DEFAULT_RECONNECT_MAX_MS = 30_000;
 /** Reliable audit receipt timeout; retried forever with this bounded cadence. */
 const DEFAULT_AUDIT_ACK_RETRY_MS = 5_000;
 
+export interface AuthRejectedInfo {
+  reason?: "machine_deleted";
+  deletedBotIds?: string[];
+}
+
 export interface WsControlChannelOpts {
   url: string;
   /** Auth headers (e.g. Authorization, X-Agent-Id) — host-supplied. */
@@ -75,7 +80,7 @@ export interface WsControlChannelOpts {
    * on upgrade are treated as transient (network flake between us and CF
    * before D1 is reachable, for instance) and reconnect with backoff.
    */
-  onAuthRejected?: () => void;
+  onAuthRejected?: (info?: AuthRejectedInfo) => void;
   now?: () => number;
   /** Defaults to `createLogger({ header: "@alook/daemon:ws" })`. */
   logger?: Logger;
@@ -601,8 +606,16 @@ export class WsControlChannel implements HostControlChannel {
     if (frame.type === "error" && frame.code === "AUTH_REJECTED") {
       this.authRejected = true;
       this.pendingWorkTurnDone.length = 0;
+      const reason = frame.reason === "machine_deleted" ? "machine_deleted" : undefined;
+      const deletedBotIds = reason && Array.isArray(frame.deletedBotIds)
+        ? frame.deletedBotIds.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
+        : undefined;
       this.log.error("AUTH_REJECTED received — machine key rejected, not reconnecting");
-      this.opts.onAuthRejected?.();
+      this.opts.onAuthRejected?.(
+        reason
+          ? { reason, ...(deletedBotIds && deletedBotIds.length > 0 ? { deletedBotIds } : {}) }
+          : undefined,
+      );
       return;
     }
 

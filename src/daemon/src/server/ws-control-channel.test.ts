@@ -1131,4 +1131,28 @@ describe("WsControlChannel — logging", () => {
     expect(flakySocket.frames().some((f) => f.type === "work:reconcile")).toBe(false);
     ch.close();
   });
+
+  it("threads optional machine_deleted reason and deletedBotIds on AUTH_REJECTED", () => {
+    const sockets: FakeSocket[] = [];
+    const seen: unknown[] = [];
+    const ch = new WsControlChannel({
+      url: "ws://local/test",
+      webSocketFactory: () => {
+        const ws = new FakeSocket();
+        sockets.push(ws);
+        return ws;
+      },
+      onAuthRejected: (info) => { seen.push(info); },
+    });
+    ch.connect();
+    sockets[0]!.emit("open");
+    sockets[0]!.emit("message", JSON.stringify({
+      type: "error",
+      code: "AUTH_REJECTED",
+      reason: "machine_deleted",
+      deletedBotIds: ["bot_1", "bot_2"],
+    }));
+    expect(seen).toEqual([{ reason: "machine_deleted", deletedBotIds: ["bot_1", "bot_2"] }]);
+    ch.close();
+  });
 });

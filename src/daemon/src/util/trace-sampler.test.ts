@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { createTraceSampler, DEFAULT_TRACE_SAMPLE_MS } from "./trace-sampler.js";
-import * as traceSamplerModule from "./trace-sampler.js";
+import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES, DEFAULT_TRACE_SAMPLE_MS } from "./trace-sampler.js";
+import { serializeFsmTraceRecord } from "../daemon/daemon-raw-trace.js";
+import { projectFsmTraceRow } from "../diagnostics/privacy-policy.js";
+import type { FsmTraceRecord, ManagerTraceRecord, TurnSpanTraceRecord } from "../manager/manager-trace-types.js";
 
 /*
  * Heartbeat-sampler trace completeness.
@@ -45,25 +47,17 @@ function operationalRow(
   over: Partial<Rec> = {},
 ): Rec {
   return {
-    recordKind: "fsm",
-    agentId,
-    event,
-    status: "running",
-    turnActive: true,
-    inbox: 0,
-    lastDeliverAt: nowMs,
-    lastProgressAt: nowMs,
-    idleSince: null,
-    resetting: false,
-    resettingSince: null,
-    stoppingSince: null,
-    deliveryPhase: "idle",
-    effects: [],
-    nowMs,
-    timeIso: new Date(nowMs).toISOString(),
-    sinceProgressMs: 0,
-    sinceDeliverMs: 0,
-    sinceStoppingMs: null,
+    recordKind: "fsm", agentId, event, status: "running",
+    turnId: null, turnActive: true, inbox: 0, lastDeliverAt: nowMs,
+    lastProgressAt: nowMs, lastNativeActivityAt: nowMs, lastNativeActivityKind: null,
+    runtimePhase: "idle", backendTurnId: null, turnSilenceBudgetMs: 120_000, nativeDeadlineAt: null,
+    recoveryExtensionsUsed: 0, idleSince: null, resetting: false, resettingSince: null,
+    stoppingSince: null, deliveryPhase: "idle", physicalOpenCount: 1, turnCount: 12,
+    commandAdmissionCount: 12, commandAdmissionLatencyTotalMs: 240, queueDwellCount: 12,
+    queueDwellTotalMs: 120, sseReconnectCount: 0, outstandingToolUses: 0,
+    anonymousOutstandingToolUses: 0, toolLifecycleMismatchCount: 0, resumeOutcome: "resumed",
+    terminalOwnerKind: "vendor_message", effects: [], nowMs, timeIso: new Date(nowMs).toISOString(),
+    sinceProgressMs: 0, sinceNativeActivityMs: 0, sinceDeliverMs: 0, sinceStoppingMs: null,
     ...over,
   };
 }
@@ -76,6 +70,25 @@ function operationalSpanFields(agentIndex: number, turn: number): Rec {
     spawnOrdinal: agentIndex + 1,
     turnOrdinal: turn + 1,
     launchIdSnapshot: `launch-${agentIndex}`,
+  };
+}
+
+function operationalSpanRow(
+  agentId: string,
+  event: "turn_begin" | "turn_end" | "turn_abort",
+  nowMs: number,
+  spanFields: Rec,
+  over: Partial<Rec> = {},
+): Rec {
+  return {
+    recordKind: "turn_span",
+    agentId,
+    event,
+    ...spanFields,
+    effects: [],
+    nowMs,
+    timeIso: new Date(nowMs).toISOString(),
+    ...over,
   };
 }
 
@@ -204,8 +217,58 @@ describe("traceSampler — per-agent isolation", () => {
 });
 
 describe("traceSampler — constants", () => {
-  it("default throttle is 30s", () => {
-    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(30_000);
+  it("default throttle is 60s and per-file cap is 16 MiB", () => {
+    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(60_000);
+    expect(DEFAULT_TRACE_FILE_MAX_BYTES).toBe(16 * 1024 * 1024);
+  });
+
+  it("compacts optional null/zero and sampleable metrics/span metadata while preserving projectFsmTraceRow compatibility", () => {
+    const nowMs = 1_700_000_000_000;
+    const baseFsm = operationalRow("bot_1", "tick", nowMs, {
+      turnActive: false,
+      lastDeliverAt: nowMs - 5_000,
+      lastProgressAt: nowMs - 1_000,
+      lastNativeActivityAt: nowMs - 1_000,
+      idleSince: nowMs - 5_000,
+      sinceProgressMs: 1_000,
+      sinceNativeActivityMs: 1_000,
+      sinceDeliverMs: 5_000,
+      ...operationalSpanFields(0, 0),
+    }) as unknown as FsmTraceRecord;
+
+    for (const event of ["tick", "root_work", "runtime_signal"] as const) {
+      const row = { ...baseFsm, event };
+      const rawBytes = Buffer.byteLength(JSON.stringify(row), "utf8");
+      const compact = serializeFsmTraceRecord(row);
+      expect(Buffer.byteLength(compact, "utf8")).toBeLessThan(rawBytes * 0.65);
+      const parsed = JSON.parse(compact) as Record<string, unknown>;
+      expect("physicalOpenCount" in parsed).toBe(false);
+      expect("traceTurnId" in parsed).toBe(false);
+      expect("turnId" in parsed).toBe(false);
+      expect(projectFsmTraceRow(parsed, "bot_1")).toMatchObject({
+        recordType: "fsm", event, status: "running", sinceProgressMs: 1_000,
+      });
+    }
+
+    const parsedWatchdog = JSON.parse(
+      serializeFsmTraceRecord({ ...baseFsm, effects: ["terminate_stalled"], sinceProgressMs: 121_846 }),
+    ) as Record<string, unknown>;
+    expect(parsedWatchdog.physicalOpenCount).toBe(1);
+    expect(parsedWatchdog.traceTurnId).toBe("launch-0:1");
+    expect(projectFsmTraceRow(parsedWatchdog, "bot_1")).toMatchObject({
+      event: "tick", effects: ["terminate_stalled"], physicalOpenCount: 1, resumeOutcome: "resumed",
+    });
+
+    const span: TurnSpanTraceRecord = {
+      recordKind: "turn_span", agentId: "bot_1", event: "turn_begin",
+      traceTurnId: "launch-1:1", daemonTurnOrdinal: 1, spawnOrdinal: 1, turnOrdinal: 1,
+      launchIdSnapshot: null, effects: [], nowMs, timeIso: new Date(nowMs).toISOString(),
+    };
+    const serializedSpan = JSON.parse(serializeFsmTraceRecord(span)) as Record<string, unknown>;
+    expect(serializedSpan).toEqual(span);
+    expect(projectFsmTraceRow(serializedSpan, "bot_1")).toMatchObject({
+      recordType: "fsm", recordKind: "turn_span", event: "turn_begin",
+    });
   });
 });
 
@@ -248,8 +311,8 @@ describe("B1 red gate — turn-span sacred rows", () => {
     );
   });
 
-  it("keeps a measured one-hour N=8 operational envelope for at least 12h", () => {
-    const productionPerFileCap = Reflect.get(traceSamplerModule, "DEFAULT_TRACE_FILE_MAX_BYTES") as unknown;
+  it("keeps a measured one-hour N=8 operational envelope for at least 12h under the 16 MiB per-file cap", () => {
+    const productionPerFileCap = DEFAULT_TRACE_FILE_MAX_BYTES;
     const AGENTS = 8;
     const TURNS_PER_AGENT_HOUR = 60;
     const CLEAN_TURNS_PER_AGENT_HOUR = 54;
@@ -257,7 +320,7 @@ describe("B1 red gate — turn-span sacred rows", () => {
     const TICK_EVERY_MS = 2_000;
     const ACTIVE_MS_PER_TURN = 20_000;
     // Seven named phases make six phase-change edges per turn. These edges
-    // bypass the 30s runtime_signal throttle and therefore belong in the
+    // bypass the 60s runtime_signal throttle and therefore belong in the
     // operational upper envelope rather than the steady-stream estimate.
     const PHASES = ["idle", "tool_wait", "idle", "compacting", "idle", "review", "idle"];
     const BASE_EPOCH_MS = Date.UTC(2026, 0, 1);
@@ -277,10 +340,7 @@ describe("B1 red gate — turn-span sacred rows", () => {
         const turnBaseMs = BASE_EPOCH_MS + turn * 60_000;
         const spanFields = operationalSpanFields(agentIndex, turn);
         sampler.offer(operationalRow(agentId, "wake", turnBaseMs, { turnActive: false }));
-        sampler.offer(operationalRow(agentId, "turn_begin", turnBaseMs + 1, {
-          recordKind: "turn_span",
-          ...spanFields,
-        }));
+        sampler.offer(operationalSpanRow(agentId, "turn_begin", turnBaseMs + 1, spanFields));
 
         for (let offsetMs = 0; offsetMs < ACTIVE_MS_PER_TURN; offsetMs += TICK_EVERY_MS) {
           const phaseIndex = Math.min(
@@ -309,16 +369,12 @@ describe("B1 red gate — turn-span sacred rows", () => {
           turnBaseMs + ACTIVE_MS_PER_TURN + 1,
           { turnActive: false, ...spanFields },
         ));
-        sampler.offer(operationalRow(
+        sampler.offer(operationalSpanRow(
           agentId,
           failed ? "turn_abort" : "turn_end",
           turnBaseMs + ACTIVE_MS_PER_TURN + 2,
-          {
-            recordKind: "turn_span",
-            turnActive: false,
-            ...spanFields,
-            ...(failed ? { abortCause: "physical_exit" } : { outcome: "clean" }),
-          },
+          spanFields,
+          failed ? { abortCause: "physical_exit" } : { outcome: "clean" },
         ));
         for (
           let offsetMs = ACTIVE_MS_PER_TURN;
@@ -341,7 +397,7 @@ describe("B1 red gate — turn-span sacred rows", () => {
       (row) => row.event === event && (recordKind === undefined || row.recordKind === recordKind),
     ).length;
     const serializedBytesPerHour = survivors.reduce(
-      (total, row) => total + Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8"),
+      (total, row) => total + Buffer.byteLength(`${serializeFsmTraceRecord(row as unknown as ManagerTraceRecord)}\n`, "utf8"),
       0,
     );
     for (let agentIndex = 0; agentIndex < AGENTS; agentIndex += 1) {
@@ -351,21 +407,19 @@ describe("B1 red gate — turn-span sacred rows", () => {
       }
     }
 
-    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(30_000);
+    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(60_000);
     expect(PHASES.length - 1).toBe(6);
-    expect(count("runtime_signal")).toBe(AGENTS * TURNS_PER_AGENT_HOUR * PHASES.length);
+    // At 60s throttle, the repeated idle phase across turn boundaries (48s gap) folds too.
+    expect(count("runtime_signal")).toBe(AGENTS * (1 + TURNS_PER_AGENT_HOUR * (PHASES.length - 1)));
     expect(count("root_work")).toBe(AGENTS * TURNS_PER_AGENT_HOUR);
-    // Five retained ticks per turn mechanically includes state-change edges,
-    // throttle survivors, and the pending tail flushed by the next boundary.
-    expect(count("tick")).toBe(AGENTS * TURNS_PER_AGENT_HOUR * 5);
+    // Three retained ticks per turn at 60s throttle: active edge + active tail + idle tail
+    // (post-turn_end idle edge folds into the preceding turn_end/exit fsm state).
+    expect(count("tick")).toBe(AGENTS * TURNS_PER_AGENT_HOUR * 3);
     expect(count("turn_begin", "turn_span")).toBe(AGENTS * TURNS_PER_AGENT_HOUR);
     expect(count("turn_end", "turn_span")).toBe(AGENTS * CLEAN_TURNS_PER_AGENT_HOUR);
     expect(count("turn_abort", "turn_span")).toBe(AGENTS * FAILED_TURNS_PER_AGENT_HOUR);
-    expect(survivors).toHaveLength(8_168);
-    expect(serializedBytesPerHour).toBe(4_052_048);
-
-    expect(productionPerFileCap).toBe(32 * 1024 * 1024);
-    if (typeof productionPerFileCap !== "number") return;
+    expect(survivors).toHaveLength(6_736);
+    expect(productionPerFileCap).toBe(16 * 1024 * 1024);
     const retainedHours = (productionPerFileCap * 2) / serializedBytesPerHour;
     expect(retainedHours).toBeGreaterThanOrEqual(12);
   });

@@ -190,7 +190,9 @@ export function spawnAgentSession(
       if (!host.shuttingDown) host.sessionLifecycles.delete(session);
     }, () => {});
     if (state.torndown || state.superseded || host.activeSpawnState.get(agentId) !== state || host.shuttingDown) {
-      void host.stopManagedSession(lifecycle);
+      const stopDone = host.stopManagedSession(lifecycle);
+      state.pendingStop = stopDone;
+      void stopDone.catch(() => {});
       return;
     }
     host.sessions.set(agentId, session);
@@ -361,6 +363,8 @@ export function spawnAgentSession(
       failedOpen(error);
       throw error;
     });
+    state.pendingFactory = factory.then(() => state.pendingStop, () => undefined);
+    void state.pendingFactory.catch(() => {});
     host.sessionFactories.add(factory);
     void factory.then(() => host.sessionFactories.delete(factory), () => {});
   } else {

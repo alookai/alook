@@ -18,6 +18,7 @@ import type { OpenWorkSessionFn } from "../work-threads/index.js";
 import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js";
 import { toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
 import type { RotatingFileSink } from "../util/rotating-file-sink.js";
+import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
 import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js";
 import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
@@ -150,7 +151,7 @@ export interface CreateDaemonOptions {
   /** Override periodic soft-delete hard-delete GC sweep interval (primarily for tests; default 30m). */
   cloneSoftDeleteGcIntervalMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
-  onAuthRejected?: () => void;
+  onAuthRejected?: (info?: AuthRejectedInfo) => void;
   /** Optional machine metadata surfaced in the ready frame. */
   hostname?: string;
   platform?: string;
