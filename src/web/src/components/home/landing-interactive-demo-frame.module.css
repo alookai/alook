@@ -85,9 +85,9 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .botAnnotation {
-    transition: opacity 280ms ease-out, transform 320ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease-out;
+    transition: opacity 280ms ease-out, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .botAnnotation[data-state="exiting"] { transform: translateY(-6px) scale(0.97); filter: blur(2px); }
+  .botAnnotation[data-state="exiting"] { transform: translateY(-6px) scale(0.97); }
   .botAnnotationCircle,
   .botAnnotationArrow,
   .botAnnotationArrowHead { stroke-dasharray: 1; stroke-dashoffset: 1; }
