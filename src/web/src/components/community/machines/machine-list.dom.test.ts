@@ -742,4 +742,26 @@ describe("machine daemon update UI", () => {
     clearAccountLocalStorage()
     localStorage.clear()
   })
+
+  it("tracks desktop_download_clicked with surface=machines_empty on empty-state Download Desktop app click", async () => {
+    const analytics = await import("@/lib/analytics")
+    const spy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
+    mocks.machines.current = []
+    mocks.machinesLoading.current = false
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    try {
+      const view = render(React.createElement(MachineList))
+      const link = view.getByTestId(tid.machineEmptyDownloadDesktop)
+      link.addEventListener("click", (event) => event.preventDefault())
+      fireEvent.click(link)
+      expect(spy).toHaveBeenCalledExactlyOnceWith({
+        surface: "machines_empty",
+        platform: "unknown",
+        delivery: "download_page",
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

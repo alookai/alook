@@ -7,7 +7,7 @@ import {
   type WorkLiveTurnSnapshot,
   type WorkThreadSummary,
 } from "@alook/shared"
-import { act, render, waitFor } from "@/test/react-dom-harness"
+import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -2410,5 +2410,33 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
     })
 
     view.unmount()
+  })
+
+  it("captures first_human_message with conversationType=workbench on human send and input response", async () => {
+    const analytics = await import("@/lib/product-analytics")
+    const spy = vi.spyOn(analytics, "captureFirstHumanMessage").mockImplementation(() => {})
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    mocks.apiFetch
+      .mockResolvedValueOnce({ thread: makeThread({ status: "running", activeTurnId: "wt_send_1" }), turnId: "wt_send_1" })
+      .mockResolvedValueOnce({ ok: true })
+    try {
+      const { result, unmount } = renderHook(
+        () => ({ send: useSendWorkTurn("u_owner").mutateAsync, respond: useRespondWorkInput("u_owner").mutateAsync }),
+        { wrapper: ({ children }) => withQueryClient(queryClient, children) },
+      )
+      await act(async () => {
+        await result.current.send({ channelId: "ch_wt_1", content: "Run tests" })
+      })
+      await act(async () => {
+        await result.current.respond({ channelId: "ch_wt_1", requestId: "req_1", turnId: "wt_send_1", optionId: "yes" })
+      })
+      expect(spy.mock.calls).toEqual([
+        ["u_owner", "workbench", undefined],
+        ["u_owner", "workbench", undefined],
+      ])
+      unmount()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

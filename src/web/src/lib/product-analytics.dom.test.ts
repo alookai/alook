@@ -8,7 +8,7 @@ import { drainCommunityFunnelEvents, drainInvitedHumanJoined, _resetCommunityFun
 const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
-import { beginOnboardingAnalytics, captureOnboardingFirstMessage, captureProductAnalytics, type ProductAnalyticsInput } from "./product-analytics"
+import { armFirstHumanMessageActivation, beginOnboardingAnalytics, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureOnboardingFirstMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, type ProductAnalyticsInput } from "./product-analytics"
 import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
 import { takeLandingSignInCta } from "./landing-sign-in-cta"
@@ -645,5 +645,51 @@ describe("Desktop product analytics", () => {
     expect(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)).toBeNull()
     expect(document.getElementById("alook-product-events")).toBeNull()
     expect(window.dataLayer).toEqual([])
+  })
+
+  it("forwards entry_source, desktop_download_clicked, web_desktop_prompt_action, and first_human_message strictly", async () => {
+    localStorage.clear()
+    await captureProductAnalytics({ event: "login_page_view", entrySource: "invite" })
+    await captureProductAnalytics({ event: "sign_up", method: "google", entrySource: "web_landing" })
+    await captureProductAnalytics({ event: "desktop_download_clicked", surface: "web_prompt", platform: "macos", delivery: "direct_installer" })
+    await captureProductAnalytics({ event: "web_desktop_prompt_action", action: "shown", variant: "desktop_download", platform: "macos" })
+    await captureProductAnalytics({ event: "desktop_download_clicked", surface: "bad" as never, platform: "macos", delivery: "direct_installer" })
+    const { send } = loadFrame()
+    expect(send.mock.calls).toEqual([
+      [{ event: "login_page_view", params: { entry_source: "invite" } }],
+      [{ event: "sign_up", params: { method: "google", entry_source: "web_landing" } }],
+      [{ event: "desktop_download_clicked", params: { surface: "web_prompt", platform: "macos", delivery: "direct_installer" } }],
+      [{ event: "web_desktop_prompt_action", params: { action: "shown", variant: "desktop_download", platform: "macos" } }],
+    ])
+  })
+
+  it("arms first_human_message only for fresh signups, isolates accounts, binds invite signups, and fires strictly once across any surface", () => {
+    localStorage.clear()
+    // Returning user with no pending activation marker never emits first_human_message
+    captureFirstHumanMessage("returning-user", "dm")
+    expect(document.getElementById("alook-product-events")).toBeNull()
+
+    // Invite signup arms unbound marker, then binds to acct-1 upon community entry
+    armFirstHumanMessageActivation({ accountId: null, entrySource: "invite" })
+    bindPendingFirstHumanMessageAccount("acct-1")
+
+    // Different account cannot consume acct-1's marker
+    captureFirstHumanMessage("acct-2", "channel")
+    expect(document.getElementById("alook-product-events")).toBeNull()
+
+    // First message on workbench fires once with entry_source and removes marker
+    captureFirstHumanMessage("acct-1", "workbench")
+    captureFirstHumanMessage("acct-1", "dm")
+    const { send } = loadFrame()
+    expect(send.mock.calls).toEqual([
+      [{ event: "first_human_message", params: { conversation_type: "workbench", entry_source: "invite" } }],
+    ])
+
+    // Returning sign-in clears unbound markers so they cannot leak across users
+    armFirstHumanMessageActivation({ accountId: null, entrySource: "web_landing" })
+    clearUnboundFirstHumanMessageActivation()
+    captureFirstHumanMessage("acct-3", "thread")
+    expect(send).toHaveBeenCalledOnce()
+    localStorage.clear()
   })
 })

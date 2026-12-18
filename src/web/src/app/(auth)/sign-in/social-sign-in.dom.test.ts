@@ -192,13 +192,14 @@ describe("social sign-in stack and native boundary", () => {
   it("forwards a social fetch rejection instead of discarding the error", async () => {
     const error = new TypeError("Failed to fetch")
     mocks.social.mockRejectedValueOnce(error)
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me" }))
+    render(createElement(SocialSignIn, { postLoginUrl: "/c/me", getEntrySource: () => "invite" }))
     await setupUser().click(button("native-oauth-google"))
     expect(mocks.capture).toHaveBeenCalledExactlyOnceWith({
       event: "sign_in_failed",
       method: "google",
       failureStage: "social_start",
       error,
+      entrySource: "invite",
     })
     expect(button("native-oauth-google")).toBeEnabled()
     expect(button("native-oauth-google")).toHaveAttribute("aria-busy", "false")

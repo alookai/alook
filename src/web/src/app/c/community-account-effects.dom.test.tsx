@@ -18,7 +18,12 @@ vi.mock("@/components/community/shell/community-account-pending-frame", () => ({
 vi.mock("@/components/runtime/authenticated-context-menu-boundary", () => ({ AuthenticatedContextMenuBoundary: ({ children }: React.PropsWithChildren) => children }))
 vi.mock("@/app/c/community-shell", () => ({ CommunityShell: CachedShell }))
 vi.mock("@/components/community/shell/community-route-frame", () => ({ CommunityRouteFrame: () => null }))
-vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (...args: unknown[]) => state.analytics(...args) }))
+vi.mock("@/lib/product-analytics", () => ({
+  captureProductAnalytics: (...args: unknown[]) => state.analytics(...args),
+  armFirstHumanMessageActivation: vi.fn(),
+  bindPendingFirstHumanMessageAccount: vi.fn(),
+  clearUnboundFirstHumanMessageActivation: vi.fn(),
+}))
 vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => true, isDesktop: () => true, tauriInvoke: (...args: unknown[]) => state.invoke(...args) }))
 
 import { CommunityLayoutClient } from "./community-layout-client"
@@ -75,9 +80,7 @@ it("enables the original effects on matching confirmation without replacing the 
   expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft)
   expect(draft).toHaveValue("unsent local text")
   expect(document.cookie).not.toMatch(/is_(sign_in|new_signup)=/)
-  expect(state.analytics).toHaveBeenCalledWith({ event: "sign_in_success", method: "google" }, expect.any(Function))
-  expect(state.analytics).toHaveBeenCalledWith({ event: "sign_up", method: "google" }, expect.any(Function))
-  expect(state.analytics).toHaveBeenCalledTimes(2)
+  expect(state.analytics).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "google", entrySource: "web_direct" }, expect.any(Function))
   const guards = state.analytics.mock.calls.map(([, guard]) => guard as () => void)
   for (const guard of guards) expect(guard).not.toThrow()
   expect(window.location.pathname).toBe("/c/me")
@@ -94,7 +97,7 @@ it("runs confirmed B's effects only after withdrawing cached A", async () => {
   confirm("online-b"); view.rerender(<CommunityLayoutClient />)
   await screen.findByText("online-b")
   await waitFor(() => expect(nativeCancels()).toHaveLength(1))
-  expect(state.analytics).toHaveBeenCalledWith({ event: "sign_up", method: "google" }, expect.any(Function))
+  expect(state.analytics).toHaveBeenCalledWith({ event: "sign_up", method: "google", entrySource: "web_direct" }, expect.any(Function))
   expect(screen.queryByText("cached-a")).toBeNull()
 })
 

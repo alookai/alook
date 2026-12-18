@@ -6,7 +6,8 @@ import { CommunityChannelResourceSchema, type CommunityChannelResource, type Men
 import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { SendAttachment } from "@/lib/community/models/message"
 
-import { captureOnboardingFirstMessage } from "@/lib/product-analytics"
+import { captureFirstHumanMessage } from "@/lib/product-analytics"
+import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-contract"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -70,6 +71,21 @@ function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageSt
   return input.serverId === null
     ? { kind: "dm", id: input.channelId }
     : { kind: "channel", id: input.channelId, serverId: input.serverId }
+}
+
+function resolveMessageConversationType(
+  registry: ReturnType<typeof useCommunityMutationOrigin>["registry"],
+  channelId: string,
+  serverId?: string | null,
+  forumParentChannelId?: string,
+): FirstHumanMessageConversationType {
+  if (serverId === null) return "dm"
+  if (forumParentChannelId) return "thread"
+  const channel = registry?.collections.channels.get(channelId)
+  if (!channel) return serverId ? "channel" : "dm"
+  if (channel.type === "dm" || channel.type === "group_dm" || !channel.serverId) return "dm"
+  if (channel.type === "thread" || channel.type === "forum") return "thread"
+  return "channel"
 }
 
 export function getConfirmedSentMessage(
@@ -201,9 +217,12 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       try { origin.assert(args.original); args.assertCommand?.() } catch { return }
       const authorId = "serverId" in args ? args.author.id : (data.message.authorId ?? args.original.viewerId)
       if (authorId) {
-        captureOnboardingFirstMessage(
+        const conversationType: FirstHumanMessageConversationType = "dmId" in args
+          ? "dm"
+          : resolveMessageConversationType(origin.registry, args.channelId, args.serverId, args.forumParentChannelId)
+        captureFirstHumanMessage(
           authorId,
-          "dmId" in args ? args.dmId : (args.serverId ?? args.channelId),
+          conversationType,
           () => origin.assert(args.original),
         )
       }
@@ -318,7 +337,7 @@ export function useSubmitInboxDecisionCard() {
         : undefined
       return { attentionSnapshot, messageResponderSnapshot }
     },
-    onSuccess: async (data, { input: { messageId, toastMessage }, original }, context) => {
+    onSuccess: async (data, { input: { channelId, messageId, toastMessage }, original }, context) => {
       const registry = origin.registry
       if (data.replyToId !== messageId) {
         if (registry && context?.attentionSnapshot) {
@@ -335,6 +354,11 @@ export function useSubmitInboxDecisionCard() {
         }
         return
       }
+      captureFirstHumanMessage(
+        original.viewerId,
+        resolveMessageConversationType(registry, channelId),
+        () => origin.assert(original),
+      )
       if (registry) {
         if (context?.messageResponderSnapshot) {
           commitDecisionCardRespondedOptimistically(registry, context.messageResponderSnapshot)
@@ -472,6 +496,11 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         }
         return
       }
+      captureFirstHumanMessage(
+        original.viewerId,
+        resolveMessageConversationType(registry, channelId),
+        () => origin.assert(original),
+      )
       if (registry) {
         if (context?.attentionSnapshot) {
           await commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)

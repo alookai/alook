@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { act, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
+import * as analytics from "@/lib/analytics"
 import { DownloadCurrentPlatform } from "./download-current-platform"
 import { DownloadPageClient } from "./download-page-client"
 
@@ -136,4 +137,36 @@ it("loads installers from GET /api/releases/catalog with stable loading rows and
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull())
   expect(screen.getByRole("link", { name: /Apple Silicon/ })).toHaveAttribute("href", installers[0].url)
   expect(fetchMock).toHaveBeenCalledWith("/api/releases/catalog", expect.objectContaining({ signal: expect.any(AbortSignal) }))
+})
+
+it("tracks desktop_download_clicked on primary installer, iOS TestFlight, and platform-list clicks", () => {
+  const spy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
+  try {
+    const view = render(
+      <div onClick={(event) => event.preventDefault()}>
+        <DownloadCurrentPlatform installers={installers} initialEnvironment={{ platform: "windows", architecture: "x64" }} />
+      </div>,
+    )
+    fireEvent.click(screen.getByRole("link", { name: "Download for Windows" }))
+    expect(spy).toHaveBeenCalledWith({
+      surface: "download_page",
+      platform: "windows",
+      delivery: "direct_installer",
+    })
+    view.unmount()
+
+    render(
+      <div onClick={(event) => event.preventDefault()}>
+        <DownloadCurrentPlatform installers={installers} initialEnvironment={{ platform: "ios", architecture: "unknown" }} />
+      </div>,
+    )
+    fireEvent.click(screen.getByRole("link", { name: "Join the beta" }))
+    expect(spy).toHaveBeenLastCalledWith({
+      surface: "download_page",
+      platform: "ios",
+      delivery: "store_link",
+    })
+  } finally {
+    spy.mockRestore()
+  }
 })

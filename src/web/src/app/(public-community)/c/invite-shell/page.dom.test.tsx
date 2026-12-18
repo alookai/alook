@@ -5,6 +5,9 @@ import { render, screen } from "@/test/react-dom-harness"
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   track: vi.fn(),
+  armFirstHumanMessageActivation: vi.fn(),
+  bindPendingFirstHumanMessageAccount: vi.fn(),
+  clearUnboundFirstHumanMessageActivation: vi.fn(),
   pathname: "/c/invite/tok-invite" as string | null,
 }))
 
@@ -14,6 +17,9 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/lib/product-analytics", () => ({
   captureProductAnalytics: mocks.track,
+  armFirstHumanMessageActivation: mocks.armFirstHumanMessageActivation,
+  bindPendingFirstHumanMessageAccount: mocks.bindPendingFirstHumanMessageAccount,
+  clearUnboundFirstHumanMessageActivation: mocks.clearUnboundFirstHumanMessageActivation,
 }))
 vi.mock("./invite-accept-client", () => ({
   InviteAcceptClient: ({ token }: { token: string }) => <div data-testid="invite-client">{token}</div>,
@@ -23,7 +29,9 @@ import InviteShellPage, { metadata } from "./page"
 
 beforeEach(() => {
   vi.clearAllMocks()
+  sessionStorage.clear()
   mocks.pathname = "/c/invite/tok-invite"
+  window.history.replaceState(null, "", "/c/invite/tok-invite")
   document.cookie = "is_new_signup=; max-age=0; path=/"
   document.cookie = "is_sign_in=; max-age=0; path=/"
   document.cookie = "is_pending_onboarding=; max-age=0; path=/"
@@ -42,7 +50,8 @@ describe("InviteShellPage signup tracking and token parsing", () => {
     expect(screen.getByTestId("invite-client")).toHaveTextContent("tok-invite")
     expect(document.cookie).not.toContain("is_new_signup=")
     expect(document.cookie).not.toContain("is_pending_onboarding=")
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "email" })
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "email", entrySource: "invite" })
+    expect(mocks.armFirstHumanMessageActivation).toHaveBeenCalledExactlyOnceWith({ accountId: null, entrySource: "invite" })
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
@@ -53,7 +62,8 @@ describe("InviteShellPage signup tracking and token parsing", () => {
     expect(screen.getByTestId("invite-client")).toHaveTextContent("tok-invite")
     expect(document.cookie).not.toContain("is_sign_in=")
     expect(document.cookie).not.toContain("is_pending_onboarding=")
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_success", method: "google" })
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_success", method: "google", entrySource: "invite" })
+    expect(mocks.clearUnboundFirstHumanMessageActivation).toHaveBeenCalledOnce()
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 

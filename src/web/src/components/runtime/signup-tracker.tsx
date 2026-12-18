@@ -2,7 +2,14 @@
 
 import { useEffect } from "react"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
-import { captureProductAnalytics, type ProductAnalyticsInput } from "@/lib/product-analytics"
+import { consumeAuthEntrySource } from "@/lib/landing-sign-in-cta"
+import {
+  armFirstHumanMessageActivation,
+  bindPendingFirstHumanMessageAccount,
+  captureProductAnalytics,
+  clearUnboundFirstHumanMessageActivation,
+  type ProductAnalyticsInput,
+} from "@/lib/product-analytics"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
@@ -32,21 +39,30 @@ export function SignupTracker({
     const assertCurrent = registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined
     const track = (input: ProductAnalyticsInput) => assertCurrent ? captureProductAnalytics(input, assertCurrent) : captureProductAnalytics(input)
     const signedIn = readCookie(SIGN_IN_COOKIE)
-    if (signedIn) {
-      clearCookie(SIGN_IN_COOKIE)
-      void track({ event: "sign_in_success", method: signedIn })
-    }
     const newSignup = readCookie(NEW_SIGNUP_COOKIE)
-    if (!newSignup) return
-    clearCookie(NEW_SIGNUP_COOKIE)
-    void track({ event: "sign_up", method: newSignup })
-    if (skipOnboarding || !redirectTo) return
-    if (redirectTo.startsWith("/c/")) {
-      if (!registry?.runtime.lifecycle.get().active) return
-      router.replace(redirectTo)
+    if (!signedIn && !newSignup) {
+      if (registry?.accountId) bindPendingFirstHumanMessageAccount(registry.accountId)
       return
     }
-    window.location.replace(redirectTo)
+    if (signedIn) clearCookie(SIGN_IN_COOKIE)
+    if (newSignup) clearCookie(NEW_SIGNUP_COOKIE)
+    const entrySource = consumeAuthEntrySource()
+    if (newSignup) {
+      void track({ event: "sign_up", method: newSignup, entrySource })
+      armFirstHumanMessageActivation({ accountId: registry?.accountId ?? null, entrySource })
+      if (skipOnboarding || !redirectTo) return
+      if (redirectTo.startsWith("/c/")) {
+        if (!registry?.runtime.lifecycle.get().active) return
+        router.replace(redirectTo)
+        return
+      }
+      window.location.replace(redirectTo)
+      return
+    }
+    if (signedIn) {
+      clearUnboundFirstHumanMessageActivation()
+      void track({ event: "sign_in_success", method: signedIn, entrySource })
+    }
   }, [skipOnboarding, redirectTo, router, registry])
 
   return null

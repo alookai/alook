@@ -11,6 +11,7 @@ import { SCENE_MAX_BEAT } from "@/components/home/landing-shell-motion-timeline"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
 import { ALOOK_RELEASES_URL, type DownloadCatalog } from "@/lib/download-catalog"
 import { DownloadCurrentPlatform } from "./download-current-platform"
+import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import landing from "@/components/home/landing-page.module.css"
 import styles from "./download-page.module.css"
 import { buttonVariants } from "@/components/ui/button"
@@ -27,7 +28,7 @@ function InstallerChoices({ platform, catalog, loading = false }: { platform: "m
     {DOWNLOAD_TARGETS.filter(target => target.platform === platform).map(target => {
       const installer = catalog.installers.find(item => item.id === target.id)
       return <li key={target.id}>
-        {installer ? <a href={installer.url} data-variant="secondary" className={`${INSTALLER} ${styles.installer}`}>
+        {installer ? <a href={installer.url} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform, delivery: "direct_installer" })} data-variant="secondary" className={`${INSTALLER} ${styles.installer}`}>
           <span><strong>{target.label}</strong><small>{target.format} · v{installer.version} · {(installer.bytes / 1_000_000).toFixed(1)} MB</small></span>
           <ArrowDown size={18} aria-hidden="true" />
         </a> : <span className={styles.unavailable}><strong>{target.label} · {target.format}</strong><small>{loading ? "Loading…" : "Not available right now"}</small></span>}
@@ -73,10 +74,10 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
           <h2 id="mobile-heading">Control your local agents from your <HandAccent>phone</HandAccent></h2>
           <p>Steer your computer’s agents from anywhere on iOS and Android.</p>
           <div className={styles.stores} role="group" aria-label="Store availability">
-            <a className={styles.store} href="https://apps.apple.com/app/alook-ai/id6808140039"><SiApple size={24} aria-hidden="true" /><span>App Store</span></a>
-            <a className={styles.store} href="https://play.google.com/store/apps/details?id=ai.alook.android"><SiGoogleplay size={24} aria-hidden="true" /><span>Google Play</span></a>
+            <a className={styles.store} href="https://apps.apple.com/app/alook-ai/id6808140039" onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}><SiApple size={24} aria-hidden="true" /><span>App Store</span></a>
+            <a className={styles.store} href="https://play.google.com/store/apps/details?id=ai.alook.android" onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "android", delivery: "store_link" })}><SiGoogleplay size={24} aria-hidden="true" /><span>Google Play</span></a>
           </div>
-          <div className={styles.mobileDownload}><h3><Image src="/download/testflight.png" width={21} height={21} alt="" />TestFlight</h3><ul className={styles.installers}><li><a data-variant="secondary" className={`${INSTALLER} ${styles.installer}`} href={IOS_TESTFLIGHT_URL}><span><strong>iPhone &amp; iPad</strong><small>Public beta</small></span><ArrowUpRight size={18} aria-hidden="true" /></a></li></ul></div>
+          <div className={styles.mobileDownload}><h3><Image src="/download/testflight.png" width={21} height={21} alt="" />TestFlight</h3><ul className={styles.installers}><li><a data-variant="secondary" className={`${INSTALLER} ${styles.installer}`} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}><span><strong>iPhone &amp; iPad</strong><small>Public beta</small></span><ArrowUpRight size={18} aria-hidden="true" /></a></li></ul></div>
           <div id="android" className={styles.mobileDownload}><h3><SiAndroid size={21} aria-hidden="true" />Android APK</h3><InstallerChoices platform="android" catalog={catalog} loading={loading} /></div>
         </div>
       </section>

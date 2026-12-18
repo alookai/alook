@@ -240,6 +240,8 @@ function isAllowedUserImageValue(value: unknown): boolean {
   return raw.length <= 512 && allowedExternalAvatarUrl(raw) !== null
 }
 
+const newSignupRequests = new WeakSet<object>()
+
 function throwInvalidEmailError(): never {
   throw new APIError("BAD_REQUEST", {
     code: API_AUTH_ERROR_CODES.INVALID_EMAIL,
@@ -617,6 +619,8 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               ...secCtx,
             })
             if (!ctx) return
+            newSignupRequests.add(ctx)
+            if (ctx.request) newSignupRequests.add(ctx.request)
             ctx.setCookie("is_new_signup", method, {
               maxAge: 60,
               path: "/",
@@ -664,8 +668,12 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
           },
           after: async (_session, ctx) => {
             if (!ctx) return
-            const signupCookie = ctx.getCookie("is_new_signup")
-            if (signupCookie) return
+            const responseSetCookies = (ctx as { responseHeaders?: Headers }).responseHeaders?.getSetCookie?.()
+            const isNewSignup = Boolean(ctx.getCookie("is_new_signup"))
+              || newSignupRequests.has(ctx)
+              || (ctx.request ? newSignupRequests.has(ctx.request) : false)
+              || (responseSetCookies?.some((cookie) => cookie.startsWith("is_new_signup=")) ?? false)
+            if (isNewSignup) return
             const path = ctx.request?.url ? new URL(ctx.request.url).pathname : ""
             let method = "unknown"
             if (path.includes("email-otp")) method = "email_otp"

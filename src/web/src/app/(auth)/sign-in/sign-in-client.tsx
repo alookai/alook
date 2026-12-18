@@ -1,8 +1,9 @@
 "use client"
 
-import { captureProductAnalytics } from "@/lib/product-analytics"
+import { captureProductAnalytics, clearUnboundFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { authFailureParams, oauthCallbackErrorMessage } from "@/lib/auth-failure"
-import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
+import { resolveSignInEntrySource, takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
+import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, type RefObject } from "react"
 import { useSearchParams } from "next/navigation"
@@ -160,6 +161,7 @@ function SignInForm({
   postLoginUrl,
   isProd,
   localPasswordRequired,
+  logoutEntry = false,
   accountDeleted,
   accountDeletionPending,
   appleEnabled,
@@ -171,6 +173,7 @@ function SignInForm({
   postLoginUrl: string
   isProd: boolean
   localPasswordRequired: boolean
+  logoutEntry?: boolean
   accountDeleted: boolean
   accountDeletionPending: boolean
   appleEnabled: boolean
@@ -180,12 +183,26 @@ function SignInForm({
   oauthProvider?: NativeOauthProvider | null
 }) {
   const hydrated = useHydratedClient()
+  const entrySourceRef = useRef<AuthEntrySource>(
+    isTauri() ? "desktop" : postLoginUrl.startsWith("/c/invite/") ? "invite" : "web_direct",
+  )
+  const loginViewTrackedRef = useRef(false)
 
   useEffect(() => {
+    if (loginViewTrackedRef.current) return
+    loginViewTrackedRef.current = true
     const cta = takeLandingSignInCta()
     if (cta) void captureProductAnalytics({ event: "landing_cta_clicked", ...cta })
-    void captureProductAnalytics({ event: "login_page_view" })
-  }, [])
+    const resetStored = logoutEntry || accountDeleted || accountDeletionPending
+    if (resetStored) clearUnboundFirstHumanMessageActivation()
+    const entrySource = resolveSignInEntrySource({
+      postLoginUrl,
+      hasLandingCta: Boolean(cta),
+      resetStored,
+    })
+    entrySourceRef.current = entrySource
+    void captureProductAnalytics({ event: "login_page_view", entrySource })
+  }, [accountDeleted, accountDeletionPending, logoutEntry, postLoginUrl])
 
   const failed = (failureStage: "send_code" | "verify_code", error: unknown) => {
     void captureProductAnalytics({
@@ -193,6 +210,7 @@ function SignInForm({
       method: "email_otp",
       failureStage,
       error,
+      entrySource: entrySourceRef.current,
     })
   }
 
@@ -297,6 +315,7 @@ function SignInForm({
       method: oauthProvider ?? "",
       failureStage: "provider_callback",
       error: { code: oauthError },
+      entrySource: entrySourceRef.current,
     })
 
     if (typeof window !== "undefined") {
@@ -663,6 +682,7 @@ function SignInForm({
                     appleEnabled={appleEnabled}
                     lastUsedMethod={lastUsedMethod}
                     nativeOauth={nativeOauth}
+                    getEntrySource={() => entrySourceRef.current}
                     onStart={() => setOauthCallbackError("")}
                   />
                   {oauthCallbackError ? (
@@ -916,6 +936,7 @@ export default function SignInPageClient({
                 postLoginUrl={postLoginUrl}
                 isProd={isProd}
                 localPasswordRequired={localPasswordRequired}
+                logoutEntry={logoutEntry}
                 accountDeleted={accountDeleted}
                 accountDeletionPending={accountDeletionPending}
                 appleEnabled={appleEnabled}

@@ -20,9 +20,28 @@ export type OnboardingAnalyticsContext = {
   harness?: string
 }
 
+export const AUTH_ENTRY_SOURCES = ["web_landing", "invite", "desktop", "web_direct"] as const
+export type AuthEntrySource = typeof AUTH_ENTRY_SOURCES[number]
+
+export const DESKTOP_DOWNLOAD_SURFACES = ["hero", "download_page", "web_prompt", "server_rail", "machines_empty"] as const
+export type DesktopDownloadSurface = typeof DESKTOP_DOWNLOAD_SURFACES[number]
+export const DESKTOP_DOWNLOAD_PLATFORMS = ["macos", "windows", "linux", "android", "ios", "unknown"] as const
+export type DesktopDownloadPlatform = typeof DESKTOP_DOWNLOAD_PLATFORMS[number]
+export const DESKTOP_DOWNLOAD_DELIVERIES = ["direct_installer", "download_page", "store_link"] as const
+export type DesktopDownloadDelivery = typeof DESKTOP_DOWNLOAD_DELIVERIES[number]
+
+export const WEB_DESKTOP_PROMPT_ACTIONS = ["shown", "download_clicked", "switched_to_pair", "dismissed"] as const
+export type WebDesktopPromptAction = typeof WEB_DESKTOP_PROMPT_ACTIONS[number]
+export const WEB_DESKTOP_PROMPT_VARIANTS = ["desktop_download", "mobile_welcome"] as const
+export type WebDesktopPromptVariant = typeof WEB_DESKTOP_PROMPT_VARIANTS[number]
+
+export const FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES = ["dm", "channel", "thread", "workbench"] as const
+export type FirstHumanMessageConversationType = typeof FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES[number]
+
 export const PRODUCT_ANALYTICS_EVENTS = [
-  "landing_cta_clicked", "login_page_view", "sign_up", "sign_in_success", "sign_in_failed",
-  "onboarding_enter_clicked", "onboarding_first_message", "invitation_link_visit",
+  "landing_cta_clicked", "desktop_download_clicked", "web_desktop_prompt_action",
+  "login_page_view", "sign_up", "sign_in_success", "sign_in_failed",
+  "onboarding_enter_clicked", "onboarding_first_message", "first_human_message", "invitation_link_visit",
   "community_onboarding_started", "community_onboarding_stage_completed", "community_onboarding_skipped",
   "community_onboarding_completed", "human_invitation_sent", "human_invitation_copied", "invited_human_joined",
   "runtime_connected", "first_agent_reply_persisted", "pricing_cta_click", "begin_checkout",

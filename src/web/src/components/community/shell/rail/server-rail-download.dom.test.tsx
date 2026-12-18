@@ -1,7 +1,9 @@
 import { type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
+import * as analytics from "@/lib/analytics"
 import { CommunityPreviewNavigation } from "../community-preview-navigation"
 import { ServerRail } from "./server-rail"
 
@@ -156,5 +158,24 @@ describe("ServerRail Download entry", () => {
       </CommunityPreviewNavigation>,
     )
     expect(queryByTestId(tid.serverRailQuickSwitcher)).toBeNull()
+  })
+
+  it("tracks desktop_download_clicked with surface=server_rail when clicking Download App", () => {
+    const spy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
+    try {
+      const { getByTestId } = render(
+        <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
+      )
+      const link = getByTestId(tid.serverRailDownload)
+      link.addEventListener("click", (event) => event.preventDefault())
+      fireEvent.click(link)
+      expect(spy).toHaveBeenCalledExactlyOnceWith({
+        surface: "server_rail",
+        platform: "unknown",
+        delivery: "download_page",
+      })
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

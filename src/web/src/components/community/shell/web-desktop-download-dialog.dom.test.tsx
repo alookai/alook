@@ -10,6 +10,7 @@ import {
 } from "@/lib/community/web-desktop-download-prompt"
 import { tid } from "@/lib/community/testids"
 import type { DownloadEnvironment, DownloadInstaller } from "@/lib/download-platforms"
+import * as analytics from "@/lib/analytics"
 
 const mocks = vi.hoisted(() => ({
   tauri: false,
@@ -387,5 +388,53 @@ describe("WebDesktopDownloadPrompt", () => {
     renderPrompt({ accountId: "acct-prefetch", breakpoint: "desktop" })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     expect(mocks.lastCatalogEnabled).toBe(true)
+  })
+
+  it("tracks web prompt shown once, primary download without dismiss double-count, switched_to_pair, and dismissed", () => {
+    const downloadSpy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
+    const promptSpy = vi.spyOn(analytics, "trackWebDesktopPromptAction").mockImplementation(() => {})
+    try {
+      const desktopRun = renderPrompt({ accountId: "acct-analytics-1", breakpoint: "desktop" })
+      desktopRun.view.rerender(
+        <CommunityTestProvider client={desktopRun.client} registry={desktopRun.registry}>
+          <WebDesktopDownloadPrompt accountId="acct-analytics-1" breakpoint="desktop" />
+        </CommunityTestProvider>,
+      )
+      expect(promptSpy).toHaveBeenCalledTimes(1)
+      expect(promptSpy).toHaveBeenCalledWith(
+        { action: "shown", variant: "desktop_download", platform: "macos" },
+        expect.any(Function),
+      )
+
+      const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
+      primary.addEventListener("click", (event) => event.preventDefault())
+      fireEvent.click(primary)
+      expect(downloadSpy).toHaveBeenCalledExactlyOnceWith(
+        { surface: "web_prompt", platform: "macos", delivery: "direct_installer" },
+        expect.any(Function),
+      )
+      expect(promptSpy.mock.calls.map(([arg]) => arg.action)).toEqual(["shown", "download_clicked"])
+      desktopRun.view.unmount()
+
+      downloadSpy.mockClear()
+      promptSpy.mockClear()
+      const dismissRun = renderPrompt({ accountId: "acct-analytics-2", breakpoint: "desktop" })
+      fireEvent.click(screen.getByTestId(tid.webDesktopDownloadContinue))
+      expect(downloadSpy).not.toHaveBeenCalled()
+      expect(promptSpy.mock.calls.map(([arg]) => arg.action)).toEqual(["shown", "dismissed"])
+      dismissRun.view.unmount()
+
+      promptSpy.mockClear()
+      const mobileRun = renderPrompt({ accountId: "acct-analytics-3", breakpoint: "mobile" })
+      fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
+      expect(promptSpy.mock.calls.map(([arg]) => [arg.action, arg.variant])).toEqual([
+        ["shown", "mobile_welcome"],
+        ["switched_to_pair", "mobile_welcome"],
+      ])
+      mobileRun.view.unmount()
+    } finally {
+      downloadSpy.mockRestore()
+      promptSpy.mockRestore()
+    }
   })
 })

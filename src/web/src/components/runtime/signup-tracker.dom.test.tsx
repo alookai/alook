@@ -6,17 +6,35 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { SignupTracker } from "./signup-tracker"
 
-const mocks = vi.hoisted(() => ({ breakpoint: "desktop", replace: vi.fn(), track: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  breakpoint: "desktop",
+  replace: vi.fn(),
+  track: vi.fn(),
+  armFirstHumanMessageActivation: vi.fn(),
+  clearUnboundFirstHumanMessageActivation: vi.fn(),
+  tauri: false,
+}))
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@alook/shared/mode")>()),
+  isTauri: () => mocks.tauri,
+}))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
-vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.track }))
+vi.mock("@/lib/product-analytics", () => ({
+  captureProductAnalytics: mocks.track,
+  armFirstHumanMessageActivation: mocks.armFirstHumanMessageActivation,
+  bindPendingFirstHumanMessageAccount: vi.fn(),
+  clearUnboundFirstHumanMessageActivation: mocks.clearUnboundFirstHumanMessageActivation,
+}))
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.replace.mockReset()
   mocks.breakpoint = "desktop"
+  mocks.tauri = false
+  sessionStorage.clear()
   document.cookie = "is_new_signup=; max-age=0; path=/"
   document.cookie = "is_sign_in=; max-age=0; path=/"
   document.cookie = "is_pending_onboarding=; max-age=0; path=/"
@@ -38,7 +56,8 @@ describe("SignupTracker account-owned initiation", () => {
     createCommunityDbRegistry(client, "viewer")
     render(<CommunityTestProvider client={client}><SignupTracker redirectTo="/c/me/machines" /></CommunityTestProvider>)
     expect(document.cookie).not.toContain("is_new_signup=")
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "email" }, expect.any(Function))
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "email", entrySource: "web_direct" }, expect.any(Function))
+    expect(mocks.armFirstHumanMessageActivation).toHaveBeenCalledExactlyOnceWith({ accountId: "viewer", entrySource: "web_direct" })
     expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/c/me/machines")
   })
 
@@ -48,7 +67,7 @@ describe("SignupTracker account-owned initiation", () => {
     const { rerender } = mount("/c/me/machines")
     mocks.breakpoint = "desktop"; rerender()
     mocks.breakpoint = "mobile"; rerender()
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "email" }, expect.any(Function))
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "email", entrySource: "web_direct" }, expect.any(Function))
     expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/c/me/machines")
   })
 
@@ -62,7 +81,7 @@ describe("SignupTracker account-owned initiation", () => {
     const view = render(<SignupTracker skipOnboarding />)
     expect(document.cookie).not.toContain("is_new_signup=")
     expect(document.cookie).not.toContain("is_pending_onboarding=")
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method })
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method, entrySource: "web_direct" })
     expect(mocks.replace).not.toHaveBeenCalled()
 
     view.rerender(<SignupTracker skipOnboarding />)
@@ -81,7 +100,7 @@ describe("SignupTracker account-owned initiation", () => {
     mount("/c/me/machines", true)
     expect(document.cookie).not.toContain("is_new_signup=")
     expect(document.cookie).not.toContain("is_pending_onboarding=")
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "google" }, expect.any(Function))
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "google", entrySource: "web_direct" }, expect.any(Function))
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
@@ -97,7 +116,9 @@ describe("SignupTracker account-owned initiation", () => {
     document.cookie = "is_sign_in=email_otp; path=/"
     mount("/c/me/machines")
     expect(document.cookie).not.toContain("is_sign_in=")
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_success", method: "email_otp" }, expect.any(Function))
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_success", method: "email_otp", entrySource: "web_direct" }, expect.any(Function))
+    expect(mocks.armFirstHumanMessageActivation).not.toHaveBeenCalled()
+    expect(mocks.clearUnboundFirstHumanMessageActivation).toHaveBeenCalledOnce()
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
@@ -105,14 +126,14 @@ describe("SignupTracker account-owned initiation", () => {
     document.cookie = "is_new_signup=email; path=/"
     const { rerender } = mount("/c/me/machines")
     rerender()
-    expect(mocks.track).toHaveBeenCalledWith({ event: "sign_up", method: "email" }, expect.any(Function))
+    expect(mocks.track).toHaveBeenCalledWith({ event: "sign_up", method: "email", entrySource: "web_direct" }, expect.any(Function))
     expect(mocks.replace).toHaveBeenCalledOnce()
   })
 
   it("reports an existing signup success marker even without an onboarding owner", () => {
     document.cookie = "is_new_signup=github; path=/"
     render(<SignupTracker />)
-    expect(mocks.track).toHaveBeenCalledWith({ event: "sign_up", method: "github" })
+    expect(mocks.track).toHaveBeenCalledWith({ event: "sign_up", method: "github", entrySource: "web_direct" })
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
@@ -152,9 +173,42 @@ describe("SignupTracker account-owned initiation", () => {
     const { rerender } = mount("/c/me/machines")
     rerender()
     expect(mocks.track).toHaveBeenCalledOnce()
-    expect(mocks.track).toHaveBeenCalledWith({ event: "sign_in_success", method: "email_otp" }, expect.any(Function))
+    expect(mocks.track).toHaveBeenCalledWith({ event: "sign_in_success", method: "email_otp", entrySource: "web_direct" }, expect.any(Function))
     expect(document.cookie).not.toContain("is_sign_in=")
     expect(mocks.replace).not.toHaveBeenCalled()
+  })
+
+  it("emits sign_up only (never sign_in_success) when both cookies coexist", () => {
+    document.cookie = "is_new_signup=google; path=/"
+    document.cookie = "is_sign_in=google; path=/"
+    mount("/c/me", true)
+    expect(document.cookie).not.toContain("is_new_signup=")
+    expect(document.cookie).not.toContain("is_sign_in=")
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "google", entrySource: "web_direct" }, expect.any(Function))
+  })
+
+  it("attributes sign_up to web_landing, invite, and desktop (Tauri) entry sources accurately", () => {
+    sessionStorage.setItem("alook:auth-entry-source", JSON.stringify(["web_landing", Date.now() + 60_000]))
+    document.cookie = "is_new_signup=google; path=/"
+    mount("/c/me", true)
+    expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "google", entrySource: "web_landing" }, expect.any(Function))
+    expect(sessionStorage.getItem("alook:auth-entry-source")).toBeNull()
+
+    const originalPath = window.location.pathname
+    window.history.replaceState(null, "", "/c/invite/abc123?autojoin=1")
+    try {
+      document.cookie = "is_new_signup=email; path=/"
+      render(<SignupTracker skipOnboarding />)
+      expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "email", entrySource: "invite" })
+      expect(mocks.armFirstHumanMessageActivation).toHaveBeenLastCalledWith({ accountId: null, entrySource: "invite" })
+    } finally {
+      window.history.replaceState(null, "", originalPath)
+    }
+
+    mocks.tauri = true
+    document.cookie = "is_new_signup=github; path=/"
+    mount("/c/me", true)
+    expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "github", entrySource: "desktop" }, expect.any(Function))
   })
 })
 

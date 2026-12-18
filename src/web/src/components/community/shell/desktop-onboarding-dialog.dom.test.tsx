@@ -619,6 +619,31 @@ describe("DesktopOnboardingPrompt", () => {
     })
   })
 
+  it("does not fire first_human_message activation when desktop onboarding sends the automated setup prompt", async () => {
+    const analytics = await import("@/lib/product-analytics")
+    const captureSpy = vi.spyOn(analytics, "captureFirstHumanMessage")
+    mocks.pair.connect.mockResolvedValue(null)
+    try {
+      const { rerender } = renderPrompt()
+      await act(async () => {
+        await Promise.resolve()
+      })
+      mocks.machines.machines = [
+        machineResourceFixture({
+          id: "machine-local",
+          status: "online",
+          availableRuntimes: [{ id: "claude", status: "healthy" }],
+        }),
+      ]
+      rerender()
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
+      await waitFor(() => expect(mocks.sendWorkTurnLocalFirst).toHaveBeenCalledOnce())
+      expect(captureSpy).not.toHaveBeenCalled()
+    } finally {
+      captureSpy.mockRestore()
+    }
+  })
+
   it("shows an inline alert and allows retrying when creating the welcome thread fails, and passes defaultModelId for explicit-model runtimes", async () => {
     mocks.pair.connect.mockResolvedValue(null)
     const { rerender } = renderPrompt()

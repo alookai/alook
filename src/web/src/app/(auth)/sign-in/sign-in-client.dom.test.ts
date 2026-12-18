@@ -41,7 +41,10 @@ vi.mock("@/lib/native-oauth-client", () => ({
   }),
 }))
 
-vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.capture }))
+vi.mock("@/lib/product-analytics", () => ({
+  captureProductAnalytics: mocks.capture,
+  clearUnboundFirstHumanMessageActivation: vi.fn(),
+}))
 vi.mock("next/navigation", () => ({
   useSearchParams: () => mocks.searchParams,
 }))
@@ -288,17 +291,74 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       render(screen)
       expect(mocks.capture.mock.calls.map(([event]) => event)).toEqual([
         { event: "landing_cta_clicked", ctaName: "get_started", sourcePath: "/" },
-        { event: "login_page_view" },
-        { event: "login_page_view" },
+        { event: "login_page_view", entrySource: "web_landing" },
+        { event: "login_page_view", entrySource: "web_landing" },
       ])
     } finally {
+      sessionStorage.clear()
+      dom.reconfigure({ url: originalUrl })
+    }
+  })
+
+  it("segments login_page_view by invite, desktop, landing attribution, OAuth retry, and logout reset", () => {
+    const dom = Reflect.get(globalThis, "jsdom")
+    const originalUrl = window.location.href
+    try {
+      // Invite redirect
+      sessionStorage.clear()
+      dom.reconfigure({ url: "https://alook.ai/sign-in?redirect=%2Fc%2Finvite%2Ftok1%3Fautojoin%3D1" })
+      mocks.searchParams = new URLSearchParams(window.location.search)
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "invite" })
+
+      // Public landing attribution (SEO/compare/download pages without CTA handoff)
+      sessionStorage.clear()
+      sessionStorage.setItem("alook:landing-attribution", JSON.stringify({
+        pageLocation: "https://alook.ai/download",
+        pageReferrer: "",
+        expiresAt: Date.now() + 60_000,
+      }))
+      dom.reconfigure({ url: "https://alook.ai/sign-in?redirect=%2Fc%2Fme" })
+      mocks.searchParams = new URLSearchParams(window.location.search)
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "web_landing" })
+
+      // OAuth callback error preserves web_landing even after landing-attribution is consumed
+      sessionStorage.removeItem("alook:landing-attribution")
+      dom.reconfigure({ url: "https://alook.ai/sign-in?oauth_provider=google&error=access_denied" })
+      mocks.searchParams = new URLSearchParams(window.location.search)
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      expect(mocks.capture).toHaveBeenCalledWith({
+        event: "sign_in_failed",
+        method: "google",
+        failureStage: "provider_callback",
+        error: { code: "access_denied" },
+        entrySource: "web_landing",
+      })
+
+      // Logout resets stale web_landing back to web_direct
+      dom.reconfigure({ url: "https://alook.ai/sign-in?logout=1" })
+      mocks.searchParams = new URLSearchParams(window.location.search)
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "web_direct" })
+
+      // Desktop Tauri
+      mocks.tauri = true
+      dom.reconfigure({ url: "https://alook.ai/sign-in" })
+      mocks.searchParams = new URLSearchParams(window.location.search)
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false })).unmount()
+      expect(mocks.capture).toHaveBeenLastCalledWith({ event: "login_page_view", entrySource: "desktop" })
+    } finally {
+      mocks.tauri = false
+      sessionStorage.clear()
       dom.reconfigure({ url: originalUrl })
     }
   })
 
   it("counts login entry once and records only bounded OTP failure dimensions", async () => {
+    sessionStorage.clear()
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-    expect(mocks.capture).toHaveBeenCalledWith({ event: "login_page_view" })
+    expect(mocks.capture).toHaveBeenCalledWith({ event: "login_page_view", entrySource: "web_direct" })
     await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
     await setupUser().type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
     await setupUser().click(screen.getByRole("button", { name: "Continue" }))
@@ -311,12 +371,14 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       method: "email_otp",
       failureStage: "verify_code",
       error: { code: "INVALID_OTP", status: 400 },
+      entrySource: "web_direct",
     })
     expect(JSON.stringify(mocks.capture.mock.calls)).not.toContain("123456")
     expect(JSON.stringify(mocks.capture.mock.calls)).not.toContain("bad code")
   })
 
   it("records send-code failure without mistaking it for successful authentication", async () => {
+    sessionStorage.clear()
     mocks.send.mockResolvedValueOnce({ error: { status: 429 } })
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
@@ -327,12 +389,14 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       method: "email_otp",
       failureStage: "send_code",
       error: { status: 429 },
+      entrySource: "web_direct",
     })
     expect(JSON.stringify(mocks.capture.mock.calls)).not.toContain("private detail")
     expect(JSON.stringify(mocks.capture.mock.calls)).not.toContain("sign_in_success")
   })
 
   it("forwards caught send and verification failures with their actual stage", async () => {
+    sessionStorage.clear()
     const error = new TypeError("Failed to fetch")
     mocks.send.mockRejectedValueOnce(error)
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
@@ -344,6 +408,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       method: "email_otp",
       failureStage: "send_code",
       error,
+      entrySource: "web_direct",
     })
     await setupUser().click(screen.getByRole("button", { name: "Continue" }))
     mocks.verify.mockRejectedValueOnce(error)
@@ -355,6 +420,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       method: "email_otp",
       failureStage: "verify_code",
       error,
+      entrySource: "web_direct",
     })
   })
 
@@ -675,6 +741,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
             method: "google",
             failureStage: "provider_callback",
             error: { code: "access_denied" },
+            entrySource: "web_direct",
           },
         ],
       ])
@@ -707,6 +774,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         method: "",
         failureStage: "provider_callback",
         error: { code: "private@example.test" },
+        entrySource: "web_direct",
       })
       expect(window.location.pathname).toBe("/sign-in")
       expect(window.location.search).toBe("")

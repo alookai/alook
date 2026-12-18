@@ -1,6 +1,7 @@
 "use client"
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
+import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
 import { isSafeRedirectPath, safeNativeAppRedirectPath } from "@/lib/safe-redirect"
@@ -44,12 +45,14 @@ export function SocialSignIn({
   appleEnabled = false,
   lastUsedMethod = null,
   nativeOauth,
+  getEntrySource,
   onStart,
 }: {
   postLoginUrl: string
   appleEnabled?: boolean
   lastUsedMethod?: LoginMethod | null
   nativeOauth?: NativeOauthHandle
+  getEntrySource?: () => AuthEntrySource
   onStart?: () => void
 }) {
   const controller = useRef<ReturnType<typeof createNativeOauthController> | null>(null)
@@ -100,6 +103,7 @@ export function SocialSignIn({
           method: provider,
           failureStage: "social_start",
           error,
+          ...(getEntrySource ? { entrySource: getEntrySource() } : {}),
         })
       }
       void signIn.social({

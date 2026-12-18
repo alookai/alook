@@ -3,6 +3,7 @@
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isTauri } from "@alook/shared/mode"
+import type { DesktopDownloadDelivery } from "@/lib/product-analytics-contract"
 import { SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import {
   ArrowUpRight,
@@ -118,15 +119,18 @@ function PlatformBadgeIcon({ kind }: { kind: WebDesktopDownloadAction["platformI
 export function WebDesktopDownloadDialog({
   open,
   onDismiss,
+  onDownload,
   environment,
   installers,
 }: {
   open: boolean
   onDismiss: () => void
+  onDownload?: (delivery: DesktopDownloadDelivery) => void
   environment: DownloadEnvironment
   installers: readonly DownloadInstaller[]
 }) {
   const action = resolveWebDesktopDownloadAction(environment, installers)
+  const primaryDelivery: DesktopDownloadDelivery = action.href.startsWith("/download") ? "download_page" : "direct_installer"
 
   return (
     <Dialog
@@ -177,7 +181,8 @@ export function WebDesktopDownloadDialog({
                 target={action.openInNewTab ? "_blank" : undefined}
                 rel={action.openInNewTab ? "noopener noreferrer" : undefined}
                 onClick={(event) => {
-                  onDismiss()
+                  if (onDownload) onDownload(primaryDelivery)
+                  else onDismiss()
                   if (action.openInNewTab) {
                     void handleMessageExternalLinkClick(event, event.currentTarget.href)
                   }
@@ -204,7 +209,8 @@ export function WebDesktopDownloadDialog({
               rel="noopener noreferrer"
               data-testid={tid.webDesktopDownloadAllPlatforms}
               onClick={(event) => {
-                onDismiss()
+                if (onDownload) onDownload("download_page")
+                else onDismiss()
                 void handleMessageExternalLinkClick(event, event.currentTarget.href)
               }}
               className="mt-1 inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -338,6 +344,7 @@ function WebDesktopDownloadPromptLive({
     setPendingTokenId,
     connectedHostname,
     handleDismiss,
+    handleDownload,
     handleWantBots,
     handlePairOpenChange,
   } = useWebDesktopDownloadPrompt({ accountId, breakpoint, hasActiveShellOverlay })
@@ -354,6 +361,7 @@ function WebDesktopDownloadPromptLive({
         <WebDesktopDownloadDialog
           open={open}
           onDismiss={handleDismiss}
+          onDownload={handleDownload}
           environment={environment}
           installers={installers}
         />

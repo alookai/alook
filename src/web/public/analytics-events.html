@@ -106,13 +106,27 @@ if (landing) {
   gtag('event', 'page_view', { ...fields, ...landing, send_to: 'G-STBCL8F4ZY' });
 }
 window.sendProductEvent = function ({ event, params }) {
-  if (!['landing_cta_clicked', 'blog_newsletter_subscribed', 'login_page_view', 'sign_up', 'sign_in_success', 'sign_in_failed', 'onboarding_enter_clicked', 'onboarding_first_message', 'invitation_link_visit', 'community_onboarding_started', 'community_onboarding_stage_completed', 'community_onboarding_skipped', 'community_onboarding_completed', 'human_invitation_sent', 'human_invitation_copied', 'invited_human_joined', 'runtime_connected', 'first_agent_reply_persisted', 'pricing_cta_click', 'begin_checkout'].includes(event)) return;
+  if (!['landing_cta_clicked', 'desktop_download_clicked', 'web_desktop_prompt_action', 'blog_newsletter_subscribed', 'login_page_view', 'sign_up', 'sign_in_success', 'sign_in_failed', 'onboarding_enter_clicked', 'onboarding_first_message', 'first_human_message', 'invitation_link_visit', 'community_onboarding_started', 'community_onboarding_stage_completed', 'community_onboarding_skipped', 'community_onboarding_completed', 'human_invitation_sent', 'human_invitation_copied', 'invited_human_joined', 'runtime_connected', 'first_agent_reply_persisted', 'pricing_cta_click', 'begin_checkout'].includes(event)) return;
   const safe = {};
   let pageLocation = fields.page_location;
   if (event === 'runtime_connected') Object.assign(safe, { surface: 'community', connection_type: 'local_daemon' });
   if (event === 'first_agent_reply_persisted') {
     if (!['dm', 'channel', 'thread'].includes(params?.conversation_type)) return;
     Object.assign(safe, { surface: 'community', conversation_type: params.conversation_type });
+  }
+  if (event === 'first_human_message') {
+    if (!['dm', 'channel', 'thread', 'workbench'].includes(params?.conversation_type)) return;
+    safe.conversation_type = params.conversation_type;
+  }
+  if (event === 'desktop_download_clicked') {
+    if (!['hero', 'download_page', 'web_prompt', 'server_rail', 'machines_empty'].includes(params?.surface) || !['macos', 'windows', 'linux', 'android', 'ios', 'unknown'].includes(params?.platform) || !['direct_installer', 'download_page', 'store_link'].includes(params?.delivery)) return;
+    Object.assign(safe, { surface: params.surface, platform: params.platform, delivery: params.delivery });
+  }
+  if (event === 'web_desktop_prompt_action') {
+    if (!['shown', 'download_clicked', 'switched_to_pair', 'dismissed'].includes(params?.action) || !['desktop_download', 'mobile_welcome'].includes(params?.variant)) return;
+    safe.action = params.action;
+    safe.variant = params.variant;
+    if (['macos', 'windows', 'linux', 'android', 'ios', 'unknown'].includes(params?.platform)) safe.platform = params.platform;
   }
   if (event === 'community_onboarding_stage_completed' || event === 'community_onboarding_skipped') {
     if (!['harness', 'prompt_copied', 'machine', 'model', 'initializing'].includes(params?.stage)) return;
@@ -152,6 +166,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!Intl.supportedValuesOf('currency').includes(currency)) return;
     Object.assign(safe, { currency, value: params.value, items: [{ item_id: item.item_id, item_name: { studio: 'Studio', house: 'House' }[item.item_id], price: params.value, quantity: 1 }], entry_point: params.entry_point });
   }
+  if (['login_page_view', 'sign_up', 'sign_in_success', 'sign_in_failed', 'first_human_message'].includes(event) && ['web_landing', 'invite', 'desktop', 'web_direct'].includes(params?.entry_source)) safe.entry_source = params.entry_source;
   if (['sign_up', 'sign_in_success', 'sign_in_failed'].includes(event) && ['email', 'email_otp', 'github', 'google', 'apple', 'development_password'].includes(params?.method)) safe.method = params.method;
   if (event === 'sign_in_failed' && ['send_code', 'verify_code', 'social_start', 'provider_callback'].includes(params?.failure_stage)) safe.failure_stage = params.failure_stage;
   if (event === 'sign_in_failed') {

@@ -207,6 +207,63 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     logSpy.mockRestore()
   })
 
+  it("sets is_new_signup only on new signups and is_sign_in only on returning logins without cookie overlap", async () => {
+    const capture = vi.fn((options: unknown) => options)
+    createAuth(makeEnv({ NODE_ENV: "production" }), {
+      betterAuth: capture as never,
+      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+    })
+
+    const options = capture.mock.calls[0]?.[0] as {
+      databaseHooks: {
+        user: {
+          create: {
+            after: (
+              user: { id: string; email: string; name: string },
+              ctx?: { request?: Request; setCookie: ReturnType<typeof vi.fn>; getCookie: ReturnType<typeof vi.fn> },
+            ) => Promise<void>
+          }
+        }
+        session: {
+          create: {
+            after: (
+              session: { userId: string },
+              ctx?: { request?: Request; setCookie: ReturnType<typeof vi.fn>; getCookie: ReturnType<typeof vi.fn> },
+            ) => Promise<void>
+          }
+        }
+      }
+    }
+
+    const signupRequest = new Request("https://alook.ai/api/auth/callback/google")
+    const signupSetCookie = vi.fn()
+    const signupCtx = {
+      request: signupRequest,
+      setCookie: signupSetCookie,
+      getCookie: vi.fn(() => undefined),
+    }
+    await options.databaseHooks.user.create.after(
+      { id: "u_fresh_1", email: "fresh@gmail.com", name: "Fresh" },
+      signupCtx,
+    )
+    await options.databaseHooks.session.create.after({ userId: "u_fresh_1" }, signupCtx)
+    expect(signupSetCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([
+      ["is_new_signup", "google"],
+    ])
+
+    const loginRequest = new Request("https://alook.ai/api/auth/sign-in/email-otp")
+    const loginSetCookie = vi.fn()
+    const loginCtx = {
+      request: loginRequest,
+      setCookie: loginSetCookie,
+      getCookie: vi.fn(() => undefined),
+    }
+    await options.databaseHooks.session.create.after({ userId: "u_existing_1" }, loginCtx)
+    expect(loginSetCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([
+      ["is_sign_in", "email_otp"],
+    ])
+  })
+
   it("enables rateLimit in self-hosted mode, enforces avatar URL allowlist (including userinfo/port rejection), and fails closed on session.create DB errors", async () => {
     const capture = vi.fn((options: unknown) => options)
     createAuth(makeEnv({ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }), {

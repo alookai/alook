@@ -42,6 +42,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { markDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
 import { dismissWebDesktopDownloadPrompt } from "@/lib/community/web-desktop-download-prompt"
+import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import { tid } from "@/lib/community/testids"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
@@ -430,6 +431,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(event) => {
+                          trackDesktopDownloadClicked({ surface: "machines_empty", platform: "unknown", delivery: "download_page" })
                           void handleMessageExternalLinkClick(event, event.currentTarget.href)
                         }}
                       />

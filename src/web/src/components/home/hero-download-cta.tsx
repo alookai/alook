@@ -5,6 +5,7 @@ import { ArrowDown } from "lucide-react"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
+import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import {
   currentDownloadTargets,
   type DownloadEnvironment,
@@ -85,6 +86,11 @@ export function HeroDownloadCta({
   return (
     <a
       href={href}
+      onClick={() => trackDesktopDownloadClicked({
+        surface: "hero",
+        platform: environment.platform,
+        delivery: href.startsWith("/download") ? "download_page" : "direct_installer",
+      })}
       onPointerEnter={requestCatalog}
       onFocus={requestCatalog}
       onMouseEnter={onMouseEnter}
