@@ -23,7 +23,7 @@ Use a **subagent** when your current chat just needs a focused finding. Open a *
 
 ## Can the review come back to your current conversation?
 
-If you need every caller that relies on the old response format, a [Claude Code subagent](https://code.claude.com/docs/en/sub-agents) digs through the repo in its own context window and returns only the file locations and compatibility risks. That keeps dozens of intermediate file reads out of the main chat where you're making the interface call, and you can restrict the subagent's tools for a read-only review.
+If you need every caller that relies on the old response format, a [Claude Code subagent](https://code.claude.com/docs/en/sub-agents) digs through the repo in its own context window and returns only the file locations and compatibility risks. That keeps dozens of intermediate file reads out of the main chat where you're making the interface call, and you can restrict the subagent's tools for a read-only review. To scaffold read-only subagent templates and test `settings.json` deny, ask, and allow rules locally before delegating, try our [Claude Code guardrails builder](/tools/claude-code-guardrails-builder).
 
 Give a fresh worker enough context on the proposed change, or fork the session when the review depends on earlier discussion. You don't need a separate session just to pause until tomorrow: you can resume the saved session with a resumable worker. Built-in Explore and Plan workers are one-shot and lack resumable agent IDs, so pick a general-purpose or custom subagent for work you plan to continue.
 
