@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.102",
+    "date": "2026-12-18",
+    "summary": "Desktop release (macOS, Windows, Linux) + hardened onboarding, security isolation, runtime speedups, and redesigned public pages",
+    "highlights": [
+      "Shipped the v0.1.102 Desktop app (macOS, Windows, Linux) with hardened native webview iframe guards and recovery, plus a smoother onboarding lifecycle with GPU-composited progress and graceful skip handling.",
+      "Isolated HTML attachment previews and public share routes onto a dedicated origin with stricter page-host revocation, unified subprocess environment hygiene, sharded rate limiting, and a redesigned Privacy UI with hardened attachment PII filtering.",
+      "Accelerated runtime responsiveness with batched bot wakes, faster schedule and presence fanout, lazy timeline resume, unified live bot status, 72-hour soft-delete clone recovery, and webhook payload filtering with storm coalescing.",
+      "Polished chat, sidebar, and mobile UX—eliminating rail indicator jitter, hydration reflows, scroll-area layout thrashing, composer corner gaps, and work-unread clock skew, plus owner-only Hidden badges and ProfileCard view-as-others previews.",
+      "Upgraded public pages and developer tools with the retro mechanical-keyboard Use Cases picker, frameless /security and /compare pages, homepage Recently shipped changelog, featured latest post in the /blog header, and new /tools studios for Claude Code, Codex, and OpenCode."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.102"
+  },
+  {
     "version": "v0.1.101",
     "date": "2026-12-17",
     "summary": "Unified onboarding, smoother updates, and privacy controls",
