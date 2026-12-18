@@ -3,23 +3,21 @@ import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkThreadSummary } from "@alook/shared"
 import type { MachineSummary } from "@/lib/community/bots/machines"
-import type { InboxTodo, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
-import type { DM } from "@/lib/community/models/people"
+import type { InboxTodo, UnreadServer } from "@/lib/community/models/inbox"
 import { bindAccountLocalStorageOwner, clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import { tid } from "@/lib/community/testids"
 import { rememberWorkRuntimeDefaults } from "../../work/work-draft-store"
 import { InboxPopover } from "./community-inbox-popover"
-import { unreadEntryChannelId, type UnreadRowEntry } from "./inbox-unread-deck-entries"
+import { unreadEntryChannelId } from "./inbox-unread-deck-entries"
 import {
-  buildInboxTriagePrompt,
   INBOX_TRIAGE_MIN_UNREAD_CARDS,
+  INBOX_TRIAGE_PROMPT,
   INBOX_TRIAGE_THREAD_TITLE,
   inboxTriageMutedKey,
   isInboxTriageMuted,
   muteInboxTriage,
   pickOnlineWorkMachine,
   useInboxTriageMuted,
-  type InboxTriagePromptContext,
 } from "./inbox-unread-triage"
 import { launchInboxTriageWorkThread, resolveInboxTriageWorkOptions } from "./inbox-unread-triage-launch"
 import { useInboxTriageController } from "./use-inbox-triage-controller"
@@ -119,10 +117,7 @@ function makeRegistry(viewerId = "user-a") {
   return {
     runtime: { id: "rt" },
     collections: {
-      servers: new Map([["srv-1", { name: "Alook", discriminator: "5620" }]]),
-      channels: new Map(),
       profiles: new Map([[viewerId, { name: "Maya", discriminator: "1813", avatar: "M" }]]),
-      readStates: new Map([["ch-1", { lastReadSeq: 8 }]]),
     },
   }
 }
@@ -132,8 +127,7 @@ function makeControllerOptions(overrides: Partial<Parameters<typeof useInboxTria
     queryClient: new QueryClient(), viewerId: "user-a", inboxOpen: true,
     closeInbox: vi.fn(), cancelPendingNavigation: vi.fn(), invalidateReplyJump: vi.fn(),
     pushInboxHref: vi.fn((_href: string, prepare?: () => void) => { prepare?.() }),
-    unreadFeed: makeUnreadServer(8), unreadDms: [] as UnreadDm[], unreadWorkThreads: [] as UnreadWorkThread[],
-    todos: [] as InboxTodo[], dms: [] as DM[], ...overrides,
+    ...overrides,
   }
 }
 
@@ -227,96 +221,11 @@ describe("inbox-unread-triage pure logic", () => {
     expect(unreadEntryChannelId({ kind: "todo", key: "todo-1", todo: makeTodo({ channelId: "ch-todo" }) })).toBe("ch-todo")
   })
 
-  it("builds canonical plain-text refs across all 5 kinds, guards child todos missing openerSeq, and caps at 30", () => {
-    expect(buildInboxTriagePrompt([])).toContain("Sort out my unread Alook conversations.")
-
-    const server: UnreadServer = {
-      serverId: "srv-1",
-      serverName: "Alook",
-      channels: [
-        {
-          channelId: "ch-design",
-          channelName: "design-review",
-          type: "text",
-          lastMessageAt: "2026-12-18T09:12:00.000Z",
-          lastUnreadSeq: 43,
-          unreadCount: 3,
-          mentionCount: 1,
-          hasDirectUnread: true,
-          children: [
-            { channelId: "th-copy", channelName: "Copy review", type: "thread", lastMessageAt: TS, lastUnreadSeq: 9, unreadCount: 2, mentionCount: 0, parentChannelId: "ch-design", openerSeq: 9 },
-            { channelId: "th-no-seq", channelName: "No opener seq", type: "thread", lastMessageAt: TS, lastUnreadSeq: 4, unreadCount: 1, mentionCount: 0, parentChannelId: "ch-design" },
-          ],
-        },
-        { channelId: "ch-fixes", channelName: "fixes", type: "forum", lastMessageAt: TS, lastUnreadSeq: 10, unreadCount: 1, mentionCount: 0, hasDirectUnread: true, children: [] },
-      ],
-    }
-
-    const entries: UnreadRowEntry[] = [
-      { kind: "work_thread", key: "wt:wt-1", workThread: { channelId: "wt-1", title: "Refactor Rail", status: "waiting_input", needsInput: true, lastMessageAt: TS, lastUnreadSeq: 4, unreadCount: 1 } },
-      { kind: "todo", key: "todo-ch", todo: makeTodo({ id: "todo-ch", channelId: "ch-design" }) },
-      { kind: "todo", key: "todo-th", todo: makeTodo({ id: "todo-th", channelId: "th-copy", parentChannelId: "ch-design", channel: "Copy review", m: { ...makeTodo().m, seq: 11 } }) },
-      { kind: "todo", key: "todo-th-noseq", todo: makeTodo({ id: "todo-th-noseq", channelId: "th-no-seq", parentChannelId: "ch-design", channel: "No opener seq", m: { ...makeTodo().m, seq: 7 } }) },
-      { kind: "todo", key: "todo-th-noparent", todo: makeTodo({ id: "todo-th-noparent", channelId: "th-orphan", parentChannelId: "ch-missing", channel: "Orphan thread", m: { ...makeTodo().m, seq: 8 } }) },
-      { kind: "todo", key: "todo-dm", todo: makeTodo({ id: "todo-dm", channelId: "dm-aria", serverId: null, server: "", channel: "Aria", m: { ...makeTodo().m, seq: 3, authorId: "u-aria" } }) },
-      { kind: "todo", key: "todo-grp", todo: makeTodo({ id: "todo-grp", channelId: "grp-1", serverId: null, server: "", channel: "Launch Crew", m: { ...makeTodo().m, seq: 6 } }) },
-      { kind: "todo", key: "todo-grp-th-noseq", todo: makeTodo({ id: "todo-grp-th-noseq", channelId: "grp-th-noseq", parentChannelId: "grp-1", serverId: null, server: "", channel: "Hotfix", m: { ...makeTodo().m, seq: 14 } }) },
-      { kind: "todo", key: "todo-grp-th", todo: makeTodo({ id: "todo-grp-th", channelId: "grp-th-1", parentChannelId: "grp-1", serverId: null, server: "", channel: "Spec", m: { ...makeTodo().m, seq: 12 } }) },
-      { kind: "dm", key: "dm:dm-aria", dm: { channelId: "dm-aria", otherUserId: "u-aria", otherUserName: "Aria", otherUserDiscriminator: "1024", otherUserAvatar: "", otherUserAvatarVersion: 0, unreadCount: 3, lastUnreadSeq: 12, lastMessageAt: TS } },
-      { kind: "dm", key: "dm:grp-1", dm: { channelId: "grp-1", kind: "group_dm", otherUserId: "grp-1", otherUserName: "Launch Crew", otherUserDiscriminator: "", otherUserAvatar: "", otherUserAvatarVersion: 0, unreadCount: 4, lastUnreadSeq: 22, lastMessageAt: TS } },
-      { kind: "dm", key: "dm:grp-th-1", dm: { channelId: "grp-th-1", kind: "group_dm_thread", parentChannelId: "grp-1", threadName: "Release", otherUserId: "grp-1", otherUserName: "Launch Crew", otherUserDiscriminator: "", otherUserAvatar: "", otherUserAvatarVersion: 0, unreadCount: 2, lastUnreadSeq: 6, lastMessageAt: TS } },
-      { kind: "channel", key: "ch:ch-design", server, channel: server.channels[0]! },
-      { kind: "channel", key: "ch:ch-fixes", server, channel: server.channels[1]! },
-      { kind: "child", key: "child:th-copy", server, channel: server.channels[0]!, child: server.channels[0]!.children[0]! },
-      { kind: "child", key: "child:th-no-seq", server, channel: server.channels[0]!, child: server.channels[0]!.children[1]! },
-    ]
-
-    const context: InboxTriagePromptContext = {
-      servers: new Map([["srv-1", { name: "Alook", discriminator: "5620" }]]),
-      channels: new Map([
-        ["ch-design", { type: "text", name: "design-review" }],
-        ["th-copy", { type: "thread", name: "Copy review", parentChannelId: "ch-design", openerSeq: 9 }],
-        ["th-no-seq", { type: "thread", name: "No opener seq", parentChannelId: "ch-design" }],
-        ["grp-th-1", { type: "thread", name: "Release", parentChannelId: "grp-1", openerSeq: 4 }],
-        ["grp-th-noseq", { type: "thread", name: "Hotfix", parentChannelId: "grp-1" }],
-      ]),
-      profiles: new Map([["u-aria", { name: "Aria", discriminator: "1024" }]]),
-      readStates: new Map([["ch-design", { lastReadSeq: 40 }], ["dm-aria", { lastReadSeq: 9 }]]),
-      dms: new Map([
-        ["dm-aria", { kind: "dm", name: "Aria", userId: "u-aria", discriminator: "1024" }],
-        ["grp-1", { kind: "group_dm", name: "Launch Crew" }],
-      ]),
-    }
-
-    const prompt = buildInboxTriagePrompt(entries, context)
-    expect(prompt).not.toContain("`")
-    expect(prompt).toContain("- /.work/wt-1 (\"Refactor Rail\", needs input, 1 unread)")
-    expect(prompt).toContain("- /Alook#5620/design-review#5 (decision card)")
-    expect(prompt).toContain("- /Alook#5620/design-review/#9#11 (decision card)")
-    expect(prompt).toContain("- /Alook#5620/design-review — No opener seq (decision card)")
-    expect(prompt).not.toContain("No opener seq#7")
-    expect(prompt).toContain("- Alook / Orphan thread (decision card)")
-    expect(prompt).not.toContain("Orphan thread#8")
-    expect(prompt).toContain("- /.dm/Aria#1024#3 (decision card)")
-    expect(prompt).toContain("- /.group/grp-1#6 (decision card)")
-    expect(prompt).toContain("- /.group/grp-1 (decision card)")
-    expect(prompt).not.toContain("/.group/grp-1#14")
-    expect(prompt).toContain("- /.group/grp-1/#4#12 (decision card)")
-    expect(prompt).toContain("- /.dm/Aria#1024 (3 unread, after #9)")
-    expect(prompt).toContain("- /.group/grp-1 (\"Launch Crew\", 4 unread)")
-    expect(prompt).toContain("- /.group/grp-1/#4 (\"Launch Crew · Release\", 2 unread)")
-    expect(prompt).toContain("- /Alook#5620/design-review (3 unread, after #40)")
-    expect(prompt).toContain("- /Alook#5620/fixes (1 unread)")
-    expect(prompt).toContain("- /Alook#5620/design-review/#9 (\"Copy review\", 2 unread)")
-    expect(prompt).toContain("- /Alook#5620/design-review — No opener seq (1 unread)")
-
-    const [bigServer] = makeUnreadServer(35)
-    const cappedPrompt = buildInboxTriagePrompt(
-      bigServer!.channels.map((channel) => ({ kind: "channel", key: `ch:${channel.channelId}`, server: bigServer!, channel })),
+  it("exposes the fixed inbox triage prompt verbatim without backticks", () => {
+    expect(INBOX_TRIAGE_PROMPT).toBe(
+      "Check my unread conversations in Alook and help me sort them out. Put anything urgent or needing my reply or decision at the top, group the rest into a quick FYI summary, and keep clickable refs so I can jump straight in. Don't mark anything read or send any replies until I confirm.",
     )
-    expect(cappedPrompt).toContain("- Alook / channel-30 (2 unread)")
-    expect(cappedPrompt).not.toContain("channel-31")
-    expect(cappedPrompt).toContain("- ...and 5 more")
+    expect(INBOX_TRIAGE_PROMPT).not.toContain("`")
   })
 
   it("resolves work runtime options respecting bot majority, explicit-model fallback, and saved defaults", () => {
@@ -418,7 +327,7 @@ describe("InboxPopover unread triage card", () => {
 })
 
 describe("useInboxTriageController and launchInboxTriageWorkThread", () => {
-  it("keeps onAccept stable across unread updates, handles offline/dismiss/mute", () => {
+  it("keeps onAccept stable across rerenders, handles offline/dismiss/mute", () => {
     bindAccountLocalStorageOwner("user-a")
     mocks.useMachines.mockReturnValue({ machines: [], isLoading: false, isError: false, refetch: vi.fn() })
     const opts = makeControllerOptions()
@@ -436,7 +345,7 @@ describe("useInboxTriageController and launchInboxTriageWorkThread", () => {
     const online = makeMachine()
     mocks.useMachines.mockReturnValue({ machines: [online], isLoading: false, isError: false, refetch: vi.fn() })
     const firstOnAccept = result.current.onAccept
-    rerender({ ...opts, unreadFeed: makeUnreadServer(9) })
+    rerender({ ...opts, closeInbox: vi.fn() })
     expect(result.current.available).toBe(true)
     expect(result.current.onAccept).toBe(firstOnAccept)
 
@@ -451,7 +360,7 @@ describe("useInboxTriageController and launchInboxTriageWorkThread", () => {
     expect(localStorage.getItem(inboxTriageMutedKey("user-b"))).toBe("1")
   })
 
-  it("creates an Ideas thread, sends canonical refs, guards double-click, and restores prompt on post-navigation send failure", async () => {
+  it("creates an Ideas thread, sends INBOX_TRIAGE_PROMPT, guards double-click, and restores prompt on post-navigation send failure", async () => {
     bindAccountLocalStorageOwner("user-a")
     const machine = makeMachine()
     mocks.useMachines.mockReturnValue({ machines: [machine], isLoading: false, isError: false, refetch: vi.fn() })
@@ -493,14 +402,18 @@ describe("useInboxTriageController and launchInboxTriageWorkThread", () => {
     expect(opts.closeInbox).toHaveBeenCalledTimes(1)
     expect(mocks.startConversationNavigationWarmup).toHaveBeenCalledTimes(1)
     expect(mocks.setLastWorkThreadId).toHaveBeenCalledWith("ch-wt-created")
-    expect(mocks.acceptMessageIntent).toHaveBeenCalledTimes(1)
+    expect(mocks.acceptMessageIntent).toHaveBeenCalledWith(
+      expect.anything(),
+      { kind: "dm", id: "ch-wt-created" },
+      expect.objectContaining({ content: INBOX_TRIAGE_PROMPT }),
+    )
     expect(mocks.startOptimisticWorkLiveTurn).toHaveBeenCalledTimes(1)
     expect(mocks.sendWorkTurnLocalFirst).toHaveBeenCalledWith(
       opts.queryClient,
       expect.objectContaining({
         channelId: "ch-wt-created",
         ownerHandle: "Maya#1813",
-        content: expect.stringContaining("/Alook#5620/channel-1 (2 unread, after #8)"),
+        content: INBOX_TRIAGE_PROMPT,
       }),
       "user-a",
     )
@@ -532,7 +445,7 @@ describe("useInboxTriageController and launchInboxTriageWorkThread", () => {
     await waitFor(() => expect(mocks.rollbackWorkChannelOptimisticSend).toHaveBeenCalledTimes(1))
     expect(mocks.enqueueWorkThreadPromptRestore).toHaveBeenCalledWith(
       "ch-wt-rollback",
-      { text: expect.stringContaining("/Alook#5620/channel-1") },
+      { text: INBOX_TRIAGE_PROMPT },
     )
     expect(mocks.toastApiError).toHaveBeenCalledWith(expect.any(Error), "Failed to send inbox triage prompt")
   })
@@ -607,7 +520,6 @@ describe("useInboxTriageController and launchInboxTriageWorkThread", () => {
       queryClient: qc,
       viewerId: "user-a",
       machine,
-      unreadEntries: [],
       onNavigateToThread: vi.fn(),
       isStale: () => stale,
     })

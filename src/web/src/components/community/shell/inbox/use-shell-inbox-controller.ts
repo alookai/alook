@@ -207,11 +207,6 @@ export function useShellInboxController({
     cancelPendingNavigation,
     invalidateReplyJump: replyJumpGuard.invalidate,
     pushInboxHref,
-    unreadFeed,
-    unreadDms,
-    unreadWorkThreads,
-    todos,
-    dms,
   })
   const changeActiveTab = useCallback((tab: InboxTab) => {
     setActiveTab(tab)
