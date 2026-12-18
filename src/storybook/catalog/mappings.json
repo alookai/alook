@@ -3358,6 +3358,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/home/landing-tier1-scenes.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Original current homepage; scroll to the feature gallery section and switch to Automation, Schedules, or Chat apps"
+      }
+    ],
+    "reason": "Lazy-loaded feature gallery scenes extracted from landing-shell-motion.tsx and composed inside the homepage feature gallery."
+  },
   "src/web/src/components/home/landing-value-sections.tsx": {
     "kind": "composition",
     "examples": [

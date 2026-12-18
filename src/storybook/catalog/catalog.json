@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 452,
+    "composition": 453,
     "environment": 25,
     "direct": 202,
     "nonvisual": 32
@@ -8357,11 +8357,7 @@
       "source": "src/web/src/components/home/landing-shell-motion.tsx",
       "application": "Web",
       "candidates": [
-        "AgentSetupDmView",
-        "AutomationScene",
         "BotCard",
-        "BotTriggersScene",
-        "ChatAppsScene",
         "ContinuityScene",
         "IdentityScene",
         "LandingMobileChatMotion",
@@ -8379,7 +8375,6 @@
         "PrototypeShell",
         "PrototypeUserBar",
         "ProviderScene",
-        "SchedulesScene",
         "ServerScene",
         "SpacesScene"
       ],
@@ -8423,6 +8418,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/landing-tier1-scenes.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentSetupDmView",
+        "AutomationScene",
+        "BotTriggersScene",
+        "ChatAppsScene",
+        "SchedulesScene"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Original current homepage; scroll to the feature gallery section and switch to Automation, Schedules, or Chat apps"
+        }
+      ],
+      "reason": "Lazy-loaded feature gallery scenes extracted from landing-shell-motion.tsx and composed inside the homepage feature gallery."
     },
     {
       "source": "src/web/src/components/home/landing-use-cases.tsx",
