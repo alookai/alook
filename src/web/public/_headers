@@ -72,6 +72,11 @@
   Service-Worker-Allowed: /
   Content-Type: application/javascript
 
+/version.json
+  Cache-Control: no-store, max-age=0
+  Content-Type: application/json; charset=utf-8
+  X-Robots-Tag: noindex, nofollow
+
 /landing/*
   Cache-Control: public, max-age=300, must-revalidate
 

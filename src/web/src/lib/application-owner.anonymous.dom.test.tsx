@@ -7,7 +7,7 @@ import { act, render, waitFor } from "@/test/react-dom-harness"
 import { InviteAcceptClient } from "@/app/(public-community)/c/invite-shell/invite-accept-client"
 import { PublicQueryProvider, useApplicationOwner, type ApplicationOwner } from "./application-owner"
 import { CACHE_INVALIDATION_STORAGE_KEY, clearAllPersistedCaches, createIdbPersister, PERSIST_BUSTER, type QualifiedPersister } from "./query-persister"
-import { businessSchemaLifecycle, requestDocumentBuildUpdate } from "./business-schema-lifecycle"
+import { businessSchemaLifecycle, reloadForLatestDocument } from "./business-schema-lifecycle"
 import { tid } from "@/lib/community/testids"
 
 type Identity = { data: { user: { id: string } } | null; isPending: boolean; error: Error | null }
@@ -70,14 +70,20 @@ it.each([false, true])("keeps compatible native public-owner data while real acc
     return key === "location" ? { href: "https://alook.test/c/invite/update", origin: "https://alook.test", replace, reload } : Reflect.get(target, key, target)
   } }))
   vi.stubGlobal("navigator", {})
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => (
+    String(input).endsWith("/version.json")
+      ? new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" }), { status: 200, headers: { "Content-Type": "application/json" } })
+      : Response.json(CommunityReadErrorSchema.parse({ contractVersion: BUSINESS_SCHEMA_VERSION, error: { code: "not_found", message: "Invite not found", retryable: false } }), { status: 404, headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+  )))
   sessionStorage.clear()
   let queued!: ReturnType<QualifiedPersister["persistClient"]>
   await act(async () => {
     queued = writer.persistClient({ ...snapshot, clientState: { queries: [], mutations: [] } })
-    requestDocumentBuildUpdate("next-build")
+    await reloadForLatestDocument()
+    window.dispatchEvent(new Event("pagehide"))
   })
   await waitFor(() => expect(replace).toHaveBeenCalledOnce())
-  expect(originalOwner.lifecycle.get().active).toBe(false)
+  await waitFor(() => expect(originalOwner.lifecycle.get().active).toBe(false))
   if (invalidate) {
     viewer = null
     await act(async () => mounted!.rerender(<Root identity={guest} />))

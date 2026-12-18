@@ -13,9 +13,8 @@ import { Button } from "@/components/ui/button"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
-import { apiFetch } from "@/lib/api/client"
+import { apiFetch, assertCommunityContractHeader } from "@/lib/api/client"
 import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema, CommunityInviteJoinTargetSchema } from "@alook/shared"
-import { requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { isAbortError } from "@/lib/errors"
 import { CommunityResourceError, ApiError } from "@/lib/errors"
 import { ServerIcon } from "@/components/community/server-icon"
@@ -107,11 +106,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         })
         original.assert()
         if (res.status === 401) return { kind: "sign-in" as const }
-        if (res.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) {
-          const version = Number(res.headers.get(COMMUNITY_CONTRACT_HEADER))
-          if (Number.isSafeInteger(version) && version > 0 && version !== BUSINESS_SCHEMA_VERSION) throw requestBusinessSchemaUpdate(version)
-          throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), res.status)
-        }
+        assertCommunityContractHeader(res)
         let body: unknown
         try {
           body = await res.json()

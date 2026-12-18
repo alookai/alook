@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { stepGuides } from "../src/lib/step-guides";
 import { useCases } from "../src/lib/usecases";
 
@@ -127,6 +128,13 @@ export function verifyZoneOutput(webRoot: string): void {
   assert(existsSync(join(mainOut, "c.html")), "Main static export is missing c.html")
   assert(existsSync(join(mainOut, "c/invite-shell.html")), "Main static export is missing c/invite-shell.html")
   assert(existsSync(join(mainOut, "sw.js")), "Main static export is missing sw.js")
+  assert(existsSync(join(mainOut, "version.json")), "Main static export is missing version.json")
+  const expectedBuildId = readFileSync(join(mainNext, "BUILD_ID"), "utf8").trim()
+  const stagedVersion = readJson<{ schemaVersion?: unknown; buildId?: unknown }>(join(mainOut, "version.json"))
+  assert(
+    stagedVersion.schemaVersion === BUSINESS_SCHEMA_VERSION && stagedVersion.buildId === expectedBuildId,
+    "Main static export version.json does not match BUSINESS_SCHEMA_VERSION or .next/BUILD_ID",
+  )
   assert(existsSync(join(mainOut, "community-shell")), "Main static export is missing community-shell")
   assert(existsSync(join(blogOpenNext, "assets/_next/static")), "Blog static chunks are missing")
   assert(existsSync(join(blogOpenNext, "assets/blog-static/_next/static")), "Blog prefixed static chunks are missing")

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import {
   ACCOUNT_DELETED_SIGN_IN_PATH,
+  assertCommunityContractHeader,
   beginAccountDeletionAuthTransition,
   cancelAccountDeletionAuthTransition,
   redirectToSignIn,
@@ -18,7 +19,7 @@ import { communityRequestOptions, retireCommunityAccount } from "@/lib/community
 import { clearPersistedCache } from "@/lib/query-persister"
 import { z } from "zod"
 import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
-import { BusinessSchemaMismatch, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { CommunityResourceError, isAbortError } from "@/lib/errors"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
 import { tid } from "@/lib/community/testids"
@@ -33,17 +34,9 @@ type Props = {
 
 const AccountDeletionCodeReceiptSchema = z.strictObject({ ok: z.literal(true), expires_in: z.number().int().nonnegative(), resend_after: z.number().int().nonnegative() })
 
-function confirmResponse(response: Response) {
-  if (response.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) {
-    const version = Number(response.headers.get(COMMUNITY_CONTRACT_HEADER))
-    if (Number.isSafeInteger(version) && version > 0 && version !== BUSINESS_SCHEMA_VERSION) throw requestBusinessSchemaUpdate(version)
-    throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), response.status)
-  }
-}
-
 async function responseError(response: Response, assertActive: () => void): Promise<string> {
   try {
-    confirmResponse(response)
+    assertCommunityContractHeader(response)
     const raw: unknown = await response.json()
     assertActive()
     const body = CommunityReadErrorSchema.parse(raw)
@@ -138,7 +131,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
         if (retryAfter) setResendAfter(retryAfter)
         setError(message); return
       }
-      confirmResponse(response)
+      assertCommunityContractHeader(response)
       let raw: unknown
       try { raw = await response.json(); source.assertActive() }
       catch (error) { source.assertActive(); if (isAbortError(error)) throw error; throw new CommunityResourceError(error) }

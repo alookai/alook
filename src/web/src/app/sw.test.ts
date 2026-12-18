@@ -31,37 +31,17 @@ async function workerWithLegacyWindow(navigate: (url: string) => Promise<unknown
 }
 
 describe("public worker activation", () => {
-  it.each(["completed", "refused", "rejected"] as const)("finishes prepared activation while legacy navigation is pending, then %s", async outcome => {
-    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
-    const { WEB_BUILD_ID } = await import("../lib/web-build")
-    let started!: () => void
-    const navigationStarted = new Promise<void>(resolve => { started = resolve })
-    let finish!: (value: unknown) => void, reject!: (error: Error) => void
-    const navigation = new Promise<unknown>((resolve, fail) => { finish = resolve; reject = fail })
-    const { worker, client, listeners } = await workerWithLegacyWindow(() => { started(); return navigation })
+  it("claims clients on activation without probing or force-navigating open windows", async () => {
+    const { worker, client, listeners } = await workerWithLegacyWindow(async () => ({ id: "unexpected" }))
     expect(worker.skipWaiting).not.toHaveBeenCalled()
     for (const listener of listeners.get("message") ?? []) listener({ data: { type: "SKIP_WAITING" }, ports: [], waitUntil: () => {} } as never)
     expect(worker.skipWaiting).toHaveBeenCalledOnce()
     const pending: Promise<unknown>[] = []
     for (const listener of listeners.get("activate") ?? []) listener({ waitUntil: promise => { pending.push(promise) } } as never)
-    let activated = false
-    const activation = Promise.all(pending).then(() => { activated = true })
-    try {
-      await navigationStarted
-      await nextEventTurn()
-      expect(worker.clients.claim).toHaveBeenCalledOnce()
-      expect(client.postMessage).toHaveBeenCalledOnce()
-      expect(client.navigate).toHaveBeenCalledOnce()
-      const destination = new URL(client.navigate.mock.calls[0][0] as string)
-      expect(destination.origin + destination.pathname).toBe("https://example.test/c/me")
-      expect(destination.searchParams.get("__alook_schema_update")).toBe(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`)
-      expect(activated).toBe(true)
-    } finally {
-      if (outcome === "rejected") reject(new Error("Legacy navigation failed"))
-      else finish(outcome === "refused" ? null : { id: "new-document" })
-      await activation
-      await nextEventTurn()
-    }
+    await Promise.all(pending)
+    expect(worker.clients.claim).toHaveBeenCalledOnce()
+    expect(client.postMessage).not.toHaveBeenCalled()
+    expect(client.navigate).not.toHaveBeenCalled()
   })
   it("registers actual Blog strategies while keeping precache and sensitive request boundaries", async () => {
     vi.stubEnv("NODE_ENV", "production")
@@ -117,6 +97,9 @@ describe("public worker activation", () => {
     expect(match(shellUrl, { headers: { Cookie: "fixture" } })).toBeUndefined()
     expect(match("/icon-192.png", { headers: { Cookie: "fixture" } })).toBeUndefined()
     for (const path of ["/api/auth/get-session", "/blog", "/blog/example-article", "/c/me", "https://other.test/blog/example-article/hero.webp"]) expect(match(path), path).toBeUndefined()
+    const { isPublicAssetPath } = await import("../lib/service-worker/public-cache")
+    expect(isPublicAssetPath("/version.json")).toBe(false)
+    expect(match("/version.json", { mode: "same-origin", cache: "no-store", credentials: "omit", redirect: "error" })).toBeUndefined()
   })
   it.each(["public", "changed-shell", "private-asset"] as const)("installs only validated public shell and asset bytes: %s", async (scenario) => {
     vi.stubEnv("NODE_ENV", "production")

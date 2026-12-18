@@ -1,140 +1,98 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { businessDocumentVersionBootstrapScript, businessUpdateUrl, DOCUMENT_UPDATE_AVAILABLE, probeBusinessIdentity, probeBusinessVersion, upgradeBusinessWindow } from "./business-upgrade"
-import { WEB_BUILD_ID } from "../web-build"
+import {
+  businessUpdateMarker,
+  businessUpdateUrl,
+  fetchLiveVersion,
+  isChunkLoadError,
+  isValidWebBuildId,
+  probeBusinessIdentity,
+} from "./business-upgrade"
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
 
-function client(version?: number, url = "https://alook.test/c/me", buildId: string | null = version === BUSINESS_SCHEMA_VERSION ? WEB_BUILD_ID : null) {
-  return {
-    url,
-    navigate: vi.fn().mockResolvedValue({}),
-    postMessage: vi.fn((_message: unknown, ports: MessagePort[]) => {
-      if (version !== undefined) ports[0]?.postMessage({ schemaVersion: version, ...(buildId ? { buildId } : {}) })
-    }),
-  } as unknown as WindowClient
-}
-
-describe("business document replacement", () => {
-  it.each(["before-probe", "queued-before-bootstrap"])("keeps the current document with its actual bootstrap %s", async timing => {
-    const container = new EventTarget()
-    const pending: MessageEvent[] = []
-    let started = false
-    const startMessages = vi.fn(() => {
-      started = true
-      for (const event of pending.splice(0)) container.dispatchEvent(event)
-    })
-    const navigator = { serviceWorker: Object.assign(container, { startMessages }) }
-    const install = () => new Function("navigator", businessDocumentVersionBootstrapScript)(navigator)
-    const target = {
-      url: "https://alook.test/c/me", navigate: vi.fn().mockResolvedValue({}),
-      postMessage: (data: unknown, ports: MessagePort[]) => {
-        const event = new MessageEvent("message", { data, ports })
-        if (started) container.dispatchEvent(event)
-        else pending.push(event)
-      },
-    } as unknown as WindowClient
-    if (timing === "before-probe") install()
-    const upgrading = upgradeBusinessWindow(target, "https://alook.test")
-    if (timing === "queued-before-bootstrap") {
-      expect(pending).toHaveLength(1)
-      install()
-    }
-    expect(await upgrading).toBe(false)
-    expect(startMessages).toHaveBeenCalledOnce()
-    expect(target.navigate).not.toHaveBeenCalled()
-  })
-
-  it("keeps a document that actually confirms the current compiled version", async () => {
-    const current = client(BUSINESS_SCHEMA_VERSION)
-    expect(await upgradeBusinessWindow(current, "https://alook.test")).toBe(false)
-    expect(current.postMessage).toHaveBeenCalledTimes(1)
-    expect(current.navigate).not.toHaveBeenCalled()
-  })
-
-  it("replaces a mismatched document and carries its version attempt marker", async () => {
-    const old = client(BUSINESS_SCHEMA_VERSION - 1)
-    expect(await upgradeBusinessWindow(old, "https://alook.test")).toBe(true)
-    expect(old.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://alook.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
-  })
-
-  it("does not force-navigate an unresponsive background window when identity probe times out", async () => {
-    vi.useFakeTimers()
-    const unresponsive = client()
-    const upgrade = upgradeBusinessWindow(unresponsive, "https://alook.test")
-    await vi.advanceTimersByTimeAsync(1500)
-    expect(await upgrade).toBe(false)
-    expect(unresponsive.navigate).not.toHaveBeenCalled()
-
-    const forced = client()
-    expect(await upgradeBusinessWindow(forced, "https://alook.test", true)).toBe(true)
-    expect(forced.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://alook.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
-
-    const attempted = client(undefined, businessUpdateUrl("https://alook.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)!)
-    expect(await upgradeBusinessWindow(attempted, "https://alook.test", true)).toBe(false)
-    expect(attempted.navigate).not.toHaveBeenCalled()
-  })
-
-  it("updates the actual public invite entry without routing it through a private shell", async () => {
-    const page = client(BUSINESS_SCHEMA_VERSION - 1, "https://alook.test/c/invite/token")
-    expect(await upgradeBusinessWindow(page, "https://alook.test")).toBe(true)
-    expect(page.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://alook.test/c/invite/token", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
-    const attempted = client(BUSINESS_SCHEMA_VERSION, `https://alook.test/c/invite/token?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}`)
-    expect(await upgradeBusinessWindow(attempted, "https://alook.test", true, true)).toBe(true)
-  })
-
-  it("does not navigate another origin or a public page", async () => {
-    for (const url of ["https://other.test/c/me", "https://alook.test/sign-in"]) {
-      const page = client(undefined, url)
-      expect(await upgradeBusinessWindow(page, "https://alook.test", true)).toBe(false)
-      expect(page.postMessage).not.toHaveBeenCalled()
-      expect(page.navigate).not.toHaveBeenCalled()
-    }
-    expect(businessUpdateUrl("https://alook.test/", BUSINESS_SCHEMA_VERSION)).toBeNull()
-  })
-
-  it("treats an invalid reply as missing version without accepting a shape", async () => {
-    const target = { postMessage: (_message: unknown, ports: Transferable[]) => (ports[0] as MessagePort).postMessage({ schemaVersion: "old" }) }
-    expect(await probeBusinessVersion(target, "probe")).toBeNull()
-  })
-
-  it("classifies a legacy schema-only current reply as stale and replaces it once", async () => {
-    const legacy = client(BUSINESS_SCHEMA_VERSION, "https://alook.test/c/me", null)
-    expect(await probeBusinessIdentity(legacy, "probe")).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION })
-    expect(await upgradeBusinessWindow(legacy, "https://alook.test")).toBe(true)
-    expect(legacy.navigate).toHaveBeenCalledWith(businessUpdateUrl(legacy.url, BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
-  })
-
-  it("notifies a same-protocol different build to retire its own page before forced navigation", async () => {
-    const previous = client(BUSINESS_SCHEMA_VERSION, "https://alook.test/c/me", "old-build")
-    expect(await upgradeBusinessWindow(previous, "https://alook.test")).toBe(false)
-    expect(previous.navigate).not.toHaveBeenCalled()
-    expect(previous.postMessage).toHaveBeenLastCalledWith({ type: DOCUMENT_UPDATE_AVAILABLE }, [])
-    expect(await upgradeBusinessWindow(previous, "https://alook.test", true)).toBe(true)
-    expect(previous.navigate).toHaveBeenCalledOnce()
-  })
-
-  it("keys attempts by opaque build equality instead of protocol or lexical ordering", () => {
+describe("business-upgrade helpers", () => {
+  it("keys update URLs by opaque build equality and ignores public routes", () => {
     const first = businessUpdateUrl("https://alook.test/c/me?keep=1#target", BUSINESS_SCHEMA_VERSION, "z-build")!
     expect(businessUpdateUrl(first, BUSINESS_SCHEMA_VERSION, "z-build")).toBeNull()
     const later = businessUpdateUrl(first, BUSINESS_SCHEMA_VERSION, "a-build")!
     expect(new URL(later).searchParams.get("keep")).toBe("1")
     expect(new URL(later).hash).toBe("#target")
-    expect(new URL(later).searchParams.get("__alook_schema_update")).toBe(`${BUSINESS_SCHEMA_VERSION}:a-build`)
+    expect(new URL(later).searchParams.get("__alook_schema_update")).toBe(businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "a-build"))
+    expect(businessUpdateUrl("https://alook.test/", BUSINESS_SCHEMA_VERSION)).toBeNull()
+    expect(businessUpdateUrl("https://alook.test/c/invite/token", BUSINESS_SCHEMA_VERSION, "b1")).toContain("__alook_schema_update=")
   })
 
-  it.each(["rejected", "sync-throw"] as const)("returns false when client.navigate fails (%s) in navigation completion mode", async mode => {
-    const target = client(BUSINESS_SCHEMA_VERSION - 1)
-    vi.mocked(target.navigate).mockImplementation(() => {
-      if (mode === "sync-throw") throw new TypeError("Cannot navigate")
-      return Promise.reject(new TypeError("Navigation aborted"))
-    })
-    expect(await upgradeBusinessWindow(target, "https://alook.test", true, false, "navigation")).toBe(false)
-    expect(target.navigate).toHaveBeenCalledOnce()
-    if (mode === "rejected") {
-      expect(await upgradeBusinessWindow(target, "https://alook.test", true, false, "request")).toBe(true)
-    } else {
-      expect(await upgradeBusinessWindow(target, "https://alook.test", true, false, "request")).toBe(false)
-    }
+  it("validates web build IDs and classifies chunk load errors including nested causes", () => {
+    expect(isValidWebBuildId("build_123-abc")).toBe(true)
+    expect(isValidWebBuildId("")).toBe(false)
+    expect(isValidWebBuildId("bad/build")).toBe(false)
+    expect(isChunkLoadError(Object.assign(new Error("boom"), { name: "ChunkLoadError" }))).toBe(true)
+    expect(isChunkLoadError(new Error("Failed to fetch dynamically imported module: /_next/static/chunks/x.js"))).toBe(true)
+    expect(isChunkLoadError(new Error("outer", { cause: new Error("Loading CSS chunk 42 failed") }))).toBe(true)
+    expect(isChunkLoadError(new Error("Network error"))).toBe(false)
+    expect(isChunkLoadError(null)).toBe(false)
+  })
+
+  it("probes worker identity cleanly and fails closed on invalid or timed-out replies", async () => {
+    vi.useFakeTimers()
+    const valid = { postMessage: (_m: unknown, ports: Transferable[]) => (ports[0] as MessagePort).postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-1" }) }
+    expect(await probeBusinessIdentity(valid, "probe")).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-1" })
+    const invalid = { postMessage: (_m: unknown, ports: Transferable[]) => (ports[0] as MessagePort).postMessage({ schemaVersion: "old" }) }
+    expect(await probeBusinessIdentity(invalid, "probe")).toBeNull()
+    const silent = { postMessage: vi.fn() }
+    const pending = probeBusinessIdentity(silent, "probe", 500)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await pending).toBeNull()
+  })
+
+  it("fetches and validates /version.json strictly with no-store same-origin options", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "live-42" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+    const live = await fetchLiveVersion("https://alook.test")
+    expect(live).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "live-42" })
+    expect(fetchMock).toHaveBeenCalledWith("https://alook.test/version.json", expect.objectContaining({
+      cache: "no-store",
+      redirect: "error",
+      mode: "same-origin",
+      credentials: "omit",
+    }))
+  })
+
+  it.each([
+    ["non-200", () => new Response("{}", { status: 503, headers: { "Content-Type": "application/json" } })],
+    ["non-json", () => new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } })],
+    ["invalid-schema", () => new Response(JSON.stringify({ schemaVersion: 0, buildId: "ok" }), { status: 200, headers: { "Content-Type": "application/json" } })],
+    ["invalid-build", () => new Response(JSON.stringify({ schemaVersion: 5, buildId: "../bad" }), { status: 200, headers: { "Content-Type": "application/json" } })],
+    ["malformed-json", () => new Response("not-json", { status: 200, headers: { "Content-Type": "application/json" } })],
+  ])("fails closed on %s /version.json responses", async (_label, makeResponse) => {
+    vi.stubGlobal("fetch", vi.fn(async () => makeResponse()))
+    expect(await fetchLiveVersion("https://alook.test")).toBeNull()
+  })
+
+  it("aborts in-flight /version.json fetch on timeout or external AbortSignal", async () => {
+    vi.useFakeTimers()
+    let seenSignal: AbortSignal | undefined
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined
+      return new Promise<Response>(() => {})
+    }))
+    const timedOut = fetchLiveVersion("https://alook.test", 1_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await timedOut).toBeNull()
+    expect(seenSignal?.aborted).toBe(true)
+
+    const external = new AbortController()
+    const aborted = fetchLiveVersion("https://alook.test", 5_000, external.signal)
+    external.abort()
+    expect(await aborted).toBeNull()
+    expect(seenSignal?.aborted).toBe(true)
   })
 })

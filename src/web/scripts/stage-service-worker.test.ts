@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 const mocks = vi.hoisted(() => ({ options: null as Record<string, unknown> | null, status: 200, type: "application/javascript", script: true, shellHash: "" }))
 vi.mock("@serwist/turbopack", () => ({ createSerwistRoute: (options: Record<string, unknown>) => {
   mocks.options = options
@@ -32,6 +33,7 @@ function fixture() {
   writeFileSync(resolve(root, ".next/prerender-manifest.json"), JSON.stringify({ routes: { "/c": {} } }))
   writeFileSync(resolve(root, ".next/server/app/c.html"), html)
   writeFileSync(resolve(root, "out/sw.js"), "old-worker")
+  writeFileSync(resolve(root, "out/version.json"), '{"schemaVersion":1,"buildId":"old-build"}\n')
   return root
 }
 describe("complete build shell and worker staging", () => {
@@ -99,11 +101,15 @@ describe("complete build shell and worker staging", () => {
     expect(result.manifest[0]).toBe(publicEntries[0])
   })
 
-  it("publishes exact prerendered bytes at an immutable hash URL before building the worker", async () => {
+  it("publishes exact prerendered bytes, verified version.json, and sw.js atomically", async () => {
     const root = fixture(); await stageServiceWorker(root)
     const hash = createHash("sha256").update(html).digest("hex")
     expect(readFileSync(resolve(root, `out/community-shell/${hash}`), "utf8")).toBe(html)
     expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toContain(`/community-shell/${hash}`)
+    expect(JSON.parse(readFileSync(resolve(root, "out/version.json"), "utf8"))).toEqual({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "fixture-build",
+    })
     expect(mocks.options?.cwd).toBe(root)
   })
   it("updates the shell hash with bytes and removes only old generated shell assets", () => {
@@ -121,6 +127,7 @@ describe("complete build shell and worker staging", () => {
     if (mode === "missing-marker") writeFileSync(resolve(root, ".next/server/app/c.html"), "private document")
     await expect(stageServiceWorker(root)).rejects.toThrow()
     expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/version.json"), "utf8")).toBe('{"schemaVersion":1,"buildId":"old-build"}\n')
   })
   it.each(["missing", "empty", "development", "different-document"])("rejects a %s build identity before publishing a worker", async mode => {
     const root = fixture()
@@ -137,6 +144,7 @@ describe("complete build shell and worker staging", () => {
     if (field === "empty-script") mocks.script = false
     await expect(stageServiceWorker(root)).rejects.toThrow()
     expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/version.json"), "utf8")).toBe('{"schemaVersion":1,"buildId":"old-build"}\n')
   })
   it.each([
     ["block", "a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})"],

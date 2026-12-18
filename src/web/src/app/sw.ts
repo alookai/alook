@@ -9,7 +9,7 @@ import { createPublicWorkerScriptResponsePlugin } from "../lib/service-worker/wo
 import { clearOutdatedPublicWorkerCaches } from "../lib/service-worker/public-cache-storage"
 import { communityShellHash, isCommunityShellAssetRequest, isCommunityShellNavigation, isCommunityShellResponse } from "../lib/service-worker/community-shell"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { CURRENT_DOCUMENT_REQUEST, WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE, upgradeBusinessWindow } from "../lib/service-worker/business-upgrade"
+import { BUSINESS_UPDATE_MARKER, CURRENT_DOCUMENT_REQUEST, WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE, businessUpdateUrl } from "../lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "../lib/web-build"
 
 declare global {
@@ -72,8 +72,6 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
   await clearOutdatedPublicWorkerCaches()
   if (!await serwist.matchPrecache(shellUrl)) throw new Error("Current community shell unavailable")
   await self.clients.claim()
-  const clients = await self.clients.matchAll({ type: "window" })
-  await Promise.allSettled(clients.map(client => upgradeBusinessWindow(client, self.location.origin, false, false, "request")))
 })()))
 
 self.addEventListener("message", event => {
@@ -91,14 +89,16 @@ self.addEventListener("message", event => {
     try {
       const source = event.source
       if (!source || !("id" in source) || event.data.schemaVersion !== BUSINESS_SCHEMA_VERSION
-        || event.data.buildId !== undefined && event.data.buildId !== WEB_BUILD_ID || !await serwist.matchPrecache(shellUrl)) {
+        || (event.data.buildId !== undefined && event.data.buildId !== WEB_BUILD_ID) || !await serwist.matchPrecache(shellUrl)) {
         event.ports[0]?.postMessage({ navigating: false })
         return
       }
-      const client = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).find(client => client.id === source.id)
-      if (!client) { event.ports[0]?.postMessage({ navigating: false }); return }
-      const navigating = await upgradeBusinessWindow(client, self.location.origin, true, event.data.explicitRetry === true)
-      event.ports[0]?.postMessage({ navigating })
+      const client = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).find(c => c.id === source.id)
+      if (!client || new URL(client.url).origin !== self.location.origin) { event.ports[0]?.postMessage({ navigating: false }); return }
+      const url = new URL(client.url)
+      if (event.data.explicitRetry === true) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
+      const next = businessUpdateUrl(url.href, BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+      event.ports[0]?.postMessage({ navigating: next ? Boolean(await client.navigate(next)) : false })
     } catch {
       event.ports[0]?.postMessage({ navigating: false })
     }

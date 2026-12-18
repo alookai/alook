@@ -80,9 +80,10 @@ describe("AccountDeletionFlow", () => {
     )
   })
 
-  it.each(["same-version-header", "missing-header", "incomplete-body"] as const)("keeps a current %s code receipt as a local error without retiring the page", async kind => {
+  it.each(["same-version-header", "lower-version-header", "missing-header", "incomplete-body"] as const)("keeps a current %s code receipt as a local error without retiring the page", async kind => {
     const headers = new Headers()
-    if (kind !== "missing-header") headers.set(COMMUNITY_CONTRACT_HEADER, String(BUSINESS_SCHEMA_VERSION) + (kind === "same-version-header" ? ".0" : ""))
+    if (kind === "lower-version-header") headers.set(COMMUNITY_CONTRACT_HEADER, String(BUSINESS_SCHEMA_VERSION - 1))
+    else if (kind !== "missing-header") headers.set(COMMUNITY_CONTRACT_HEADER, String(BUSINESS_SCHEMA_VERSION) + (kind === "same-version-header" ? ".0" : ""))
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(kind === "incomplete-body" ? {} : { ok: true, expires_in: 300, resend_after: 60 }, { headers })))
     const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate")
     const onDeleted = vi.fn()
@@ -93,6 +94,19 @@ describe("AccountDeletionFlow", () => {
       expect(upgrade).not.toHaveBeenCalled()
       expect(onDeleted).not.toHaveBeenCalled()
       expect(screen.queryByTestId(tid.accountDeletionOtp)).not.toBeInTheDocument()
+    } finally { upgrade.mockRestore() }
+  })
+
+  it("triggers schema update when account deletion response advertises a higher contract version", async () => {
+    const headers = new Headers({ [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION + 1) })
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, expires_in: 300, resend_after: 60 }, { headers })))
+    const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate").mockImplementation(
+      (version = BUSINESS_SCHEMA_VERSION) => new schemaLifecycle.BusinessSchemaMismatch(version),
+    )
+    try {
+      render(<AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />)
+      fireEvent.click(screen.getByTestId(tid.accountDeletionSendCode))
+      await waitFor(() => expect(upgrade).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION + 1))
     } finally { upgrade.mockRestore() }
   })
 

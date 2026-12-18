@@ -142,6 +142,10 @@ describe("HTTP cache configuration", () => {
     expect(matchingHeaders("public/_headers", "/c/invite-shell", "Referrer-Policy")).toEqual(["no-referrer"])
     expect(matchingHeaders("public/_headers", "/c/invite-shell", "X-Frame-Options")).toEqual(["SAMEORIGIN"])
     expect(matchingHeaders("public/_headers", "/sw.js", "X-Content-Type-Options")).toEqual(["nosniff"])
+    expect(matchingPolicies("public/_headers", "/version.json")).toEqual(["no-store, max-age=0"])
+    expect(matchingHeaders("public/_headers", "/version.json", "Content-Type")).toEqual(["application/json; charset=utf-8"])
+    expect(matchingHeaders("public/_headers", "/version.json", "X-Robots-Tag")).toEqual(["noindex, nofollow"])
+    expect(matchingHeaders("public/_headers", "/version.json", "X-Content-Type-Options")).toEqual(["nosniff"])
     expect(matchingHeaders("public/_headers", "/community-shell/v1.html", "X-Content-Type-Options")).toEqual(["nosniff"])
   })
 
