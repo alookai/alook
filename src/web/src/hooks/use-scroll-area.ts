@@ -5,6 +5,8 @@ import { schedulePostFrame } from "@/lib/post-frame"
 
 const MIN_THUMB_SIZE_PX = 18
 const SCROLL_IDLE_TIMEOUT_MS = 400
+const IDLE_RESIZE_COALESCE_MS = 96
+const IDLE_BATCH_WINDOW_MS = 4
 const OVERFLOW_EPSILON_PX = 1
 
 type ScrollAreaHiddenState = {
@@ -36,7 +38,7 @@ type ScrollAreaContextValue = {
   onViewportResize: (entries?: readonly ResizeObserverEntry[]) => void
   onContentResize: (entries?: readonly ResizeObserverEntry[]) => void
   onScrollbarResize: (axis: "x" | "y", entries?: readonly ResizeObserverEntry[]) => void
-  onViewportScroll: () => void
+  onViewportScroll: (event?: React.UIEvent<HTMLDivElement>) => void
   onTrackPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
   onThumbPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
   onThumbPointerMove: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
@@ -96,6 +98,52 @@ const pendingScrollAreaRafTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaRafId: number | null = null
 let cancelScrollAreaPostFrame: (() => void) | null = null
 
+const idleTaskDeadlines = new Map<ScrollAreaSyncTask, number>()
+let scrollAreaIdleTimerId: ReturnType<typeof setTimeout> | null = null
+let scrollAreaIdleTimerDueAt: number | null = null
+
+function armIdleTimer() {
+  let earliest = Infinity
+  for (const dueAt of idleTaskDeadlines.values()) {
+    if (dueAt < earliest) earliest = dueAt
+  }
+  if (earliest === Infinity) {
+    if (scrollAreaIdleTimerId !== null) clearTimeout(scrollAreaIdleTimerId)
+    scrollAreaIdleTimerId = null
+    scrollAreaIdleTimerDueAt = null
+    return
+  }
+  if (scrollAreaIdleTimerId !== null && scrollAreaIdleTimerDueAt === earliest) return
+  if (scrollAreaIdleTimerId !== null) clearTimeout(scrollAreaIdleTimerId)
+  scrollAreaIdleTimerDueAt = earliest
+  scrollAreaIdleTimerId = setTimeout(flushDueIdleTasks, Math.max(0, earliest - Date.now()))
+}
+
+function deleteIdleTask(task: ScrollAreaSyncTask) {
+  if (idleTaskDeadlines.delete(task)) armIdleTimer()
+}
+
+function flushDueIdleTasks() {
+  scrollAreaIdleTimerId = null
+  scrollAreaIdleTimerDueAt = null
+  const cutoff = Date.now() + IDLE_BATCH_WINDOW_MS
+  const due: ScrollAreaSyncTask[] = []
+  for (const [task, dueAt] of idleTaskDeadlines) {
+    if (dueAt <= cutoff) {
+      idleTaskDeadlines.delete(task)
+      due.push(task)
+    }
+  }
+  armIdleTimer()
+  for (const task of due) scheduleScrollAreaRafTask(task)
+}
+
+function scheduleScrollAreaIdleTask(task: ScrollAreaSyncTask) {
+  if (pendingScrollAreaRafTasks.has(task)) return
+  idleTaskDeadlines.set(task, Date.now() + IDLE_RESIZE_COALESCE_MS)
+  armIdleTimer()
+}
+
 function flushPendingScrollAreaRafTasks() {
   cancelScrollAreaPostFrame = null
   if (pendingScrollAreaRafTasks.size === 0) return
@@ -109,6 +157,7 @@ function flushPendingScrollAreaRafTasks() {
 }
 
 function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
+  deleteIdleTask(task)
   pendingScrollAreaRafTasks.add(task)
   if (cancelScrollAreaPostFrame === null) {
     if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
@@ -119,14 +168,24 @@ function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
   }
 }
 
-function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask) {
+function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask, nextFrame = false) {
+  deleteIdleTask(task)
   pendingScrollAreaRafTasks.add(task)
-  if (scrollAreaRafId === null && cancelScrollAreaPostFrame === null && typeof requestAnimationFrame === "function") {
-    scrollAreaRafId = requestAnimationFrame(() => {
+  if (typeof requestAnimationFrame !== "function") {
+    if (cancelScrollAreaPostFrame === null) {
+      cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
+    }
+    return
+  }
+  if (scrollAreaRafId === null && cancelScrollAreaPostFrame === null) {
+    const armPostFrame = () => {
       scrollAreaRafId = null
       if (pendingScrollAreaRafTasks.size === 0) return
       cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
-    })
+    }
+    scrollAreaRafId = requestAnimationFrame(
+      nextFrame ? () => { scrollAreaRafId = requestAnimationFrame(armPostFrame) } : armPostFrame,
+    )
   }
 }
 
@@ -140,6 +199,7 @@ function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
     cancelScrollAreaPostFrame?.()
     cancelScrollAreaPostFrame = null
   }
+  deleteIdleTask(task)
 }
 
 function applyEdgeAttributes(el: HTMLDivElement | null, edges: ScrollAreaOverflowEdges) {
@@ -169,9 +229,11 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const overflowEdgesRef = React.useRef<ScrollAreaOverflowEdges>({ xStart: false, xEnd: false, yStart: false, yEnd: false })
   const hiddenStateRef = React.useRef<ScrollAreaHiddenState>({ x: true, y: true })
   const scrollingRef = React.useRef(false)
+  const hoveringRef = React.useRef(false)
+  const hasMeasuredOnceRef = React.useRef(false)
 
   const [hiddenState, setHiddenState] = React.useState<ScrollAreaHiddenState>({ x: true, y: true })
-  const [hovering, setHovering] = React.useState(false)
+  const [hovering, setHoveringState] = React.useState(false)
 
   const invalidateDimensions = React.useCallback(() => {
     const dims = cachedDimsRef.current
@@ -262,6 +324,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   }, [])
 
   const applyThumbGeometry = React.useCallback((snap: ScrollAreaGeometrySnapshot) => {
+    hasMeasuredOnceRef.current = true
     const { scrollHeight, scrollWidth, clientHeight, clientWidth, scrollTop, scrollLeft, trackHeight, trackWidth } = snap
     const scrollbarY = scrollbarYRef.current
     const thumbY = thumbYRef.current
@@ -340,12 +403,23 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     if (snap) applyThumbGeometry(snap)
   }, [applyThumbGeometry, readThumbGeometry])
 
+  const setHovering = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>((value) => {
+    const next = typeof value === "function" ? value(hoveringRef.current) : value
+    if (hoveringRef.current === next) return
+    hoveringRef.current = next
+    setHoveringState(next)
+    if (next && syncTaskRef.current && idleTaskDeadlines.has(syncTaskRef.current)) syncThumbPositionNow()
+  }, [syncThumbPositionNow])
+
   const scheduleResizeMeasure = React.useCallback(() => {
     if (typeof ResizeObserver === "undefined") {
       syncThumbPositionNow()
       return
     }
-    scheduleScrollAreaPostFrameTask(getSyncTask())
+    const task = getSyncTask()
+    if (hoveringRef.current || dragRef.current !== null) scheduleScrollAreaPostFrameTask(task)
+    else if (!hasMeasuredOnceRef.current) scheduleScrollAreaRafTask(task)
+    else scheduleScrollAreaIdleTask(task)
   }, [getSyncTask, syncThumbPositionNow])
 
   const computeThumbPosition = React.useCallback(() => {
@@ -384,11 +458,11 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
   }, [hiddenState.x, hiddenState.y, syncThumbPositionNow])
 
-  const onViewportScroll = React.useCallback(() => {
+  const onViewportScroll = React.useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (typeof ResizeObserver === "undefined" || typeof requestAnimationFrame !== "function") {
       syncThumbPositionNow()
     } else {
-      scheduleScrollAreaRafTask(getSyncTask())
+      scheduleScrollAreaRafTask(getSyncTask(), Boolean(event?.isTrusted))
     }
     setScrolling(true)
     clearScrollTimer()
@@ -408,6 +482,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
 
       event.preventDefault()
       event.stopPropagation()
+      if (syncTaskRef.current && idleTaskDeadlines.has(syncTaskRef.current)) syncThumbPositionNow()
 
       const isVertical = orientation === "vertical"
       const maxScroll = Math.max(
@@ -434,7 +509,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       clearScrollTimer()
       setScrolling(true)
     },
-    [clearScrollTimer, setScrolling],
+    [clearScrollTimer, setScrolling, syncThumbPositionNow],
   )
 
   const onThumbPointerMove = React.useCallback(
@@ -543,6 +618,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       onTrackPointerDown,
       onViewportResize,
       onViewportScroll,
+      setHovering,
     ],
   )
 }
