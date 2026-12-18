@@ -458,11 +458,11 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
   }, [hiddenState.x, hiddenState.y, syncThumbPositionNow])
 
-  const onViewportScroll = React.useCallback(() => {
+  const onViewportScroll = React.useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (typeof ResizeObserver === "undefined" || typeof requestAnimationFrame !== "function") {
       syncThumbPositionNow()
     } else {
-      scheduleScrollAreaRafTask(getSyncTask(), true)
+      scheduleScrollAreaRafTask(getSyncTask(), Boolean(event?.isTrusted) || !hasMeasuredOnceRef.current)
     }
     setScrolling(true)
     clearScrollTimer()

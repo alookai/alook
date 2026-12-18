@@ -754,7 +754,7 @@ describe("ScrollArea", () => {
     await act(async () => {
       vpB.scrollTop = 40
       fireEvent.scroll(vpB)
-      await vi.advanceTimersByTimeAsync(40)
+      await vi.advanceTimersByTimeAsync(20)
     })
     expect(rootB!).toHaveAttribute("data-overflow-y-start")
 

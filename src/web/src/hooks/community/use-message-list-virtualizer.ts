@@ -666,13 +666,14 @@ export function useMessageListVirtualizer({
       }
       const widthBucket = viewportWidthBucketRef.current
       const getCached = heightCacheRef.current.getCachedItemSize
-      const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || shouldDeferWarmOverscan || Boolean(compactOverscan)
+      const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || Boolean(compactOverscan)
       const canReuseCachedMountRead = (scopeObserved.hasObserved || switchedScope || hadPreviousScopeRef.current || hasObservedInitialRectRef.current)
         && !wasHiddenRef.current && scrollVisible && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
       const estimatedNodes = new Set<HTMLElement>()
       const connected: HTMLElement[] = []
       const scrollOffset = virtualizer.scrollOffset
+      const isDetached = scrollBridgeControlRef.current?.getMode() === "detached"
       const isSameItemsMount = !isFirstRowBatchForScope && itemsRef.current === prevItemsRef.current
       const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       for (let i = 0; i < pendingNodes.length; i += 1) {
@@ -693,7 +694,7 @@ export function useMessageListVirtualizer({
               else if (
                 (!isFirstRowBatchForScope && idx >= prevItemsRef.current.length)
                 || isOffscreen
-                || (isWarmMount && (isFirstRowBatchForScope || isSameItemsMount))
+                || (isWarmMount && (isFirstRowBatchForScope || (isSameItemsMount && !isDetached)))
               ) {
                 const existingMeasured = virtualizer.itemSizeCache.get(item.key)
                 size = existingMeasured !== undefined && existingMeasured > 0
@@ -724,7 +725,7 @@ export function useMessageListVirtualizer({
       }
     }
     flushTotalSizeNotification(virtualizer)
-  }, [compactOverscan, flushPendingMeasured, flushTotalSizeNotification, getScrollElement, hasWarmTailCache, scopeObserved.hasObserved, renderGeneration, scopeKey, shouldDeferWarmOverscan, virtualizer])
+  }, [compactOverscan, flushPendingMeasured, flushTotalSizeNotification, getScrollElement, hasWarmTailCache, scopeObserved.hasObserved, renderGeneration, scopeKey, virtualizer])
 
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
