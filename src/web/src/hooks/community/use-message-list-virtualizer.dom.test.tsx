@@ -1417,7 +1417,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const measuredHeight = 180
     for (const item of items) {
       rowHeightByKey.set(item.key, measuredHeight)
-      recordMeasuredItemSize(scopeKey, item.key, measuredHeight, 1200)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, measuredHeight, 1200)
     }
     recordObservedScrollRect(scopeKey, 1200, 700)
     scrollerSize = { width: 1200, height: 700 }
@@ -1449,7 +1449,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         virtualizer.itemSizeCache.set(items[i]!.key, measuredHeight)
       }
 
-      const tailBefore = [95, 96, 97, 98, 99].map((idx) => view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`))
+      const tailBefore = [96, 97, 98, 99].map((idx) => view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`))
       expect(tailBefore.every((node) => node !== null && node.isConnected)).toBe(true)
 
       // Resize across multiple 16px width buckets (1200 -> 1000 -> 800) with slight mounted-row wrap growth.
@@ -1468,13 +1468,33 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
         // Visible tail rows must remain the exact same connected DOM nodes (zero unmount/remount).
         tailBefore.forEach((originalNode, offset) => {
-          const idx = 95 + offset
+          const idx = 96 + offset
           const currentNode = view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`)
           expect(currentNode).toBe(originalNode)
           expect(currentNode?.isConnected).toBe(true)
         })
-        expect(getCachedItemSize(scopeKey, items[99]!.key, nextWidth)).toBe(nextMountedHeight)
+        expect(getCachedItemSize(scopeKey, resolveItemCacheKey(items[99]!)!, nextWidth)).toBe(nextMountedHeight)
       }
+
+      // Returning to the previously measured 1200px width bucket immediately restores
+      // cached 1200px heights for unmounted prefix rows without unmounting visible tail rows.
+      virtualizer.itemSizeCache.set(items[0]!.key, 240)
+      virtualizer.itemSizeCache.set(items[1]!.key, 240)
+      scrollerSize = { width: 1200, height: 700 }
+      for (let i = 85; i < items.length; i += 1) {
+        rowHeightByKey.set(items[i]!.key, measuredHeight)
+      }
+      act(() => {
+        triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 1200, height: 700 } })
+      })
+      expect(virtualizer.itemSizeCache.get(items[0]!.key)).toBe(measuredHeight)
+      expect(virtualizer.itemSizeCache.get(items[1]!.key)).toBe(measuredHeight)
+      expect(virtualizer.measurementsCache[0]?.size).toBe(measuredHeight)
+      expect(virtualizer.measurementsCache[1]?.size).toBe(measuredHeight)
+      tailBefore.forEach((originalNode, offset) => {
+        const idx = 96 + offset
+        expect(view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`)).toBe(originalNode)
+      })
     } finally {
       view.unmount()
       scroller.remove()

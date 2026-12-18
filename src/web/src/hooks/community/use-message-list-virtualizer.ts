@@ -799,11 +799,23 @@ export function useMessageListVirtualizer({
         }
       }
 
+      let firstBucketRestore: { index: number; size: number } | null = null
       if (widthBucketChanged) {
         const measurements = virtualizer.measurementsCache
+        const getCached = heightCacheRef.current.getCachedItemSize
+        const resolveCacheKey = heightCacheRef.current.resolveItemCacheKey ?? defaultResolveItemCacheKey
         for (let i = 0; i < measurements.length; i += 1) {
           const measurement = measurements[i]!
-          if (measurement.size > 0 && !virtualizer.itemSizeCache.has(measurement.key)) {
+          const item = items[i]
+          const cacheKey = item ? resolveCacheKey(item) : null
+          const cachedForBucket = cacheKey !== null ? getCached?.(scopeKeyRef.current, cacheKey, liveWidthBucket) : undefined
+          if (cachedForBucket !== undefined && cachedForBucket > 0) {
+            const currentSize = virtualizer.itemSizeCache.get(measurement.key) ?? measurement.size
+            if (currentSize !== cachedForBucket) {
+              if (firstBucketRestore === null) firstBucketRestore = { index: i, size: cachedForBucket }
+              else virtualizer.itemSizeCache.set(measurement.key, cachedForBucket)
+            }
+          } else if (measurement.size > 0 && !virtualizer.itemSizeCache.has(measurement.key)) {
             virtualizer.itemSizeCache.set(measurement.key, measurement.size)
           }
         }
@@ -812,6 +824,9 @@ export function useMessageListVirtualizer({
       isRemeasuringRef.current = true
       premeasuredBatchRef.current = { sizes: premeasuredSizes, scrollWidth: rootWidth, scrollVisible: true }
       try {
+        if (firstBucketRestore !== null) {
+          virtualizer.resizeItem(firstBucketRestore.index, firstBucketRestore.size)
+        }
         for (let i = 0; i < nodesToMeasure.length; i += 1) {
           const node = nodesToMeasure[i]!
           if (!node.isConnected) continue
