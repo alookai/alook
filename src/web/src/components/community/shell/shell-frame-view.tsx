@@ -451,7 +451,7 @@ export function ShellFrameView({
           aria-hidden={checkpoint.sidebar.kind !== "keep" || undefined}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <DmSidebarSlot visible={checkpoint.sidebar.kind === "keep"} href={contentHref} routeCommitted={routeCommitted} />
+          <DmSidebarSlot key={profile.currentUser.id} visible={checkpoint.sidebar.kind === "keep"} href={contentHref} routeCommitted={routeCommitted} />
           {targetSidebar.kind === "server" && <ServerSidebarSlot key={profile.currentUser.id}
             serverId={targetSidebar.serverId} href={contentHref} routeCommitted={routeCommitted} />}
           {breakpoint === "desktop" ? sidebar() : sidebar({ noHeader: false })}

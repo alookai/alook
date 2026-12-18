@@ -5,6 +5,7 @@ import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
 import { runWorkPrefsInvalidateHooks } from "./work/work-lifecycle-hooks"
 
 export const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
+const FIRST_HUMAN_MESSAGE_PENDING_KEY = "alook:first-human-message-pending"
 
 export const ACCOUNT_SCOPED_PREFIXES = [
   "community:lastChannel:",
@@ -24,7 +25,22 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook:daemon-update-collapsed:",
   "alook-server-theme-mode-overrides",
   "alook-server-theme-opt-outs",
+  "alook:native-system-notification:conversation-dismissals",
 ] as const
+
+function clearBoundFirstHumanMessageActivation(storage: Storage): void {
+  const raw = storage.getItem(FIRST_HUMAN_MESSAGE_PENDING_KEY)
+  if (raw === null) return
+  try {
+    const parsed = JSON.parse(raw) as { accountId?: unknown } | null
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.accountId === null) {
+      return
+    }
+  } catch {
+    // Malformed payload: fall through and remove.
+  }
+  storage.removeItem(FIRST_HUMAN_MESSAGE_PENDING_KEY)
+}
 
 function readLocalStorage(): Storage | null {
   if (typeof window === "undefined" || typeof localStorage === "undefined") return null
@@ -49,6 +65,7 @@ export function clearAccountLocalStorage(accountId?: string | null): void {
         storage.removeItem(key)
       }
     }
+    clearBoundFirstHumanMessageActivation(storage)
     if (accountId) {
       storage.removeItem(lastCommunityRouteKey(accountId))
       if (storage.getItem(LOCAL_STORAGE_OWNER_KEY) === accountId) {

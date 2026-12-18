@@ -1,10 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
   type CssDeclaration,
+  compareCodePoint,
   findClose as findMatchingDelim,
+  listCssFiles,
   parseCssDecls as parseDeclarations,
   scanTopLevel,
   splitTopLevel,
@@ -71,18 +73,6 @@ interface AnimatedRuleEntry {
   hasDisplay: boolean
   hasImportantDisplay: boolean
   mediaConstraints: Set<string>
-}
-
-const compareCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-
-function listCssFiles(dir: string): string[] {
-  const results: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = path.join(dir, entry.name)
-    if (entry.isDirectory()) results.push(...listCssFiles(fullPath))
-    else if (entry.name.endsWith(".css")) results.push(fullPath)
-  }
-  return results.sort(compareCodePoint)
 }
 
 function relFromSrc(filePath: string): string {

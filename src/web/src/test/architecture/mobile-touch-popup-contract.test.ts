@@ -3,7 +3,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { findClose, scanTopLevel as scanTop, skipQuoted, stripCssComments } from "./css-scan-utils"
+import { compareCodePoint, findClose, listCssFiles, scanTopLevel as scanTop, skipQuoted, stripCssComments } from "./css-scan-utils"
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const UI_DIR = path.join(SRC_ROOT, "components/ui")
@@ -62,14 +62,6 @@ const LEGACY_BARE_HOVER_COUNTS: Record<string, number> = {
   "src/components/home/landing-testimonials.module.css": 1,
   "src/components/marketing/directory-pages.module.css": 2,
 }
-const compareCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-
-function listCssFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) => (e.isDirectory() ? listCssFiles(path.join(dir, e.name)) : e.name.endsWith(".css") ? [path.join(dir, e.name)] : []))
-    .sort(compareCodePoint)
-}
-
 function listProductionFiles(dir: string): string[] {
   const results: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

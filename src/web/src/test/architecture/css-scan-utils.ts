@@ -1,3 +1,6 @@
+import { readdirSync } from "node:fs"
+import path from "node:path"
+
 const CSS_COMMENT_OR_STRING_RE = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?(?:\*\/|$)/g
 const CSS_STRING_RE = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g
 
@@ -82,4 +85,29 @@ export function parseCssDecls(block: string): CssDeclaration[] {
     if (rawProp) out.push({ property: rawProp.startsWith("--") ? rawProp : rawProp.toLowerCase(), value, rawValue, important })
   }
   return out
+}
+
+export const compareCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+export function listCssFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => {
+      const full = path.join(dir, entry.name)
+      return entry.isDirectory() ? listCssFiles(full) : entry.name.endsWith(".css") ? [full] : []
+    })
+    .sort(compareCodePoint)
+}
+
+export function splitWhitespaceTopLevel(value: string): string[] {
+  const tokens: string[] = []
+  let start = 0
+  scanTopLevel(value, 0, (i, ch) => {
+    if (!/\s/.test(ch)) return
+    const part = value.slice(start, i).trim()
+    if (part) tokens.push(part)
+    start = i + 1
+  })
+  const tail = value.slice(start).trim()
+  if (tail) tokens.push(tail)
+  return tokens
 }
