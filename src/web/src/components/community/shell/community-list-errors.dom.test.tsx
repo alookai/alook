@@ -32,7 +32,7 @@ const friend = { id: "friendship", userId: "peer", name: "Cached person", discri
 const dm = { id: "dm", userId: "peer", name: "Cached person", discriminator: "0001", avatar: "P", avatarVersion: 0, status: "offline" as const, preview: "Cached conversation" }
 const primaryPath = (kind: Kind) => kind === "friends" ? "/api/community/friends/accepted" : "/api/community/users/me/dms"
 const key = (kind: Kind) => kind === "friends" ? communityKeys.friends() : communityKeys.dms()
-const emptyText = (kind: Kind) => kind === "friends" ? "No friends yet. Add someone from the New tab." : "Your direct messages will appear here."
+const emptyText = (kind: Kind) => kind === "friends" ? "No friends yet" : "No direct messages yet"
 function response(path: string, populated = false) {
   if (path.endsWith("/accepted")) return friendBucketScenarioFixture("friends", populated ? [friend] : [])
   if (path.endsWith("/blocked")) return friendBucketScenarioFixture("blocked", [])

@@ -16,7 +16,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/lib/community/navigation/last-me-location", () => ({
   getLastMeLeaf: () => mocks.lastLeaf,
-  pickMeLandingLocation: (leaf: string | null) => `/c/me/${leaf ?? "friends"}`,
+  pickMeLandingLocation: (leaf: string | null) => `/c/me/${leaf ?? "bots"}`,
 }))
 vi.mock("@/components/community/shell/community-pending-frame", () => ({
   CommunityPendingFrame: ({ href }: { href: string }) => createElement("div", {
@@ -58,11 +58,11 @@ describe("MeListPage", () => {
     expect(screen.getByTestId("pending-frame")).toHaveAttribute("data-href", "/c/me/dm-last")
   })
 
-  it("defaults desktop to Friends", () => {
+  it("defaults desktop to My Bots", () => {
     mocks.breakpoint = "desktop"
     renderPage()
-    expect(mocks.replace).toHaveBeenCalledWith("/c/me/friends")
-    expect(screen.getByTestId("pending-frame")).toHaveAttribute("data-href", "/c/me/friends")
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/bots")
+    expect(screen.getByTestId("pending-frame")).toHaveAttribute("data-href", "/c/me/bots")
   })
 
   it("keeps an explicit owner-delete landing on the canonical root", () => {

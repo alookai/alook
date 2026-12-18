@@ -27,12 +27,12 @@ it.each(["friends", "bots"] as const)("uses native pending versus cached empty f
     </CurrentUserProvider>
   </CommunityTestProvider>
   const view = render(node())
-  expect(view.queryByText("No friends yet. Add someone from the New tab.")).toBeNull()
+  expect(view.queryByText("No friends yet")).toBeNull()
   expect(view.queryByText("No bots yet")).toBeNull()
   expect(view.container.querySelector('[data-slot="skeleton"]')).not.toBeNull()
   expect(load).not.toHaveBeenCalled()
   client.setQueryData(module === "friends" ? communityKeys.friends() : communityKeys.bots(), module === "friends" ? { ids: [] } : { bots: [], observed: false, source: "restored_idb" })
   view.rerender(node())
-  expect(view.getByText(module === "friends" ? "No friends yet. Add someone from the New tab." : "No bots yet")).toBeVisible()
+  expect(view.getByText(module === "friends" ? "No friends yet" : "No bots yet")).toBeVisible()
   expect(load).not.toHaveBeenCalled()
 })

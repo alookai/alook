@@ -321,7 +321,7 @@ describe("runAuthoritativeServerEject", () => {
       routeHref: "/c/channels/srv_target/channel-1",
       ...sideEffects,
     })).toBe(true)
-    expect(sideEffects.replace).toHaveBeenCalledWith("/c/me/machines")
+    expect(sideEffects.replace).toHaveBeenCalledWith("/c/me/bots")
     vi.unstubAllGlobals()
   })
 })

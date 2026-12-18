@@ -57,7 +57,7 @@ describe("DmSidebar navigation intent", () => {
       onShowFriends: vi.fn(),
     }))
     expect(view.queryByText("Direct Messages")).toBeNull()
-    expect(view.getByText("Your direct messages will appear here.")).toBeInTheDocument()
+    expect(view.getByText("No direct messages yet")).toBeInTheDocument()
     view.unmount()
 
     const pending = render(createElement(DmSidebarSkeleton))
@@ -520,6 +520,26 @@ describe("DmSidebar navigation intent", () => {
       window.matchMedia = originalMatchMedia
       vi.useRealTimers()
     }
+  })
+
+  it("renders in-place empty actions to open My Bots or add a friend when DMs are empty", () => {
+    const onShowBots = vi.fn()
+    const onNewFriend = vi.fn()
+    const view = render(createElement(DmSidebar, {
+      dms: [],
+      activeDm: null,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+      onShowBots,
+      onNewFriend,
+    }))
+
+    expect(view.getByText("No direct messages yet")).toBeInTheDocument()
+    expect(view.getByText("Add a friend or set up a bot to start a conversation.")).toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.dmEmptyStartBot))
+    fireEvent.click(view.getByTestId(tid.dmEmptyAddFriend))
+    expect(onShowBots).toHaveBeenCalledOnce()
+    expect(onNewFriend).toHaveBeenCalledOnce()
   })
 })
 

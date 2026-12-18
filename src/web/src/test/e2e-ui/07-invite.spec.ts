@@ -64,7 +64,7 @@ test("an offline friend comes online through reconnect and receives the invite D
   const bobWs = await proxyCommunityWebSockets(bob.context)
   const alicePresenceStart = aliceWs.frames.length
   await gotoAfterUserWsAuth(bob.page, "/c/me")
-  await expect(bob.page).toHaveURL(/\/c\/me\/friends$/)
+  await expect(bob.page).toHaveURL(/\/c\/me\/bots$/)
   await expect(bobRow.locator('[data-presence="online"]')).toHaveCount(1, { timeout: 20_000 })
   await expect.poll(() => aliceWs.frames.slice(alicePresenceStart)
     .flatMap(communityFrameEvents)

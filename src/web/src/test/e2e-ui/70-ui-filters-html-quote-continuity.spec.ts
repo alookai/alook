@@ -547,15 +547,16 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     // 1. Walk all lazy-split Home secondary routes via sidebar links
     await gotoAfterUserWsAuth(page, "/c/me")
     await ignoreNextDevToolsPointerCapture(page)
+    await expect(page).toHaveURL(/\/c\/me\/bots$/, { timeout: 15_000 })
+    await expect(page.getByRole("heading", { name: /Connect a machine first|No bots yet|My Bots/ }).first()).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole("link", { name: "Friends", exact: true }).first().click()
+    await expect(page).toHaveURL(/\/c\/me\/friends$/, { timeout: 15_000 })
     await expect(page.getByRole("textbox", { name: "Search friends" })).toBeVisible({ timeout: 15_000 })
 
     await page.getByRole("link", { name: "Machines", exact: true }).first().click()
     await expect(page).toHaveURL(/\/c\/me\/machines$/, { timeout: 15_000 })
     await expect(page.getByRole("heading", { name: /No machines yet|Machines/ }).first()).toBeVisible({ timeout: 15_000 })
-
-    await page.getByRole("link", { name: "My Bots", exact: true }).first().click()
-    await expect(page).toHaveURL(/\/c\/me\/bots$/, { timeout: 15_000 })
-    await expect(page.getByRole("heading", { name: /Connect a machine first|No bots yet|My Bots/ }).first()).toBeVisible({ timeout: 15_000 })
 
     await page.getByRole("link", { name: "Schedule", exact: true }).first().click()
     await expect(page).toHaveURL(/\/c\/me\/schedule$/, { timeout: 15_000 })

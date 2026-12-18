@@ -14,16 +14,32 @@ import { publishCommunityFriendships, publishCommunityFriendDecision, captureCom
 const mocks = vi.hoisted(() => ({ tabs: vi.fn(), toastError: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { error: (...args: unknown[]) => mocks.toastError(...args) } }))
 
-vi.mock("@/components/ui/tabs", () => ({
-  Tabs: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => {
-    mocks.tabs(props)
-    return React.createElement("tabs-root", null, children)
-  },
-  TabsList: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-list", props, children),
-  TabsTrigger: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-trigger", props, children),
-  TabsCount: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("span", props, children),
-  TabsContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-content", props, children),
-}))
+vi.mock("@/components/ui/tabs", () => {
+  const TabsContext = React.createContext<{ value?: unknown; onValueChange?: (value: string) => void }>({})
+  return {
+    Tabs: ({ children, value, onValueChange, ...props }: React.PropsWithChildren<Record<string, unknown>>) => {
+      if (props["data-slot"] !== "friends-presence-filter") mocks.tabs({ value, onValueChange, ...props })
+      return React.createElement(
+        TabsContext.Provider,
+        { value: { value, onValueChange: onValueChange as ((v: string) => void) | undefined } },
+        React.createElement("tabs-root", { "data-slot": props["data-slot"] }, children),
+      )
+    },
+    TabsList: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("div", { role: "tablist", ...props }, children),
+    TabsTrigger: ({ children, value, ...props }: React.PropsWithChildren<{ value?: string } & Record<string, unknown>>) => {
+      const ctx = React.useContext(TabsContext)
+      return React.createElement("button", {
+        type: "button",
+        role: "tab",
+        "aria-selected": ctx.value === value,
+        onClick: () => { if (typeof value === "string") ctx.onValueChange?.(value) },
+        ...props,
+      }, children)
+    },
+    TabsCount: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("span", props, children),
+    TabsContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-content", props, children),
+  }
+})
 
 const pending = [
   { id: "fr_1", userId: "u1", name: "Ada", avatar: "A", avatarVersion: 1, kind: "incoming" as const, needsOwnerApproval: null },
@@ -380,5 +396,56 @@ describe("FriendsPage explicit friend removal with confirmation", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("renders in-place empty actions for zero friends, online filter, and unmatched search", async () => {
+    const onActiveTabChange = vi.fn()
+    const emptyView = renderPage(
+      <FriendsPage
+        friends={[]}
+        pending={[]}
+        blocked={[]}
+        activeTab="all"
+        onActiveTabChange={onActiveTabChange}
+      />,
+    )
+
+    expect(emptyView.getByText("No friends yet")).toBeVisible()
+    expect(emptyView.getByText("Add people by username to message them directly or invite them to servers.")).toBeVisible()
+    fireEvent.click(emptyView.getByTestId(tid.friendsEmptyAdd))
+    expect(onActiveTabChange).toHaveBeenCalledExactlyOnceWith("new")
+    emptyView.unmount()
+
+    const offlineFriend = [{
+      id: "friend_off",
+      userId: "u_off",
+      name: "Bob",
+      discriminator: "0002",
+      avatar: "B",
+      avatarVersion: 0,
+      status: "offline" as const,
+      sub: "",
+    }]
+    const populatedView = renderPage(
+      <FriendsPage
+        friends={offlineFriend}
+        pending={[]}
+        blocked={[]}
+        activeTab="all"
+        onActiveTabChange={onActiveTabChange}
+      />,
+    )
+
+    fireEvent.click(populatedView.getByRole("tab", { name: /^Online/ }))
+    expect(populatedView.getByText("No friends are online right now.")).toBeVisible()
+    fireEvent.click(populatedView.getByRole("button", { name: "Show all friends" }))
+    expect(populatedView.getByText("Bob")).toBeVisible()
+
+    const searchInput = populatedView.getByPlaceholderText("Search friends")
+    fireEvent.change(searchInput, { target: { value: "zzzz" } })
+    await waitFor(() => expect(populatedView.getByText("No friends match that search.")).toBeVisible())
+    fireEvent.click(populatedView.getByRole("button", { name: "Clear search" }))
+    expect(searchInput).toHaveValue("")
+    await waitFor(() => expect(populatedView.getByText("Bob")).toBeVisible())
   })
 })

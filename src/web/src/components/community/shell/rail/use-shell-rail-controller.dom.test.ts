@@ -70,7 +70,7 @@ vi.mock("@/lib/community/navigation/last-me-location", async (importOriginal) =>
   ...await importOriginal<typeof import("@/lib/community/navigation/last-me-location")>(),
   ME_ROOT: "/c/me",
   getLastMeLeaf: () => mocks.lastMeLeaf.current,
-  pickMeLandingLocation: (leaf: string | null) => `/c/me/${leaf ?? "friends"}`,
+  pickMeLandingLocation: (leaf: string | null) => `/c/me/${leaf ?? "bots"}`,
 }))
 
 type Result = ReturnType<typeof useShellRailController>
@@ -267,7 +267,7 @@ describe("useShellRailController", () => {
       hook.current.railProps.onHome()
       hook.current.onOpenHref("/c/me/bots")
     })
-    expect(hook.pushed).toEqual(["/c/channels/s2", "/c/me/friends", "/c/me/bots"])
+    expect(hook.pushed).toEqual(["/c/channels/s2", "/c/me/bots", "/c/me/bots"])
     expect(hook.queryClient.query).not.toHaveBeenCalled()
   })
 
@@ -292,7 +292,7 @@ describe("useShellRailController", () => {
       desktop.current.railProps.onHome()
       desktop.current.railProps.onThreads()
     })
-    expect(desktop.pushed).toEqual(["/c/me/friends", "/c/me/threads/ThreadB"])
+    expect(desktop.pushed).toEqual(["/c/me/bots", "/c/me/threads/ThreadB"])
 
     for (const breakpoint of ["mobile", "unknown"] as const) {
       const mobile = await renderController({ breakpoint })

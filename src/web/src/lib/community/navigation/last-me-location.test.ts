@@ -65,10 +65,10 @@ describe("last-me-location", () => {
     expect(getLastMeLeaf()).toBe("bots")
   })
 
-  it("falls back to friends for missing or dirty memory", () => {
-    expect(pickMeLandingLocation(null)).toBe("/c/me/friends")
-    expect(pickMeLandingLocation("dm_1/messages")).toBe("/c/me/friends")
-    expect(pickMeLandingLocation("threads")).toBe("/c/me/friends")
+  it("falls back to bots for missing or dirty memory", () => {
+    expect(pickMeLandingLocation(null)).toBe("/c/me/bots")
+    expect(pickMeLandingLocation("dm_1/messages")).toBe("/c/me/bots")
+    expect(pickMeLandingLocation("threads")).toBe("/c/me/bots")
     expect(pickMeLandingLocation("friends")).toBe("/c/me/friends")
     expect(pickMeLandingLocation("dm_1")).toBe("/c/me/dm_1")
   })
