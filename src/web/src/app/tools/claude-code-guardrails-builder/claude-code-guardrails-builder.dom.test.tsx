@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { SIMULATOR_SAMPLES } from "@/lib/tools/claude-guardrails-builder"
 import { GUARDRAILS_FAQS } from "@/lib/tools/claude-guardrails-guide"
 import ClaudeCodeGuardrailsBuilderPage, { metadata } from "./page"
 
@@ -47,6 +48,17 @@ describe("ClaudeCodeGuardrailsBuilderPage", () => {
     const advancedDetails = container.querySelector("details")
     expect(advancedDetails).not.toBeNull()
     expect(advancedDetails?.hasAttribute("open")).toBe(false)
+
+    const simBox = screen.getByTestId("command-simulator-box")
+    for (const cmd of SIMULATOR_SAMPLES) {
+      const sampleBtn = screen.getByRole("button", { name: cmd })
+      expect(sampleBtn).toHaveClass("inline-flex", "min-h-6", "items-center", "px-1.5", "py-0.5")
+      expect(sampleBtn.parentElement).toHaveClass("gap-y-1.5")
+    }
+    for (const removeBtn of simBox.closest("section")?.querySelectorAll('button[aria-label^="Remove "]') ?? []) {
+      expect(removeBtn).toHaveClass("size-6")
+      expect(removeBtn).not.toHaveClass("size-5")
+    }
 
     const simInput = screen.getByLabelText(/Live command simulator/i)
     for (const [cmd, expected] of [

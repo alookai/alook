@@ -755,7 +755,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
     slug: "alook-vs-claude-cowork",
     competitorName: "Claude Cowork",
     competitorMark: "claude-cowork",
-    category: "Local & Open-Source",
+    category: "Desktop & Cloud Agent",
     cardSummary: "Open-source cross-platform shared rooms for 9+ local CLIs vs. Anthropic's closed single-user desktop and cloud workflow.",
     heroDescription: "Claude Cowork runs solo desktop and cloud tasks. Alook brings teammates, clients, and 9+ local agents into one room.",
     metaDescription: "Compare Alook vs Claude Cowork in 2026: open-source shared rooms for 9+ local CLIs vs. Anthropic's solo desktop and cloud workflow. See pricing and fit.",

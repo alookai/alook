@@ -32,6 +32,10 @@ describe("Compare marketing pages", () => {
       expect(link).not.toBeNull()
       expect(link).toHaveClass("stagger-enter")
     }
+    const coworkCard = container.querySelector('a[href="/compare/alook-vs-claude-cowork"]')
+    expect(coworkCard).toHaveTextContent("Desktop & Cloud Agent")
+    expect(coworkCard).not.toHaveTextContent("Local & Open-Source")
+    expect(getComparisonPage("alook-vs-claude-cowork")?.category).toBe("Desktop & Cloud Agent")
     for (const href of ["/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat"]) {
       expect(container.querySelector(`nav[aria-label="Related Alook solutions"] a[href="${href}"]`)).not.toBeNull()
     }

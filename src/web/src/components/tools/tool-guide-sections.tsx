@@ -67,7 +67,7 @@ function GuideBand({ headingId, eyebrow, heading, intro, children }: { headingId
         <div className="mb-7 max-w-180">
           <p className="m-0 font-mono text-xs font-medium text-muted-foreground">{eyebrow}</p>
           <h2 id={headingId} className="mt-2 font-heading text-2xl font-semibold tracking-tight leading-tight sm:text-3xl">{heading}</h2>
-          {intro ? <p className="mt-3 text-base leading-relaxed text-muted-foreground">{intro}</p> : null}
+          {intro ? <p className="mt-3 text-base leading-relaxed wrap-anywhere text-muted-foreground">{intro}</p> : null}
         </div>
         {children}
       </div>
@@ -123,11 +123,11 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
                     {comparison.rows.map(([c1, c2, c3]) => (
                       <tr key={c1} className="flex flex-col gap-2.5 border-b border-border p-4 last:border-b-0 sm:table-row sm:p-0">
                         <td className="block align-top font-semibold text-foreground sm:table-cell sm:w-52 sm:px-4 sm:py-3">{c1}</td>
-                        <td className={`block min-w-0 align-top text-muted-foreground sm:table-cell sm:px-4 sm:py-3 ${comparison.monoMiddle ? "font-mono text-xs wrap-anywhere" : "wrap-break-word"}`}>
+                        <td className={`block min-w-0 align-top wrap-anywhere text-muted-foreground sm:table-cell sm:px-4 sm:py-3 ${comparison.monoMiddle ? "font-mono text-xs" : ""}`}>
                           <span className="mb-0.5 block font-mono text-xs font-semibold text-foreground/80 sm:hidden">{comparison.columns[1]}</span>
                           {c2}
                         </td>
-                        <td className="block min-w-0 align-top wrap-break-word text-muted-foreground sm:table-cell sm:px-4 sm:py-3">
+                        <td className="block min-w-0 align-top wrap-anywhere text-muted-foreground sm:table-cell sm:px-4 sm:py-3">
                           <span className="mb-0.5 block font-mono text-xs font-semibold text-foreground/80 sm:hidden">{comparison.columns[2]}</span>
                           {c3}
                         </td>
@@ -136,19 +136,19 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
                   </tbody>
                 </table>
               </Card>
-              {comparison.footnote ? <p className="mt-4 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{comparison.footnote}</p> : null}
+              {comparison.footnote ? <p className="mt-4 max-w-[72ch] text-sm leading-relaxed wrap-anywhere text-muted-foreground [&_code]:wrap-anywhere">{comparison.footnote}</p> : null}
             </GuideBand>
 
             <GuideBand headingId={twoColumn.headingId} eyebrow={twoColumn.eyebrow} heading={twoColumn.heading} intro={twoColumn.intro}>
               <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
                 {([[twoColumn.leftTitle, twoColumn.leftItems], [twoColumn.rightTitle, twoColumn.rightItems]] as const).map(([colTitle, items]) => (
-                  <Card key={colTitle} className="gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
+                  <Card key={colTitle} className="min-w-0 gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
                     <h3 className="m-0 font-heading text-lg font-semibold">{colTitle}</h3>
                     <ul className="m-0 flex list-none flex-col gap-4 p-0">
                       {items.map((item) => (
-                        <li key={item.title}>
-                          <h4 className="m-0 text-base font-semibold text-foreground">{item.title}</h4>
-                          <p className="mt-1 mb-0 text-sm leading-relaxed text-muted-foreground">{item.body}</p>
+                        <li key={item.title} className="min-w-0">
+                          <h4 className="m-0 text-base font-semibold wrap-anywhere text-foreground">{item.title}</h4>
+                          <p className="mt-1 mb-0 text-sm leading-relaxed wrap-anywhere text-muted-foreground">{item.body}</p>
                         </li>
                       ))}
                     </ul>
@@ -158,7 +158,7 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
             </GuideBand>
 
             <GuideBand headingId={editorial.headingId} eyebrow={editorial.eyebrow} heading={editorial.heading}>
-              <div className="flex max-w-[72ch] flex-col gap-4 text-base leading-relaxed text-muted-foreground">
+              <div className="flex max-w-[72ch] flex-col gap-4 text-base leading-relaxed wrap-anywhere text-muted-foreground [&_code]:wrap-anywhere">
                 {editorial.paragraphs.map((p, i) => <p key={i} className="m-0">{p}</p>)}
               </div>
               <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-5 text-sm text-muted-foreground">

@@ -285,7 +285,7 @@
 
 .faqItem summary {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
   min-height: 56px;
@@ -296,6 +296,11 @@
   font-size: 1.0625rem;
   font-weight: 500;
   line-height: 1.4;
+}
+
+.faqItem summary > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .faqItem summary::-webkit-details-marker {
@@ -337,6 +342,7 @@
   font-size: 0.9375rem;
   line-height: 1.65;
   max-width: 68ch;
+  overflow-wrap: anywhere;
 }
 
 /* Sibling pills */
