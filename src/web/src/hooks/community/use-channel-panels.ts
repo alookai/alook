@@ -26,6 +26,7 @@ import { normalizeThreadResources, projectThread } from "@/lib/community/channel
 import { type CommunityThreadsRead, type CommunityChannelResource, type CommunityMessageResource } from "@alook/shared"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { forumTagsReadSchema, type ForumTagsSnapshot } from "@/lib/community/page-list-persistence"
+import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { useCommunityOnlineAccount } from "./community-origin"
 import { mergeOptimisticForumTags, useOptimisticForumAddedTags } from "./forum-optimistic-state"
 
@@ -90,6 +91,7 @@ export function useThreads(channelId: string | null, requested = true): UseQuery
       ? threadsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
     enabled: active,
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   const messageIds = useMemo(() => active ? (query.data?.threads.flatMap((thread) => [...(thread.openerMessageId ? [thread.openerMessageId] : []), ...(channels.get(thread.id)?.firstMessageId ? [channels.get(thread.id)!.firstMessageId!] : [])]) ?? []) : [], [active, query.data?.threads, channels])
   const canonicalMessages = useCanonicalMessagesById(messageIds)
@@ -121,6 +123,7 @@ export function useForumTags(channelId: string | null, enabled: boolean): UseQue
     queryFn: channelId ? forumTagsQueryFn(channelId, queryClient) : () => Promise.reject(new Error("disabled")),
     enabled: !!channelId && enabled && presented && online,
     staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   const optimisticAddedTags = useOptimisticForumAddedTags(null, channelId)
   const data = useMemo<ForumTagsSnapshot | undefined>(() => {
@@ -159,6 +162,7 @@ export function usePins(channelId: string | null): UseQueryResult<PinsWindowResp
       : (() => Promise.reject(new Error("disabled"))),
     enabled: enabled && presented,
     staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   const pending = useMutationState({ filters: { mutationKey: ["community", "pin-command"], status: "pending" }, select: (mutation) => ({ channelId: (mutation.state.variables as { channelId: string }).channelId, messageId: (mutation.state.variables as { messageId: string }).messageId, pinned: mutation.options.mutationKey?.[2] === "pin" }) })
   const ids = useMemo(() => {

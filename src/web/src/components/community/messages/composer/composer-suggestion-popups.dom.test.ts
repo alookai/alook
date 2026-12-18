@@ -661,4 +661,26 @@ describe("Composer suggestion popups", () => {
     expect(offlineAvatar).toHaveAttribute("data-dim", "true")
     view.unmount()
   })
+
+  it("renders a Retry button on ChannelRefList error state and invokes onRetry without stealing focus", () => {
+    const onRetry = vi.fn()
+    const view = render(createElement(ChannelRefList, {
+      state: {
+        items: [],
+        selectedIndex: 0,
+        command: vi.fn(),
+        getRect: () => rect(300),
+      },
+      presentation: { status: "error" },
+      onRetry,
+    }))
+    const retryButton = view.getByRole("button", { name: "Retry" })
+    const mouseDownEvent = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    retryButton.dispatchEvent(mouseDownEvent)
+    expect(mouseDownEvent.defaultPrevented).toBe(true)
+    retryButton.click()
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId("community-channel-ref-status")).toHaveAttribute("data-state", "error")
+    view.unmount()
+  })
 })

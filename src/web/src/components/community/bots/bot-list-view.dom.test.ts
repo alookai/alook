@@ -390,3 +390,22 @@ it.each([false, true])("uses supplied overlays without constructing another fact
   expect(mocks.overlays).not.toHaveBeenCalled()
   expect(Array.from(view.container.querySelectorAll("slot")).map(node => node.getAttribute("name"))).toEqual(populated ? ["create", "billing", "help", "edit", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"] : ["create", "billing"])
 })
+
+it("renders a retryable machine check error instead of Connect a machine first when machines fail to load", () => {
+  const retryMachines = vi.fn()
+  const state = controller({
+    bots: [],
+    machines: [],
+    machinesLoading: false,
+    machinesUnknown: true,
+    machinesError: true,
+    retryingMachines: false,
+    retryMachines,
+  })
+  const view = render(renderBotListView({}, state))
+  expect(view.getByText("Couldn’t check machines")).toBeVisible()
+  expect(view.queryByText("Connect a machine first")).toBeNull()
+  fireEvent.click(view.getByRole("button", { name: "Retry" }))
+  expect(retryMachines).toHaveBeenCalledTimes(1)
+  view.unmount()
+})

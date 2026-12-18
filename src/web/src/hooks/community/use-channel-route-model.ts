@@ -152,6 +152,7 @@ export function useChannelRouteModel(
     routeHydrated: surfaceReady,
     windowReady: metaQuery.windowReady,
     entryCanSend: metaQuery.data?.canSend,
+    entryIsPrivate: metaQuery.data?.isPrivate,
     archivedPostCanSend: metaQuery.isArchived ? metaQuery.data?.canSend === true : undefined,
     routeLifecycle,
     skeletonSubtype,

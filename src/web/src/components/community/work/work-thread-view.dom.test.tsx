@@ -122,6 +122,8 @@ const mocks = vi.hoisted(() => ({
   entryBoundaryPending: false,
   timelineReadObserver: vi.fn(),
   latestResolveExtraQuotableMessage: null as null | ((messageId: string) => { id: string; authorName: string; content: string } | undefined),
+  botsQueryOverride: null as null | { isPending?: boolean; isError?: boolean; isFetching?: boolean; profilesPending?: boolean; refetch?: ReturnType<typeof vi.fn> },
+  lastMentionCandidates: undefined as undefined | { loading: boolean; failed: boolean; retry?: () => void },
 }))
 
 vi.mock("@/lib/api/client", async (importOriginal) => {
@@ -193,6 +195,11 @@ vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => ({
     bots: mocks.bots,
     profilesPending: false,
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+    ...mocks.botsQueryOverride,
   }),
 }))
 vi.mock("@/hooks/community/use-channel-members", () => ({
@@ -397,6 +404,7 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
       channel: string
       context?: string
       members?: Array<{ id: string; userId: string; name: string; discriminator: string }>
+      mentionCandidates?: { loading: boolean; failed: boolean; retry?: () => void }
       placeholder?: string
       draftKey?: string
       hideAttach?: boolean
@@ -409,6 +417,7 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
       channel,
       context,
       members,
+      mentionCandidates,
       placeholder,
       draftKey,
       hideAttach,
@@ -421,6 +430,9 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     useEffect(() => {
       mocks.composerMountCount += 1
     }, [])
+    useEffect(() => {
+      mocks.lastMentionCandidates = mentionCandidates
+    }, [mentionCandidates])
     useEffect(() => {
       mocks.composerRenderCount += 1
       mocks.lastSubmit = onAcceptSend
@@ -2877,5 +2889,29 @@ describe("WorkThreadView (Route B)", () => {
     ]
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.queryByTestId("work-live-turn")).toBeNull()
+  })
+
+  it("propagates useBots loading, error, and retry state into WorkThreadComposer mentionCandidates", () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mocks.bots = []
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    mocks.botsQueryOverride = { isPending: true, isError: false, isFetching: true, refetch }
+    try {
+      const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+      expect(mocks.lastMentionCandidates).toMatchObject({ loading: true, failed: false })
+
+      mocks.botsQueryOverride = { isPending: false, isError: true, isFetching: false, refetch }
+      view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+      expect(mocks.lastMentionCandidates).toMatchObject({ loading: false, failed: true })
+      mocks.lastMentionCandidates?.retry?.()
+      expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+
+      mocks.botsQueryOverride = { isPending: false, isError: true, isFetching: true, refetch }
+      view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+      expect(mocks.lastMentionCandidates).toMatchObject({ loading: true, failed: false })
+      view.unmount()
+    } finally {
+      mocks.botsQueryOverride = null
+    }
   })
 })

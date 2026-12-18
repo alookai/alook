@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { onlineManager } from "@tanstack/react-query"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
@@ -205,6 +206,51 @@ describe("read-only Inbox channel messages", () => {
       await advancePreviewTime(60_000)
       expect(mocks.api).toHaveBeenCalledTimes(3)
     } finally { vi.useRealTimers() }
+  })
+
+  it("renders an error alert with Retry after silent preview retries are exhausted and recovers on click", async () => {
+    const owner = await setup()
+    mocks.api
+      .mockRejectedValueOnce(new Error("offline-1"))
+      .mockRejectedValueOnce(new Error("offline-2"))
+      .mockRejectedValueOnce(new Error("offline-3"))
+      .mockResolvedValueOnce(messageReadPageFixture({ messages: [row(3)], hasMore: false }))
+    vi.useFakeTimers()
+    try {
+      const view = render(createElement(InboxUnreadMessages, { channelId: "parent", throughSeq: 3, mentions: [] }), { wrapper: owner.wrapper })
+      const firstFailureAt = await waitForPreviewFailure(owner.client, 1)
+      expect(view.queryByRole("alert")).toBeNull()
+      await advancePreviewTime(firstFailureAt + 5_000 - Date.now())
+      const secondFailureAt = await waitForPreviewFailure(owner.client, 2)
+      expect(view.queryByRole("alert")).toBeNull()
+      await advancePreviewTime(secondFailureAt + 15_000 - Date.now())
+      await waitForPreviewFailure(owner.client, 3)
+      await advancePreviewTime(1)
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't load unread messages")
+      const retryButton = view.getByRole("button", { name: "Retry" })
+      await act(async () => {
+        retryButton.click()
+        await Promise.resolve()
+      })
+      await act(async () => { await vi.waitFor(() => expect(owner.registry.collections.messages.has("m3")).toBe(true)) })
+      expect(view.getByText("Body 3")).toBeVisible()
+      expect(view.queryByRole("alert")).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
+  it("does not refetch a 403 preview error when onlineManager reconnects", async () => {
+    const owner = await setup()
+    mocks.api.mockRejectedValue(new ApiError("forbidden", 403))
+    const view = renderHook(() => useInboxChannelMessages("parent", 3), { wrapper: owner.wrapper })
+    await waitFor(() => expect(owner.client.getQueryState(communityKeys.channelMessages("parent"))?.errorUpdateCount).toBe(1))
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+      await Promise.resolve()
+    })
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+    view.unmount()
   })
 
   it.each(["after collapse", "after access changes", "on an access error"])("does not retry a failed preview %s", async reason => {

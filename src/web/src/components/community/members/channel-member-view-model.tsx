@@ -20,6 +20,7 @@ import { AddMembersDialog } from "@/components/community/members/add-members-dia
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { Member } from "@/lib/community/models/people"
 import type { ComposerProps } from "@/components/community/messages/composer/composer"
+import { toChannelMentionCandidateSource } from "@/components/community/messages/composer/composer-types"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { ServerMemberContext, useMemoizedMemberNameResolver } from "@/hooks/community/server-member-context"
@@ -90,6 +91,7 @@ export function useChannelMemberViewModel({
   channelId,
   channelName,
   currentServer,
+  entryIsPrivate,
   serverError = false,
   retryingServer = false,
   onRetryServer,
@@ -106,6 +108,7 @@ export function useChannelMemberViewModel({
   channelId: string
   channelName: string
   currentServer: ServerModel
+  entryIsPrivate?: boolean
   serverError?: boolean
   retryingServer?: boolean
   onRetryServer?: () => void
@@ -129,18 +132,19 @@ export function useChannelMemberViewModel({
   onLeaveChannel?: () => Promise<void>
 } {
   const sharedServer = useContext(ServerMemberContext)
+  const serverRosterReady = Boolean(currentServer || entryIsPrivate === false)
   const useSharedMembers = Boolean(
     serverId
     && sharedServer
     && sharedServer.serverId === serverId
     && sharedServer.currentUserId === currentUser.id
     && accessAllowed
-    && currentServer,
+    && serverRosterReady,
   )
-  const localBaseMembersHook = useServerMemberBase(!useSharedMembers && accessAllowed && currentServer && serverId ? serverId : null)
+  const localBaseMembersHook = useServerMemberBase(!useSharedMembers && accessAllowed && serverRosterReady && serverId ? serverId : null)
   const myRole = useViewerServerRole(roleDisplayAllowed && currentServer && serverId ? serverId : null, currentUser.id)
   const baseMembersHook = useSharedMembers ? sharedServer!.membersHook : localBaseMembersHook
-  const searchServerId = accessAllowed && currentServer && serverId ? serverId : null
+  const searchServerId = accessAllowed && serverRosterReady && serverId ? serverId : null
   const hiddenOwnBotIds = useHiddenOwnBotIds(searchServerId)
   const hiddenBotIds = hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined
   const panelMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
@@ -186,6 +190,7 @@ export function useChannelMemberViewModel({
   }, [channelId, setMemberUi])
 
   const currentChannelPrivate = useMemo(() => {
+    if (entryIsPrivate !== undefined) return entryIsPrivate
     const anchorId = isChildChannel
       ? (currentChannelMeta?.parentChannelId ?? channelId)
       : channelId
@@ -193,7 +198,7 @@ export function useChannelMemberViewModel({
       candidate.channels.some((channel) => channel.id === anchorId),
     )
     return !!category?.private
-  }, [channelId, currentChannelMeta, currentServer, isChildChannel])
+  }, [channelId, currentChannelMeta, currentServer, entryIsPrivate, isChildChannel])
 
   const usesParentAccessRoster = currentChannelPrivate || serverId === null
   const channelMembersHook = useChannelMembers(
@@ -385,11 +390,12 @@ export function useChannelMemberViewModel({
     usesParentAccessRoster,
   ])
 
-  const waitingForServer = Boolean(accessAllowed && serverId && !currentServer)
+  const waitingForServer = Boolean(accessAllowed && serverId && !currentServer && entryIsPrivate === undefined)
   const panelWaitingForServer = waitingForServer && !isNotifyUnit
+  const refetchComposerChannelMembers = composerMemberSource.refetch
   const retryComposerChannelMembers = useCallback(() => {
-    void composerMemberSource.refetch()
-  }, [composerMemberSource])
+    void refetchComposerChannelMembers()
+  }, [refetchComposerChannelMembers])
   const composerMentionCandidates = useMemo<ChannelMentionCandidates | undefined>(() => {
     if (waitingForServer) {
       return serverError && !retryingServer
@@ -397,19 +403,7 @@ export function useChannelMemberViewModel({
         : { loading: true, failed: false }
     }
     return usesParentAccessRoster
-      ? {
-          loading: composerMemberSource.loading,
-          failed: composerMemberSource.failed,
-          ...(composerMemberSource.hasMore ? { hasMore: true, loadMore: composerMemberSource.loadMore } : {}),
-          ...(composerMemberSource.loadingMore ? { loadingMore: true } : {}),
-          ...(composerMemberSource.hasMore || composerMemberSource.isSearching
-            ? {
-                search: composerMemberSource.searchMembers,
-                searchQuery: composerMemberSource.searchQuery,
-                retry: retryComposerChannelMembers,
-              }
-            : {}),
-        }
+      ? toChannelMentionCandidateSource(composerMemberSource, retryComposerChannelMembers)
       : {
           loading: composerMembersHook.loading,
           loadingMore: composerMembersHook.loadingMore,
@@ -427,14 +421,7 @@ export function useChannelMemberViewModel({
       retryingServer,
       onRetryServer,
       usesParentAccessRoster,
-      composerMemberSource.loading,
-      composerMemberSource.failed,
-      composerMemberSource.hasMore,
-      composerMemberSource.loadingMore,
-      composerMemberSource.loadMore,
-      composerMemberSource.isSearching,
-      composerMemberSource.searchMembers,
-      composerMemberSource.searchQuery,
+      composerMemberSource,
       retryComposerChannelMembers,
       composerMembersHook.failed,
       composerMembersHook.hasMore,

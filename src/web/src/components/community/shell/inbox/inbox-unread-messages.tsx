@@ -10,6 +10,7 @@ import type { InboxUnreadMessagesInput } from "@/lib/community/models/inbox"
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ForumPostItem } from "../../channels/forum/forum-post-item"
@@ -162,6 +163,14 @@ export function InboxUnreadMessages({
                 </div>
               </div>
             </SkeletonGroup>
+    )}
+    {query.failed && messages.length === 0 && (
+      <div role="alert" data-slot="inbox-unread-error" className="flex items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <span>Couldn&apos;t load unread messages</span>
+        <Button type="button" variant="ghost" size="sm" className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={() => { void query.retry() }}>
+          Retry
+        </Button>
+      </div>
     )}
     {query.hasEarlierUnread && (
       <div

@@ -497,9 +497,17 @@ describe("useChannelMemberViewModel", () => {
     act(() => { renderer = rtlRender(renderHarness(modelProps)) })
     expect(latestModel().composerMentionCandidates).toEqual({ loading: true, failed: false })
     expect(latestModel().composerMembers).toEqual([expect.objectContaining({ userId: "peer", name: "Canonical", discriminator: "0042", avatar: "C", status: "online" })])
+    const parentRefetch = vi.fn().mockResolvedValue({})
+    mocks.channelRefetches.set("parent_1", parentRefetch)
     mocks.channelQueryState.set("parent_1", { resolved: true, loading: false, failed: true })
     act(() => renderer.rerender(renderHarness(modelProps)))
-    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: true })
+    expect(latestModel().composerMentionCandidates).toEqual({
+      loading: false,
+      failed: true,
+      retry: expect.any(Function),
+    })
+    latestModel().composerMentionCandidates?.retry?.()
+    expect(parentRefetch).toHaveBeenCalledTimes(1)
     expect(latestModel().composerMembers).toHaveLength(1)
     mocks.channelQueryState.set("parent_1", { resolved: true, loading: false, failed: false })
     act(() => renderer.rerender(renderHarness(modelProps)))
@@ -935,5 +943,41 @@ describe("useChannelMemberViewModel", () => {
     })
     expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersFailed: false })
     expect(latestModel().composerMentionCandidates).toMatchObject({ loading: false, failed: false })
+  })
+
+  it("decouples public and private channel member loading from currentServer when entryIsPrivate is known", () => {
+    mocks.serverMembers = [
+      { id: "m_viewer", userId: "viewer_1", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 0, sub: "", status: "online", role: "member", kind: "human" },
+      { id: "m_bob", userId: "bob_1", name: "Bob", discriminator: "0002", avatar: "B", avatarVersion: 0, sub: "", status: "online", role: "member", kind: "human" },
+    ]
+    mocks.channelMembers.set("channel_priv", [member("viewer_1", "Viewer"), member("alice_1", "Alice")])
+    let renderer!: ReturnType<typeof rtlRender>
+
+    act(() => {
+      renderer = rtlRender(renderHarness(props({
+        channelId: "channel_pub",
+        currentServer: null,
+        entryIsPrivate: false,
+        serverError: true,
+      })))
+    })
+    expect(latestModel().isPrivate).toBe(false)
+    expect(latestModel().composerMembers.map((m) => m.userId)).toEqual(["bob_1"])
+    expect(latestModel().composerMentionCandidates).toMatchObject({ loading: false, failed: false })
+    expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersFailed: false })
+
+    act(() => {
+      renderer.rerender(renderHarness(props({
+        channelId: "channel_priv",
+        currentServer: null,
+        entryIsPrivate: true,
+        serverError: true,
+      })))
+    })
+    expect(latestModel().isPrivate).toBe(true)
+    expect(mockedUseChannelMembers).toHaveBeenCalledWith("channel_priv", true, "server_1", "access")
+    expect(latestModel().composerMembers.map((m) => m.userId)).toEqual(["alice_1"])
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: false })
+    expect(latestModel().memberPanelProps.members.map((m) => m.userId)).toEqual(["viewer_1", "alice_1"])
   })
 })

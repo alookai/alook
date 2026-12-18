@@ -73,6 +73,7 @@ export const CommunityAccessDecisionSchema = z.object({
   canRead: z.boolean(),
   canSend: z.boolean(),
   canCreateDiscussion: z.boolean(),
+  isPrivate: z.boolean().optional(),
 })
 
 export const CommunityMessageAttachmentSchema = z.object({

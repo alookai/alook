@@ -4,7 +4,7 @@ import { overlayLoad } from "@/lib/overlay-load"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
-import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
+import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
@@ -60,19 +60,14 @@ import {
   type ServerPolicyScope,
 } from "@alook/shared"
 import { useCurrentUser } from "@/contexts/community/current-user"
+import { useServerRoutePresenceAndEject } from "@/hooks/community/focused-tab-subscriptions"
 import {
   useServer,
-  useServers,
   useViewerServerRole,
   serverProjectedQueryFn,
 } from "@/hooks/community/use-servers"
 import { useServerMembers } from "@/hooks/community/use-server-members"
-import {
-  claimOwnerServerDeleteNavigation,
-  consumeVoluntaryLeave,
-  isOwnerServerDeleteRouteProtected,
-  runAuthoritativeServerEject,
-} from "@/lib/community/channels/eject-server"
+import { claimOwnerServerDeleteNavigation } from "@/lib/community/channels/eject-server"
 import { useServerLeaveAction } from "@/hooks/community/use-server-leave-action"
 import { useSidebarThreadLeaveAction } from "@/hooks/community/use-sidebar-thread-leave-action"
 import {
@@ -81,14 +76,12 @@ import {
   pickServerLandingHref,
 } from "@/lib/community/navigation/last-channel"
 import { communityKeys } from "@/lib/query-keys"
-import { usePresence } from "@/hooks/community/use-server-panels"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
   resolveForumSidebarRouteCandidate,
   useForumSidebarThreads,
   type ForumSidebarThread,
 } from "@/hooks/community/use-forum-sidebar-threads"
-import { useCommunityWsStore } from "@/stores/community/ws"
 import {
   resolveServerNotificationDisplayLevel,
   useNotificationSettings,
@@ -189,27 +182,28 @@ function ServerSidebar({
   const modulePlan = resolveCommunityModulePlan(href)
   const routeChannelId = modulePlan.main.kind === "server-conversation" ? modulePlan.main.leafId : null
   const queryClient = useQueryClient()
-  const ownerDeleteRouteToken = routeCommitted && ownerDeleteRouteScope?.serverId === serverId ? ownerDeleteRouteScope.token : undefined
-  const ownerDeleteRouteProtected = useSelector(getCommunityRuntime(queryClient).serverEject, (state) => state.transactions.has(serverId) || Boolean(ownerDeleteRouteToken && state.tombstones.get(ownerDeleteRouteToken) === serverId))
   const hasChannel = !!routeChannelId
   const breakpoint = useBreakpoint()
 
   const router = useRouter()
   const communityDb = useOptionalCommunityDbRegistry()
-  const cancelPendingNavigation = useCallback(() => {
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.cancelPendingNavigation?.()
-  }, [queryClient])
   const currentUser = useCurrentUser()
-  const serverAccessRevoked = useCommunityWsStore(
-    (state) => state.revokedServerIds.has(serverId),
-  )
+  const { serverQuery, serversList, ownerDeleteRouteProtected, ownerDeleteRouteToken, cancelPendingNavigation } = useServerRoutePresenceAndEject({
+    serverId,
+    routeCommitted,
+    accountId: currentUser.id,
+    pathname,
+    searchParams,
+    navigation,
+    ownerDeleteRouteScope,
+  })
   const {
     server: currentServer,
     data: authoritativeServer,
     isError: serverReadFailed,
     isFetching: serverReadPending,
     refetch: retryServerRead,
-  } = useServer(ownerDeleteRouteProtected || serverAccessRevoked ? null : serverId)
+  } = serverQuery
   const sidebarCategories = useMemo(
     () => currentServer?.categories ?? [],
     [currentServer],
@@ -238,7 +232,6 @@ function ServerSidebar({
       { policy: serverPolicy },
     )
   }, [currentUser.id, role, serverPolicy])
-  usePresence(routeCommitted && currentServer ? serverId : null)
   const notifs = useNotificationSettings(false)
   const notifLevel = resolveServerNotificationDisplayLevel(
     notifs.server[serverId],
@@ -282,8 +275,6 @@ function ServerSidebar({
     return grouped
   }, [forumSidebar.threads])
 
-  const serversList = useServers()
-
   const createChannelMut = useCreateChannel()
   const renameChannelMut = useRenameChannel()
   const deleteChannelMut = useDeleteChannel()
@@ -292,56 +283,6 @@ function ServerSidebar({
   const deleteCategoryMut = useDeleteCategory()
   const reorderCategoriesMut = useReorderCategories()
   const reorderChannelsMut = useReorderChannels()
-
-  // Eject when the URL is scoped to a server the viewer isn't in. Covers
-  // four triggers with one effect:
-  //   1. Viewer clicked "Leave" (rail button pre-marks the id via
-  //      markVoluntaryLeave — we stay silent, the button owns the toast).
-  //   2. Viewer was kicked from another tab (WS member.leave invalidates
-  //      `servers()` when userId === viewer, list drops the row).
-  //   3. Owner deleted the server (WS server.delete invalidates same).
-  //   4. Viewer pasted a URL for a server they were never in (list
-  //      finishes loading, id is missing from the start).
-  //
-  // Only a settled SUCCESSFUL snapshot can prove absence. `isFetched` is also
-  // true after a first 5xx, while a failed background refetch may retain
-  // last-good data; treating either as authoritative ejects valid URLs on a
-  // transient read failure. The ref prevents a re-fire during navigation.
-  const ejectedServerIdRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (ejectedServerIdRef.current !== null && ejectedServerIdRef.current !== serverId) {
-      ejectedServerIdRef.current = null
-    }
-    if (!routeCommitted || ejectedServerIdRef.current === serverId) return
-    if (navigation.navigationPending
-      && communityServerId(navigation.pendingHref ?? "") !== serverId) return
-    if (typeof window !== "undefined"
-      && communityServerId(window.location.pathname) !== serverId) return
-    if (runAuthoritativeServerEject({
-      serverId,
-      servers: serversList.servers,
-      // A target-specific 403/404 is already definitive even if revoking the
-      // target advanced the access epoch and retired an in-flight list read.
-      // A restored list is renderable but its absence is not an access
-      // verdict. Only a live list confirmed for this QueryClient + auth
-      // generation may drive the generic eject path.
-      isSuccess: serverAccessRevoked
-        || (serversList.isSuccess && serversList.isLiveAuthoritative),
-      isFetching: serverAccessRevoked ? false : serversList.isFetching,
-      ownerDeleteRouteProtected: isOwnerServerDeleteRouteProtected(queryClient, serverId),
-      consumeVoluntaryLeave: (id) => consumeVoluntaryLeave(queryClient, id),
-      clearLastChannel,
-      toast,
-      accountId: currentUser.id,
-      routeHref: pathname,
-      replace: (destination) => {
-        cancelPendingNavigation()
-        router.replace(destination)
-      },
-    })) {
-      ejectedServerIdRef.current = serverId
-    }
-  }, [routeCommitted, cancelPendingNavigation, currentUser.id, navigation.navigationPending, navigation.pendingHref, pathname, serverAccessRevoked, serverId, serversList.isLiveAuthoritative, serversList.isSuccess, serversList.isFetching, serversList.servers, router, searchParams, queryClient])
 
   const hasServerRole = routeCommitted && (role !== undefined || isAdmin)
   const [settingsDialog, setSettingsDialog] = useAtom(

@@ -10,6 +10,13 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
   threads: [] as WorkThreadSummary[],
+  threadsQueryState: null as null | {
+    data?: { projects: unknown[]; threads: WorkThreadSummary[] }
+    isPending?: boolean
+    isError?: boolean
+    isFetching?: boolean
+    refetch?: ReturnType<typeof vi.fn>
+  },
   lastViewProps: null as null | {
     channelId: string
     onDeleted: () => void
@@ -37,7 +44,7 @@ vi.mock("@/stores/community", () => ({
 }))
 vi.mock("@/hooks/community/use-work-threads", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/hooks/community/use-work-threads")>(),
-  useWorkThreads: () => ({ data: { projects: [], threads: mocks.threads } }),
+  useWorkThreads: () => mocks.threadsQueryState ?? { data: { projects: [], threads: mocks.threads }, isPending: false, isError: false, isFetching: false, refetch: vi.fn() },
   useCreateWorkThread: () => ({ isPending: false, mutateAsync: vi.fn() }),
 }))
 vi.mock("./work-thread-view", () => ({
@@ -74,6 +81,7 @@ describe("MeWorkThreadsRoute remembered work thread lifecycle", () => {
     clearLastWorkThreadId()
     mocks.breakpoint = "desktop"
     mocks.threads = [makeThread("thread-a"), makeThread("thread-b")]
+    mocks.threadsQueryState = null
     mocks.lastViewProps = null
   })
 
@@ -152,5 +160,19 @@ describe("MeWorkThreadsRoute remembered work thread lifecycle", () => {
     expect(connectBtn).not.toBeDisabled()
     fireEvent.click(connectBtn)
     expect(mocks.push).toHaveBeenCalledWith("/c/me/machines")
+  })
+
+  it("renders a loading skeleton while threads are pending and a retryable error frame when loading fails", () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mocks.threadsQueryState = { data: undefined, isPending: true, isError: false, isFetching: true, refetch }
+    const view = render(<MeWorkThreadsRoute channelId={null} routeCommitted />)
+    expect(view.getByRole("status", { name: "Loading threads" })).toBeVisible()
+    expect(view.container.querySelector('[data-slot="empty-state"]')).toBeNull()
+
+    mocks.threadsQueryState = { data: undefined, isPending: false, isError: true, isFetching: false, refetch }
+    view.rerender(<MeWorkThreadsRoute channelId={null} routeCommitted />)
+    expect(view.getByText("Couldn't load threads")).toBeVisible()
+    fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
   })
 })

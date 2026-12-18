@@ -34,6 +34,9 @@ export type BotListController = {
   machines: MachineSummary[]
   machinesLoading: boolean
   machinesUnknown: boolean
+  machinesError?: boolean
+  retryingMachines?: boolean
+  retryMachines?: () => void
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   createOpen: boolean
   setCreateOpen: Atom<boolean>["set"]

@@ -94,6 +94,8 @@ export function TextChannelSurface({
   composerMembers,
   composerMentionCandidates,
   channelRefCandidates,
+  channelRefCandidateSource,
+  onChannelRefIntent,
   memberPanelProps,
   manageMembersDialog,
   uiHandlers,
@@ -128,6 +130,8 @@ export function TextChannelSurface({
   composerMembers: ComponentProps<typeof Composer>["members"]
   composerMentionCandidates: ComponentProps<typeof Composer>["mentionCandidates"]
   channelRefCandidates: ComponentProps<typeof Composer>["channelRefCandidates"]
+  channelRefCandidateSource?: ComponentProps<typeof Composer>["channelRefCandidateSource"]
+  onChannelRefIntent?: ComponentProps<typeof Composer>["onChannelRefIntent"]
   memberPanelProps: ChannelMemberPanelProps
   manageMembersDialog: ReactNode
   uiHandlers: {
@@ -339,6 +343,8 @@ export function TextChannelSurface({
                 members={orderedComposerMembers}
                 mentionCandidates={composerMentionCandidates}
                 channelRefCandidates={channelRefCandidates}
+                channelRefCandidateSource={channelRefCandidateSource}
+                onChannelRefIntent={onChannelRefIntent}
                 onJumpToQuote={controller.jumpToQuote}
                 sendContract="accepted"
                 enableMemes

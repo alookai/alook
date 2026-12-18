@@ -53,6 +53,13 @@ const mocks = vi.hoisted(() => ({
   machines: [] as Array<Record<string, unknown>>,
   botsLoading: false,
   machinesLoading: false,
+  machinesQueryOverride: null as null | {
+    data?: { observed?: boolean }
+    isPending?: boolean
+    isError?: boolean
+    isFetching?: boolean
+    refetch?: ReturnType<typeof vi.fn>
+  },
   online: new Set<string>(),
   push: vi.fn(),
   replace: vi.fn(),
@@ -128,7 +135,14 @@ vi.mock("@/hooks/community/use-bots", async (importOriginal) => {
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => {
     mocks.hookOrder.push("machines")
-    return { machines: mocks.machines, isPending: mocks.machinesLoading }
+    return {
+      machines: mocks.machines,
+      isPending: mocks.machinesLoading,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+      ...mocks.machinesQueryOverride,
+    }
   },
 }))
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
@@ -1155,6 +1169,37 @@ describe("useBotListController", () => {
     })
     expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/me/dm-b1")
     view.unmount()
+  })
+
+  it("keeps machinesError active during in-flight Retry without flashing Connect a machine first", () => {
+    const refetchMachines = vi.fn().mockResolvedValue(undefined)
+    mocks.bots = []
+    mocks.machines = []
+    mocks.machinesQueryOverride = { data: undefined, isPending: false, isError: true, isFetching: false, refetch: refetchMachines }
+    const captured: { current: BotListController | null } = { current: null }
+    function Harness() {
+      const state = useBotListController()
+      React.useLayoutEffect(() => { captured.current = state })
+      return renderBotListView({}, state)
+    }
+    try {
+      const view = rtlRender(React.createElement(Harness))
+      expect(captured.current?.machinesError).toBe(true)
+      expect(captured.current?.retryingMachines).toBe(false)
+      expect(view.getByText("Couldn’t check machines")).toBeVisible()
+      fireEvent.click(view.getByRole("button", { name: "Retry" }))
+      expect(refetchMachines).toHaveBeenCalledWith({ cancelRefetch: false })
+
+      mocks.machinesQueryOverride = { data: undefined, isPending: false, isError: true, isFetching: true, refetch: refetchMachines }
+      view.rerender(React.createElement(Harness))
+      expect(captured.current?.machinesError).toBe(true)
+      expect(captured.current?.retryingMachines).toBe(true)
+      expect(view.queryByText("Connect a machine first")).toBeNull()
+      expect(view.getByRole("button", { name: "Retrying…" })).toBeDisabled()
+      view.unmount()
+    } finally {
+      mocks.machinesQueryOverride = null
+    }
   })
 
 })

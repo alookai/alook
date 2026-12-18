@@ -17,7 +17,7 @@ import {
   type Ref,
 } from "react"
 import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
-import { Download, Plus, Pointer, Search } from "@/components/icons/lucide";
+import { Download, Plus, Pointer, RefreshCw, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { RailIcon } from "./rail-icon"
@@ -212,6 +212,9 @@ function ServerRailContent({
   topOrder,
   activeServerId: activeServerIdProp,
   serversLoading,
+  serversError = false,
+  retryingServers = false,
+  onRetryServers,
   view,
   workbenchUnreadCount = 0,
   workbenchNeedsInputCount = 0,
@@ -237,6 +240,9 @@ function ServerRailContent({
   topOrder?: ServerRailEntry[]
   activeServerId?: string
   serversLoading?: boolean
+  serversError?: boolean
+  retryingServers?: boolean
+  onRetryServers?: () => void
   view: View
   workbenchUnreadCount?: number
   workbenchNeedsInputCount?: number
@@ -706,7 +712,19 @@ function ServerRailContent({
   }
   const effectiveMinHeight = Math.max(dragMinHeight ?? 0, heldRailHeight ?? 0)
   const rootEndDropTop = totalRailSize - (rootEndActive ? RAIL_END_DROP_ACTIVE_HEIGHT : 0)
-  const items = serverListPending ? <ServerRailSkeleton /> : topEntries.length === 0 ? null : (
+  const items = serverListPending ? <ServerRailSkeleton /> : topEntries.length === 0 ? (
+    serversError && onRetryServers ? (
+      <div role="alert" className="flex w-full justify-center" data-slot="server-rail-error">
+        <RailIcon
+          label={<RefreshCw aria-hidden="true" className={retryingServers ? "size-5 animate-spin motion-reduce:animate-none" : "size-5"} />}
+          round
+          disabled={retryingServers}
+          tooltip={retryingServers ? "Retrying servers…" : "Couldn’t load servers · Retry"}
+          onClick={onRetryServers}
+        />
+      </div>
+    ) : null
+  ) : (
     <div
       ref={bindContainer}
       data-slot="community-server-rail-items"

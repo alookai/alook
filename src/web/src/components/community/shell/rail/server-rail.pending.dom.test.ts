@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   captureDndOptions: vi.fn(),
   sortableProps: vi.fn(),
   railFolderProps: vi.fn(),
+  railIconProps: vi.fn(),
 }))
 
 vi.mock("@/hooks/community/mutations", () => ({
@@ -47,7 +48,12 @@ vi.mock("./rail-folder", () => ({
     })
   },
 }))
-vi.mock("./rail-icon", () => ({ RailIcon: () => null }))
+vi.mock("./rail-icon", () => ({
+  RailIcon: (props: Record<string, unknown>) => {
+    mocks.railIconProps(props)
+    return null
+  },
+}))
 vi.mock("../../../brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 vi.mock("../../settings/create-server-dialog", () => ({ CreateServerDialog: () => null }))
 vi.mock("@/components/ui/skeleton", () => ({
@@ -891,6 +897,45 @@ describe("ServerRail one-in-flight structural guard", () => {
     })
     expect(scrollEl.scrollTop).toBe(0)
 
+    view.unmount()
+  })
+
+  it("renders a compact retry icon button when the server list fails while empty and disables it while retrying", () => {
+    mocks.railIconProps.mockClear()
+    const onRetryServers = vi.fn()
+    const view = render(createElement(ServerRail, {
+      servers: [],
+      folders: [],
+      serversError: true,
+      retryingServers: false,
+      onRetryServers,
+      view: "dm",
+      onHome: vi.fn(),
+    }))
+    const alertWrapper = view.container.querySelector('[data-slot="server-rail-error"]')
+    expect(alertWrapper).toHaveAttribute("role", "alert")
+    const retryIconCall = mocks.railIconProps.mock.calls
+      .map(([props]) => props as { tooltip?: string; disabled?: boolean; onClick?: () => void })
+      .find((props) => props.tooltip === "Couldn’t load servers · Retry")
+    expect(retryIconCall).toBeDefined()
+    expect(retryIconCall?.disabled).toBe(false)
+    retryIconCall?.onClick?.()
+    expect(onRetryServers).toHaveBeenCalledTimes(1)
+
+    mocks.railIconProps.mockClear()
+    view.rerender(createElement(ServerRail, {
+      servers: [],
+      folders: [],
+      serversError: true,
+      retryingServers: true,
+      onRetryServers,
+      view: "dm",
+      onHome: vi.fn(),
+    }))
+    const retryingIconCall = mocks.railIconProps.mock.calls
+      .map(([props]) => props as { tooltip?: string; disabled?: boolean })
+      .find((props) => props.tooltip === "Retrying servers…")
+    expect(retryingIconCall).toMatchObject({ tooltip: "Retrying servers…", disabled: true })
     view.unmount()
   })
 

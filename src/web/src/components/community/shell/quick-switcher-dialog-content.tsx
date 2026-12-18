@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react"
-import { QueryClientContext } from "@tanstack/react-query"
+import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import {
@@ -28,9 +28,11 @@ import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ServerIcon } from "@/components/community/server-icon"
+import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
+import { useDms } from "@/hooks/community/use-dms"
 import { useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
@@ -258,12 +260,21 @@ const QUICK_SWITCHER_FILTERED_SETTLED_LIMIT = 8
 const QUICK_SWITCHER_SETTLED_STEP = 4
 const QUICK_SWITCHER_RENDER_STEP = 12
 
+type QuickSwitcherAsyncStatus = {
+  loading: boolean
+  error: boolean
+  retrying?: boolean
+  onRetry?: () => void
+}
+
 function QuickSwitcherPaletteBody({
   items,
+  asyncStatus,
   onSelect,
   onClose,
 }: {
   items: readonly QuickSwitcherItem[]
+  asyncStatus?: QuickSwitcherAsyncStatus
   onSelect: (item: QuickSwitcherItem) => void
   onClose: () => void
 }) {
@@ -461,12 +472,29 @@ function QuickSwitcherPaletteBody({
         >
           <ScrollAreaContent className="w-full min-w-0">
             {flatResults.length === 0 ? (
-              <div className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
-                <p className="text-sm font-medium text-foreground">No matches</p>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  No servers, channels, threads, or handles match “{query.trim()}”.
-                </p>
-              </div>
+              asyncStatus?.loading ? (
+                <div role="status" aria-busy="true" data-slot="quick-switcher-loading" className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
+                  <p className="text-sm font-medium text-foreground">Loading results…</p>
+                  <p className="mt-2 text-xs text-muted-foreground">Fetching channels, direct messages, and threads.</p>
+                </div>
+              ) : asyncStatus?.error ? (
+                <div role="alert" data-slot="quick-switcher-error" className={cn("flex flex-col items-center gap-3 px-6 py-10 text-center", styles.sectionEnter)}>
+                  <p className="text-sm font-medium text-foreground">Couldn&apos;t load all results</p>
+                  <p className="text-xs text-muted-foreground">Some channels, direct messages, or threads failed to load.</p>
+                  {asyncStatus.onRetry && (
+                    <Button type="button" variant="outline" size="sm" disabled={asyncStatus.retrying} onClick={asyncStatus.onRetry}>
+                      {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
+                  <p className="text-sm font-medium text-foreground">No matches</p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    No servers, channels, threads, or handles match “{query.trim()}”.
+                  </p>
+                </div>
+              )
             ) : (
               <div
                 ref={listboxRef}
@@ -531,6 +559,14 @@ function QuickSwitcherPaletteBody({
                     </div>
                   )
                 })}
+              </div>
+            )}
+            {flatResults.length > 0 && asyncStatus?.error && asyncStatus.onRetry && (
+              <div role="alert" data-slot="quick-switcher-partial-error" className="mx-2.5 mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <span>Some channels, DMs, or threads couldn&apos;t load</span>
+                <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={asyncStatus.onRetry}>
+                  {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                </Button>
               </div>
             )}
           </ScrollAreaContent>
@@ -612,14 +648,12 @@ export function QuickSwitcherPalette({
   )
 }
 
+type QuickSwitcherWorkThreadsStatus = { data: WorkThreadsListData | undefined; loading: boolean; error: boolean; fetching: boolean; onRetry?: () => void }
+
 function ConnectedQuickSwitcherBody({
-  workThreadsData,
-  onSelectThreads,
-  onSelectWorkThread,
-  openInNewTab = false,
-  onClose,
+  workThreads, onSelectThreads, onSelectWorkThread, openInNewTab = false, onClose,
 }: {
-  workThreadsData: WorkThreadsListData | undefined
+  workThreads: QuickSwitcherWorkThreadsStatus
   onSelectThreads?: () => void
   onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
@@ -629,9 +663,28 @@ function ConnectedQuickSwitcherBody({
   const desktopTabs = useOptionalDesktopTabActions()
   const queryClient = useContext(QueryClientContext)
   const servers = useCanonicalServersById()
-  const dms = useDmProjection({ includePresence: false })
   const registry = useOptionalCommunityDbRegistry()
-  const { directory } = useChannelRefDirectory(true)
+  const dmsQuery = useDms(true)
+  const dms = useDmProjection({ includePresence: false })
+  const channelRefDirectory = useChannelRefDirectory(true)
+  const { directory, refetch: refetchDirectory } = channelRefDirectory
+  const refetchDms = dmsQuery.refetch
+  const directoryLoading = Boolean(channelRefDirectory.isLoading)
+  const directoryError = Boolean(channelRefDirectory.isError)
+  const dmsLoading = Boolean(registry) && !dmsQuery.isDisplayReady && !dmsQuery.isInitialError && dmsQuery.isPending && dmsQuery.fetchStatus !== "idle"
+  const dmsError = Boolean(registry) && dmsQuery.isInitialError
+  const onRetrySources = useCallback(() => {
+    if (directoryError) void refetchDirectory?.({ cancelRefetch: false })
+    if (dmsError) void refetchDms({ cancelRefetch: false })
+    if (workThreads.error) workThreads.onRetry?.()
+  }, [directoryError, dmsError, refetchDirectory, refetchDms, workThreads])
+  const asyncStatus = useMemo<QuickSwitcherAsyncStatus>(() => ({
+    loading: directoryLoading || dmsLoading || workThreads.loading,
+    error: directoryError || dmsError || workThreads.error,
+    retrying: Boolean(channelRefDirectory.isFetching || dmsQuery.isFetching || workThreads.fetching),
+    onRetry: onRetrySources,
+  }), [channelRefDirectory.isFetching, directoryError, directoryLoading, dmsError, dmsLoading, dmsQuery.isFetching, onRetrySources, workThreads.error, workThreads.fetching, workThreads.loading])
+  const workThreadsData = workThreads.data
   const accountId = registry?.accountId ?? null
   const recentSnapshot = useSyncExternalStore(
     subscribeNavigationMemory,
@@ -810,6 +863,7 @@ function ConnectedQuickSwitcherBody({
   return (
     <QuickSwitcherPaletteBody
       items={navItems}
+      asyncStatus={asyncStatus}
       onSelect={handleSelect}
       onClose={onClose}
     />
@@ -835,7 +889,22 @@ export function QuickSwitcherDialogContent({
   onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
 }) {
+  const existingQueryClient = useContext(QueryClientContext)
+  const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))
   const workThreadsQuery = useWorkThreads({ enabled: open })
+  const refetchWorkThreads = workThreadsQuery.refetch
+  const retryWorkThreads = useCallback(() => { void refetchWorkThreads?.({ cancelRefetch: false }) }, [refetchWorkThreads])
+  const workThreads = useMemo<QuickSwitcherWorkThreadsStatus>(() => ({
+    data: workThreadsQuery.data,
+    loading: open && Boolean(workThreadsQuery.isPending) && workThreadsQuery.data === undefined,
+    error: open && Boolean(workThreadsQuery.isError) && workThreadsQuery.data === undefined,
+    fetching: Boolean(workThreadsQuery.isFetching),
+    onRetry: retryWorkThreads,
+  }), [open, retryWorkThreads, workThreadsQuery.data, workThreadsQuery.isError, workThreadsQuery.isFetching, workThreadsQuery.isPending])
+  const body = (
+    <ConnectedQuickSwitcherBody workThreads={workThreads} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={openInNewTab} onClose={() => onOpenChange(false)} />
+  )
+  const wrappedBody = existingQueryClient ? body : <QueryClientProvider client={fallbackQueryClient!}>{body}</QueryClientProvider>
 
   return (
     <Dialog
@@ -870,12 +939,10 @@ export function QuickSwitcherDialogContent({
               <h2 className="text-2xl font-semibold tracking-tight text-foreground" style={{ fontFamily: "var(--font-brand)" }}>New tab</h2>
             </div>
             <div data-slot="new-tab-surface" className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl">
-              <ConnectedQuickSwitcherBody workThreadsData={workThreadsQuery.data} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab onClose={() => onOpenChange(false)} />
+              {wrappedBody}
             </div>
           </>
-        ) : (
-          <ConnectedQuickSwitcherBody workThreadsData={workThreadsQuery.data} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={false} onClose={() => onOpenChange(false)} />
-        ))}
+        ) : wrappedBody)}
       </DialogContent>
     </Dialog>
   )

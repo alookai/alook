@@ -5,6 +5,7 @@ import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { useChannelMembers } from "@/hooks/community/use-channel-members"
+import { useServer } from "@/hooks/community/use-servers"
 import { useServerMembers } from "@/hooks/community/use-server-members"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
@@ -14,7 +15,7 @@ import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 import { Composer, type ComposerHandle } from "../../messages/composer/composer"
-import type { MentionCandidateSource } from "../../messages/composer/composer-types"
+import { toChannelMentionCandidateSource, type MentionCandidateSource } from "../../messages/composer/composer-types"
 import { formatInlineReplyError, generateReplyNonce } from "./inbox-inline-reply"
 
 function EnsureQueryClient({ children }: { children: ReactNode }) {
@@ -33,7 +34,7 @@ type InboxReplyComposerProps = {
   channelId?: string
   serverId?: string
   parentChannelId?: string | null
-  isPrivateChannel?: boolean
+  isPrivateChannel?: boolean | null
   viewerUserId?: string | null
   channelType?: CommunityChannelResource["type"]
   context: MentionContext
@@ -57,7 +58,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       channelId,
       serverId,
       parentChannelId,
-      isPrivateChannel = false,
+      isPrivateChannel = null,
       viewerUserId,
       channelType,
       context,
@@ -79,9 +80,20 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const registry = useOptionalCommunityDbRegistry()
     const resolveMembers = !disabled && Boolean(registry) && context !== "dm" && members === undefined
     const isGroupDm = channelType === "group_dm"
-    const useServerRoster = resolveMembers && Boolean(serverId) && !isPrivateChannel && !isGroupDm
     const accessChannelId = parentChannelId ?? channelId ?? ""
-    const useChannelRoster = resolveMembers && Boolean(accessChannelId) && (isGroupDm || Boolean(serverId && isPrivateChannel))
+    const needsServerPrivacy = resolveMembers && Boolean(serverId) && !isGroupDm && isPrivateChannel === null
+    const serverQuery = useServer(needsServerPrivacy ? (serverId ?? null) : null)
+    const resolvedPrivateChannel = useMemo<boolean | null>(() => {
+      if (isPrivateChannel !== null) return isPrivateChannel
+      if (!serverQuery.server) return null
+      const category = serverQuery.server.categories.find((candidate) =>
+        candidate.channels.some((candidateChannel) => candidateChannel.id === accessChannelId),
+      )
+      return category ? Boolean(category.private) : null
+    }, [accessChannelId, isPrivateChannel, serverQuery.server])
+    const waitingForServerPrivacy = needsServerPrivacy && resolvedPrivateChannel === null
+    const useServerRoster = resolveMembers && Boolean(serverId) && !isGroupDm && resolvedPrivateChannel === false
+    const useChannelRoster = resolveMembers && Boolean(accessChannelId) && (isGroupDm || Boolean(serverId && resolvedPrivateChannel === true))
 
     const serverMembers = useServerMembers(useServerRoster ? (serverId ?? null) : null)
     const channelMembers = useChannelMembers(
@@ -90,6 +102,14 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       isGroupDm ? undefined : (serverId ?? undefined),
       "access",
     )
+    const refetchServerPrivacy = serverQuery.refetch
+    const retryServerPrivacy = useCallback(() => {
+      void refetchServerPrivacy({ cancelRefetch: false })
+    }, [refetchServerPrivacy])
+    const refetchChannelMembers = channelMembers.refetch
+    const retryChannelMembers = useCallback(() => {
+      void refetchChannelMembers({ cancelRefetch: false })
+    }, [refetchChannelMembers])
 
     const resolvedMembers = useMemo<Member[]>(() => {
       if (members !== undefined) return members
@@ -121,11 +141,13 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
 
     const mentionCandidates = useMemo<MentionCandidateSource | undefined>(() => {
       if (members !== undefined || !resolveMembers) return undefined
+      if (waitingForServerPrivacy) {
+        return serverQuery.isFetching || (!serverQuery.isError && !serverQuery.server)
+          ? { loading: true, failed: false }
+          : { loading: false, failed: true, retry: retryServerPrivacy }
+      }
       if (useChannelRoster) {
-        return {
-          loading: channelMembers.loading,
-          failed: channelMembers.failed,
-        }
+        return toChannelMentionCandidateSource(channelMembers, retryChannelMembers)
       }
       if (useServerRoster) {
         return {
@@ -142,10 +164,11 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       }
       return undefined
     }, [
-      channelMembers.failed,
-      channelMembers.loading,
+      channelMembers,
       members,
       resolveMembers,
+      retryChannelMembers,
+      retryServerPrivacy,
       serverMembers.failed,
       serverMembers.hasMore,
       serverMembers.loadMore,
@@ -155,8 +178,12 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       serverMembers.searchMembers,
       serverMembers.searchQuery,
       serverMembers.searchStatus,
+      serverQuery.isError,
+      serverQuery.isFetching,
+      serverQuery.server,
       useChannelRoster,
       useServerRoster,
+      waitingForServerPrivacy,
     ])
 
     const handleDraftChange = useCallback(() => {

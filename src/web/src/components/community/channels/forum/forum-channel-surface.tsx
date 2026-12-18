@@ -47,6 +47,8 @@ export function ForumChannelSurface({
   onSetNotificationLevel,
   composerMembers,
   composerMentionCandidates,
+  channelRefCandidates,
+  channelRefCandidateSource,
   memberPanelProps,
   manageMembersDialog,
   onOpenPost,
@@ -74,6 +76,8 @@ export function ForumChannelSurface({
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
   composerMembers: Member[]
   composerMentionCandidates?: ComposerProps["mentionCandidates"]
+  channelRefCandidates?: ComposerProps["channelRefCandidates"]
+  channelRefCandidateSource?: ComposerProps["channelRefCandidateSource"]
   memberPanelProps: ChannelMemberPanelProps
   manageMembersDialog: ReactNode
   onOpenPost: (postId: string) => void
@@ -164,6 +168,8 @@ export function ForumChannelSurface({
             onSelectTag={onSelectTag}
             members={composerMembers}
             mentionCandidates={composerMentionCandidates}
+            channelRefCandidates={channelRefCandidates}
+            channelRefCandidateSource={channelRefCandidateSource}
             onOpenPost={onOpenPost}
             readOnly={!canPost}
             onCreatePost={createForumThread}

@@ -7,6 +7,7 @@ export function RailIcon({
   round,
   accent,
   active,
+  disabled,
   onClick,
   href,
   target,
@@ -20,6 +21,7 @@ export function RailIcon({
   round?: boolean
   accent?: boolean
   active?: boolean
+  disabled?: boolean
   onClick?: () => void
   href?: string
   target?: React.HTMLAttributeAnchorTarget
@@ -30,7 +32,7 @@ export function RailIcon({
   onboardingTarget?: string
 }) {
   const controlClassName = [
-    "grid size-10 shrink-0 place-items-center transition-[color,background-color,border-radius,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+    "grid size-10 shrink-0 place-items-center transition-[color,background-color,border-radius,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
     round ? "rounded-[20px]" : "rounded-xl",
     active
       ? "rounded-2xl bg-primary text-primary-foreground"
@@ -53,6 +55,8 @@ export function RailIcon({
     </a>
   ) : (
     <button
+      type="button"
+      disabled={disabled}
       data-testid={testId}
       aria-label={ariaLabel ?? tooltip}
       onClick={onClick}

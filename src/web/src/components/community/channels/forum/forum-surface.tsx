@@ -25,6 +25,8 @@ type ForumSurfaceProps = {
   onSelectTag?: (tag: string) => void
   members: Member[]
   mentionCandidates?: ComposerProps["mentionCandidates"]
+  channelRefCandidates?: ComposerProps["channelRefCandidates"]
+  channelRefCandidateSource?: ComposerProps["channelRefCandidateSource"]
   onOpenPost: (id: string) => void
   readOnly?: boolean
   onCreatePost?: (post: NewForumThread) => Promise<void>

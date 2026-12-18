@@ -45,11 +45,12 @@ export function useChannelMetadata(serverId: string | null, channelId: string | 
   const data = useMemo(() => {
     if (!identityKnown || !canonical || !scope) return undefined
     return { ...canonical, serverId, canSend: resource.resource?.access.canSend,
+    isPrivate: resource.resource?.access.isPrivate,
     createdAt: canonical.createdAt ?? "", name: canonical.name ?? "",
     verifiedEpoch: scope.proof.accessEpoch, identityProof: scope.proof, readProof: scope.proof,
     parentChannelId: canonical.parentChannelId ?? null, parentMessageId: canonical.parentMessageId ?? null,
     creatorId: canonical.creatorId ?? null, lastMessageAt: canonical.lastMessageAt ?? null,
-  } }, [canonical, identityKnown, scope, serverId, resource.resource?.access.canSend])
+  } }, [canonical, identityKnown, scope, serverId, resource.resource?.access.canSend, resource.resource?.access.isPrivate])
   return { ...query, error, data, status, identityKnown, canRead, windowReady, displayWindow: resource.displayWindow, isVerified: canRead,
     isArchived: !!canonical?.archived, denied, revoked, denialCode, canonical,
     retry: resource.retryVerification, retrying: resource.verificationFetching,

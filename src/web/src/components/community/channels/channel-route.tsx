@@ -26,6 +26,7 @@ import { resolveChannelInheritedNotification } from "@/lib/community/channels/de
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
+import type { ChannelRefCandidateSource } from "@/components/community/messages/composer/composer-types"
 import { useCurrentChannelId, useUiHandlers } from "@/stores/community"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
@@ -181,7 +182,7 @@ function ChannelRouteFrame(target: RouteTarget) {
   const parentRouteActive = useConversationActivity()
   const targetActivityActive = parentRouteActive && target.routeCommitted
   const shareServerMembers = Boolean(
-    routeModel.server && routeModel.routeLifecycle === "ready"
+    (routeModel.server || routeModel.entryIsPrivate === false) && routeModel.routeLifecycle === "ready"
     && (target.routeCommitted || (target.resume && routeModel.isForum && routeModel.routeHydrated)),
   )
 
@@ -290,6 +291,7 @@ function ChannelTargetPane({
     channelId,
     channelName,
     currentServer,
+    entryIsPrivate: routeModel.entryIsPrivate,
     serverError: routeModel.serverError,
     retryingServer: routeModel.retryingServer,
     onRetryServer: routeModel.retryServer,
@@ -365,6 +367,12 @@ function ChannelTargetPane({
       .flatMap((category) => category.channels)
       .map((channel) => toChannelRefCandidate(currentServer, channel))
   }, [currentServer])
+  const channelRefCandidateSource = useMemo<ChannelRefCandidateSource | undefined>(() => {
+    if (currentServer) return undefined
+    return routeModel.serverError && !routeModel.retryingServer
+      ? { loading: false, failed: true, retry: routeModel.retryServer }
+      : { loading: true, failed: false }
+  }, [currentServer, routeModel.retryServer, routeModel.retryingServer, routeModel.serverError])
   const notifs = useNotificationSettings(false)
   const channelNotif = notifs.channel
   const channelInheritedNotif = resolveChannelInheritedNotification({ userServerLevel: notifs.server?.[serverId], channelDefaultLevel: channelInServer?.defaultNotificationLevel ?? titleIdentity?.defaultNotificationLevel ?? null, serverDefaultLevel: currentServer?.defaultNotificationLevel ?? null })
@@ -456,6 +464,7 @@ function ChannelTargetPane({
               composerMembers={composerMembers}
               composerMentionCandidates={composerMentionCandidates}
               channelRefCandidates={channelRefCandidates}
+              channelRefCandidateSource={channelRefCandidateSource}
               memberPanelProps={resolvedMemberPanelProps}
               manageMembersDialog={manageMembersDialog}
               uiHandlers={uiHandlers}
@@ -505,6 +514,8 @@ function ChannelTargetPane({
                 onSetNotificationLevel={setNotificationLevel}
                 composerMembers={composerMembers}
                 composerMentionCandidates={composerMentionCandidates}
+                channelRefCandidates={channelRefCandidates}
+                channelRefCandidateSource={channelRefCandidateSource}
                 memberPanelProps={resolvedMemberPanelProps}
                 manageMembersDialog={manageMembersDialog}
                 onOpenPost={onOpenChild}
@@ -547,6 +558,7 @@ function ChannelTargetPane({
             composerMembers={composerMembers}
             composerMentionCandidates={composerMentionCandidates}
             channelRefCandidates={channelRefCandidates}
+            channelRefCandidateSource={channelRefCandidateSource}
             memberPanelProps={resolvedMemberPanelProps}
             manageMembersDialog={manageMembersDialog}
             uiHandlers={uiHandlers}

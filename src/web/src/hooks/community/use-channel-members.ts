@@ -9,6 +9,7 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQuery, useQueryClient, type Query, type QueryClient, type QueryFunctionContext, type QueryKey, type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
+import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, pickMaskedBotStatus, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
 import type { CommunityProfile, CommunityUserCore, Presence } from "@/lib/community/models/people"
 
@@ -639,6 +640,7 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
     queryFn: addableMembersQueryFn(resolvedServerId, channelId, baseKey),
     enabled: active,
     subscribed: active,
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   const searching = active && searchIntent.query.length > 0
   const searchReady = searching && searchIntent.query === searchIntent.debounced

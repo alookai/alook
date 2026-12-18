@@ -237,7 +237,13 @@ export function useShellRailController({
     currentNavigation.push(serverDestination(serverId))
   }, [serverDestination, viewOwner])
 
+  const { refetch: refetchServers } = serversQuery
   const serversLoading = serversQuery.isPending && servers.length === 0
+  const serversError = serversQuery.isError && servers.length === 0
+  const retryingServers = serversError && serversQuery.isFetching
+  const onRetryServers = useCallback(() => {
+    void refetchServers({ cancelRefetch: false })
+  }, [refetchServers])
   return {
     railProps: {
       servers: railServers,
@@ -250,6 +256,9 @@ export function useShellRailController({
       topOrder: foldersQuery.topOrder,
       activeServerId: projectedActiveServerId,
       serversLoading,
+      serversError,
+      retryingServers,
+      onRetryServers,
       view: projectedView,
       workbenchUnreadCount: workbenchBadge.unreadCount,
       workbenchNeedsInputCount: workbenchBadge.needsInputCount,

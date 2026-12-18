@@ -307,6 +307,7 @@ export type ComposerViewProps = {
   mentionPagination?: MentionCandidateSource
   channelRefPopup: ChannelRefPopupState
   channelRefPresentation?: ChannelRefCandidatePresentation
+  channelRefRetry?: () => void
   replyingTo?: ComposerReplyTarget
   onCancelReply?: () => void
   pendingFiles: PendingFile[]
@@ -346,6 +347,7 @@ export function ComposerView({
   mentionPagination,
   channelRefPopup,
   channelRefPresentation,
+  channelRefRetry,
   replyingTo,
   onCancelReply,
   pendingFiles,
@@ -450,6 +452,7 @@ export function ComposerView({
       <ChannelRefList
         state={channelRefPopup}
         presentation={channelRefPresentation}
+        onRetry={channelRefRetry}
       />
 
       {replyingTo && (

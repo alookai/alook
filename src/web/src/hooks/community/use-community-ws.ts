@@ -19,6 +19,7 @@ import {
   reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
   reconcileFocusedCommunityMessages,
+  recoverErroredActiveCommunityQueries,
 } from "@/lib/community/ws/reconnect"
 import {
   dispatchCommunityWsEvent,
@@ -409,17 +410,21 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     }
     await reconcileAccountReadState(queryClient)
   }, [publishFocus, queryClient, runtime.ws.actions, runtime.lifecycle, viewToken])
-  const reconcileActiveMessages = useCallback((initialMode?: "newest") => {
-    if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active
-      || viewerUserIdRef.current !== viewerUserId
-      || (viewerUserId !== null && runtime.ws.get().profileViewerId !== viewerUserId)) return
-    return reconcileFocusedCommunityMessages(queryClient, undefined, initialMode)
-  }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
-  const reconcileInitialMessages = useCallback(() => reconcileActiveMessages("newest"), [reconcileActiveMessages])
+  const isCurrentActiveViewer = useCallback(
+    () => activeViewRef.current === viewToken && runtime.lifecycle.get().active
+      && viewerUserIdRef.current === viewerUserId
+      && (viewerUserId === null || runtime.ws.get().profileViewerId === viewerUserId),
+    [runtime.lifecycle, runtime.ws, viewerUserId, viewToken],
+  )
+  const reconcileInitialMessages = useCallback(async () => {
+    if (!isCurrentActiveViewer()) return
+    await Promise.allSettled([
+      reconcileFocusedCommunityMessages(queryClient, undefined, "newest"),
+      recoverErroredActiveCommunityQueries(queryClient),
+    ])
+  }, [isCurrentActiveViewer, queryClient])
   const reconcileForeground = useCallback((info?: { willReconnect?: boolean }) => {
-    if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active
-      || viewerUserIdRef.current !== viewerUserId
-      || (viewerUserId !== null && runtime.ws.get().profileViewerId !== viewerUserId)) return
+    if (!isCurrentActiveViewer()) return
     if (authenticatedRef.current && !info?.willReconnect) {
       sendRef.current({
         type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
@@ -427,7 +432,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       } satisfies CommunityBotRuntimeResyncFrame)
     }
     return reconcileCommunityForeground(queryClient)
-  }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
+  }, [isCurrentActiveViewer, queryClient])
   const { send, reconnectNow } = useUserWs(handleMessage, {
     viewerUserId: onlineAccount ? viewerUserId : null,
     communityContract: options?.communityContract,
