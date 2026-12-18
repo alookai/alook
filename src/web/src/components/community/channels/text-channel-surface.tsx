@@ -338,7 +338,6 @@ export function TextChannelSurface({
                 context="channel"
                 members={orderedComposerMembers}
                 mentionCandidates={composerMentionCandidates}
-                hiddenBotIds={memberPanelProps.hiddenBotIds}
                 channelRefCandidates={channelRefCandidates}
                 onJumpToQuote={controller.jumpToQuote}
                 sendContract="accepted"

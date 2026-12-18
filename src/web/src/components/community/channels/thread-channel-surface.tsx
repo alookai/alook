@@ -379,7 +379,6 @@ export function ThreadChannelSurface({
                 context="thread"
                 members={orderedComposerMembers}
                 mentionCandidates={composerMentionCandidates}
-                hiddenBotIds={memberPanelProps.hiddenBotIds}
                 channelRefCandidates={channelRefCandidates}
                 onJumpToQuote={controller.jumpToQuote}
                 sendContract="accepted"

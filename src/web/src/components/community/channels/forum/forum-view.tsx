@@ -157,7 +157,6 @@ export function ForumView({
   forumChannelId,
   members,
   mentionCandidates,
-  hiddenBotIds,
   posts, loading, tag, availableTags = [], onTagChange, onOpenPost, readOnly = false, onCreatePost, onEditPostTags, canEditPostTags, savingTagsFor,
   tagsKnown = true, tagsError = false, onRetryTags,
   hasMore, loadingMore, isFetching, isError, onLoadMore,
@@ -168,7 +167,6 @@ export function ForumView({
   positionScope?: ConversationListScope
   members: Member[]
   mentionCandidates?: ComposerProps["mentionCandidates"]
-  hiddenBotIds?: ReadonlySet<string>
   posts: ForumThread[]
   loading?: boolean
   tag: string
@@ -280,7 +278,6 @@ export function ForumView({
           forumChannelId={forumChannelId}
           members={members}
           mentionCandidates={mentionCandidates}
-          hiddenBotIds={hiddenBotIds}
           onCancel={() => closeCompose({ restoreFocus: true })}
           onCreatePost={async (post) => {
             if (!onCreatePost) return

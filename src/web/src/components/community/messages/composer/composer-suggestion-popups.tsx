@@ -18,7 +18,6 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { Avatar } from "../../community-avatar"
-import { HiddenBotBadge } from "../../members/hidden-bot-badge"
 import { ChannelIcon } from "../../channels/channel-icon"
 import { nextListScrollTop } from "@/lib/community/popup-scroll"
 import { tid } from "@/lib/community/testids"
@@ -85,12 +84,10 @@ export function CommunityMentionList({
   state,
   presentation,
   pagination,
-  hiddenBotIds,
 }: {
   state: MentionPopupState
   presentation: MentionCandidatePresentation
   pagination?: MentionCandidateSource
-  hiddenBotIds?: ReadonlySet<string>
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
@@ -175,7 +172,6 @@ export function CommunityMentionList({
                     <MentionRow
                       item={item}
                       selected={virtualItem.index === selectedIndex}
-                      isHiddenOwnBot={item.kind === "member" && Boolean(hiddenBotIds?.has(item.userId))}
                       showMembersHeader={
                         showMembersHeader && virtualItem.index === firstMemberIndex
                       }
@@ -191,7 +187,6 @@ export function CommunityMentionList({
                 key={`${item.kind}:${item.id}`}
                 item={item}
                 selected={index === selectedIndex}
-                isHiddenOwnBot={item.kind === "member" && Boolean(hiddenBotIds?.has(item.userId))}
                 showMembersHeader={showMembersHeader && index === firstMemberIndex}
                 onSelect={handleSelectItem}
               />
@@ -440,13 +435,11 @@ const ChannelRefRow = memo(function ChannelRefRow({
 export const MentionRow = memo(function MentionRow({
   item,
   selected,
-  isHiddenOwnBot = false,
   showMembersHeader,
   onSelect,
 }: {
   item: MentionItem
   selected: boolean
-  isHiddenOwnBot?: boolean
   showMembersHeader: boolean
   onSelect: (item: MentionItem) => void
 }) {
@@ -517,18 +510,11 @@ export const MentionRow = memo(function MentionRow({
             @{item.label}
           </span>
         )}
-        {item.kind === "member" && isHiddenOwnBot && (
-          <HiddenBotBadge userId={item.userId} className="ml-auto" />
-        )}
         {isOfflineMember && (
           <span
             data-testid={tid.mentionOptionOffline(item.id)}
             data-suggestion-offline=""
-            className={
-              isHiddenOwnBot
-                ? "shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
-                : "ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
-            }
+            className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
           >
             Offline
           </span>
