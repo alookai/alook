@@ -45,7 +45,7 @@ export function DiscordAlternativePage() {
       }}
       demoHeading={(
         <>
-          Feels like Discord. <HandAccent>Look inside.</HandAccent>
+          Feels like Discord. <HandAccent>Look inside</HandAccent>
         </>
       )}
       showUseCases={false}
@@ -65,7 +65,7 @@ export function DiscordAlternativePage() {
         kicker: "Try Alook",
         heading: (
           <>
-            Keep the channels. <HandAccent>Skip the bloat.</HandAccent>
+            Keep the channels. <HandAccent>Skip the bloat</HandAccent>
           </>
         ),
         description:

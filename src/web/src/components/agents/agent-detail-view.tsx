@@ -258,7 +258,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
           <div className={shared.sectionIntro}>
             <p className={shared.eyebrow}>Why run {agent.name} in Alook</p>
             <h2 id="agent-values-heading">
-              Give {agent.name} a room. Get real work <HandAccent>done</HandAccent>.
+              Give {agent.name} a room. Get real work <HandAccent>done</HandAccent>
             </h2>
           </div>
 

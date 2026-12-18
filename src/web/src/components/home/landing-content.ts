@@ -100,11 +100,11 @@ export const LANDING_GALLERY: ReadonlyArray<{
   },
   {
     scene: "provider",
-    label: "Switch the AI underneath. Keep all your chats.",
+    label: "Switch the AI underneath. Keep all your chats",
   },
   {
     scene: "machine",
-    label: "Connect your computer. Keep everything on your own machine.",
+    label: "Connect your computer. Keep everything on your own machine",
   },
 ] as const
 
@@ -119,7 +119,7 @@ export const LANDING_AGENT = {
 
 export const LANDING_CONTINUITY = {
   kicker: "Keep the context",
-  headline: "Pick up where you left off.",
+  headline: "Pick up where you left off",
   description:
     "Your agent uses earlier conversations and saved notes to check with teammates and bring back an update.",
 } as const

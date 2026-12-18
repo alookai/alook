@@ -27,7 +27,7 @@
   },
   {
     "version": "v0.1.100",
-    "date": "2026-12-17",
+    "date": "2026-12-16",
     "summary": "Desktop release (macOS, Windows, Linux) + Alook Slides, attachment & Page forwarding, and performance upgrades",
     "highlights": [
       "Shipped the v0.1.100 Desktop app across macOS, Windows, and Linux with unified desktop top tab bar theme scope and alignment, desktop product analytics, and updated Rust security dependencies.",
@@ -38,7 +38,7 @@
   },
   {
     "version": "v0.1.99",
-    "date": "2026-12-17",
+    "date": "2026-12-16",
     "summary": "Alook Slides, in-place static Page updates, attachment & Page forwarding, smoother chat & rail performance, and daemon upgrades",
     "highlights": [
       "Launched Alook Slides decks with unified public share badges, responsive mobile navigation, and clean Doc table scrolling, plus in-place versioned updates for static HTML Pages.",
@@ -64,7 +64,7 @@
   },
   {
     "version": "v0.1.97",
-    "date": "2026-12-16",
+    "date": "2026-12-15",
     "summary": "Meme stickers, dot-matrix activity counter, and free browser-local developer tools",
     "highlights": [
       "Added Meme stickers across chat and the composer popover with 6 built-in animated Alook GIFs, one-click Save to Memes, frameless GIF playback, and mobile in-place removal.",
@@ -161,6 +161,17 @@
     "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.89"
   },
   {
+    "version": "v0.1.88",
+    "date": "2026-12-09",
+    "summary": "Faster shared previews, upgraded message sharing, and Linux runtime polish",
+    "highlights": [
+      "Upgraded Share Messages selection with one-click Copy and sharper dark-mode contrast, and contained wide overflow in inline HTML previews.",
+      "Added direct static sandboxing, public edge caching, and hover prefetch for shared web links.",
+      "Split personal server notification controls, hardened server permission gates, and improved Linux desktop recovery and local agent runtime discovery."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.88"
+  },
+  {
     "version": "v0.1.87",
     "date": "2026-12-08",
     "summary": "Approval-gated platform triggers and expanded webhook filters",
@@ -169,6 +180,17 @@
       "Added dot-prefix and event.action filtering across webhook providers, plus clearer machine offline cues."
     ],
     "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.87"
+  },
+  {
+    "version": "v0.1.86",
+    "date": "2026-12-08",
+    "summary": "Group chat side threads, faster cold boot, and lightbox download controls",
+    "highlights": [
+      "Added end-to-end side thread support for temporary group chats and showed renamed channel side-thread titles in the sidebar.",
+      "Cut initial workspace cold-boot API calls and JS bundle size while speeding up sidebar and attachment loading.",
+      "Restored mobile long-press image saving with a toolbar download button in the lightbox, and refined mobile Inbox and Spotlight scrolling."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.86"
   },
   {
     "version": "v0.1.85",
@@ -190,5 +212,158 @@
       "Defaulted inline HTML previews, Markdown tables, and Mermaid diagrams to expanded with a redesigned table viewer sheet."
     ],
     "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.84"
+  },
+  {
+    "version": "v0.1.83",
+    "date": "2026-12-04",
+    "summary": "Desktop release (macOS, Windows, Linux) + floating active-agents status card",
+    "highlights": [
+      "Shipped the v0.1.83 Desktop app across macOS, Windows, and Linux.",
+      "Added a unified floating status card showing which agents are actively following the current conversation.",
+      "Hardened chat Markdown parsing for prose and code blocks, and polished mobile safe-area chrome, fullscreen code sheets, and Inbox interactions."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.83"
+  },
+  {
+    "version": "v0.1.82",
+    "date": "2026-12-04",
+    "summary": "Temporary group chats, multi-quote composer chips, and virtualized message scrolling",
+    "highlights": [
+      "Launched Home temporary group chats with unread tracking, push notifications, and Inbox cards.",
+      "Added multi-quote composer chips, collapsible blockquote cards, image thumbnail hover previews on pending attachments, and redesigned folded error cards.",
+      "Replaced message list rendering with a virtualized scroll bridge and eliminated resize glitches, hover jank, and duplicate fan-out queries."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.82"
+  },
+  {
+    "version": "v0.1.81",
+    "date": "2026-12-02",
+    "summary": "Swipeable Inbox stack, text-selection quoting, and instant local agent wakes",
+    "highlights": [
+      "Upgraded Inbox with a swipeable Unread card stack, unified chat composer, quick actions, and optimistic background replies.",
+      "Added text-selection quoting across desktop and mobile, grouped photo stacks for 3+ images, direct own-bot server adds without invite links, and a redesigned Bot log notebook.",
+      "Added same-machine local wake shortcuts, instant cached DM navigation, continuity motion across overlays, and an 89% smaller daemon npm package."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.81"
+  },
+  {
+    "version": "v0.1.80",
+    "date": "2026-12-01",
+    "summary": "Clickable agent error DM alerts, friend removal controls, and faster homepage loads",
+    "highlights": [
+      "Added clickable agent error alert DM cards linking straight to Bot Activity, plus scoped typing indicators that clear automatically on reply.",
+      "Added explicit friend removal confirmation in the app and CLI.",
+      "Improved homepage LCP and first-screen bundle budgets, fixed mobile Inbox reply clipping, and polished iOS Safari startup theme colors."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.80"
+  },
+  {
+    "version": "v0.1.79",
+    "date": "2026-12-01",
+    "summary": "30-day machine quota history, daily active runtime tracking, and batched agent wakes",
+    "highlights": [
+      "Added 30-day daily machine quota history cards and daily active runtime tracking per agent on the Usage page.",
+      "Added scroll-fade edges to wide Markdown tables and code blocks, tighter thread reply indicators, and unified workspace theme packs.",
+      "Cut wake and message delivery latency with batched per-machine wake dispatch, lazy CLI runtime loading, and Cloudflare Smart Placement."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.79"
+  },
+  {
+    "version": "v0.1.78",
+    "date": "2026-12-01",
+    "summary": "Usage & token cost charts, public web link sharing, and IM bridge hardening",
+    "highlights": [
+      "Added My Bots Manage and Usage tabs with interactive charts, model-level token cost breakdowns, and an agent leaderboard.",
+      "Enabled toggleable public sharing on alook.page with owner-scoped controls, in-place onboarding after invite signup, and unsaved-form close guards.",
+      "Hardened Telegram, Feishu, Slack, and WeChat bridges, switched iOS login to native ASWebAuthenticationSession, and sped up foreground WebSocket recovery."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.78"
+  },
+  {
+    "version": "v0.1.77",
+    "date": "2026-11-29",
+    "summary": "Schedule acknowledgments, interrupted-work recovery, and unified Triggers UI",
+    "highlights": [
+      "Added schedule run acknowledgments with per-agent status dots and UI previews, plus automatic recovery for interrupted agent work and persisted reminders.",
+      "Unified the Triggers settings UI on shared controls and added message body previews inside the reaction details dialog.",
+      "Synced dark-mode inline HTML previews to eliminate WebKit flashes and fixed Android WebView voice dictation on the first character."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.77"
+  },
+  {
+    "version": "v0.1.76",
+    "date": "2026-11-29",
+    "summary": "Bidirectional IM bridges with media attachments and faster scroll caching",
+    "highlights": [
+      "Launched bidirectional triggers plus media and file attachments across Telegram, Feishu, Slack, and WeChat so you can reach your Alook agents from external chats.",
+      "Improved Schedule navigation with smoother mobile day swipes, agenda date titles, and instant skeleton states.",
+      "Cut cold-open preview latency, persisted contiguous message tails for faster cold starts, and reduced background scroll render churn."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.76"
+  },
+  {
+    "version": "v0.1.75",
+    "date": "2026-11-28",
+    "summary": "Interactive HTML artifact previews, trigger activity logs, and coalesced agent inputs",
+    "highlights": [
+      "Integrated interactive HTML artifact previews directly in conversations with a cleaner frameless schedule detail sheet.",
+      "Recorded Trigger and Schedule wakes in the bot activity log and coalesced rapid queued inputs into clean single deliveries.",
+      "Published closed-loop Trigger guides covering all 16 supported webhook providers."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.75"
+  },
+  {
+    "version": "v0.1.74",
+    "date": "2026-11-28",
+    "summary": "Per-bot direct webhook Triggers and unified private inbox",
+    "highlights": [
+      "Added per-bot direct webhook Triggers and a unified private inbox so external events can wake the right agent automatically.",
+      "Hardened agent session reconnects, push notification token handling, and clearer quota error reporting when a local provider hits a limit."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.74"
+  },
+  {
+    "version": "v0.1.73",
+    "date": "2026-11-27",
+    "summary": "Household agent Schedules, faster cold starts, and mobile voice dictation fixes",
+    "highlights": [
+      "Launched recurring and one-shot agent Schedules in Home so agents can run timed check-ins and background tasks automatically.",
+      "Sped up chat navigation and cold starts with local unread-boundary caching, warmed preview dimensions, and scoped realtime presence fan-out.",
+      "Fixed mobile voice dictation first-character glitches, kept post-submit scroll pinned above native keyboards, and added scroll fades to sidebar lists."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.73"
+  },
+  {
+    "version": "v0.1.72",
+    "date": "2026-11-24",
+    "summary": "Inline Inbox replies, zero-gutter overlay scrollbars, and Antigravity runtime support",
+    "highlights": [
+      "Added single-line inline replies inside Inbox, separate desktop context menus for attachments, and Antigravity runtime onboarding.",
+      "Adopted zero-gutter overlay scrollbars across workspace views and capped inline HTML preview heights for cleaner reading.",
+      "Shortened WebSocket cold starts, cached media heights to keep scroll steady, and launched new /agents and /compare pages."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.72"
+  },
+  {
+    "version": "v0.1.71",
+    "date": "2026-11-21",
+    "summary": "Interactive in-chat prompts, Inbox Todo tab, and swipe-left replies",
+    "highlights": [
+      "Added interactive structured prompts in chat paired with a dedicated Inbox Todo tab so assigned questions stay tracked until answered or dismissed.",
+      "Added swipe-left to reply on mobile, message renderer choices, hover icon motion, and sticky Inbox read feedback.",
+      "Preserved reading position across live message refreshes and build updates, and refreshed guides across the blog."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.71"
+  },
+  {
+    "version": "v0.1.70",
+    "date": "2026-11-18",
+    "summary": "Inline video previews, native session steering, and observed model badges",
+    "highlights": [
+      "Added inline video previews with masked playback, agent backend icons and observed model badges on profile cards, and unified modal popups.",
+      "Added native session steering for active local agent turns and replaced legacy memory naps with structured memory review commits.",
+      "Improved cold-start reliability with cached message windows, unified retryable empty states, and prerendered Machines entry pages."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.70"
   }
 ]

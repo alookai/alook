@@ -8,17 +8,29 @@ vi.mock("./landing-feature-scene", () => ({ default: ({ feature }: { feature: st
 vi.mock("@/lib/analytics", () => ({ trackLandingCtaClicked: vi.fn() }))
 let intersect: IntersectionObserverCallback
 let observedTarget: Element
+let intersectNear: IntersectionObserverCallback | undefined
+let observedNearTarget: Element | undefined
 let reduced = false
 const disconnect = vi.fn()
 
 beforeEach(() => {
   vi.useFakeTimers()
   reduced = false
+  intersectNear = undefined
+  observedNearTarget = undefined
   disconnect.mockClear()
   duration.mockReturnValue(1000)
   vi.stubGlobal("IntersectionObserver", class {
-    constructor(callback: IntersectionObserverCallback) { intersect = callback }
-    observe(target: Element) { observedTarget = target }
+    private isNear: boolean
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.isNear = Boolean(options?.rootMargin)
+      if (this.isNear) intersectNear = callback
+      else intersect = callback
+    }
+    observe(target: Element) {
+      if (this.isNear) observedNearTarget = target
+      else observedTarget = target
+    }
     disconnect = disconnect
   })
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
@@ -163,5 +175,19 @@ describe("feature gallery", () => {
     await show(false)
     await advance()
     expect(screen.getByTestId("active-feature")).toHaveTextContent("product")
+  })
+
+  it("defers the sliding TabsIndicator until near viewport or user interaction and renders updated Tier 1 descriptions", async () => {
+    const { container } = render(<LandingFeatureGallery isLoggedIn={false} />)
+    expect(container.querySelector('[data-slot="tabs-indicator"]')).toBeNull()
+    expect(screen.getByText("Bring teammates and their agents into one chat, so everyone works together.")).toBeInTheDocument()
+
+    await act(async () => {
+      intersectNear?.([{ target: observedNearTarget!, time: performance.now(), isIntersecting: true, intersectionRatio: 0.01 } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    expect(container.querySelector('[data-slot="tabs-indicator"]')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Free and local" }))
+    expect(screen.getByText("Free for everyone, no extra token fees, and private details stay on your device.")).toBeInTheDocument()
   })
 })

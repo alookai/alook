@@ -23,7 +23,7 @@ packageExtensionsChecksum: sha256-elRZ6kcNok4xNkjU7rlhA9Wryze/vRZfJqNvMkwv/3o=
 
 patchedDependencies:
   '@base-ui/react@1.9.0':
-    hash: d77b85b217ae6466448138ef36d8b3a6e4e8f09f9fc7f3ce42fc216d83d42a3f
+    hash: 05050dc3c63d45061d2ea627ce242d400dac8904bbd2bf3e99988f740b7ba0a3
     path: patches/@base-ui__react@1.9.0.patch
 
 importers:
@@ -540,7 +540,7 @@ importers:
         version: link:../shared
       '@base-ui/react':
         specifier: ^1.9.0
-        version: 1.9.0(patch_hash=d77b85b217ae6466448138ef36d8b3a6e4e8f09f9fc7f3ce42fc216d83d42a3f)(@date-fns/tz@1.4.1)(@types/react@19.3.3)(date-fns@4.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 1.9.0(patch_hash=05050dc3c63d45061d2ea627ce242d400dac8904bbd2bf3e99988f740b7ba0a3)(@date-fns/tz@1.4.1)(@types/react@19.3.3)(date-fns@4.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@emoji-mart/data':
         specifier: ^1.2.1
         version: 1.2.1
@@ -11526,7 +11526,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@base-ui/react@1.9.0(patch_hash=d77b85b217ae6466448138ef36d8b3a6e4e8f09f9fc7f3ce42fc216d83d42a3f)(@date-fns/tz@1.4.1)(@types/react@19.3.3)(date-fns@4.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@base-ui/react@1.9.0(patch_hash=05050dc3c63d45061d2ea627ce242d400dac8904bbd2bf3e99988f740b7ba0a3)(@date-fns/tz@1.4.1)(@types/react@19.3.3)(date-fns@4.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@babel/runtime': 8.0.7
       '@base-ui/utils': 0.5.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

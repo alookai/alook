@@ -220,6 +220,34 @@ index 1a0f9d7b9a2ddd68f3b4a19038af9720cf2c3544..d5c4ef5a92814a19c9e51f863c11acf4
    const resolvedSnapPoints = React.useMemo(() => {
      if (!snapPoints || snapPoints.length === 0 || viewportHeight <= 0 || popupHeight <= 0) {
        return [];
+diff --git a/internals/composite/root/useCompositeRoot.js b/internals/composite/root/useCompositeRoot.js
+--- a/internals/composite/root/useCompositeRoot.js
++++ b/internals/composite/root/useCompositeRoot.js
+@@ -92,7 +92,9 @@
+         onHighlightedIndexChange(firstEnabledIndex);
+       }
+     }
+-    (0, _composite.scrollIntoViewIfNeeded)(rootRef.current, activeItem, direction, orientation);
++    if (activeIndex > 0) {
++      (0, _composite.scrollIntoViewIfNeeded)(rootRef.current, activeItem, direction, orientation);
++    }
+   });
+   (0, _useIsoLayoutEffect.useIsoLayoutEffect)(() => {
+     // `disabledIndices` can resolve a render after the initial map population
+diff --git a/internals/composite/root/useCompositeRoot.mjs b/internals/composite/root/useCompositeRoot.mjs
+--- a/internals/composite/root/useCompositeRoot.mjs
++++ b/internals/composite/root/useCompositeRoot.mjs
+@@ -86,7 +86,9 @@
+         onHighlightedIndexChange(firstEnabledIndex);
+       }
+     }
+-    scrollIntoViewIfNeeded(rootRef.current, activeItem, direction, orientation);
++    if (activeIndex > 0) {
++      scrollIntoViewIfNeeded(rootRef.current, activeItem, direction, orientation);
++    }
+   });
+   useIsoLayoutEffect(() => {
+     // `disabledIndices` can resolve a render after the initial map population
 diff --git a/scroll-area/viewport/ScrollAreaViewport.js b/scroll-area/viewport/ScrollAreaViewport.js
 index 602ff90fc833c6a94389e6a487279f8ec030715c..f963db3f0241131c047676ec84e215f7a8d1b2c9 100644
 --- a/scroll-area/viewport/ScrollAreaViewport.js
