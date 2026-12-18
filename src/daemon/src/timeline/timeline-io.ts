@@ -376,6 +376,7 @@ export interface TimelineSweepOptions {
   yieldAfterFile?: (filePath: string) => Promise<void>;
   now?: Date;
   retentionDays?: number;
+  signal?: AbortSignal;
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -387,8 +388,9 @@ export async function sweepTimelineHistory(
   opts: TimelineSweepOptions = {},
 ): Promise<void> {
   const yieldAfterFile = opts.yieldAfterFile ?? (() => yieldToEventLoop());
+  if (opts.signal?.aborted) return;
   if (!opts.yieldAfterFile) await yieldToEventLoop();
-  if (!isRealDirectory(workingDirectoryBase)) return;
+  if (opts.signal?.aborted || !isRealDirectory(workingDirectoryBase)) return;
 
   const cutoffFilename = cutoffFilenameForRetention(
     opts.retentionDays ?? DEFAULT_TIMELINE_RETENTION_DAYS,
@@ -402,6 +404,7 @@ export async function sweepTimelineHistory(
     return;
   }
   for (const agentName of agentNames) {
+    if (opts.signal?.aborted) return;
     const agentDir = join(workingDirectoryBase, agentName);
     if (!isRealDirectory(agentDir)) continue;
     const timelineDir = join(agentDir, ".context_timeline");
@@ -416,6 +419,7 @@ export async function sweepTimelineHistory(
       continue;
     }
     for (const filename of filenames) {
+      if (opts.signal?.aborted) return;
       const filePath = join(timelineDir, filename);
       let source: fs.Stats;
       try {

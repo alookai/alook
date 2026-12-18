@@ -88,6 +88,22 @@ export type MachineControlHooks = Readonly<{
   fanOutMachineUpdated: (userId: string, machineId: string) => Promise<void>
 }>
 
+async function parseForceCloseOpts(
+  request: Request,
+): Promise<{ reason: "machine_deleted"; deletedBotIds?: string[] } | undefined> {
+  if (!request.body) return undefined
+  const parsed = await readBoundedJsonRequest(request, 16 * 1024)
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return undefined
+  const body = parsed.value as { reason?: unknown; deletedBotIds?: unknown }
+  if (body.reason !== "machine_deleted") return undefined
+  const deletedBotIds = Array.isArray(body.deletedBotIds)
+    ? body.deletedBotIds
+        .filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 128)
+        .slice(0, 256)
+    : []
+  return { reason: "machine_deleted", ...(deletedBotIds.length > 0 ? { deletedBotIds } : {}) }
+}
+
 export async function handleMachineControlFetch(
   context: WsDurableContext,
   request: Request,
@@ -95,28 +111,8 @@ export async function handleMachineControlFetch(
   hooks: MachineControlHooks,
 ): Promise<Response | null> {
   if (url.pathname === "/force-close" && request.method === "POST") {
-    let reason: "machine_deleted" | undefined
-    let deletedBotIds: string[] | undefined
-    if (request.body) {
-      const parsed = await readBoundedJsonRequest(request, 16 * 1024)
-      if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)) {
-        const body = parsed.value as { reason?: unknown; deletedBotIds?: unknown }
-        if (body.reason === "machine_deleted") {
-          reason = "machine_deleted"
-          if (Array.isArray(body.deletedBotIds)) {
-            const ids = body.deletedBotIds.filter(
-              (entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 128,
-            ).slice(0, 256)
-            if (ids.length > 0) deletedBotIds = ids
-          }
-        }
-      }
-    }
-    const closed = await forceCloseCommunityMachine(
-      context,
-      hooks.fanOutMachineUpdated,
-      reason ? { reason, ...(deletedBotIds ? { deletedBotIds } : {}) } : undefined,
-    )
+    const opts = await parseForceCloseOpts(request)
+    const closed = await forceCloseCommunityMachine(context, hooks.fanOutMachineUpdated, opts)
     return Response.json({ closed })
   }
 

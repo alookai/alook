@@ -7,7 +7,7 @@ const FORCE_CLOSE_MAX_CONCURRENCY = 4
 interface ForceCloseMachineOptions {
   required?: boolean
   reason?: "machine_deleted"
-  deletedBotIds?: readonly string[]
+  deletedBotIds?: readonly string[] | ((doName: string) => readonly string[] | undefined)
 }
 
 async function forceCloseCommunityMachineByDoName(
@@ -16,19 +16,15 @@ async function forceCloseCommunityMachineByDoName(
   opts: ForceCloseMachineOptions,
 ): Promise<void> {
   const path = `/community-machine/${encodeURIComponent(doName)}/force-close`
-  const payload = opts.reason
-    ? {
-        reason: opts.reason,
-        ...(opts.deletedBotIds && opts.deletedBotIds.length > 0
-          ? { deletedBotIds: [...opts.deletedBotIds] }
-          : {}),
-      }
-    : undefined
-  const init: RequestInit = payload
+  const botIds = typeof opts.deletedBotIds === "function" ? opts.deletedBotIds(doName) : opts.deletedBotIds
+  const init: RequestInit = opts.reason
     ? {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          reason: opts.reason,
+          ...(botIds?.length ? { deletedBotIds: [...botIds] } : {}),
+        }),
       }
     : { method: "POST" }
   try {
@@ -49,11 +45,8 @@ async function forceCloseCommunityMachineByDoName(
 export async function forceCloseCommunityMachinesByDoNames(
   env: ApiWsDoEnv,
   doNames: readonly string[],
-  options: boolean | ForceCloseMachineOptions = false,
+  opts: ForceCloseMachineOptions = {},
 ): Promise<void> {
-  const opts: ForceCloseMachineOptions = typeof options === "boolean"
-    ? { required: options }
-    : options
   await mapWithConcurrency(doNames, FORCE_CLOSE_MAX_CONCURRENCY, (doName) =>
     forceCloseCommunityMachineByDoName(env, doName, opts),
   )

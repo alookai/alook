@@ -132,7 +132,7 @@ export function createTraceSampler(
       if (!SAMPLEABLE_EVENTS.has(event as string) || hasEffects(rec)) {
         flushPending(s);
 
-        if (event === "tick") {
+        if (event === "tick" || (rec.recordKind === "fsm" && rec.status !== undefined)) {
           s.lastTickKey = tickKey(rec);
           s.lastTickEmitAt = nowOf(rec);
         }

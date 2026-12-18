@@ -116,6 +116,7 @@ export type AccountDeletionSnapshot = {
     refreshToken: string | null
   }>
   machineDoNames: string[]
+  machineCredentials: Array<{ doName: string; machineId: string }>
   botBindings: Array<{ botId: string; machineId: string }>
   ownedServers: Array<{ id: string; icon: string | null; memberIds: string[] }>
   readStateUserIds: string[]
@@ -195,7 +196,7 @@ export async function getAccountDeletionSnapshot(
       accessToken: account.accessToken,
       refreshToken: account.refreshToken,
     }).from(account).where(inArray(account.userId, identitiesQuery)),
-    db.select({ doName: communityMachineCredential.doName })
+    db.select({ doName: communityMachineCredential.doName, machineId: communityMachineCredential.machineId })
       .from(communityMachineCredential)
       .where(inArray(communityMachineCredential.userId, identitiesQuery)),
     db.select({ botId: communityBotBinding.userId, machineId: communityBotBinding.machineId })
@@ -241,11 +242,20 @@ export async function getAccountDeletionSnapshot(
     membersByServer.set(row.serverId, members)
   }
 
+  const uniqueMachineCredentials = [
+    ...new Map(
+      machineCredentials
+        .filter((row) => Boolean(row.doName) && Boolean(row.machineId))
+        .map((row) => [row.doName, { doName: row.doName, machineId: row.machineId }]),
+    ).values(),
+  ]
+
   return {
     identity,
     identities,
     providers,
     machineDoNames: unique(machineCredentials.map((row) => row.doName)),
+    machineCredentials: uniqueMachineCredentials,
     botBindings,
     ownedServers: serverRows.map((row) => ({
       ...row,

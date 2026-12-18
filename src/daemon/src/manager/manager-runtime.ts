@@ -318,7 +318,9 @@ export class AgentProcessManager {
     }
   }
 
-  stop(agentId: string): Promise<void> { return configOps.stopAgent(this.host, agentId); }
+  stop(agentId: string, opts?: { awaitPendingSpawn?: boolean }): Promise<void> {
+    return configOps.stopAgent(this.host, agentId, opts);
+  }
   interrupt(agentId: string): Promise<void> { return configOps.interruptAgent(this.host, agentId); }
   stopAll(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise;

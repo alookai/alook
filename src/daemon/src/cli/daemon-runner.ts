@@ -456,14 +456,7 @@ export async function runPreparedDaemon(
 
   logDaemonUp(log, daemon.proxyUrl, prepared.wsUrl);
   setImmediate(() => {
-    try {
-      cleanupStaleDaemonLogs({
-        baseDir: prepared.baseDir,
-        currentMachineId: prepared.machineId,
-      });
-    } catch {
-      /* best-effort non-blocking stale log GC */
-    }
+    try { cleanupStaleDaemonLogs({ baseDir: prepared.baseDir, currentMachineId: prepared.machineId }); } catch {}
   });
   daemon.onOpen(() => log.info("control plane OPEN"));
   opts.onReady?.({

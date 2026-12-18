@@ -261,6 +261,7 @@ describe("account deletion snapshot and delete queries", () => {
     expect(snapshot!.identities.map((row) => row.id).sort()).toEqual([bot, owner])
     expect(snapshot!.providers).toHaveLength(1)
     expect(snapshot!.machineDoNames).toEqual(["b".repeat(32)])
+    expect(snapshot!.machineCredentials).toEqual([{ doName: "b".repeat(32), machineId: "community_machine_1" }])
     expect(snapshot!.botBindings).toEqual([{ botId: bot, machineId: "community_machine_1" }])
     expect(snapshot!.ownedServers).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: ownedServer, memberIds: [reader] }),

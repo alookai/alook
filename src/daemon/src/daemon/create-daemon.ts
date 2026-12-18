@@ -110,12 +110,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getBotSync: () => botSync,
   });
 
-  void sweepTimelineHistory(workingDirectoryBase).catch(() => {
+  void sweepTimelineHistory(workingDirectoryBase, { signal: stopAbort.signal }).catch(() => {
     log.warn("timeline startup sweep failed");
   });
   const timelineSweepTimer = setInterval(() => {
     if (stopping) return;
-    void sweepTimelineHistory(workingDirectoryBase).catch(() => {
+    void sweepTimelineHistory(workingDirectoryBase, { signal: stopAbort.signal }).catch(() => {
       log.warn("timeline periodic sweep failed");
     });
   }, 24 * 60 * 60 * 1000);

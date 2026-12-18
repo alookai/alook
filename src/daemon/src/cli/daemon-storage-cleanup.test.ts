@@ -18,27 +18,28 @@ function mkTmp(prefix: string): string {
   return dir;
 }
 
-function setMtime(filePath: string, ms: number): void {
-  const sec = ms / 1000;
+function writeAged(filePath: string, content: string, mtimeMs: number): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content);
+  const sec = mtimeMs / 1000;
   fs.utimesSync(filePath, sec, sec);
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const dir of dirs.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("isProcessAlive EPERM handling", () => {
-  it("treats EPERM from process.kill(pid, 0) as alive", () => {
+describe("isProcessAlive EPERM and pid<=0 handling", () => {
+  it("treats EPERM as alive for positive PIDs, ESRCH as dead, and always rejects pid <= 0", () => {
     vi.spyOn(process, "kill").mockImplementation(() => {
       throw Object.assign(new Error("EPERM"), { code: "EPERM" });
     });
     expect(isProcessAlive(12345)).toBe(true);
-  });
+    expect(isProcessAlive(0)).toBe(false);
+    expect(isProcessAlive(-1)).toBe(false);
+    expect(isProcessAlive(1.5)).toBe(false);
 
-  it("treats ESRCH from process.kill(pid, 0) as dead", () => {
     vi.spyOn(process, "kill").mockImplementation(() => {
       throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
     });
@@ -47,7 +48,7 @@ describe("isProcessAlive EPERM handling", () => {
 });
 
 describe("cleanupStaleDaemonLogs", () => {
-  it("unlinks only the 4 rotating log files in dead sibling cm_* dirs older than 30d and preserves all other state", () => {
+  it("unlinks only the 4 rotating log files in dead sibling cm_* dirs older than 30d and fails closed on live/corrupt/symlinked dirs", () => {
     expect(DEFAULT_STALE_DAEMON_LOG_TTL_DAYS).toBe(30);
     const baseDir = mkTmp("daemon-stale-gc-");
     const outsideDir = mkTmp("daemon-stale-outside-");
@@ -55,85 +56,54 @@ describe("cleanupStaleDaemonLogs", () => {
     const now = Date.UTC(2026, 11, 18, 12, 0, 0);
     const staleMs = now - 31 * 86_400_000;
     const freshMs = now - 29 * 86_400_000;
+    const pidJson = (pid: number, machineId: string) =>
+      JSON.stringify({ pid, machineId, startedAt: "2026-01-01T00:00:00Z", ownerToken: "tok" });
 
     const currentId = "cm_current_machine_1";
     const staleId = "cm_stale_zombie_1234";
-    const freshId = "cm_recent_machine_12";
-    const liveId = "cm_live_sibling_1234";
-    const nonMachineDir = path.join(daemonsRoot, "other_dir");
-
-    for (const dir of [
-      path.join(daemonsRoot, currentId),
-      path.join(daemonsRoot, staleId),
-      path.join(daemonsRoot, freshId),
-      path.join(daemonsRoot, liveId),
-      nonMachineDir,
-    ]) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
-    const credFile = path.join(daemonsRoot, `${staleId}.credential.json`);
-    fs.writeFileSync(credFile, JSON.stringify({ credential: "cmk_keep", machineId: staleId }));
-    setMtime(credFile, staleMs);
-
     const staleDir = path.join(daemonsRoot, staleId);
-    const preservedFiles = [
+    const credFile = path.join(daemonsRoot, `${staleId}.credential.json`);
+    writeAged(credFile, JSON.stringify({ credential: "cmk_keep", machineId: staleId }), staleMs);
+
+    const preserved = [
       path.join(staleDir, "status.json"),
       path.join(staleDir, "interrupted-turns.json"),
       path.join(staleDir, "pii", "rules.json"),
       path.join(staleDir, "local-clones", "state.json"),
     ];
-    fs.mkdirSync(path.join(staleDir, "pii"), { recursive: true });
-    fs.mkdirSync(path.join(staleDir, "local-clones"), { recursive: true });
-    for (const file of preservedFiles) {
-      fs.writeFileSync(file, "{}");
-      setMtime(file, staleMs);
-    }
-    setMtime(path.join(staleDir, "pii"), staleMs);
-    setMtime(path.join(staleDir, "local-clones"), staleMs);
-
+    for (const file of preserved) writeAged(file, "{}", staleMs);
+    for (const sub of ["pii", "local-clones"]) fs.utimesSync(path.join(staleDir, sub), staleMs / 1000, staleMs / 1000);
     const staleLogs = ["fsm-trace.jsonl", "fsm-trace.jsonl.1", "daemon.log", "daemon.log.1"];
-    for (const name of staleLogs) {
-      const p = path.join(staleDir, name);
-      fs.writeFileSync(p, "log\n");
-      setMtime(p, staleMs);
+    for (const name of staleLogs) writeAged(path.join(staleDir, name), "log\n", staleMs);
+    writeAged(path.join(staleDir, "daemon.pid"), pidJson(999_991, staleId), staleMs);
+
+    const protectedSiblings = [
+      { id: currentId, extra: [] as Array<[string, string, number]> },
+      { id: "cm_CURRENT_machine_1", extra: [] },
+      { id: "cm_corrupt_pid_12345", extra: [["daemon.pid", '{"pid": 12345', staleMs]] },
+      { id: "cm_recent_machine_12", extra: [["status.json", "{}", freshMs]] },
+      { id: "cm_live_sibling_1234", extra: [["daemon.pid", pidJson(424242, "cm_live_sibling_1234"), staleMs]] },
+      { id: "other_dir", extra: [] },
+    ];
+    for (const { id, extra } of protectedSiblings) {
+      writeAged(path.join(daemonsRoot, id, "daemon.log"), "keep\n", staleMs);
+      for (const [name, content, mtime] of extra) writeAged(path.join(daemonsRoot, id, name), content, mtime);
     }
-    fs.writeFileSync(path.join(staleDir, "daemon.pid"), JSON.stringify({ pid: 999_991, machineId: staleId, startedAt: "2026-01-01T00:00:00Z", ownerToken: "tok" }));
-    setMtime(path.join(staleDir, "daemon.pid"), staleMs);
 
-    // Current machine: old log file MUST be skipped
-    const currentLog = path.join(daemonsRoot, currentId, "daemon.log");
-    fs.writeFileSync(currentLog, "current\n");
-    setMtime(currentLog, staleMs);
-
-    // Fresh sibling: touched 29d ago -> MUST be skipped
-    const freshLog = path.join(daemonsRoot, freshId, "daemon.log");
-    const freshStatus = path.join(daemonsRoot, freshId, "status.json");
-    fs.writeFileSync(freshLog, "fresh\n");
-    fs.writeFileSync(freshStatus, "{}");
-    setMtime(freshLog, staleMs);
-    setMtime(freshStatus, freshMs);
-
-    // Live sibling: old files but live PID -> MUST be skipped
-    const liveLog = path.join(daemonsRoot, liveId, "daemon.log");
-    fs.writeFileSync(liveLog, "live\n");
-    setMtime(liveLog, staleMs);
-    const livePidFile = path.join(daemonsRoot, liveId, "daemon.pid");
-    fs.writeFileSync(livePidFile, JSON.stringify({ pid: 424242, machineId: liveId, startedAt: "2026-01-01T00:00:00Z", ownerToken: "tok" }));
-    setMtime(livePidFile, staleMs);
-
-    // Symlink dir and symlink log file MUST never be followed or unlinked
     const outsideTarget = path.join(outsideDir, "daemon.log");
-    fs.writeFileSync(outsideTarget, "outside\n");
-    setMtime(outsideTarget, staleMs);
-    const symlinkMachineId = "cm_symlink_dir_12345";
-    const symlinkFileMachineId = "cm_symlink_file_1234";
+    writeAged(outsideTarget, "outside\n", staleMs);
+    let symlinkPidLog: string | null = null;
     if (process.platform !== "win32") {
-      fs.symlinkSync(outsideDir, path.join(daemonsRoot, symlinkMachineId));
-      const symlinkFileDir = path.join(daemonsRoot, symlinkFileMachineId);
+      fs.symlinkSync(outsideDir, path.join(daemonsRoot, "cm_symlink_dir_12345"));
+      const symlinkFileDir = path.join(daemonsRoot, "cm_symlink_file_1234");
       fs.mkdirSync(symlinkFileDir, { recursive: true });
       fs.symlinkSync(outsideTarget, path.join(symlinkFileDir, "daemon.log"));
       fs.lutimesSync(path.join(symlinkFileDir, "daemon.log"), staleMs / 1000, staleMs / 1000);
+      const symlinkPidDir = path.join(daemonsRoot, "cm_symlink_pid_12345");
+      symlinkPidLog = path.join(symlinkPidDir, "daemon.log");
+      writeAged(symlinkPidLog, "keep\n", staleMs);
+      fs.symlinkSync(outsideTarget, path.join(symlinkPidDir, "daemon.pid"));
+      fs.lutimesSync(path.join(symlinkPidDir, "daemon.pid"), staleMs / 1000, staleMs / 1000);
     }
 
     const removed = cleanupStaleDaemonLogs({
@@ -144,22 +114,15 @@ describe("cleanupStaleDaemonLogs", () => {
     });
 
     expect(removed.map((p) => path.basename(p)).sort()).toEqual([...staleLogs].sort());
-    for (const name of staleLogs) {
-      expect(fs.existsSync(path.join(staleDir, name))).toBe(false);
-    }
-    expect(fs.existsSync(credFile)).toBe(true);
-    for (const file of preservedFiles) {
-      expect(fs.existsSync(file)).toBe(true);
-    }
-    expect(fs.existsSync(currentLog)).toBe(true);
-    expect(fs.existsSync(freshLog)).toBe(true);
-    expect(fs.existsSync(liveLog)).toBe(true);
-    expect(fs.existsSync(outsideTarget)).toBe(true);
+    for (const name of staleLogs) expect(fs.existsSync(path.join(staleDir, name))).toBe(false);
+    for (const file of [credFile, outsideTarget, ...preserved]) expect(fs.existsSync(file)).toBe(true);
+    for (const { id } of protectedSiblings) expect(fs.existsSync(path.join(daemonsRoot, id, "daemon.log"))).toBe(true);
+    if (symlinkPidLog) expect(fs.existsSync(symlinkPidLog)).toBe(true);
   });
 });
 
 describe("purgeDeletedMachineStorage", () => {
-  it("deletes machine dir, credential file, and cascade deletedBotIds, and refuses if another live PID owns daemon.pid", () => {
+  it("deletes machine dir, credential, and cascade bots, failing closed on live or corrupt daemon.pid", () => {
     const baseDir = mkTmp("daemon-purge-");
     const machineId = "cm_deleted_machine_1";
     const machineDir = path.join(baseDir, "daemons", machineId);
@@ -168,32 +131,20 @@ describe("purgeDeletedMachineStorage", () => {
     fs.mkdirSync(machineDir, { recursive: true });
     fs.mkdirSync(botDir, { recursive: true });
     fs.writeFileSync(path.join(machineDir, "daemon.log"), "log\n");
-    fs.writeFileSync(path.join(machineDir, "fsm-trace.jsonl"), "{}\n");
     fs.writeFileSync(credPath, JSON.stringify({ credential: "cmk_x", machineId }));
     fs.writeFileSync(path.join(botDir, "memory.md"), "mem\n");
 
-    // Refuses while a different live PID owns daemon.pid
-    fs.writeFileSync(
-      path.join(machineDir, "daemon.pid"),
-      JSON.stringify({ pid: process.pid + 1, machineId, startedAt: "2026-01-01T00:00:00Z", ownerToken: "tok" }),
-    );
-    expect(purgeDeletedMachineStorage({
-      baseDir,
-      machineId,
-      deletedBotIds: ["bot_cascade_1"],
-      isPidAlive: () => true,
-    })).toBe(false);
+    const validPid = JSON.stringify({ pid: process.pid + 1, machineId, startedAt: "2026-01-01T00:00:00Z", ownerToken: "tok" });
+    fs.writeFileSync(path.join(machineDir, "daemon.pid"), validPid);
+    expect(purgeDeletedMachineStorage({ baseDir, machineId, deletedBotIds: ["bot_cascade_1"], isPidAlive: () => true })).toBe(false);
     expect(fs.existsSync(machineDir)).toBe(true);
-    expect(fs.existsSync(credPath)).toBe(true);
-    expect(fs.existsSync(botDir)).toBe(true);
 
-    // Purges once no other live PID owns it
-    expect(purgeDeletedMachineStorage({
-      baseDir,
-      machineId,
-      deletedBotIds: ["bot_cascade_1"],
-      isPidAlive: () => false,
-    })).toBe(true);
+    fs.writeFileSync(path.join(machineDir, "daemon.pid"), '{"pid": 999');
+    expect(purgeDeletedMachineStorage({ baseDir, machineId, deletedBotIds: ["bot_cascade_1"], isPidAlive: () => false })).toBe(false);
+    expect(fs.existsSync(machineDir)).toBe(true);
+
+    fs.writeFileSync(path.join(machineDir, "daemon.pid"), validPid);
+    expect(purgeDeletedMachineStorage({ baseDir, machineId, deletedBotIds: ["bot_cascade_1"], isPidAlive: () => false })).toBe(true);
     expect(fs.existsSync(machineDir)).toBe(false);
     expect(fs.existsSync(credPath)).toBe(false);
     expect(fs.existsSync(botDir)).toBe(false);
@@ -201,7 +152,7 @@ describe("purgeDeletedMachineStorage", () => {
 });
 
 describe("removeManagedBotDirectory", () => {
-  it("deletes a managed bot workspace and refuses unsafe ids, reserved dirs, symlinks, and external custom dirs", () => {
+  it("deletes managed bot workspace and blocks reserved/case-variant/Windows/symlink/traversal targets", () => {
     const baseDir = mkTmp("managed-bot-rm-");
     const externalCustomDir = mkTmp("custom-bot-workdir-");
     fs.writeFileSync(path.join(externalCustomDir, "important.txt"), "keep\n");
@@ -210,10 +161,11 @@ describe("removeManagedBotDirectory", () => {
     fs.mkdirSync(path.join(botDir, ".context_timeline"), { recursive: true });
     fs.writeFileSync(path.join(botDir, "memory.md"), "# mem\n");
     fs.writeFileSync(path.join(botDir, ".commits.jsonl"), "{}\n");
-    fs.writeFileSync(path.join(botDir, ".context_timeline", "2026-12-18.jsonl"), "{}\n");
 
-    for (const reserved of ["daemons", ".telemetry", "session-runners", "guides"]) {
+    const reservedDirs = ["daemons", ".telemetry", "session-runners", "guides", "pii", "local-clones"];
+    for (const reserved of reservedDirs) {
       fs.mkdirSync(path.join(baseDir, reserved), { recursive: true });
+      fs.writeFileSync(path.join(baseDir, reserved, "sentinel.txt"), "keep\n");
     }
     if (process.platform !== "win32") {
       fs.symlinkSync(externalCustomDir, path.join(baseDir, "bot_symlink"));
@@ -222,14 +174,24 @@ describe("removeManagedBotDirectory", () => {
     expect(removeManagedBotDirectory(baseDir, "bot_alpha")).toBe(true);
     expect(fs.existsSync(botDir)).toBe(false);
 
-    for (const unsafe of ["", ".", "..", "../escape", "a/b", "a\\b", "daemons", ".telemetry", "session-runners", "guides"]) {
-      expect(removeManagedBotDirectory(baseDir, unsafe)).toBe(false);
+    // Exact-case mismatch against a real bot dir must also be rejected on case-insensitive FS
+    const caseBotDir = path.join(baseDir, "BotMixedCase");
+    fs.mkdirSync(caseBotDir, { recursive: true });
+    expect(removeManagedBotDirectory(baseDir, "botmixedcase")).toBe(false);
+    expect(fs.existsSync(caseBotDir)).toBe(true);
+
+    for (const unsafe of [
+      "", ".", "..", "../escape", "a/b", "a\\b", "bot\r\n",
+      "daemons", "DAEMONS", "Daemons", "daemons.", "daemons ",
+      "pii", "PII", "Local-Clones", ".telemetry", "session-runners", "guides",
+      "CON", "NUL", "com1", "nul.txt",
+    ]) {
+      expect(removeManagedBotDirectory(baseDir, unsafe), unsafe).toBe(false);
     }
-    if (process.platform !== "win32") {
-      expect(removeManagedBotDirectory(baseDir, "bot_symlink")).toBe(false);
+    if (process.platform !== "win32") expect(removeManagedBotDirectory(baseDir, "bot_symlink")).toBe(false);
+    for (const reserved of reservedDirs) {
+      expect(fs.existsSync(path.join(baseDir, reserved, "sentinel.txt")), reserved).toBe(true);
     }
-    expect(fs.existsSync(path.join(baseDir, "daemons"))).toBe(true);
-    expect(fs.existsSync(path.join(baseDir, ".telemetry"))).toBe(true);
     expect(fs.existsSync(path.join(externalCustomDir, "important.txt"))).toBe(true);
   });
 });

@@ -94,6 +94,8 @@ export interface PendingDeliveryTrace {
 export interface ActiveSpawnState {
   agentId: string;
   session: DaemonAgentSession | null;
+  pendingFactory?: Promise<void>;
+  pendingStop?: Promise<void>;
   sessionInstanceId: string | null;
   hasEstablished: boolean;
   hasReportedSpawnFailure: boolean;

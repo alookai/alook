@@ -238,19 +238,32 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         break;
       }
       case "bot:removed": {
-        const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed")).catch(() => {});
+        const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed"));
         botsById.delete(cmd.botId);
         enrolledKeys.delete(cmd.botId);
         inFlightEnrollments.delete(cmd.botId);
         const removedEpoch = (enrollEpochs.get(cmd.botId) ?? 0) + 1;
         enrollEpochs.set(cmd.botId, removedEpoch);
         log.debug("bot:removed", { botId: cmd.botId, ...(cmd.reason ? { reason: cmd.reason } : {}) });
-        const stopWork = Promise.resolve(manager?.stop(cmd.botId)).catch(() => {});
+        const stopWork = Promise.resolve(
+          manager?.stop(cmd.botId, cmd.reason === "deleted" ? { awaitPendingSpawn: true } : undefined),
+        );
         if (cmd.reason === "deleted" && deps.removeManagedBotDirectory) {
-          void Promise.all([stopWork, clonesWipe]).then(() => {
-            if (botsById.has(cmd.botId) || enrollEpochs.get(cmd.botId) !== removedEpoch) return;
-            deps.removeManagedBotDirectory!(cmd.botId);
-          });
+          void Promise.all([stopWork, clonesWipe]).then(
+            () => {
+              if (deps.isStopping() || botsById.has(cmd.botId) || enrollEpochs.get(cmd.botId) !== removedEpoch) return;
+              deps.removeManagedBotDirectory!(cmd.botId);
+            },
+            (error) => {
+              log.warn("skipped removing deleted bot directory after teardown failure", {
+                botId: cmd.botId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            },
+          );
+        } else {
+          void stopWork.catch(() => {});
+          void clonesWipe.catch(() => {});
         }
         break;
       }

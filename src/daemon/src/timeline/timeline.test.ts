@@ -582,35 +582,21 @@ describe("timeline convergence filesystem boundaries", () => {
     fs.mkdirSync(dir, { recursive: true });
 
     const now = new Date(2026, 11, 18, 15, 0, 0);
-    const dayOffsetFile = (daysAgo: number) => {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      d.setDate(d.getDate() - daysAgo);
-      return filenameForDate(d);
-    };
-    const todayFile = dayOffsetFile(0);
-    const cutoffFile = dayOffsetFile(89);
-    const expiredFile = dayOffsetFile(90);
-    const veryOldFile = dayOffsetFile(120);
-    const lockedExpiredFile = dayOffsetFile(95);
-
+    const dayOffsetFile = (daysAgo: number) =>
+      filenameForDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo));
+    const [todayFile, cutoffFile, expiredFile, veryOldFile, lockedExpiredFile] = [0, 89, 90, 120, 95].map(dayOffsetFile);
     const row = `${JSON.stringify(createTimelineEntry({ messages: [msg("hi")], sessionId: "s-1", provider: "claude" }))}\n`;
     for (const f of [todayFile, cutoffFile, expiredFile, veryOldFile, lockedExpiredFile]) {
       fs.writeFileSync(path.join(dir, f), row);
     }
     const resumeControlPath = path.join(dir, ".resume-control.json");
     fs.writeFileSync(resumeControlPath, JSON.stringify({
-      version: 1,
-      attemptedSessionId: null,
-      fencedSessionId: null,
-      fullBarrier: null,
-      pendingIdleResetEvents: [],
+      version: 1, attemptedSessionId: null, fencedSessionId: null, fullBarrier: null, pendingIdleResetEvents: [],
     }));
     const outsideTarget = path.join(outside, "target.jsonl");
     fs.writeFileSync(outsideTarget, row);
     const symlinkExpiredFile = dayOffsetFile(110);
-    if (process.platform !== "win32") {
-      fs.symlinkSync(outsideTarget, path.join(dir, symlinkExpiredFile));
-    }
+    if (process.platform !== "win32") fs.symlinkSync(outsideTarget, path.join(dir, symlinkExpiredFile));
 
     const heldLock = lockPathFor(dir, lockedExpiredFile);
     expect(acquireLock(heldLock)).toBe(true);
@@ -620,22 +606,42 @@ describe("timeline convergence filesystem boundaries", () => {
       releaseLock(heldLock);
     }
 
-    expect(fs.existsSync(path.join(dir, todayFile))).toBe(true);
-    expect(fs.existsSync(path.join(dir, cutoffFile))).toBe(true);
-    expect(fs.existsSync(path.join(dir, expiredFile))).toBe(false);
-    expect(fs.existsSync(path.join(dir, veryOldFile))).toBe(false);
-    expect(fs.existsSync(path.join(dir, lockedExpiredFile))).toBe(true);
-    expect(fs.existsSync(lockPathFor(dir, expiredFile))).toBe(false);
-    expect(fs.existsSync(lockPathFor(dir, veryOldFile))).toBe(false);
-    expect(fs.existsSync(resumeControlPath)).toBe(true);
+    for (const [targetPath, expected] of [
+      [path.join(dir, todayFile), true],
+      [path.join(dir, cutoffFile), true],
+      [path.join(dir, expiredFile), false],
+      [path.join(dir, veryOldFile), false],
+      [path.join(dir, lockedExpiredFile), true],
+      [lockPathFor(dir, expiredFile), false],
+      [lockPathFor(dir, veryOldFile), false],
+      [resumeControlPath, true],
+    ] as const) {
+      expect(fs.existsSync(targetPath), targetPath).toBe(expected);
+    }
     if (process.platform !== "win32") {
       expect(fs.existsSync(outsideTarget)).toBe(true);
       expect(fs.lstatSync(path.join(dir, symlinkExpiredFile)).isSymbolicLink()).toBe(true);
     }
-    expect(resolveResumableSession(readRecentEntries(dir, { now }))).toMatchObject({
-      kind: "session",
-      sessionId: "s-1",
+    expect(resolveResumableSession(readRecentEntries(dir, { now }))).toMatchObject({ kind: "session", sessionId: "s-1" });
+  });
+
+  it("stops an in-flight sweep promptly when its AbortSignal aborts", async () => {
+    const base = mkDir();
+    const dir = path.join(base, "agent-abort", ".context_timeline");
+    fs.mkdirSync(dir, { recursive: true });
+    const row = `${JSON.stringify(createTimelineEntry({ messages: [msg("old")] }))}\n`;
+    const [first, second] = ["2026-01-01.jsonl", "2026-01-02.jsonl"].map((f) => path.join(dir, f));
+    fs.writeFileSync(first, row);
+    fs.writeFileSync(second, row);
+
+    const ac = new AbortController();
+    await sweepTimelineHistory(base, {
+      now: new Date(2026, 11, 18, 15, 0, 0),
+      signal: ac.signal,
+      yieldAfterFile: async () => { ac.abort(); },
     });
+    expect(fs.existsSync(first)).toBe(false);
+    expect(fs.existsSync(second)).toBe(true);
   });
 
   it("handles missing expired files cleanly in resume resolution when no recent files remain", async () => {
@@ -643,19 +649,16 @@ describe("timeline convergence filesystem boundaries", () => {
     const dir = path.join(base, "agent-idle", ".context_timeline");
     fs.mkdirSync(dir, { recursive: true });
     const now = new Date(2026, 11, 18, 15, 0, 0);
-    const oldDate = new Date(2026, 0, 1, 12, 0, 0);
+    const oldFile = path.join(dir, filenameForDate(new Date(2026, 0, 1, 12, 0, 0)));
     fs.writeFileSync(
-      path.join(dir, filenameForDate(oldDate)),
+      oldFile,
       `${JSON.stringify(createTimelineEntry({ messages: [msg("ancient")], sessionId: "s-old", provider: "claude" }))}\n`,
     );
 
     await sweepTimelineHistory(base, { now, retentionDays: 90, yieldAfterFile: async () => {} });
-
-    expect(fs.existsSync(path.join(dir, filenameForDate(oldDate)))).toBe(false);
+    expect(fs.existsSync(oldFile)).toBe(false);
     expect(resolveResumableSession(readRecentEntries(dir, { now }), "claude")).toEqual({
-      kind: "none",
-      stalledSessionId: null,
-      fencedSessionId: null,
+      kind: "none", stalledSessionId: null, fencedSessionId: null,
     });
   });
 });

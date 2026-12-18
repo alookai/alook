@@ -2,18 +2,20 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Logger } from "../logger.js";
 import { deleteCachedTimelineDir } from "../timeline/timeline-cache.js";
+import { isRealDirectory } from "../timeline/timeline-format.js";
 import {
   credentialFilePathByMachineId,
   daemonDirById,
   daemonsDir,
   isProcessAlive,
+  MACHINE_ID_PATTERN,
   readPidFile,
   validateMachineId,
 } from "./daemon-state.js";
 
 export const DEFAULT_STALE_DAEMON_LOG_TTL_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
-const MACHINE_DIR_PATTERN = /^cm_[A-Za-z0-9_-]{8,64}$/;
+const RM_RETRY_OPTS = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
 const ROTATING_DAEMON_LOG_FILES = [
   "fsm-trace.jsonl",
   "fsm-trace.jsonl.1",
@@ -30,13 +32,14 @@ const RESERVED_MANAGED_BOT_DIRS = new Set([
   "pii",
   "local-clones",
 ]);
+const SAFE_BOT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const WINDOWS_RESERVED_DEVICE_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
-function isRealDir(dirPath: string): boolean {
+function lstatOrNull(filePath: string): fs.Stats | null {
   try {
-    const stat = fs.lstatSync(dirPath);
-    return !stat.isSymbolicLink() && stat.isDirectory();
+    return fs.lstatSync(filePath);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -46,8 +49,17 @@ function hasLiveOwnerInDir(
   ignorePid?: number,
 ): boolean {
   for (const name of LOCK_AND_PID_FILES) {
-    const record = readPidFile(path.join(dirPath, name));
-    if (record && record.pid !== ignorePid && isPidAlive(record.pid)) return true;
+    const filePath = path.join(dirPath, name);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(filePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+      return true;
+    }
+    if (!stat.isFile()) return true;
+    const record = readPidFile(filePath);
+    if (!record || (record.pid !== ignorePid && isPidAlive(record.pid))) return true;
   }
   return false;
 }
@@ -61,34 +73,30 @@ function maxEntryMtimeMs(dirPath: string): number | null {
   }
   let maxMtime = -1;
   for (const name of entries) {
-    try {
-      const stat = fs.lstatSync(path.join(dirPath, name));
-      if (stat.mtimeMs > maxMtime) maxMtime = stat.mtimeMs;
-    } catch {
-      return null;
-    }
+    const stat = lstatOrNull(path.join(dirPath, name));
+    if (!stat) return null;
+    if (stat.mtimeMs > maxMtime) maxMtime = stat.mtimeMs;
   }
   return maxMtime >= 0 ? maxMtime : null;
 }
 
-interface StaleDaemonLogCleanupOptions {
+export function cleanupStaleDaemonLogs(opts: {
   baseDir: string;
   currentMachineId?: string;
   now?: number;
   retentionDays?: number;
   isPidAlive?: (pid: number) => boolean;
-}
-
-export function cleanupStaleDaemonLogs(opts: StaleDaemonLogCleanupOptions): string[] {
+}): string[] {
   const removed: string[] = [];
   const root = daemonsDir(opts.baseDir);
-  if (!isRealDir(root)) return removed;
+  if (!isRealDirectory(root)) return removed;
 
   const days = opts.retentionDays !== undefined && Number.isFinite(opts.retentionDays) && opts.retentionDays >= 1
     ? Math.floor(opts.retentionDays)
     : DEFAULT_STALE_DAEMON_LOG_TTL_DAYS;
   const cutoffMs = (opts.now ?? Date.now()) - days * MS_PER_DAY;
   const checkAlive = opts.isPidAlive ?? isProcessAlive;
+  const currentLower = opts.currentMachineId?.toLowerCase();
 
   let entries: string[];
   try {
@@ -98,23 +106,16 @@ export function cleanupStaleDaemonLogs(opts: StaleDaemonLogCleanupOptions): stri
   }
 
   for (const entry of entries) {
-    if (entry === opts.currentMachineId || !MACHINE_DIR_PATTERN.test(entry)) continue;
+    if (entry.toLowerCase() === currentLower || !MACHINE_ID_PATTERN.test(entry)) continue;
     const machineDir = path.join(root, entry);
-    if (!isRealDir(machineDir)) continue;
-    if (hasLiveOwnerInDir(machineDir, checkAlive)) continue;
+    if (!isRealDirectory(machineDir) || hasLiveOwnerInDir(machineDir, checkAlive)) continue;
 
     const latestMtime = maxEntryMtimeMs(machineDir);
     if (latestMtime === null || latestMtime >= cutoffMs) continue;
 
     for (const fileName of ROTATING_DAEMON_LOG_FILES) {
       const filePath = path.join(machineDir, fileName);
-      let stat: fs.Stats;
-      try {
-        stat = fs.lstatSync(filePath);
-      } catch {
-        continue;
-      }
-      if (stat.isSymbolicLink() || !stat.isFile()) continue;
+      if (!lstatOrNull(filePath)?.isFile()) continue;
       try {
         fs.unlinkSync(filePath);
         removed.push(filePath);
@@ -127,9 +128,8 @@ export function cleanupStaleDaemonLogs(opts: StaleDaemonLogCleanupOptions): stri
 }
 
 function isSafeManagedBotId(botId: string): boolean {
-  if (!botId || botId.startsWith(".") || /[/\\:\0]/.test(botId)) return false;
-  if (path.basename(botId) !== botId) return false;
-  return !RESERVED_MANAGED_BOT_DIRS.has(botId);
+  if (!SAFE_BOT_ID_PATTERN.test(botId) || WINDOWS_RESERVED_DEVICE_PATTERN.test(botId)) return false;
+  return !RESERVED_MANAGED_BOT_DIRS.has(botId.toLowerCase());
 }
 
 export function removeManagedBotDirectory(
@@ -139,21 +139,18 @@ export function removeManagedBotDirectory(
 ): boolean {
   if (!isSafeManagedBotId(botId)) return false;
   const resolvedBase = path.resolve(workingDirectoryBase);
-  if (!isRealDir(resolvedBase)) return false;
-  const targetDir = path.resolve(resolvedBase, botId);
-  if (path.dirname(targetDir) !== resolvedBase) return false;
-
-  let stat: fs.Stats;
+  if (!isRealDirectory(resolvedBase)) return false;
   try {
-    stat = fs.lstatSync(targetDir);
+    if (!fs.readdirSync(resolvedBase).includes(botId)) return false;
   } catch {
     return false;
   }
-  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  const targetDir = path.resolve(resolvedBase, botId);
+  if (path.dirname(targetDir) !== resolvedBase || !isRealDirectory(targetDir)) return false;
 
   deleteCachedTimelineDir(path.join(targetDir, ".context_timeline"));
   try {
-    fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    fs.rmSync(targetDir, RM_RETRY_OPTS);
     return true;
   } catch (error) {
     log?.warn("failed to remove deleted bot directory", {
@@ -179,23 +176,16 @@ export function purgeDeletedMachineStorage(opts: {
   }
 
   const checkAlive = opts.isPidAlive ?? isProcessAlive;
-  if (!isRealDir(daemonsDir(opts.baseDir))) return false;
+  if (!isRealDirectory(daemonsDir(opts.baseDir))) return false;
   const machineDir = daemonDirById(opts.baseDir, validatedId);
-  if (isRealDir(machineDir)) {
+  if (isRealDirectory(machineDir)) {
     if (hasLiveOwnerInDir(machineDir, checkAlive, process.pid)) return false;
-    try {
-      fs.rmSync(machineDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-    } catch {
-      /* fail-soft */
-    }
+    try { fs.rmSync(machineDir, RM_RETRY_OPTS); } catch { /* fail-soft */ }
   }
 
   const credPath = credentialFilePathByMachineId(opts.baseDir, validatedId);
-  try {
-    const stat = fs.lstatSync(credPath);
-    if (!stat.isSymbolicLink() && stat.isFile()) fs.unlinkSync(credPath);
-  } catch {
-    /* fail-soft */
+  if (lstatOrNull(credPath)?.isFile()) {
+    try { fs.unlinkSync(credPath); } catch { /* fail-soft */ }
   }
 
   for (const botId of opts.deletedBotIds ?? []) {

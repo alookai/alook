@@ -18,7 +18,7 @@ const STOP_KILL_GRACE_MS = 2_000;
 
 const POLL_MS = 100;
 
-const MACHINE_ID_PATTERN = /^cm_[A-Za-z0-9_-]{8,64}$/;
+export const MACHINE_ID_PATTERN = /^cm_[A-Za-z0-9_-]{8,64}$/;
 
 const LEGACY_DAEMON_ID_PATTERN = /^[a-f0-9]{12}$/;
 
@@ -73,6 +73,7 @@ export function statusFilePathById(baseDir: string, id: string): string {
 }
 
 export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;

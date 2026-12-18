@@ -295,7 +295,11 @@ export async function switchModel(
   });
 }
 
-export async function stopAgent(host: ManagerRuntimeHost, agentId: string): Promise<void> {
+export async function stopAgent(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  opts?: { awaitPendingSpawn?: boolean },
+): Promise<void> {
   if (host.opts.onAgentTeardown) {
     await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
   }
@@ -315,12 +319,14 @@ export async function stopAgent(host: ManagerRuntimeHost, agentId: string): Prom
       } finally {
         for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
       }
+      if (opts?.awaitPendingSpawn && owner.pendingFactory) await owner.pendingFactory;
     }
     return;
   }
   if (owner) owner.terminationSemantics = "owner_request";
   host.abortCurrentTurn(agentId, "requested_stop");
-  await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  if (receipt?.status === "failed") throw new Error("Agent session stop failed", { cause: receipt.error });
   if (host.sessions.get(agentId) === session) host.sessions.delete(agentId);
 }
 

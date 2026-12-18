@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -8,34 +8,18 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { readDaemonVersion } from "../version";
-import { cleanupDaemonTestBaseDir, terminateTestChild } from "../test-utils/real-daemon-cleanup.js";
+import { cleanupDaemonTestBaseDir, createRealDaemonCleanupTracker } from "../test-utils/real-daemon-cleanup.js";
 
-const activeFixtures = new Set<{ root: string; baseDir: string; observedPids: Set<number> }>();
-const spawnedCliChildren = new Set<ChildProcess>();
+const cleanupTracker = createRealDaemonCleanupTracker();
 
-afterEach(async () => {
-  for (const child of [...spawnedCliChildren]) {
-    await terminateTestChild(child);
-  }
-  spawnedCliChildren.clear();
-  for (const fixture of [...activeFixtures]) {
-    activeFixtures.delete(fixture);
-    await cleanupDaemonTestBaseDir(fixture.baseDir, {
-      extraPids: fixture.observedPids,
-      removeDir: false,
-    });
-    try { rmSync(fixture.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch {}
-  }
-});
+afterEach(() => cleanupTracker.cleanupAll());
 
 it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI runner and rolls back after a %dms startup receipt failure", async (receiptTimeoutMs) => {
   const root = mkdtempSync(join(tmpdir(), "alook-refresh-real-"));
   const machineId = "cm_refresh_real_1234";
   const machineKey = "cmk_SYNTHETIC_REFRESH_TEST_ONLY";
   const baseDir = join(root, "data");
-  const observedPids = new Set<number>();
-  const fixtureEntry = { root, baseDir, observedPids };
-  activeFixtures.add(fixtureEntry);
+  cleanupTracker.trackDir(baseDir, root);
   const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
   const cli = join(packageRoot, "src/cli/index.ts");
   const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
@@ -69,17 +53,16 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
     });
   });
   const cliRun = async (args: string[]) => {
-    const child = spawn(process.execPath, ["--import", loader, cli, "daemon", ...args], {
+    const child = cleanupTracker.trackChild(spawn(process.execPath, ["--import", loader, cli, "daemon", ...args], {
       cwd: packageRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env,
         HOME: root, SHELL: shell, PATH: `${bin}:/usr/bin:/bin`, REFRESH_TEST_VALUE: "v1", REFRESH_OLD_ONLY: "stale", ALOOK_LOG_LEVEL: "warn" },
-    });
-    spawnedCliChildren.add(child);
+    }));
     let output = "";
-    child.stdout.on("data", (data) => { output += String(data); });
-    child.stderr.on("data", (data) => { output += String(data); });
+    child.stdout?.on("data", (data) => { output += String(data); });
+    child.stderr?.on("data", (data) => { output += String(data); });
     return await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-      child.once("error", (err) => { spawnedCliChildren.delete(child); reject(err); });
-      child.once("exit", (code) => { spawnedCliChildren.delete(child); resolve({ code, output }); });
+      child.once("error", reject);
+      child.once("exit", (code) => resolve({ code, output }));
     });
   };
   const waitFor = async (check: () => boolean) => {
@@ -93,7 +76,7 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
   const recordPath = join(baseDir, "daemons", `${machineId}.credential.json`);
   const owner = () => {
     const parsed = JSON.parse(readFileSync(pidfile, "utf8")) as { pid: number; machineId: string };
-    observedPids.add(parsed.pid);
+    cleanupTracker.recordPid(baseDir, parsed.pid);
     return parsed;
   };
   let started = false;
@@ -151,12 +134,12 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
     try {
       if (started && existsSync(pidfile)) await cliRun(["stop", machineId, "--base-dir", baseDir]);
     } catch { /* fallback below enforces termination */ }
-    await cleanupDaemonTestBaseDir(baseDir, { extraPids: observedPids, removeDir: false });
+    await cleanupDaemonTestBaseDir(baseDir, { extraPids: cleanupTracker.pidsFor(baseDir), removeDir: false });
     for (const socket of sockets) socket.terminate();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    activeFixtures.delete(fixtureEntry);
+    cleanupTracker.untrackDir(baseDir);
     rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }, 60000);
