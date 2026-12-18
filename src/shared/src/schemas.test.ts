@@ -172,6 +172,47 @@ describe("BOT_RUNTIME_SNAPSHOT and BOT_RUNTIME_UPDATE wire events", () => {
   })
 })
 
+describe("MACHINE_QUOTA_UPDATED wire event", () => {
+  it("encodes and decodes machine quota updates and rejects unknown fields", () => {
+    const encoded = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.MACHINE_QUOTA_UPDATED,
+      machineId: "m_1",
+      observedAt: "2026-12-18T10:00:00.000Z",
+      quota: {
+        agentBackendId: "claude",
+        observation: {
+          status: "available",
+          sourceEpoch: "A".repeat(22),
+          planName: "Max",
+          freshForSeconds: 300,
+          limits: [{
+            bucket: {
+              limitId: "five-hour",
+              product: { kind: "reported", id: "claude", displayName: "Claude" },
+              model: { kind: "not_applicable" },
+              window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
+            },
+            usedPercent: 97,
+            resetsAt: "2026-12-18T12:00:00.000Z",
+          }],
+        },
+      },
+    })
+    expect(encoded.ok).toBe(true)
+    if (!encoded.ok) return
+    expect(decodeCommunityBrowserEvent(encoded.envelope)).toEqual({ ok: true, event: encoded.event })
+
+    const invalid = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.MACHINE_QUOTA_UPDATED,
+      machineId: "m_1",
+      observedAt: "2026-12-18T10:00:00.000Z",
+      extra: "nope",
+      quota: { agentBackendId: "claude", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "network", retryable: true } },
+    })
+    expect(invalid.ok).toBe(false)
+  })
+})
+
 describe("BotImageUrlSchema (via CommunityBotCreateRequestSchema)", () => {
   it("accepts an https URL", () => {
     const res = CommunityBotCreateRequestSchema.safeParse(validCreatePayload("https://cdn.example.com/a.png"))

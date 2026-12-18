@@ -380,6 +380,7 @@ export type {
   CommunityMachineStatus,
   CommunityMachineUpdated,
   CommunityMachineRemoved,
+  CommunityMachineQuotaUpdated,
   CommunityBotAuditEvent,
   CommunityBotRuntimeSnapshot,
   CommunityBotRuntimeUpdate,

@@ -540,6 +540,66 @@ describe("WebSocketDurableObject", () => {
       expect(mockD1Batch).toHaveBeenCalledTimes(2)
     })
 
+    it("notifies only the owner with community:machine.quota_updated when quota changes in activity or ready frames", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
+      const { durable, env, ws } = setupActivity({ binding: ACTIVE_BOT_BINDING, profile: THINKING_PROFILE })
+      mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
+        machine: {
+          userId: "u_1",
+          timeZone: null,
+          availableRuntimes: [{ id: "codex-cli" }],
+          daemonVersion: "0.1.80",
+          lastSeenAt: "2026-12-07T04:00:00.000Z",
+        },
+        priorLastSeenAt: null,
+        priorAvailableRuntimes: [{ id: "codex-cli" }],
+        priorDaemonVersion: "0.1.80",
+      }))
+      mockStubFetch.mockClear()
+
+      const initialQuota = makeCodexQuota(96, 300, "Plus")
+      const ready = makeReadyFrame({
+        hostname: "host-1",
+        platform: "darwin",
+        arch: "arm64",
+        daemonVersion: "0.1.80",
+        runtimeReport: [{ id: "codex-cli" }],
+        providerQuotas: [initialQuota],
+      })
+
+      // First ready frame persists and emits MACHINE_QUOTA_UPDATED to owner.
+      await sendWsJson(durable, ws, ready)
+      expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:u_1")
+      const readQuotaBroadcasts = async () => (await readStubFetchBodies("/community-broadcast"))
+        .filter((b) => (b as { type?: string }).type === "community:machine.quota_updated")
+      expect(await readQuotaBroadcasts()).toEqual([
+        expect.objectContaining({
+          type: "community:machine.quota_updated",
+          machineId: "cm_1",
+          quota: initialQuota,
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      ])
+
+      // Unchanged activity frame and unchanged ready reconnect are coalesced (no duplicate push).
+      vi.advanceTimersByTime(15_000)
+      await sendActivity(durable, ws, { quota: initialQuota })
+      await sendWsJson(durable, ws, ready)
+      expect(await readQuotaBroadcasts()).toHaveLength(1)
+
+      // Changed quota in activity frame pushes immediately to owner.
+      const lowerQuota = makeCodexQuota(98, 300, "Plus")
+      await sendActivity(durable, ws, { quota: lowerQuota })
+      const quotaBroadcasts = await readQuotaBroadcasts()
+      expect(quotaBroadcasts).toHaveLength(2)
+      expect(quotaBroadcasts[1]).toEqual(expect.objectContaining({
+        type: "community:machine.quota_updated",
+        machineId: "cm_1",
+        quota: lowerQuota,
+      }))
+    })
+
     it("notifies only the owner when the stored model changes, without sending model or session data", async () => {
       const { durable, env, ws } = setupActivity({ binding: ACTIVE_BOT_BINDING, profile: THINKING_PROFILE })
       mockRecordBotModelObservation.mockReset().mockResolvedValueOnce(false).mockResolvedValue(true)

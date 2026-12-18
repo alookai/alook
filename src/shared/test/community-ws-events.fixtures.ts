@@ -300,6 +300,30 @@ export const communityWsEventFixtures = {
   "community:bot.im_status": { type: "community:bot.im_status", machineId: "machine-1", botId: "bot-1", triggerId: "bwh_1", provider: "wechat", status: "pending", sessionId: "qr_1", qrUrl: "https://ilinkai.weixin.qq.com/qr/1", expiresAt: "2026-01-01T00:05:00.000Z", botAccountLabel: null, error: null },
   "community:runtime.models": { type: "community:runtime.models", machineId: "machine-1", requestId: "request-1", runtimeId: "codex", result: { status: "complete", catalog: null } },
   "community:machine.removed": { type: "community:machine.removed", machineId: "machine-1" },
+  "community:machine.quota_updated": {
+    type: "community:machine.quota_updated",
+    machineId: "machine-1",
+    observedAt: "2026-01-01T00:00:00.000Z",
+    quota: {
+      agentBackendId: "claude",
+      observation: {
+        status: "available",
+        sourceEpoch: "A".repeat(22),
+        planName: "Max",
+        freshForSeconds: 300,
+        limits: [{
+          bucket: {
+            limitId: "five-hour",
+            product: { kind: "reported", id: "claude", displayName: "Claude" },
+            model: { kind: "not_applicable" },
+            window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
+          },
+          usedPercent: 97,
+          resetsAt: "2026-01-01T05:00:00.000Z",
+        }],
+      },
+    },
+  },
   "community:bot.model_changed": { type: "community:bot.model_changed", botId: "bot-1", runtimeConfigRevision: 1 },
   "community:bot.audit_event": {
     type: "community:bot.audit_event",
@@ -455,6 +479,7 @@ export const requiredFixturePaths = {
   "community:bot.pii": ["requestId"],
   "community:bot.im_status": ["triggerId"],
   "community:machine.removed": ["machineId"],
+  "community:machine.quota_updated": ["quota"],
   "community:bot.model_changed": ["runtimeConfigRevision"],
   "community:bot.audit_event": ["payload"],
   "community:bot.runtime_snapshot": ["bots"],

@@ -135,6 +135,9 @@ export function useShellRailController({
   const onOpenMachines = useCallback(() => {
     viewOwner.get().navigation.push("/c/me/machines")
   }, [viewOwner])
+  const onOpenHref = useCallback((href: string) => {
+    viewOwner.get().navigation.push(href)
+  }, [viewOwner])
   const onCreateServer = useCallback(async (name: string, icon?: File) => {
     const generation = viewOwner.get().generation
     if (!viewCurrent(generation)) return
@@ -260,6 +263,7 @@ export function useShellRailController({
       onOpenNotifications: hasLiveServers ? onOpenNotifications : undefined,
     },
     onOpenMachines,
+    onOpenHref,
     navigate,
   }
 }

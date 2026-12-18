@@ -101,7 +101,7 @@ function dailyHistoryWindowPriority(limit: QuotaLimit): number {
   return /week|month|7d|30d|daily|day/i.test(`${window.id} ${window.displayName}`) ? 2 : 1
 }
 
-function isPrimaryPoolLimit(limit: QuotaLimit): boolean {
+export function isPrimaryPoolLimit(limit: QuotaLimit): boolean {
   const productId = limit.bucket.product.kind === "reported"
     ? limit.bucket.product.id.toLowerCase()
     : ""
@@ -312,7 +312,7 @@ function isCodexBackend(backendId: string): boolean {
   return backendId === "codex" || backendId === "codex-app" || backendId === "codex-cli"
 }
 
-function backendLabel(backendId: string): string {
+export function backendLabel(backendId: string): string {
   if (isCodexBackend(backendId)) return runtimeLabel(backendId)
   return backendId
     .split(/[-_]/)
@@ -487,21 +487,23 @@ function QuotaHistoryBarStrip({
   )
 }
 
-function MachineQuotaCard({
+export function MachineQuotaCard({
   entry,
   selectedDay,
   onSelectDay,
+  hideHistory = false,
 }: {
   entry: MachineBackendQuota
   selectedDay: string | null
   onSelectDay: (day: string | null) => void
+  hideHistory?: boolean
 }) {
   const backendId = entry.scope.agentBackendId
   const label = backendLabel(backendId)
   const snapshot = entry.snapshot
   const isAvailable = entry.capability === "supported"
     && (snapshot.status === "available" || snapshot.status === "stale")
-  const historyPoints = entry.capability === "supported" ? buildQuotaHistoryPoints(entry.dailyHistory) : []
+  const historyPoints = !hideHistory && entry.capability === "supported" ? buildQuotaHistoryPoints(entry.dailyHistory) : []
   const hasHistory = historyPoints.some((point) => point.primaryRemainingPct !== null)
   const selectedPoint = selectedDay
     ? historyPoints.find((point) => point.day === selectedDay) ?? null

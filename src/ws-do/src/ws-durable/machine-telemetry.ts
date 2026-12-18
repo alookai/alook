@@ -1,4 +1,4 @@
-import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, WorkThreadDailyUsageListSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type WorkThreadDailyUsageSnapshot } from "@alook/shared"
+import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, WorkThreadDailyUsageListSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type ProviderQuotaSnapshot, type WorkThreadDailyUsageSnapshot } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
@@ -183,6 +183,20 @@ const AgentActivityBaseSchema = AgentActivityMessageSchema
 const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
   .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true })
   .loose()
+
+export function notifyMachineQuotaUpdated(
+  context: WsDurableContext,
+  identity: CommunityMachineIdentity,
+  observedAt: string,
+  quota: ProviderQuotaSnapshot,
+): Promise<void> {
+  return notifyUserDO(context, identity.userId, {
+    type: WS_EVENTS.MACHINE_QUOTA_UPDATED,
+    machineId: identity.machineId,
+    observedAt,
+    quota,
+  }).then(() => undefined).catch(() => {})
+}
 
 export async function handleActivityFrame(
   context: WsDurableContext,
@@ -404,6 +418,7 @@ export async function handleActivityFrame(
           quotaToPersist.day,
           nowMs,
         )
+        await notifyMachineQuotaUpdated(context, identity, nowIso, quotaToPersist.snapshot)
       }
       if (
         profileStatementIndex >= 0

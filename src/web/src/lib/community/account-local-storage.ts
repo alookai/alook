@@ -12,6 +12,7 @@ const ACCOUNT_SCOPED_PREFIXES = [
   "community:desktopTabs:",
   "community:desktopDownloadPromptDismissed:",
   "community:desktopOnboardingCompleted:",
+  "community:railGentleRemindersDismissed:",
   "c-composer-draft:",
   "alook:work-threads:",
 ] as const

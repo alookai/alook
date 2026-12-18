@@ -17,6 +17,7 @@ import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/nav
 import { ServerRail } from "./rail/server-rail"
 import { ActiveSessionsRailCounter } from "./rail/active-sessions-rail-counter"
 import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
+import { GentleRemindersRailAlert } from "./rail/gentle-reminders-rail-alert"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
 import { LazyInboxPopover, preloadInboxPopover } from "./inbox/community-inbox-popover-lazy"
@@ -388,6 +389,7 @@ export function ShellFrameView({
           onRequestUpdate={onRequestDaemonUpdate}
         />
       ) : null}
+      <GentleRemindersRailAlert onNavigate={rail.onOpenHref} />
       <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
     </>
   ), [
@@ -397,6 +399,7 @@ export function ShellFrameView({
     isThreadsSidebar,
     onRailDaemonUpdateOpenChange,
     onRequestDaemonUpdate,
+    rail.onOpenHref,
     rail.onOpenMachines,
   ])
   if (modulePlan.route === "community-root-redirect") {

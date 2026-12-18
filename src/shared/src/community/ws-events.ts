@@ -3,6 +3,7 @@ import { BotDaemonImProviderSchema, BotImStatusFrameStatusSchema } from "../cont
 import { z } from "zod"
 import { COMMUNITY_CONTRACT_VERSION } from "./contract"
 import { CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
+import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
@@ -422,6 +423,13 @@ const communityMachineRemovedSchema = z.strictObject({
   machineId: string,
 })
 
+const communityMachineQuotaUpdatedSchema = z.strictObject({
+  type: z.literal("community:machine.quota_updated"),
+  machineId: string,
+  observedAt: string,
+  quota: ProviderQuotaSnapshotSchema,
+})
+
 const communityBotModelChangedSchema = z.strictObject({
   type: z.literal("community:bot.model_changed"),
   botId: string.min(1),
@@ -581,6 +589,7 @@ const commonCommunityEventSchemas = [
   communityMachineUpdatedSchema,
   communityRuntimeModelsSchema,
   communityMachineRemovedSchema,
+  communityMachineQuotaUpdatedSchema,
   communityBotModelChangedSchema,
   communityBotAuditEventSchema,
   communityBotRuntimeSnapshotSchema,
@@ -667,6 +676,7 @@ export type CommunityMachineStatus = Extract<CommunityWsEvent, { type: "communit
 export type CommunityRuntimeModels = Extract<CommunityWsEvent, { type: "community:runtime.models" }>
 export type CommunityMachineUpdated = Extract<CommunityWsEvent, { type: "community:machine.updated" }>
 export type CommunityMachineRemoved = Extract<CommunityWsEvent, { type: "community:machine.removed" }>
+export type CommunityMachineQuotaUpdated = Extract<CommunityWsEvent, { type: "community:machine.quota_updated" }>
 export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "community:bot.audit_event" }>
 export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "community:bot.runtime_snapshot" }>
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
@@ -751,6 +761,7 @@ export const WS_EVENTS = {
   BOT_PII: "community:bot.pii",
   BOT_IM_STATUS: "community:bot.im_status",
   MACHINE_REMOVED: "community:machine.removed",
+  MACHINE_QUOTA_UPDATED: "community:machine.quota_updated",
   BOT_MODEL_CHANGED: "community:bot.model_changed",
   BOT_AUDIT_EVENT: "community:bot.audit_event",
   BOT_RUNTIME_SNAPSHOT: "community:bot.runtime_snapshot",
