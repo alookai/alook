@@ -30,15 +30,42 @@ function newFriendshipId(): string {
   return "fr_" + nanoid();
 }
 
-/**
- * A WS payload the friend-graph queries want fanned out. The query layer can't
- * reach `broadcastToUserSafe` (web-side fanout), so it returns descriptors the
- * route relays verbatim: `broadcastToUserSafe(b.userId, b.event)`.
- */
 export type FriendshipBroadcast = { userId: string; event: CommunityWsEvent };
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function bidirectionalPair(userA: string, userB: string) {
+  return or(
+    and(eq(communityFriendship.requesterId, userA), eq(communityFriendship.addresseeId, userB)),
+    and(eq(communityFriendship.requesterId, userB), eq(communityFriendship.addresseeId, userA)),
+  );
+}
+
+function friendAcceptBroadcast(friendship: { id: string; requesterId: string }): FriendshipBroadcast {
+  return { userId: friendship.requesterId, event: { type: WS_EVENTS.FRIEND_ACCEPT, friendshipId: friendship.id } };
+}
+
+function friendRequestBroadcast(friendship: {
+  id: string;
+  requesterId: string;
+  addresseeId: string;
+  createdAt: string;
+}): FriendshipBroadcast {
+  return {
+    userId: friendship.addresseeId,
+    event: {
+      type: WS_EVENTS.FRIEND_REQUEST,
+      friendship: {
+        id: friendship.id,
+        requesterId: friendship.requesterId,
+        addresseeId: friendship.addresseeId,
+        status: "pending",
+        createdAt: friendship.createdAt,
+      },
+    },
+  };
 }
 
 // ─── Approval-card projection ────────────────────────────────────────────────
@@ -174,11 +201,55 @@ function cardContent(otherName: string, botName: string): string {
   return `${otherName} wants to be friends with ${botName}. Approve?`;
 }
 
-/**
- * Build `MESSAGE_UPDATED` broadcasts for every card referencing a
- * friendship. One event per (message, human-owner peer) — the bot peer has no
- * session, so it's skipped. Each carries the fresh per-viewer projection.
- */
+async function createApprovalCardAndBroadcast(
+  db: Database,
+  friendship: CommunityFriendshipRow,
+  ownerId: string,
+  botId: string,
+  otherId: string,
+  opts?: { skipBroadcastWhenMissingApproval?: boolean },
+) {
+  const dm = await createOrGetDM(db, { userId1: botId, userId2: ownerId });
+  const profiles = await loadProfiles(db, [botId, otherId, ownerId, friendship.addresseeId]);
+  const content = cardContent(profiles.get(otherId)?.name ?? "Someone", profiles.get(botId)?.name ?? "your bot");
+  const msg = await createMessage(db, {
+    authorKind: "bot",
+    authorId: botId,
+    channelId: dm.id,
+    content,
+    friendshipId: friendship.id,
+  });
+  const approval = projectApproval(friendship, ownerId, [botId, ownerId], profiles) ?? undefined;
+  let broadcast: FriendshipBroadcast | undefined;
+  if (approval || !opts?.skipBroadcastWhenMissingApproval) {
+    const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, ownerId, botId, approval);
+    broadcast = {
+      userId: ownerId,
+      event: {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: dm.id,
+        profiles: messageProfiles,
+        message: {
+          id: msg.id,
+          channelId: dm.id,
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          seq: msg.seq,
+          authorId: botId,
+          authorName: authorProfile.name,
+          authorAvatarVersion: authorProfile.avatarVersion,
+          content: msg.content,
+          type: "chat",
+          createdAt: msg.createdAt,
+          ...(approval ? { approval } : {}),
+        },
+      },
+    };
+  }
+  return { msg, approval, broadcast };
+}
+
 async function buildCardUpdateBroadcasts(
   db: Database,
   friendship: {
@@ -191,16 +262,14 @@ async function buildCardUpdateBroadcasts(
 ): Promise<FriendshipBroadcast[]> {
   const refs = await listMessagesReferencingFriendship(db, friendship.id);
   if (refs.length === 0) return [];
-  const allPeerIds = refs.flatMap((r) => r.peerUserIds);
   const profiles = await loadProfiles(db, [
-    ...allPeerIds,
+    ...refs.flatMap((r) => r.peerUserIds),
     friendship.requesterId,
     friendship.addresseeId,
     ...(friendship.needsOwnerApproval ? [friendship.needsOwnerApproval] : []),
   ]);
   const broadcasts: FriendshipBroadcast[] = [];
   for (const ref of refs) {
-    // The human owner peer is the non-bot participant.
     const ownerId = ref.peerUserIds.find((id) => !profiles.get(id)?.isBot);
     if (!ownerId) continue;
     const approval = projectApproval(friendship, ownerId, ref.peerUserIds, profiles);
@@ -218,10 +287,6 @@ async function buildCardUpdateBroadcasts(
   return broadcasts;
 }
 
-// Re-export from the client-safe constants module so existing
-// `queries.communityFriendship.isSelfBotFriendship` call-sites keep working
-// without any behavior change. Client-side components should import from
-// `@alook/shared` directly instead of going through `queries`.
 import {
   SELF_BOT_FRIENDSHIP_PREFIX,
   isSelfBotFriendship,
@@ -230,14 +295,6 @@ export { SELF_BOT_FRIENDSHIP_PREFIX, isSelfBotFriendship };
 
 type CommunityFriendshipRow = typeof communityFriendship.$inferSelect;
 
-/**
- * Look up any ACTIVE (pending | accepted | blocked) friendship row between two
- * users, in either direction. Terminal rows (denied / superseded) are excluded
- * — the direction-agnostic active constraint `uq_friendship_active` only covers
- * pending|accepted, and blocked is the other live relationship state, so those
- * three are the ones a fresh request must reckon with. A denied/superseded row
- * from a past attempt must NOT block a new request.
- */
 export async function findActive(
   db: Database,
   userA: string,
@@ -246,21 +303,7 @@ export async function findActive(
   const rows = await db
     .select()
     .from(communityFriendship)
-    .where(
-      and(
-        inArray(communityFriendship.status, ["pending", "accepted", "blocked"]),
-        or(
-          and(
-            eq(communityFriendship.requesterId, userA),
-            eq(communityFriendship.addresseeId, userB),
-          ),
-          and(
-            eq(communityFriendship.requesterId, userB),
-            eq(communityFriendship.addresseeId, userA),
-          ),
-        ),
-      ),
-    );
+    .where(and(inArray(communityFriendship.status, ["pending", "accepted", "blocked"]), bidirectionalPair(userA, userB)));
   return rows[0] ?? null;
 }
 
@@ -298,15 +341,6 @@ export type SendRequestOutcome =
       supersededIds: string[];
     };
 
-/**
- * Send a friend request — the single entry point for the human route AND the
- * agent route. Supersede-before-write lives here so every caller gets it
- * uniformly.
- *
- * Throws `Error("blocked")` if a blocked row exists between the pair.
- * Throws `Error("already friends")` / `Error("friend request already sent")`
- * on the UNIQUE-conflict loser branch so the route can map them to 409s.
- */
 export async function sendRequest(
   db: Database,
   data: { requesterId: string; addresseeId: string },
@@ -320,8 +354,6 @@ export async function sendRequest(
     throw new Error("blocked");
   }
 
-  // Step 2: crossover auto-accept — only when the peer's pending row has no
-  // owner gate. A bot-touched peer row still needs its gate to clear.
   if (
     existing &&
     existing.status === "pending" &&
@@ -332,73 +364,36 @@ export async function sendRequest(
     const [updated] = await db
       .update(communityFriendship)
       .set({ status: "accepted", resolvedAt: nowIso(), updatedAt: nowIso() })
-      .where(
-        and(
-          eq(communityFriendship.id, existing.id),
-          eq(communityFriendship.status, "pending"),
-        ),
-      )
+      .where(and(eq(communityFriendship.id, existing.id), eq(communityFriendship.status, "pending")))
       .returning();
     if (updated) {
-      // Notify the original requester (the peer) as if they'd been accepted,
-      // and rehydrate any DM approval card referencing this row (a J2 card that
-      // was "Approved — waiting on <addressee>" flips to "Approved").
       return {
         kind: "auto_accepted",
         friendship: updated,
         supersededIds: [],
-        broadcasts: [
-          {
-            userId: updated.requesterId,
-            event: { type: WS_EVENTS.FRIEND_ACCEPT, friendshipId: updated.id },
-          },
-          ...(await buildCardUpdateBroadcasts(db, updated)),
-        ],
+        broadcasts: [friendAcceptBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
       };
     }
-    // Lost the race — fall through to supersede+insert.
   }
 
-  // Step 4: determine the owner gate.
   const flags = await loadBotFlags(db, [data.requesterId, data.addresseeId]);
   const requester = flags.get(data.requesterId);
   const addressee = flags.get(data.addresseeId);
-  let needsOwnerApproval: string | null = null;
-  if (requester?.isBot) {
-    needsOwnerApproval = requester.ownerUserId;
-  } else if (addressee?.isBot) {
-    needsOwnerApproval = addressee.ownerUserId;
-  }
+  const needsOwnerApproval = requester?.isBot
+    ? requester.ownerUserId
+    : addressee?.isBot
+      ? addressee.ownerUserId
+      : null;
 
-  // Step 3 + 5: supersede any active pending row (either direction) and insert
-  // the fresh pending row in ONE arbiter batch. The partial unique index
-  // `uq_friendship_active` is the concurrency arbiter — a racing caller's
-  // INSERT surfaces a UNIQUE conflict.
-  const supersededIds =
-    existing && existing.status === "pending" ? [existing.id] : [];
+  const supersededIds = existing && existing.status === "pending" ? [existing.id] : [];
   const supersedeStmt = db
     .update(communityFriendship)
     .set({ status: "superseded", resolvedAt: nowIso(), updatedAt: nowIso() })
-    .where(
-      and(
-        inArray(communityFriendship.status, ["pending"]),
-        or(
-          and(
-            eq(communityFriendship.requesterId, data.requesterId),
-            eq(communityFriendship.addresseeId, data.addresseeId),
-          ),
-          and(
-            eq(communityFriendship.requesterId, data.addresseeId),
-            eq(communityFriendship.addresseeId, data.requesterId),
-          ),
-        ),
-      ),
-    );
-  const newId = newFriendshipId();
+    .where(and(inArray(communityFriendship.status, ["pending"]), bidirectionalPair(data.requesterId, data.addresseeId)));
   const insertStmt = db
     .insert(communityFriendship)
     .values({
-      id: newId,
+      id: newFriendshipId(),
       requesterId: data.requesterId,
       addresseeId: data.addresseeId,
       status: "pending",
@@ -411,73 +406,25 @@ export async function sendRequest(
   let inserted: CommunityFriendshipRow;
   try {
     const results = (await db.batch([supersedeStmt, insertStmt] as any)) as any[];
-    const rows = results[results.length - 1] as CommunityFriendshipRow[];
-    inserted = rows[0]!;
+    inserted = (results[results.length - 1] as CommunityFriendshipRow[])[0]!;
   } catch (err) {
-    // Step 6: UNIQUE-conflict loser — re-SELECT the surviving row and branch.
     const survivor = await findActive(db, data.requesterId, data.addresseeId);
-    if (survivor && isAccepted(survivor.status)) {
-      throw new Error("already friends");
-    }
-    if (survivor && survivor.status === "pending") {
-      throw new Error("friend request already sent");
-    }
+    if (survivor && isAccepted(survivor.status)) throw new Error("already friends");
+    if (survivor && survivor.status === "pending") throw new Error("friend request already sent");
     throw err;
   }
 
-  // Broadcasts for any superseded card(s) — rehydrate as "Replaced".
   const broadcasts: FriendshipBroadcast[] = [];
   for (const id of supersededIds) {
     const superseded = await getFriendship(db, id);
-    if (superseded) {
-      broadcasts.push(...(await buildCardUpdateBroadcasts(db, superseded)));
-    }
+    if (superseded) broadcasts.push(...(await buildCardUpdateBroadcasts(db, superseded)));
   }
 
-  // Step 7/8: gate → DM card + MESSAGE_CREATE to owner; else FRIEND_REQUEST.
   if (needsOwnerApproval != null) {
-    // The card lives in the gating owner's DM with THEIR bot. The bot is
-    // whichever party is the bot owned by `needsOwnerApproval`.
-    const botId =
-      requester?.isBot && requester.ownerUserId === needsOwnerApproval
-        ? data.requesterId
-        : data.addresseeId;
+    const botId = requester?.isBot && requester.ownerUserId === needsOwnerApproval ? data.requesterId : data.addresseeId;
     const otherId = botId === data.requesterId ? data.addresseeId : data.requesterId;
-    const dm = await createOrGetDM(db, { userId1: botId, userId2: needsOwnerApproval });
-    const profiles = await loadProfiles(db, [botId, otherId, needsOwnerApproval, inserted.addresseeId]);
-    const botP = profiles.get(botId);
-    const otherP = profiles.get(otherId);
-    const content = cardContent(otherP?.name ?? "Someone", botP?.name ?? "your bot");
-    const msg = await createMessage(db, {
-      authorKind: "bot",
-      authorId: botId,
-      channelId: dm.id,
-      content,
-      friendshipId: inserted.id,
-    });
-    const approval =
-      projectApproval(inserted, needsOwnerApproval, [botId, needsOwnerApproval], profiles) ?? undefined;
-    const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, needsOwnerApproval, botId, approval);
-    broadcasts.push({
-      userId: needsOwnerApproval,
-      event: {
-        type: WS_EVENTS.MESSAGE_CREATE,
-        channelId: dm.id,
-        profiles: messageProfiles,
-        message: {
-          id: msg.id,
-          channelId: dm.id, replyToId: null, clientNonce: null, attachments: [],
-          seq: msg.seq,
-          authorId: botId,
-          authorName: authorProfile.name,
-          authorAvatarVersion: authorProfile.avatarVersion,
-          content: msg.content,
-          type: "chat",
-          createdAt: msg.createdAt,
-          ...(approval ? { approval } : {}),
-        },
-      },
-    });
+    const { msg, approval, broadcast } = await createApprovalCardAndBroadcast(db, inserted, needsOwnerApproval, botId, otherId);
+    if (broadcast) broadcasts.push(broadcast);
     return {
       kind: "created",
       friendship: inserted,
@@ -489,20 +436,7 @@ export async function sendRequest(
     };
   }
 
-  // No gate — ordinary human→human request.
-  broadcasts.push({
-    userId: data.addresseeId,
-    event: {
-      type: WS_EVENTS.FRIEND_REQUEST,
-      friendship: {
-        id: inserted.id,
-        requesterId: inserted.requesterId,
-        addresseeId: inserted.addresseeId,
-        status: "pending",
-        createdAt: inserted.createdAt,
-      },
-    },
-  });
+  broadcasts.push(friendRequestBroadcast(inserted));
   return { kind: "created", friendship: inserted, broadcasts, supersededIds };
 }
 
@@ -510,74 +444,56 @@ export type AcceptRequestResult =
   | { ok: false; reason: "not_pending" | "gated" }
   | { ok: true; friendship: CommunityFriendshipRow; broadcasts: FriendshipBroadcast[] };
 
-/**
- * Accept a pending request. Permitted only for the addressee on an ungated row
- * (`needsOwnerApproval IS NULL`). Returns broadcasts: FRIEND_ACCEPT to the
- * requester plus MESSAGE_UPDATED for every card referencing the row (flips a
- * J2 owner-approve card from "waiting on <addressee>" to "Approved").
- */
 export async function acceptRequest(
   db: Database,
   data: { friendshipId: string; actorId: string }
 ): Promise<AcceptRequestResult> {
   const row = await getFriendship(db, data.friendshipId);
   if (!row || row.status !== "pending") return { ok: false, reason: "not_pending" };
-  if (row.needsOwnerApproval != null) return { ok: false, reason: "gated" };
-  if (row.addresseeId !== data.actorId) return { ok: false, reason: "gated" };
+  if (row.needsOwnerApproval != null || row.addresseeId !== data.actorId) return { ok: false, reason: "gated" };
 
   assertValidFriendshipTransition("pending", "accepted");
   const rows = await db
     .update(communityFriendship)
     .set({ status: "accepted", resolvedAt: nowIso(), updatedAt: nowIso() })
-    .where(
-      and(
-        eq(communityFriendship.id, data.friendshipId),
-        eq(communityFriendship.status, "pending"),
-        isNull(communityFriendship.needsOwnerApproval),
-      ),
-    )
+    .where(and(eq(communityFriendship.id, data.friendshipId), eq(communityFriendship.status, "pending"), isNull(communityFriendship.needsOwnerApproval)))
     .returning();
   const updated = rows[0];
   if (!updated) return { ok: false, reason: "not_pending" };
 
-  const broadcasts: FriendshipBroadcast[] = [
-    {
-      userId: updated.requesterId,
-      event: { type: WS_EVENTS.FRIEND_ACCEPT, friendshipId: updated.id },
-    },
-    ...(await buildCardUpdateBroadcasts(db, updated)),
-  ];
-  return { ok: true, friendship: updated, broadcasts };
+  return {
+    ok: true,
+    friendship: updated,
+    broadcasts: [friendAcceptBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
+  };
 }
 
-/**
- * Reject a pending request (human addressee/requester tearing down). Atomic on
- * `status='pending' AND needsOwnerApproval IS NULL` — a still-gated row can't
- * be rejected directly (target-consent guardrail). Returns the denied row plus
- * the MESSAGE_UPDATED fanout for every card referencing it — symmetric with
- * `acceptRequest`, so a J2 owner-approve card flips from "waiting on
- * <addressee>" to "Denied" instead of lingering. `row` is null (broadcasts: [])
- * if the row is no longer an ungated pending row.
- */
-export async function rejectRequest(
+async function transitionPendingStatus(
   db: Database,
-  friendshipId: string
+  friendshipId: string,
+  status: "denied" | "cancelled",
+  ungatedOnly: boolean,
 ): Promise<{ row: CommunityFriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
-  assertValidFriendshipTransition("pending", "denied");
+  assertValidFriendshipTransition("pending", status);
   const rows = await db
     .update(communityFriendship)
-    .set({ status: "denied", resolvedAt: nowIso(), updatedAt: nowIso() })
-    .where(
-      and(
-        eq(communityFriendship.id, friendshipId),
-        eq(communityFriendship.status, "pending"),
-        isNull(communityFriendship.needsOwnerApproval),
-      ),
-    )
+    .set({ status, resolvedAt: nowIso(), updatedAt: nowIso() })
+    .where(and(
+      eq(communityFriendship.id, friendshipId),
+      eq(communityFriendship.status, "pending"),
+      ...(ungatedOnly ? [isNull(communityFriendship.needsOwnerApproval)] : []),
+    ))
     .returning();
   const row = rows[0] ?? null;
   if (!row) return { row: null, broadcasts: [] };
   return { row, broadcasts: await buildCardUpdateBroadcasts(db, row) };
+}
+
+export async function rejectRequest(
+  db: Database,
+  friendshipId: string
+): Promise<{ row: CommunityFriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
+  return transitionPendingStatus(db, friendshipId, "denied", true);
 }
 
 export async function removeFriend(db: Database, friendshipId: string) {
@@ -589,18 +505,10 @@ export async function removeFriend(db: Database, friendshipId: string) {
 }
 
 export type BlockOutcome = {
-  /** The fresh blocked row inserted by this call. */
   row: typeof communityFriendship.$inferSelect;
-  /** Friendship id that was deleted to make room, if any. The route uses this
-   *  to broadcast a `friend.remove` so the other side's UI stays consistent. */
   removedFriendshipId: string | null;
-  /** MESSAGE_UPDATED fanout for any approval card referencing a pending row
-   *  this block soft-cancelled — a gating owner's Approve/Deny card or a J2
-   *  "waiting on <addressee>" chip — so it rehydrates to a non-actionable
-   *  "cancelled" chip instead of pointing at a now-gone row. Empty when the
-   *  torn-down pending row had no card (or the block tore down nothing). */
   broadcasts: FriendshipBroadcast[];
-}
+};
 
 export async function block(
   db: Database,
@@ -612,8 +520,6 @@ export async function block(
   const broadcasts: FriendshipBroadcast[] = [];
   if (existing) {
     if (isBlockedStatus(existing.status)) {
-      // Already blocked — keep it idempotent; just refresh `updatedAt` so
-      // anyone re-issuing the block sees a current timestamp.
       const rows = await db
         .update(communityFriendship)
         .set({ updatedAt: new Date().toISOString() })
@@ -622,14 +528,6 @@ export async function block(
       return { row: rows[0]!, removedFriendshipId: null, broadcasts: [] };
     }
     if (existing.status === "pending") {
-      // A pending row may carry a live approval card in the owner's DM — an
-      // actionable Approve/Deny (gated), or a non-actionable "Approved —
-      // waiting on <addressee>" chip after a J2 owner-approve (ungated, still
-      // pending). Soft-cancel it (terminal, so it leaves the
-      // `uq_friendship_active` predicate and the blocked row inserts cleanly)
-      // and rehydrate the card to a "cancelled" chip, rather than hard-deleting
-      // and orphaning it. Mirrors the withdraw path (cancelPendingRequest);
-      // buildCardUpdateBroadcasts returns [] when no card references the row.
       const rows = await db
         .update(communityFriendship)
         .set({ status: "cancelled", resolvedAt: nowIso(), updatedAt: nowIso() })
@@ -638,13 +536,7 @@ export async function block(
       const cancelled = rows[0];
       if (cancelled) broadcasts.push(...(await buildCardUpdateBroadcasts(db, cancelled)));
     } else {
-      // Accepted: no owner card to preserve. Wipe the row so the blocker's row
-      // is the single source of truth instead of leaving a hybrid
-      // status='blocked' entry whose requester/addressee ordering may not match
-      // the blocker. Tell the route to broadcast friend.remove.
-      await db
-        .delete(communityFriendship)
-        .where(eq(communityFriendship.id, existing.id));
+      await db.delete(communityFriendship).where(eq(communityFriendship.id, existing.id));
       removedFriendshipId = existing.id;
     }
   }
@@ -667,22 +559,11 @@ export async function unblock(
 ) {
   const rows = await db
     .delete(communityFriendship)
-    .where(
-      and(
-        eq(communityFriendship.status, "blocked"),
-        eq(communityFriendship.blockerId, data.blockerId),
-        or(
-          and(
-            eq(communityFriendship.requesterId, data.blockerId),
-            eq(communityFriendship.addresseeId, data.targetId)
-          ),
-          and(
-            eq(communityFriendship.requesterId, data.targetId),
-            eq(communityFriendship.addresseeId, data.blockerId)
-          )
-        )
-      )
-    )
+    .where(and(
+      eq(communityFriendship.status, "blocked"),
+      eq(communityFriendship.blockerId, data.blockerId),
+      bidirectionalPair(data.blockerId, data.targetId),
+    ))
     .returning();
   return rows[0] ?? null;
 }
@@ -699,39 +580,31 @@ export async function listFriends(db: Database, userId: string) {
     statusEmoji: communityUserProfile.statusEmoji,
     statusText: communityUserProfile.statusText,
   };
-  const asRequesterQuery = db
-    .select(friendSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(and(eq(communityFriendship.requesterId, userId), eq(communityFriendship.status, "accepted"), isNull(user.deletedAt)));
-  const asAddresseeQuery = db
-    .select(friendSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(and(eq(communityFriendship.addresseeId, userId), eq(communityFriendship.status, "accepted"), isNull(user.deletedAt)));
-  const ownBotsQuery = db
-    .select({
-      botUserId: user.id,
-      botName: user.name,
-      botEmail: user.email,
-      botImage: user.image,
-      botAvatarVersion: user.avatarVersion,
-      botDiscriminator: user.discriminator,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
-    .from(user)
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(user.ownerUserId, userId),
-        eq(user.isBot, true),
-        isNull(user.deletedAt)
-      )
-    );
-  const [asRequester, asAddressee, ownBots] = await runBatch(db, [asRequesterQuery, asAddresseeQuery, ownBotsQuery]);
+  const sideQuery = (selfCol: typeof communityFriendship.requesterId | typeof communityFriendship.addresseeId, peerCol: typeof communityFriendship.requesterId | typeof communityFriendship.addresseeId) =>
+    db
+      .select(friendSelect)
+      .from(communityFriendship)
+      .innerJoin(user, eq(user.id, peerCol))
+      .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+      .where(and(eq(selfCol, userId), eq(communityFriendship.status, "accepted"), isNull(user.deletedAt)));
+  const [asRequester, asAddressee, ownBots] = await runBatch(db, [
+    sideQuery(communityFriendship.requesterId, communityFriendship.addresseeId),
+    sideQuery(communityFriendship.addresseeId, communityFriendship.requesterId),
+    db
+      .select({
+        botUserId: user.id,
+        botName: user.name,
+        botEmail: user.email,
+        botImage: user.image,
+        botAvatarVersion: user.avatarVersion,
+        botDiscriminator: user.discriminator,
+        statusEmoji: communityUserProfile.statusEmoji,
+        statusText: communityUserProfile.statusText,
+      })
+      .from(user)
+      .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+      .where(and(eq(user.ownerUserId, userId), eq(user.isBot, true), isNull(user.deletedAt))),
+  ]);
   const ownBotRows = ownBots.map((b) => ({
     id: SELF_BOT_FRIENDSHIP_PREFIX + b.botUserId,
     friendUserId: b.botUserId,
@@ -747,49 +620,19 @@ export async function listFriends(db: Database, userId: string) {
   return [...asRequester, ...asAddressee, ...ownBotRows];
 }
 
-/**
- * Ids-only variant of `listFriends` — no name/email/image columns. Used on
- * hot paths that only need "who is this user's friend" (WS presence
- * fan-out via `ws-durable.ts`'s `getPresenceAudience`, and the
- * `/friends/presence` bulk-check route).
- *
- * DOES include the owner↔own-bot implicit friendship (same rule as
- * `areFriends`/`listFriends` — no real `communityFriendship` row exists for
- * the pair, but they act like friends everywhere), because both real
- * callers are presence checks and a bot's presence is meaningless without
- * its owner in the audience. An earlier revision deliberately excluded
- * these rows here (to match `listFriends`' "no join" cost-saving, not
- * realizing that trimmed the whole reason a bot's owner needs to be in this
- * list) — that's what caused a bot's owner to never learn about its own
- * presence.
- */
 export async function getFriendUserIds(db: Database, userId: string): Promise<string[]> {
   const [rows, selfBotRows] = await Promise.all([
     db
-      .select({
-        requesterId: communityFriendship.requesterId,
-        addresseeId: communityFriendship.addresseeId,
-      })
+      .select({ requesterId: communityFriendship.requesterId, addresseeId: communityFriendship.addresseeId })
       .from(communityFriendship)
-      .where(
-        and(
-          eq(communityFriendship.status, "accepted"),
-          or(
-            eq(communityFriendship.requesterId, userId),
-            eq(communityFriendship.addresseeId, userId),
-          ),
-        ),
-      ),
+      .where(and(
+        eq(communityFriendship.status, "accepted"),
+        or(eq(communityFriendship.requesterId, userId), eq(communityFriendship.addresseeId, userId)),
+      )),
     db
       .select({ id: user.id, ownerUserId: user.ownerUserId })
       .from(user)
-      .where(
-        and(
-          eq(user.id, userId),
-          eq(user.isBot, true),
-          isNull(user.deletedAt)
-        )
-      )
+      .where(and(eq(user.id, userId), eq(user.isBot, true), isNull(user.deletedAt)))
       .union(
         db
           .select({ id: sql<string>`${user.id}`, ownerUserId: sql<string | null>`${user.ownerUserId}` })
@@ -802,69 +645,36 @@ export async function getFriendUserIds(db: Database, userId: string): Promise<st
     .map((r) => (r.id === userId ? r.ownerUserId : r.id))
     .filter((id): id is string => !!id);
 
-  // Filter out any side of the implicit friendship whose OWNER is
-  // soft-deleted. The `selfBotRows` query already skips soft-deleted
-  // BOT rows via `isNull(user.deletedAt)`, but a bot's owner may be
-  // soft-deleted while the bot itself lives on. Without this second
-  // filter, `getPresenceAudience(botId)` would keep including the
-  // tombstoned owner's id forever — every presence flip would fire a
-  // DO fetch to a dead account for the life of the binding.
   const otherSideIds = selfBotIds.filter((id) => id !== userId);
-  if (otherSideIds.length === 0) {
-    return [...new Set([...friendIds, ...selfBotIds])];
-  }
-  const liveIds = jsonTextSet(db, [...new Set(otherSideIds)]);
+  if (otherSideIds.length === 0) return [...new Set([...friendIds, ...selfBotIds])];
   const liveOthers = await db
     .select({ id: user.id })
     .from(user)
-    .where(and(inArray(user.id, liveIds), isNull(user.deletedAt)));
+    .where(and(inArray(user.id, jsonTextSet(db, [...new Set(otherSideIds)])), isNull(user.deletedAt)));
   const liveOtherSet = new Set(liveOthers.map((r) => r.id));
-  const liveSelfBotIds = selfBotIds.filter((id) => liveOtherSet.has(id));
-  return [...new Set([...friendIds, ...liveSelfBotIds])];
+  return [...new Set([...friendIds, ...selfBotIds.filter((id) => liveOtherSet.has(id))])];
 }
 
-/**
- * Are two users in an `accepted` friendship? Direction-agnostic. Used by the
- * bot-server-add flow (friend-of-bot path) and DM peer allow-list.
- */
 export async function areFriends(
   db: Database,
   userA: string,
   userB: string
 ): Promise<boolean> {
-  const selfBotQuery = db
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
+  const [selfBotRows, rows] = await runBatch(db, [
+    db
+      .select({ id: user.id })
+      .from(user)
+      .where(and(
         eq(user.isBot, true),
-        or(
-          and(eq(user.id, userA), eq(user.ownerUserId, userB)),
-          and(eq(user.id, userB), eq(user.ownerUserId, userA))
-        )
-      )
-    )
-    .limit(1);
-  const rowsQuery = db
-    .select({ id: communityFriendship.id })
-    .from(communityFriendship)
-    .where(
-      and(
-        eq(communityFriendship.status, "accepted"),
-        or(
-          and(
-            eq(communityFriendship.requesterId, userA),
-            eq(communityFriendship.addresseeId, userB)
-          ),
-          and(
-            eq(communityFriendship.requesterId, userB),
-            eq(communityFriendship.addresseeId, userA)
-          )
-        )
-      )
-    )
-    .limit(1);
-  const [selfBotRows, rows] = await runBatch(db, [selfBotQuery, rowsQuery]);
+        or(and(eq(user.id, userA), eq(user.ownerUserId, userB)), and(eq(user.id, userB), eq(user.ownerUserId, userA))),
+      ))
+      .limit(1),
+    db
+      .select({ id: communityFriendship.id })
+      .from(communityFriendship)
+      .where(and(eq(communityFriendship.status, "accepted"), bidirectionalPair(userA, userB)))
+      .limit(1),
+  ]);
   return selfBotRows.length > 0 || rows.length > 0;
 }
 
@@ -884,21 +694,7 @@ export async function isBlocked(
   const rows = await db
     .select()
     .from(communityFriendship)
-    .where(
-      and(
-        eq(communityFriendship.status, "blocked"),
-        or(
-          and(
-            eq(communityFriendship.requesterId, userId1),
-            eq(communityFriendship.addresseeId, userId2)
-          ),
-          and(
-            eq(communityFriendship.requesterId, userId2),
-            eq(communityFriendship.addresseeId, userId1)
-          )
-        )
-      )
-    );
+    .where(and(eq(communityFriendship.status, "blocked"), bidirectionalPair(userId1, userId2)));
   return rows.length > 0;
 }
 
@@ -910,17 +706,16 @@ export async function listBlocked(db: Database, userId: string) {
     blockedImage: user.image,
     blockedAvatarVersion: user.avatarVersion,
   };
-  const asRequesterQuery = db
-    .select(blockedSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-    .where(and(eq(communityFriendship.requesterId, userId), eq(communityFriendship.status, "blocked"), eq(communityFriendship.blockerId, userId)));
-  const asAddresseeQuery = db
-    .select(blockedSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .where(and(eq(communityFriendship.addresseeId, userId), eq(communityFriendship.status, "blocked"), eq(communityFriendship.blockerId, userId)));
-  const [asRequester, asAddressee] = await runBatch(db, [asRequesterQuery, asAddresseeQuery]);
+  const sideQuery = (selfCol: typeof communityFriendship.requesterId | typeof communityFriendship.addresseeId, peerCol: typeof communityFriendship.requesterId | typeof communityFriendship.addresseeId) =>
+    db
+      .select(blockedSelect)
+      .from(communityFriendship)
+      .innerJoin(user, eq(user.id, peerCol))
+      .where(and(eq(selfCol, userId), eq(communityFriendship.status, "blocked"), eq(communityFriendship.blockerId, userId)));
+  const [asRequester, asAddressee] = await runBatch(db, [
+    sideQuery(communityFriendship.requesterId, communityFriendship.addresseeId),
+    sideQuery(communityFriendship.addresseeId, communityFriendship.requesterId),
+  ]);
   return [...asRequester, ...asAddressee];
 }
 
@@ -1084,21 +879,12 @@ export type OwnerDecisionResult =
   | { ok: false; reason: "forbidden" | "already_resolved" }
   | { ok: true; friendship: CommunityFriendshipRow; broadcasts: FriendshipBroadcast[] };
 
-/**
- * The bot owner approves or denies a gated friendship row via a DM card.
- * One function owns all four cases: deny plus the three approval sub-cases.
- *
- * Auth: `actorId` must equal the row's current `needsOwnerApproval` (else
- * forbidden). Compare-and-set on `status='pending' AND needsOwnerApproval=?`
- * so a decision racing a concurrent supersede finds zero rows → already_resolved.
- */
 export async function ownerDecideOnRow(
   db: Database,
   data: { friendshipId: string; actorId: string; decision: "approve" | "deny" }
 ): Promise<OwnerDecisionResult> {
   const row = await getFriendship(db, data.friendshipId);
   if (!row) return { ok: false, reason: "already_resolved" };
-  // Auth precedes CAS — a prior gating owner (gate already walked) gets 403.
   if (row.needsOwnerApproval !== data.actorId) return { ok: false, reason: "forbidden" };
 
   const flags = await loadBotFlags(db, [row.requesterId, row.addresseeId]);
@@ -1113,64 +899,23 @@ export async function ownerDecideOnRow(
       needsOwnerApproval: null,
     });
     if (!updated) return { ok: false, reason: "already_resolved" };
-    // Silent deny — only the deciding owner's card updates; no requester push.
     return { ok: true, friendship: updated, broadcasts: await buildCardUpdateBroadcasts(db, updated) };
   }
 
-  // approve
   if (requesterIsBot && addresseeIsBot) {
-    // J3 — two-hop.
     if (row.requesterId && flags.get(row.requesterId)?.ownerUserId === data.actorId) {
-      // First hop: walk the gate to the addressee bot's owner + write a fresh
-      // card in that owner's DM with their bot.
-      const updated = await casTransition(db, data.friendshipId, data.actorId, {
-        needsOwnerApproval: addresseeOwner,
-      });
+      const updated = await casTransition(db, data.friendshipId, data.actorId, { needsOwnerApproval: addresseeOwner });
       if (!updated) return { ok: false, reason: "already_resolved" };
       const broadcasts: FriendshipBroadcast[] = [];
       if (addresseeOwner) {
-        const dm = await createOrGetDM(db, { userId1: row.addresseeId, userId2: addresseeOwner });
-        const profiles = await loadProfiles(db, [row.addresseeId, row.requesterId, addresseeOwner]);
-        const botP = profiles.get(row.addresseeId);
-        const otherP = profiles.get(row.requesterId);
-        const content = cardContent(otherP?.name ?? "Someone", botP?.name ?? "your bot");
-        const msg = await createMessage(db, {
-          authorKind: "bot",
-          authorId: row.addresseeId,
-          channelId: dm.id,
-          content,
-          friendshipId: updated.id,
+        const { broadcast } = await createApprovalCardAndBroadcast(db, updated, addresseeOwner, row.addresseeId, row.requesterId, {
+          skipBroadcastWhenMissingApproval: true,
         });
-        const approval = projectApproval(updated, addresseeOwner, [row.addresseeId, addresseeOwner], profiles);
-        if (approval) {
-          const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, addresseeOwner, row.addresseeId, approval);
-          broadcasts.push({
-            userId: addresseeOwner,
-            event: {
-              type: WS_EVENTS.MESSAGE_CREATE,
-              channelId: dm.id,
-              profiles: messageProfiles,
-              message: {
-                id: msg.id,
-                channelId: dm.id, replyToId: null, clientNonce: null, attachments: [],
-                seq: msg.seq,
-                authorId: row.addresseeId,
-                authorName: authorProfile.name,
-                authorAvatarVersion: authorProfile.avatarVersion,
-                content: msg.content,
-                type: "chat",
-                createdAt: msg.createdAt,
-                approval,
-              },
-            },
-          });
-        }
+        if (broadcast) broadcasts.push(broadcast);
       }
-      // Rehydrate the first-hop card as "waiting on <target owner>".
       broadcasts.push(...(await buildCardUpdateBroadcasts(db, updated)));
       return { ok: true, friendship: updated, broadcasts };
     }
-    // Second hop (actor is the addressee bot's owner): accept, no FRIEND_ACCEPT.
     const updated = await casTransition(db, data.friendshipId, data.actorId, {
       status: "accepted",
       resolvedAt: nowIso(),
@@ -1181,51 +926,28 @@ export async function ownerDecideOnRow(
   }
 
   if (requesterIsBot && !addresseeIsBot) {
-    // J2 — unlock outbound intent; row stays pending, human addressee accepts next.
-    const updated = await casTransition(db, data.friendshipId, data.actorId, {
-      needsOwnerApproval: null,
-    });
+    const updated = await casTransition(db, data.friendshipId, data.actorId, { needsOwnerApproval: null });
     if (!updated) return { ok: false, reason: "already_resolved" };
-    const broadcasts: FriendshipBroadcast[] = [
-      {
-        userId: row.addresseeId,
-        event: {
-          type: WS_EVENTS.FRIEND_REQUEST,
-          friendship: {
-            id: updated.id,
-            requesterId: updated.requesterId,
-            addresseeId: updated.addresseeId,
-            status: "pending",
-            createdAt: updated.createdAt,
-          },
-        },
-      },
-      ...(await buildCardUpdateBroadcasts(db, updated)),
-    ];
-    return { ok: true, friendship: updated, broadcasts };
+    return {
+      ok: true,
+      friendship: updated,
+      broadcasts: [friendRequestBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
+    };
   }
 
-  // J1 — requester is human, addressee is bot: accept outright.
   const updated = await casTransition(db, data.friendshipId, data.actorId, {
     status: "accepted",
     resolvedAt: nowIso(),
     needsOwnerApproval: null,
   });
   if (!updated) return { ok: false, reason: "already_resolved" };
-  const broadcasts: FriendshipBroadcast[] = [
-    {
-      userId: updated.requesterId,
-      event: { type: WS_EVENTS.FRIEND_ACCEPT, friendshipId: updated.id },
-    },
-    ...(await buildCardUpdateBroadcasts(db, updated)),
-  ];
-  return { ok: true, friendship: updated, broadcasts };
+  return {
+    ok: true,
+    friendship: updated,
+    broadcasts: [friendAcceptBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
+  };
 }
 
-/**
- * Compare-and-set update gated on `id=? AND status='pending' AND
- * needsOwnerApproval=actorId`. Returns the updated row or null (race lost).
- */
 async function casTransition(
   db: Database,
   friendshipId: string,
@@ -1236,52 +958,25 @@ async function casTransition(
     needsOwnerApproval: string | null;
   }>
 ): Promise<CommunityFriendshipRow | null> {
-  if (set.status !== undefined) {
-    assertValidFriendshipTransition("pending", set.status);
-  }
+  if (set.status !== undefined) assertValidFriendshipTransition("pending", set.status);
   const rows = await db
     .update(communityFriendship)
     .set({ ...set, updatedAt: nowIso() })
-    .where(
-      and(
-        eq(communityFriendship.id, friendshipId),
-        eq(communityFriendship.status, "pending"),
-        eq(communityFriendship.needsOwnerApproval, actorId),
-      ),
-    )
+    .where(and(
+      eq(communityFriendship.id, friendshipId),
+      eq(communityFriendship.status, "pending"),
+      eq(communityFriendship.needsOwnerApproval, actorId),
+    ))
     .returning();
   return rows[0] ?? null;
 }
 
-/**
- * Requester withdraws a still-pending request: mark the row 'cancelled' (a
- * terminal state, distinct from 'superseded') instead of hard-deleting it, and
- * return the MESSAGE_UPDATED fanout for every card referencing it so a
- * gating owner's Approve/Deny card rehydrates to a non-actionable "cancelled"
- * chip without a refetch. No-op (row: null, broadcasts: []) on a non-pending or
- * missing row.
- */
 export async function cancelPendingRequest(
   db: Database,
   friendshipId: string
 ): Promise<{ row: CommunityFriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
-  assertValidFriendshipTransition("pending", "cancelled");
-  const rows = await db
-    .update(communityFriendship)
-    .set({ status: "cancelled", resolvedAt: nowIso(), updatedAt: nowIso() })
-    .where(
-      and(
-        eq(communityFriendship.id, friendshipId),
-        eq(communityFriendship.status, "pending"),
-      ),
-    )
-    .returning();
-  const row = rows[0] ?? null;
-  if (!row) return { row: null, broadcasts: [] };
-  return { row, broadcasts: await buildCardUpdateBroadcasts(db, row) };
+  return transitionPendingStatus(db, friendshipId, "cancelled", false);
 }
-
-// ─── Sibling-bot auto-friendship ─────────────────────────────────────────────
 
 export async function ensureNewSiblingBotFriendships(db: Database, ownerId: string, newBotIds: readonly string[]) {
   if (!newBotIds.length) return;
@@ -1311,19 +1006,6 @@ export type EnsureSiblingResult =
   | { blocked: true }
   | { blocked: false; friendshipId: string; wasCreated: boolean };
 
-/**
- * Direction-agnostic, idempotent accepted-friendship between two sibling bots
- * that share one owner.
- *
- * Precondition (programmer-error guard, throws): both users are bots sharing an
- * owner. Then: SELECT any existing row; blocked → sentinel; accepted → return
- * its id; none → INSERT accepted (ON CONFLICT DO NOTHING against
- * uq_friendship_active) then SELECT the survivor. Siblings never have pending
- * rows, so there is no pending branch.
- *
- * Do NOT route this through a pending→accepted promotion path — for siblings
- * that would mask the "never pending" invariant.
- */
 export async function ensureSiblingBotFriendship(
   db: Database,
   data: { botA: string; botB: string }
@@ -1331,68 +1013,45 @@ export async function ensureSiblingBotFriendship(
   const flags = await loadBotFlags(db, [data.botA, data.botB]);
   const a = flags.get(data.botA);
   const b = flags.get(data.botB);
-  if (
-    !a?.isBot ||
-    !b?.isBot ||
-    !a.ownerUserId ||
-    a.ownerUserId !== b.ownerUserId
-  ) {
+  if (!a?.isBot || !b?.isBot || !a.ownerUserId || a.ownerUserId !== b.ownerUserId) {
     throw new Error("ensureSiblingBotFriendship: parties must be sibling bots");
   }
 
   const existing = await findActive(db, data.botA, data.botB);
   if (existing) {
-    if (isBlockedStatus(existing.status)) return { blocked: true };
-    // accepted (pending is impossible for siblings)
-    return { blocked: false, friendshipId: existing.id, wasCreated: false };
+    return isBlockedStatus(existing.status)
+      ? { blocked: true }
+      : { blocked: false, friendshipId: existing.id, wasCreated: false };
   }
 
-  const newId = newFriendshipId();
-  const inserted = await db
-    .insert(communityFriendship)
-    .values({
-      id: newId,
-      requesterId: data.botA,
-      addresseeId: data.botB,
-      status: "accepted",
-      needsOwnerApproval: null,
-      resolvedAt: nowIso(),
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-    })
-    .onConflictDoNothing()
-    .returning();
-
-  if (inserted[0]) {
-    return { blocked: false, friendshipId: inserted[0].id, wasCreated: true };
+  let fallbackId = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const id = newFriendshipId();
+    if (attempt === 0) fallbackId = id;
+    const inserted = await db
+      .insert(communityFriendship)
+      .values({
+        id,
+        requesterId: data.botA,
+        addresseeId: data.botB,
+        status: "accepted",
+        needsOwnerApproval: null,
+        resolvedAt: nowIso(),
+        createdAt: nowIso(),
+        updatedAt: nowIso(),
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (inserted[0]) return { blocked: false, friendshipId: inserted[0].id, wasCreated: true };
+    const survivor = await findActive(db, data.botA, data.botB);
+    if (survivor) {
+      return isBlockedStatus(survivor.status)
+        ? { blocked: true }
+        : { blocked: false, friendshipId: survivor.id, wasCreated: false };
+    }
   }
-  // Lost the race to a concurrent racer — re-SELECT the survivor.
-  const survivor = await findActive(db, data.botA, data.botB);
-  if (survivor && isBlockedStatus(survivor.status)) return { blocked: true };
-  if (survivor) return { blocked: false, friendshipId: survivor.id, wasCreated: false };
-  // Extremely unlikely — the conflicting row was terminal-ized between INSERT
-  // and SELECT. Retry the insert once.
-  const retry = await db
-    .insert(communityFriendship)
-    .values({
-      id: newFriendshipId(),
-      requesterId: data.botA,
-      addresseeId: data.botB,
-      status: "accepted",
-      needsOwnerApproval: null,
-      resolvedAt: nowIso(),
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (retry[0]) return { blocked: false, friendshipId: retry[0].id, wasCreated: true };
-  const s2 = await findActive(db, data.botA, data.botB);
-  if (s2 && isBlockedStatus(s2.status)) return { blocked: true };
-  return { blocked: false, friendshipId: s2?.id ?? newId, wasCreated: false };
+  return { blocked: false, friendshipId: fallbackId, wasCreated: false };
 }
-
-// ─── Agent friend list ───────────────────────────────────────────────────────
 
 export type AgentFriendPeerRow = {
   friendshipId: string;
@@ -1412,13 +1071,6 @@ export type AgentFriendBuckets = {
   pendingIncoming: AgentFriendPeerRow[];
 };
 
-/**
- * The three friend buckets for a bot. `accepted` = every accepted row the bot
- * participates in (peer projected). `pendingOutgoing` = requesterId=bot AND
- * pending (any gate). `pendingIncoming` = addresseeId=bot AND pending AND
- * needsOwnerApproval IS NULL (target-consent guardrail for bot addressees).
- * No `isBot` is ever projected. Peer profile fields are joined for the CLI card.
- */
 export async function listAgentFriends(
   db: Database,
   botUserId: string
@@ -1434,61 +1086,29 @@ export async function listAgentFriends(
     statusEmoji: communityUserProfile.statusEmoji,
     statusText: communityUserProfile.statusText,
   } as const;
+  const bucketQuery = (
+    selfCol: typeof communityFriendship.requesterId | typeof communityFriendship.addresseeId,
+    peerCol: typeof communityFriendship.requesterId | typeof communityFriendship.addresseeId,
+    status: "accepted" | "pending",
+    ungatedOnly = false,
+  ) =>
+    db
+      .select(peerSelect)
+      .from(communityFriendship)
+      .innerJoin(user, eq(user.id, peerCol))
+      .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+      .where(and(
+        eq(selfCol, botUserId),
+        eq(communityFriendship.status, status),
+        ...(ungatedOnly ? [isNull(communityFriendship.needsOwnerApproval)] : []),
+        isNull(user.deletedAt),
+      ));
 
-  const acceptedAsRequesterQuery = db
-    .select(peerSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(communityFriendship.requesterId, botUserId),
-        eq(communityFriendship.status, "accepted"),
-        isNull(user.deletedAt)
-      )
-    );
-  const acceptedAsAddresseeQuery = db
-    .select(peerSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(communityFriendship.addresseeId, botUserId),
-        eq(communityFriendship.status, "accepted"),
-        isNull(user.deletedAt)
-      )
-    );
-  const pendingOutgoingQuery = db
-    .select(peerSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(communityFriendship.requesterId, botUserId),
-        eq(communityFriendship.status, "pending"),
-        isNull(user.deletedAt)
-      )
-    );
-  const pendingIncomingQuery = db
-    .select(peerSelect)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(communityFriendship.addresseeId, botUserId),
-        eq(communityFriendship.status, "pending"),
-        isNull(communityFriendship.needsOwnerApproval),
-        isNull(user.deletedAt)
-      )
-    );
   const [acceptedAsRequester, acceptedAsAddressee, pendingOutgoing, pendingIncoming] = await runBatch(db, [
-    acceptedAsRequesterQuery,
-    acceptedAsAddresseeQuery,
-    pendingOutgoingQuery,
-    pendingIncomingQuery,
+    bucketQuery(communityFriendship.requesterId, communityFriendship.addresseeId, "accepted"),
+    bucketQuery(communityFriendship.addresseeId, communityFriendship.requesterId, "accepted"),
+    bucketQuery(communityFriendship.requesterId, communityFriendship.addresseeId, "pending"),
+    bucketQuery(communityFriendship.addresseeId, communityFriendship.requesterId, "pending", true),
   ]);
 
   return {
