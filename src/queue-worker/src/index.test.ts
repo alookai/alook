@@ -489,26 +489,31 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(msgB.ack).not.toHaveBeenCalled()
   })
 
-  it("shares a botWakeBatchContext across multi-bot wake batches while isolating per-message retry/ack", async () => {
-    const msgA = makeMessage({ ...botWake, botUserId: "bot-a" })
-    const msgB = makeMessage({ ...botWake, botUserId: "bot-b" })
+  it("shares a botWakeBatchContext only across multi-bot same-message tasks while isolating single-bot messages", async () => {
+    const msgA = makeMessage({ ...botWake, messageId: "msg-shared", botUserId: "bot-a" })
+    const msgB = makeMessage({ ...botWake, messageId: "msg-shared", botUserId: "bot-b" })
+    const msgSolo = makeMessage({ ...botWake, messageId: "msg-solo", botUserId: "bot-a" })
     mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
       if (task.botUserId === "bot-b") throw new Error("machine_2 offline 503")
     })
 
     await handler.queue(
-      { queue: "alook-queue", messages: [msgA, msgB] } as never,
+      { queue: "alook-queue", messages: [msgA, msgB, msgSolo] } as never,
       env,
     )
 
-    expect(mockExecuteQueueTask).toHaveBeenCalledTimes(2)
+    expect(mockExecuteQueueTask).toHaveBeenCalledTimes(3)
     const ctxA = mockExecuteQueueTask.mock.calls[0]?.[4]?.botWakeBatchContext
     const ctxB = mockExecuteQueueTask.mock.calls[1]?.[4]?.botWakeBatchContext
+    const ctxSolo = mockExecuteQueueTask.mock.calls[2]?.[4]?.botWakeBatchContext
     expect(ctxA).toBeDefined()
     expect(ctxA).toBe(ctxB)
+    expect(ctxSolo).toBeUndefined()
     expect(msgA.ack).toHaveBeenCalledTimes(1)
     expect(msgA.retry).not.toHaveBeenCalled()
     expect(msgB.retry).toHaveBeenCalledTimes(1)
     expect(msgB.ack).not.toHaveBeenCalled()
+    expect(msgSolo.ack).toHaveBeenCalledTimes(1)
+    expect(msgSolo.retry).not.toHaveBeenCalled()
   })
 })

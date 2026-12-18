@@ -183,8 +183,15 @@ export default {
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
-    const botWakeBatchContext = botWakeEntries.length > 1
-      ? createUnreadWakeBatchContext(db, env, botWakeEntries.map((e) => e.task), waitUntil ? { waitUntil } : undefined)
+    const botWakeCounts = new Map<string, number>()
+    for (const { task } of botWakeEntries) {
+      botWakeCounts.set(task.messageId, (botWakeCounts.get(task.messageId) ?? 0) + 1)
+    }
+    const batchableWakeTasks = botWakeEntries
+      .filter(({ task }) => (botWakeCounts.get(task.messageId) ?? 0) > 1)
+      .map(({ task }) => task)
+    const botWakeBatchContext = batchableWakeTasks.length > 0
+      ? createUnreadWakeBatchContext(db, env, batchableWakeTasks, waitUntil ? { waitUntil } : undefined)
       : undefined
     const mobilePushCounts = new Map<string, number>()
     const mobilePushTasks: MobilePushQueueTaskV1[] = []
@@ -204,7 +211,9 @@ export default {
         const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
           ? mobilePushBatchContext
           : undefined
-        const wakeCtx = task.kind === "bot-wake" ? botWakeBatchContext : undefined
+        const wakeCtx = task.kind === "bot-wake" && (botWakeCounts.get(task.messageId) ?? 0) > 1
+          ? botWakeBatchContext
+          : undefined
         const opts = waitUntil || batchCtx || wakeCtx
           ? {
               ...(waitUntil ? { waitUntil } : {}),

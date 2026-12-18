@@ -687,7 +687,6 @@ type WakeCandidate = {
 };
 
 const BOT_WAKE_COLUMNS = {
-  id: user.id,
   name: user.name,
   discriminator: user.discriminator,
   ownerUserId: user.ownerUserId,
@@ -700,8 +699,7 @@ const BOT_WAKE_COLUMNS = {
   runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
 };
 
-function toWakeBotFields<TName extends string | null>(r: {
-  id: string;
+function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
   name: TName;
   discriminator: string;
   ownerUserId: string | null;
@@ -712,7 +710,7 @@ function toWakeBotFields<TName extends string | null>(r: {
   runtimeConfigRevision: number | null;
 }) {
   return {
-    botUserId: r.id,
+    botUserId,
     name: r.name,
     discriminator: r.discriminator,
     ownerUserId: r.ownerUserId ?? null,
@@ -738,6 +736,7 @@ export async function findWakeCandidates(
 
   const rows = await db
     .select({
+      botUserId: user.id,
       ...BOT_WAKE_COLUMNS,
       instruction: communityUserProfile.aboutMe,
       lastReadSeq: communityReadState.lastReadSeq,
@@ -755,7 +754,7 @@ export async function findWakeCandidates(
 
   return rows
     .filter((r) => r.isBot && r.deletedAt === null && (r.lastReadSeq ?? 0) < opts.newSeq)
-    .map((r) => ({ ...toWakeBotFields(r), instruction: r.instruction ?? "" }));
+    .map((r) => ({ ...toWakeBotFields(r.botUserId, r), instruction: r.instruction ?? "" }));
 }
 
 export type BotWakeContext =
@@ -784,7 +783,7 @@ export async function getBotWakeContexts(
   const result = new Map<string, BotWakeContext>(uniqueIds.map((id) => [id, { state: "bot_missing" }]));
   if (uniqueIds.length === 0) return result;
   const rows = await db
-    .select({ ...BOT_WAKE_COLUMNS, isActive: communityBotBinding.isActive })
+    .select({ id: user.id, ...BOT_WAKE_COLUMNS, isActive: communityBotBinding.isActive })
     .from(user)
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
     .where(uniqueIds.length === 1 ? eq(user.id, uniqueIds[0]!) : inArray(user.id, jsonTextSet(db, uniqueIds)))
@@ -794,7 +793,7 @@ export async function getBotWakeContexts(
     if (r.deletedAt) result.set(r.id, { state: "bot_deleted" });
     else if (!r.machineId || !r.runtime) result.set(r.id, { state: "bot_unbound" });
     else if (!r.isActive) result.set(r.id, { state: "bot_inactive" });
-    else result.set(r.id, { state: "ready", ...toWakeBotFields({ ...r, machineId: r.machineId, runtime: r.runtime }) });
+    else result.set(r.id, { state: "ready", ...toWakeBotFields(r.id, { ...r, machineId: r.machineId, runtime: r.runtime }) });
   }
   return result;
 }
