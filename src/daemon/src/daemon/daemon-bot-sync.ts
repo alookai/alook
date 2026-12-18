@@ -245,10 +245,11 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         const removedEpoch = (enrollEpochs.get(cmd.botId) ?? 0) + 1;
         enrollEpochs.set(cmd.botId, removedEpoch);
         log.debug("bot:removed", { botId: cmd.botId, ...(cmd.reason ? { reason: cmd.reason } : {}) });
+        const deleteManagedDir = cmd.reason === "deleted" && Boolean(deps.removeManagedBotDirectory);
         const stopWork = Promise.resolve(
-          manager?.stop(cmd.botId, cmd.reason === "deleted" ? { awaitPendingSpawn: true } : undefined),
+          manager?.stop(cmd.botId, deleteManagedDir ? { awaitPendingSpawn: true, throwOnStopFailure: true } : undefined),
         );
-        if (cmd.reason === "deleted" && deps.removeManagedBotDirectory) {
+        if (deleteManagedDir) {
           void Promise.all([stopWork, clonesWipe]).then(
             () => {
               if (deps.isStopping() || botsById.has(cmd.botId) || enrollEpochs.get(cmd.botId) !== removedEpoch) return;

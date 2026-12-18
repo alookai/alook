@@ -298,7 +298,7 @@ export async function switchModel(
 export async function stopAgent(
   host: ManagerRuntimeHost,
   agentId: string,
-  opts?: { awaitPendingSpawn?: boolean },
+  opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean },
 ): Promise<void> {
   if (host.opts.onAgentTeardown) {
     await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
@@ -326,7 +326,9 @@ export async function stopAgent(
   if (owner) owner.terminationSemantics = "owner_request";
   host.abortCurrentTurn(agentId, "requested_stop");
   const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
-  if (receipt?.status === "failed") throw new Error("Agent session stop failed", { cause: receipt.error });
+  if (opts?.throwOnStopFailure && receipt?.status === "failed") {
+    throw new Error("Agent session stop failed", { cause: receipt.error });
+  }
   if (host.sessions.get(agentId) === session) host.sessions.delete(agentId);
 }
 

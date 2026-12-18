@@ -4928,6 +4928,38 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     });
   }
 
+  it("resolves default stop() on failed receipt (no unhandledRejection) and rejects only with throwOnStopFailure", async () => {
+    const failedReceipt = {
+      status: "failed" as const,
+      requestId: "stop-fail",
+      error: { category: "process" as const, code: "stop_failed", message: "still alive", retryable: true },
+    };
+    const s1 = b1Session([]);
+    s1.stop = vi.fn(async () => failedReceipt);
+    const { mgr: mgr1 } = b1Manager({ sessions: [s1] });
+    mgr1.deliver("a1", { seq: 1, text: "active" });
+    await Promise.resolve();
+    const rejections: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { rejections.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      void mgr1.stop("a1");
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+      expect(mgr1.hasLiveSession("a1")).toBe(false);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+
+    const s2 = b1Session([]);
+    s2.stop = vi.fn(async () => failedReceipt);
+    const { mgr: mgr2 } = b1Manager({ sessions: [s2] });
+    mgr2.deliver("a1", { seq: 1, text: "active" });
+    await Promise.resolve();
+    await expect(mgr2.stop("a1", { throwOnStopFailure: true })).rejects.toThrow("Agent session stop failed");
+    expect(mgr2.hasLiveSession("a1")).toBe(true);
+  });
+
   it("shutdown joins a session cleanup that was already stopping", async () => {
     const session = b1Session([]);
     let finishCleanup!: (result: AgentSessionResult) => void;
