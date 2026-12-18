@@ -434,3 +434,192 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await info.attach("retired-callback-receipts.json", { body: JSON.stringify({ replay, oldNewStatus: deliveredNew.status(),
     oldNewCutoff: retiredEntry.newBoundary.afterSeq, newBefore, newAfter: await waitForCommittedGeometry(root), readBefore }, null, 2), contentType: "application/json" })
 })
+
+test("resizing viewport width preserves mounted message image previews without skeleton flash or reload", async ({ caseActors }) => {
+  test.setTimeout(120_000)
+  const actors = await caseActors(["alice", "bob"])
+  const stamp = Date.now()
+  const serverId = await actors.seed.seedServer("alice", `Image resize continuity ${stamp}`)
+  await actors.seed.seedJoinServer("alice", "bob", serverId)
+  const channelId = await actors.seed.seedChannel("alice", serverId, `image-resize-${stamp}`)
+  await actors.seedHistory(
+    channelId,
+    Array.from({ length: 48 }, (_, index) => ({
+      author: index % 2 === 0 ? "alice" : "bob",
+      content: `history line ${index}\n\nsecond paragraph ${index} with enough text to wrap cleanly across desktop widths\n\nthird paragraph ${index}\n\nfourth paragraph ${index}`,
+    })),
+  )
+
+  const { page } = await actors.asUser("alice")
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+
+  const uploaded = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
+    headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+    multipart: {
+      file: {
+        name: "resize-stability.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      },
+    },
+  }))
+  expect(uploaded.status()).toBe(200)
+  const imageAttachment = await uploaded.json() as { id: string }
+
+  const posted = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+    headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+    data: { content: "Tail image preview stability check", attachments: [imageAttachment.id] },
+  }))
+  expect(posted.status()).toBe(201)
+  const imageMessage = await posted.json() as { message: { id: string } }
+
+  const root = page.getByTestId(tid.messageScroller)
+  await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
+  await expect(page.getByTestId(tid.message(imageMessage.message.id))).toBeVisible({ timeout: 20_000 })
+
+  // Scroll through upper virtualized history and back to the tail so unmounted
+  // prefix rows above the viewport hold real measured heights in TanStack's cache.
+  await root.evaluate((scroller) => {
+    scroller.scrollTop = Math.max(0, Math.floor((scroller.scrollHeight - scroller.clientHeight) * 0.35))
+    scroller.dispatchEvent(new Event("scroll"))
+  })
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await root.evaluate((scroller) => {
+    scroller.scrollTop = scroller.scrollHeight
+    scroller.dispatchEvent(new Event("scroll"))
+  })
+  await waitForStableTail(root, "image-resize-tail-ready")
+
+  const imgTestId = tid.messageImage(imageMessage.message.id, 0)
+  const image = page.getByTestId(imgTestId)
+  await expect(image).toBeVisible({ timeout: 20_000 })
+  await expect(image).toHaveAttribute("data-remote-image-state", "ready")
+  await expect.poll(() => image.evaluate((el) => {
+    const img = el as HTMLImageElement
+    return { complete: img.complete, naturalWidth: img.naturalWidth }
+  })).toMatchObject({ complete: true, naturalWidth: 1 })
+
+  const duplicateImageRequests: string[] = []
+  const onRequest = (request: { url: () => string }) => {
+    const url = request.url()
+    if (url.includes(`/api/community/channels/${channelId}/attachments/${imageAttachment.id}`)) {
+      duplicateImageRequests.push(url)
+    }
+  }
+  page.on("request", onRequest)
+
+  try {
+    await root.evaluate((scroller, { messageId, imageTestId }) => {
+      const messageEl = scroller.querySelector<HTMLElement>(`[data-msg-id="${messageId}"]`)
+      const initialImg = scroller.querySelector<HTMLImageElement>(`[data-testid="${imageTestId}"]`)
+      if (!messageEl || !initialImg) {
+        throw new Error("Expected mounted tail image preview before starting resize probe")
+      }
+      const probe = {
+        initialImg,
+        imgRemovedCount: 0,
+        imgAddedCount: 0,
+        placeholderCount: 0,
+        pendingStateCount: 0,
+        observer: null as MutationObserver | null,
+      }
+      const matchesSelector = (node: Node, selector: string) =>
+        node instanceof Element && (node.matches(selector) || node.querySelector(selector) !== null)
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === "childList") {
+            for (const removed of record.removedNodes) {
+              if (removed === initialImg || (removed instanceof Element && removed.contains(initialImg))) {
+                probe.imgRemovedCount += 1
+              }
+            }
+            for (const added of record.addedNodes) {
+              const insideTargetMessage = (record.target instanceof Element && record.target.closest(`[data-msg-id="${messageId}"]`) !== null)
+                || matchesSelector(added, `[data-msg-id="${messageId}"]`)
+              if (matchesSelector(added, `img[data-testid="${imageTestId}"]`)) {
+                probe.imgAddedCount += 1
+              }
+              if (insideTargetMessage && matchesSelector(added, "[data-remote-image-placeholder]")) {
+                probe.placeholderCount += 1
+              }
+              if (insideTargetMessage && matchesSelector(added, '[data-remote-image-state="pending"]')) {
+                probe.pendingStateCount += 1
+              }
+            }
+          } else if (record.type === "attributes" && record.target instanceof Element) {
+            const target = record.target
+            if (
+              target.getAttribute("data-remote-image-state") === "pending"
+              && (target === initialImg || target.contains(initialImg) || target.closest(`[data-msg-id="${messageId}"]`) !== null)
+            ) {
+              probe.pendingStateCount += 1
+            }
+          }
+        }
+      })
+      observer.observe(scroller, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-remote-image-state", "data-remote-image-placeholder"],
+      })
+      probe.observer = observer
+      ;(window as typeof window & { __imageResizeProbe?: typeof probe }).__imageResizeProbe = probe
+    }, { messageId: imageMessage.message.id, imageTestId: imgTestId })
+
+    for (const width of [1180, 1020, 880, 720, 1200]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      }))
+    }
+
+    const result = await root.evaluate((scroller, imageTestId) => {
+      const win = window as typeof window & {
+        __imageResizeProbe?: {
+          initialImg: HTMLImageElement
+          imgRemovedCount: number
+          imgAddedCount: number
+          placeholderCount: number
+          pendingStateCount: number
+          observer: MutationObserver | null
+        }
+      }
+      const probe = win.__imageResizeProbe
+      if (!probe) throw new Error("Missing resize probe")
+      probe.observer?.disconnect()
+      delete win.__imageResizeProbe
+      const currentImg = scroller.querySelector<HTMLImageElement>(`[data-testid="${imageTestId}"]`)
+      return {
+        sameElement: currentImg === probe.initialImg,
+        connected: Boolean(currentImg?.isConnected),
+        complete: Boolean(currentImg?.complete),
+        naturalWidth: currentImg?.naturalWidth ?? 0,
+        state: currentImg?.getAttribute("data-remote-image-state") ?? null,
+        imgRemovedCount: probe.imgRemovedCount,
+        imgAddedCount: probe.imgAddedCount,
+        placeholderCount: probe.placeholderCount,
+        pendingStateCount: probe.pendingStateCount,
+      }
+    }, imgTestId)
+
+    expect(result).toEqual({
+      sameElement: true,
+      connected: true,
+      complete: true,
+      naturalWidth: 1,
+      state: "ready",
+      imgRemovedCount: 0,
+      imgAddedCount: 0,
+      placeholderCount: 0,
+      pendingStateCount: 0,
+    })
+    expect(duplicateImageRequests).toEqual([])
+  } finally {
+    page.off("request", onRequest)
+  }
+})

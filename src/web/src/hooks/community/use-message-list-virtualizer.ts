@@ -172,16 +172,14 @@ export function useMessageListVirtualizer({
       && hasCachedTailMessage(items, heightCache, scopeKey, scopeObserved.widthBucket),
     [heightCache, hasInitialPositionTarget, items, scopeKey, scopeObserved.exact, scopeObserved.hasObserved, scopeObserved.widthBucket],
   )
-  const warmDeferFrames: 0 | 1 | 2 = !compactOverscan
+  const shouldDeferWarmOverscan = !compactOverscan
     && typeof window !== "undefined"
     && window.innerWidth > 0
     && (window.innerWidth < 640 || hasWarmTailCache)
-    ? 2
-    : 0
-  const { stage: warmOverscanStage } = useAnimationFrameStage(scopeKey, Math.max(1, warmDeferFrames), !compactOverscan, warmDeferFrames === 0)
+  const { stage: warmOverscanStage } = useAnimationFrameStage(scopeKey, 2, !compactOverscan, !shouldDeferWarmOverscan)
   const warmSwitchOverscanReady = compactOverscan
     ? compactInitialRowLimit === null
-    : warmOverscanStage >= Math.max(1, warmDeferFrames)
+    : (!shouldDeferWarmOverscan || warmOverscanStage >= 2)
   // On warm tail mounts with a verified viewport rect, defer attaching
   // scrollElement by one frame so `_willUpdate()` skips synchronous reads.
   const [scrollElementAttached, setScrollElementAttached] = useState(() => !(deferWarmScrollAttach && hasWarmTailCache))
@@ -695,7 +693,10 @@ export function useMessageListVirtualizer({
               const isFarOffscreen = Boolean(m && (m.end <= scrollOffset! - 260 || m.start >= scrollOffset! + observedRect!.height + 80))
               if (cached !== undefined && cached > 0) size = cached
               else if ((!isFirstRowBatchForScope && idx >= prevItemsRef.current.length) || isFarOffscreen) {
-                size = heightCacheRef.current.resolveItemSize(scopeKeyRef.current, item, widthBucket)
+                const existingMeasured = isFarOffscreen ? virtualizer.itemSizeCache.get(item.key) : undefined
+                size = existingMeasured !== undefined && existingMeasured > 0
+                  ? existingMeasured
+                  : heightCacheRef.current.resolveItemSize(scopeKeyRef.current, item, widthBucket)
                 estimatedNodes.add(node)
               }
             }
