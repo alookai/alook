@@ -1,12 +1,19 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
+import { ChannelUnreadIndicator } from "@/components/community/channels/sidebar/channel-unread-indicator"
 import { tid } from "@/lib/community/testids"
 import { RailIcon } from "./rail-icon"
 import { RailIndicator } from "./rail-indicator"
 
 function markup(props: Parameters<typeof RailIndicator>[0]) {
   return renderToStaticMarkup(createElement(RailIndicator, props))
+}
+
+function classTokens(html: string): string[] {
+  const match = /\bclass="([^"]+)"/.exec(html)
+  expect(match?.[1]).toBeTruthy()
+  return match![1].trim().split(/\s+/)
 }
 
 describe("RailIndicator", () => {
@@ -21,7 +28,14 @@ describe("RailIndicator", () => {
     expect(html).toContain("w-1")
     expect(html).toContain("bg-foreground")
     expect(html).toContain("rounded-r-full")
+    expect(html).toContain("inset-y-0")
+    expect(html).toContain("my-auto")
+    expect(html).toContain("transition-opacity")
     expect(html).toContain("duration-150")
+    expect(html).toContain("motion-reduce:transition-none")
+    expect(html).not.toContain("-translate-y-1/2")
+    expect(html).not.toContain("top-1/2")
+    expect(html).not.toContain("transition-[height]")
     expect(html).toContain('data-slot="community-server-rail-indicator"')
     if (!props.active) {
       expect(html).toContain("group-hover:h-5")
@@ -87,5 +101,31 @@ describe("RailIndicator", () => {
     expect(html).toContain("text-muted-foreground")
     expect(html).not.toContain("bg-secondary")
     expect(html).toContain("rounded-[20px]")
+  })
+
+  it("keeps both RailIndicator and ChannelUnreadIndicator on integer centering and GPU-only opacity transitions", () => {
+    const samples = [
+      markup({ active: true, unread: true }),
+      markup({ active: false, unread: true }),
+      markup({ active: false, unread: false }),
+      markup({ active: true, unread: true, hidden: true }),
+      renderToStaticMarkup(createElement(ChannelUnreadIndicator, { visible: true })),
+      renderToStaticMarkup(createElement(ChannelUnreadIndicator, { visible: true, dot: true })),
+      renderToStaticMarkup(createElement(ChannelUnreadIndicator, { visible: false })),
+      renderToStaticMarkup(createElement(ChannelUnreadIndicator, { visible: true, hidden: true })),
+    ]
+
+    for (const html of samples) {
+      const tokens = classTokens(html)
+      expect(tokens).toContain("inset-y-0")
+      expect(tokens).toContain("my-auto")
+      expect(tokens).toContain("transition-opacity")
+      expect(tokens).toContain("duration-150")
+      expect(tokens).toContain("motion-reduce:transition-none")
+      expect(tokens).not.toContain("-translate-y-1/2")
+      expect(tokens).not.toContain("top-1/2")
+      expect(tokens).not.toContain("transition-[height]")
+      expect(tokens).not.toContain("transition")
+    }
   })
 })

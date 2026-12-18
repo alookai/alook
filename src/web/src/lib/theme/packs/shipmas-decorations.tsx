@@ -1,6 +1,6 @@
 "use client"
 
-import type { CSSProperties } from "react"
+import { memo, type CSSProperties } from "react"
 import { IconButton } from "@/components/ui/icon-button"
 import shipmas from "@/components/brand/shipmas.module.css"
 import {
@@ -115,7 +115,7 @@ function bulbAnimationStyle(mode: ShipmasLightMode, index: number): CSSPropertie
  * - Radial tungsten sunburst rays, snowfall specks, diamond stars (✦), and
  *   bottom gold marquee pin-lights (▪)
  */
-export function ShipmasSidebarBackdrop() {
+export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
   const { lightMode } = useShipmasInteractiveState()
   const cx = 144
   const cy = 635
@@ -282,7 +282,7 @@ export function ShipmasSidebarBackdrop() {
       </svg>
     </div>
   )
-}
+})
 
 /**
  * Compact Shipmas Easter egg footer controls mounted in normal flex flow below
@@ -335,7 +335,7 @@ export function ShipmasSidebarControls() {
  * - On-demand GPU snowfall burst (4.6s, pointer-events: none) triggered by the
  *   "❄ Snow" stamp or festive chat messages (🎄 / shipmas / merry christmas)
  */
-export function ShipmasMainBackdrop() {
+export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
   const { lightMode, snowActive, snowBurstId } = useShipmasInteractiveState()
 
   return (
@@ -461,7 +461,7 @@ export function ShipmasMainBackdrop() {
       )}
     </div>
   )
-}
+})
 
 const INVITE_FAIRY_BULBS: readonly FairyBulb[] = [
   { cx: 120, cy: 26, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-inv-amber", label: "Amber" },

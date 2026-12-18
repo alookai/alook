@@ -185,7 +185,6 @@ export const alookConfig = defineUiPerfCheckConfig({
     legacyNonCompositedTransitionClasses: [
       'src/web/src/components/community/settings/create-server-dialog.tsx::transition-[box-shadow,filter]',
       'src/web/src/components/community/shell/rail/rail-icon.tsx::transition-[color,background-color,border-radius,box-shadow,transform]',
-      'src/web/src/components/community/shell/rail/rail-indicator.tsx::transition-[height]',
       'src/web/src/components/community/shell/rail/server-rail.tsx::transition-[color,background-color,border-color,box-shadow,transform]',
       'src/web/src/components/ui/slider.tsx::transition-[color,box-shadow]',
       'src/web/src/components/ui/toast.tsx::[transition:transform_300ms_cubic-bezier(0.2,0.8,0.2,1),opacity_200ms,height_150ms]',

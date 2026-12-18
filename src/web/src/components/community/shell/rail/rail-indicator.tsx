@@ -22,7 +22,7 @@ export function RailIndicator({
       data-active={presentation.active ? "true" : undefined}
       data-idle={!presentation.active && !presentation.showDot ? "true" : undefined}
       className={[
-        "absolute left-0 top-1/2 w-1 -translate-y-1/2 rounded-r-full bg-foreground transition-[height] duration-150",
+        "pointer-events-none absolute left-0 inset-y-0 my-auto w-1 rounded-r-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none",
         hidden
           ? "h-0 opacity-0"
           : presentation.active

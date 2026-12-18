@@ -134,6 +134,11 @@
   background-color: transparent;
 }
 
+.theme [data-theme-decoration="shipmas-sidebar"] {
+  contain: strict;
+  transform: translateZ(0);
+}
+
 /* Reserve right gutter for the 10px overlay scrollbar + 3px vermilion shadow
    so selected channel rows never overlap the scrollbar thumb. */
 .theme aside[data-alook="channel-sidebar"] [data-slot="scroll-area-viewport"] {
