@@ -194,14 +194,16 @@ function LandingReleaseHeatmap({
 
   return (
     <div className={heatmapStyles.heatmap} data-testid="landing-release-heatmap">
-      <div className={heatmapStyles.header}>
-        <p className={heatmapStyles.headline}>
-          <span className={heatmapStyles.total}>{windowData.totalReleases}</span>
-          <span className={heatmapStyles.totalLabel}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" style={{ marginBottom: 10 }}>
+        <p className="m-0 inline-flex items-baseline text-foreground" style={{ gap: 6 }}>
+          <span className="leading-none tabular-nums" style={{ fontSize: "1.375rem", fontWeight: 800, letterSpacing: "-0.03em" }}>
+            {windowData.totalReleases}
+          </span>
+          <span className="text-sm font-medium leading-tight text-muted-foreground">
             {windowData.totalReleases === 1 ? "release" : "releases"} in {days} days
           </span>
         </p>
-        <span className={heatmapStyles.activeStat}>
+        <span className="whitespace-nowrap font-mono text-xs leading-tight tabular-nums text-muted-foreground">
           {windowData.activeDays} active {windowData.activeDays === 1 ? "day" : "days"}
         </span>
       </div>
@@ -238,10 +240,10 @@ function LandingReleaseHeatmap({
           })}
         </div>
       </div>
-      <div className={heatmapStyles.legendRow} aria-hidden="true">
-        <span className={heatmapStyles.legend}>
+      <div className="mt-2 flex justify-end font-mono text-xs leading-tight text-muted-foreground" style={{ marginTop: 9 }} aria-hidden="true">
+        <span className="inline-flex items-center whitespace-nowrap" style={{ gap: 5 }}>
           <span>Less</span>
-          <span className={heatmapStyles.swatches}>
+          <span className="inline-flex items-center" style={{ gap: 3 }}>
             <span className={heatmapStyles.swatch} data-level="0" />
             <span className={heatmapStyles.swatch} data-level="1" />
             <span className={heatmapStyles.swatch} data-level="2" />
@@ -336,10 +338,10 @@ export function LandingReleaseSection({
           <div className="min-w-0 lg:col-span-7">
             {selectedDate ? (
               <div key={selectedDate} className={heatmapStyles.slidePane} data-testid="landing-release-day-panel">
-                <div className={heatmapStyles.dayBar}>
-                  <div className={heatmapStyles.dayHeading}>
-                    <span className={heatmapStyles.dayTitle}>{selectedLabel}</span>
-                    <span className={heatmapStyles.dayCount}>
+                <div className="flex min-h-8 items-center justify-between gap-3" style={{ marginBottom: 10 }}>
+                  <div className="inline-flex min-w-0 items-baseline gap-2">
+                    <span className="font-bold tracking-tight text-foreground" style={{ fontSize: "0.9375rem" }}>{selectedLabel}</span>
+                    <span className="font-mono tabular-nums text-muted-foreground" style={{ fontSize: "0.78125rem" }}>
                       {selectedEntries.length === 0
                         ? "No releases"
                         : `${selectedEntries.length} ${selectedEntries.length === 1 ? "release" : "releases"}`}
@@ -347,7 +349,10 @@ export function LandingReleaseSection({
                   </div>
                   <button
                     type="button"
-                    className={heatmapStyles.backButton}
+                    className={cn(
+                      heatmapStyles.backButton,
+                      "inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent px-1 font-semibold whitespace-nowrap underline-offset-4 transition-colors",
+                    )}
                     data-testid="landing-release-back-latest"
                     onClick={() => handleSelectDate(null)}
                   >
@@ -359,7 +364,9 @@ export function LandingReleaseSection({
                     {selectedEntries.map((entry) => <ReleaseRow key={entry.version} entry={entry} />)}
                   </ul>
                 ) : (
-                  <p className={heatmapStyles.emptyDay}>No releases shipped on {selectedLabel}.</p>
+                  <p className="border-y border-border/70 leading-relaxed text-muted-foreground" style={{ padding: "28px 4px", fontSize: "0.9375rem" }}>
+                    No releases shipped on {selectedLabel}.
+                  </p>
                 )}
               </div>
             ) : (
