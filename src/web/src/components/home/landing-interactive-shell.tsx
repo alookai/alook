@@ -5,7 +5,7 @@ import dynamic from "next/dynamic"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { MAX_GROUP_DM_MEMBERS, messagePreviewText, type NotifLevel, type WorkThreadSummary } from "@alook/shared"
+import { messagePreviewText, type NotifLevel, type WorkThreadSummary } from "@alook/shared"
 import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
@@ -22,8 +22,7 @@ import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { DmHero } from "@/components/community/channels/dm/dm-hero"
-import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
-import { Badge } from "@/components/ui/badge"
+import { GroupDmHeader, GroupDmHero } from "@/components/community/channels/dm/group-dm-chrome"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { Composer } from "@/components/community/messages/composer/composer"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
@@ -42,7 +41,6 @@ import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
-import { tid } from "@/lib/community/testids"
 import { buildActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
@@ -60,7 +58,7 @@ import { LandingShellBotAnnotation } from "./landing-shell-bot-annotation"
 import { LandingWorkspaceSkeleton } from "./landing-workspace-skeleton"
 import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider, resolveServerThemeScope, useShellThemeScope } from "@/lib/theme/theme-scope"
-import styles from "./landing-interactive-shell.module.css"
+import styles from "./landing-interactive-demo-frame.module.css"
 
 const WorkspaceHome = dynamic(() => import("./landing-workspace-home").then((module) => module.WorkspaceHome), {
   loading: () => <LandingWorkspaceSkeleton />,
@@ -336,29 +334,17 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     </main>
   </>
 
+  const groupDmChrome = {
+    displayName: dm.name,
+    memberCount: groupMemberCount,
+    memberPreviews: dm.memberPreviews ?? [],
+    rightPanel: membersOpen ? ("members" as const) : null,
+    toggleRightPanel: () => setMembersOpen((open) => !open),
+  }
+
   const conversationView = <>
     {isGroupDm ? (
-      <ChannelHeader
-        channel={dm.name}
-        kind="text"
-        leadingIcon={<GroupDmAvatar members={dm.memberPreviews ?? []} size={24} />}
-        badge={(
-          <Badge
-            variant="secondary"
-            data-testid={tid.groupDmHeaderCount}
-            className="tabular-nums text-muted-foreground"
-          >
-            {groupMemberCount} / {MAX_GROUP_DM_MEMBERS}
-          </Badge>
-        )}
-        rightPanel={membersOpen ? "members" : null}
-        onToggle={() => setMembersOpen((open) => !open)}
-        mobileBack={() => setSurface("list")}
-        tools={{ threads: false, pinned: false, members: true }}
-        noServerDefaultNotif
-        notifLevel={notification}
-        onSetNotifLevel={setNotification}
-      />
+      <GroupDmHeader group={groupDmChrome} notifLevel={notification === "Use Server Default" ? "All Messages" : notification} onSetNotifLevel={setNotification} onBack={() => setSurface("list")} showThreadsTool={false} />
     ) : direct ? (
       <DmHeader dm={dm} titleAs="div" onBack={() => setSurface("list")} />
     ) : (
@@ -367,17 +353,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     <main data-slot="community-conversation-surface" className={`${styles.messageSurface} flex min-h-0 flex-1 flex-col`}>
       <ConversationFooterSlotProvider>
         <MessageList key={conversation} channel={direct ? dm.name : channel?.name ?? "general"} variant={direct ? "dm" : "channel"} messages={allRows} typingUsers={conversation === "demo-general" ? ["Alli"] : []}
-          hero={isGroupDm ? (
-            <div className="mb-4 flex flex-col items-start gap-2.5">
-              <GroupDmAvatar members={dm.memberPreviews ?? []} size={56} />
-              <div>
-                <h2 className="font-heading text-2xl font-medium tracking-tight text-foreground">{dm.name}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Temporary group chat · {groupMemberCount} / {MAX_GROUP_DM_MEMBERS} members.
-                </p>
-              </div>
-            </div>
-          ) : direct ? <DmHero dm={dm} onOpenProfile={openProfile} /> : undefined}
+          hero={isGroupDm ? <GroupDmHero group={groupDmChrome} /> : direct ? <DmHero dm={dm} onOpenProfile={openProfile} /> : undefined}
           newDividerBefore={DEMO_UNREADS[conversation] ? DEMO_MESSAGES[conversation].at(-DEMO_UNREADS[conversation])?.id : undefined} initialPositionMessageId={pending ? allRows[0]?.id : undefined} historyStartKnown
           onScrollRoot={setScrollRoot} unreadCount={pending} onJumpToPresent={catchUp} presentVersion={presentVersion} localSubmitVersion={submitVersion} viewerUserId="demo-gus"
           onOpenProfile={openProfile} onOpenThread={(id) => setThread(allRows.find((row) => row.id === id) ?? null)} onCreateThread={(id) => setThread(allRows.find((row) => row.id === id) ?? null)}

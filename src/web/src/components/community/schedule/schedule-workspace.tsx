@@ -467,6 +467,7 @@ export function ScheduleWorkspace({
             occurrences={filteredOccurrences}
             selectedOccurrenceKey={selectedOccurrenceKey}
             onSelectOccurrence={(item) => setSelectedOccurrenceKey(item.occurrenceKey)}
+            motionStyles={styles}
             loadingSkeleton={<ScheduleAgendaInlineSkeleton />}
             emptyState={(
               <ScheduleEmptyCatalog

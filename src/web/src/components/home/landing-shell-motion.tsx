@@ -3,15 +3,8 @@
 import "@/app/community-preview.css"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-} from "react"
+import dynamic from "next/dynamic"
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createPortal } from "react-dom"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
@@ -66,8 +59,9 @@ import {
 import styles from "./landing-shell-motion.module.css"
 import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
-import { AutomationScene, ChatAppsScene, SchedulesScene } from "./landing-tier1-scenes"
 import { useLandingMotionPlayback } from "./use-landing-motion-playback"
+
+const LazyLandingTier1Scene = dynamic(() => import("./landing-tier1-scenes"), { ssr: false })
 
 const SERVERS: NavigationServer[] = [
   { id: "gus", name: "Gus", initial: "G", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
@@ -925,17 +919,17 @@ function PrototypeSceneContent({ scene, snapshot, machineIntroDescription, overv
   if (scene === "provider") return <ProviderScene snapshot={snapshot} />
   if (scene === "spaces") return <SpacesScene snapshot={snapshot} />
   if (scene === "identity") return <IdentityScene snapshot={snapshot} />
-  const tier1Props = {
-    snapshot,
-    dm: DMS[0],
-    composer: <PrototypeComposer snapshot={snapshot} target="agent-setup-composer" placeholder="Message @Alli" />,
-    renderSheet: (label: string, open: boolean, children: ReactNode) => (
-      <PrototypeSheet label={label} open={open}>{children}</PrototypeSheet>
-    ),
+  if (scene === "automation" || scene === "schedules" || scene === "chat-apps") {
+    return (
+      <LazyLandingTier1Scene
+        scene={scene}
+        snapshot={snapshot}
+        dm={DMS[0]}
+        composer={<PrototypeComposer snapshot={snapshot} target="agent-setup-composer" placeholder="Message @Alli" />}
+        renderSheet={(label, open, children) => <PrototypeSheet label={label} open={open}>{children}</PrototypeSheet>}
+      />
+    )
   }
-  if (scene === "automation") return <AutomationScene {...tier1Props} />
-  if (scene === "schedules") return <SchedulesScene snapshot={snapshot} dm={DMS[0]} composer={tier1Props.composer} />
-  if (scene === "chat-apps") return <ChatAppsScene {...tier1Props} />
   return <ContinuityScene snapshot={snapshot} />
 }
 

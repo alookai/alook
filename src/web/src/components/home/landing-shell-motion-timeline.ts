@@ -271,111 +271,57 @@ export function sceneSnapshot(scene: LandingScene, requestedBeat: number): Scene
       camera: CONTINUITY_CAMERAS[beat] ?? WIDE_CAMERA,
     }
   }
-  if (scene === "automation") {
-    return {
-      beat,
-      visibleMessages: beat === 0 ? 1 : beat === 1 ? 2 : 3,
-      composerText: "",
-      machineState: "online",
-      pairSheet: beat >= 4 ? "waiting" : "closed",
-      runtime: "claude",
-      model: null,
-      room: "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [null, tid.botTriggerApprove, null, "my-bots-shortcut", null, tid.botWebhookCard("wh-demo-ci"), null][beat] ?? null,
-      camera: WIDE_CAMERA,
-    }
-  }
-  if (scene === "schedules") {
-    return {
-      beat,
-      visibleMessages: beat === 0 ? 1 : 2,
-      composerText: "",
-      machineState: "online",
-      pairSheet: "closed",
-      runtime: "claude",
-      model: null,
-      room: "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [null, null, "schedule-shortcut", null, tid.scheduleEvent("sched-overnight-pr"), null][beat] ?? null,
-      camera: WIDE_CAMERA,
-    }
-  }
-  if (scene === "chat-apps") {
-    return {
-      beat,
-      visibleMessages: beat === 0 ? 1 : beat === 1 ? 2 : 3,
-      composerText: "",
-      machineState: "online",
-      pairSheet: beat >= 4 ? "waiting" : "closed",
-      runtime: "claude",
-      model: null,
-      room: "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [null, tid.botTriggerApprove, null, "my-bots-shortcut", null, tid.botWebhookCard("im-demo-tg"), null][beat] ?? null,
-      camera: WIDE_CAMERA,
-    }
-  }
-  if (scene === "identity") {
-    const room = beat >= 9 ? "play" : beat >= 5 ? "life" : "work"
-    return {
-      beat,
-      visibleMessages: [3, 4, 7, 8, 11, 12].includes(beat) ? 1 : 0,
-      composerText: "",
-      machineState: "online",
-      pairSheet: "closed",
-      runtime: "claude",
-      model: null,
-      room,
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [
-        null,
-        "space-server-name-work",
-        "space-channel-work",
-        "identity-message-maya",
-        "server-life",
-        "space-server-name-life",
-        "space-channel-life",
-        "identity-message-maya",
-        "server-play",
-        "space-server-name-play",
-        "space-channel-play",
-        "identity-message-maya",
-        null,
-      ][beat] ?? null,
-      camera: IDENTITY_CAMERAS[beat] ?? WIDE_CAMERA,
-    }
-  }
-  return {
+  const makeSnapshot = (overrides: Partial<SceneSnapshot>): SceneSnapshot => ({
     beat,
-    visibleMessages: beat >= 9 ? 3 : beat >= 7 ? 3 : 2,
+    visibleMessages: 0,
     composerText: "",
     machineState: "online",
     pairSheet: "closed",
     runtime: "claude",
     model: null,
+    room: "work",
+    inviteOpen: false,
+    inviteSent: false,
+    focus: null,
+    camera: WIDE_CAMERA,
+    ...overrides,
+  })
+  if (scene === "automation" || scene === "chat-apps") {
+    const cardId = scene === "automation" ? "wh-demo-ci" : "im-demo-tg"
+    return makeSnapshot({
+      visibleMessages: beat === 0 ? 1 : beat === 1 ? 2 : 3,
+      pairSheet: beat >= 4 ? "waiting" : "closed",
+      focus: [null, tid.botTriggerApprove, null, "my-bots-shortcut", null, tid.botWebhookCard(cardId), null][beat] ?? null,
+    })
+  }
+  if (scene === "schedules") {
+    return makeSnapshot({
+      visibleMessages: beat === 0 ? 1 : 2,
+      focus: [null, null, "schedule-shortcut", null, tid.scheduleEvent("sched-overnight-pr"), null][beat] ?? null,
+    })
+  }
+  if (scene === "identity") {
+    return makeSnapshot({
+      visibleMessages: [3, 4, 7, 8, 11, 12].includes(beat) ? 1 : 0,
+      room: beat >= 9 ? "play" : beat >= 5 ? "life" : "work",
+      focus: [
+        null, "space-server-name-work", "space-channel-work", "identity-message-maya",
+        "server-life", "space-server-name-life", "space-channel-life", "identity-message-maya",
+        "server-play", "space-server-name-play", "space-channel-play", "identity-message-maya", null,
+      ][beat] ?? null,
+      camera: IDENTITY_CAMERAS[beat] ?? WIDE_CAMERA,
+    })
+  }
+  return makeSnapshot({
+    visibleMessages: beat >= 7 ? 3 : 2,
     room: beat >= 9 ? "play" : beat >= 2 ? "life" : "work",
     inviteOpen: beat === 5 || beat === 6,
     inviteSent: beat >= 6,
     focus: [
-      null,
-      "server-life",
-      "space-server-name-life",
-      "space-channel-life",
-      "invite-life",
-      "invite-maya",
-      "invite-maya",
-      "space-message-maya",
-      "server-play",
-      "space-server-name-play",
-      "space-channel-play",
-      "space-message-quest",
-      null,
+      null, "server-life", "space-server-name-life", "space-channel-life",
+      "invite-life", "invite-maya", "invite-maya", "space-message-maya",
+      "server-play", "space-server-name-play", "space-channel-play", "space-message-quest", null,
     ][beat] ?? null,
     camera: SPACES_CAMERAS[beat] ?? WIDE_CAMERA,
-  }
+  })
 }

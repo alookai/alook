@@ -1491,90 +1491,59 @@ function BotWebhooksSheetContent({
                 onRetry={() => { void webhooksApi.refetch() }}
               />
             ) : (
-              <>
-                <BotTriggersListPanel
-                  botName={bot.name}
-                  activeTab={activeTab}
-                  onTabChange={(next) => {
-                    setActionError(null)
-                    setSelectedTab(next)
-                  }}
-                  imTriggers={imTriggers}
-                  webhookTriggers={webhookTriggers}
-                  atLimit={atLimit}
-                  expandedDeliveriesId={expandedDeliveriesId}
-                  togglingWebhookId={webhooksApi.togglingWebhookId}
-                  testingWebhookId={webhooksApi.testingWebhookId}
-                  onOpenCreate={(category) => {
-                    setActionError(null)
-                    setView({ kind: "choose", category })
-                  }}
-                  emptyState={(
-                    <BotTriggerProviderChooser
-                      category={activeTab}
-                      canGoBack={false}
-                      disabled={atLimit}
-                      disabledReason={
-                        atLimit
-                          ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.`
-                          : undefined
-                      }
-                      onSelect={(provider) => {
-                        setActionError(null)
-                        setView({ kind: "create", provider })
-                      }}
-                      onCancel={() => setView({ kind: "list" })}
-                    />
-                  )}
-                  renderFilterBadges={(webhook) => <BotWebhookFilterBadges webhook={webhook} />}
-                  onToggleEnabled={async (webhook, checked) => {
+              <BotTriggersListPanel
+                botName={bot.name}
+                activeTab={activeTab}
+                imTriggers={imTriggers}
+                webhookTriggers={webhookTriggers}
+                atLimit={atLimit}
+                expandedDeliveriesId={expandedDeliveriesId}
+                togglingWebhookId={webhooksApi.togglingWebhookId}
+                testingWebhookId={webhooksApi.testingWebhookId}
+                emptyState={(
+                  <BotTriggerProviderChooser
+                    category={activeTab}
+                    canGoBack={false}
+                    disabled={atLimit}
+                    disabledReason={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
+                    onSelect={(provider) => { setActionError(null); setView({ kind: "create", provider }) }}
+                    onCancel={() => setView({ kind: "list" })}
+                  />
+                )}
+                renderFilterBadges={(webhook) => <BotWebhookFilterBadges webhook={webhook} />}
+                renderHistory={(webhook) => (
+                  <TriggerHistoryPanel
+                    botId={bot.id}
+                    webhook={webhook}
+                    allowingSenderKey={webhooksApi.allowingSenderKey}
+                    onAllowSender={handleAllowSender}
+                  />
+                )}
+                actions={{
+                  onTabChange: (next) => { setActionError(null); setSelectedTab(next) },
+                  onOpenCreate: (category) => { setActionError(null); setView({ kind: "choose", category }) },
+                  onToggleEnabled: async (webhook, checked) => {
                     setActionError(null)
                     try {
                       await webhooksApi.updateWebhook(webhook.id, { enabled: checked })
                       toast.success(checked ? `${webhook.name} enabled` : `${webhook.name} paused`)
                     } catch (cause) {
-                      if (!isAbortError(cause)) {
-                        setActionError(getErrorMessage(cause, "Could not update trigger status. Try again."))
-                      }
+                      if (!isAbortError(cause)) setActionError(getErrorMessage(cause, "Could not update trigger status. Try again."))
                     }
-                  }}
-                  onSendTest={handleSendTest}
-                  onToggleDeliveries={(webhookId) =>
-                    setExpandedDeliveriesId((current) => (current === webhookId ? null : webhookId))
-                  }
-                  onEdit={(webhook) => {
-                    setActionError(null)
-                    setView({ kind: "edit", webhook })
-                  }}
-                  onOpenPair={(webhook) => {
+                  },
+                  onSendTest: handleSendTest,
+                  onToggleDeliveries: (webhookId) => setExpandedDeliveriesId((current) => (current === webhookId ? null : webhookId)),
+                  onEdit: (webhook) => { setActionError(null); setView({ kind: "edit", webhook }) },
+                  onOpenPair: (webhook) => {
                     setActionError(null)
                     setView({ kind: "pair", webhookId: webhook.id, fallbackWebhook: webhook })
-                    if (!webhook.pairingCode) {
-                      void handleRefreshPairingCode(webhook.id).catch(() => undefined)
-                    }
-                  }}
-                  onOpenQr={(webhook) => {
-                    setActionError(null)
-                    setView({ kind: "qr", webhookId: webhook.id, fallbackWebhook: webhook })
-                  }}
-                  onRotate={(webhook) => {
-                    setActionError(null)
-                    setConfirmRotate({ open: true, webhook })
-                  }}
-                  onDelete={(webhook) => {
-                    setActionError(null)
-                    setConfirmDelete({ open: true, webhook })
-                  }}
-                  renderHistory={(webhook) => (
-                    <TriggerHistoryPanel
-                      botId={bot.id}
-                      webhook={webhook}
-                      allowingSenderKey={webhooksApi.allowingSenderKey}
-                      onAllowSender={handleAllowSender}
-                    />
-                  )}
-                />
-              </>
+                    if (!webhook.pairingCode) void handleRefreshPairingCode(webhook.id).catch(() => undefined)
+                  },
+                  onOpenQr: (webhook) => { setActionError(null); setView({ kind: "qr", webhookId: webhook.id, fallbackWebhook: webhook }) },
+                  onRotate: (webhook) => { setActionError(null); setConfirmRotate({ open: true, webhook }) },
+                  onDelete: (webhook) => { setActionError(null); setConfirmDelete({ open: true, webhook }) },
+                }}
+              />
             )}
 
             {actionError ? (

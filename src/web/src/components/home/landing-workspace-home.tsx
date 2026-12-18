@@ -24,60 +24,6 @@ const DEMO_BACKENDS = ["claude", "codex-app", "codex-cli", "cursor", "grok", "op
 const DEMO_USAGE_ANCHOR_MS = Date.UTC(2026, 11, 18)
 const DAY_MS = 86_400_000
 
-function demoUsageDayKey(daysAgo: number): string {
-  const date = new Date(DEMO_USAGE_ANCHOR_MS - daysAgo * DAY_MS)
-  const year = date.getUTCFullYear()
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0")
-  const day = String(date.getUTCDate()).padStart(2, "0")
-  return `${year}-${month}-${day}`
-}
-
-function makeDemoBotUsage(
-  seed: number,
-  scale: number,
-  backendId: string,
-  model: string,
-  activeProfile: { dailyBaseMins: number; todayMins: number },
-): BotTokenUsage {
-  return {
-    capability: "supported",
-    days: Array.from({ length: 30 }, (_, index) => 29 - index).map((offset) => {
-      const period = offset === 0 ? "in_progress" as const : "closed" as const
-      if (offset > 0 && (offset + seed) % 9 === 0) {
-        return {
-          day: demoUsageDayKey(offset),
-          period,
-          metrics: { input: 0, output: 0, cache: 0, activeMs: 0 },
-        }
-      }
-      const input = Math.round((48_000 + ((offset * seed) % 195_000)) * scale)
-      const output = Math.round((12_000 + ((offset * (seed + 713)) % 52_000)) * scale)
-      const cache = Math.round((320_000 + ((offset * (seed + 9_401)) % 1_750_000)) * scale)
-      const cacheRead = Math.round(cache * 0.88)
-      const cacheWrite = cache - cacheRead
-      const activeMins = offset === 0
-        ? activeProfile.todayMins
-        : Math.round(
-            activeProfile.dailyBaseMins +
-              ((offset * (seed % 89)) % Math.max(15, Math.round(activeProfile.dailyBaseMins * 0.45))),
-          )
-      const activeMs = activeMins * 60_000
-      return {
-        day: demoUsageDayKey(offset),
-        period,
-        metrics: { input, output, cache, activeMs },
-        breakdowns: [
-          {
-            backendId,
-            model,
-            metrics: { input, output, cache, cacheRead, cacheWrite, activeMs },
-          },
-        ],
-      }
-    }),
-  }
-}
-
 const DEMO_BOT_USAGE_SPECS = [
   { name: "alli", runtime: "codex-app", model: "gpt-5.4", seed: 12_373, scale: 1.65, dailyBaseMins: 165, todayMins: 210 },
   { name: "cecilia", runtime: "claude", model: "claude-sonnet-4-6", seed: 8_419, scale: 1.35, dailyBaseMins: 128, todayMins: 155 },
@@ -86,6 +32,34 @@ const DEMO_BOT_USAGE_SPECS = [
   { name: "devin", runtime: "pi", model: "claude-haiku-4-5", seed: 3_109, scale: 0.42, dailyBaseMins: 32, todayMins: 38 },
 ] as const
 
+function makeDemoBotUsage(spec: (typeof DEMO_BOT_USAGE_SPECS)[number]): BotTokenUsage {
+  return {
+    capability: "supported",
+    days: Array.from({ length: 30 }, (_, index) => {
+      const offset = 29 - index
+      const day = new Date(DEMO_USAGE_ANCHOR_MS - offset * DAY_MS).toISOString().slice(0, 10)
+      const period = offset === 0 ? ("in_progress" as const) : ("closed" as const)
+      if (offset > 0 && (offset + spec.seed) % 9 === 0) {
+        return { day, period, metrics: { input: 0, output: 0, cache: 0, activeMs: 0 } }
+      }
+      const input = Math.round((48_000 + ((offset * spec.seed) % 195_000)) * spec.scale)
+      const output = Math.round((12_000 + ((offset * (spec.seed + 713)) % 52_000)) * spec.scale)
+      const cache = Math.round((320_000 + ((offset * (spec.seed + 9_401)) % 1_750_000)) * spec.scale)
+      const cacheRead = Math.round(cache * 0.88)
+      const activeMins = offset === 0
+        ? spec.todayMins
+        : Math.round(spec.dailyBaseMins + ((offset * (spec.seed % 89)) % Math.max(15, Math.round(spec.dailyBaseMins * 0.45))))
+      const activeMs = activeMins * 60_000
+      return {
+        day,
+        period,
+        metrics: { input, output, cache, activeMs },
+        breakdowns: [{ backendId: spec.runtime, model: spec.model, metrics: { input, output, cache, cacheRead, cacheWrite: cache - cacheRead, activeMs } }],
+      }
+    }),
+  }
+}
+
 const MACHINE: MachineSummary = {
   id: "demo-mac", hostname: "gus-macbook", displayName: "Gus’s MacBook Pro", platform: "darwin", arch: "arm64", osRelease: "25.0", daemonVersion: "0.1.56",
   status: "online", lastSeenAt: "2026-10-21T05:00:00Z", createdAt: "2026-10-01T09:00:00Z", updatedAt: "2026-10-21T05:00:00Z", availableRuntimes: DEMO_BACKENDS.map((id) => ({ id, status: "healthy" })),
@@ -93,22 +67,9 @@ const MACHINE: MachineSummary = {
 const BOTS: BotSummary[] = DEMO_BOT_USAGE_SPECS.map((spec) => {
   const profile = DEMO_PROFILES.get(`demo-${spec.name}`)!
   return {
-    id: profile.id,
-    name: profile.name!,
-    description: profile.aboutMe!,
-    image: profile.avatar!,
-    avatarVersion: 0,
-    machineId: MACHINE.id,
-    runtime: spec.runtime,
-    modelName: spec.model,
-    reasoningEffort: null,
-    runtimeConfigRevision: 1,
-    isActive: true,
-    presence: "online",
-    usage: makeDemoBotUsage(spec.seed, spec.scale, spec.runtime, spec.model, {
-      dailyBaseMins: spec.dailyBaseMins,
-      todayMins: spec.todayMins,
-    }),
+    id: profile.id, name: profile.name!, description: profile.aboutMe!, image: profile.avatar!,
+    avatarVersion: 0, machineId: MACHINE.id, runtime: spec.runtime, modelName: spec.model,
+    reasoningEffort: null, runtimeConfigRevision: 1, isActive: true, presence: "online", usage: makeDemoBotUsage(spec),
   }
 })
 const emptyOverlays = Object.fromEntries(["billing", "create", "help", "edit", "memberships", "webhooks", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"].map((key) => [key, <span key={key} />])) as BotListOverlaySlots

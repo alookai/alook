@@ -9,16 +9,25 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import { tid } from "@/lib/community/testids"
 import type { GroupDmViewController } from "./use-group-dm-view"
 
+export type GroupDmHeaderModel = Pick<
+  GroupDmViewController,
+  "displayName" | "memberCount" | "memberPreviews" | "rightPanel" | "toggleRightPanel"
+> & Partial<
+  Pick<GroupDmViewController, "rawName" | "onRename" | "onLeave" | "isCreator" | "isLastHumanCreator" | "onDissolve">
+>
+
 export function GroupDmHeader({
   group,
   notifLevel,
   onSetNotifLevel,
   onBack,
+  showThreadsTool = true,
 }: {
-  group: GroupDmViewController
+  group: GroupDmHeaderModel
   notifLevel: NotifLevel
   onSetNotifLevel: (level: NotifLevel) => void
   onBack: () => void
+  showThreadsTool?: boolean
 }) {
   return (
     <ChannelHeader
@@ -36,7 +45,7 @@ export function GroupDmHeader({
       )}
       rightPanel={group.rightPanel}
       onToggle={group.toggleRightPanel}
-      tools={{ threads: true, pinned: false, members: true }}
+      tools={{ threads: showThreadsTool, pinned: false, members: true }}
       mobileBack={onBack}
       noServerDefaultNotif
       notifLevel={notifLevel}
@@ -44,7 +53,7 @@ export function GroupDmHeader({
         if (level === USE_SERVER_DEFAULT) return
         onSetNotifLevel(level)
       }}
-      allowFreeformRename
+      allowFreeformRename={Boolean(group.onRename)}
       renameValue={group.rawName ?? ""}
       renameTitle="Rename Group"
       onRename={group.onRename}
@@ -60,7 +69,11 @@ export function GroupDmHeader({
   )
 }
 
-export function GroupDmHero({ group }: { group: GroupDmViewController }) {
+export function GroupDmHero({
+  group,
+}: {
+  group: Pick<GroupDmViewController, "displayName" | "memberCount" | "memberPreviews">
+}) {
   return (
     <div className="mb-4 flex flex-col items-start gap-2.5">
       <GroupDmAvatar members={group.memberPreviews} size={56} />

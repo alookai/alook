@@ -16,7 +16,6 @@ import type {
   ScheduleRecurrenceSummary,
   ScheduleSourceMessageView,
 } from "./schedule-types"
-import styles from "./schedule-agenda.module.css"
 
 const SCHEDULE_BADGE_CLASS = "py-0.5 text-[11px] leading-4"
 
@@ -39,11 +38,13 @@ export function ScheduleBotDot({
       aria-hidden
       data-schedule-bot-dot=""
       data-schedule-bot-hue={String(hue)}
-      style={{ "--schedule-bot-hue": hue } as CSSProperties}
+      style={{
+        "--schedule-bot-hue": hue,
+        backgroundColor: "oklch(var(--forum-tag-text-l, 0.46) var(--forum-tag-text-c, 0.13) var(--schedule-bot-hue, 250))",
+      } as CSSProperties}
       className={cn(
         "shrink-0 rounded-full",
         size === "sm" ? "size-1.5" : "size-2",
-        styles.botDot,
         className,
       )}
     />
@@ -85,7 +86,7 @@ export function ScheduleSourceStatusBadge({
   if (source.accessible) return null
   if (runStatus === "blocked_access") return null
   return (
-    <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/14 text-warning hover:bg-warning/14 hover:text-warning")}>
+    <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning")}>
       <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
       <span>{compact ? "Chat lost" : "Chat unavailable"}</span>
     </Badge>
@@ -110,21 +111,21 @@ export function ScheduleRunStatusBadge({
       )
     case "dispatched":
       return (
-        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-primary/12 text-primary hover:bg-primary/12 hover:text-primary", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-primary/15 text-primary hover:bg-primary/15 hover:text-primary", className)}>
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
           <span>Running</span>
         </Badge>
       )
     case "pending":
       return (
-        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/14 text-warning hover:bg-warning/14 hover:text-warning", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning", className)}>
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
           <span>Pending</span>
         </Badge>
       )
     case "blocked_access":
       return (
-        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/14 text-warning hover:bg-warning/14 hover:text-warning", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning", className)}>
           <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
           <span>Can&apos;t post</span>
         </Badge>

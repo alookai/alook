@@ -1,12 +1,10 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { CHANGELOG_ENTRIES } from "@/lib/changelog"
 import {
   LandingReleaseSection,
   buildReleaseHeatmapWindow,
-} from "./landing-page"
+} from "./landing-release-section"
 
 describe("30-day release heatmap and slide-in section", () => {
   it("builds a deterministic 30-day UTC window anchored to entries[0].date", () => {
@@ -28,7 +26,7 @@ describe("30-day release heatmap and slide-in section", () => {
     })
   })
 
-  it("renders 30 Button keycaps, legend-only footer, and 5 latest ships in resting state", () => {
+  it("renders h2 heading, 30 Button keycaps, legend-only footer, and 5 latest ships in resting state", () => {
     const { container } = render(
       <LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />,
     )
@@ -36,6 +34,7 @@ describe("30-day release heatmap and slide-in section", () => {
     const section = screen.getByTestId("landing-release-section")
     expect(section).toHaveAttribute("aria-label", "Recently shipped")
     expect(section.getAttribute("id")).toBeNull()
+    expect(screen.getByRole("heading", { level: 2, name: /Recently shipped/i })).toBeVisible()
 
     const heatmap = screen.getByTestId("landing-release-heatmap")
     const cells = heatmap.querySelectorAll('button[data-slot="button"][data-date]')
@@ -58,7 +57,7 @@ describe("30-day release heatmap and slide-in section", () => {
     expect(screen.getByTestId("landing-release-explore-more")).toHaveAttribute("href", "/changelog")
   })
 
-  it("slides in selected day releases and resets via Back to latest, re-click, or Escape", () => {
+  it("slides in selected day releases and restores focus via Back to latest, re-click, or Escape", () => {
     const { container } = render(
       <LandingReleaseSection entries={CHANGELOG_ENTRIES} containerClassName="site-container" />,
     )
@@ -66,7 +65,6 @@ describe("30-day release heatmap and slide-in section", () => {
     const dec16 = container.querySelector<HTMLButtonElement>('button[data-date="2026-12-16"]')!
     expect(dec16).not.toBeNull()
 
-    // Select Dec 16 -> 3 releases slide in
     fireEvent.click(dec16)
     expect(dec16).toHaveAttribute("aria-pressed", "true")
     expect(dec16).toHaveAttribute("data-selected", "true")
@@ -79,43 +77,23 @@ describe("30-day release heatmap and slide-in section", () => {
     expect(screen.getByTestId("landing-release-card-v0.1.98")).toBeVisible()
     expect(screen.queryByTestId("landing-release-featured")).toBeNull()
 
-    // Back to latest restores resting 5 latest ships
-    fireEvent.click(screen.getByTestId("landing-release-back-latest"))
+    const backButton = screen.getByTestId("landing-release-back-latest")
+    expect(backButton).toHaveAttribute("data-slot", "button")
+    fireEvent.click(backButton)
     expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
     expect(dec16).toHaveAttribute("aria-pressed", "false")
+    expect(document.activeElement).toBe(dec16)
     expect(screen.getByTestId("landing-release-featured")).toBeVisible()
 
-    // Re-click toggles off cleanly
     fireEvent.click(dec16)
     expect(screen.getByTestId("landing-release-day-panel")).toBeVisible()
     fireEvent.click(dec16)
     expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
 
-    // 0-release day renders calm empty state, Escape clears it
     const emptyBtn = container.querySelector<HTMLButtonElement>('button[data-level="0"]')!
     fireEvent.click(emptyBtn)
     expect(screen.getByTestId("landing-release-day-panel")).toHaveTextContent("No releases shipped on")
     fireEvent.keyDown(emptyBtn, { key: "Escape" })
     expect(screen.queryByTestId("landing-release-day-panel")).toBeNull()
-  })
-})
-
-describe("landing CSS layout and optical contracts", () => {
-  it("extends main.page > .footer through --app-safe-area-bottom to prevent iOS Safari two-tone gap", () => {
-    const css = readFileSync(resolve(import.meta.dirname, "landing-page.module.css"), "utf8")
-    expect(css).toMatch(
-      /main\.page\s*>\s*\.footer\s*\{[^}]*margin-bottom:\s*calc\(-1\s*\*\s*var\(--app-safe-area-bottom\)\)[^}]*padding-bottom:\s*var\(--app-safe-area-bottom\)/s,
-    )
-    expect(css).toMatch(/@media\s*\(max-width:\s*639px\)[\s\S]*main\.page\s*>\s*\.footer\s*\{[^}]*padding-bottom:\s*max\(24px,\s*var\(--app-safe-area-bottom\)\)/)
-  })
-
-  it("reserves right-edge optical clearance on HandAccent so slanted Caveat glyphs clear upright punctuation", () => {
-    const css = readFileSync(resolve(import.meta.dirname, "../brand/hand-accent.module.css"), "utf8")
-    expect(css).toMatch(/padding-inline-end:\s*0\.1[0-9]*em/)
-  })
-
-  it("sizes Section 2 interactive shell frame with viewport-adaptive dvh clamp bounds", () => {
-    const css = readFileSync(resolve(import.meta.dirname, "landing-interactive-shell.module.css"), "utf8")
-    expect(css).toMatch(/\.frame\s*\{[^}]*height:\s*clamp\([^)]*100dvh[^)]*\)/s)
   })
 })

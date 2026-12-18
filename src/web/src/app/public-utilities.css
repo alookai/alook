@@ -37,7 +37,6 @@
 @source "../components/community/channels/channel-following-bots.tsx";
 @source "../components/community/channels/channel-header.tsx";
 @source "../components/community/channels/channel-icon.tsx";
-@source "../components/community/channels/conversation-resolution-error-frame.tsx";
 @source "../components/community/channels/message-header.tsx";
 @source "../components/community/channels/thread-panel-actions.tsx";
 @source "../components/community/channels/dm/dm-header.tsx";

@@ -8,8 +8,9 @@ const REPO_ROOT = resolve(fileURLToPath(new URL("../../../../..", import.meta.ur
 
 const PUBLIC_HEADING_TARGETS = [
   ...[
-    "(home)", "compare", "agents", "tools", "pricing", "security", "download", "changelog",
-    "contact", "privacy", "terms", "discord-alternative", "multiplayer-ai", "chatgpt-group-chat", "claude-group-chat",
+    "(auth)", "(home)", "(public-community)", "compare", "agents", "tools", "pricing", "security",
+    "download", "changelog", "contact", "demo", "privacy", "terms",
+    "discord-alternative", "multiplayer-ai", "chatgpt-group-chat", "claude-group-chat",
   ].map((route) => `src/web/src/app/${route}`),
   ...["compare", "agents", "tools", "download", "home", "marketing", "pricing", "privacy", "terms"].map(
     (dir) => `src/web/src/components/${dir}`,
@@ -18,7 +19,7 @@ const PUBLIC_HEADING_TARGETS = [
   "src/web/src/lib/compare-workspace-pages.ts",
   "src/web/src/lib/agents.ts",
   ...[
-    "src/app/blog/(index)", "src/app/blog/layout.tsx", "src/app/blog/blog-footer.tsx",
+    "src/app/blog/(index)", "src/app/blog/[slug]", "src/app/blog/layout.tsx", "src/app/blog/blog-footer.tsx",
     "src/app/tutorials", "src/app/usecases", "src/components/blog",
   ].map((target) => `src/web/blog/${target}`),
 ]
@@ -28,6 +29,11 @@ const HEADING_FIELD_NAMES = new Set([
   "heroTitle", "verdictTitle", "tableTitle", "pillarsTitle", "ctaTitle",
   "closingHeading", "headline", "heading", "headingAccent", "headlineTail", "headlineAccent",
 ])
+const SCOPED_HEADING_ARRAYS: Record<string, string> = {
+  LANDING_GALLERY: "label",
+  LANDING_VALUES: "title",
+  features: "title",
+}
 const ALLOWED_TRAILING_EXT_RE = /\.(?:md|jsonc?|toml|tsx?|jsx?|css|ya?ml|txt|sh|html|xml|env)$/i
 
 function hasForbiddenTrailingPeriod(text: string): boolean {
@@ -107,7 +113,7 @@ function findTrailingHeadingPeriodViolations(filePath: string, content: string):
     }
   }
 
-  const visit = (node: ts.Node, inDemoScenes = false): void => {
+  const visit = (node: ts.Node, scopedArray: string | null = null): void => {
     if (ts.isJsxElement(node)) {
       const tag = node.openingElement.tagName.getText(sf)
       if (HEADING_TAGS.has(tag)) {
@@ -124,14 +130,16 @@ function findTrailingHeadingPeriodViolations(filePath: string, content: string):
             checkHeadingValue(member, 'field "demoHeading.accent"', member.initializer)
           }
         }
-      } else if (inDemoScenes && prop === "label") {
-        checkHeadingValue(node, 'field "LANDING_DEMO_SCENES[].label"', node.initializer)
+      } else if (scopedArray && prop === SCOPED_HEADING_ARRAYS[scopedArray]) {
+        checkHeadingValue(node, `field "${scopedArray}[].${prop}"`, node.initializer)
       }
     }
 
-    const nextInDemoScenes =
-      inDemoScenes || (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "LANDING_DEMO_SCENES")
-    ts.forEachChild(node, (child) => visit(child, nextInDemoScenes))
+    const nextScoped =
+      ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text in SCOPED_HEADING_ARRAYS
+        ? node.name.text
+        : scopedArray
+    ts.forEachChild(node, (child) => visit(child, nextScoped))
   }
 
   visit(sf)
@@ -170,13 +178,18 @@ describe("public pages no trailing heading period contract", () => {
           <p><HandAccent>Look inside.</HandAccent></p>
         </>
       )
-      export const LANDING_DEMO_SCENES = [{ scene: "machine", label: "Keep everything local." }]
+      export const LANDING_GALLERY = [{ scene: "machine", label: "Keep everything local." }]
+      export const LANDING_VALUES = [{ title: "Own your work." }]
+      const features = [{ id: "automation", title: "Agents jump in." }]
       export const data = {
         headline: "Pick up where you left off.",
         demoHeading: { lead: "One shared room.", accent: "Humans and AI together." },
       }
     `)
-    expect(bad).toHaveLength(7)
+    expect(bad).toHaveLength(9)
+    expect(bad.some((msg) => msg.includes('LANDING_GALLERY[].label'))).toBe(true)
+    expect(bad.some((msg) => msg.includes('LANDING_VALUES[].title'))).toBe(true)
+    expect(bad.some((msg) => msg.includes('features[].title'))).toBe(true)
 
     const good = findTrailingHeadingPeriodViolations("clean.tsx", `
       export const View = () => (
@@ -190,7 +203,9 @@ describe("public pages no trailing heading period contract", () => {
           <h2>Included on <HandAccent>every plan</HandAccent></h2>
         </>
       )
-      export const LANDING_DEMO_SCENES = [{ scene: "machine", label: "Keep everything local" }]
+      export const LANDING_GALLERY = [{ scene: "machine", label: "Keep everything local" }]
+      export const LANDING_VALUES = [{ title: "Own your work" }]
+      const features = [{ id: "automation", title: "Agents jump in" }]
       export const data = {
         headline: "Pick up where you left off",
         demoHeading: { lead: "One shared room.", accent: "Humans and AI together" },
