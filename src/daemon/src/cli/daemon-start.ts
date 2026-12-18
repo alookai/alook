@@ -20,6 +20,7 @@ import { readDeviceFingerprint } from "../util/device-fingerprint.js";
 import {
   consumeEnvVarCaseInsensitive,
   sanitizeChildEnv,
+  scrubSensitiveProcessEnv,
 } from "@alook/shared/child-env";
 import { runPreparedDaemon, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -804,6 +805,7 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
   const { prepared, launchLockPath } = await prepareDaemonStart(opts);
   const finalPidfile = pidfilePathById(prepared.baseDir, prepared.machineId);
   if (opts.foreground) {
+    scrubSensitiveProcessEnv(process.env);
     try {
       commitFinalPidfile(prepared.baseDir, prepared.machineId, process.pid, prepared.startedAt, prepared.ownerToken);
       return await runPreparedDaemon(prepared, {

@@ -401,14 +401,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "cloud_only" },
   },
   {
-    id: "messages.reactions",
-    methods: ["PUT", "DELETE"],
-    pattern: /^\/api\/community\/messages\/[^/]+\/reactions\/[^/]+$/,
-    capability: "send",
-    auditOperation: "reactAdd",
-    locality: { kind: "cloud_only" },
-  },
-  {
     id: "messages.resolve",
     methods: ["GET"],
     pattern: /^\/api\/community\/messages\/[^/]+$/,

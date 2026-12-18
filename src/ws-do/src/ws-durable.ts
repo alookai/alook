@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
-import type { MachineIdentityCache, WsDurableContext } from "./ws-durable/internal"
+import type { MachineIdentityCache, UserAuthAlarmState, WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
@@ -9,6 +9,7 @@ import { createOwnedBotRuntimeState } from "./ws-durable/owned-bot-runtime"
 import { createWorkMachineState } from "./ws-durable/machine-work"
 import {
   acceptUserWebSocket,
+  handleUserAuthAlarm,
   handleUserFetch,
   handleWebSocketClose,
   handleWebSocketError,
@@ -56,6 +57,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   private ownedBotRuntime = createOwnedBotRuntimeState()
   private workState = createWorkMachineState()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
+  private userAuthAlarm: UserAuthAlarmState = { isUserDo: false }
 
   private static readonly SUBREQUEST_BATCH_SIZE = 40
 
@@ -76,6 +78,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       ownedBotRuntime: this.ownedBotRuntime,
       workState: this.workState,
       machineIdentityCache: this.machineIdentityCache,
+      userAuthAlarm: this.userAuthAlarm,
     }
   }
 
@@ -159,6 +162,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const context = this.domainContext()
+    if (await handleUserAuthAlarm(context)) return
     if (await handleScopeRoomAlarm(context)) return
     await handleMachineAlarm(context)
   }

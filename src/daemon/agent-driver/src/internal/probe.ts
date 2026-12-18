@@ -372,9 +372,9 @@ const AGENT_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_K
 const OMITTED_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN.*)|NPM_CONFIG_PACKAGE)$/i;
 const PROBE_BLOCKED_ENV_RE = /^(?:ALOOK_.*|NPM_CONFIG_PACKAGE|NODE_OPTIONS|LD_PRELOAD|DYLD_INSERT_LIBRARIES)$/i;
 
-export function scrubAgentSpawnEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function scrubAgentSpawnEnv(env?: NodeJS.ProcessEnv, stripAllProxyTokens = !env): NodeJS.ProcessEnv {
   const source = env ?? process.env;
-  const blocked = env ? AGENT_SECRET_ENV_RE : OMITTED_SECRET_ENV_RE;
+  const blocked = stripAllProxyTokens ? OMITTED_SECRET_ENV_RE : AGENT_SECRET_ENV_RE;
   const next: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined && !blocked.test(key)) next[key] = value;

@@ -23,6 +23,12 @@ export function consumeEnvVarCaseInsensitive(name: string, env: NodeJS.ProcessEn
   return value;
 }
 
+export function scrubSensitiveProcessEnv(env: NodeJS.ProcessEnv = process.env): void {
+  for (const key of Object.keys(env)) {
+    if (isScrubbedChildEnvKey(key)) delete env[key];
+  }
+}
+
 export function sanitizeChildEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
   overrides?: Readonly<Record<string, string | undefined>>,

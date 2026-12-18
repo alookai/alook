@@ -22,9 +22,6 @@ it("evaluates pure boolean plugins in order without mutating input", async () =>
 });
 
 it.each([
-  '"legacy string"',
-  '({ text: "x", triggered: true })',
-  '({ text: "x", triggered: false })',
   "null",
   "undefined",
   "[]",
@@ -32,10 +29,54 @@ it.each([
   "1",
   "0",
   "Promise.resolve(true)",
-])("rejects non-boolean result %s with PII_INVALID_RESULT without exposing raw text", async (value) => {
+  "Promise.resolve(false)",
+  '({ foo: 1 })',
+  '({ text: "x" })',
+  '({ triggered: true })',
+  '({ text: 123, triggered: false })',
+  '({ text: "x", triggered: "yes" })',
+  '({ text: "x", triggered: false, then() {} })',
+])("rejects invalid runtime result %s with PII_INVALID_RESULT without exposing raw text", async (value) => {
   const result = runner.evaluateWithResult([node("bad", `export default () => ${value};`)], "PRIVATE_INPUT");
   await expect(result).rejects.toMatchObject({ code: "PII_INVALID_RESULT", pluginId: "bad" });
   await expect(result).rejects.not.toThrow("PRIVATE_INPUT");
+});
+
+it("supports legacy string and { text, triggered } filters at runtime while rejecting them under strictBoolean", async () => {
+  const legacyString = node("legacy-str", 'export default (text: string) => text.replace(/secret/gi, "[REDACTED]");');
+  const legacyEmpty = node("legacy-empty", 'export default () => "";');
+  const legacyObj = node("legacy-obj", 'export default (text: string) => ({ text, triggered: text.includes("secret") });');
+  const legacyObjRewrite = node("legacy-obj-rw", 'export default (text: string) => ({ text: text.replace(/secret/gi, "X"), triggered: false });');
+
+  expect(await runner.evaluateWithResult([legacyString, legacyEmpty, legacyObj, legacyObjRewrite], "contains SECRET value")).toEqual({
+    triggers: [
+      { pluginId: "legacy-str", triggered: true },
+      { pluginId: "legacy-empty", triggered: true },
+      { pluginId: "legacy-obj", triggered: false },
+      { pluginId: "legacy-obj-rw", triggered: true },
+    ],
+  });
+  expect(await runner.evaluateWithResult([legacyEmpty], "")).toEqual({
+    triggers: [{ pluginId: "legacy-empty", triggered: false }],
+  });
+  expect(await runner.evaluateWithResult([legacyString, legacyObj], "contains secret value")).toEqual({
+    triggers: [
+      { pluginId: "legacy-str", triggered: true },
+      { pluginId: "legacy-obj", triggered: true },
+    ],
+  });
+  expect(await runner.evaluateWithResult([legacyString, legacyObj, legacyObjRewrite], "clean text")).toEqual({
+    triggers: [
+      { pluginId: "legacy-str", triggered: false },
+      { pluginId: "legacy-obj", triggered: false },
+      { pluginId: "legacy-obj-rw", triggered: false },
+    ],
+  });
+
+  for (const plugin of [legacyString, legacyEmpty, legacyObj]) {
+    await expect(runner.evaluateBatchWithResult([plugin], ["clean text"], { strictBoolean: true }))
+      .rejects.toMatchObject({ code: "PII_INVALID_RESULT", pluginId: plugin.id });
+  }
 });
 
 it("does not expose partial trigger results or text when a later plugin throws", async () => {

@@ -257,7 +257,12 @@ describe("alook-api Hono app and worker entry", () => {
       }
       expect(appFetchSpy).toHaveBeenCalledTimes(2)
 
-      const wsFetch = vi.fn(async () => new Response("ws-ok", { status: 200 }))
+      const wsFetch = vi.fn(async (input: string | Request) => {
+        if (typeof input === "string" && input.endsWith("/rate-limit/check")) {
+          return Response.json({ allowed: true })
+        }
+        return new Response("ws-ok", { status: 200 })
+      })
       const activeWsRes = await worker.fetch!(
         new Request("https://alook.ai/api/ws/community", {
           headers: { Upgrade: "websocket" },
@@ -266,7 +271,7 @@ describe("alook-api Hono app and worker entry", () => {
         {} as ExecutionContext,
       )
       expect(activeWsRes.status).toBe(200)
-      expect(wsFetch).toHaveBeenCalledOnce()
+      expect(wsFetch.mock.calls.filter(([arg]) => arg instanceof Request)).toHaveLength(1)
     } finally {
       appFetchSpy.mockRestore()
     }
@@ -274,11 +279,17 @@ describe("alook-api Hono app and worker entry", () => {
 
   it("forwards /api/ws and /api/ws/* Upgrade requests to WS_DO_WORKER with sanitized headers and excludes /api/ws/token", async () => {
     const seen: Array<{ url: string; internal: string | null; auth: string | null }> = []
-    const wsFetch = vi.fn(async (req: Request) => {
+    let rateLimitChecked = 0
+    const wsFetch = vi.fn(async (req: string | Request) => {
+      if (typeof req === "string" && req.endsWith("/rate-limit/check")) {
+        rateLimitChecked += 1
+        return Response.json({ allowed: true })
+      }
+      const r = req as Request
       seen.push({
-        url: req.url,
-        internal: req.headers.get("X-Alook-Internal"),
-        auth: req.headers.get("Authorization"),
+        url: r.url,
+        internal: r.headers.get("X-Alook-Internal"),
+        auth: r.headers.get("Authorization"),
       })
       return new Response("upgraded", { status: 200 })
     })
@@ -306,6 +317,7 @@ describe("alook-api Hono app and worker entry", () => {
         { url: "https://alook.ai/api/ws/user?userId=u1", internal: null, auth: null },
         { url: "https://alook.ai/api/ws/community-machine", internal: null, auth: "Bearer cmk_test" },
       ])
+      expect(rateLimitChecked).toBe(2)
       expect(appFetchSpy).not.toHaveBeenCalled()
 
       const nonUpgrade = await worker.fetch!(
@@ -324,7 +336,24 @@ describe("alook-api Hono app and worker entry", () => {
         {} as ExecutionContext,
       )
       expect(wsToken.status).toBe(401)
-      expect(wsFetch).toHaveBeenCalledTimes(2)
+      expect(seen).toHaveLength(2)
+
+      const limitedFetch = vi.fn(async (input: string | Request) => {
+        if (typeof input === "string" && input.endsWith("/rate-limit/check")) {
+          return Response.json({ allowed: false, retryAfterSec: 42 })
+        }
+        return new Response("should-not-upgrade", { status: 200 })
+      })
+      const limitedRes = await worker.fetch!(
+        new Request("https://alook.ai/api/ws/user?userId=u1", {
+          headers: { Upgrade: "websocket", "CF-Connecting-IP": "198.51.100.7" },
+        }) as WorkerRequest,
+        { WS_DO_WORKER: { fetch: limitedFetch } } as unknown as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(limitedRes.status).toBe(429)
+      expect(limitedRes.headers.get("Retry-After")).toBe("42")
+      expect(limitedFetch).toHaveBeenCalledTimes(1)
     } finally {
       appFetchSpy.mockRestore()
     }

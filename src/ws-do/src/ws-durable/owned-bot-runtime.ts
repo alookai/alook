@@ -124,10 +124,16 @@ function summarizeOwnedBotRuntime(
   return out
 }
 
-function sendBodiesToUserSockets(context: WsDurableContext, targetUserId: string, bodies: readonly string[]): number {
+function sendBodiesToUserSockets(
+  context: WsDurableContext,
+  targetUserId: string,
+  bodies: readonly string[],
+  unverifiedSockets?: ReadonlySet<WebSocket>,
+): number {
   if (bodies.length === 0) return 0
   let sent = 0
   for (const ws of context.ctx.getWebSockets()) {
+    if (unverifiedSockets?.has(ws)) continue
     const attachment = ws.deserializeAttachment() as ConnectionState | null | undefined
     if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== targetUserId
       || attachment.communityContract !== BUSINESS_SCHEMA_VERSION) continue
@@ -145,6 +151,7 @@ function broadcastRuntimeUpdate(
   targetUserId: string,
   bots: readonly OwnedBotRuntimeEntry[],
   removedBotIds: readonly string[],
+  unverifiedSockets?: ReadonlySet<WebSocket>,
 ): number {
   if (bots.length === 0 && removedBotIds.length === 0) return 0
   const encoded = encodeCommunityBrowserEvent({
@@ -152,7 +159,7 @@ function broadcastRuntimeUpdate(
     bots: bots.map((entry) => ({ ...entry, clones: [...entry.clones] })),
     ...(removedBotIds.length > 0 ? { removedBotIds: [...removedBotIds] } : {}),
   })
-  if (encoded.ok) return sendBodiesToUserSockets(context, targetUserId, [encoded.body])
+  if (encoded.ok) return sendBodiesToUserSockets(context, targetUserId, [encoded.body], unverifiedSockets)
   if (encoded.reason === "oversized" && (bots.length > 1 || (bots.length > 0 && removedBotIds.length > 0))) {
     const bodies: string[] = []
     if (removedBotIds.length > 0) {
@@ -163,7 +170,7 @@ function broadcastRuntimeUpdate(
       const single = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [{ ...entry, clones: [...entry.clones] }] })
       if (single.ok) bodies.push(single.body)
     }
-    if (bodies.length > 0) return sendBodiesToUserSockets(context, targetUserId, bodies)
+    if (bodies.length > 0) return sendBodiesToUserSockets(context, targetUserId, bodies, unverifiedSockets)
   }
   context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
   return 0
@@ -210,6 +217,7 @@ async function applyMutation(
   context: WsDurableContext,
   targetUserId: string,
   mutation: OwnedBotRuntimeMutation,
+  unverifiedSockets?: ReadonlySet<WebSocket>,
 ): Promise<{ ok: true; sent: number; changed: boolean } | { ok: false; status: number; error: string }> {
   const hydrated = await hydrateForWrite(context, targetUserId)
   if (!hydrated.ok) return hydrated
@@ -258,7 +266,11 @@ async function applyMutation(
 
   if (changedBots.length === 0 && removedBotIds.length === 0) return { ok: true, sent: 0, changed: false }
   await persist(context, runtimeState)
-  return { ok: true, sent: broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds), changed: true }
+  return {
+    ok: true,
+    sent: broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds, unverifiedSockets),
+    changed: true,
+  }
 }
 
 export async function applyOwnedBotRuntimeBroadcastUpdate(
@@ -290,6 +302,7 @@ export async function applyOwnedBotRuntimeBroadcastUpdate(
 export async function handleOwnedBotRuntimeRequest(
   context: WsDurableContext,
   request: Request,
+  unverifiedSockets?: ReadonlySet<WebSocket>,
 ): Promise<Response> {
   const rawBody = request.method === "GET" ? "" : await request.text()
   if (rawBody.trim() === "") {
@@ -307,7 +320,7 @@ export async function handleOwnedBotRuntimeRequest(
   if (!isValidMutation(body)) {
     return Response.json({ error: "invalid mutation" }, { status: 400 })
   }
-  const result = await applyMutation(context, targetUserId, body)
+  const result = await applyMutation(context, targetUserId, body, unverifiedSockets)
   return result.ok
     ? Response.json({ sent: result.sent, changed: result.changed }, { status: 200 })
     : Response.json({ error: result.error }, { status: result.status })

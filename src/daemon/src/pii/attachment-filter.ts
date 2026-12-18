@@ -4,6 +4,7 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
 } from "@alook/shared";
+import { detectArchiveKind, scanArchiveBytes, type ArchiveScanState } from "./archive-scan.js";
 import { collectFilenameScanStrings, parseHeaderParams, parseMultipartFormData } from "./attachment-multipart.js";
 import { PiiError } from "./evaluator.js";
 import { createPiiBlockedError, type PiiProxy } from "./proxy.js";
@@ -671,7 +672,19 @@ async function scanBytesForPii(
   deadlineMs: number,
   filename?: string | null,
   contentType?: string | null,
+  archiveDepth = 0,
+  archiveState?: ArchiveScanState,
 ): Promise<void> {
+  const archiveKind = detectArchiveKind(bytes, filename, contentType);
+  if (archiveKind !== null) {
+    if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
+    await scanArchiveBytes(bytes, archiveKind, filename, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
+      assertBudget: () => assertScanBudget(deadlineMs),
+      scanText: (text) => scanTextForPii(pii, botId, text, deadlineMs),
+      scanBytes: (nested, nestedName, nextDepth, nextState) =>
+        scanBytesForPii(pii, botId, nested, deadlineMs, nestedName, undefined, nextDepth, nextState),
+    });
+  }
   for (const text of iteratePiiScanTexts(bytes, filename, contentType)) {
     await scanTextForPii(pii, botId, text, deadlineMs);
   }

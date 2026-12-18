@@ -1,6 +1,7 @@
 import { resolveMode } from "@alook/shared/mode"
 import { normalizeRateLimitClientIp } from "./auth-client-ip"
 import { sha256Hex } from "./native-oauth"
+import { isCookieHumanSameOrigin } from "./session-auth"
 
 const MAX_LOGGED_USER_AGENT_LENGTH = 160
 
@@ -16,17 +17,12 @@ export function isProductionMode(env: { NODE_ENV?: string }): boolean {
 }
 
 export function sameOriginHeaderUrl(request: Pick<Request, "headers" | "url">): URL | null {
+  if (!isCookieHumanSameOrigin(request)) return null
   const origin = request.headers.get("Origin")
   if (!origin) return null
   try {
     const url = new URL(origin)
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || origin !== url.origin) {
-      return null
-    }
-    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",", 1)[0]?.trim()
-    const requestHost = request.headers.get("host")?.trim()
-    const expectedHost = forwardedHost || requestHost || new URL(request.url).host
-    return expectedHost.toLowerCase() === url.host.toLowerCase() ? url : null
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null
   } catch {
     return null
   }

@@ -1648,4 +1648,68 @@ describe("Hono /api/work/* routes", () => {
     expect(resExisting.status).toBe(201)
     expect(mocks.updateWorkProject).not.toHaveBeenCalled()
   })
+
+  it("blocks cross-origin Origin, non-same-origin Sec-Fetch-Site, and non-JSON Content-Type on /api/work/* mutations with 403/415 (RedTeam P2-3)", async () => {
+    const targets = [
+      "https://alook.ai/api/work/threads/wt_1/send",
+      "https://alook.ai/api/work/threads/wt_1/respond",
+    ] as const
+    for (const url of targets) {
+      const badOrigin = await app.request(
+        url,
+        {
+          method: "POST",
+          headers: { ...AUTH_HEADERS, Origin: "https://sub.alook.ai", "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "csrf" }),
+        },
+        testEnv,
+      )
+      expect(badOrigin.status, `bad origin ${url}`).toBe(403)
+      expect(badOrigin.headers.get("cache-control")).toBe("private, no-store, max-age=0")
+
+      const badFetchSite = await app.request(
+        url,
+        {
+          method: "POST",
+          headers: { ...AUTH_HEADERS, "Sec-Fetch-Site": "same-site", "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "csrf" }),
+        },
+        testEnv,
+      )
+      expect(badFetchSite.status, `bad fetch-site ${url}`).toBe(403)
+
+      const badContentType = await app.request(
+        url,
+        {
+          method: "POST",
+          headers: { ...AUTH_HEADERS, Origin: "https://alook.ai", "Sec-Fetch-Site": "same-origin", "Content-Type": "text/plain" },
+          body: JSON.stringify({ text: "csrf" }),
+        },
+        testEnv,
+      )
+      expect(badContentType.status, `bad content-type ${url}`).toBe(415)
+    }
+
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "waiting_input",
+      activeTurnId: "turn_1",
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, status: 200, data: { sent: 1 } })
+    const okRes = await app.request(
+      "https://alook.ai/api/work/threads/wt_1/respond",
+      {
+        method: "POST",
+        headers: {
+          ...AUTH_HEADERS,
+          Origin: "https://alook.ai",
+          "Sec-Fetch-Site": "same-origin",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ requestId: "req_1", turnId: "turn_1", optionId: "allow", approved: true }),
+      },
+      testEnv,
+    )
+    expect(okRes.status).toBe(200)
+  })
 })

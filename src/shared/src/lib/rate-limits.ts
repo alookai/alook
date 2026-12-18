@@ -64,6 +64,7 @@ export const RATE_LIMITS = {
    */
   "webhook:ingestIp": { windowMs: 60_000, max: 300, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "webhook:coalesce": { windowMs: 60_000, max: 1, failClosed: false, ignoreMultiplier: true, auth: "authenticated", keyKind: "token", storage: "sharded", maxWindowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
+  "ws:upgradeIp": { windowMs: 60_000, max: 120, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
 } as const
 
 export type RateLimitName = keyof typeof RATE_LIMITS

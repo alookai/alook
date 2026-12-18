@@ -204,10 +204,11 @@ export function resolveDevToolsStartupTimeoutMs(timeoutMs: number, remainingMs: 
   return Math.floor(effective);
 }
 
-function buildHeadlessBrowserArgs(options: {
+export function buildHeadlessBrowserArgs(options: {
   userDataDir: string;
   width: number;
   height: number;
+  previewPort: number;
   platform?: NodeJS.Platform;
   isRootOrCi?: boolean;
 }): string[] {
@@ -238,11 +239,13 @@ function buildHeadlessBrowserArgs(options: {
     "--disable-default-apps",
     "--disable-domain-reliability",
     "--disable-hang-monitor",
-    "--disable-popup-blocking",
     "--disable-prompt-on-repost",
     "--disable-sync",
     "--disable-extensions",
     "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion",
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    "--proxy-server=http://127.0.0.1:1",
+    `--proxy-bypass-list=<-loopback>;127.0.0.1:${options.previewPort}`,
     "--metrics-recording-only",
     "--mute-audio",
     ...(platform === "linux" && isRootOrCi ? ["--no-sandbox"] : []),
@@ -633,9 +636,15 @@ async function captureUrlWithCdp(
   let child: ChildProcess | null = null;
   let cdp: CdpSession | null = null;
 
+  const parsedTarget = new URL(targetUrl);
+  const previewPort = Number(parsedTarget.port);
+  if (!Number.isInteger(previewPort) || previewPort < 1 || previewPort > 65_535) {
+    throw new Error(`Invalid preview target port: ${targetUrl}`);
+  }
+
   try {
     const deadline = Date.now() + timeoutMs;
-    child = spawn(browserPath, buildHeadlessBrowserArgs({ userDataDir, width, height }), {
+    child = spawn(browserPath, buildHeadlessBrowserArgs({ userDataDir, width, height, previewPort }), {
       env: sanitizeChildEnv(process.env),
       stdio: ["ignore", "ignore", "pipe"],
       detached: process.platform !== "win32",

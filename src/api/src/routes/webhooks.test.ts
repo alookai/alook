@@ -683,4 +683,24 @@ describe("POST /api/webhooks/bot/:token", () => {
     )
     expect(postVerifiedRes.status).toBe(401)
   })
+
+  it("checks webhook:ingest only after D1 finds an active webhook and returns 404 for unknown/soft-deleted tokens (RedTeam P2-1 & P2-6)", async () => {
+    mockCheckRateLimit.mockClear()
+    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(null)
+    const missingToken = "bwh_" + "z".repeat(32)
+    const res = await ingestBotWebhook(
+      new Request(`https://alook.ai/api/webhooks/bot/${missingToken}`, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "203.0.113.10", "Content-Type": "application/json" },
+        body: JSON.stringify({ hello: "world" }),
+      }),
+      env,
+      missingToken,
+    )
+    expect(res.status).toBe(404)
+    expect(mockCheckRateLimit).toHaveBeenCalledTimes(1)
+    expect(mockCheckRateLimit.mock.calls[0]?.[1]).toBe("webhook:ingestIp")
+    expect(mockCheckRateLimit.mock.calls.some((call) => call[1] === "webhook:ingest")).toBe(false)
+    expect(mockCreateBotWebhookDelivery).not.toHaveBeenCalled()
+  })
 })

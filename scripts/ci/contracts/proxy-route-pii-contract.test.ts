@@ -22,8 +22,6 @@ const NON_TEXT_WRITE_EXEMPTIONS: Readonly<Record<string, string>> = {
   "DELETE channels.members": "Channel membership removal; no request body.",
   "DELETE channels.participants.self": "Thread participant removal; no request body.",
   "DELETE messages.properties": "Message property/mark/tag removal by query params; no free-text payload.",
-  "PUT messages.reactions": "Reaction toggle via URL emoji segment only; no request body.",
-  "DELETE messages.reactions": "Reaction removal via URL emoji segment only; no request body.",
   "POST users.inbox.pull": "Inbox pull control payload ({ max, ack, ackPulled }); cursors/beacons only.",
   "POST users.inbox.ack": "Inbox cursor ack payload ({ cursors }); channel/seq IDs only.",
   "POST users.inbox.snapshot": "Read-only inbox snapshot request; no persisted text.",

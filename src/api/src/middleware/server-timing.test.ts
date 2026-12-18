@@ -228,7 +228,12 @@ describe("Server-Timing staging-only instrumentation", () => {
     })
 
     it("skips WebSocket upgrades and static public share assets even when ENABLE_SERVER_TIMING='1'", async () => {
-      const wsFetch = vi.fn(async () => new Response(null, { status: 200 }))
+      const wsFetch = vi.fn(async (input: string | Request) => {
+        if (typeof input === "string" && input.endsWith("/rate-limit/check")) {
+          return Response.json({ allowed: true })
+        }
+        return new Response(null, { status: 200 })
+      })
       const env = {
         ENABLE_SERVER_TIMING: "1",
         WS_DO_WORKER: { fetch: wsFetch },
@@ -242,7 +247,7 @@ describe("Server-Timing staging-only instrumentation", () => {
         {} as ExecutionContext,
       )
       expect(wsRes.headers.get("Server-Timing")).toBeNull()
-      expect(wsFetch).toHaveBeenCalledTimes(1)
+      expect(wsFetch.mock.calls.filter(([arg]) => arg instanceof Request)).toHaveLength(1)
 
       for (const assetUrl of [
         "https://alook.page/robots.txt",

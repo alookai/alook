@@ -25,6 +25,7 @@ import {
   communityBotBinding,
   communityAgentRunnerKey,
 } from "../../community-machine-schema";
+import { buildSoftDeleteBotWebhookStatements } from "./bot-webhook";
 import {
   communityBotChannelFollow,
   communityServerMember,
@@ -1295,11 +1296,8 @@ export async function softDeleteBot(
   const s4 = db
     .delete(communityBotBinding)
     .where(inArray(communityBotBinding.userId, ownerScopedIds));
-  const s5 = db
-    .delete(communityBotChannelFollow)
-    .where(inArray(communityBotChannelFollow.botId, ownerScopedIds));
-
-  const results = (await db.batch([s1, s2, s3, s4, s5] as any)) as any[];
+  const s5 = db.delete(communityBotChannelFollow).where(inArray(communityBotChannelFollow.botId, ownerScopedIds));
+  const results = (await db.batch([s1, s2, s3, s4, s5, ...buildSoftDeleteBotWebhookStatements(db, ownerId, ownerScopedIds)] as any)) as any[];
   // With RETURNING, statement 1 returns an array of matched rows. Zero rows
   // means the predicate didn't match (cross-owner or already-tombstoned).
   const firstRows = Array.isArray(results?.[0]) ? results[0] : [];

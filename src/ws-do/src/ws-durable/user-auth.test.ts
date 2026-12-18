@@ -1172,14 +1172,79 @@ describe("WebSocketDurableObject", () => {
       expect(ws.close).toHaveBeenCalledWith(1008, "Invalid JSON")
     })
 
-    it("ignores binary messages", async () => {
+    it("ignores binary messages on authenticated user sockets and closes unauthenticated binary/malformed/oversized frames (RedTeam P1-4)", async () => {
       const { durable } = createDO()
-      const ws = createMockWebSocket()
+      const authWs = createAuthUserSocket("user-42", { targetUserId: "user-42" })
+      await durable.webSocketMessage(authWs as any, new ArrayBuffer(4))
+      expect(authWs.close).not.toHaveBeenCalled()
+      expect(authWs.send).not.toHaveBeenCalled()
 
-      await durable.webSocketMessage(ws as any, new ArrayBuffer(4))
+      await durable.webSocketMessage(authWs as any, JSON.stringify({ type: "noop", pad: "x".repeat(70_000) }))
+      expect(authWs.close).toHaveBeenCalledWith(1009, "Message too big")
 
-      expect(ws.close).not.toHaveBeenCalled()
-      expect(ws.send).not.toHaveBeenCalled()
+      const unauthBinary = createUnauthSocket("user-42")
+      await durable.webSocketMessage(unauthBinary as any, new ArrayBuffer(4))
+      expect(unauthBinary.close).toHaveBeenCalledWith(1008, "Not authenticated")
+
+      const unauthBig = createUnauthSocket("user-42")
+      await durable.webSocketMessage(unauthBig as any, JSON.stringify({ type: "auth", token: "a".repeat(5_000) }))
+      expect(unauthBig.close).toHaveBeenCalledWith(1009, "Message too big")
+
+      for (const frame of [{}, [], { type: 123 }, null, "hello", 42]) {
+        const ws = createUnauthSocket("user-42")
+        await sendWsJson(durable, ws, frame)
+        expect(ws.close, `unauth frame ${JSON.stringify(frame)}`).toHaveBeenCalledWith(1008, "Not authenticated")
+      }
+    })
+
+    it("caps concurrent unauthenticated user sockets at 8 (429) without harming authenticated sockets and closes timed-out sockets on alarm (RedTeam P1-4)", async () => {
+      vi.useFakeTimers()
+      const { durable, getWebSockets, storage } = createDO()
+      const authWs = createAuthUserSocket("u1", { targetUserId: "u1" })
+      const unauthSockets = Array.from({ length: 8 }, () => createUnauthSocket("u1"))
+      getWebSockets.mockReturnValue([authWs, ...unauthSockets])
+
+      const rejected = await durable.fetch(new Request("http://internal/?userId=u1", { headers: { Upgrade: "websocket" } }))
+      expect(rejected.status).toBe(429)
+      expect(rejected.headers.get("Retry-After")).toBe("5")
+      expect(authWs.close).not.toHaveBeenCalled()
+
+      // Below cap: accepts socket, stamps authDeadlineMs, schedules alarm, and closes on timeout.
+      const now = Date.now()
+      const expiredWs = createUserSocket({ userId: "", targetUserId: "u1", authenticated: false, authDeadlineMs: now + 10_000 })
+      const freshWs = createUserSocket({ userId: "", targetUserId: "u1", authenticated: false, authDeadlineMs: now + 15_000 })
+      getWebSockets.mockReturnValue([authWs, expiredWs, freshWs])
+      const accepted = await durable.fetch(new Request("http://internal/?userId=u1", { headers: { Upgrade: "websocket" } }))
+      expect(accepted.status).toBe(101)
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+      expect(storage.setAlarm).toHaveBeenCalled()
+
+      vi.advanceTimersByTime(10_001)
+      await durable.alarm()
+      expect(expiredWs.close).toHaveBeenCalledWith(1008, "Auth timeout")
+      expect(freshWs.close).not.toHaveBeenCalled()
+      expect(authWs.close).not.toHaveBeenCalled()
+      expect(storage.setAlarm).toHaveBeenLastCalledWith(now + 15_000)
+
+      // Authenticating the last unauthenticated socket cancels the auth-timeout alarm immediately.
+      mockGetValidSessionWithIdentity.mockResolvedValueOnce({ userId: "u1", name: "User", discriminator: "0001", sessionId: "s_auth", expiresAt: "2099-01-01T00:00:00.000Z" } as any)
+      const soloUnauth = createUserSocket({ userId: "", targetUserId: "u1", authenticated: false, authDeadlineMs: now + 20_000 })
+      getWebSockets.mockReturnValue([soloUnauth])
+      storage.deleteAlarm.mockClear()
+      await sendAuth(durable, soloUnauth)
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+      expect(storage.deleteAlarm).toHaveBeenCalledTimes(1)
+
+      // Last unauthenticated socket closes before timeout -> cancels alarm; even if a racing alarm fires on the idle user DO, it does not fall into room/machine storage lookups.
+      getWebSockets.mockReturnValue([])
+      storage.get.mockClear()
+      storage.list.mockClear()
+      storage.deleteAlarm.mockClear()
+      await durable.webSocketClose(freshWs as any, 1000, "early disconnect", true)
+      expect(storage.deleteAlarm).toHaveBeenCalledTimes(1)
+      await durable.alarm()
+      expect(storage.get).not.toHaveBeenCalled()
+      expect(storage.list).not.toHaveBeenCalled()
     })
   })
 
@@ -1621,5 +1686,43 @@ describe("current socket frame version admission", () => {
     mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
     await sendWsJson(durable, ownerWs, resyncFrame)
     expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(3)
+  })
+
+  it("refreshes user session on /owned-bot-runtime, closes revoked sockets, and skips BOT_RUNTIME_UPDATE on revoked/unverified sockets (RedTeam P2-2)", async () => {
+    const { durable, getWebSockets } = createDO()
+    const revokedWs = createAuthUserSocket("u_owner", {
+      targetUserId: "u_owner",
+      sessionId: "sess_revoked",
+      sessionValidUntil: Date.now() - 1_000,
+    })
+    const transientWs = createAuthUserSocket("u_owner", {
+      targetUserId: "u_owner",
+      sessionId: "sess_transient",
+      sessionValidUntil: Date.now() - 1_000,
+    })
+    const validWs = createAuthUserSocket("u_owner", {
+      targetUserId: "u_owner",
+      sessionId: "sess_valid",
+      sessionValidUntil: Date.now() + 60_000,
+    })
+    getWebSockets.mockReturnValue([revokedWs, transientWs, validWs])
+    mockGetValidSessionByIdForUser
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("D1 transient"))
+
+    const res = await postOwnedBotRuntime(durable, {
+      op: "upsert_bot",
+      botId: "bot_1",
+      machineId: "m_1",
+      online: true,
+      state: "working",
+      clones: [],
+    })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ sent: 1, changed: true })
+    expect(revokedWs.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
+    expect(revokedWs.send).not.toHaveBeenCalled()
+    expect(transientWs.send).not.toHaveBeenCalled()
+    expect(validWs.send).toHaveBeenCalledTimes(1)
   })
 })

@@ -29,6 +29,7 @@ import {
   updateBotWebhook,
   upsertBotImReplyRef,
 } from "./bot-webhook"
+import { softDeleteBot } from "./bot"
 import { BOT_WEBHOOK_DELIVERY_RETENTION, BOT_WEBHOOK_MAX_PER_BOT } from "../../../community/bot-webhook"
 
 const schema = {
@@ -437,5 +438,56 @@ describe("community bot private inbox & webhook D1 queries", () => {
       .prepare("SELECT config_json FROM community_bot_webhook WHERE id = ?")
       .get(created.webhook.id) as { config_json: string | null }
     expect(rawRow.config_json).toBeNull()
+  })
+
+  it("hides webhooks for soft-deleted bots/owners and deletes webhooks + IM reply refs inside softDeleteBot (RedTeam P2-1)", async () => {
+    const baseMs = Date.parse("2026-12-19T00:00:00.000Z")
+    const created = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Telegram Bot",
+      provider: "telegram",
+      tokenHash: "hash_soft_del",
+      signingSecretEnc: "v1:aa:bb",
+      eventFilter: null,
+      instruction: "",
+      nowMs: baseMs,
+    })
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    await upsertBotImReplyRef(db, {
+      botUserId: "bot_1",
+      ref: "ext_tg_softdel",
+      ownerUserId: "owner_1",
+      triggerId: created.webhook.id,
+      platform: "telegram",
+      targetJson: JSON.stringify({ chatId: "99" }),
+      nowMs: baseMs,
+    })
+    expect((await getBotWebhookByTokenHash(db, "hash_soft_del"))?.id).toBe(created.webhook.id)
+
+    // Soft-deleted owner immediately hides webhook on token-hash lookup.
+    sqlite.prepare("UPDATE user SET deletedAt = ? WHERE id = ?").run("2026-12-19T01:00:00.000Z", "owner_1")
+    expect(await getBotWebhookByTokenHash(db, "hash_soft_del")).toBeNull()
+    sqlite.prepare("UPDATE user SET deletedAt = NULL WHERE id = ?").run("owner_1")
+    expect((await getBotWebhookByTokenHash(db, "hash_soft_del"))?.id).toBe(created.webhook.id)
+
+    // Soft-deleted bot hides webhook even if row still existed, and softDeleteBot removes webhook + reply ref rows.
+    sqlite.prepare("UPDATE user SET deletedAt = ? WHERE id = ?").run("2026-12-19T01:00:00.000Z", "bot_1")
+    expect(await getBotWebhookByTokenHash(db, "hash_soft_del")).toBeNull()
+    sqlite.prepare("UPDATE user SET deletedAt = NULL WHERE id = ?").run("bot_1")
+
+    // Shim D1 db.batch on better-sqlite3 drizzle instance to exercise real softDeleteBot batch.
+    const batchableDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      batch: async (stmts: Array<Promise<unknown>>) => {
+        const out: unknown[] = []
+        for (const stmt of stmts) out.push(await stmt)
+        return out
+      },
+    }) as Database
+    expect(await softDeleteBot(batchableDb, "bot_1", "owner_1")).toBe(true)
+    expect(await getBotWebhookByTokenHash(db, "hash_soft_del")).toBeNull()
+    expect(await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id)).toBeNull()
+    expect(await getBotImReplyRef(db, "bot_1", "ext_tg_softdel")).toBeNull()
   })
 })

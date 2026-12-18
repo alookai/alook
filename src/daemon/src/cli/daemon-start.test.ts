@@ -265,4 +265,41 @@ describe("daemonStart — best-effort ownerUserId backfill for legacy saved mach
     expect(persisted.machineId).toBe(machineId);
     expect(persisted.ownerUserId).toBeUndefined();
   });
+
+  it("scrubs sensitive daemon env vars before runPreparedDaemon in foreground mode (RedTeam P2-14)", async () => {
+    const machineId = "cm_fg_scrub_1";
+    writeLegacyCredential(machineId, "cmk_fg_secret_1");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+      JSON.stringify({ machineId, ownerUserId: "u_owner_1" }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    const secrets = [
+      "ALOOK_MACHINE_KEY",
+      "ALOOK_ACCESS_CODE",
+      "ALOOK_LOCAL_BRIDGE_TOKEN",
+      "ALOOK_LOCAL_BRIDGE_TOKEN_PATH",
+      "ALOOK_PAGE_SERVICE_KEY",
+      "ALOOK_PROXY_TOKEN",
+      "npm_config_package",
+    ];
+    for (const key of secrets) vi.stubEnv(key, `secret_${key}`);
+    let envDuringRun: Record<string, string | undefined> | undefined;
+    mockRunPreparedDaemon.mockImplementationOnce(async () => {
+      envDuringRun = { ...process.env };
+    });
+
+    try {
+      await daemonStart({
+        machineKey: "cmk_fg_secret_1",
+        serverUrl: "http://server.local",
+        wsUrl: "ws://server.local",
+        baseDir,
+        foreground: true,
+      });
+      expect(envDuringRun).toBeDefined();
+      for (const key of secrets) expect(envDuringRun).not.toHaveProperty(key);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

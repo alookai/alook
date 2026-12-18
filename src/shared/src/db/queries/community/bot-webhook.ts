@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, lt } from "drizzle-orm"
+import { type SQLWrapper, aliasedTable, and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
+import { user } from "../../schema"
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk"
 import {
   communityBotImReplyRef,
@@ -220,12 +221,22 @@ export async function getBotWebhookByTokenHash(
   db: Database,
   tokenHash: string,
 ): Promise<StoredBotWebhook | null> {
+  const botUser = aliasedTable(user, "bot_user")
+  const ownerUser = aliasedTable(user, "owner_user")
   const rows = await db
-    .select()
+    .select({ webhook: communityBotWebhook })
     .from(communityBotWebhook)
-    .where(eq(communityBotWebhook.tokenHash, tokenHash))
+    .innerJoin(botUser, eq(botUser.id, communityBotWebhook.botUserId))
+    .innerJoin(ownerUser, eq(ownerUser.id, communityBotWebhook.ownerUserId))
+    .where(
+      and(
+        eq(communityBotWebhook.tokenHash, tokenHash),
+        isNull(botUser.deletedAt),
+        isNull(ownerUser.deletedAt),
+      ),
+    )
     .limit(1)
-  return rows[0] ? mapWebhookRow(rows[0]) : null
+  return rows[0] ? mapWebhookRow(rows[0].webhook) : null
 }
 
 export async function createBotWebhook(
@@ -451,6 +462,31 @@ export async function updateBotImDaemonStatus(
     hasConfig: true,
     nowMs,
   })
+}
+
+export function buildSoftDeleteBotWebhookStatements(
+  db: Database,
+  ownerId: string,
+  ownerScopedIds: SQLWrapper,
+) {
+  return [
+    db
+      .delete(communityBotWebhook)
+      .where(
+        and(
+          eq(communityBotWebhook.ownerUserId, ownerId),
+          inArray(communityBotWebhook.botUserId, ownerScopedIds),
+        ),
+      ),
+    db
+      .delete(communityBotImReplyRef)
+      .where(
+        and(
+          sql`+${communityBotImReplyRef.ownerUserId} = ${ownerId}`,
+          inArray(communityBotImReplyRef.botUserId, ownerScopedIds),
+        ),
+      ),
+  ] as const
 }
 
 export async function deleteBotWebhook(

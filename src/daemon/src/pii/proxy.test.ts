@@ -107,7 +107,7 @@ it("blocks failures, non-boolean results, and oversized input before any upstrea
     resolveOwnerHandle: () => "gus#1813",
     piiErrorAlertCooldownMs: 60_000,
   });
-  const source = 'export default (text: string) => { if(text === "throw-secret") throw new Error(text); if(text === "non-bool") return "bad" as unknown as boolean; return false; };';
+  const source = 'export default (text: string) => { if(text === "throw-secret") throw new Error(text); if(text === "non-bool") return 123 as unknown as boolean; return false; };';
   await store.local("a", { action: "add", name: "BrokenGuard", description: "synthetic behavior", source });
 
   // Runtime throw -> 422 PII_PLUGIN_FAILED + actionable hint + 1 owner DM (deduplicated on immediate retry)

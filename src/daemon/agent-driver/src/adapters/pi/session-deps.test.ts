@@ -310,7 +310,19 @@ describe("createPiSessionDependencies — createAgentSession", () => {
     const { spawnHook } = fake.createBashToolDefinition.mock.calls[0][1] as {
       spawnHook: (c: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => { env: NodeJS.ProcessEnv };
     };
-    const result = spawnHook({ command: "ls", cwd: "/tmp", env: { PATH: "/usr/bin" } });
+    const result = spawnHook({
+      command: "ls",
+      cwd: "/tmp",
+      env: {
+        PATH: "/usr/bin",
+        ALOOK_ACCESS_CODE: "secret-access",
+        ALOOK_LOCAL_BRIDGE_TOKEN: "secret-bridge",
+        ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/bridge-tok",
+        ALOOK_PAGE_SERVICE_KEY: "secret-page-key",
+        ALOOK_MACHINE_KEY: "cmk_parent_secret",
+        ALOOK_PROXY_TOKEN: "raw-proxy-tok",
+      },
+    });
     expect(result.env).toEqual({ PATH: "/usr/bin", ALOOK_PROXY_URL: "http://proxy" });
   });
 

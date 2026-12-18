@@ -447,12 +447,6 @@ export async function ingestBotWebhook(
   }
 
   const tokenHash = await hashBotWebhookToken(token)
-  const limit = await checkRateLimit(env, "webhook:ingest", tokenHash.slice(0, 32))
-  if (!limit.allowed) {
-    return errorResponse("rate limit exceeded", 429, {
-      "Retry-After": String(limit.retryAfterSec),
-    })
-  }
 
   const bodyResult = await readBoundedRawBody(req, BOT_WEBHOOK_MAX_BODY_BYTES)
   if (!bodyResult.ok) {
@@ -467,6 +461,13 @@ export async function ingestBotWebhook(
 
   if (webhook.transport === "daemon_poll") {
     return errorResponse("webhook not found", 404)
+  }
+
+  const limit = await checkRateLimit(env, "webhook:ingest", tokenHash.slice(0, 32))
+  if (!limit.allowed) {
+    return errorResponse("rate limit exceeded", 429, {
+      "Retry-After": String(limit.retryAfterSec),
+    })
   }
 
   if (!webhook.enabled) {
