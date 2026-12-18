@@ -143,7 +143,15 @@ export async function runUiPerfCheck(config, cliArgs = process.argv.slice(2)) {
     const breakdown = formatHazardBreakdown(report)
     if (breakdown.length > 0) {
       console.log(`Hazards (${report.summary.errorHazards} errors, ${report.summary.warningHazards} warnings):`)
-      for (const line of breakdown) console.log(`  ${line}`)
+      const emitGha = process.env.GITHUB_ACTIONS === 'true'
+      for (const line of breakdown) {
+        console.log(`  ${line}`)
+        if (emitGha) {
+          const level = line.startsWith('[WARNING] ') ? 'warning' : 'error'
+          const escaped = line.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+          console.log(`::${level} title=ui-perf-check::${escaped}`)
+        }
+      }
     }
 
     const fail =

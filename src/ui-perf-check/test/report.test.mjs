@@ -426,6 +426,17 @@ test('runUiPerfCheck enforces --max-warnings, fails closed on invalid values, an
     assert.equal(warnDefault.exitCode, 0)
     assert.match(warnDefault.stdout, /\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms \(warn>42ms, err>46ms\) \| frame=measureRow @ \/chunks\/app\.js:12:5/)
 
+    const prevGha = process.env.GITHUB_ACTIONS
+    process.env.GITHUB_ACTIONS = 'true'
+    try {
+      const warnGha = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--skip-self-tests'])
+      assert.equal(warnGha.exitCode, 0)
+      assert.match(warnGha.stdout, /::warning title=ui-perf-check::\[WARNING\] runtime-forced-layout-total-budget \(warm_room_switch\): 44\.2ms/)
+    } finally {
+      if (prevGha === undefined) delete process.env.GITHUB_ACTIONS
+      else process.env.GITHUB_ACTIONS = prevGha
+    }
+
     const warnFailZero = await runCaptured(mkCfg([warningHazard]), ['--runtime', '--max-warnings', '0', '--skip-self-tests'])
     assert.equal(warnFailZero.exitCode, 1)
     assert.match(warnFailZero.stdout, /"maxWarnings": 0/)
