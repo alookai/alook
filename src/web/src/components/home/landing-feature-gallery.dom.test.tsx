@@ -134,10 +134,10 @@ describe("feature gallery", () => {
     act(() => tab.focus())
     fireEvent.keyDown(tab, { key: "End" })
     await advance(50)
-    expect(screen.getByRole("tab", { name: "Memory" })).toHaveFocus()
-    expect(screen.getByRole("heading")).toHaveTextContent("Continue earlier conversations")
-    expect(screen.getByRole("link", { name: "Start a task" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Memory" }), { key: "ArrowRight" })
+    expect(screen.getByRole("tab", { name: "Slack & Telegram" })).toHaveFocus()
+    expect(screen.getByRole("heading")).toHaveTextContent("Reach your agent from any chat")
+    expect(screen.getByRole("link", { name: "Connect a chat app" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Slack & Telegram" }), { key: "ArrowRight" })
     await advance(50)
     expect(tab).toHaveFocus()
     await advance()
@@ -189,5 +189,35 @@ describe("feature gallery", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Free and local" }))
     expect(screen.getByText("Free for everyone, no extra token fees, and private details stay on your device.")).toBeInTheDocument()
+  })
+
+  it("exposes all 8 Tier 1 feature tabs including Automation, Schedules, and Slack & Telegram with agent-first copy", async () => {
+    render(<LandingFeatureGallery isLoggedIn={false} />)
+    await show()
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Collaboration",
+      "Free and local",
+      "Remote control",
+      "Agent identity",
+      "Memory",
+      "Automation",
+      "Schedules",
+      "Slack & Telegram",
+    ])
+
+    fireEvent.click(screen.getByRole("tab", { name: "Automation" }))
+    expect(screen.getByRole("heading")).toHaveTextContent("Agents jump in when things happen")
+    expect(screen.getByText("Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you.")).toBeInTheDocument()
+    expect(screen.getByTestId("active-feature")).toHaveTextContent("automation")
+
+    fireEvent.click(screen.getByRole("tab", { name: "Schedules" }))
+    expect(screen.getByRole("heading")).toHaveTextContent("Wake up to finished work")
+    expect(screen.getByText("Ask your agent for daily check-ins or overnight tasks, and get results on time.")).toBeInTheDocument()
+    expect(screen.getByTestId("active-feature")).toHaveTextContent("schedules")
+
+    fireEvent.click(screen.getByRole("tab", { name: "Slack & Telegram" }))
+    expect(screen.getByRole("heading")).toHaveTextContent("Reach your agent from any chat")
+    expect(screen.getByText("Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.")).toBeInTheDocument()
+    expect(screen.getByTestId("active-feature")).toHaveTextContent("chat-apps")
   })
 })

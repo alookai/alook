@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 451,
+    "composition": 452,
     "environment": 25,
     "direct": 202,
     "nonvisual": 32
@@ -2639,6 +2639,24 @@
       "reason": "Shared Trigger UI primitives reused by both BotWebhooksSheet and BotTriggerRequestCard."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-triggers-list-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTriggerHistoryList",
+        "BotTriggersListPanel",
+        "StatusDotLabel",
+        "TriggerStatusBadge"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Activity and memberships > Triggers"
+        }
+      ],
+      "reason": "Pure presentational trigger list and delivery history panel extracted from BotWebhooksSheet and reused by the lazy landing shell motion scenes."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-webhook-filter-fields.tsx",
       "application": "Web",
       "candidates": [
@@ -2665,10 +2683,8 @@
         "CredentialsReveal",
         "ImPairingPanel",
         "ImPairingSection",
-        "StatusDotLabel",
         "TriggerForm",
         "TriggerHistoryPanel",
-        "TriggerStatusBadge",
         "WeChatQrPanel"
       ],
       "kind": "composition",
@@ -8278,7 +8294,10 @@
       "application": "Web",
       "candidates": [
         "LandingPage",
-        "LandingPageShell"
+        "LandingPageShell",
+        "LandingReleaseHeatmap",
+        "LandingReleaseSection",
+        "ReleaseRow"
       ],
       "kind": "composition",
       "examples": [
@@ -8338,7 +8357,11 @@
       "source": "src/web/src/components/home/landing-shell-motion.tsx",
       "application": "Web",
       "candidates": [
+        "AgentSetupDmView",
+        "AutomationScene",
         "BotCard",
+        "BotTriggersScene",
+        "ChatAppsScene",
         "ContinuityScene",
         "IdentityScene",
         "LandingMobileChatMotion",
@@ -8356,6 +8379,7 @@
         "PrototypeShell",
         "PrototypeUserBar",
         "ProviderScene",
+        "SchedulesScene",
         "ServerScene",
         "SpacesScene"
       ],

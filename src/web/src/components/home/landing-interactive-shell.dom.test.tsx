@@ -246,4 +246,34 @@ describe("interactive landing workspace", () => {
     expect(screen.getByRole("heading", { name: "Machines" })).toBeVisible()
     expect(screen.getByText("Gus’s MacBook Pro")).toBeVisible()
   })
+
+  it("switches to My Bots Usage tab with deterministic 30d breakdown using Antigravity and zero cursor", async () => {
+    const user = setupUser()
+    render(<LandingInteractiveShell />)
+    await user.click(screen.getAllByRole("link", { name: "Home" })[0])
+    await user.click(await screen.findByRole("link", { name: "My Bots" }))
+    await user.click(screen.getByRole("tab", { name: "Usage" }))
+
+    const usageOverview = await screen.findByTestId("community-bot-usage-overview", undefined, { timeout: 5_000 })
+    expect(usageOverview).toBeVisible()
+    expect(usageOverview).toHaveTextContent(/Total usage/i)
+    await user.click(screen.getByRole("tab", { name: "By agent" }))
+    expect(screen.getByTestId("community-bot-usage-agent-agy")).toHaveTextContent("Antigravity")
+    expect(screen.queryByTestId("community-bot-usage-agent-cursor")).toBeNull()
+  })
+
+  it("renders Group DMs in Home Contacts and opens Launch Crew with GroupDmAvatar, member count, members list, and messages", async () => {
+    const user = setupUser()
+    render(<LandingInteractiveShell />)
+    await user.click(screen.getAllByRole("link", { name: "Home" })[0])
+
+    const launchCrewRow = await screen.findByRole("link", { name: /Launch Crew/ })
+    expect(launchCrewRow).toBeVisible()
+    expect(screen.getByRole("link", { name: /Weekend Coffee Map/ })).toBeVisible()
+    expect(launchCrewRow.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
+
+    await user.click(launchCrewRow)
+    expect(screen.getByTestId("community-group-dm-header-count")).toHaveTextContent("4 / 32")
+    expect(screen.getByText(DEMO_MESSAGES["demo-group-launch"]!.at(-1)!.content!)).toBeVisible()
+  })
 })

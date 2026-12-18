@@ -6,12 +6,13 @@ import { FriendsPage } from "@/components/community/social/friends-page"
 import { HOME_TAB_COLUMN_CLASS } from "@/components/community/home-tab-layout"
 import { renderBotListView } from "@/components/community/bots/bot-list-view"
 import type { BotListController, BotListOverlaySlots } from "@/components/community/bots/bot-list-types"
+import type { UsageWindowDays } from "@/components/community/bots/bot-token-usage-model"
 import { MachineCard } from "@/components/community/machines/machine-card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import type { BotSummary } from "@/lib/community/bots/bots"
+import type { BotSummary, BotTokenUsage } from "@/lib/community/bots/bots"
 import type { MachineSummary } from "@/lib/community/bots/machines"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
@@ -20,15 +21,95 @@ import { DEMO_PROFILES } from "./landing-interactive-shell-data"
 // Static preview of every built-in backend in agent-driver/src/registry.ts. Keep this fixture in the
 // web layer: the public demo must never load daemon adapters or probe a visitor's computer.
 const DEMO_BACKENDS = ["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const
-const BOT_BACKENDS = ["codex-app", "claude", "cursor", "grok", "pi"] as const
+const DEMO_USAGE_ANCHOR_MS = Date.UTC(2026, 11, 18)
+const DAY_MS = 86_400_000
+
+function demoUsageDayKey(daysAgo: number): string {
+  const date = new Date(DEMO_USAGE_ANCHOR_MS - daysAgo * DAY_MS)
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0")
+  const day = String(date.getUTCDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+function makeDemoBotUsage(
+  seed: number,
+  scale: number,
+  backendId: string,
+  model: string,
+  activeProfile: { dailyBaseMins: number; todayMins: number },
+): BotTokenUsage {
+  return {
+    capability: "supported",
+    days: Array.from({ length: 30 }, (_, index) => 29 - index).map((offset) => {
+      const period = offset === 0 ? "in_progress" as const : "closed" as const
+      if (offset > 0 && (offset + seed) % 9 === 0) {
+        return {
+          day: demoUsageDayKey(offset),
+          period,
+          metrics: { input: 0, output: 0, cache: 0, activeMs: 0 },
+        }
+      }
+      const input = Math.round((48_000 + ((offset * seed) % 195_000)) * scale)
+      const output = Math.round((12_000 + ((offset * (seed + 713)) % 52_000)) * scale)
+      const cache = Math.round((320_000 + ((offset * (seed + 9_401)) % 1_750_000)) * scale)
+      const cacheRead = Math.round(cache * 0.88)
+      const cacheWrite = cache - cacheRead
+      const activeMins = offset === 0
+        ? activeProfile.todayMins
+        : Math.round(
+            activeProfile.dailyBaseMins +
+              ((offset * (seed % 89)) % Math.max(15, Math.round(activeProfile.dailyBaseMins * 0.45))),
+          )
+      const activeMs = activeMins * 60_000
+      return {
+        day: demoUsageDayKey(offset),
+        period,
+        metrics: { input, output, cache, activeMs },
+        breakdowns: [
+          {
+            backendId,
+            model,
+            metrics: { input, output, cache, cacheRead, cacheWrite, activeMs },
+          },
+        ],
+      }
+    }),
+  }
+}
+
+const DEMO_BOT_USAGE_SPECS = [
+  { name: "alli", runtime: "codex-app", model: "gpt-5.4", seed: 12_373, scale: 1.65, dailyBaseMins: 165, todayMins: 210 },
+  { name: "cecilia", runtime: "claude", model: "claude-sonnet-4-6", seed: 8_419, scale: 1.35, dailyBaseMins: 128, todayMins: 155 },
+  { name: "claudette", runtime: "agy", model: "gemini-3.1-pro", seed: 6_113, scale: 0.95, dailyBaseMins: 76, todayMins: 92 },
+  { name: "evan", runtime: "grok", model: "grok-4.5", seed: 4_903, scale: 0.68, dailyBaseMins: 54, todayMins: 64 },
+  { name: "devin", runtime: "pi", model: "claude-haiku-4-5", seed: 3_109, scale: 0.42, dailyBaseMins: 32, todayMins: 38 },
+] as const
 
 const MACHINE: MachineSummary = {
   id: "demo-mac", hostname: "gus-macbook", displayName: "Gus’s MacBook Pro", platform: "darwin", arch: "arm64", osRelease: "25.0", daemonVersion: "0.1.56",
   status: "online", lastSeenAt: "2026-10-21T05:00:00Z", createdAt: "2026-10-01T09:00:00Z", updatedAt: "2026-10-21T05:00:00Z", availableRuntimes: DEMO_BACKENDS.map((id) => ({ id, status: "healthy" })),
 }
-const BOTS: BotSummary[] = ["alli", "cecilia", "claudette", "evan", "devin"].map((name, index) => {
-  const profile = DEMO_PROFILES.get(`demo-${name}`)!
-  return { id: profile.id, name: profile.name!, description: profile.aboutMe!, image: profile.avatar!, avatarVersion: 0, machineId: MACHINE.id, runtime: BOT_BACKENDS[index], modelName: null, reasoningEffort: null, runtimeConfigRevision: 1, isActive: true }
+const BOTS: BotSummary[] = DEMO_BOT_USAGE_SPECS.map((spec) => {
+  const profile = DEMO_PROFILES.get(`demo-${spec.name}`)!
+  return {
+    id: profile.id,
+    name: profile.name!,
+    description: profile.aboutMe!,
+    image: profile.avatar!,
+    avatarVersion: 0,
+    machineId: MACHINE.id,
+    runtime: spec.runtime,
+    modelName: spec.model,
+    reasoningEffort: null,
+    runtimeConfigRevision: 1,
+    isActive: true,
+    presence: "online",
+    usage: makeDemoBotUsage(spec.seed, spec.scale, spec.runtime, spec.model, {
+      dailyBaseMins: spec.dailyBaseMins,
+      todayMins: spec.todayMins,
+    }),
+  }
 })
 const emptyOverlays = Object.fromEntries(["billing", "create", "help", "edit", "memberships", "webhooks", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"].map((key) => [key, <span key={key} />])) as BotListOverlaySlots
 
@@ -42,6 +123,8 @@ export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }:
   const [bots, setBots] = useState(BOTS)
   const [machines, setMachines] = useState([MACHINE])
   const [collapsedMachines, setCollapsedMachines] = useState(new Set<string>())
+  const [activeTab, setActiveTab] = useState<"manage" | "usage">("manage")
+  const [usageWindowDays, setUsageWindowDays] = useState<UsageWindowDays>(30)
   const [groupRefs] = useState(() => ({ current: {} as Record<string, HTMLDivElement | null> }))
   const [panel, setPanel] = useState<string | null>(null)
   const [editingBot, setEditingBot] = useState<BotSummary | null>(null)
@@ -52,8 +135,10 @@ export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }:
   const edit = (bot: BotSummary | null) => { setEditingBot(bot); setName(bot?.name ?? ""); setDescription(bot?.description ?? "") }
   const friends = [...DEMO_PROFILES.values()].filter((profile) => profile.id !== "demo-gus" && !removedFriends.has(profile.id)).map((profile) => ({ id: profile.id, userId: profile.id, name: profile.name!, discriminator: profile.discriminator ?? "", avatar: profile.avatar!, avatarVersion: 0, status: profile.presence ?? "online" as const, sub: profile.kind === "bot" ? `Agent · ${profile.ownerHandle}` : profile.aboutMe ?? "" }))
   const openPanel = (title: string) => () => setPanel(title)
+  const groups = machines.map((machine) => ({ machineId: machine.id, machine, bots: bots.filter((bot) => bot.machineId === machine.id) }))
   const controller: BotListController = {
-    bots, machines, profilesByUserId: DEMO_PROFILES, groups: machines.map((machine) => ({ machineId: machine.id, machine, bots: bots.filter((bot) => bot.machineId === machine.id) })),
+    bots, machines, profilesByUserId: DEMO_PROFILES, groups, usageGroups: groups,
+    activeTab, setActiveTab, usageWindowDays, setUsageWindowDays,
     planSummary: { isFounder: true, plan: { id: "founder", displayName: "Founder" }, limit: 10, ownedCount: bots.length, activeCount: bots.filter((bot) => bot.isActive).length },
     collapsedMachines, setCollapsedMachines, groupRefs, highlightId: null,
     viewPlan: openPanel("Founder plan"), billingOpen: false, setBillingOpen: () => {}, canShowLimit: false, isCreateDisabled: false, pendingActiveBotIds: new Set(),

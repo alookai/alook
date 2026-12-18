@@ -1,8 +1,8 @@
-.section { scroll-margin-top: 72px; padding: var(--landing-section-space, 128px) clamp(16px, 4vw, 64px); background: var(--landing-bg); }
-.frame { position: relative; overflow: hidden; display: block; width: 100%; max-width: 1080px; height: min(640px, 76svh); min-height: 480px; margin-inline: auto; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--e2); background: var(--background); }
+.section { scroll-margin-top: 72px; padding: clamp(72px, 8vw, 128px) clamp(16px, 4vw, 64px); background: var(--landing-bg); }
+.frame { position: relative; overflow: hidden; display: block; width: 100%; max-width: 1080px; height: clamp(500px, calc(100dvh - 192px), 820px); margin-inline: auto; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--e2); background: var(--background); }
 @media (max-width: 639px) {
-  .section { scroll-margin-top: 64px; padding: var(--landing-section-space, 96px) 12px; }
-  .frame { height: 74svh; min-height: 480px; }
+  .section { scroll-margin-top: 64px; padding: clamp(56px, 8vw, 96px) 12px; }
+  .frame { height: clamp(460px, calc(100dvh - 208px), 660px); }
 }
 
 .messageSurface :global([data-page-swipe-reply-row]) { padding-block: 4px; margin-block: -4px; }
@@ -55,8 +55,8 @@
   .skeletonUserTarget { width: 44px; height: 44px; }
 }
 
-.demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 32px auto 48px; color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(3rem, 4.6vw, 5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 0.98; text-wrap: balance; }
-@media (max-width: 639px) { .demoHeading { margin: 24px 12px 32px; font-size: 2.75rem; } }
+.demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 0 auto clamp(20px, 2.6dvh, 32px); color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(2.125rem, 3.2vw, 3.5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 1.02; text-wrap: balance; }
+@media (max-width: 639px) { .demoHeading { margin: 0 12px 20px; font-size: clamp(1.875rem, 8.2vw, 2.375rem); line-height: 1.04; } }
 
 .botAnnotation {
   --bot-ink: var(--tn-blue, #4f7fc7);

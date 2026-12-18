@@ -46,14 +46,15 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  unstyled = false,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { unstyled?: boolean }) {
   return (
     <ButtonPrimitive
       data-slot="button"
-      data-variant={variant ?? undefined}
-      data-size={size ?? undefined}
-      className={cn(buttonVariants({ variant, size, className }))}
+      data-variant={unstyled ? undefined : (variant ?? undefined)}
+      data-size={unstyled ? undefined : (size ?? undefined)}
+      className={unstyled ? className : cn(buttonVariants({ variant, size, className }))}
       {...props}
     />
   )

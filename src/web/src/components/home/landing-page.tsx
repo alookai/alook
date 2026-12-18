@@ -1,14 +1,14 @@
 "use client"
 
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
 
 import Image from "next/image"
 import Link from "next/link"
 import { ArrowRight, ChevronRight } from "lucide-react"
-import { useCallback, useRef, useState, type ReactNode } from "react"
-import { CHANGELOG_ENTRIES } from "@/lib/changelog"
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react"
+import { CHANGELOG_ENTRIES, type ChangelogEntry } from "@/lib/changelog"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { HeroSection, type HeroSecondaryCta } from "./hero-section"
@@ -28,6 +28,7 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 import { LandingClosingCollage } from "./landing-closing-collage"
+import heatmapStyles from "./landing-release-heatmap.module.css"
 import styles from "./landing-page.module.css"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import { tid } from "@/lib/community/testids"
@@ -70,12 +71,46 @@ type LandingPageShellProps = {
   }
 }
 
+const HEATMAP_DAY_MS = 86_400_000
+const HEATMAP_SHORT_DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+})
+
+type ReleaseHeatmapLevel = 0 | 1 | 2 | 3
+
+type ReleaseHeatmapDay = {
+  readonly date: string
+  readonly label: string
+  readonly count: number
+  readonly level: ReleaseHeatmapLevel
+  readonly versions: readonly string[]
+}
+
+type ReleaseHeatmapWindow = {
+  readonly anchorDate: string
+  readonly rangeLabel: string
+  readonly totalReleases: number
+  readonly activeDays: number
+  readonly days: readonly ReleaseHeatmapDay[]
+}
+
+function parseIsoUtcMs(date: string): number {
+  const [year, month, day] = date.split("-").map(Number)
+  return Date.UTC(year, month - 1, day)
+}
+
+function formatIsoUtcDate(ms: number): string {
+  const date = new Date(ms)
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0")
+  const day = String(date.getUTCDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
 function formatShortReleaseDate(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  })
+  return HEATMAP_SHORT_DATE.format(new Date(`${date}T00:00:00Z`))
 }
 
 function leadReleaseTitle(summary: string): string {
@@ -91,125 +126,294 @@ function leadReleaseTitle(summary: string): string {
   return summary.trim()
 }
 
-export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
-  const recentReleases = CHANGELOG_ENTRIES.slice(0, 5)
-  const releaseSection = recentReleases.length > 0 ? (
+function formatVersionRange(versions: readonly string[]): string {
+  if (versions.length === 0) return ""
+  return versions.length === 1 ? versions[0] : `${versions[0]} – ${versions[versions.length - 1]}`
+}
+
+export function buildReleaseHeatmapWindow(
+  entries: readonly ChangelogEntry[],
+  days = 30,
+): ReleaseHeatmapWindow {
+  if (entries.length === 0 || days <= 0) {
+    return { anchorDate: "", rangeLabel: "", totalReleases: 0, activeDays: 0, days: [] }
+  }
+  const anchorDate = entries[0].date
+  const startMs = parseIsoUtcMs(anchorDate) - (days - 1) * HEATMAP_DAY_MS
+  const byDate = new Map<string, ChangelogEntry[]>()
+  for (const entry of entries) {
+    const bucket = byDate.get(entry.date)
+    if (bucket) bucket.push(entry)
+    else byDate.set(entry.date, [entry])
+  }
+
+  const buckets: ReleaseHeatmapDay[] = []
+  let totalReleases = 0
+  let activeDays = 0
+  for (let i = 0; i < days; i++) {
+    const dayMs = startMs + i * HEATMAP_DAY_MS
+    const date = formatIsoUtcDate(dayMs)
+    const label = HEATMAP_SHORT_DATE.format(new Date(dayMs))
+    const dayEntries = byDate.get(date) ?? []
+    const count = dayEntries.length
+    if (count > 0) {
+      totalReleases += count
+      activeDays += 1
+    }
+    const level: ReleaseHeatmapLevel = count <= 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : 3
+    buckets.push({
+      date,
+      label,
+      count,
+      level,
+      versions: [...dayEntries].reverse().map((entry) => entry.version),
+    })
+  }
+  return {
+    anchorDate,
+    rangeLabel: `${buckets[0].label} – ${buckets[buckets.length - 1].label}`,
+    totalReleases,
+    activeDays,
+    days: buckets,
+  }
+}
+
+function LandingReleaseHeatmap({
+  entries,
+  days = 30,
+  selectedDate,
+  onSelectDate,
+}: {
+  entries: readonly ChangelogEntry[]
+  days?: number
+  selectedDate: string | null
+  onSelectDate: (date: string | null) => void
+}) {
+  const windowData = useMemo(() => buildReleaseHeatmapWindow(entries, days), [entries, days])
+  if (windowData.days.length === 0) return null
+
+  return (
+    <div className={heatmapStyles.heatmap} data-testid="landing-release-heatmap">
+      <div className={heatmapStyles.header}>
+        <p className={heatmapStyles.headline}>
+          <span className={heatmapStyles.total}>{windowData.totalReleases}</span>
+          <span className={heatmapStyles.totalLabel}>
+            {windowData.totalReleases === 1 ? "release" : "releases"} in {days} days
+          </span>
+        </p>
+        <span className={heatmapStyles.activeStat}>
+          {windowData.activeDays} active {windowData.activeDays === 1 ? "day" : "days"}
+        </span>
+      </div>
+      <div className={heatmapStyles.bezel}>
+        <div
+          role="group"
+          aria-label={`Release activity over the past ${days} days (${windowData.rangeLabel})`}
+          className={heatmapStyles.grid}
+        >
+          {windowData.days.map((day, index) => {
+            const isSelected = selectedDate === day.date
+            const isLatest = index === windowData.days.length - 1
+            const releaseText = day.count === 0
+              ? "No releases"
+              : `${day.count} ${day.count === 1 ? "release" : "releases"} (${formatVersionRange(day.versions)})`
+            return (
+              <Button
+                key={day.date}
+                type="button"
+                unstyled
+                className={heatmapStyles.cell}
+                data-level={day.level}
+                data-date={day.date}
+                data-latest={isLatest ? "true" : undefined}
+                data-selected={isSelected ? "true" : undefined}
+                aria-pressed={isSelected}
+                aria-label={`${day.label}: ${releaseText}`}
+                title={`${day.label} · ${releaseText}`}
+                onClick={() => onSelectDate(isSelected ? null : day.date)}
+              >
+                {isSelected ? <span className={heatmapStyles.keyLed} aria-hidden="true" /> : null}
+              </Button>
+            )
+          })}
+        </div>
+      </div>
+      <div className={heatmapStyles.legendRow} aria-hidden="true">
+        <span className={heatmapStyles.legend}>
+          <span>Less</span>
+          <span className={heatmapStyles.swatches}>
+            <span className={heatmapStyles.swatch} data-level="0" />
+            <span className={heatmapStyles.swatch} data-level="1" />
+            <span className={heatmapStyles.swatch} data-level="2" />
+            <span className={heatmapStyles.swatch} data-level="3" />
+          </span>
+          <span>More</span>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function ReleaseRow({ entry }: { entry: ChangelogEntry }) {
+  const leadTitle = leadReleaseTitle(entry.summary)
+  const extraCount = Math.max(0, entry.highlights.length - 1)
+  return (
+    <li>
+      <Link
+        href={`/changelog#${entry.version}`}
+        prefetch={false}
+        data-testid={`landing-release-card-${entry.version}`}
+        className="group flex min-h-11 items-baseline gap-4 rounded-lg py-4 text-sm text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
+      >
+        <time dateTime={entry.date} className="w-14 shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:text-sm">
+          {formatShortReleaseDate(entry.date)}
+        </time>
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2">
+            <span className="font-medium">{leadTitle}</span>
+            {extraCount > 0 ? (
+              <span className="whitespace-nowrap text-muted-foreground"> +{extraCount} more</span>
+            ) : null}
+          </span>
+          <span className="mt-1 block font-mono text-xs text-muted-foreground tabular-nums sm:hidden">
+            {entry.version}
+          </span>
+        </span>
+        <span className="hidden w-16 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">
+          {entry.version}
+        </span>
+        <ChevronRight
+          className="size-4 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
+          aria-hidden="true"
+        />
+      </Link>
+    </li>
+  )
+}
+
+export function LandingReleaseSection({
+  entries,
+  containerClassName,
+}: {
+  entries: readonly ChangelogEntry[]
+  containerClassName: string
+}) {
+  const recentReleases = useMemo(() => entries.slice(0, 5), [entries])
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [hasInteracted, setHasInteracted] = useState(false)
+
+  if (recentReleases.length === 0) return null
+
+  const selectedEntries = selectedDate ? entries.filter((entry) => entry.date === selectedDate) : []
+  const selectedLabel = selectedDate ? formatShortReleaseDate(selectedDate) : ""
+  const handleSelectDate = (next: string | null) => {
+    setHasInteracted(true)
+    setSelectedDate(next)
+  }
+
+  return (
     <section
       aria-label="Recently shipped"
       data-testid="landing-release-section"
       className="bg-(--landing-section-bg) py-12"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && selectedDate) handleSelectDate(null)
+      }}
     >
-      <div className={styles.siteContainer}>
-        <div
-          className="grid gap-6 lg:grid-cols-12"
-          style={{ columnGap: "clamp(32px, 5vw, 72px)" }}
-        >
+      <div className={containerClassName}>
+        <div className="grid gap-6 lg:grid-cols-12" style={{ columnGap: "clamp(32px, 5vw, 72px)" }}>
           <div className="flex flex-col justify-start lg:col-span-5">
             <p className="font-mono text-xs text-muted-foreground">Changelog</p>
             <p
               className="mt-2 text-balance text-foreground"
-              style={{
-                fontWeight: 800,
-                fontSize: "clamp(2.75rem, 5vw, 4.75rem)",
-                letterSpacing: "-0.035em",
-                lineHeight: 0.96,
-              }}
+              style={{ fontWeight: 800, fontSize: "clamp(2.75rem, 5vw, 4.75rem)", letterSpacing: "-0.035em", lineHeight: 0.96 }}
             >
               Recently <HandAccent>shipped</HandAccent>
             </p>
+            <LandingReleaseHeatmap entries={entries} selectedDate={selectedDate} onSelectDate={handleSelectDate} />
           </div>
 
           <div className="min-w-0 lg:col-span-7">
-            <ul className="divide-y divide-border/70 border-y border-border/70">
-              {recentReleases.map((entry, index) => {
-                const leadTitle = leadReleaseTitle(entry.summary)
-                const extraCount = Math.max(0, entry.highlights.length - 1)
-                if (index === 0) {
-                  return (
-                    <li key={entry.version} className="py-6">
-                      <div className="flex items-baseline gap-4">
-                        <time
-                          dateTime={entry.date}
-                          className="w-14 shrink-0 font-mono text-xs font-medium text-foreground tabular-nums sm:text-sm"
-                        >
-                          {formatShortReleaseDate(entry.date)}
-                        </time>
-                        <div className="flex min-w-0 flex-1 flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-                          <Link
-                            href={`/changelog#${entry.version}`}
-                            prefetch={false}
-                            data-testid={`landing-release-card-${entry.version}`}
-                            className="group min-w-0 flex-1 rounded-lg text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
-                          >
-                            <span className="inline-flex items-baseline gap-2">
-                              <span className="font-mono text-sm font-bold tracking-tight text-foreground tabular-nums sm:text-base">
-                                {entry.version}
-                              </span>
-                              <span className="text-xs font-medium text-primary">Latest</span>
-                            </span>
-                            <span className="mt-1 block text-base font-semibold leading-snug">
-                              <span>{leadTitle}</span>
-                              {extraCount > 0 ? (
-                                <span className="whitespace-nowrap text-sm font-normal text-muted-foreground">
-                                  {" "}+{extraCount} more
+            {selectedDate ? (
+              <div key={selectedDate} className={heatmapStyles.slidePane} data-testid="landing-release-day-panel">
+                <div className={heatmapStyles.dayBar}>
+                  <div className={heatmapStyles.dayHeading}>
+                    <span className={heatmapStyles.dayTitle}>{selectedLabel}</span>
+                    <span className={heatmapStyles.dayCount}>
+                      {selectedEntries.length === 0
+                        ? "No releases"
+                        : `${selectedEntries.length} ${selectedEntries.length === 1 ? "release" : "releases"}`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={heatmapStyles.backButton}
+                    data-testid="landing-release-back-latest"
+                    onClick={() => handleSelectDate(null)}
+                  >
+                    Back to latest
+                  </button>
+                </div>
+                {selectedEntries.length > 0 ? (
+                  <ul className="divide-y divide-border/70 border-y border-border/70">
+                    {selectedEntries.map((entry) => <ReleaseRow key={entry.version} entry={entry} />)}
+                  </ul>
+                ) : (
+                  <p className={heatmapStyles.emptyDay}>No releases shipped on {selectedLabel}.</p>
+                )}
+              </div>
+            ) : (
+              <div key="latest" className={hasInteracted ? heatmapStyles.slidePane : undefined}>
+                <ul className="divide-y divide-border/70 border-y border-border/70">
+                  {recentReleases.map((entry, index) => {
+                    if (index > 0) return <ReleaseRow key={entry.version} entry={entry} />
+                    const leadTitle = leadReleaseTitle(entry.summary)
+                    const extraCount = Math.max(0, entry.highlights.length - 1)
+                    return (
+                      <li key={entry.version} className="py-6">
+                        <div className="flex items-baseline gap-4">
+                          <time dateTime={entry.date} className="w-14 shrink-0 font-mono text-xs font-medium text-foreground tabular-nums sm:text-sm">
+                            {formatShortReleaseDate(entry.date)}
+                          </time>
+                          <div className="flex min-w-0 flex-1 flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+                            <Link
+                              href={`/changelog#${entry.version}`}
+                              prefetch={false}
+                              data-testid={`landing-release-card-${entry.version}`}
+                              className="group min-w-0 flex-1 rounded-lg text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
+                            >
+                              <span className="inline-flex items-baseline gap-2">
+                                <span className="font-mono text-sm font-bold tracking-tight text-foreground tabular-nums sm:text-base">
+                                  {entry.version}
                                 </span>
-                              ) : null}
-                            </span>
-                          </Link>
-                          <Link
-                            href="/download"
-                            prefetch={false}
-                            data-variant="default"
-                            data-testid="landing-release-featured"
-                            className={cn(buttonVariants({ size: "sm" }), "shrink-0 gap-1.5")}
-                          >
-                            <span>Try latest</span>
-                            <ArrowRight className="size-3.5" aria-hidden="true" />
-                          </Link>
+                                <span className="text-xs font-medium text-primary">Latest</span>
+                              </span>
+                              <span className="mt-1 block text-base font-semibold leading-snug">
+                                <span>{leadTitle}</span>
+                                {extraCount > 0 ? (
+                                  <span className="whitespace-nowrap text-sm font-normal text-muted-foreground"> +{extraCount} more</span>
+                                ) : null}
+                              </span>
+                            </Link>
+                            <Link
+                              href="/download"
+                              prefetch={false}
+                              data-variant="default"
+                              data-testid="landing-release-featured"
+                              className={cn(buttonVariants({ size: "sm" }), "shrink-0 gap-1.5")}
+                            >
+                              <span>Try latest</span>
+                              <ArrowRight className="size-3.5" aria-hidden="true" />
+                            </Link>
+                          </div>
                         </div>
-                      </div>
-                    </li>
-                  )
-                }
-                return (
-                  <li key={entry.version}>
-                    <Link
-                      href={`/changelog#${entry.version}`}
-                      prefetch={false}
-                      data-testid={`landing-release-card-${entry.version}`}
-                      className="group flex min-h-11 items-baseline gap-4 rounded-lg py-4 text-sm text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
-                    >
-                      <time
-                        dateTime={entry.date}
-                        className="w-14 shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:text-sm"
-                      >
-                        {formatShortReleaseDate(entry.date)}
-                      </time>
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2">
-                          <span className="font-medium">{leadTitle}</span>
-                          {extraCount > 0 ? (
-                            <span className="whitespace-nowrap text-muted-foreground">
-                              {" "}+{extraCount} more
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="mt-1 block font-mono text-xs text-muted-foreground tabular-nums sm:hidden">
-                          {entry.version}
-                        </span>
-                      </span>
-                      <span className="hidden w-16 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">
-                        {entry.version}
-                      </span>
-                      <ChevronRight
-                        className="size-4 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                        aria-hidden="true"
-                      />
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )}
+
             <Link
               href="/changelog"
               prefetch={false}
@@ -226,7 +430,16 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
         </div>
       </div>
     </section>
-  ) : null
+  )
+}
+
+export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
+  const releaseSection = (
+    <LandingReleaseSection
+      entries={CHANGELOG_ENTRIES}
+      containerClassName={styles.siteContainer}
+    />
+  )
 
   return (
     <LandingPageShell

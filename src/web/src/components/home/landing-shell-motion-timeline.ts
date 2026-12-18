@@ -1,6 +1,7 @@
+import { tid } from "@/lib/community/testids"
 import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
 
-export type LandingScene = "server" | "machine" | "provider" | "spaces" | "identity" | "continuity"
+export type LandingScene = "server" | "machine" | "provider" | "spaces" | "identity" | "continuity" | "automation" | "schedules" | "chat-apps"
 
 export type LandingRoom = "work" | "life" | "play"
 
@@ -26,6 +27,9 @@ export const SCENE_MAX_BEAT: Record<LandingScene, number> = {
   spaces: 12,
   identity: 12,
   continuity: 14,
+  automation: 6,
+  schedules: 5,
+  "chat-apps": 6,
 }
 
 export const SCENE_BEAT_DURATION_MS = 1500
@@ -265,6 +269,54 @@ export function sceneSnapshot(scene: LandingScene, requestedBeat: number): Scene
         null,
       ][beat] ?? null,
       camera: CONTINUITY_CAMERAS[beat] ?? WIDE_CAMERA,
+    }
+  }
+  if (scene === "automation") {
+    return {
+      beat,
+      visibleMessages: beat === 0 ? 1 : beat === 1 ? 2 : 3,
+      composerText: "",
+      machineState: "online",
+      pairSheet: beat >= 4 ? "waiting" : "closed",
+      runtime: "claude",
+      model: null,
+      room: "work",
+      inviteOpen: false,
+      inviteSent: false,
+      focus: [null, tid.botTriggerApprove, null, "my-bots-shortcut", null, tid.botWebhookCard("wh-demo-ci"), null][beat] ?? null,
+      camera: WIDE_CAMERA,
+    }
+  }
+  if (scene === "schedules") {
+    return {
+      beat,
+      visibleMessages: beat === 0 ? 1 : 2,
+      composerText: "",
+      machineState: "online",
+      pairSheet: "closed",
+      runtime: "claude",
+      model: null,
+      room: "work",
+      inviteOpen: false,
+      inviteSent: false,
+      focus: [null, null, "schedule-shortcut", null, tid.scheduleEvent("sched-overnight-pr"), null][beat] ?? null,
+      camera: WIDE_CAMERA,
+    }
+  }
+  if (scene === "chat-apps") {
+    return {
+      beat,
+      visibleMessages: beat === 0 ? 1 : beat === 1 ? 2 : 3,
+      composerText: "",
+      machineState: "online",
+      pairSheet: beat >= 4 ? "waiting" : "closed",
+      runtime: "claude",
+      model: null,
+      room: "work",
+      inviteOpen: false,
+      inviteSent: false,
+      focus: [null, tid.botTriggerApprove, null, "my-bots-shortcut", null, tid.botWebhookCard("im-demo-tg"), null][beat] ?? null,
+      camera: WIDE_CAMERA,
     }
   }
   if (scene === "identity") {

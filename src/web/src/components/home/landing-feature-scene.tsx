@@ -122,5 +122,8 @@ export default function LandingFeatureScene({ feature }: { feature: string }) {
   if (feature === "continuity") return <ContinuityTimeline />
   if (feature === "reach") return <LandingReachMotion />
   if (feature === "ownership") return <><ProductScene scene="machine" /><RuntimeBadges /></>
+  if (feature === "automation") return <ProductScene scene="automation" />
+  if (feature === "schedules") return <ProductScene scene="schedules" />
+  if (feature === "chat-apps") return <ProductScene scene="chat-apps" />
   return <ProductScene scene="server" />
 }

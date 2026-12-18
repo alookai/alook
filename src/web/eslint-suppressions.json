@@ -244,11 +244,6 @@
       "count": 3
     }
   },
-  "src/components/home/landing-shell-motion.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 10
-    }
-  },
   "src/components/layout/public-layout.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 12

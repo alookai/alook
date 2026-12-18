@@ -16,7 +16,7 @@ import type {
   ScheduleRecurrenceSummary,
   ScheduleSourceMessageView,
 } from "./schedule-types"
-import styles from "./schedule.module.css"
+import styles from "./schedule-agenda.module.css"
 
 const SCHEDULE_BADGE_CLASS = "py-0.5 text-[11px] leading-4"
 

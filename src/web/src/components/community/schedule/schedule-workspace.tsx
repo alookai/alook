@@ -25,7 +25,8 @@ import {
   startOfLocalDay,
 } from "./schedule-date"
 import { ScheduleDetailSheet } from "./schedule-detail-sheet"
-import { SchedulePageSkeleton } from "./schedule-skeleton"
+import { ScheduleAgendaInlineSkeleton, SchedulePageSkeleton } from "./schedule-skeleton"
+import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import type {
   ScheduleActor,
   ScheduleBoundMessageState,
@@ -466,13 +467,19 @@ export function ScheduleWorkspace({
             occurrences={filteredOccurrences}
             selectedOccurrenceKey={selectedOccurrenceKey}
             onSelectOccurrence={(item) => setSelectedOccurrenceKey(item.occurrenceKey)}
-            bots={bots}
-            botsLoading={botsLoading}
-            selectedBot={selectedBot}
-            onAskBot={onAskBot}
-            askingBot={askingBot}
-            onOpenBots={onOpenBots}
-            onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
+            loadingSkeleton={<ScheduleAgendaInlineSkeleton />}
+            emptyState={(
+              <ScheduleEmptyCatalog
+                bots={bots}
+                botsLoading={botsLoading}
+                selectedBot={selectedBot}
+                onAskBot={onAskBot}
+                askingBot={askingBot}
+                onOpenBots={onOpenBots}
+                onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
+                includeEmptyTestId
+              />
+            )}
           />
         </div>
       )}

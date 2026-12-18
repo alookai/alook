@@ -70,6 +70,9 @@ describe("landing content contract", () => {
       "spaces",
       "provider",
       "machine",
+      "automation",
+      "schedules",
+      "chat-apps",
     ])
     expect(LANDING_GALLERY.every((story) => !("description" in story))).toBe(true)
     expect(LANDING_MACHINE_INTRO).toContain("computer stays online")

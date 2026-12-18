@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react"
 import type { OwnedBotRuntimeEntry, WorkPendingInput, WorkProjectSummary, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
 import type { Category, NavigationServer } from "@/lib/community/models/navigation"
-import type { CommunityProfile, DM } from "@/lib/community/models/people"
+import type { CommunityProfile, DM, GroupDmMemberPreview } from "@/lib/community/models/people"
 import type { UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { Msg, RenderMsg } from "@/lib/community/models/message"
 import type { MachineSummary } from "@/lib/community/bots/machines"
@@ -388,7 +388,7 @@ export const DEMO_DMS: DM[] = [
 const DEMO_BOT_RUNTIMES: Record<string, string> = {
   "demo-alli": "codex-app",
   "demo-cecilia": "claude",
-  "demo-claudette": "cursor",
+  "demo-claudette": "agy",
   "demo-evan": "grok",
   "demo-devin": "pi",
   "demo-maya": "claude",
@@ -407,6 +407,47 @@ for (const [id, profile] of DEMO_PROFILES) {
 for (const person of people) {
   DEMO_DMS.push({ id: `demo-dm-${person.id.slice(5)}`, userId: person.id, name: person.name!, discriminator: person.discriminator!, avatar: person.avatar!, avatarVersion: 0, status: "online", preview: "" })
 }
+
+function groupMemberPreview(id: string): GroupDmMemberPreview {
+  const profile = DEMO_PROFILES.get(id)!
+  return {
+    id: profile.id,
+    name: profile.name!,
+    avatar: profile.avatar!,
+    avatarVersion: profile.avatarVersion ?? 0,
+    kind: profile.kind,
+  }
+}
+
+const DEMO_GROUP_DMS: DM[] = [
+  {
+    id: "demo-group-launch",
+    userId: "",
+    kind: "group_dm",
+    name: "Launch Crew",
+    discriminator: "",
+    avatar: "",
+    avatarVersion: 0,
+    status: "online",
+    memberCount: 4,
+    memberPreviews: ["demo-gus", "demo-shelly", "demo-alli", "demo-evan"].map(groupMemberPreview),
+    preview: "Alli: Mobile welcome flow is ready to review.",
+  },
+  {
+    id: "demo-group-coffee",
+    userId: "",
+    kind: "group_dm",
+    name: "Weekend Coffee Map",
+    discriminator: "",
+    avatar: "",
+    avatarVersion: 0,
+    status: "online",
+    memberCount: 4,
+    memberPreviews: ["demo-gus", "demo-shelly", "demo-tracy", "demo-maya"].map(groupMemberPreview),
+    preview: "Maya: List-first wins for C1 — 3 friends ready.",
+  },
+]
+DEMO_DMS.splice(1, 0, ...DEMO_GROUP_DMS)
 
 function messages(start: string, rows: [string, string, string][]): RenderMsg[] {
   const startAt = Date.parse(start)
@@ -620,6 +661,18 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
     ["dm-maya-0", "maya", "Shelly asked me to compare Tracy’s three Coffee Map sketches. List-first lets her save a note before choosing a map location or search result."],
     ["dm-maya-1", "gus", "Please keep the comparison where Tracy can use it too."],
     ["dm-maya-2", "maya", "It is in Side Projects / research-notes, with Shelly’s walkthrough and Devin’s check. The next decision belongs in coffee-map."],
+  ]),
+  "demo-group-launch": messages("2026-10-21T03:00:00Z", [
+    ["group-launch-0", "shelly", "Pulled Gus, Alli, and Evan into a quick group chat so we can wrap the onboarding refresh without cluttering #general."],
+    ["group-launch-1", "alli", "Mobile welcome flow is ready to review — visitors land right inside a live room preview before any laptop setup step."],
+    ["group-launch-2", "evan", "Checked the interactive shell on 390px and 1440px: zero horizontal overflow and smooth scroll handoff."],
+    ["group-launch-3", "gus", "Looks sharp. Let’s ship this with the Q2 refresh once Acme gives the green light."],
+  ]),
+  "demo-group-coffee": messages("2026-10-21T05:10:00Z", [
+    ["group-coffee-0", "tracy", "Quick group thread for Saturday’s three-friend Coffee Map trial — Shelly brought Maya in to track feedback."],
+    ["group-coffee-1", "maya", "List-first wins for C1: café name, short note, and one Save button. No login wall for the weekend test."],
+    ["group-coffee-2", "shelly", "Perfect. I’ll test River Café on my phone first and drop any rough edges here."],
+    ["group-coffee-3", "gus", "Count me in as tester #2 — I’ll add my favorite neighborhood roaster after the walk."],
   ]),
 }
 

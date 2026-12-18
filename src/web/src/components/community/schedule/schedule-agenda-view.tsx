@@ -1,20 +1,18 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import { CalendarDays, Check } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
-import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import {
   formatAgendaDayLabel,
   formatOccurrenceTime,
   groupOccurrencesByDay,
   resolveOccurrenceAck,
 } from "./schedule-date"
-import { ScheduleAgendaInlineSkeleton } from "./schedule-skeleton"
 import {
   ScheduleBotDot,
   ScheduleRecurrenceBadge,
@@ -22,8 +20,8 @@ import {
   ScheduleSourceRefPill,
   ScheduleSourceStatusBadge,
 } from "./schedule-status"
-import type { ScheduleActor, ScheduleOccurrenceItem } from "./schedule-types"
-import styles from "./schedule.module.css"
+import type { ScheduleOccurrenceItem } from "./schedule-types"
+import styles from "./schedule-agenda.module.css"
 
 export function ScheduleLedgerEventBody({
   occurrence,
@@ -104,13 +102,8 @@ export function ScheduleAgendaView({
   occurrences,
   selectedOccurrenceKey,
   onSelectOccurrence,
-  bots,
-  botsLoading = false,
-  selectedBot = null,
-  onAskBot,
-  askingBot = false,
-  onOpenBots,
-  onClearBotFilter,
+  loadingSkeleton,
+  emptyState,
   emptyLabel,
 }: {
   rangeKey?: string
@@ -119,13 +112,8 @@ export function ScheduleAgendaView({
   occurrences: readonly ScheduleOccurrenceItem[]
   selectedOccurrenceKey: string | null
   onSelectOccurrence: (occurrence: ScheduleOccurrenceItem) => void
-  bots?: readonly ScheduleActor[]
-  botsLoading?: boolean
-  selectedBot?: ScheduleActor | null
-  onAskBot?: (botId: string, prompt?: string) => void
-  askingBot?: boolean
-  onOpenBots?: () => void
-  onClearBotFilter?: () => void
+  loadingSkeleton?: ReactNode
+  emptyState?: ReactNode
   emptyLabel?: string
 }) {
   const now = useMemo(() => new Date(), [])
@@ -140,7 +128,7 @@ export function ScheduleAgendaView({
     <ScrollArea className="min-h-0 flex-1 bg-background" contentClassName="flex min-h-full flex-col overflow-x-hidden">
       {refreshing ? (
         <div data-testid={tid.scheduleAgenda} className="flex flex-1 flex-col">
-          <ScheduleAgendaInlineSkeleton />
+          {loadingSkeleton ?? null}
         </div>
       ) : groups.length === 0 ? (
         <div
@@ -153,16 +141,7 @@ export function ScheduleAgendaView({
               <EmptyState icon={CalendarDays} label={emptyLabel} />
             </div>
           ) : (
-            <ScheduleEmptyCatalog
-              bots={bots ?? []}
-              botsLoading={botsLoading}
-              selectedBot={selectedBot}
-              onAskBot={onAskBot}
-              askingBot={askingBot}
-              onOpenBots={onOpenBots}
-              onClearBotFilter={onClearBotFilter}
-              includeEmptyTestId
-            />
+            emptyState ?? null
           )}
         </div>
       ) : (

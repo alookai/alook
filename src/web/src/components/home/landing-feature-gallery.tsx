@@ -27,6 +27,9 @@ const features: { id: string; tab: string; title: string; accent: string; descri
   { id: "reach", description: "Send a task from your phone and check the result while your agent works on your computer.", title: "Control your agent from anywhere", accent: "anywhere", cta: "Work anywhere", tab: "Remote control", scene: "server" },
   { id: "identity", description: "Give your agent one profile across rooms, so everyone knows who they’re talking to.", title: "One agent, every room", accent: "every room", cta: "Invite your agent", tab: "Agent identity", scene: "identity" },
   { id: "continuity", description: "Come back after a break without repeating yourself. Your agent remembers earlier chats and picks right back up.", title: "Continue earlier conversations", accent: "earlier conversations", cta: "Start a task", tab: "Memory", scene: "continuity" },
+  { id: "automation", description: "Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you.", title: "Agents jump in when things happen", accent: "things happen", cta: "Connect your tools", tab: "Automation", scene: "automation" },
+  { id: "schedules", description: "Ask your agent for daily check-ins or overnight tasks, and get results on time.", title: "Wake up to finished work", accent: "finished work", cta: "Schedule a task", tab: "Schedules", scene: "schedules" },
+  { id: "chat-apps", description: "Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.", title: "Reach your agent from any chat", accent: "any chat", cta: "Connect a chat app", tab: "Slack & Telegram", scene: "chat-apps" },
 ]
 
 export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
@@ -228,6 +231,9 @@ const FEATURE_POSTER_ALT: Record<LandingScene, string> = {
   continuity: "Alook channel thread where an agent recalls earlier context to continue a task",
   provider: "Alook agent runtime selector connecting local tools like Claude Code, Codex, and Cursor",
   spaces: "Alook server and channel list organizing team projects, forums, and direct messages",
+  automation: "Alook triggers sheet connecting GitHub, Linear, Stripe, and Sentry events directly into a team channel",
+  schedules: "Alook schedule agenda showing daily check-ins and overnight agent tasks with completed results",
+  "chat-apps": "Alook messaging bridge connecting Slack, Telegram, Feishu, and WeChat to an agent with shared memory",
 }
 
 function FeaturePoster({ scene }: { scene: LandingScene }) {

@@ -106,6 +106,18 @@ export const LANDING_GALLERY: ReadonlyArray<{
     scene: "machine",
     label: "Connect your computer. Keep everything on your own machine",
   },
+  {
+    scene: "automation",
+    label: "Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you",
+  },
+  {
+    scene: "schedules",
+    label: "Ask your agent for daily check-ins or overnight tasks, and get results on time",
+  },
+  {
+    scene: "chat-apps",
+    label: "Reach your Alook agent from Slack, Telegram, Feishu, or WeChat",
+  },
 ] as const
 
 export const LANDING_MACHINE_INTRO =
