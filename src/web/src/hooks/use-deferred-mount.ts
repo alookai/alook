@@ -178,22 +178,12 @@ export function useStaggeredMobileBackground(isMobileDetail: boolean): {
   railHidden: boolean
   sidebarHidden: boolean
 } {
-  const [state, setState] = useState({ rail: isMobileDetail, sidebar: isMobileDetail })
   const isNarrow = typeof window !== "undefined"
     && typeof window.matchMedia === "function"
     && window.matchMedia("(max-width: 639px)").matches
-  useEffect(() => {
-    if (!isNarrow || (state.rail === isMobileDetail && state.sidebar === isMobileDetail)) return
-    const frameId = window.requestAnimationFrame(() => {
-      setState((cur) => {
-        if (cur.rail !== isMobileDetail) return { ...cur, rail: isMobileDetail }
-        if (cur.sidebar !== isMobileDetail) return { ...cur, sidebar: isMobileDetail }
-        return cur
-      })
-    })
-    return () => window.cancelAnimationFrame(frameId)
-  }, [isMobileDetail, isNarrow, state.rail, state.sidebar])
-  return isNarrow
-    ? { railHidden: state.rail, sidebarHidden: state.sidebar }
-    : { railHidden: isMobileDetail, sidebarHidden: isMobileDetail }
+  const { stage } = useAnimationFrameStage(isMobileDetail, 2, isNarrow && isMobileDetail, true)
+  if (!isNarrow || !isMobileDetail) {
+    return { railHidden: isMobileDetail, sidebarHidden: isMobileDetail }
+  }
+  return { railHidden: stage >= 1, sidebarHidden: stage >= 2 }
 }

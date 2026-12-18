@@ -264,7 +264,7 @@ export function useAlookDocQuery(
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchOnMount: "always",
+    refetchOnMount: true,
     queryFn: async ({ signal }) => {
       const token = captureApplicationOwner(owner)
       assertApplicationOwner(token, signal)

@@ -633,6 +633,7 @@ function ServerSidebar({
     <ServerSettingsHost
       key={serverId}
       serverId={serverId}
+      currentServer={currentServer}
       settingsAdmitted={settingsAdmitted}
       settingsSection={settingsSection}
       setSettingsSection={setSettingsSection}
@@ -645,6 +646,7 @@ function ServerSidebar({
 
 function ServerSettingsHost({
   serverId,
+  currentServer,
   settingsAdmitted,
   settingsSection,
   setSettingsSection,
@@ -653,6 +655,7 @@ function ServerSettingsHost({
   cancelPendingNavigation,
 }: {
   serverId: string
+  currentServer: ReturnType<typeof useServer>["server"]
   settingsAdmitted: boolean
   settingsSection: SettingsSection
   setSettingsSection: (section: SettingsSection) => void
@@ -666,7 +669,6 @@ function ServerSettingsHost({
   const router = useRouter()
   const currentUser = useCurrentUser()
   const currentUserId = currentUser.id
-  const { server: currentServer } = useServer(serverId)
   const role = useViewerServerRole(serverId, currentUserId)
   const isAdmin = canManageServer(role)
   const isOwner = isServerOwner(role)

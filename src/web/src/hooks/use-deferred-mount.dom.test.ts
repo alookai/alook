@@ -171,8 +171,6 @@ describe("useStaggeredMobileBackground", () => {
     expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
 
     view.rerender(createElement(BgHarness, { detail: false }))
-    expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
-    act(flush)
     expect(screen.getByTestId("bg")).toHaveAttribute("data-rail", "false")
     expect(screen.getByTestId("bg")).toHaveAttribute("data-sidebar", "false")
     view.unmount()
