@@ -414,8 +414,15 @@ describe("useChannelMembers", () => {
         isSuccess: true,
         failed: false,
         loading: false,
+        observed: true,
         members: [expect.objectContaining({ userId: "peer", name: "Peer" })],
       }))
+      expect(apiFetchMock).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+        await Promise.resolve()
+      })
       expect(apiFetchMock).toHaveBeenCalledTimes(2)
     } finally {
       onlineManager.setOnline(true)

@@ -392,7 +392,9 @@ export function useChannelMemberViewModel({
   }, [composerMemberSource])
   const composerMentionCandidates = useMemo<ChannelMentionCandidates | undefined>(() => {
     if (waitingForServer) {
-      return serverError ? { loading: false, failed: true, retry: onRetryServer } : { loading: true, failed: false }
+      return serverError && !retryingServer
+        ? { loading: false, failed: true, ...(onRetryServer ? { retry: onRetryServer } : {}) }
+        : { loading: true, failed: false }
     }
     return usesParentAccessRoster
       ? {
@@ -422,6 +424,7 @@ export function useChannelMemberViewModel({
   }, [
       waitingForServer,
       serverError,
+      retryingServer,
       onRetryServer,
       usesParentAccessRoster,
       composerMemberSource.loading,

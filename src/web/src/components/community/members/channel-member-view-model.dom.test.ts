@@ -881,6 +881,9 @@ describe("useChannelMemberViewModel", () => {
     expect(latestModel().composerMentionCandidates).toEqual({ loading: true, failed: false })
     expect(mockedUseChannelMembers).not.toHaveBeenCalledWith("channel_1", true, "server_1", "access")
 
+    renderState({ serverError: true, retryingServer: false, onRetryServer: undefined })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: true })
+
     renderState({ serverError: true, retryingServer: false })
     expect(latestModel().memberPanelProps).toMatchObject({
       membersLoading: false, membersKnown: false, membersFailed: true, membersRefreshing: false, onRetryMembers: onRetryServer,
@@ -892,6 +895,7 @@ describe("useChannelMemberViewModel", () => {
 
     renderState({ serverError: true, retryingServer: true })
     expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersFailed: true, membersRefreshing: true })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: true, failed: false })
 
     renderState({
       currentServer: { categories: [{ private: true, channels: [{ id: "channel_1" }] }] },
