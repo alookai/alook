@@ -157,8 +157,31 @@ function ComposerTrayExitOverlay({
   )
 }
 
+function MemesPopoverSkeleton() {
+  return (
+    <SkeletonGroup
+      role="status"
+      aria-label="Memes"
+      aria-busy="true"
+      className="flex w-[calc(100vw-1.5rem)] max-w-full flex-col sm:w-80"
+    >
+      <div aria-hidden="true" className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-2 pb-1.5">
+        <Skeleton className="h-4 w-14 rounded" />
+        <Skeleton className="size-8 rounded-lg" />
+      </div>
+      <div aria-hidden="true" className="grid grid-cols-4 gap-1.5 px-2.5 pb-2.5">
+        {Array.from({ length: 8 }).map((_, index) => (
+          <Skeleton key={index} className="aspect-square rounded-lg" />
+        ))}
+      </div>
+    </SkeletonGroup>
+  )
+}
+
 const memesPopoverLazy = createPreloadableLazy(
   () => import("./memes-popover-content").then((mod) => mod.MemesPopoverContent),
+  () => <MemesPopoverSkeleton />,
+  { label: "memes" },
 )
 
 export function shouldShowMobileAttachmentMenu(userAgent?: string): boolean {

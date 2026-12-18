@@ -120,14 +120,14 @@ export function createPreloadableLazy<P extends object>(
     }
     if (!active) return null
     if (options?.silent) return fallback?.() ?? null
-    if (phase === "failed" && options?.errorFallback) return options.errorFallback(retry)
+    if (phase !== "failed") return loadControl.fallback ?? fallback?.() ?? null
+    if (options?.errorFallback) return options.errorFallback(retry)
     return <LazyFeedback
       control={loadControl}
       label={options?.label}
       view={options?.view}
-      phase={phase}
+      phase="failed"
       retry={retry}
-      fallback={loadControl.fallback ?? fallback?.()}
     />
   }
   function HydrationStatus({ control, fail }: { control?: LoadControl; fail: () => void }) {

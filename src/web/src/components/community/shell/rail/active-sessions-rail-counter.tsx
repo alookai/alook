@@ -2,6 +2,8 @@
 
 import { useId, type CSSProperties } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -20,7 +22,34 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
-const LazyPopoverBody = createPreloadableLazy(() => import("./active-sessions-popover-content").then((m) => m.ActiveSessionsPopoverBody))
+const ACTIVE_SESSION_ROW_WIDTHS = ["w-28", "w-24", "w-32"] as const
+
+function ActiveSessionsPopoverSkeleton() {
+  return (
+    <SkeletonGroup role="status" aria-label="Active sessions" aria-busy="true" className="flex flex-col p-2">
+      <div aria-hidden="true" className="flex min-h-7 items-center px-2">
+        <Skeleton className="h-3 w-12 rounded" />
+      </div>
+      <div aria-hidden="true" className="flex flex-col">
+        {ACTIVE_SESSION_ROW_WIDTHS.map((width, index) => (
+          <div key={index} className="flex items-center gap-3 px-2 py-2">
+            <Skeleton className="size-8 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className={cn("h-3.5 rounded", width)} />
+              <Skeleton className="h-3 w-20 rounded opacity-70" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </SkeletonGroup>
+  )
+}
+
+const LazyPopoverBody = createPreloadableLazy(
+  () => import("./active-sessions-popover-content").then((m) => m.ActiveSessionsPopoverBody),
+  () => <ActiveSessionsPopoverSkeleton />,
+  { label: "active sessions" },
+)
 
 const DOT_GLYPHS: Readonly<Record<string, string>> = {
   "0": "01110/10001/10001/10001/10001/10001/01110",
