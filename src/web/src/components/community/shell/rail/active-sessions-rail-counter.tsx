@@ -8,7 +8,14 @@ import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { formatActiveSessionsCount, resolveActiveSessionsAscent, type ActiveSessionsHeatTier, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
+import {
+  formatActiveSessionsCount,
+  resolveActiveSessionsAscent,
+  resolveActiveSessionsComboBand,
+  type ActiveSessionsComboBand,
+  type ActiveSessionsHeatTier,
+  type ActiveSessionsSnapshot,
+} from "@/lib/community/rail/active-sessions-model"
 import { tid } from "@/lib/community/testids"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
@@ -36,30 +43,59 @@ const DOT_GLYPHS: Readonly<Record<string, string>> = {
   "+": "000/000/010/111/010/000/000",
 }
 
-const SPARK_SPECS = [
-  [20, 4, "1.25s", "-12px", "1", 1.05],
-  [19, 4, "1.4s", "-11px", "0.94", 1.05],
-  [16, 3, "1.7s", "-9px", "0.86", 0.96],
-  [13, 2, "2.2s", "-7px", "0.74", 0.86],
-  [10, 1, "2.8s", "-5px", "0.58", 0.86],
-  [6, 1, "3.4s", "-4.5px", "0.48", 0.78],
+type SparkSpec = readonly [minTotal: number, count: number, durSec: number, risePx: number, alpha: string, baseRadius: number]
+
+const SPARK_SPECS: readonly SparkSpec[] = [
+  [20, 14, 1.05, -15.5, "1", 1.24],
+  [18, 11, 1.22, -14, "0.98", 1.18],
+  [15, 8, 1.44, -12.5, "0.95", 1.14],
+  [12, 6, 1.72, -10.5, "0.92", 1.08],
+  [9, 4, 2.04, -8.8, "0.88", 1.04],
+  [8, 3, 2.32, -7.2, "0.84", 1.0],
+  [6, 2, 2.62, -6.2, "0.8", 0.96],
+  [4, 1, 3.05, -5.2, "0.76", 0.92],
 ] as const
 
-const SPARK_POSITIONS: ReadonlyArray<ReadonlyArray<readonly [number, number, number, string]>> = [
-  [],
-  [[1, 2.5, 0.62, "tn-dot-spark-a"]],
-  [[0, -2.6, 0.72, "tn-dot-spark-a"], [1, 2.6, 0.54, "tn-dot-spark-c"]],
-  [[0, -3.0, 0.78, "tn-dot-spark-a"], [1, 2.8, 0.62, "tn-dot-spark-b"], [0.28, 0, -1, "tn-dot-spark-c"]],
-  [[0, -3.2, 0.82, "tn-dot-spark-a"], [1, 3.0, 0.7, "tn-dot-spark-b"], [0.22, 0, -1, "tn-dot-spark-c"], [0.82, 0, -0.5, "tn-dot-spark-d"]],
+type SparkAnchor = readonly [wf: number, ox: number, yf: number, rMul: number, dx: number, riseMul: number, phase: number, durMul: number, tone: 0 | 1 | 2]
+
+const SPARK_POOL: readonly SparkAnchor[] = [
+  [1, 2.8, 0.84, 0.98, 1.0, 0.88, -0.32, 1.0, 1],
+  [0, -2.8, 0.86, 0.96, -1.1, 0.94, -0.54, 1.08, 1],
+  [0.74, 1.4, 0.62, 0.88, 0.8, 1.0, -0.22, 0.92, 2],
+  [0.24, -1.4, 0.56, 1.04, -0.9, 1.04, -0.66, 1.12, 1],
+  [0, -4.2, 0.42, 0.82, -1.5, 0.98, -0.4, 0.88, 1],
+  [1, 4.2, 0.46, 1.06, 1.5, 1.04, -0.76, 1.16, 2],
+  [0.52, 0.2, -1.6, 1.1, 0.3, 1.12, -0.28, 0.86, 2],
+  [0.14, -2.0, 0.94, 0.78, -1.3, 0.86, -0.58, 1.1, 1],
+  [1, 4.8, 0.16, 0.84, 1.6, 1.04, -0.18, 0.9, 2],
+  [0.86, 1.6, 0.94, 0.76, 1.3, 0.88, -0.46, 1.14, 1],
+  [0, -4.8, 0.18, 1.02, -1.6, 1.1, -0.7, 0.84, 2],
+  [0.32, -0.4, -2.4, 0.86, -0.6, 1.14, -0.36, 1.04, 2],
+  [0.68, 0.6, -2.0, 0.72, 0.7, 1.16, -0.62, 0.94, 0],
+  [0.5, 0, 0.96, 0.88, -0.3, 0.92, -0.12, 1.06, 1],
 ]
 
-function DotMatrixNumeral({ text, total, tier, ascent, sparkCount, sparkRadius, transition }: {
-  text: string; total: number; tier: ActiveSessionsHeatTier; ascent: number; sparkCount: number; sparkRadius: number; transition: ActiveSessionsDigitTransition | null
+const BAND_GRADIENT_STOPS: Readonly<Record<string, readonly [string, string][]>> = {
+  ignition: [["0%", "var(--dot-g0, currentColor)"], ["22%", "var(--dot-g1, currentColor)"], ["42%", "var(--dot-g2, currentColor)"], ["100%", "var(--dot-g3, currentColor)"]],
+  solar: [["0%", "var(--dot-g0, currentColor)"], ["34%", "var(--dot-g1, currentColor)"], ["64%", "var(--dot-g2, currentColor)"], ["100%", "var(--dot-g3, currentColor)"]],
+  surge: [["0%", "var(--dot-g0, currentColor)"], ["24%", "var(--dot-g1, currentColor)"], ["50%", "var(--dot-g2, currentColor)"], ["76%", "var(--dot-g3, currentColor)"], ["100%", "var(--dot-g4, currentColor)"]],
+  supercharge: [["0%", "var(--dot-g0, currentColor)"], ["28%", "var(--dot-g1, currentColor)"], ["60%", "var(--dot-g2, currentColor)"], ["82%", "var(--dot-g3, currentColor)"], ["100%", "var(--dot-g4, currentColor)"]],
+  liftoff: [["0%", "var(--dot-g0, currentColor)"], ["22%", "var(--dot-g1, currentColor)"], ["48%", "var(--dot-g2, currentColor)"], ["74%", "var(--dot-g3, currentColor)"], ["100%", "var(--dot-g4, currentColor)"]],
+}
+
+function DotMatrixNumeral({ text, total, tier, band, ascent, sparkSpec, transition }: {
+  text: string
+  total: number
+  tier: ActiveSessionsHeatTier
+  band: ActiveSessionsComboBand
+  ascent: number
+  sparkSpec: SparkSpec | undefined
+  transition: ActiveSessionsDigitTransition | null
 }) {
   const gradId = useId()
   const isCap = text.length >= 3
   const pitch = isCap ? 2.25 : text.length === 2 ? 2.75 : 3.25
-  const r = (isCap ? 0.86 : text.length === 2 ? 1.06 : 1.24) * (1 + ascent * 0.06)
+  const r = (isCap ? 0.86 : text.length === 2 ? 1.06 : 1.24) * (1 + ascent * 0.11)
   const gap = isCap ? 1 : 1.25
   const useGrad = tier === "astral" || tier === "liftoff"
   const dotFill = useGrad ? `url(#${gradId})` : "currentColor"
@@ -86,14 +122,19 @@ function DotMatrixNumeral({ text, total, tier, ascent, sparkCount, sparkRadius, 
 
   const width = (Math.max(1, colOffset) - 1) * pitch + r * 2
   const height = 6 * pitch + r * 2
-  const sparks = SPARK_POSITIONS[sparkCount] ?? []
+  const sparkCount = sparkSpec?.[1] ?? 0
+  const baseDur = sparkSpec?.[2] ?? 2.2
+  const baseRise = sparkSpec?.[3] ?? -7
+  const baseRadius = sparkSpec?.[5] ?? 0.9
+  const sparks = sparkCount > 0 ? SPARK_POOL.slice(0, sparkCount) : []
 
   return (
     <svg
       data-slot="active-sessions-dot-matrix"
       data-heat-tier={tier}
-      data-energized={total >= 6 && total <= 9 ? "true" : undefined}
-      data-ascent={useGrad ? ascent.toFixed(1) : undefined}
+      data-combo-band={band}
+      data-energized={total >= 6 && total <= 8 ? "true" : undefined}
+      data-ascent={useGrad ? ascent.toFixed(2) : undefined}
       data-transition-direction={activeTransition?.direction}
       width={width}
       height={height}
@@ -104,9 +145,9 @@ function DotMatrixNumeral({ text, total, tier, ascent, sparkCount, sparkRadius, 
       {useGrad && (
         <defs>
           <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="0" y1={height} x2="0" y2="0">
-            <stop offset="0%" style={{ stopColor: "var(--dot-g0, currentColor)" }} />
-            <stop offset="50%" style={{ stopColor: "var(--dot-g1, currentColor)" }} />
-            <stop offset="100%" style={{ stopColor: "var(--dot-g2, currentColor)" }} />
+            {(BAND_GRADIENT_STOPS[band] ?? BAND_GRADIENT_STOPS.ignition!).map(([offset, stopColor]) => (
+              <stop key={offset} offset={offset} style={{ stopColor }} />
+            ))}
           </linearGradient>
         </defs>
       )}
@@ -114,7 +155,7 @@ function DotMatrixNumeral({ text, total, tier, ascent, sparkCount, sparkRadius, 
         {dots.map((d) =>
           d.phase === "lit" ? (
             <g key={d.key}>
-              <circle data-dot-phase="halo" cx={d.cx} cy={d.cy} r={r * 1.48} fill={dotFill} />
+              <circle data-dot-phase="halo" cx={d.cx} cy={d.cy} r={r * 1.56} fill={dotFill} />
               <circle data-dot-phase="lit" cx={d.cx} cy={d.cy} r={r} fill={dotFill} />
             </g>
           ) : (
@@ -122,9 +163,31 @@ function DotMatrixNumeral({ text, total, tier, ascent, sparkCount, sparkRadius, 
           ),
         )}
       </g>
-      {sparks.map(([wf, dx, yf, cls], idx) => (
-        <circle key={idx} data-dot-spark="" cx={width * wf + dx} cy={yf < 0 ? yf : height * yf} r={sparkRadius} fill={dotFill} className={cls} />
-      ))}
+      {sparks.map(([wf, ox, yf, rMul, dx, riseMul, phase, durMul, tone], idx) => {
+        const dur = +(baseDur * durMul).toFixed(2)
+        const sparkStyle = {
+          "--spark-dur": `${dur}s`,
+          "--spark-delay": `${+(dur * phase).toFixed(2)}s`,
+          "--spark-dx": `${dx}px`,
+          "--spark-rise": `${+(baseRise * riseMul).toFixed(1)}px`,
+        } as CSSProperties
+        const sparkFill = tone === 1
+          ? "var(--dot-spark-hot, currentColor)"
+          : tone === 2
+            ? "var(--dot-spark-crown, currentColor)"
+            : dotFill
+        return (
+          <circle
+            key={idx}
+            data-dot-spark=""
+            cx={width * wf + ox}
+            cy={yf < 0 ? yf : height * yf}
+            r={+(baseRadius * rMul).toFixed(2)}
+            fill={sparkFill}
+            style={sparkStyle}
+          />
+        )
+      })}
     </svg>
   )
 }
@@ -142,12 +205,9 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
   if (snapshot.total <= 0) return null
   const displayCount = formatActiveSessionsCount(snapshot.total)
   const ascent = resolveActiveSessionsAscent(snapshot.total)
-  const useGrad = snapshot.tier === "astral" || snapshot.tier === "liftoff"
+  const band = resolveActiveSessionsComboBand(snapshot.total)
   const spark = SPARK_SPECS.find(([min]) => snapshot.total >= min)
-  const motionStyle: CSSProperties | undefined = spark || useGrad ? ({
-    ...(useGrad ? { "--dot-ascent": String(ascent), "--dot-ascent-lo": `${Math.round(Math.min(1, ascent * 2) * 100)}%`, "--dot-ascent-hi": `${Math.round(Math.max(0, (ascent - 0.5) * 2) * 100)}%` } : {}),
-    ...(spark ? { "--spark-dur": spark[2], "--spark-rise": spark[3], "--spark-alpha": spark[4] } : {}),
-  } as CSSProperties) : undefined
+  const motionStyle: CSSProperties | undefined = spark ? ({ "--spark-alpha": spark[4] } as CSSProperties) : undefined
   const preload = () => { void LazyPopoverBody.preload().catch(() => undefined) }
 
   return (
@@ -160,6 +220,7 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
               data-testid={tid.serverRailActiveSessions}
               data-slot="community-server-rail-active-sessions"
               data-heat-tier={snapshot.tier}
+              data-combo-band={band}
               data-open={open ? "true" : undefined}
               data-pinned={pinned && !isMobile ? "true" : undefined}
               aria-label={`${displayCount} running`}
@@ -169,12 +230,12 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
               <span
                 data-slot="community-server-rail-active-sessions-value"
                 data-heat-tier={snapshot.tier}
-                data-energized={snapshot.total >= 6 && snapshot.total <= 9 ? "true" : undefined}
+                data-energized={snapshot.total >= 6 && snapshot.total <= 8 ? "true" : undefined}
                 aria-hidden="true"
                 style={motionStyle}
                 className={cn("relative inline-flex items-center justify-center leading-none select-none", snapshot.tier === "warm" ? "text-foreground/75" : "text-primary")}
               >
-                <DotMatrixNumeral text={displayCount} total={snapshot.total} tier={snapshot.tier} ascent={ascent} sparkCount={spark?.[1] ?? 0} sparkRadius={spark?.[5] ?? 0} transition={transition} />
+                <DotMatrixNumeral text={displayCount} total={snapshot.total} tier={snapshot.tier} band={band} ascent={ascent} sparkSpec={spark} transition={transition} />
               </span>
             </button>
           )}

@@ -93,7 +93,6 @@ export const alookConfig = defineUiPerfCheckConfig({
     hotListLabel: 'hot virtualized message rows',
     legacyNonCompositedKeyframes: [
       'src/web/src/app/community-globals.css::alook-work-shimmer-sweep',
-      'src/web/src/components/brand/technostalgia-community.css::tn-dot-buoyancy',
       'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::deckCardPromote',
     ],
     legacyNonCompositedTransitions: [

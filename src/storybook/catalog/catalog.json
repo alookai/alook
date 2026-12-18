@@ -13292,6 +13292,18 @@
       "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
     },
     {
+      "id": "web-business-railactivesessionscounter--rail-context-light-15-and-20",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Rail Context Light 15 And 20",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
+      "id": "web-business-railactivesessionscounter--rail-context-dark-15-and-20",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Rail Context Dark 15 And 20",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
       "id": "web-business-railactivesessionscounter--mobile-light-popover",
       "title": "Web/Business/RailActiveSessionsCounter",
       "name": "Mobile Light Popover",

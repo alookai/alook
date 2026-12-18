@@ -2,6 +2,7 @@ import type { BotCloneSummary, OwnedBotRuntimeEntry, WorkProjectSummary, WorkThr
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 export type ActiveSessionsHeatTier = "warm" | "charged" | "astral" | "liftoff"
+export type ActiveSessionsComboBand = "calm" | "charged" | "ignition" | "solar" | "surge" | "supercharge" | "liftoff"
 export type OwnedBotSessionInput = { id: string; isActive?: boolean }
 export type ActiveSessionsWorkThreadInput = Pick<
   WorkThreadSummary,
@@ -35,10 +36,19 @@ export const isCountableWorkThread = (t: Pick<WorkThreadSummary, "status" | "arc
   !t.archivedAt && t.status === "running"
 
 export const resolveActiveSessionsHeatTier = (total: number): ActiveSessionsHeatTier =>
-  total >= 20 ? "liftoff" : total >= 10 ? "astral" : total >= 4 ? "charged" : "warm"
+  total >= 20 ? "liftoff" : total >= 9 ? "astral" : total >= 4 ? "charged" : "warm"
+
+export const resolveActiveSessionsComboBand = (total: number): ActiveSessionsComboBand =>
+  total >= 20 ? "liftoff"
+    : total >= 18 ? "supercharge"
+      : total >= 15 ? "surge"
+        : total >= 12 ? "solar"
+          : total >= 9 ? "ignition"
+            : total >= 4 ? "charged"
+              : "calm"
 
 export const resolveActiveSessionsAscent = (total: number): number =>
-  total < 10 ? 0 : Math.min(1, (total - 10) / 10)
+  total < 9 ? 0 : Math.min(1, (total - 9) / 11)
 
 export const formatActiveSessionsCount = (total: number): string => {
   const safe = Math.max(0, Math.floor(total))

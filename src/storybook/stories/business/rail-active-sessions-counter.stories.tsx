@@ -179,11 +179,13 @@ function RailShellSpecimen({
   breakpoint = "desktop",
   snapshot = OVERDRIVE_SNAPSHOT,
   initialOpen = true,
+  contained = false,
 }: {
   themeMode?: "light" | "dark"
   breakpoint?: Breakpoint
   snapshot?: ActiveSessionsSnapshot
   initialOpen?: boolean
+  contained?: boolean
 }) {
   const [activeChannel, setActiveChannel] = useState("demo-general")
   const shellThemeScope = useMemo(
@@ -203,7 +205,7 @@ function RailShellSpecimen({
   }))
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden">
+    <div className={contained ? "flex h-full w-full overflow-hidden" : "flex h-screen w-screen overflow-hidden"}>
       <CommunityShellLayout
         breakpoint={breakpoint}
         surface="list"
@@ -315,7 +317,7 @@ function TierColumn({
 }) {
   return (
     <div className="flex flex-col items-center gap-2">
-      <div className="flex h-16 w-14 flex-col items-center justify-center rounded-2xl border border-border/45 bg-(--tn-paper)">
+      <div className="flex h-16 w-14 flex-col items-center justify-center rounded-2xl border border-border/55 bg-(--app-frame)">
         <ActiveSessionsRailCounterView
           snapshot={makeTierSnapshot(count)}
           initialOpen={false}
@@ -323,48 +325,79 @@ function TierColumn({
       </div>
       <div className="flex flex-col items-center gap-0.5 text-center">
         <span className="font-mono text-xs font-semibold text-foreground tabular-nums">{label}</span>
-        <span className="font-mono text-[10px] text-muted-foreground/85 tabular-nums">{rangeHint}</span>
-        <span className="text-[11px] leading-tight text-muted-foreground">{tierHint}</span>
+        <span className="whitespace-nowrap font-mono text-[10px] text-muted-foreground/85 tabular-nums">{rangeHint}</span>
+        <span className="whitespace-nowrap text-[11px] leading-tight text-muted-foreground">{tierHint}</span>
       </div>
     </div>
   )
 }
 
-function TiersComparisonBoard() {
+function ComboLadderBoard({ modes }: { modes: readonly ("light" | "dark")[] }) {
   const tiers = [
-    { count: 2, label: "2", rangeHint: "1–3", tierHint: "Calm Ink" },
-    { count: 5, label: "5", rangeHint: "4–5", tierHint: "Theme Blue" },
-    { count: 8, label: "8", rangeHint: "6–9", tierHint: "Loosening" },
-    { count: 10, label: "10", rangeHint: "a=0.0", tierHint: "1 spark" },
-    { count: 13, label: "13", rangeHint: "a=0.3", tierHint: "2 sparks" },
-    { count: 16, label: "16", rangeHint: "a=0.6", tierHint: "3 sparks" },
-    { count: 19, label: "19", rangeHint: "a=0.9", tierHint: "4 sparks" },
-    { count: 20, label: "20", rangeHint: "20+", tierHint: "Orbital" },
-    { count: 104, label: "99+", rangeHint: "Cap", tierHint: "Orbital" },
+    { count: 4, label: "4", rangeHint: "4–5 · 1 spark", tierHint: "Charged" },
+    { count: 6, label: "6", rangeHint: "6–7 · 2 sparks", tierHint: "Energized" },
+    { count: 8, label: "8", rangeHint: "8 · 3 sparks", tierHint: "Pre-Ignition" },
+    { count: 9, label: "9", rangeHint: "9–11 · 4 sparks", tierHint: "Bottom Spark" },
+    { count: 10, label: "10", rangeHint: "9–11 · 4 sparks", tierHint: "Bottom Spark" },
+    { count: 12, label: "12", rangeHint: "12–14 · 6 sparks", tierHint: "Rising Flame" },
+    { count: 15, label: "15", rangeHint: "15–17 · 8 sparks", tierHint: "Thruster Surge" },
+    { count: 18, label: "18", rangeHint: "18–19 · 11 sparks", tierHint: "Full Burn" },
+    { count: 20, label: "20", rangeHint: "20+ · 14 sparks", tierHint: "Liftoff" },
   ]
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-6">
-      <div className="flex w-full max-w-4xl flex-col gap-5">
-        {(["dark", "light"] as const).map((mode) => (
+      <div className="flex w-full max-w-5xl flex-col gap-5">
+        {modes.map((mode) => (
           <div
             key={mode}
+            data-testid={`combo-ladder-board-${mode}`}
             data-tn-mode={mode}
             data-theme-mode={mode}
             className={`alook-tn ${mode === "dark" ? "dark" : ""} rounded-3xl border border-border bg-(--tn-paper) p-6 text-foreground`}
           >
             <div className="mb-5 flex items-baseline justify-between gap-3">
               <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                {mode === "dark" ? "Dark — Continuous Cosmic Ascent (1–99+)" : "Light — Continuous Cosmic Ascent (1–99+)"}
+                {mode === "dark" ? "Dark — Active Sessions Combo Ladder (4 → 20)" : "Light — Active Sessions Combo Ladder (4 → 20)"}
               </h2>
               <span className="font-mono text-[11px] text-muted-foreground">
-                1–3 ink · 4–5 blue · 6–9 loosening · 10→19 escalating · 20+ orbit
+                4–8 blue · 9–11 base spark · 12–14 rising flame · 15–17 surge · 18–19 full burn · 20+ liftoff
               </span>
             </div>
-            <div className="grid grid-cols-9 gap-2.5">
+            <div className="grid grid-cols-9 gap-3">
               {tiers.map((item) => (
                 <TierColumn key={`${mode}-${item.label}`} {...item} />
               ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function RailContextDualBoard({ themeMode }: { themeMode: "light" | "dark" }) {
+  const counts = [
+    { count: 15, caption: "15 — Thruster Surge (8 sparks, clean rail)" },
+    { count: 20, caption: "20 — Transcendent Liftoff (14 sparks, clean rail)" },
+  ] as const
+
+  return (
+    <div
+      data-testid={`rail-context-board-${themeMode}`}
+      data-tn-mode={themeMode}
+      data-theme-mode={themeMode}
+      className={`alook-tn ${themeMode === "dark" ? "dark" : ""} flex min-h-screen items-center justify-center bg-(--tn-paper) p-6 text-foreground`}
+    >
+      <div
+        data-testid={`rail-context-crop-${themeMode}`}
+        className="inline-flex items-start gap-6 rounded-3xl bg-(--tn-paper) p-6"
+      >
+        {counts.map(({ count, caption }) => (
+          <div key={count} className="flex flex-col gap-2">
+            <span className="font-mono text-xs font-semibold text-foreground">{caption}</span>
+            <div className="relative h-135 w-90 overflow-hidden rounded-2xl border border-border transform-[translateZ(0)]">
+              <RailShellSpecimen themeMode={themeMode} breakpoint="desktop" snapshot={makeTierSnapshot(count)} initialOpen={false} contained />
             </div>
           </div>
         ))}
@@ -414,7 +447,16 @@ export const DesktopDarkPopover: Story = {
 }
 
 export const TiersShowcaseLightDark: Story = {
-  render: () => <TiersComparisonBoard />,
+  render: () => <ComboLadderBoard modes={["dark", "light"]} />,
+}
+
+export const RailContextLight15And20: Story = {
+  render: () => <RailContextDualBoard themeMode="light" />,
+}
+
+export const RailContextDark15And20: Story = {
+  globals: { theme: "dark" },
+  render: () => <RailContextDualBoard themeMode="dark" />,
 }
 
 export const MobileLightPopover: Story = {
@@ -465,10 +507,13 @@ function DigitMotionBoard() {
         </button>
         {[
           { value: 2, label: "2" },
-          { value: 5, label: "5" },
+          { value: 4, label: "4" },
+          { value: 6, label: "6" },
           { value: 8, label: "8" },
+          { value: 9, label: "9" },
           { value: 12, label: "12" },
-          { value: 16, label: "16" },
+          { value: 15, label: "15" },
+          { value: 18, label: "18" },
           { value: 20, label: "20" },
           { value: 100, label: "99+" },
         ].map((target) => (
