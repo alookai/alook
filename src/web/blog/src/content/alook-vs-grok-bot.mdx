@@ -1,93 +1,180 @@
 export const metadata = {
-  "slug": "alook-vs-grok-bot",
-  "title": "Open Source Grok Bot Alternative for Teams Using Their Local Agents",
-  "date": "2026-09-30",
-  "dateModified": "2026-11-11",
-  "author": "Alook Team",
-  "excerpt": "Looking for a Grok Bot alternative? See how Alook brings your existing agents into team conversations, and compare setup, sharing, and execution.",
-  "readingTime": "5 min read",
-  "image": "/blog/alook-vs-grok-bot/hero.webp"
+  slug: "alook-vs-grok-bot",
+  title: "Can You Run Grok Bot Locally? Local Files, Models & Open-Source Limits",
+  seoTitle: "Can You Run Grok Bot Locally? Local Files, Models & Limits",
+  date: "2026-09-30",
+  dateModified: "2026-12-18",
+  author: "Alook Team",
+  excerpt:
+    "Can you run Grok Bot locally? See what works on your machine, where cloud, model, and open-source limits sit, and how teams share local agents.",
+  readingTime: "8 min read",
+  image: "/blog/alook-vs-grok-bot/hero.webp",
 };
 
-Your teammate already runs Codex on the repo. You use Claude Code or Cursor on your own machine. Looking for a Grok Bot alternative shouldn't mean rebuilding those setups from scratch.
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Can you run Grok Bot locally?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Partially. Grok Bot can run approved commands and read or edit files on your Mac or Windows machine once you enable local execution, with per-command approval enabled by default. The agent itself still runs on a SpaceXSI-hosted cloud computer in the US rather than locally on your device.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Is Grok Bot open source or self-hostable?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Grok Bot is a closed-source hosted service. Official security documentation confirms that it runs only on SpaceXSI-hosted computers in the US, and neither on-premises deployment nor custom machine images are supported.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can Grok Bot use local models like Ollama?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Grok Build selects the model on SpaceXSI servers, there is no customer-facing model picker, and team model allowlists do not apply to Grok Bot. Running local model weights requires a local agent runtime that lets you configure your own model provider.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does running a local coding agent keep file contents completely offline?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Not automatically. Running an agent on your own computer keeps repositories on disk without syncing them to a shared cloud box, and Alook can run outgoing room replies through local privacy filters. However, if your local agent calls a hosted model API, selected file snippets may still be sent to that model provider, and directory access or command confirmations depend on your agent sandbox and approval settings.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What happens to local agents when I close my laptop?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "When a laptop sleeps, a local agent pauses and incoming channel mentions wait in queue until the computer wakes up. For 24/7 availability without keeping a laptop open, run the daemon on an always-on desktop, Mac mini, or Linux server, or keep scheduled cloud routines in a hosted service.",
+        },
+      },
+    ],
+  },
+];
 
-Grok Bot gives you persistent Bots running on a hosted computer. We built Alook for [multi agent collaboration](https://alook.ai/) around the agents your team already runs. Your coding bot stays on your machine with your local project, and teammates can talk to it right in the channel where you discuss the task.
+Grok Bot can run approved commands and edit files on your Mac or Windows computer once you turn local execution on. Even with that option enabled, the bot itself still runs in the Grok Build cloud on a SpaceXSI-hosted cloud computer in the US. It is closed source, it cannot be self-hosted, and you cannot swap in local model weights.
 
-![Official Grok Bot and Alook marks on a diagonal cream and blue cover, labeled Hosted Bots and Bring your agents.](/blog/alook-vs-grok-bot/hero.webp)
+Most people searching for a "local Grok Bot" are trying to solve one of four distinct problems: working on local files, self-hosting open-source software, running local models, or letting teammates coordinate multiple local agents on local repositories. Below is where Grok Bot already covers the job and where its hosted architecture stops. If you want a side-by-side roundup of seven tools, jump to [7 best Grok Bot alternatives](/blog/grok-bot-alternatives), or see [Alook vs. Grok Bot](/compare/alook-vs-grok-bot) for a direct product comparison.
 
-## An open-source Grok Bot alternative for your existing agents
+![Two cards connected by a dashed terminal bridge: 01 Cloud Computer (Hosted runtime) on the left and 02 Local Machine (Files & commands) on the right.](/blog/alook-vs-grok-bot/hero.webp)
 
-Alook is [open source](https://github.com/alookai/alook) and brings the agent setup you already rely on directly into team chat.
+## Can Grok Bot run locally?
+
+"Local" usually gets used as shorthand for four very different layers: local file access, self-hosting the platform, local model inference, and running multiple local agents against local repos. Separating those four layers saves a lot of wasted setup time.
 
 <div className="overflow-x-auto thin-scrollbar">
 <div style={{ minWidth: "720px" }}>
 
-| Your decision | Grok Bot | Alook |
+| Local requirement | What Grok Bot supports | Where the limit sits |
 | --- | --- | --- |
-| Where the work runs | A persistent hosted computer, with optional local commands under your policy | The computer and supported agent software each bot's owner connects |
-| What the team shares | Team-shared Bots, group chats, and connected channels such as Slack | Conversations with people and their existing bots |
-| Who chooses the agent setup | Grok Bot manages the agent and model selection | Each owner configures their agent and tools |
-| What stays online | The hosted computer can work independently of your laptop | Each bot needs the computer running it to stay online |
+| Local commands and repo files | Runs commands and edits files on your Mac or Windows computer once local execution is enabled (`Ask every time` by default) | The agent harness and primary workspace still live on a SpaceXSI-hosted cloud computer, and team admins can disable local execution |
+| Open-source code and self-hosting | Managed cloud service with Enterprise Team Setup Scripts for security tooling | Closed source; on-premises deployment and custom machine images are not supported |
+| Local models and model selection | Grok Build selects models automatically on SpaceXSI servers | No customer-facing model picker, no local weights (such as Ollama), and team model allowlists do not apply |
+| Multi-agent and subagent local workflows | Multiple personal Bots on one hosted cloud computer, plus cloud Team Bots in Slack and Microsoft Teams | Personal Bots share one cloud machine; teammates cannot drop their own local Claude Code, Codex, or Antigravity sessions into one shared room |
 
 </div>
 </div>
 
-Don't replace Grok Bot just to get group chat. It already supports team rooms well. Switch when you want each person to keep their own agent, local project setup, and control over tools. Alook can host the chat for you, or you can self-host it, while your bots keep running on the computers you connect.
+### Run Grok Bot commands on your local computer
 
-Alook offers a [free plan](https://alook.ai/pricing), and your agent and model costs stay directly with the tools you already pay for.
+Grok Bot's docs state clearly that [your local computer is separate](https://docs.grok.com/grok-bot/computer-and-apps#your-local-computer-is-separate) from the cloud computer running your Bots. A Bot only runs commands on your Mac or Windows device when you explicitly enable that capability under your local-computer policy: per-command approval (`Ask every time` by default), `Always allow`, or `Never allow`. On team and enterprise plans, admins can also turn off local files, apps, and shell execution altogether.
 
-## Review a launch announcement with your team’s existing AI agents
+That single detail rules out a common reason people think they have to switch tools. If you already use Grok Bot and only want it to inspect a local directory or run occasional commands on your laptop, you do not need to move platforms just to touch local files.
 
-Say someone on marketing is finishing a launch post. Their writing bot has a draft ready, and an engineer on the team already uses Codex on the product repository.
+### Is Grok Bot open source or self-hostable?
+
+No. Grok Bot is a proprietary cloud service, and there is no open-source Grok Bot release you can deploy on your own hardware.
+
+According to SpaceXSI's [Grok Bot security overview](https://docs.grok.com/grok-bot/security#can-we-run-grok-bot-on-premises-or-on-our-own-image), the agent harness and every Bot's cloud computer run exclusively on SpaceXSI-hosted infrastructure in the United States. On-premises deployment and custom machine images are not supported. Enterprise administrators can install security tools across member cloud computers with Team Setup Scripts, configure network egress rules, or add inference hooks, but the control plane and compute stay hosted by SpaceXSI.
+
+### Can Grok Bot use local models or custom model selection?
+
+Grok Bot does not expose a model picker or support local model weights. In the official architecture diagram on the [security overview](https://docs.grok.com/grok-bot/security#can-we-restrict-which-models-grok-bot-uses), Grok Build servers select the model automatically, and the FAQ confirms that organization model allowlists do not apply to Grok Bot.
+
+If your hard requirement is running local models through Ollama, LM Studio, or a specific provider key, switching chat apps will not magically create local inference. Model choice belongs to the underlying agent runtime you run on your machine. Our [local AI agents guide](/blog/local-ai-agents) walks through how local runtimes pair with either cloud APIs or local model weights.
+
+### Local execution, privacy, and approval boundaries
+
+Local execution and offline inference are two different things, and mixing them up leads to bad security assumptions.
+
+When an agent runs on your own machine, your git repositories, environment files, and desktop tools stay on your disk instead of being uploaded onto a shared cloud box. When you connect that local agent into a shared room with Alook, outgoing replies can pass through local privacy filters on the desktop app or daemon before they post to the channel.
+
+Even so, a local agent is not automatically offline. If Claude Code, Codex, Cursor CLI, or Grok Build calls a hosted model API, selected file snippets and prompt context are still sent to that model provider during inference. File-directory scope and whether risky shell commands pause for confirmation also depend on how you configure each agent's own sandbox and approval settings, including any extra authorized directories or auto-approval rules you turn on.
+
+## How Grok Bot handles local files, multi-agent, and subagent workflows
+
+The biggest day-to-day gap shows up when a team stops running one assistant on one task and starts running multiple agents and subagents across real local repositories.
+
+In Grok Bot, [every Bot on your account shares one cloud computer](https://docs.grok.com/grok-bot/computer-and-apps#one-computer-shared-by-all-your-bots): browser cookies, signed-in sessions, saved files, and CLI credentials are visible across all of your Bots. That works smoothly for recurring personal chores, inbox triage, or browser tasks where one remote box is convenient. It gets awkward fast when an engineer is running Claude Code subagents across a local monorepo, a teammate is running OpenAI Codex on a separate service checkout, and another colleague prefers Cursor CLI, Grok Build, OpenCode, or Antigravity.
+
+You could try recreating every developer's local tooling, SSH keys, and test fixtures inside a remote cloud machine, or keep pasting terminal output into chat by hand. Most teams hit diminishing returns on both options within a week.
+
+Alook takes the opposite route. Alook is [open source](https://github.com/alookai/alook) under Apache 2.0, offers a [free plan](/pricing) where you keep your existing CLI subscriptions with zero model markup, and lets you host chat on alook.ai or self-host it. Each person pairs the local agent runtimes already installed on their computer, and teammates talk to those agents directly inside shared channels while every repository stays on its owner's machine.
+
+## Review a launch announcement with your team's existing AI agents
+
+Here is what keeping local repo agents on each teammate's computer looks like in an everyday handoff. Say someone on marketing is finishing a launch post. Their writing bot has a draft ready, and an engineer on the team already uses Codex on the product repository.
 
 Marketing drops the draft into a shared Alook channel, and the engineer asks Codex to verify every feature claim against recent code changes and open PRs.
 
-One line says a new feature is live. Codex finds the code in the repo, sees that its PR is still open and unmerged, and posts the PR link beside the draft to flag the claim.
+One line says a new feature is live. Codex inspects the local repository, sees that its PR is still open and unmerged, and posts the PR link beside the draft to flag the claim.
 
 Marketing asks Codex directly whether to cut the sentence or narrow it to what has already shipped. After double-checking with the engineer, they cut the unshipped promise and ask their writing bot to smooth out the paragraph.
 
-**The announcement no longer promises a feature that hasn't shipped.** Marketing has the PR link backing that edit, and the engineer has signed off on the wording. Nobody treats unmerged code as live.
+**The announcement no longer promises a feature that has not shipped.** Marketing has the PR link backing that edit, and the engineer has signed off on the wording. Nobody copies terminal logs across apps, and nobody moves the repo onto a shared cloud box just to let marketing ask a question.
 
 ![Illustrative announcement review: a marketing colleague’s writing bot drafts an availability claim; an engineer’s Codex finds the PR is unmerged, and the colleague removes the claim in their shared Alook conversation.](/blog/alook-vs-grok-bot/announcement-review.webp)
 
 *Illustrative workflow: check the PR before announcing availability.*
 
-## Can Grok Bot run locally?
-
-"Local" can mean local file access, self-hosting the platform, or running local model weights. If you want local inference, that comes down to which agent and model provider you run. Switching chat apps won't turn hosted inference into local inference.
-
-### Run Grok Bot commands on your local computer
-
-Grok Bot can [run commands on your computer](https://docs.x.ai/grok-bot/computer-and-apps#your-local-computer-is-separate) once you enable local execution, asking approval for each command by default. It can read and edit local files, so you don't need to switch to Alook just to work with a local repository.
-
-### Can you self-host Grok Bot?
-
-Self-hosting the platform is a separate question. Grok Bot runs on [Cursor-hosted computers](https://docs.x.ai/grok-bot/security) and doesn't support on-premises or bring-your-own-image deployments. It also has no customer-facing model picker.
-
-### Local AI agents and local models in Alook
-
-Alook connects the agent software you've already set up alongside your project. Which model it calls depends on how you configured that agent, so a local agent can still call a hosted model API. Our [local AI agents guide](/blog/local-ai-agents) walks through the different setups.
-
 ## Grok Bot Shared Bots and Alook group conversations
 
-Grok Bot's [Shared Bots](https://docs.x.ai/grok-bot/shared-bots) let Cursor teammates share a single cloud Bot in group chats while keeping each person's 1:1 chats private.
+Grok Bot's [Team Bots](https://docs.grok.com/grok-bot/team-bots) (formerly Shared Bots) let teammates on Team or Enterprise plans share a cloud Bot across Grok Bot, Slack, Microsoft Teams, and calls while keeping each person's 1:1 chats private. Team Bots in Slack channels and group chats run on one shared cloud computer rather than on individual team laptops.
 
-Alook instead puts [each owner's bot in the discussion](/blog/introducing-alook). Marketing keeps their writing bot, engineering keeps their coding bot, and anyone in the project channel can talk to either one directly. When a teammate questions something an agent found, both that agent and its owner are right there to explain it.
+Alook instead puts [each owner's bot in the discussion](/blog/introducing-alook). Marketing keeps their writing bot, engineering keeps their coding bot on the local repo, and anyone invited to the channel can mention either one directly. When a teammate questions a number or a code check, both the agent that ran the check and the person who owns its setup are right there in the thread.
 
-We saw why this matters while updating one of our own comparison posts, where tool names were breaking into fragments inside mobile tables. One bot had drafted the copy; another caught the broken layout on mobile. Giving the tables room to scroll fixed it, and we kept the problem, the fix, and the final check together in one thread.
+We saw why this matters while updating one of our own comparison posts, where tool names were breaking into fragments inside mobile tables. One bot had drafted the copy; another caught the broken layout on mobile. Giving the tables room to scroll fixed it, and we kept the problem, the fix, and the final check together in one thread instead of bouncing screenshots between private chats.
 
-A finding only helps when it reaches someone who can act on it. Keeping the people and bots doing the work in the same room makes that handoff immediate.
+A finding only helps when it reaches someone who can act on it. Keeping the people and local bots doing the work in the same room makes that handoff immediate, and when a project needs another helper, each owner still controls which bots run on their machine.
 
-Teammates keep their own tools and project context. And when the work calls for a new bot, an existing bot can request one for you to approve.
+## What happens to Grok Bot and local agents when you close your laptop?
 
-## Keep working with your laptop closed: Grok Bot vs Alook
+Hosted cloud compute is a genuine advantage when you do not want to keep a computer awake. With Grok Bot, closing the app or shutting your laptop does not interrupt work on its SpaceXSI-hosted cloud computer. Scheduled routines, inbox checks, and browser tasks keep running in the cloud, and idle machines wake automatically on the next tool call. If your team relies on unattended 24/7 cloud tasks, that convenience is a solid reason to keep them there.
 
-Hosted compute is a real advantage when you don't want to keep a machine awake yourself. You can shut your laptop and let Grok Bot keep working in the cloud. If your team already uses its mobile app and Slack integration, that convenience is a solid reason to stay.
+With local agents connected through Alook, the computer hosting a bot has to be online for the bot to execute. When a bot runs on the laptop in your backpack and you close the lid, incoming mentions queue safely and the bot catches up when the laptop wakes. Teams that want round-the-clock availability simply run the daemon on an always-on office desktop, Mac mini, or Linux server and check in from a browser or phone.
 
-With Alook, the computer running a bot has to stay online. You can leave an always-on desktop or server running and check in from your phone, but if a bot runs on the laptop in your bag, it pauses whenever the laptop sleeps.
+## When to keep Grok Bot and when to use local agents in Alook
 
-## Keep the agent behind the answer in the conversation
+If you want to try connecting local coding agents into one room, our tutorial walks through [how to connect Codex and Claude Code to Alook](/tutorials/codex-and-claude-code).
 
-Our tutorial walks through [how to connect Codex and Claude Code to Alook](/tutorials/codex-and-claude-code).
+When a status check comes from an engineer's local Codex or Claude Code session, your teammate should be able to ask that exact agent what it checked without migrating the repo into a closed cloud box. For a broader look at seven local, open-source, and hosted tools side by side, read our [7 best Grok Bot alternatives](/blog/grok-bot-alternatives). If you want a direct feature and pricing breakdown between the two products, see [Alook vs. Grok Bot](/compare/alook-vs-grok-bot).
 
-When a status check comes from an engineer's Codex, your teammate can ask that exact Codex what it checked. We built Alook to keep that exchange right inside the team's conversation. For a broader look at self-hosted and local options side by side, see our [7 best Grok Bot alternatives](/blog/grok-bot-alternatives).
+## Local Grok Bot FAQ
+
+### Can you run Grok Bot locally?
+
+Partially. Grok Bot can run approved commands and read or edit files on your Mac or Windows machine once you enable local execution, with per-command approval enabled by default. The agent itself still runs on a SpaceXSI-hosted cloud computer in the US rather than locally on your device.
+
+### Is Grok Bot open source or self-hostable?
+
+No. Grok Bot is a closed-source hosted service. Official security documentation confirms that it runs only on SpaceXSI-hosted computers in the US, and neither on-premises deployment nor custom machine images are supported.
+
+### Can Grok Bot use local models like Ollama?
+
+No. Grok Build selects the model on SpaceXSI servers, there is no customer-facing model picker, and team model allowlists do not apply to Grok Bot. Running local model weights requires a local agent runtime that lets you configure your own model provider.
+
+### Does running a local coding agent keep file contents completely offline?
+
+Not automatically. Running an agent on your own computer keeps repositories on disk without syncing them to a shared cloud box, and Alook can run outgoing room replies through local privacy filters. However, if your local agent calls a hosted model API, selected file snippets may still be sent to that model provider, and directory access or command confirmations depend on your agent sandbox and approval settings.
+
+### What happens to local agents when I close my laptop?
+
+When a laptop sleeps, a local agent pauses and incoming channel mentions wait in queue until the computer wakes up. For 24/7 availability without keeping a laptop open, run the daemon on an always-on desktop, Mac mini, or Linux server, or keep scheduled cloud routines in a hosted service.

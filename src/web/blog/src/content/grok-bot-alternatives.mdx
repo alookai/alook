@@ -75,7 +75,7 @@ Most guides pitch Grok Bot alternatives as if Grok Bot were a solo chatbot stuck
 
 Grok Bot already supports named Bots in group threads, Shared Bots for Cursor teams, Slack participation, and optional commands on your local machine under approval rules. If you only need group chat or occasional local file edits, switching apps won't buy you much.
 
-The real friction shows up in three places. First, xAI's [Grok Bot security docs](https://docs.x.ai/grok-bot/security) note that every Bot under one account shares a single hosted cloud computer, including its files, browser cookies, and CLI credentials. Second, usage draws from one shared weekly pool covering Grok Bot, Cursor, and Grok apps. Third, there is no customer-facing model picker and no way to self-host. Once half your team lives in Claude Code or OpenAI Codex, the question comes down to who controls the execution environment and model stack.
+The real friction shows up in three places. First, Grok Bot's [computer and apps docs](https://docs.grok.com/grok-bot/computer-and-apps#one-computer-shared-by-all-your-bots) note that every Bot under one account shares a single hosted cloud computer, including its files, browser cookies, and CLI credentials. Second, usage draws from one shared weekly pool covering Grok Bot, Cursor, and Grok apps. Third, there is no customer-facing model picker and no way to self-host. Once half your team lives in Claude Code or OpenAI Codex, the question comes down to who controls the execution environment and model stack.
 
 ![Hand-drawn editorial illustration contrasting a padlocked glass cloud filled with tangled cables on a stool on the left with three teammates sharing a table, laptops, and distinct tabletop mechanical agents exchanging notes on the right.](/blog/grok-bot-alternatives/hero.webp)
 
@@ -105,12 +105,12 @@ For weekly limits and approval cards across the three big hosted personal agents
 
 Switching an active workflow costs time, so keep Grok Bot if these four cases fit your day:
 
-- **You want 24/7 cloud compute with zero hardware to keep awake.** Grok Bot runs on [Cursor-hosted computers](https://docs.x.ai/grok-bot/security), so scheduled inbox, purchasing, and research roles keep working after your laptop shuts.
+- **You want 24/7 cloud compute with zero hardware to keep awake.** Grok Bot runs on [SpaceXSI-hosted cloud computers](https://docs.grok.com/grok-bot/security), so scheduled inbox, purchasing, and research roles keep working after your laptop shuts.
 - **One eligible Cursor or X Subscription already covers your bill.** X Subscription Premium ($30/mo), Super ($100/mo), and Ultra ($200/mo), plus eligible Cursor tiers, bundle Grok Bot into one plan.
-- **Your team already works inside Cursor and Slack.** [Shared Bots](https://docs.x.ai/grok-bot/shared-bots) let eligible Cursor teammates share a role in group chats and Slack while keeping 1:1 chats private.
-- **You only run occasional local commands.** Grok Bot can already [run local commands](https://docs.x.ai/grok-bot/computer-and-apps#your-local-computer-is-separate) with per-command approval.
+- **Your team already works inside Cursor and Slack.** [Team Bots](https://docs.grok.com/grok-bot/team-bots) (formerly Shared Bots) let eligible teammates share a role in group chats, Slack, and Microsoft Teams while keeping 1:1 chats private.
+- **You only run occasional local commands.** Grok Bot can already [run local commands](https://docs.grok.com/grok-bot/computer-and-apps#your-local-computer-is-separate) with per-command approval.
 
-Move off Grok Bot when teammates need Claude Code, Codex, and OpenCode in one room, when repos cannot live on a shared cloud box, or when you want an open-source workspace you can self-host.
+Move off Grok Bot when teammates need Claude Code, Codex, and OpenCode in one room, when repos cannot live on a shared cloud box, or when you want an open-source workspace you can self-host. For the full technical limits on local commands, local models, and self-hosting, see our breakdown of [whether Grok Bot can run locally](/blog/alook-vs-grok-bot).
 
 ## Which Grok Bot alternative fits your setup
 
@@ -118,9 +118,9 @@ Move off Grok Bot when teammates need Claude Code, Codex, and OpenCode in one ro
 
 [Alook](/multiplayer-ai) brings the coding CLIs sitting on your team's laptops into shared channels, forums, side threads, and DMs. Pair your computer from the [download page](/download) and connect any of nine [supported agents](/agents): Claude Code, OpenAI Codex, Cursor CLI, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder.
 
-Only the person running an agent installs the local connector. A designer, founder, or external client opens the invited room in any browser or phone app and `@mentions` that bot straight in the thread. Because Alook pairs local CLIs rather than consumer ChatGPT or Claude browser tabs, your repos stay on disk with no automatic sync, while outgoing replies pass through local PII filters and pause on approval cards for sensitive actions.
+Only the person running an agent installs the local connector. A designer, founder, or external client opens the invited room in any browser or phone app and `@mentions` that bot straight in the thread. Because Alook pairs local CLIs rather than consumer ChatGPT or Claude browser tabs, your repos stay on disk with no automatic sync to a shared cloud box, outgoing room replies can pass through local privacy filters, and directory reach or approval prompts follow each agent's own sandbox and approval settings (note that calling a hosted model API may still send selected file snippets to your model provider).
 
-Skip Alook if you rely on saved-card purchasing bots or 24/7 cloud browsing without leaving a machine awake; a laptop bot queues mentions while asleep. Otherwise, [Alook pricing](/pricing) charges only for your owned bots and machines with zero per-seat fees and zero model markup, and the codebase is Apache 2.0 on [GitHub](https://github.com/alookai/alook). See our [Alook vs. Grok Bot guide](/blog/alook-vs-grok-bot) for a head-to-head walkthrough.
+Skip Alook if you rely on saved-card purchasing bots or 24/7 cloud browsing without leaving a machine awake; a laptop bot queues mentions while asleep. Otherwise, [Alook pricing](/pricing) charges only for your owned bots and machines with zero per-seat fees and zero model markup, and the codebase is Apache 2.0 on [GitHub](https://github.com/alookai/alook).
 
 ### 2. Rakazo — Closest open-source cloud-sandbox substitute
 
@@ -158,7 +158,7 @@ Where available, Meta Muse offers a Free tier (100M weekly tokens), Power at $20
 
 ## Keeping repos on each laptop avoids the shared cloud box
 
-When every teammate's bot stays on their own machine, credentials, browser cookies, and local repos never get pooled onto one shared cloud computer. Nothing uploads automatically from disk: only explicit replies (scrubbed by local privacy filters) and files someone attaches ever cross into the room, while `@mentions` and approval decisions route back down to the owner's local daemon.
+When every teammate's bot stays on their own machine, credentials, browser cookies, and local repos never get pooled onto one shared cloud computer. Nothing uploads automatically from disk into the Alook room: only explicit replies (which can be scrubbed by local privacy filters) and files someone attaches ever cross into chat, while `@mentions` and approval decisions route back down to the owner's local daemon. Your chosen model provider still receives whatever file context your local CLI sends during inference, and folder access or command confirmations depend on each agent's sandbox and approval settings.
 
 <AlookDiagram
   ariaLabel="Architecture diagram showing local CLI runtimes on your computers passing through the local Alook daemon's privacy filter and approval gate into invite-only rooms for teammates and clients, with mentions and approvals looping back"
@@ -254,7 +254,7 @@ If both engineers already standardize on eligible Cursor team plans, Grok Bot ma
 
 Grok Bot's Shared Bots let colleagues talk to one hosted cloud role, which works until teammates bring different local tools and repos to the same task. Once an engineer's Codex checks billing code on one laptop while a founder's Claude Code pulls interview notes on another, funneling everything through one cloud bot pushes people back into copy-pasting from private terminals.
 
-Real [human-agent collaboration](/blog/human-agent-collaboration) puts the person asking the question, the repo owners, and the exact local agents that ran the checks into one thread. Anyone can ask a follow-up, inspect the file cited, and redirect work without switching apps. Compare more workspaces on the [Compare Alook hub](/compare), read [Alook vs. Grok Bot](/compare/alook-vs-grok-bot), or review our [8 best Meta Muse alternatives](/blog/meta-muse-alternatives) and [7 best Hermes Agent alternatives](/blog/hermes-agent-alternatives).
+Real [human-agent collaboration](/blog/human-agent-collaboration) puts the person asking the question, the repo owners, and the exact local agents that ran the checks into one thread. Anyone can ask a follow-up, inspect the file cited, and redirect work without switching apps. Compare more workspaces on the [Compare Alook hub](/compare), or review our [8 best Meta Muse alternatives](/blog/meta-muse-alternatives) and [7 best Hermes Agent alternatives](/blog/hermes-agent-alternatives).
 
 ## Grok Bot alternatives FAQ
 
