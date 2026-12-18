@@ -76,12 +76,12 @@
 
 .profileCardShell[data-cloak-phase="cloak"] {
   will-change: transform;
-  animation: shadowCloakPulse 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: shadowCloakPulse 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .profileCardShell[data-cloak-phase="uncloak"] {
   will-change: transform;
-  animation: shadowUncloakPulse 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: shadowUncloakPulse 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .shadowCloakVeil {
@@ -129,12 +129,12 @@
 
 .cloakStatusMorph {
   will-change: transform, opacity;
-  animation: cloakStatusMaterialize 280ms cubic-bezier(0.22, 1, 0.36, 1) 30ms both;
+  animation: cloakStatusMaterialize 280ms cubic-bezier(0.22, 1, 0.36, 1) 30ms backwards;
 }
 
 .cloakBodyMorph {
   will-change: transform, opacity;
-  animation: cloakBodyMaterialize 300ms cubic-bezier(0.22, 1, 0.36, 1) 20ms both;
+  animation: cloakBodyMaterialize 300ms cubic-bezier(0.22, 1, 0.36, 1) 20ms backwards;
 }
 
 @keyframes shadowCloakSweep {

@@ -623,7 +623,7 @@
 }
 
 .alook-tn [data-slot="tabs-content"]:not([hidden]) {
-  animation: tn-panel-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: tn-panel-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 
 @keyframes tn-panel-in {

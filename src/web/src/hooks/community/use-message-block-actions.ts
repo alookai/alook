@@ -12,6 +12,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react"
 import type { DiagramPlugin } from "streamdown"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { mermaid as defaultMermaidPlugin, renderMermaidForShare } from "@/lib/streamdown-plugins"
 
 const OVERFLOW_EPSILON_PX = 1
@@ -71,6 +72,15 @@ function notifyExpandedListeners() {
     listener()
   }
 }
+
+function resetPersistedBlockExpandedCache() {
+  expandedCacheInitialized = false
+  cachedExpandedKeys = []
+  cachedExpandedSet = new Set()
+  notifyExpandedListeners()
+}
+
+registerAccountStorageResetListener(resetPersistedBlockExpandedCache)
 
 function handleWindowStorageEvent(event: StorageEvent) {
   if (event.key !== null && event.key !== MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) return

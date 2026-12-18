@@ -24,7 +24,7 @@
 :global(.dark) .surface[data-phase="allowed"],
 :global([data-tn-mode="dark"]) .surface[data-phase="allowed"] { border-color: color-mix(in oklab, var(--approval-pass) 28%, transparent); }
 
-.verdict { animation: verdict-in 180ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
+.verdict { animation: verdict-in 180ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards; }
 
 .verdictBlocked {
   border-top-color: color-mix(in oklab, var(--destructive) 20%, transparent);

@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import {
   bindAccountLocalStorageOwner,
   clearAccountLocalStorage,
   LOCAL_STORAGE_OWNER_KEY,
 } from "./account-local-storage"
+import { forumTagSelectionKey } from "./channels/forum-tag-selection"
 import { draftStorageKey, readComposerDraft, scheduleComposerDraftWrite } from "./messages/composer-draft"
 import { getLastChannel, lastChannelKey, setLastChannel } from "./navigation/last-channel"
 import { commitLastCommunityRoute, lastCommunityRouteKey } from "./navigation/last-community-route"
@@ -12,6 +14,9 @@ import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./n
 import { desktopTabsStorageKey } from "./navigation/desktop-tabs-store"
 import { gentleReminderDismissStorageKey } from "./rail/gentle-reminders"
 import { inboxTriageMutedKey } from "@/components/community/shell/inbox/inbox-unread-triage"
+import { daemonUpdateCollapseStorageKey } from "@/components/community/shell/user-bar/use-shell-daemon-update-controller"
+import { daemonUpdateStorageKey } from "@/components/runtime/daemon-update-notice"
+import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
 
 describe("account-local-storage", () => {
   let backing: Map<string, string>
@@ -54,11 +59,26 @@ describe("account-local-storage", () => {
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
     backing.set(inboxTriageMutedKey("user-a"), "1")
+    backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_1"]))
+    backing.set(forumTagSelectionKey("ch_forum_1"), "bugs")
+    backing.set(daemonUpdateStorageKey("user-a"), "0.1.99")
+    backing.set(daemonUpdateCollapseStorageKey("user-a", "0.1.99"), "1")
+    backing.set("alook-server-theme-mode-overrides", JSON.stringify({ srv_1: "dark" }))
+    backing.set("alook-server-theme-opt-outs", JSON.stringify({ srv_1: true }))
+    backing.set("alook:native-system-notification:conversation-dismissals", JSON.stringify([{ viewerUserId: "user-a" }]))
+    backing.set("alook:first-human-message-pending", JSON.stringify({ accountId: "user-a", armedAt: 1 }))
     backing.set("alook-theme", "dark")
     scheduleComposerDraftWrite("ch_2", { type: "doc", content: [{ type: "paragraph" }] }, 500)
+    const onReset = vi.fn()
+    const unsubscribe = registerAccountStorageResetListener(onReset)
 
     clearAccountLocalStorage("user-a")
     vi.advanceTimersByTime(1000)
+
+    expect(onReset).toHaveBeenCalledTimes(1)
+    unsubscribe()
+    clearAccountLocalStorage("user-a")
+    expect(onReset).toHaveBeenCalledTimes(1)
 
     expect(getLastChannel("srv_1")).toBeNull()
     expect(getLastMeLeaf()).toBeNull()
@@ -75,6 +95,14 @@ describe("account-local-storage", () => {
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
     expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
+    expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
+    expect(backing.has(forumTagSelectionKey("ch_forum_1"))).toBe(false)
+    expect(backing.has(daemonUpdateStorageKey("user-a"))).toBe(false)
+    expect(backing.has(daemonUpdateCollapseStorageKey("user-a", "0.1.99"))).toBe(false)
+    expect(backing.has("alook-server-theme-mode-overrides")).toBe(false)
+    expect(backing.has("alook-server-theme-opt-outs")).toBe(false)
+    expect(backing.has("alook:native-system-notification:conversation-dismissals")).toBe(false)
+    expect(backing.has("alook:first-human-message-pending")).toBe(false)
     expect(readComposerDraft("ch_2")).toBeNull()
     expect(backing.has(LOCAL_STORAGE_OWNER_KEY)).toBe(false)
     expect(backing.get("alook-theme")).toBe("dark")
@@ -89,6 +117,14 @@ describe("account-local-storage", () => {
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
     backing.set(inboxTriageMutedKey("user-a"), "1")
+    backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_2"]))
+    backing.set(forumTagSelectionKey("ch_forum_secret"), "private-tag")
+    backing.set(daemonUpdateStorageKey("user-a"), "0.1.99")
+    backing.set(daemonUpdateCollapseStorageKey("user-a", "0.1.99"), "1")
+    backing.set("alook-server-theme-mode-overrides", JSON.stringify({ srv_secret: "light" }))
+    backing.set("alook-server-theme-opt-outs", JSON.stringify({ srv_secret: true }))
+    backing.set("alook:native-system-notification:conversation-dismissals", JSON.stringify([{ viewerUserId: "user-a" }]))
+    backing.set("alook:first-human-message-pending", JSON.stringify({ accountId: "user-a", armedAt: 1 }))
 
     bindAccountLocalStorageOwner("user-a")
     expect(getLastChannel("srv_1")).toBe("ch_secret")
@@ -103,6 +139,29 @@ describe("account-local-storage", () => {
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
     expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
+    expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
+    expect(backing.has(forumTagSelectionKey("ch_forum_secret"))).toBe(false)
+    expect(backing.has(daemonUpdateStorageKey("user-a"))).toBe(false)
+    expect(backing.has(daemonUpdateCollapseStorageKey("user-a", "0.1.99"))).toBe(false)
+    expect(backing.has("alook-server-theme-mode-overrides")).toBe(false)
+    expect(backing.has("alook-server-theme-opt-outs")).toBe(false)
+    expect(backing.has("alook:native-system-notification:conversation-dismissals")).toBe(false)
+    expect(backing.has("alook:first-human-message-pending")).toBe(false)
     expect(backing.get(LOCAL_STORAGE_OWNER_KEY)).toBe("user-b")
+  })
+
+  it("preserves pre-auth first-human-message activation (accountId: null) while clearing bound or malformed entries", () => {
+    const preAuth = JSON.stringify({ accountId: null, entrySource: "landing", armedAt: 1 })
+    backing.set("alook:first-human-message-pending", preAuth)
+    clearAccountLocalStorage("user-a")
+    expect(backing.get("alook:first-human-message-pending")).toBe(preAuth)
+
+    backing.set("alook:first-human-message-pending", JSON.stringify({ accountId: "user-a", armedAt: 1 }))
+    clearAccountLocalStorage("user-a")
+    expect(backing.has("alook:first-human-message-pending")).toBe(false)
+
+    backing.set("alook:first-human-message-pending", "{not-json")
+    clearAccountLocalStorage("user-a")
+    expect(backing.has("alook:first-human-message-pending")).toBe(false)
   })
 })

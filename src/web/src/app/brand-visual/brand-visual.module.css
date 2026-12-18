@@ -900,7 +900,7 @@
 
 .profileIn {
   width: min(100%, 320px);
-  animation: profile-in 260ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  animation: profile-in 260ms cubic-bezier(0.25, 0.8, 0.25, 1) backwards;
 }
 
 @keyframes profile-in {
