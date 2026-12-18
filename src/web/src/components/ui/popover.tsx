@@ -38,8 +38,8 @@ type PopoverOutsideContextValue = {
   close: () => void
 }
 
-const PopoverOutsideContext = React.createContext<PopoverOutsideContextValue | null>(null)
-const PopoverAnchorContext = React.createContext<PopoverPrimitive.Positioner.Props["anchor"]>(undefined)
+const popoverOutsideContext = React.createContext<PopoverOutsideContextValue | null>(null)
+const popoverAnchorContext = React.createContext<PopoverPrimitive.Positioner.Props["anchor"]>(undefined)
 const FALLBACK_TRIGGER_REF: React.RefObject<HTMLElement | null> = { current: null }
 
 function resolveAnchorElement(anchor: PopoverPrimitive.Positioner.Props["anchor"]): Element | null {
@@ -78,8 +78,8 @@ function PopoverDismissPopup({
   renderPopup: (elementProps: React.ComponentPropsWithRef<"div">, state: PopoverPrimitive.Popup.State) => React.ReactElement
   popupRef: React.RefObject<HTMLDivElement | null>
 }) {
-  const ctx = React.useContext(PopoverOutsideContext)
-  const anchor = React.useContext(PopoverAnchorContext)
+  const ctx = React.useContext(popoverOutsideContext)
+  const anchor = React.useContext(popoverAnchorContext)
   useOutsideDismiss(
     Boolean(ctx?.dismissOutside && state.open),
     () => {
@@ -148,7 +148,7 @@ function Popover({
   }), [dismissOutside, openedByHover, resolvedActionsRef])
   return (
     <NativeBackRoot value={back.owner}>
-      <PopoverOutsideContext.Provider value={outsideCtx}>
+      <popoverOutsideContext.Provider value={outsideCtx}>
         <PopoverPrimitive.Root
           data-slot="popover"
           {...props}
@@ -156,13 +156,13 @@ function Popover({
           onOpenChange={handleOpenChange}
           onOpenChangeComplete={back.complete}
         />
-      </PopoverOutsideContext.Provider>
+      </popoverOutsideContext.Provider>
     </NativeBackRoot>
   )
 }
 
 function PopoverTrigger({ ref, ...props }: PopoverPrimitive.Trigger.Props) {
-  const ctx = React.useContext(PopoverOutsideContext)
+  const ctx = React.useContext(popoverOutsideContext)
   const mergedRef = useOverlayPopupRef(ctx?.triggerRef ?? FALLBACK_TRIGGER_REF, ref)
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} ref={mergedRef} />
 }
@@ -202,7 +202,7 @@ function PopoverPositioner({
 }: PopoverPrimitive.Positioner.Props) {
   const safeBoundary = useSafeAreaBoundary()
   return (
-    <PopoverAnchorContext.Provider value={anchor}>
+    <popoverAnchorContext.Provider value={anchor}>
       <PopoverPrimitive.Positioner collisionBoundary={safeBoundary}
         data-slot="popover-positioner"
         anchor={anchor}
@@ -211,7 +211,7 @@ function PopoverPositioner({
       >
         {children}
       </PopoverPrimitive.Positioner>
-    </PopoverAnchorContext.Provider>
+    </popoverAnchorContext.Provider>
   )
 }
 
@@ -262,11 +262,11 @@ function PopoverTitle({
 function PopoverSafeAreaPositioner({ anchor, children, ...props }: PopoverPrimitive.Positioner.Props) {
   const safeBoundary = useSafeAreaBoundary()
   return (
-    <PopoverAnchorContext.Provider value={anchor}>
+    <popoverAnchorContext.Provider value={anchor}>
       <PopoverPrimitive.Positioner collisionBoundary={safeBoundary} anchor={anchor} {...props}>
         {children}
       </PopoverPrimitive.Positioner>
-    </PopoverAnchorContext.Provider>
+    </popoverAnchorContext.Provider>
   )
 }
 

@@ -11232,6 +11232,7 @@
         "PopoverBackdrop",
         "PopoverClose",
         "PopoverContent",
+        "PopoverDismissPopup",
         "PopoverPopup",
         "PopoverPortal",
         "PopoverPositioner",

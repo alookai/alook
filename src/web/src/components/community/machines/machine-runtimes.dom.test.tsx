@@ -217,12 +217,16 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(opencodePopover).toHaveTextContent("brew upgrade opencode")
     fireEvent.click(view.getByRole("button", { name: "Copy update command" }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("brew upgrade opencode"))
+    fireEvent.click(opencodeChip)
+    await waitFor(() => expect(view.queryByTestId(tid.machineRuntimePopover("m1", "opencode"))).toBeNull())
 
     const piChip = view.getByTestId(tid.machineRuntimeChip("m1", "pi"))
     expect(piChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
     fireEvent.click(piChip)
     const piPopover = await view.findByTestId(tid.machineRuntimePopover("m1", "pi"))
     expect(piPopover).toHaveTextContent("npm install -g @earendil-works/pi-coding-agent@latest")
+    fireEvent.click(piChip)
+    await waitFor(() => expect(view.queryByTestId(tid.machineRuntimePopover("m1", "pi"))).toBeNull())
 
     const claudeChip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))
     expect(claudeChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
@@ -231,6 +235,8 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(claudePopover).toHaveTextContent("v1.0.2")
     expect(claudePopover).not.toHaveTextContent("v1.0.5")
     expect(view.queryByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeNull()
+    fireEvent.click(claudeChip)
+    await waitFor(() => expect(view.queryByTestId(tid.machineRuntimePopover("m1", "claude"))).toBeNull())
 
     const cursorChip = view.getByTestId(tid.machineRuntimeChip("m1", "cursor"))
     expect(cursorChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()

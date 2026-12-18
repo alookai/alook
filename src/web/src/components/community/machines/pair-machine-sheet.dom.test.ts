@@ -128,6 +128,10 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(await view.findByTestId(tid.machinePairHelpContent)).toHaveTextContent("your existing setup")
     expect(view.getByTestId(tid.machinePairCommand)).toHaveTextContent(command)
     expect(onCopy).not.toHaveBeenCalled()
+    // First click outside dismisses the open help popover without clicking through to Copy.
+    fireEvent.click(view.getByTestId(tid.machinePairCopy))
+    await waitFor(() => expect(view.queryByTestId(tid.machinePairHelpContent)).not.toBeInTheDocument())
+    expect(onCopy).not.toHaveBeenCalled()
     fireEvent.click(view.getByTestId(tid.machinePairCopy))
     expect(onCopy).toHaveBeenCalledOnce()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
