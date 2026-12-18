@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { readHandlers } from "../../preview/read-handlers"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
@@ -217,22 +217,31 @@ type Story = StoryObj<typeof meta>
 
 export const DesktopLight: Story = {
   args: { themeMode: "light", breakpoint: "desktop" },
-  play: async ({ canvasElement }) => {
-    await expect(canvasElement.querySelector(`[data-testid="${tid.inboxTriageCard}"]`)).not.toBeNull()
+  play: async () => {
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.inboxTriageCard}"]`)).not.toBeNull()
+    })
   },
 }
 
 export const DesktopDark: Story = {
   globals: { theme: "dark" },
   args: { themeMode: "dark", breakpoint: "desktop" },
-  play: async ({ canvasElement }) => {
+  play: async () => {
     await expect(document.documentElement.classList.contains("dark")).toBe(true)
-    await expect(canvasElement.querySelector(`[data-testid="${tid.inboxTriageCard}"]`)).not.toBeNull()
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.inboxTriageCard}"]`)).not.toBeNull()
+    })
   },
 }
 
 export const MobileLight: Story = {
   args: { themeMode: "light", breakpoint: "mobile" },
+  play: async () => {
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.inboxTriageCard}"]`)).not.toBeNull()
+    })
+  },
 }
 
 export const MobileDark: Story = {
@@ -240,5 +249,8 @@ export const MobileDark: Story = {
   args: { themeMode: "dark", breakpoint: "mobile" },
   play: async () => {
     await expect(document.documentElement.classList.contains("dark")).toBe(true)
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.inboxTriageCard}"]`)).not.toBeNull()
+    })
   },
 }
