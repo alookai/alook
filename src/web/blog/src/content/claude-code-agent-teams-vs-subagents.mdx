@@ -83,7 +83,7 @@ Before flipping on experimental flags or wiring up tmux layouts, compare how all
 |---|---|---|---|
 | **Best for** | Focused lookups, read-only audits & isolated helper checks | Multi-part solo tasks where parallel Claude workers debate or coordinate | Cross-human, cross-client & cross-runtime (Claude Code + Codex + Cursor) work |
 | **Context & lifecycle** | Isolated child context window; returns summary to parent session | Independent full Claude Code sessions coordinated by a lead session | Persistent named bots with saved room history & local repo context |
-| **Worker-to-worker messaging** | Reports back to parent (named startup workers can message when enabled) | Direct peer-to-peer messages plus a shared task list | Open threaded rooms, channels, forums & side threads for humans and bots |
+| **Worker-to-worker messaging** | Reports back to parent session only (no peer-to-peer messaging) | Direct peer-to-peer messages plus a shared task list | Open threaded rooms, channels, forums & side threads for humans and bots |
 | **Token & plan cost** | Low overhead; only the returned summary enters main context | High multiplier; every teammate loads full system context and turns | Zero token markup; each teammate reuses their own local CLI plan |
 | **Runtime & model scope** | Claude models only (Anthropic account or API) | Claude Code sessions only on one owner's machine | 9+ local CLIs (Claude Code, Codex, Cursor, OpenCode, Pi, Grok Build, more) |
 | **Human teammates & clients** | Single developer in one terminal or IDE | Single developer supervising lead and tmux panes | Unlimited servers & human members at $0/seat in any browser or phone app |
