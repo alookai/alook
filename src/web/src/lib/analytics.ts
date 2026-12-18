@@ -7,7 +7,7 @@ import { hasAnalyticsConsent, isPublicAnalyticsPath, readAnalyticsConsent } from
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { handoffLandingSignInCta } from "@/lib/landing-sign-in-cta"
-import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ANALYTICS_ORIGIN, analyticsPlanIds, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type ONBOARDING_ANALYTICS_STAGES, type OnboardingAnalyticsContext, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
+import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ANALYTICS_ORIGIN, analyticsPlanIds, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type DesktopDownloadDelivery, type DesktopDownloadPlatform, type DesktopDownloadSurface, type ONBOARDING_ANALYTICS_STAGES, type OnboardingAnalyticsContext, type PricingCtaFields, type CheckoutFields, type WebDesktopPromptAction, type WebDesktopPromptVariant } from "@/lib/product-analytics-contract"
 export type { AnalyticsAuthState, AnalyticsPlanId, AnalyticsCurrentPlan, BillingEntryPoint, PricingCtaAction } from "@/lib/product-analytics-contract"
 import type { AnalyticsPlanId, AnalyticsAuthState, AnalyticsCurrentPlan } from "@/lib/product-analytics-contract"
 
@@ -118,4 +118,26 @@ export function trackBlogNewsletterSubscribed(params: { placement: BlogNewslette
     placement: params.placement,
     sourcePath: params.sourcePath ?? window.location.pathname,
   })
+}
+
+export function trackDesktopDownloadClicked(
+  params: {
+    surface: DesktopDownloadSurface
+    platform: DesktopDownloadPlatform
+    delivery: DesktopDownloadDelivery
+  },
+  assertCurrent?: () => void,
+) {
+  void captureProductAnalytics({ event: "desktop_download_clicked", ...params }, assertCurrent)
+}
+
+export function trackWebDesktopPromptAction(
+  params: {
+    action: WebDesktopPromptAction
+    variant: WebDesktopPromptVariant
+    platform?: DesktopDownloadPlatform
+  },
+  assertCurrent?: () => void,
+) {
+  void captureProductAnalytics({ event: "web_desktop_prompt_action", ...params }, assertCurrent)
 }

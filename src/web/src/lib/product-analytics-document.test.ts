@@ -1,7 +1,7 @@
 import rawContractInput0 from "../../public/analytics-events.html?raw"
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TAG_ID, LANDING_CTA_NAMES, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_HARNESS_IDS, ONBOARDING_SETUP_MODES, PRODUCT_ANALYTICS_EVENTS } from "./product-analytics-contract"
+import { AUTH_ENTRY_SOURCES, DESKTOP_DOWNLOAD_DELIVERIES, DESKTOP_DOWNLOAD_PLATFORMS, DESKTOP_DOWNLOAD_SURFACES, FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES, GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TAG_ID, LANDING_CTA_NAMES, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_HARNESS_IDS, ONBOARDING_SETUP_MODES, PRODUCT_ANALYTICS_EVENTS, WEB_DESKTOP_PROMPT_ACTIONS, WEB_DESKTOP_PROMPT_VARIANTS } from "./product-analytics-contract"
 import { authFailureParams } from "./auth-failure"
 
 function createMemoryStorage(initial: Record<string, string> = {}): Storage {
@@ -94,24 +94,58 @@ describe("actual isolated product-event document", () => {
     const document = documentSender()
     const pricing = { plan_id: "studio", cta_id: "billing_studio", cta_action: "choose_plan", auth_state: "signed_in", current_plan: "free", entry_point: "billing_sheet" }
     const checkout = { currency: "USD", value: 20, items: [{ item_id: "studio", item_name: "Studio", price: 20, quantity: 1 }], entry_point: "billing_sheet" }
-    for (const event of PRODUCT_ANALYTICS_EVENTS) document.sendProductEvent({ event, params: { private_id: "secret", page_location: "https://private.test/token", method: "private", failure_stage: "private", stage: "harness", conversation_type: "thread", cta_name: "get_started", ...(event === "blog_newsletter_subscribed" ? { placement: "end" } : {}), ...(event === "pricing_cta_click" ? pricing : {}), ...(event === "begin_checkout" ? checkout : {}) } })
+    for (const event of PRODUCT_ANALYTICS_EVENTS) document.sendProductEvent({ event, params: { private_id: "secret", page_location: "https://private.test/token", method: "private", failure_stage: "private", stage: "harness", conversation_type: "thread", cta_name: "get_started", ...(event === "desktop_download_clicked" ? { surface: "hero", platform: "macos", delivery: "direct_installer" } : {}), ...(event === "web_desktop_prompt_action" ? { action: "shown", variant: "desktop_download", platform: "macos" } : {}), ...(event === "blog_newsletter_subscribed" ? { placement: "end" } : {}), ...(event === "pricing_cta_click" ? pricing : {}), ...(event === "begin_checkout" ? checkout : {}) } })
     document.sendProductEvent({ event: "unknown", params: {} })
     const commands = document.dataLayer.map(command => Array.from(command))
     expect(commands).toHaveLength(PRODUCT_ANALYTICS_EVENTS.length)
     expect(commands.map(command => command[1])).toEqual([...PRODUCT_ANALYTICS_EVENTS])
-    for (const command of commands) expect(command[2]).toEqual({ page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY", ...(["community_onboarding_stage_completed", "community_onboarding_skipped"].includes(String(command[1])) ? { stage: "harness" } : {}), ...(command[1] === "runtime_connected" ? { surface: "community", connection_type: "local_daemon" } : {}), ...(command[1] === "first_agent_reply_persisted" ? { surface: "community", conversation_type: "thread" } : {}), ...(command[1] === "landing_cta_clicked" ? { cta_name: "get_started" } : {}), ...(command[1] === "blog_newsletter_subscribed" ? { placement: "end" } : {}), ...(command[1] === "pricing_cta_click" ? pricing : {}), ...(command[1] === "begin_checkout" ? checkout : {}) })
+    for (const command of commands) expect(command[2]).toEqual({ page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY", ...(["community_onboarding_stage_completed", "community_onboarding_skipped"].includes(String(command[1])) ? { stage: "harness" } : {}), ...(command[1] === "runtime_connected" ? { surface: "community", connection_type: "local_daemon" } : {}), ...(command[1] === "first_agent_reply_persisted" ? { surface: "community", conversation_type: "thread" } : {}), ...(command[1] === "first_human_message" ? { conversation_type: "thread" } : {}), ...(command[1] === "desktop_download_clicked" ? { surface: "hero", platform: "macos", delivery: "direct_installer" } : {}), ...(command[1] === "web_desktop_prompt_action" ? { action: "shown", variant: "desktop_download", platform: "macos" } : {}), ...(command[1] === "landing_cta_clicked" ? { cta_name: "get_started" } : {}), ...(command[1] === "blog_newsletter_subscribed" ? { placement: "end" } : {}), ...(command[1] === "pricing_cta_click" ? pricing : {}), ...(command[1] === "begin_checkout" ? checkout : {}) })
     expect(JSON.stringify(commands)).not.toContain("secret")
   })
 })
 
 it("retains the existing allowed authentication dimensions in the actual event document", () => {
   const document = documentSender()
-  document.sendProductEvent({ event: "sign_up", params: { method: "email" } })
-  document.sendProductEvent({ event: "sign_in_failed", params: { method: "github", failure_stage: "social_start" } })
+  document.sendProductEvent({ event: "login_page_view", params: { entry_source: "invite", private_id: "secret" } })
+  document.sendProductEvent({ event: "sign_up", params: { method: "email", entry_source: "web_landing" } })
+  document.sendProductEvent({ event: "sign_in_success", params: { method: "google", entry_source: "desktop" } })
+  document.sendProductEvent({ event: "sign_in_failed", params: { method: "github", failure_stage: "social_start", entry_source: "web_direct" } })
+  document.sendProductEvent({ event: "sign_up", params: { method: "email", entry_source: "private@example.test" } })
   document.sendProductEvent({ event: "landing_cta_clicked", params: { cta_name: "get_started" } })
-  expect(Array.from(document.dataLayer[0])[2]).toMatchObject({ method: "email" })
-  expect(Array.from(document.dataLayer[1])[2]).toMatchObject({ method: "github", failure_stage: "social_start" })
-  expect(Array.from(document.dataLayer[2])[2]).toMatchObject({ cta_name: "get_started" })
+  expect(Array.from(document.dataLayer[0])[2]).toMatchObject({ entry_source: "invite" })
+  expect(Array.from(document.dataLayer[1])[2]).toMatchObject({ method: "email", entry_source: "web_landing" })
+  expect(Array.from(document.dataLayer[2])[2]).toMatchObject({ method: "google", entry_source: "desktop" })
+  expect(Array.from(document.dataLayer[3])[2]).toMatchObject({ method: "github", failure_stage: "social_start", entry_source: "web_direct" })
+  expect(Array.from(document.dataLayer[4])[2]).not.toHaveProperty("entry_source")
+  expect(Array.from(document.dataLayer[5])[2]).toMatchObject({ cta_name: "get_started" })
+  expect(JSON.stringify(document.dataLayer)).not.toContain("secret")
+  expect(JSON.stringify(document.dataLayer)).not.toContain("private@example.test")
+})
+
+it("strictly allowlists desktop_download_clicked, web_desktop_prompt_action, and first_human_message in the actual document", () => {
+  const document = documentSender()
+  for (const surface of DESKTOP_DOWNLOAD_SURFACES) {
+    for (const platform of DESKTOP_DOWNLOAD_PLATFORMS.slice(0, 1)) {
+      for (const delivery of DESKTOP_DOWNLOAD_DELIVERIES.slice(0, 1)) {
+        document.sendProductEvent({ event: "desktop_download_clicked", params: { surface, platform, delivery, url: "https://private.test/token" } })
+      }
+    }
+  }
+  document.sendProductEvent({ event: "desktop_download_clicked", params: { surface: "bad", platform: "macos", delivery: "direct_installer" } })
+  for (const action of WEB_DESKTOP_PROMPT_ACTIONS) {
+    document.sendProductEvent({ event: "web_desktop_prompt_action", params: { action, variant: WEB_DESKTOP_PROMPT_VARIANTS[0], platform: "windows", account_id: "secret" } })
+  }
+  document.sendProductEvent({ event: "web_desktop_prompt_action", params: { action: "shown", variant: "bad" } })
+  for (const conversation_type of FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES) {
+    document.sendProductEvent({ event: "first_human_message", params: { conversation_type, entry_source: AUTH_ENTRY_SOURCES[0], message_text: "secret" } })
+  }
+  document.sendProductEvent({ event: "first_human_message", params: { conversation_type: "private_room" } })
+
+  const commands = document.dataLayer.map(command => Array.from(command))
+  expect(commands).toHaveLength(
+    DESKTOP_DOWNLOAD_SURFACES.length + WEB_DESKTOP_PROMPT_ACTIONS.length + FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES.length,
+  )
+  expect(JSON.stringify(commands)).not.toMatch(/secret|private\.test|private_room|bad/)
 })
 
 it.each([

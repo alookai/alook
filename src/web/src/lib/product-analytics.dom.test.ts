@@ -8,7 +8,7 @@ import { drainCommunityFunnelEvents, drainInvitedHumanJoined, _resetCommunityFun
 const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
-import { beginOnboardingAnalytics, captureOnboardingFirstMessage, captureProductAnalytics, type ProductAnalyticsInput } from "./product-analytics"
+import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, type ProductAnalyticsInput } from "./product-analytics"
 import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
 import { takeLandingSignInCta } from "./landing-sign-in-cta"
@@ -266,34 +266,6 @@ describe("frontend product analytics", () => {
       expect(fetch).not.toHaveBeenCalled()
     } finally { append.mockRestore() }
   })
-  it("reports only the current onboarding room's first successful message", () => {
-    beginOnboardingAnalytics("owner", "onboarding-server")
-    const { send } = loadFrame()
-    captureOnboardingFirstMessage("owner", "other-server")
-    captureOnboardingFirstMessage("other", "onboarding-server")
-    expect(send).toHaveBeenCalledOnce()
-    captureOnboardingFirstMessage("owner", "onboarding-server")
-    captureOnboardingFirstMessage("owner", "onboarding-server")
-    expect(send.mock.calls.map(([input]) => input.event)).toEqual(["onboarding_enter_clicked", "onboarding_first_message"])
-  })
-  it("carries allowlisted onboarding context into onboarding_enter_clicked and DM onboarding_first_message", () => {
-    beginOnboardingAnalytics("owner", "dm-butler", undefined, { setupMode: "agent", harness: "claude" })
-    const { send } = loadFrame()
-    captureOnboardingFirstMessage("owner", "dm-butler")
-    expect(send.mock.calls).toEqual([
-      [{ event: "onboarding_enter_clicked", params: { setup_mode: "agent", harness: "claude" } }],
-      [{ event: "onboarding_first_message", params: { setup_mode: "agent", harness: "claude" } }],
-    ])
-  })
-  it("allows another session or onboarding journey for the same user to emit again", () => {
-    beginOnboardingAnalytics("owner", "server")
-    const { send } = loadFrame()
-    captureOnboardingFirstMessage("owner", "server")
-    sessionStorage.clear()
-    beginOnboardingAnalytics("owner", "server")
-    captureOnboardingFirstMessage("owner", "server")
-    expect(send.mock.calls.map(([input]) => input.event)).toEqual(["onboarding_enter_clicked", "onboarding_first_message", "onboarding_enter_clicked", "onboarding_first_message"])
-  })
 })
 
 const addedEvents = ["community_onboarding_completed", "human_invitation_sent", "human_invitation_copied", "invited_human_joined"] as const
@@ -440,14 +412,16 @@ it.each(["cta", "checkout"] as const)("does not create a private billing %s docu
   expect(document.getElementById("alook-product-events")).toBeNull()
 })
 
-it.each(["enter", "first_message"] as const)("fences the active legacy onboarding %s helper at delayed document load", phase => {
+it("fences captureFirstHumanMessage at delayed document load", () => {
+  localStorage.clear()
   let active = true
   const guard = () => { if (!active) throw new DOMException("retired", "AbortError") }
-  beginOnboardingAnalytics("owner", "server", guard)
-  if (phase === "first_message") captureOnboardingFirstMessage("owner", "server", guard)
+  armFirstHumanMessageActivation({ accountId: "owner", entrySource: "web_direct" })
+  captureFirstHumanMessage("owner", "dm", guard)
   active = false
   const { send } = loadFrame()
   expect(send).not.toHaveBeenCalled()
+  localStorage.clear()
 })
 
 function setNative(platform: string, formFactor = "desktop") {
@@ -615,16 +589,20 @@ describe("Desktop product analytics", () => {
       .toEqual([["event", "sign_up", expect.objectContaining({ method: "email" })]])
   })
 
-  it("discards native landing attribution even without signup and sends the matching first message once", () => {
+  it("discards native landing attribution even without signup and sends first_human_message once", () => {
+    localStorage.clear()
     setNative("linux")
     mocks.consent = "granted"
     sessionStorage.setItem("alook:landing-attribution", "stale")
-    beginOnboardingAnalytics("owner", "room")
+    armFirstHumanMessageActivation({ accountId: "owner", entrySource: "desktop" })
+    captureFirstHumanMessage("owner", "workbench")
     expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
-    captureOnboardingFirstMessage("owner", "room")
-    captureOnboardingFirstMessage("owner", "room")
+    captureFirstHumanMessage("owner", "dm")
     const { events } = loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement)
-    expect(events.map(([, event]) => event)).toEqual(["onboarding_enter_clicked", "onboarding_first_message"])
+    expect(events.map(([, event, params]) => [event, params])).toEqual([
+      ["first_human_message", expect.objectContaining({ conversation_type: "workbench", entry_source: "desktop" })],
+    ])
+    localStorage.clear()
   })
 
   it.each([
@@ -645,5 +623,51 @@ describe("Desktop product analytics", () => {
     expect(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)).toBeNull()
     expect(document.getElementById("alook-product-events")).toBeNull()
     expect(window.dataLayer).toEqual([])
+  })
+
+  it("forwards entry_source, desktop_download_clicked, web_desktop_prompt_action, and first_human_message strictly", async () => {
+    localStorage.clear()
+    await captureProductAnalytics({ event: "login_page_view", entrySource: "invite" })
+    await captureProductAnalytics({ event: "sign_up", method: "google", entrySource: "web_landing" })
+    await captureProductAnalytics({ event: "desktop_download_clicked", surface: "web_prompt", platform: "macos", delivery: "direct_installer" })
+    await captureProductAnalytics({ event: "web_desktop_prompt_action", action: "shown", variant: "desktop_download", platform: "macos" })
+    await captureProductAnalytics({ event: "desktop_download_clicked", surface: "bad" as never, platform: "macos", delivery: "direct_installer" })
+    const { send } = loadFrame()
+    expect(send.mock.calls).toEqual([
+      [{ event: "login_page_view", params: { entry_source: "invite" } }],
+      [{ event: "sign_up", params: { method: "google", entry_source: "web_landing" } }],
+      [{ event: "desktop_download_clicked", params: { surface: "web_prompt", platform: "macos", delivery: "direct_installer" } }],
+      [{ event: "web_desktop_prompt_action", params: { action: "shown", variant: "desktop_download", platform: "macos" } }],
+    ])
+  })
+
+  it("arms first_human_message only for fresh signups, isolates accounts, binds invite signups, and fires strictly once across any surface", () => {
+    localStorage.clear()
+    // Returning user with no pending activation marker never emits first_human_message
+    captureFirstHumanMessage("returning-user", "dm")
+    expect(document.getElementById("alook-product-events")).toBeNull()
+
+    // Invite signup arms unbound marker, then binds to acct-1 upon community entry
+    armFirstHumanMessageActivation({ accountId: null, entrySource: "invite" })
+    bindPendingFirstHumanMessageAccount("acct-1")
+
+    // Different account cannot consume acct-1's marker
+    captureFirstHumanMessage("acct-2", "channel")
+    expect(document.getElementById("alook-product-events")).toBeNull()
+
+    // First message on workbench fires once with entry_source and removes marker
+    captureFirstHumanMessage("acct-1", "workbench")
+    captureFirstHumanMessage("acct-1", "dm")
+    const { send } = loadFrame()
+    expect(send.mock.calls).toEqual([
+      [{ event: "first_human_message", params: { conversation_type: "workbench", entry_source: "invite" } }],
+    ])
+
+    // Returning sign-in clears unbound markers so they cannot leak across users
+    armFirstHumanMessageActivation({ accountId: null, entrySource: "web_landing" })
+    clearUnboundFirstHumanMessageActivation()
+    captureFirstHumanMessage("acct-3", "thread")
+    expect(send).toHaveBeenCalledOnce()
+    localStorage.clear()
   })
 })

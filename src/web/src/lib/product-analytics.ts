@@ -2,17 +2,30 @@
 
 import { isTauri } from "@alook/shared/mode"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID, clearLandingAttribution, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
-import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type OnboardingAnalyticsContext, type OnboardingSetupMode, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
+import {
+  LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS,
+  AUTH_ENTRY_SOURCES, DESKTOP_DOWNLOAD_SURFACES, DESKTOP_DOWNLOAD_PLATFORMS, DESKTOP_DOWNLOAD_DELIVERIES,
+  WEB_DESKTOP_PROMPT_ACTIONS, WEB_DESKTOP_PROMPT_VARIANTS, FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES,
+  PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED,
+  pricingCtaParams, checkoutParams,
+  type AuthEntrySource, type BlogNewsletterPlacement, type DesktopDownloadDelivery, type DesktopDownloadPlatform,
+  type DesktopDownloadSurface, type FirstHumanMessageConversationType, type OnboardingAnalyticsContext,
+  type PricingCtaFields, type CheckoutFields,
+  type WebDesktopPromptAction, type WebDesktopPromptVariant,
+} from "@/lib/product-analytics-contract"
 import { authFailureParams } from "@/lib/auth-failure"
 
 export type ProductAnalyticsInput =
   | { event: "landing_cta_clicked"; ctaName: string; sourcePath?: string }
+  | { event: "desktop_download_clicked"; surface: DesktopDownloadSurface; platform: DesktopDownloadPlatform; delivery: DesktopDownloadDelivery }
+  | { event: "web_desktop_prompt_action"; action: WebDesktopPromptAction; variant: WebDesktopPromptVariant; platform?: DesktopDownloadPlatform }
   | { event: "blog_newsletter_subscribed"; placement: BlogNewsletterPlacement; sourcePath?: string }
-  | { event: "login_page_view" }
-  | { event: "sign_up" | "sign_in_success"; method: string }
-  | { event: "sign_in_failed"; method: string; failureStage: "send_code" | "verify_code" | "social_start" | "provider_callback"; error: unknown }
+  | { event: "login_page_view"; entrySource?: AuthEntrySource }
+  | { event: "sign_up" | "sign_in_success"; method: string; entrySource?: AuthEntrySource }
+  | { event: "sign_in_failed"; method: string; failureStage: "send_code" | "verify_code" | "social_start" | "provider_callback"; error: unknown; entrySource?: AuthEntrySource }
   | ({ event: "onboarding_enter_clicked"; serverId: string } & OnboardingAnalyticsContext)
   | ({ event: "onboarding_first_message" } & OnboardingAnalyticsContext)
+  | { event: "first_human_message"; conversationType: FirstHumanMessageConversationType; entrySource?: AuthEntrySource }
   | { event: "community_onboarding_started" }
   | ({ event: "community_onboarding_stage_completed" | "community_onboarding_skipped"; stage: string } & OnboardingAnalyticsContext)
   | { event: "invitation_link_visit"; token: string }
@@ -28,7 +41,12 @@ type EventFrameWindow = Window & {
   sendProductEvent?: (input: EventPayload) => void
   sendSignupConversion?: (destination: string) => void
 }
-const onboardingKey = "alook:onboarding-event"
+const firstHumanMessageKey = "alook:first-human-message-pending"
+const firstHumanMessageTtlMs = 30 * 24 * 60 * 60 * 1000
+
+function isAllowed<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (list as readonly string[]).includes(value)
+}
 
 export function allowsProductAnalyticsPlatform(signupConversion = false): boolean {
   if (typeof window === "undefined") return false
@@ -93,7 +111,7 @@ export async function captureProductAnalytics(
   try {
     if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
     assertCurrent?.()
-    if (!PRODUCT_ANALYTICS_EVENTS.some(event => event === input.event)) return
+    if (!isAllowed(PRODUCT_ANALYTICS_EVENTS, input.event)) return
     const params: Record<string, unknown> = {}
     if (input.event === "pricing_cta_click" || input.event === "begin_checkout") {
       const safe = input.event === "pricing_cta_click" ? pricingCtaParams(input) : checkoutParams(input)
@@ -106,7 +124,7 @@ export async function captureProductAnalytics(
       Object.assign(params, { surface: "community", conversation_type: input.conversationType })
     }
     if (input.event === "community_onboarding_stage_completed" || input.event === "community_onboarding_skipped") {
-      if (!ONBOARDING_ANALYTICS_STAGES.some(stage => stage === input.stage)) return
+      if (!isAllowed(ONBOARDING_ANALYTICS_STAGES, input.stage)) return
       params.stage = input.stage
     }
     if (
@@ -116,18 +134,43 @@ export async function captureProductAnalytics(
       || input.event === "onboarding_enter_clicked"
       || input.event === "onboarding_first_message"
     ) {
-      if (input.setupMode && ONBOARDING_SETUP_MODES.some(mode => mode === input.setupMode)) params.setup_mode = input.setupMode
-      if (input.harness && ONBOARDING_HARNESS_IDS.some(id => id === input.harness)) params.harness = input.harness
+      if (isAllowed(ONBOARDING_SETUP_MODES, input.setupMode)) params.setup_mode = input.setupMode
+      if (isAllowed(ONBOARDING_HARNESS_IDS, input.harness)) params.harness = input.harness
     }
     if (input.event === "landing_cta_clicked") {
-      if (!LANDING_CTA_NAMES.some(name => name === input.ctaName)) return
+      if (!isAllowed(LANDING_CTA_NAMES, input.ctaName)) return
       params.cta_name = input.ctaName
       if (input.sourcePath && isPublicAnalyticsPath(input.sourcePath)) params.source_path = input.sourcePath
     }
+    if (input.event === "desktop_download_clicked") {
+      if (
+        !isAllowed(DESKTOP_DOWNLOAD_SURFACES, input.surface)
+        || !isAllowed(DESKTOP_DOWNLOAD_PLATFORMS, input.platform)
+        || !isAllowed(DESKTOP_DOWNLOAD_DELIVERIES, input.delivery)
+      ) return
+      Object.assign(params, { surface: input.surface, platform: input.platform, delivery: input.delivery })
+    }
+    if (input.event === "web_desktop_prompt_action") {
+      if (!isAllowed(WEB_DESKTOP_PROMPT_ACTIONS, input.action) || !isAllowed(WEB_DESKTOP_PROMPT_VARIANTS, input.variant)) return
+      params.action = input.action
+      params.variant = input.variant
+      if (isAllowed(DESKTOP_DOWNLOAD_PLATFORMS, input.platform)) params.platform = input.platform
+    }
+    if (input.event === "first_human_message") {
+      if (!isAllowed(FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES, input.conversationType)) return
+      params.conversation_type = input.conversationType
+    }
     if (input.event === "blog_newsletter_subscribed") {
-      if (!BLOG_NEWSLETTER_PLACEMENTS.some(placement => placement === input.placement)) return
+      if (!isAllowed(BLOG_NEWSLETTER_PLACEMENTS, input.placement)) return
       params.placement = input.placement
       if (input.sourcePath && isPublicAnalyticsPath(input.sourcePath)) params.source_path = input.sourcePath
+    }
+    if (
+      (input.event === "login_page_view" || input.event === "sign_up" || input.event === "sign_in_success"
+        || input.event === "sign_in_failed" || input.event === "first_human_message")
+      && isAllowed(AUTH_ENTRY_SOURCES, input.entrySource)
+    ) {
+      params.entry_source = input.entrySource
     }
     if ((input.event === "sign_up" || input.event === "sign_in_success" || input.event === "sign_in_failed") && ["email", "email_otp", "github", "google", "apple", "development_password"].includes(input.method)) params.method = input.method
     if (input.event === "sign_in_failed" && ["send_code", "verify_code", "social_start", "provider_callback"].includes(input.failureStage)) params.failure_stage = input.failureStage
@@ -143,48 +186,79 @@ export async function captureProductAnalytics(
   } catch {}
 }
 
-function normalizeOnboardingContext(context?: OnboardingAnalyticsContext): OnboardingAnalyticsContext {
-  const setupMode = context?.setupMode && ONBOARDING_SETUP_MODES.some(mode => mode === context.setupMode)
-    ? context.setupMode as OnboardingSetupMode
-    : undefined
-  const harness = context?.harness && ONBOARDING_HARNESS_IDS.some(id => id === context.harness)
-    ? context.harness
-    : undefined
-  return {
-    ...(setupMode ? { setupMode } : {}),
-    ...(harness ? { harness } : {}),
+type PendingFirstHumanMessage = { accountId: string | null; entrySource?: AuthEntrySource; armedAt: number }
+
+function firstHumanMessageStorage(): Storage | null {
+  if (typeof window === "undefined") return null
+  try { return window.localStorage } catch { try { return window.sessionStorage } catch { return null } }
+}
+
+function readPendingFirstHumanMessage(storage: Storage): PendingFirstHumanMessage | null {
+  try {
+    const raw = storage.getItem(firstHumanMessageKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { accountId?: unknown; entrySource?: unknown; armedAt?: unknown } | null
+    const accountId = parsed?.accountId
+    const armedAt = parsed?.armedAt
+    if (
+      !parsed || typeof parsed !== "object"
+      || (accountId !== null && (typeof accountId !== "string" || !accountId))
+      || typeof armedAt !== "number" || !Number.isFinite(armedAt) || Date.now() - armedAt > firstHumanMessageTtlMs
+    ) {
+      storage.removeItem(firstHumanMessageKey)
+      return null
+    }
+    const entrySource = isAllowed(AUTH_ENTRY_SOURCES, parsed.entrySource) ? parsed.entrySource : undefined
+    return { accountId: typeof accountId === "string" ? accountId : null, ...(entrySource ? { entrySource } : {}), armedAt }
+  } catch {
+    try { storage.removeItem(firstHumanMessageKey) } catch {}
+    return null
   }
 }
 
-export function beginOnboardingAnalytics(
-  userId: string,
-  scopeId: string,
-  assertCurrent?: () => void,
-  context?: OnboardingAnalyticsContext,
-) {
-  const safeContext = normalizeOnboardingContext(context)
-  try {
-    assertCurrent?.()
-    sessionStorage.setItem(onboardingKey, JSON.stringify({ userId, scopeId, ...safeContext }))
-  } catch {}
-  void captureProductAnalytics({ event: "onboarding_enter_clicked", serverId: scopeId, ...safeContext }, assertCurrent)
+export function armFirstHumanMessageActivation(input: { accountId?: string | null; entrySource?: AuthEntrySource }): void {
+  const storage = firstHumanMessageStorage()
+  if (!storage) return
+  if (readAnalyticsConsent() === "denied") { try { storage.removeItem(firstHumanMessageKey) } catch {}; return }
+  const entrySource = isAllowed(AUTH_ENTRY_SOURCES, input.entrySource) ? input.entrySource : undefined
+  const record: PendingFirstHumanMessage = {
+    accountId: typeof input.accountId === "string" && input.accountId ? input.accountId : null,
+    ...(entrySource ? { entrySource } : {}),
+    armedAt: Date.now(),
+  }
+  try { storage.setItem(firstHumanMessageKey, JSON.stringify(record)) } catch {}
 }
 
-export function captureOnboardingFirstMessage(userId: string, scopeId: string, assertCurrent?: () => void) {
+export function bindPendingFirstHumanMessageAccount(accountId: string): void {
+  const storage = accountId ? firstHumanMessageStorage() : null
+  const pending = storage ? readPendingFirstHumanMessage(storage) : null
+  if (!storage || !pending || pending.accountId !== null) return
+  try { storage.setItem(firstHumanMessageKey, JSON.stringify({ ...pending, accountId })) } catch {}
+}
+
+export function clearUnboundFirstHumanMessageActivation(): void {
+  const storage = firstHumanMessageStorage()
+  const pending = storage ? readPendingFirstHumanMessage(storage) : null
+  if (!storage || !pending || pending.accountId !== null) return
+  try { storage.removeItem(firstHumanMessageKey) } catch {}
+}
+
+export function captureFirstHumanMessage(
+  userId: string | null | undefined,
+  conversationType: FirstHumanMessageConversationType,
+  assertCurrent?: () => void,
+): void {
+  if (!userId || !isAllowed(FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES, conversationType)) return
   try {
     assertCurrent?.()
-    const raw = sessionStorage.getItem(onboardingKey)
-    if (!raw) return
-    const parsed: unknown = JSON.parse(raw)
-    const matched = Array.isArray(parsed)
-      ? parsed.length === 2 && parsed[0] === userId && parsed[1] === scopeId ? {} : null
-      : typeof parsed === "object" && parsed !== null
-        && (parsed as { userId?: unknown }).userId === userId
-        && (parsed as { scopeId?: unknown }).scopeId === scopeId
-        ? normalizeOnboardingContext(parsed as OnboardingAnalyticsContext)
-        : null
-    if (!matched) return
-    sessionStorage.removeItem(onboardingKey)
-    void captureProductAnalytics({ event: "onboarding_first_message", ...matched }, assertCurrent)
+    const storage = firstHumanMessageStorage()
+    const pending = storage ? readPendingFirstHumanMessage(storage) : null
+    if (!storage || !pending || (pending.accountId !== null && pending.accountId !== userId)) return
+    storage.removeItem(firstHumanMessageKey)
+    void captureProductAnalytics({
+      event: "first_human_message",
+      conversationType,
+      ...(pending.entrySource ? { entrySource: pending.entrySource } : {}),
+    }, assertCurrent)
   } catch {}
 }

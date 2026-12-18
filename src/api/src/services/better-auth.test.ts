@@ -207,6 +207,32 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     logSpy.mockRestore()
   })
 
+  it("sets is_new_signup only on new signups and is_sign_in only on returning logins without cookie overlap", async () => {
+    const capture = vi.fn((options: unknown) => options)
+    createAuth(makeEnv({ NODE_ENV: "production" }), {
+      betterAuth: capture as never,
+      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+    })
+
+    type HookCtx = { request?: Request; setCookie: ReturnType<typeof vi.fn>; getCookie: ReturnType<typeof vi.fn> }
+    const makeCtx = (url: string): HookCtx => ({ request: new Request(url), setCookie: vi.fn(), getCookie: vi.fn(() => undefined) })
+    const { databaseHooks } = capture.mock.calls[0]?.[0] as {
+      databaseHooks: {
+        user: { create: { after: (u: { id: string; email: string; name: string }, ctx?: HookCtx) => Promise<void> } }
+        session: { create: { after: (s: { userId: string }, ctx?: HookCtx) => Promise<void> } }
+      }
+    }
+
+    const signupCtx = makeCtx("https://alook.ai/api/auth/callback/google")
+    await databaseHooks.user.create.after({ id: "u_fresh_1", email: "fresh@gmail.com", name: "Fresh" }, signupCtx)
+    await databaseHooks.session.create.after({ userId: "u_fresh_1" }, signupCtx)
+    expect(signupCtx.setCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([["is_new_signup", "google"]])
+
+    const loginCtx = makeCtx("https://alook.ai/api/auth/sign-in/email-otp")
+    await databaseHooks.session.create.after({ userId: "u_existing_1" }, loginCtx)
+    expect(loginCtx.setCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([["is_sign_in", "email_otp"]])
+  })
+
   it("enables rateLimit in self-hosted mode, enforces avatar URL allowlist (including userinfo/port rejection), and fails closed on session.create DB errors", async () => {
     const capture = vi.fn((options: unknown) => options)
     createAuth(makeEnv({ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }), {

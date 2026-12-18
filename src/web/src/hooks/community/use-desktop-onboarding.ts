@@ -6,19 +6,21 @@ import { isPresenceOnline, requiresExplicitModel } from "@alook/shared"
 import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
-import { useBots } from "@/hooks/community/use-bots"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useMachines } from "@/hooks/community/use-machines"
+import { useOnboardingAccountEligibility } from "@/hooks/community/use-onboarding-account-eligibility"
 import { sendWorkTurnLocalFirst, type SendWorkTurnResult } from "@/hooks/community/use-work-local-win"
-import { useCreateWorkThread, useWorkThreads } from "@/hooks/community/use-work-threads"
+import { useCreateWorkThread } from "@/hooks/community/use-work-threads"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { hasOtherOpenDialogInDocument } from "@/lib/community/active-dialog"
 import {
+  DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC,
   DESKTOP_ONBOARDING_SETUP_PROMPT,
   extractHealthyDesktopAgents,
   markDesktopOnboardingCompleted,
+  resolveDesktopOnboardingConnectProgress,
+  resolveDesktopOnboardingConnectStage,
   useDesktopOnboardingCompleted,
   type DesktopOnboardingAgent,
   type DesktopOnboardingViewState,
@@ -67,6 +69,9 @@ export function useDesktopOnboarding({
   } | null>(null)
   const [startingAgentId, setStartingAgentId] = useState<string | null>(null)
   const [launchAgentError, setLaunchAgentError] = useState<string | null>(null)
+  const [connectSilentError, setConnectSilentError] = useState<string | null>(null)
+  const [hadConnectedMachine, setHadConnectedMachine] = useState(false)
+  const [connectElapsedSec, setConnectElapsedSec] = useState(0)
 
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
@@ -77,44 +82,24 @@ export function useDesktopOnboarding({
   const acceptedPairing = useAcceptedMachinePairing()
   const createThread = useCreateWorkThread()
 
-  const shouldInspect = !completed
-  const machinesQuery = useMachines({
-    enabled: shouldInspect || sessionStarted,
-    refetchInterval: !completed && sessionStarted ? 2_000 : false,
+  const {
+    machinesQuery,
+    allSettledEmpty,
+    hasExistingAccountActivity,
+  } = useOnboardingAccountEligibility({
+    shouldInspect: !completed,
+    keepMachinesEnabled: sessionStarted,
+    machinesRefetchInterval: !completed && sessionStarted ? 2_000 : false,
+    inspectSecondaryAllowed: !completed && !sessionStarted,
   })
 
-  const machinesSettledEmpty =
-    !machinesQuery.isPending
-    && !machinesQuery.isError
-    && machinesQuery.data !== undefined
-    && machinesQuery.data.complete !== false
-    && !(machinesQuery.data.source === "restored_idb" && machinesQuery.isFetching)
-    && machinesQuery.machines.length === 0
+  useEffect(() => {
+    if (!completed && !sessionStarted && hasExistingAccountActivity) {
+      markDesktopOnboardingCompleted(accountId)
+    }
+  }, [accountId, completed, hasExistingAccountActivity, sessionStarted])
 
-  const inspectSecondary = shouldInspect && !sessionStarted && machinesSettledEmpty
-  const botsQuery = useBots({ enabled: inspectSecondary })
-  const workThreadsQuery = useWorkThreads({ enabled: inspectSecondary })
-
-  const botsData = botsQuery.data as (typeof botsQuery.data & { complete?: boolean }) | undefined
-  const botsSettledEmpty =
-    !botsQuery.isPending
-    && !botsQuery.isError
-    && botsData !== undefined
-    && botsData.complete !== false
-    && !(botsData.source === "restored_idb" && botsQuery.isFetching)
-    && botsQuery.bots.length === 0
-
-  const workThreadsSettledEmpty =
-    !workThreadsQuery.isPending
-    && !workThreadsQuery.isError
-    && workThreadsQuery.data !== undefined
-    && workThreadsQuery.data.threads.length === 0
-
-  const eligible =
-    !completed
-    && machinesSettledEmpty
-    && botsSettledEmpty
-    && workThreadsSettledEmpty
+  const eligible = !completed && allSettledEmpty
 
   const canStartSession =
     eligible
@@ -149,6 +134,13 @@ export function useDesktopOnboarding({
   const connectedHostname = connectedMachine
     ? connectedMachine.hostname || connectedMachine.displayName || "This computer"
     : null
+
+  if (sessionActive && connectedMachine) {
+    if (!hadConnectedMachine) setHadConnectedMachine(true)
+    if (connectSilentError) setConnectSilentError(null)
+  } else if (!sessionActive && hadConnectedMachine) {
+    setHadConnectedMachine(false)
+  }
 
   const refreshedBridgeMachineRef = useRef<string | null>(null)
   useEffect(() => {
@@ -198,6 +190,7 @@ export function useDesktopOnboarding({
       return
     }
     connectInFlightRef.current = true
+    setConnectSilentError(null)
     const currentSignal = source.signal
     setPairSession({ signal: currentSignal, tokenId: null })
     try {
@@ -207,6 +200,7 @@ export function useDesktopOnboarding({
       if (currentSignal.aborted) return
       if (!launched) {
         setPairSession((current) => (current?.signal === currentSignal ? null : current))
+        setConnectSilentError("Couldn't finish setup. Try again.")
         return
       }
       setPairSession((current) =>
@@ -237,7 +231,9 @@ export function useDesktopOnboarding({
       || connecting
       || started
       || Boolean(launchError)
+      || Boolean(connectSilentError)
       || connectTimedOut
+      || hadConnectedMachine
     ) {
       return
     }
@@ -246,9 +242,11 @@ export function useDesktopOnboarding({
     void runConnect()
   }, [
     checkingRuntime,
+    connectSilentError,
     connectTimedOut,
     connectedMachine,
     connecting,
+    hadConnectedMachine,
     launchError,
     runConnect,
     runtimeCapability?.available,
@@ -266,6 +264,9 @@ export function useDesktopOnboarding({
   const handleSkip = useCallback(() => {
     markDesktopOnboardingCompleted(accountId)
     setSessionStarted(false)
+    setHadConnectedMachine(false)
+    setConnectSilentError(null)
+    setConnectElapsedSec(0)
   }, [accountId])
 
   const handleRefresh = useCallback(() => {
@@ -273,7 +274,10 @@ export function useDesktopOnboarding({
   }, [machinesQuery])
 
   const handleRetry = useCallback(() => {
-    if (retryingRuntimeRef.current || connectInFlightRef.current || connecting) return
+    if (retryingRuntimeRef.current || connectInFlightRef.current || connecting || !source.online) return
+    setConnectSilentError(null)
+    setHadConnectedMachine(false)
+    setConnectElapsedSec(0)
     const currentSignal = source.signal
     if (!runtimeCapability?.available) {
       retryingRuntimeRef.current = true
@@ -301,7 +305,7 @@ export function useDesktopOnboarding({
     }
     autoConnectSignalRef.current = currentSignal
     void runConnect()
-  }, [connecting, refetchRuntimeCapability, runConnect, runtimeCapability?.available, source.signal])
+  }, [connecting, refetchRuntimeCapability, runConnect, runtimeCapability?.available, source.online, source.signal])
 
   const handlePickAgent = useCallback(
     async (agent: DesktopOnboardingAgent) => {
@@ -406,6 +410,29 @@ export function useDesktopOnboarding({
     ],
   )
 
+  const isWaitingToConnect =
+    sessionActive
+    && !connectedMachine
+    && source.online
+    && !(!checkingRuntime && runtimeCapability && !runtimeCapability.available)
+    && !launchError
+    && !connectSilentError
+    && !connectTimedOut
+    && !(hadConnectedMachine && !connecting)
+
+  useEffect(() => {
+    if (!isWaitingToConnect) return
+    const timers = DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC.map((sec) =>
+      setTimeout(() => {
+        setConnectElapsedSec(sec)
+      }, sec * 1_000),
+    )
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+      setConnectElapsedSec(0)
+    }
+  }, [isWaitingToConnect])
+
   const viewState = useMemo<DesktopOnboardingViewState>(() => {
     if (connectedMachine) {
       if (healthyAgents.length > 0) {
@@ -422,42 +449,45 @@ export function useDesktopOnboarding({
       }
     }
     const retrying = connecting || fetchingRuntime || retryingRuntime
-    if (!checkingRuntime && runtimeCapability && !runtimeCapability.available) {
-      return {
-        kind: "error",
-        message:
-          runtimeCapability.reason
-          ?? "Node.js 22.12+ and npm 10+ are required to connect this computer.",
-        retrying,
-      }
+    const errorMessage = !source.online
+      ? "You're offline. Check your connection and try again."
+      : hadConnectedMachine && !connecting
+        ? "Lost connection to this computer. Try again."
+        : !checkingRuntime && runtimeCapability && !runtimeCapability.available
+          ? (runtimeCapability.reason ?? "Node.js 22.12+ and npm 10+ are required to connect this computer.")
+          : launchError
+            ?? (connectTimedOut ? "Setup took too long. Try again." : connectSilentError)
+    if (errorMessage) {
+      return { kind: "error", message: errorMessage, retrying }
     }
-    if (launchError) {
-      return {
-        kind: "error",
-        message: launchError,
-        retrying,
-      }
+    const effectiveElapsedSec = isWaitingToConnect ? connectElapsedSec : 0
+    return {
+      kind: "connecting",
+      progress: resolveDesktopOnboardingConnectProgress({
+        checkingRuntime,
+        started,
+        elapsedSec: effectiveElapsedSec,
+      }),
+      stage: resolveDesktopOnboardingConnectStage(effectiveElapsedSec),
     }
-    if (connectTimedOut) {
-      return {
-        kind: "error",
-        message: "Setup took too long. Try again.",
-        retrying,
-      }
-    }
-    return { kind: "connecting" }
   }, [
     checkingRuntime,
+    connectElapsedSec,
+    connectSilentError,
     connectTimedOut,
     connectedMachine,
     connecting,
     fetchingRuntime,
+    hadConnectedMachine,
     healthyAgents,
+    isWaitingToConnect,
     launchAgentError,
     launchError,
     machinesQuery.isFetching,
     retryingRuntime,
     runtimeCapability,
+    source.online,
+    started,
     startingAgentId,
   ])
 

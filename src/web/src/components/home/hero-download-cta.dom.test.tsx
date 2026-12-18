@@ -6,6 +6,7 @@ import type { DownloadEnvironment, DownloadInstaller } from "@/lib/download-plat
 
 const mocks = vi.hoisted(() => ({
   trackLandingCtaClicked: vi.fn(),
+  trackDesktopDownloadClicked: vi.fn(),
   downloadEnvironment: { platform: "unknown", architecture: "unknown" } as DownloadEnvironment,
   catalogInstallers: [] as DownloadInstaller[],
   useDownloadCatalogArgs: [] as boolean[],
@@ -15,6 +16,7 @@ vi.mock("@gsap/react", () => ({ useGSAP: vi.fn() }))
 vi.mock("gsap", () => ({ default: { registerPlugin: vi.fn() } }))
 vi.mock("@/lib/analytics", () => ({
   trackLandingCtaClicked: mocks.trackLandingCtaClicked,
+  trackDesktopDownloadClicked: mocks.trackDesktopDownloadClicked,
   trackGithubOutboundClicked: vi.fn(),
 }))
 vi.mock("@/components/brand/typewriter-visual", () => ({
@@ -63,6 +65,7 @@ const SAMPLE_INSTALLERS: DownloadInstaller[] = [
 
 beforeEach(() => {
   mocks.trackLandingCtaClicked.mockReset()
+  mocks.trackDesktopDownloadClicked.mockReset()
   mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }
   mocks.catalogInstallers = []
   mocks.useDownloadCatalogArgs = []
@@ -157,6 +160,28 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(typewriter).toHaveAttribute("data-front-facing", "true")
     fireEvent.mouseLeave(primary)
     expect(typewriter).toHaveAttribute("data-front-facing", "false")
+
+    fireEvent.click(primary)
+    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+      surface: "hero",
+      platform: "macos",
+      delivery: "direct_installer",
+    })
+  })
+
+  it("tracks hero fallback download clicks with delivery=download_page", () => {
+    mocks.downloadEnvironment = { platform: "macos", architecture: "unknown" }
+    render(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroSection isLoggedIn={false} primaryCtaMode="download" showCommunityLinks={false} />
+      </div>,
+    )
+    fireEvent.click(screen.getByTestId("hero-download-cta"))
+    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+      surface: "hero",
+      platform: "macos",
+      delivery: "download_page",
+    })
   })
 
   it("skips catalog fetch on mobile and unknown-architecture macOS even on hover or focus", () => {

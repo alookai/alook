@@ -16,7 +16,7 @@ vi.mock("./analytics-consent", async importOriginal => ({
 
 const mockSendGTMEvent = mocks.sendGTMEvent
 
-import { trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted, trackCommunityOnboardingStarted, trackFirstAgentReplyPersisted, trackGithubOutboundClicked, trackLandingCtaClicked, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView } from "./analytics"
+import { trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted, trackCommunityOnboardingStarted, trackDesktopDownloadClicked, trackFirstAgentReplyPersisted, trackGithubOutboundClicked, trackLandingCtaClicked, trackWebDesktopPromptAction, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView } from "./analytics"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -134,6 +134,16 @@ describe("analytics utility", () => {
       trackLandingCtaClicked({ cta_name: "get_started" })
       expect(mocks.product).toHaveBeenCalledWith({ event: "landing_cta_clicked", ctaName: "get_started" })
       expect(mockSendGTMEvent).not.toHaveBeenCalled()
+    })
+
+    it("forwards desktop download and web prompt events via captureProductAnalytics", () => {
+      const guard = vi.fn()
+      trackDesktopDownloadClicked({ surface: "hero", platform: "macos", delivery: "direct_installer" }, guard)
+      trackWebDesktopPromptAction({ action: "switched_to_pair", variant: "mobile_welcome", platform: "ios" }, guard)
+      expect(mocks.product.mock.calls).toEqual([
+        [{ event: "desktop_download_clicked", surface: "hero", platform: "macos", delivery: "direct_installer" }, guard],
+        [{ event: "web_desktop_prompt_action", action: "switched_to_pair", variant: "mobile_welcome", platform: "ios" }, guard],
+      ])
     })
   })
 

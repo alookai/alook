@@ -1348,18 +1348,18 @@ describe("confirmed send failures", () => {
   })
 })
 
-it("passes the accepted message owner to delayed onboarding analytics", async () => {
+it("passes the accepted message owner and channel conversationType to first_human_message analytics", async () => {
   let commandActive = true
   const assertCommand = () => { if (!commandActive) throw new DOMException("Completed command", "AbortError") }
   const analytics = await import("@/lib/product-analytics")
-  const capture = vi.spyOn(analytics, "captureOnboardingFirstMessage").mockImplementation(() => {})
+  const capture = vi.spyOn(analytics, "captureFirstHumanMessage").mockImplementation(() => {})
   try {
     capturedQc.setQueryData(communityKeys.channelMessages("ch_1"), makeCache([]))
     apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("analytics_message", 9, "ch_1", { clientNonce: "analytics-nonce" })]), message: postedMessage("analytics_message", 9, "ch_1", { clientNonce: "analytics-nonce" }) })
     const mod = await loadMod()
     mountHook(() => mod.useSendMessage())
     await runMutation({ serverId: "s1", channelId: "ch_1", content: "hi", nonce: "analytics-nonce", author: { id: "u_me", name: "me", avatar: "M" }, assertCommand })
-    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "s1", expect.any(Function))
+    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "channel", expect.any(Function))
     const guard = capture.mock.calls[0][2]!
     commandActive = false
     expect(() => guard()).not.toThrow()
@@ -1368,16 +1368,23 @@ it("passes the accepted message owner to delayed onboarding analytics", async ()
   } finally { capture.mockRestore() }
 })
 
-it("passes dmId to captureOnboardingFirstMessage when sending a DM message or decision-card reply", async () => {
+it("tracks first_human_message with dm and thread conversation types for DM and forum/thread sends", async () => {
   const analytics = await import("@/lib/product-analytics")
-  const capture = vi.spyOn(analytics, "captureOnboardingFirstMessage").mockImplementation(() => {})
+  const capture = vi.spyOn(analytics, "captureFirstHumanMessage").mockImplementation(() => {})
   try {
     capturedQc.setQueryData(communityKeys.dmMessages("dm_butler"), makeCache([]))
     apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("dm_msg_1", 2, "dm_butler", { authorId: "u_me", clientNonce: "dm-nonce" })]), message: postedMessage("dm_msg_1", 2, "dm_butler", { authorId: "u_me", clientNonce: "dm-nonce" }) })
     const mod = await loadMod()
     mountHook(() => mod.useSendDmMessage())
     await runMutation({ dmId: "dm_butler", content: "Start PR fix", nonce: "dm-nonce", replyTo: { id: "q_turn1", authorName: "Mireille", text: "Pick next step" } })
-    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "dm_butler", expect.any(Function))
+    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "dm", expect.any(Function))
+
+    capture.mockClear()
+    capturedQc.setQueryData(communityKeys.channelMessages("th_1"), makeCache([]))
+    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("th_msg_1", 2, "th_1", { authorId: "u_me", clientNonce: "th-nonce" })]), message: postedMessage("th_msg_1", 2, "th_1", { authorId: "u_me", clientNonce: "th-nonce" }) })
+    mountHook(() => mod.useSendMessage())
+    await runMutation({ serverId: "s1", channelId: "th_1", forumParentChannelId: "forum_1", content: "Thread reply", nonce: "th-nonce", author: { id: "u_me", name: "me", avatar: "M" } })
+    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "thread", expect.any(Function))
   } finally { capture.mockRestore() }
 })
 
@@ -1436,36 +1443,42 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
   }
 
   it("submits an Inbox decision card answer, commits Todo removal, reconciles, and toasts", async () => {
-    const mod = await loadMod()
-    const canonical = await seedPendingQuestionTodo("m_q1", "ch_1")
-    const reply = postedMessage("m_reply_1", 5, "ch_1", {
-      replyToId: "m_q1",
-      content: "Ship tonight?: Yes",
-      clientNonce: "nonce-q1",
-    })
-    apiFetchMock.mockImplementation(async (path: string) => {
-      if (path === "/api/community/channels/ch_1/messages") {
-        return { message: reply, profiles: messageProfilesFixture([reply]) }
-      }
-      if (path === "/api/community/users/me/read-state") {
-        return { revision: 2, readStates: [] }
-      }
-      if (path === "/api/community/users/me/attention") {
-        return { ...canonical, items: [], included: { ...canonical.included, messages: [] } }
-      }
-      throw new Error("unexpected " + path)
-    })
+    const analytics = await import("@/lib/product-analytics")
+    const capture = vi.spyOn(analytics, "captureFirstHumanMessage").mockImplementation(() => {})
+    try {
+      const mod = await loadMod()
+      const canonical = await seedPendingQuestionTodo("m_q1", "ch_1")
+      canonicalRegistry!.collections.channels.utils.writeDelete("ch_1")
+      expect(canonicalRegistry!.collections.channels.get("ch_1")).toBeUndefined()
+      const reply = postedMessage("m_reply_1", 5, "ch_1", {
+        replyToId: "m_q1",
+        content: "Ship tonight?: Yes",
+        clientNonce: "nonce-q1",
+      })
+      apiFetchMock.mockImplementation(async (path: string) => {
+        if (path === "/api/community/channels/ch_1/messages") {
+          return { message: reply, profiles: messageProfilesFixture([reply]) }
+        }
+        if (path === "/api/community/users/me/read-state") {
+          return { revision: 2, readStates: [] }
+        }
+        if (path === "/api/community/users/me/attention") {
+          return { ...canonical, items: [], included: { ...canonical.included, messages: [] } }
+        }
+        throw new Error("unexpected " + path)
+      })
 
-    mountHook(() => mod.useSubmitInboxDecisionCard())
-    const { data } = await runMutation({
-      channelId: "ch_1",
-      messageId: "m_q1",
-      content: "Ship tonight?: Yes",
-      nonce: "nonce-q1",
-    })
+      mountHook(() => mod.useSubmitInboxDecisionCard())
+      const { data } = await runMutation({
+        channelId: "ch_1",
+        messageId: "m_q1",
+        content: "Ship tonight?: Yes",
+        nonce: "nonce-q1",
+      })
 
-    expect(data).toEqual({ replyToId: "m_q1" })
-    expect(apiFetchMock).toHaveBeenCalledWith(
+      expect(data).toEqual({ replyToId: "m_q1" })
+      expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "channel", expect.any(Function))
+      expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/community/channels/ch_1/messages",
       expect.objectContaining({
         method: "POST",
@@ -1477,9 +1490,22 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
         }),
       }),
     )
-    expect(canonicalRegistry.collections.messages.get("m_reply_1")?.content).toBe("Ship tonight?: Yes")
-    expect(canonicalRegistry.collections.attentionItems.get("question:m_q1")).toBeUndefined()
-    expect(toastMock).toHaveBeenCalledWith("Answer sent")
+      expect(canonicalRegistry.collections.messages.get("m_reply_1")?.content).toBe("Ship tonight?: Yes")
+      expect(canonicalRegistry.collections.attentionItems.get("question:m_q1")).toBeUndefined()
+      expect(toastMock).toHaveBeenCalledWith("Answer sent")
+
+      capture.mockClear()
+      canonicalRegistry!.collections.attentionScopes.utils.writeUpsert({
+        scopeId: "th_cold", channelId: "th_cold", serverId: "s_1", parentChannelId: "ch_parent",
+        ordinaryUnread: true, lastUnreadSeq: 2, lastAttentionSeq: 2, attentionCount: 1,
+      })
+      expect(canonicalRegistry!.collections.channels.get("th_cold")).toBeUndefined()
+      const threadReply = postedMessage("m_th_reply", 3, "th_cold", { clientNonce: "nonce-th-cold" })
+      apiFetchMock.mockResolvedValueOnce({ message: threadReply, profiles: messageProfilesFixture([threadReply]) })
+      mountHook(() => mod.useReplyInboxChannel())
+      await runMutation({ channelId: "th_cold", content: "On it", nonce: "nonce-th-cold" })
+      expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "thread", expect.any(Function))
+    } finally { capture.mockRestore() }
   })
 
   it("keeps the Todo item and skips toast when server returns a non-matching replyToId", async () => {

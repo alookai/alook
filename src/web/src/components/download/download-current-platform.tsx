@@ -1,9 +1,10 @@
 "use client"
 
 import { ArrowDown, ArrowUpRight } from "@/components/icons/lucide";
-import { IOS_TESTFLIGHT_URL, currentDownloadTargets, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
+import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, currentDownloadTargets, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
+import { trackDesktopDownloadClicked } from "@/lib/analytics"
 
 // The shared keycap button (ui/Button styles + data-variant for the theme), on a native link.
 const PRIMARY = buttonVariants({ size: "lg" }) + " h-12 px-5 text-sm"
@@ -19,13 +20,15 @@ const LABELS = {
   "android-apk": "Download for Android",
 } as const
 
+const TARGET_PLATFORM_BY_ID = Object.fromEntries(DOWNLOAD_TARGETS.map(target => [target.id, target.platform])) as Record<DownloadInstaller["id"], "macos" | "windows" | "linux" | "android">
+
 export function DownloadCurrentPlatform({ installers, initialEnvironment }: { installers: DownloadInstaller[]; initialEnvironment?: DownloadEnvironment }) {
   const environment = useDownloadEnvironment(initialEnvironment)
   const targets = currentDownloadTargets(environment)
   const available = targets.flatMap(id => installers.find(installer => installer.id === id) ?? [])
   const chooseChip = environment.platform === "macos" && environment.architecture === "unknown"
   const choices = chooseChip ? available : available.slice(0, 1)
-  if (choices.length) return <>{choices.map(installer => <a key={installer.id} data-variant="default" className={PRIMARY} href={installer.url}><ArrowDown size={18} aria-hidden="true" />{chooseChip ? installer.id === "mac-arm" ? "Mac · Apple Silicon" : "Mac · Intel" : LABELS[installer.id]}</a>)}</>
-  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL}>Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
+  if (choices.length) return <>{choices.map(installer => <a key={installer.id} data-variant="default" className={PRIMARY} href={installer.url} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: TARGET_PLATFORM_BY_ID[installer.id] ?? "unknown", delivery: "direct_installer" })}><ArrowDown size={18} aria-hidden="true" />{chooseChip ? installer.id === "mac-arm" ? "Mac · Apple Silicon" : "Mac · Intel" : LABELS[installer.id]}</a>)}</>
+  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}>Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
   return <a data-variant="default" className={PRIMARY} href="#desktop"><ArrowDown size={18} aria-hidden="true" />Choose your platform</a>
 }

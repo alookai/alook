@@ -26,6 +26,7 @@ import { AnimatedAlookLogo } from "../../../brand/animated-alook-logo"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
 import { tid } from "@/lib/community/testids"
+import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
@@ -895,6 +896,11 @@ function ServerRailContent({
               href="/download"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackDesktopDownloadClicked({
+                surface: "server_rail",
+                platform: "unknown",
+                delivery: "download_page",
+              })}
             />
           )}
         </>

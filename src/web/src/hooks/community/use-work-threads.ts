@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { WorkLiveTurnSnapshot, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
+import { captureAnalyticsOwner } from "@/lib/analytics-owner"
+import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -590,12 +592,22 @@ export function useDeleteWorkThread() {
   })
 }
 
+export function captureWorkbenchFirstHumanMessage(queryClient: QueryClient, userId?: string | null): void {
+  const registry = getCommunityDbRegistry(queryClient)
+  captureFirstHumanMessage(
+    userId ?? registry?.accountId,
+    "workbench",
+    registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined,
+  )
+}
+
 export function useSendWorkTurn(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: SendWorkTurnInput) => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
     onSuccess: (res) => {
       if (res.thread && !res.localDispatched) patchThreadCache(queryClient, res.thread)
+      captureWorkbenchFirstHumanMessage(queryClient, currentUserId)
     },
   })
 }
@@ -616,6 +628,9 @@ export function useRespondWorkInput(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: RespondWorkInputPayload) => respondWorkInputLocalFirst(queryClient, input, currentUserId),
+    onSuccess: () => {
+      captureWorkbenchFirstHumanMessage(queryClient, currentUserId)
+    },
   })
 }
 

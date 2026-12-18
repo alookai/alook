@@ -6,7 +6,8 @@ import { CommunityChannelResourceSchema, type CommunityChannelResource, type Men
 import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { SendAttachment } from "@/lib/community/models/message"
 
-import { captureOnboardingFirstMessage } from "@/lib/product-analytics"
+import { captureFirstHumanMessage } from "@/lib/product-analytics"
+import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-contract"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -70,6 +71,29 @@ function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageSt
   return input.serverId === null
     ? { kind: "dm", id: input.channelId }
     : { kind: "channel", id: input.channelId, serverId: input.serverId }
+}
+
+function resolveMessageConversationType(
+  registry: ReturnType<typeof useCommunityMutationOrigin>["registry"],
+  channelId: string,
+  serverId?: string | null,
+  forumParentChannelId?: string,
+): FirstHumanMessageConversationType {
+  if (serverId === null) return "dm"
+  if (forumParentChannelId) return "thread"
+  const channel = registry?.collections.channels.get(channelId)
+  if (channel) {
+    if (channel.type === "dm" || channel.type === "group_dm" || !channel.serverId) return "dm"
+    if (channel.type === "thread" || channel.type === "forum") return "thread"
+    return "channel"
+  }
+  const scope = registry?.collections.attentionScopes.get(channelId)
+  if (scope) {
+    if (scope.kind === "work_thread") return "workbench"
+    if (!scope.serverId) return "dm"
+    return scope.parentChannelId ? "thread" : "channel"
+  }
+  return serverId ? "channel" : "dm"
 }
 
 export function getConfirmedSentMessage(
@@ -201,9 +225,12 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       try { origin.assert(args.original); args.assertCommand?.() } catch { return }
       const authorId = "serverId" in args ? args.author.id : (data.message.authorId ?? args.original.viewerId)
       if (authorId) {
-        captureOnboardingFirstMessage(
+        const conversationType: FirstHumanMessageConversationType = "dmId" in args
+          ? "dm"
+          : resolveMessageConversationType(origin.registry, args.channelId, args.serverId, args.forumParentChannelId)
+        captureFirstHumanMessage(
           authorId,
-          "dmId" in args ? args.dmId : (args.serverId ?? args.channelId),
+          conversationType,
           () => origin.assert(args.original),
         )
       }
@@ -262,6 +289,7 @@ export function useSubmitInboxDecisionCard() {
   type Context = {
     attentionSnapshot?: AttentionIntent
     messageResponderSnapshot?: DecisionCardResponderOptimisticSnapshot
+    conversationType?: FirstHumanMessageConversationType
   }
   const mutation = useMutation<
     { replyToId: string | null },
@@ -297,7 +325,7 @@ export function useSubmitInboxDecisionCard() {
       appendContiguousTailMessageToWindow(queryClient, channelId, message)
       return { replyToId: result.message.replyToId ?? null }
     },
-    onMutate: async ({ input: { messageId }, original }) => {
+    onMutate: async ({ input: { channelId, messageId }, original }) => {
       const registry = origin.registry
       await registry?.ready
       origin.assert(original)
@@ -307,6 +335,7 @@ export function useSubmitInboxDecisionCard() {
         registry!.collections.messages.preload(),
       ])
       origin.assert(original)
+      const conversationType = resolveMessageConversationType(registry, channelId)
       const attentionSnapshot = registry
         ? removeAttentionItemsOptimistically(
             registry,
@@ -316,9 +345,9 @@ export function useSubmitInboxDecisionCard() {
       const messageResponderSnapshot = registry && original.viewerId
         ? markDecisionCardRespondedOptimistically(registry, messageId, original.viewerId)
         : undefined
-      return { attentionSnapshot, messageResponderSnapshot }
+      return { attentionSnapshot, messageResponderSnapshot, conversationType }
     },
-    onSuccess: async (data, { input: { messageId, toastMessage }, original }, context) => {
+    onSuccess: async (data, { input: { channelId, messageId, toastMessage }, original }, context) => {
       const registry = origin.registry
       if (data.replyToId !== messageId) {
         if (registry && context?.attentionSnapshot) {
@@ -335,6 +364,11 @@ export function useSubmitInboxDecisionCard() {
         }
         return
       }
+      captureFirstHumanMessage(
+        original.viewerId,
+        context?.conversationType ?? resolveMessageConversationType(registry, channelId),
+        () => origin.assert(original),
+      )
       if (registry) {
         if (context?.messageResponderSnapshot) {
           commitDecisionCardRespondedOptimistically(registry, context.messageResponderSnapshot)
@@ -391,6 +425,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
   type Original = ReturnType<typeof origin.begin>["token"]
   type Context = {
     attentionSnapshot?: AttentionScopeOptimisticSnapshot
+    conversationType?: FirstHumanMessageConversationType
   }
   const mutation = useMutation<
     { id: string; seq: number },
@@ -461,8 +496,9 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         registry.collections.messages.preload(),
       ])
       origin.assert(original)
+      const conversationType = resolveMessageConversationType(registry, channelId)
       const attentionSnapshot = beginOptimisticInboxReplyClear(registry, channelId)
-      return { attentionSnapshot }
+      return { attentionSnapshot, conversationType }
     },
     onSuccess: async (data, { input: { channelId }, original }, context) => {
       const registry = origin.registry
@@ -472,6 +508,11 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         }
         return
       }
+      captureFirstHumanMessage(
+        original.viewerId,
+        context?.conversationType ?? resolveMessageConversationType(registry, channelId),
+        () => origin.assert(original),
+      )
       if (registry) {
         if (context?.attentionSnapshot) {
           await commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)

@@ -13,6 +13,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { toast } from "sonner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { captureWorkbenchFirstHumanMessage } from "@/hooks/community/use-work-threads"
 import { channelHref, dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
 import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, InboxWorkThreadRespondPayload, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { DM } from "@/lib/community/models/people"
@@ -483,6 +484,7 @@ export function useShellInboxController({
       patchWorkThreadCacheSafe(queryClient, result.thread, { source: "server" })
     }
     toast("Reply sent")
+    captureWorkbenchFirstHumanMessage(queryClient, viewerId)
     const registry = getCommunityDbRegistry(queryClient)
     const scope = registry?.collections.attentionScopes.get(channelId)
     if (registry && scope && !scope.needsInput && scope.lastUnreadSeq > 0) {
@@ -506,6 +508,7 @@ export function useShellInboxController({
       viewerId,
     )
     toast("Response sent")
+    captureWorkbenchFirstHumanMessage(queryClient, viewerId)
     markWorkPendingInputResponded(channelId, payload.requestId)
     patchWorkLiveTurnMeta(channelId, payload.turnId, { pendingInput: null, sessionPhase: "running" })
     queryClient.removeQueries({
