@@ -310,6 +310,14 @@ function auditShellFrameAccountKeys(sf: ts.SourceFile): string[] {
   const violations: string[] = []
   const seen = new Set<string>()
   const required = new Set<string>(REQUIRED_SHELL_ACCOUNT_KEYED_SLOTS)
+  const siblingKeys = new Map<ts.Node, Map<string, string>>()
+
+  const nearestJsxParent = (node: ts.Node): ts.Node => {
+    for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
+      if (ts.isJsxElement(cur) || ts.isJsxFragment(cur)) return cur
+    }
+    return shellFn.body!
+  }
 
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -321,6 +329,14 @@ function auditShellFrameAccountKeys(sf: ts.SourceFile): string[] {
         if (!keyAttr?.initializer) violations.push(`<${tag}> at line ${line} is missing an account-scoped key prop`)
         else if (!ts.isJsxExpression(keyAttr.initializer) || !keyAttr.initializer.expression || !exprReferencesProfileCurrentUserId(keyAttr.initializer.expression)) {
           violations.push(`<${tag}> at line ${line} key prop must reference profile.currentUser.id`)
+        } else {
+          const parent = nearestJsxParent(ts.isJsxOpeningElement(node) ? node.parent : node)
+          const keyText = keyAttr.initializer.expression.getText(sf).replace(/\s+/g, "")
+          let used = siblingKeys.get(parent)
+          if (!used) { used = new Map(); siblingKeys.set(parent, used) }
+          const prevTag = used.get(keyText)
+          if (prevTag) violations.push(`<${tag}> at line ${line} duplicates sibling <${prevTag}> key (${keyText})`)
+          else used.set(keyText, tag)
         }
       }
     }
@@ -407,6 +423,22 @@ describe("ShellFrameView cross-account key static AST contract", () => {
       "<DmRouteSlot> at line 5 is missing an account-scoped key prop",
       "<ServerSidebarSlot> at line 6 key prop must reference profile.currentUser.id",
       "<DesktopChatPane> at line 7 key prop must reference profile.currentUser.id",
+    ])
+
+    const duplicateSiblings = parseTsFixture(`export function ShellFrameView({ profile, mainModule }: any) {
+      return (
+        <div>
+          <DmSidebarSlot key={profile.currentUser.id} />
+          {true && <ServerSidebarSlot key={profile.currentUser.id} />}
+          <DmRouteSlot key={\`dm:\${profile.currentUser.id}\`} />
+          <DesktopChatPane key={\`pane:\${profile.currentUser.id}\`} />
+          <FocusedTabSubscriptions key={\`sub:\${profile.currentUser.id}\`} />
+          <CommunityModuleRoute key={\`\${profile.currentUser.id}/\${mainModule}\`} />
+        </div>
+      )
+    }`, "shell-frame-view.tsx")
+    expect(auditShellFrameAccountKeys(duplicateSiblings)).toEqual([
+      "<ServerSidebarSlot> at line 5 duplicates sibling <DmSidebarSlot> key (profile.currentUser.id)",
     ])
   })
 })
