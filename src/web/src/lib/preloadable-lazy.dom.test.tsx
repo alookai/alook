@@ -87,7 +87,7 @@ describe("foreground loading deadlines", () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
-  it("bounds hydration without removing server content before the deadline", async () => {
+  it("bounds hydration without removing server content or showing slow status text before the deadline", async () => {
     const server = createPreloadableLazy(async () => LoadedPanel, undefined, { view: ViewRecovery })
     await server.preload()
     const node = document.createElement("div")
@@ -97,11 +97,14 @@ describe("foreground loading deadlines", () => {
     const gate = Promise.withResolvers<typeof LoadedPanel>()
     const loader = vi.fn(async () => LoadedPanel).mockReturnValueOnce(gate.promise)
     const client = createPreloadableLazy(loader, undefined, { view: ViewRecovery })
+    const onSlow = vi.fn()
     let root!: ReturnType<typeof hydrateRoot>
     try {
-      await act(async () => { root = hydrateRoot(node, <client.Component label="Server" />) })
+      await act(async () => { root = hydrateRoot(node, <client.Component label="Server" loadControl={{ onSlow }} />) })
       await advance(3_000)
-      expect(screen.getByRole("status")).toHaveTextContent("Still loading…")
+      expect(onSlow).toHaveBeenCalledOnce()
+      expect(screen.queryByRole("status")).toBeNull()
+      expect(screen.queryByText("Still loading…")).toBeNull()
       expect(screen.getByText("Server")).toBe(original)
       await advance(12_000)
       expect(screen.getByRole("alert")).toBeVisible()
@@ -115,28 +118,34 @@ describe("foreground loading deadlines", () => {
     }
   })
 
-  it("starts the clock on open, shares a preload, and keeps a later consumer alive past the first deadline", async () => {
+  it("starts the clock on open, shares a preload, notifies onSlow, and keeps a later consumer alive past the first deadline", async () => {
     const pending = Promise.withResolvers<typeof LoadedPanel>()
     const loader = vi.fn(() => pending.promise)
     const lazy = createPreloadableLazy(loader)
+    const firstSlow = vi.fn()
+    const secondSlow = vi.fn()
     void lazy.preload()
     const panels = (first: boolean, second: boolean) => <>
-      <lazy.Component label="First" loadControl={{ active: first }} />
-      <lazy.Component label="Second" loadControl={{ active: second }} />
+      <lazy.Component label="First" loadControl={{ active: first, onSlow: firstSlow }} />
+      <lazy.Component label="Second" loadControl={{ active: second, onSlow: secondSlow }} />
     </>
     const view = render(panels(false, false))
     await advance(20_000)
     expect(view.container).toBeEmptyDOMElement()
     view.rerender(panels(true, false))
     await advance(2_999)
-    expect(screen.getByRole("status")).toHaveTextContent("Loading…")
+    expect(firstSlow).not.toHaveBeenCalled()
+    expect(view.container).toBeEmptyDOMElement()
     await advance(1)
-    expect(screen.getByRole("status")).toHaveTextContent("Still loading…")
+    expect(firstSlow).toHaveBeenCalledOnce()
+    expect(screen.queryByRole("status")).toBeNull()
+    expect(screen.queryByText("Still loading…")).toBeNull()
     await advance(7_000)
     view.rerender(panels(true, true))
     await advance(5_000)
     expect(screen.getAllByRole("alert")).toHaveLength(1)
-    expect(screen.getByRole("status")).toHaveTextContent("Still loading…")
+    expect(secondSlow).toHaveBeenCalledOnce()
+    expect(screen.queryByRole("status")).toBeNull()
     await advance(1_000)
     await act(async () => pending.resolve(LoadedPanel))
     expect(screen.getByText("Second")).toBeVisible()
@@ -170,19 +179,21 @@ describe("foreground loading deadlines", () => {
     view.unmount()
   })
 
-  it("detaches only the dismissed consumer, then retries a failed sibling without reopening it", async () => {
+  it("detaches only the closed consumer, then retries a failed sibling without reopening it", async () => {
     const pending = Promise.withResolvers<typeof LoadedPanel>()
     const lazy = createPreloadableLazy(vi.fn(async () => LoadedPanel).mockReturnValueOnce(pending.promise))
     const failed = vi.fn()
     function Host() {
       const [open, setOpen] = useState(true)
       return <>
+        <button type="button" onClick={() => setOpen(false)}>Close host</button>
         <lazy.Component label="Closed" loadControl={{ active: open, dismiss: () => setOpen(false), onFailure: failed }} />
         <lazy.Component label="Sibling" />
       </>
     }
     const view = render(<Host />)
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Close host" }))
     await act(async () => pending.reject(new Error("offline")))
     expect(screen.getAllByRole("alert")).toHaveLength(1)
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
@@ -212,6 +223,77 @@ describe("foreground loading deadlines", () => {
     await act(async () => current.reject(new Error("closed")))
     expect(failed).not.toHaveBeenCalled()
     expect(view.container).toBeEmptyDOMElement()
+    view.unmount()
+  })
+
+  it("renders nothing during loading and slow phases for direct dismiss callers without fallback, while keeping failure and render-error recovery", async () => {
+    let crashRender = true
+    const first = Promise.withResolvers<typeof LoadedPanel>()
+    const loader = vi.fn(async () => function FlakyPanel({ label }: { label: string }) {
+      if (crashRender) throw new Error("render boom")
+      return <div>{label}</div>
+    }).mockReturnValueOnce(first.promise)
+    const lazy = createPreloadableLazy(loader, undefined, { label: "popover" })
+    const dismiss = vi.fn()
+    const onSlow = vi.fn()
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+    const view = render(<lazy.Component label="Ready" loadControl={{ dismiss, onSlow }} />)
+    try {
+      expect(view.container).toBeEmptyDOMElement()
+      expect(screen.queryByText("Loading…")).toBeNull()
+      expect(screen.queryByText("Still loading…")).toBeNull()
+      expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+      await advance(3_000)
+      expect(onSlow).toHaveBeenCalledOnce()
+      expect(view.container).toBeEmptyDOMElement()
+      expect(screen.queryByText("Still loading…")).toBeNull()
+      expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+      await act(async () => first.reject(new Error("chunk failed")))
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load popover.")
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+      expect(dismiss).toHaveBeenCalledTimes(1)
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      await advance(0)
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t display this content.")
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+      expect(dismiss).toHaveBeenCalledTimes(2)
+
+      crashRender = false
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      expect(screen.getByText("Ready")).toBeVisible()
+    } finally {
+      consoleError.mockRestore()
+      view.unmount()
+    }
+  })
+
+  it("keeps fallback clean during loading and slow phases without stamping Still loading or Dismiss over it", async () => {
+    const pending = Promise.withResolvers<typeof LoadedPanel>()
+    const lazy = createPreloadableLazy(vi.fn(() => pending.promise), () => <div data-testid="skeleton">Skeleton</div>)
+    const dismiss = vi.fn()
+    const onSlow = vi.fn()
+    const view = render(<lazy.Component label="WithFallback" loadControl={{ dismiss, onSlow }} />)
+
+    expect(screen.getByTestId("skeleton")).toBeVisible()
+    expect(screen.queryByText("Loading…")).toBeNull()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await advance(3_000)
+    expect(onSlow).toHaveBeenCalledOnce()
+    expect(screen.getByTestId("skeleton")).toBeVisible()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await act(async () => pending.reject(new Error("chunk failed")))
+    expect(screen.queryByTestId("skeleton")).toBeNull()
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load this view.")
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(dismiss).toHaveBeenCalledOnce()
     view.unmount()
   })
 

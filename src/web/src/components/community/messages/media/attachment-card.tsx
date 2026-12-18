@@ -43,10 +43,10 @@ const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
 
 const LazyVideoAttachmentBlock = createPreloadableLazy(
   () => import("./video-attachment-block").then(module => module.VideoAttachmentBlock),
-  undefined, { label: "video", loadingLabel: "Loading media…" },
+  undefined, { label: "video" },
 ).Component
 
-function VideoAttachmentFallback({ attachment, children }: { attachment: FileAttachment; children: ReactNode }) {
+function VideoAttachmentFallback({ attachment, children }: { attachment: FileAttachment; children?: ReactNode }) {
   return (
     <article
       data-testid={tid.mediaBlock(attachment.name)}
@@ -77,10 +77,11 @@ export function AttachmentCard({
         attachment={attachment}
         contextMenuDisabled={contextMenuDisabled}
         loadControl={{
-          wrapStatus: (status, failed) => (
+          fallback: <VideoAttachmentFallback attachment={attachment} />,
+          wrapStatus: status => (
             <VideoAttachmentFallback attachment={attachment}>
               <div className="flex flex-1 items-center justify-center">{status}</div>
-              {failed && <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />}
+              <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
             </VideoAttachmentFallback>
           ),
         }}

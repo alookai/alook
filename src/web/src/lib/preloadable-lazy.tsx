@@ -96,7 +96,6 @@ export type PreloadableLazyOptions = {
   silent?: boolean
   view?: typeof ViewRecovery
   label?: string
-  loadingLabel?: string
 }
 
 export function createPreloadableLazy<P extends object>(
@@ -125,7 +124,6 @@ export function createPreloadableLazy<P extends object>(
     return <LazyFeedback
       control={loadControl}
       label={options?.label}
-      loadingLabel={options?.loadingLabel}
       view={options?.view}
       phase={phase}
       retry={retry}
@@ -135,8 +133,8 @@ export function createPreloadableLazy<P extends object>(
   function HydrationStatus({ control, fail }: { control?: LoadControl; fail: () => void }) {
     const hydrated = useHydratedClient()
     const [watch] = useState(!hydrated)
-    const { phase, value } = resource.useResource(watch && control?.active !== false, fail, control?.scope, control?.onSlow)
-    return watch && !value && phase === "slow" ? <span role="status">Still loading…</span> : null
+    resource.useResource(watch && control?.active !== false, fail, control?.scope, control?.onSlow)
+    return null
   }
   function View(props: Props) {
     // Keep the lazy type above Suspense so hydration can resume the same
