@@ -17,7 +17,7 @@ const UPDATE_LOG_KEEP_BYTES = 256 * 1024;
 
 const UPDATE_RETRY_LOG_TAIL_BYTES = 8 * 1024;
 
-const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [3_000, 6_000];
+const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 15_000];
 
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
@@ -35,7 +35,6 @@ export interface SelfUpdateDeps {
   npmLaunchPlatform?: NodeJS.Platform;
   npmLaunchNodePath?: string;
   npmLaunchFileProbe?: NpmLaunchFileProbe;
-  retryDelaysMs?: readonly number[];
   stopSignal?: AbortSignal;
   logger?: Pick<Logger, "info" | "warn">;
 }
@@ -328,15 +327,22 @@ export function openUpdateLog(baseDir: string, machineId: string): number {
 function readAttemptLogTail(baseDir: string, machineId: string, startOffset: number): string {
   try {
     const filePath = updateLogPath(baseDir, machineId);
-    const size = fs.statSync(filePath).size;
-    const from = Math.max(size >= startOffset ? startOffset : 0, size - UPDATE_RETRY_LOG_TAIL_BYTES);
-    const length = size - from;
-    if (length <= 0) return "";
+    if (!fs.lstatSync(filePath).isFile()) return "";
     const fd = fs.openSync(filePath, "r");
     try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) return "";
+      const rotated = stat.size < startOffset;
+      const from = Math.max(rotated ? 0 : startOffset, stat.size - UPDATE_RETRY_LOG_TAIL_BYTES);
+      const length = stat.size - from;
+      if (length <= 0) return "";
       const buffer = Buffer.alloc(length);
       const bytesRead = fs.readSync(fd, buffer, 0, length, from);
-      return buffer.subarray(0, bytesRead).toString("utf8");
+      const tail = buffer.subarray(0, bytesRead).toString("utf8");
+      if (!rotated) return tail;
+      const marker = '"event":"helper_spawn_requested"';
+      const markerIndex = tail.lastIndexOf(marker);
+      return markerIndex === -1 ? "" : tail.slice(markerIndex + marker.length);
     } finally {
       fs.closeSync(fd);
     }
@@ -356,7 +362,8 @@ export function createDaemonSelfUpdateHandler(
 ): () => void {
   let updateInFlight: ChildProcess | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  const hasActiveHelper = (): boolean =>
+    updateInFlight !== null && updateInFlight.exitCode === null && updateInFlight.signalCode === null;
 
   const cancelRetry = (): void => {
     if (retryTimer !== null) {
@@ -367,8 +374,7 @@ export function createDaemonSelfUpdateHandler(
   deps.stopSignal?.addEventListener("abort", cancelRetry, { once: true });
 
   const launchAttempt = (attempt: number): void => {
-    if (deps.stopSignal?.aborted) return;
-    if (updateInFlight && updateInFlight.exitCode === null && updateInFlight.signalCode === null) return;
+    if (deps.stopSignal?.aborted || hasActiveHelper()) return;
     let requestId = "";
     try {
       const current = readDaemonOwnership(readPidFile(pidfilePathById(context.baseDir, context.machineId)));
@@ -424,7 +430,7 @@ export function createDaemonSelfUpdateHandler(
           appendUpdateLog(context.baseDir, context.machineId, event, fields);
           if (updateInFlight === child) updateInFlight = null;
           removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-          const delayMs = retryDelaysMs[attempt];
+          const delayMs = DEFAULT_RETRY_DELAYS_MS[attempt];
           if (
             allowRetry
             && delayMs !== undefined
@@ -442,7 +448,7 @@ export function createDaemonSelfUpdateHandler(
             retryTimer.unref?.();
           }
         };
-        child.once("exit", (code, signal) => finish("helper_exited", { code, signal }, true));
+        child.once("exit", (code, signal) => finish("helper_exited", { code, signal }, signal === null));
         child.once("error", (error) => finish("helper_process_error", { error }, false));
         child.unref();
         deps.logger?.info("daemon self-update helper launched", { machineId: context.machineId, attempt });
@@ -457,8 +463,6 @@ export function createDaemonSelfUpdateHandler(
   };
 
   return () => {
-    if (deps.stopSignal?.aborted || retryTimer !== null) return;
-    if (updateInFlight && updateInFlight.exitCode === null && updateInFlight.signalCode === null) return;
-    launchAttempt(0);
+    if (retryTimer === null) launchAttempt(0);
   };
 }

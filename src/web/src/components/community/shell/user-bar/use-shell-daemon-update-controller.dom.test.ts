@@ -62,13 +62,11 @@ function Capture({
   initialState,
   version,
   requestUpdate,
-  updatingTimeoutMs,
   onResult,
 }: {
   initialState: UserBarExtensionState
   version?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
-  updatingTimeoutMs?: number
   onResult: (snapshot: Snapshot) => void
 }) {
   const [state, dispatch] = useReducer(userBarExtensionReducer, initialState)
@@ -78,7 +76,6 @@ function Capture({
     dispatch,
     latestDaemonVersion: version,
     requestUpdate,
-    updatingTimeoutMs,
   })
   onResult({ state, controller })
   return null
@@ -88,12 +85,10 @@ async function renderController({
   initialState = initialUserBarExtensionState,
   version = latestVersion,
   requestUpdate = vi.fn(async () => {}),
-  updatingTimeoutMs,
 }: {
   initialState?: UserBarExtensionState
   version?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
-  updatingTimeoutMs?: number
 } = {}) {
   let current!: Snapshot
   let renderer!: ReturnType<typeof rtlRender>
@@ -101,7 +96,6 @@ async function renderController({
     initialState,
     version,
     requestUpdate,
-    updatingTimeoutMs,
     onResult: (snapshot) => { current = snapshot },
   })
   await act(async () => {
@@ -140,6 +134,7 @@ describe("useShellDaemonUpdateController", () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
     window.localStorage.clear()
@@ -352,60 +347,93 @@ describe("useShellDaemonUpdateController", () => {
     expect(hook.current.state.active).toBe("update")
   })
 
-  it("silently clears updating after timeout so a stalled daemon update can be requested again", async () => {
+  it("silently clears updating at 45s even if wall clock steps backward, and clears on late completion", async () => {
     vi.useFakeTimers()
-    try {
-      mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
-      const requestUpdate = vi.fn(async () => {})
-      const hook = await renderController({
-        initialState: activeUpdate(),
-        requestUpdate,
-      })
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const requestUpdate = vi.fn(async () => {})
+    const hook = await renderController({ initialState: activeUpdate(), requestUpdate })
 
-      await act(async () => hook.current.controller.request())
-      expect(hook.current.state.update).toMatchObject({
-        phase: "updating",
-        acceptedMachineIds: ["machine-1"],
-      })
+    await act(async () => hook.current.controller.request())
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS - 1)
-      })
-      expect(hook.current.state.update).toMatchObject({
-        phase: "updating",
-        acceptedMachineIds: ["machine-1"],
-      })
+    vi.setSystemTime(Date.now() - 60_000)
+    await act(async () => { await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS - 1) })
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
-      expect(hook.current.state.update).toMatchObject({
-        phase: "expanded",
-        acceptedMachineIds: [],
-        failedMachineIds: [],
-      })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(hook.current.state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [], failedMachineIds: [] })
 
-      await act(async () => hook.current.controller.request())
-      expect(requestUpdate).toHaveBeenCalledTimes(2)
-      hook.unmount()
-    } finally {
-      vi.useRealTimers()
-    }
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate).toHaveBeenCalledTimes(2)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS + 1_000) })
+    expect(hook.current.state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [] })
+    mocks.machines = { machines: [machine("machine-1", latestVersion)], isSuccess: true }
+    await hook.rerender()
+    expect(hook.current.state).toEqual(initialUserBarExtensionState)
+    hook.unmount()
   })
 
-  it("cancels the updating timeout cleanly when unmounted before expiry", async () => {
+  it("isolates staggered multi-machine timeouts and ignores duplicate requests without clobbering timers", async () => {
     vi.useFakeTimers()
-    try {
-      mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
-      const hook = await renderController({
-        initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),
-        updatingTimeoutMs: 5_000,
-      })
-      expect(vi.getTimerCount()).toBe(1)
-      hook.unmount()
-      expect(vi.getTimerCount()).toBe(0)
-    } finally {
-      vi.useRealTimers()
-    }
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const requestUpdate = vi.fn(async () => {})
+    const hook = await renderController({ initialState: activeUpdate(), requestUpdate })
+
+    await act(async () => hook.current.controller.request())
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate.mock.calls).toEqual([["machine-1"]])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+    mocks.machines = { machines: [machine("machine-1"), machine("machine-2")], isSuccess: true }
+    await hook.rerender()
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate.mock.calls).toEqual([["machine-1"], ["machine-2"]])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_000) })
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-2"] })
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate.mock.calls).toEqual([["machine-1"], ["machine-2"], ["machine-1"]])
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-2", "machine-1"] })
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(hook.current.state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [] })
+    expect(vi.getTimerCount()).toBe(0)
+    hook.unmount()
+  })
+
+  it("cancels updating timers cleanly on early upgrade, scope change, and unmount", async () => {
+    vi.useFakeTimers()
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const early = await renderController({
+      initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),
+    })
+    expect(vi.getTimerCount()).toBe(1)
+    mocks.machines = { machines: [machine("machine-1", latestVersion)], isSuccess: true }
+    await early.rerender()
+    expect(early.current.state).toEqual(initialUserBarExtensionState)
+    expect(vi.getTimerCount()).toBe(0)
+    early.unmount()
+
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const scope = await renderController({
+      initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),
+    })
+    expect(vi.getTimerCount()).toBe(1)
+    await scope.rerender("0.1.36")
+    expect(vi.getTimerCount()).toBe(0)
+    scope.unmount()
+
+    const unmounted = await renderController({
+      initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),
+    })
+    expect(vi.getTimerCount()).toBe(1)
+    unmounted.unmount()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

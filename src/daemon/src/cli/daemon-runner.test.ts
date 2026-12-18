@@ -45,6 +45,24 @@ const runnerDiagnosticHarness = vi.hoisted(() => {
   };
 });
 
+const runnerSelfUpdateHarness = vi.hoisted(() => ({
+  lastStopSignal: undefined as AbortSignal | undefined,
+}));
+
+vi.mock("./daemon-self-update.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./daemon-self-update.js")>();
+  return {
+    ...actual,
+    createDaemonSelfUpdateHandler: (
+      context: Parameters<typeof actual.createDaemonSelfUpdateHandler>[0],
+      deps?: Parameters<typeof actual.createDaemonSelfUpdateHandler>[1],
+    ) => {
+      runnerSelfUpdateHarness.lastStopSignal = deps?.stopSignal;
+      return actual.createDaemonSelfUpdateHandler(context, deps);
+    },
+  };
+});
+
 vi.mock("../daemon/create-daemon.js", () => ({
   createDaemon: (...args: unknown[]) => runnerDaemonHarness.create(...args),
 }));
@@ -83,6 +101,7 @@ function preparedDaemon(dir: string): PreparedDaemon {
 }
 
 function resetDiagnosticHarness(): void {
+  runnerSelfUpdateHarness.lastStopSignal = undefined;
   runnerDaemonHarness.create.mockReset();
   runnerDiagnosticHarness.upload.mockReset().mockResolvedValue({ kind: "retryable" });
   runnerDiagnosticHarness.fail.mockReset().mockResolvedValue({ kind: "terminal", status: "failed" });
@@ -615,7 +634,9 @@ describe("daemon runner logger", () => {
 
       const requestStop = daemonHarness.state.options?.[callback] as (() => void) | undefined;
       expect(requestStop).toEqual(expect.any(Function));
+      expect(runnerSelfUpdateHarness.lastStopSignal?.aborted).toBe(false);
       requestStop!();
+      expect(runnerSelfUpdateHarness.lastStopSignal?.aborted).toBe(true);
       if (callback === "onStopRequested") requestStop!();
       await vi.waitFor(() => {
         expect(events).toEqual([
