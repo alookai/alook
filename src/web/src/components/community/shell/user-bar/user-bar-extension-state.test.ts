@@ -278,4 +278,56 @@ describe("userBarExtensionReducer", () => {
       })
     },
   )
+
+  it("silently clears timed-out accepted machines without leaving updating stuck", () => {
+    const openUpdating = reduce([
+      { type: "update.sync", collapsed: false, eligibleMachineIds: ["m1", "m2"] },
+      { type: "update.dispatch", machineIds: ["m1", "m2"] },
+      { type: "update.settle", acceptedMachineIds: ["m1", "m2"], failedMachineIds: [] },
+    ])
+    const partial = userBarExtensionReducer(openUpdating, {
+      type: "update.timeout",
+      machineIds: ["m1"],
+    })
+    expect(partial).toMatchObject({
+      active: "update",
+      update: { phase: "updating", acceptedMachineIds: ["m2"] },
+    })
+    expect(userBarExtensionReducer(partial, {
+      type: "update.timeout",
+      machineIds: ["m2"],
+    })).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", acceptedMachineIds: [] },
+    })
+
+    const collapsedUpdating = userBarExtensionReducer(openUpdating, { type: "update.collapse" })
+    expect(userBarExtensionReducer(collapsedUpdating, {
+      type: "update.timeout",
+      machineIds: ["m1", "m2"],
+    })).toMatchObject({
+      active: "none",
+      update: { phase: "collapsedBadge", acceptedMachineIds: [] },
+    })
+    expect(userBarExtensionReducer(openUpdating, {
+      type: "update.timeout",
+      machineIds: ["unknown"],
+    })).toBe(openUpdating)
+  })
+
+  it("does not leave phase stuck in updating when settle produces no accepted or failed targets", () => {
+    const state = reduce([
+      { type: "update.sync", collapsed: false, eligibleMachineIds: ["m1", "m2"] },
+      { type: "update.dispatch", machineIds: ["m1"] },
+      { type: "update.eligibility", eligibleMachineIds: ["m2"] },
+      { type: "update.eligibility", eligibleMachineIds: ["m1", "m2"] },
+      { type: "update.settle", acceptedMachineIds: [], failedMachineIds: [] },
+    ])
+    expect(state.update).toMatchObject({
+      phase: "expanded",
+      acceptedMachineIds: [],
+      failedMachineIds: [],
+      pendingMachineIds: [],
+    })
+  })
 })

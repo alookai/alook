@@ -27,7 +27,7 @@ vi.mock("./daemon-state.js", async (importOriginal) => ({
 
 import { readDaemonVersion } from "../version";
 import { daemonReplace } from "./daemon-update";
-import { createDaemonSelfUpdateHandler, envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe } from "./daemon-self-update";
+import { appendUpdateLog, createDaemonSelfUpdateHandler, envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe } from "./daemon-self-update";
 
 const machineId = "cm_update_unit_123456";
 const TEST_SECRET_ENV_KEYS = [
@@ -117,6 +117,7 @@ describe("daemon self-update lifecycle", () => {
     const [command, args, options] = spawnProcess.mock.calls[0]!;
     const helperEnv = (options as { env?: NodeJS.ProcessEnv }).env;
     for (const key of TEST_SECRET_ENV_KEYS) expect(helperEnv).not.toHaveProperty(key);
+    expect(helperEnv?.npm_config_prefer_online).toBe("true");
     expect(command).toBe(process.execPath);
     expect(args).toEqual([
       npmPath,
@@ -547,5 +548,95 @@ describe("daemon self-update lifecycle", () => {
     expect(rollbackEnv?.[rollbackPathKey]?.split(path.delimiter)[0]).toBe(path.dirname(process.execPath));
     for (const key of TEST_SECRET_ENV_KEYS) expect(rollbackEnv).not.toHaveProperty(key);
     expect(JSON.stringify([command, args, options])).not.toContain(owner.ownerToken);
+  });
+
+  it("retries bounded times on replacement_not_newer and clears intent between retries and after exhaustion", async () => {
+    vi.useFakeTimers();
+    try {
+      const owner = writePid();
+      const children = [fakeChild(), fakeChild(), fakeChild(), fakeChild()];
+      const spawnProcess = vi.fn(() => children.shift()!);
+      const handle = createDaemonSelfUpdateHandler({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+      }, {
+        spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+        npmExecPath: npmPath,
+        retryDelaysMs: [100, 200],
+      });
+
+      handle();
+      expect(spawnProcess).toHaveBeenCalledTimes(1);
+
+      appendUpdateLog(baseDir, machineId, "replacement_not_newer", { currentVersion: "0.1.101", priorVersion: "0.1.101" });
+      (spawnProcess.mock.results[0]!.value as ChildProcess).emit("exit", 0, null);
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      handle();
+      expect(spawnProcess).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(spawnProcess).toHaveBeenCalledTimes(2);
+      appendUpdateLog(baseDir, machineId, "replacement_not_newer", { currentVersion: "0.1.101", priorVersion: "0.1.101" });
+      (spawnProcess.mock.results[1]!.value as ChildProcess).emit("exit", 0, null);
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(spawnProcess).toHaveBeenCalledTimes(3);
+      appendUpdateLog(baseDir, machineId, "replacement_not_newer", { currentVersion: "0.1.101", priorVersion: "0.1.101" });
+      (spawnProcess.mock.results[2]!.value as ChildProcess).emit("exit", 0, null);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(spawnProcess).toHaveBeenCalledTimes(3);
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      handle();
+      expect(spawnProcess).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries on npm ETARGET propagation errors and cancels pending retry when stopSignal aborts", async () => {
+    vi.useFakeTimers();
+    try {
+      const owner = writePid();
+      const children = [fakeChild(), fakeChild()];
+      const spawnProcess = vi.fn(() => children.shift()!);
+      const stopController = new AbortController();
+      const handle = createDaemonSelfUpdateHandler({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+      }, {
+        spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+        npmExecPath: npmPath,
+        retryDelaysMs: [100, 200],
+        stopSignal: stopController.signal,
+      });
+
+      handle();
+      expect(spawnProcess).toHaveBeenCalledTimes(1);
+      fs.appendFileSync(path.join(daemonDir, "update.log"), "npm error code ETARGET\nnpm error notarget No matching version found\n");
+      (spawnProcess.mock.results[0]!.value as ChildProcess).emit("exit", 1, null);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(spawnProcess).toHaveBeenCalledTimes(2);
+
+      fs.appendFileSync(path.join(daemonDir, "update.log"), "npm error code E404\n");
+      (spawnProcess.mock.results[1]!.value as ChildProcess).emit("exit", 1, null);
+      stopController.abort();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(spawnProcess).toHaveBeenCalledTimes(2);
+      handle();
+      expect(spawnProcess).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

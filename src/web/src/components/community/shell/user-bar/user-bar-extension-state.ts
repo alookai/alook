@@ -35,6 +35,7 @@ export type UserBarExtensionAction =
       acceptedMachineIds: readonly string[]
       failedMachineIds: readonly string[]
     }
+  | { type: "update.timeout"; machineIds: readonly string[] }
   | { type: "extension.open"; extension: "inbox" | "profile" }
   | { type: "extension.close"; extension?: UserBarExtensionKind }
 
@@ -59,6 +60,17 @@ function sameValues(left: readonly string[], right: readonly string[]): boolean 
   return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
+function resolveUpdatePhase(
+  active: UserBarExtensionKind,
+  acceptedMachineIds: readonly string[],
+  failedMachineIds: readonly string[],
+  pendingMachineIds: readonly string[],
+): UserBarUpdatePhase {
+  if (failedMachineIds.length > 0) return "retry"
+  if (acceptedMachineIds.length > 0 || pendingMachineIds.length > 0) return "updating"
+  return active === "update" ? "expanded" : "collapsedBadge"
+}
+
 function withEligibleMachines(
   state: UserBarExtensionState,
   eligibleMachineIds: readonly string[],
@@ -75,13 +87,7 @@ function withEligibleMachines(
   const acceptedMachineIds = intersect(state.update.acceptedMachineIds, eligible)
   const failedMachineIds = intersect(state.update.failedMachineIds, eligible)
   const pendingMachineIds = intersect(state.update.pendingMachineIds, eligible)
-  const phase: UserBarUpdatePhase = failedMachineIds.length > 0
-    ? "retry"
-    : acceptedMachineIds.length > 0 || pendingMachineIds.length > 0
-      ? "updating"
-      : state.active === "update"
-        ? "expanded"
-        : "collapsedBadge"
+  const phase = resolveUpdatePhase(state.active, acceptedMachineIds, failedMachineIds, pendingMachineIds)
   if (
     phase === state.update.phase
     && sameValues(targetMachineIds, state.update.targetMachineIds)
@@ -188,14 +194,28 @@ export function userBarExtensionReducer(
         ...without(state.update.failedMachineIds, accepted),
         ...failedActionMachineIds,
       ])
+      const pendingMachineIds = without(state.update.pendingMachineIds, settled)
       return {
         active: state.active,
         update: {
           ...state.update,
-          phase: failedMachineIds.length > 0 ? "retry" : "updating",
+          phase: resolveUpdatePhase(state.active, acceptedMachineIds, failedMachineIds, pendingMachineIds),
           acceptedMachineIds,
           failedMachineIds,
-          pendingMachineIds: without(state.update.pendingMachineIds, settled),
+          pendingMachineIds,
+        },
+      }
+    }
+    case "update.timeout": {
+      if (!state.update || action.machineIds.length === 0) return state
+      const acceptedMachineIds = without(state.update.acceptedMachineIds, new Set(action.machineIds))
+      if (acceptedMachineIds.length === state.update.acceptedMachineIds.length) return state
+      return {
+        active: state.active,
+        update: {
+          ...state.update,
+          phase: resolveUpdatePhase(state.active, acceptedMachineIds, state.update.failedMachineIds, state.update.pendingMachineIds),
+          acceptedMachineIds,
         },
       }
     }

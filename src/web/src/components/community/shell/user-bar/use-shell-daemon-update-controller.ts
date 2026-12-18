@@ -16,6 +16,7 @@ import type {
 } from "./user-bar-extension-state"
 
 const STORAGE_KEY_PREFIX = "alook:daemon-update-collapsed"
+export const DAEMON_UPDATE_UPDATING_TIMEOUT_MS = 45_000
 
 export function daemonUpdateCollapseStorageKey(
   userId: string,
@@ -85,16 +86,30 @@ export function useShellDaemonUpdateController({
   dispatch,
   latestDaemonVersion = process.env.NEXT_PUBLIC_LATEST_DAEMON_VERSION,
   requestUpdate = requestMachineUpdate,
+  updatingTimeoutMs = DAEMON_UPDATE_UPDATING_TIMEOUT_MS,
 }: {
   userId: string
   extensionState: UserBarExtensionState
   dispatch: Dispatch<UserBarExtensionAction>
   latestDaemonVersion?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
+  updatingTimeoutMs?: number
 }) {
   const origin = useCommunityMutationOrigin()
   const batchRef = useRef<{ machineIds: Set<string> } | null>(null)
-  useLayoutEffect(() => () => { batchRef.current = null }, [origin.registry, userId, latestDaemonVersion])
+  const acceptedDeadlinesRef = useRef<Map<string, number>>(new Map())
+  const updatingTimerRef = useRef<{ timer: number; deadline: number } | null>(null)
+  const clearUpdatingTimeout = useCallback(() => {
+    if (updatingTimerRef.current !== null) {
+      window.clearTimeout(updatingTimerRef.current.timer)
+      updatingTimerRef.current = null
+    }
+    acceptedDeadlinesRef.current.clear()
+  }, [])
+  useLayoutEffect(() => () => {
+    batchRef.current = null
+    clearUpdatingTimeout()
+  }, [clearUpdatingTimeout, origin.registry, userId, latestDaemonVersion])
   const machines = useMachines()
   const eligibleMachines = useMemo(() => (
     latestDaemonVersion
@@ -121,6 +136,43 @@ export function useShellDaemonUpdateController({
   const update = extensionState.update
 
   useEffect(() => {
+    const accepted = update?.acceptedMachineIds
+    if (!accepted || accepted.length === 0) {
+      clearUpdatingTimeout()
+    } else {
+      const deadlines = acceptedDeadlinesRef.current
+      const acceptedSet = new Set(accepted)
+      for (const id of deadlines.keys()) {
+        if (!acceptedSet.has(id)) deadlines.delete(id)
+      }
+      const now = Date.now()
+      let earliest = Number.POSITIVE_INFINITY
+      for (const id of accepted) {
+        let deadline = deadlines.get(id)
+        if (deadline === undefined) {
+          deadline = now + updatingTimeoutMs
+          deadlines.set(id, deadline)
+        }
+        if (deadline < earliest) earliest = deadline
+      }
+      if (updatingTimerRef.current?.deadline !== earliest) {
+        if (updatingTimerRef.current !== null) window.clearTimeout(updatingTimerRef.current.timer)
+        const timer = window.setTimeout(() => {
+          updatingTimerRef.current = null
+          const firedAt = Date.now()
+          const expired: string[] = []
+          for (const [id, deadline] of deadlines) {
+            if (deadline <= firedAt) {
+              deadlines.delete(id)
+              expired.push(id)
+            }
+          }
+          if (expired.length > 0) dispatch({ type: "update.timeout", machineIds: expired })
+        }, Math.max(0, earliest - now))
+        updatingTimerRef.current = { timer, deadline: earliest }
+      }
+    }
+
     if (!latestDaemonVersion || !parseReleaseVersion(latestDaemonVersion)) return
     if (!machines.isSuccess || machines.data?.complete === false || machines.data?.observed === false) return
     if (eligibleMachineIds.length === 0) {
@@ -137,7 +189,7 @@ export function useShellDaemonUpdateController({
       return
     }
     dispatch({ type: "update.eligibility", eligibleMachineIds })
-  }, [dispatch, eligibleMachineIds, latestDaemonVersion, machines.data?.complete, machines.data?.observed, machines.isSuccess, update, userId])
+  }, [clearUpdatingTimeout, dispatch, eligibleMachineIds, latestDaemonVersion, machines.data?.complete, machines.data?.observed, machines.isSuccess, update, updatingTimeoutMs, userId])
 
   const collapse = useCallback(() => {
     if (!latestDaemonVersion || !extensionState.update) return

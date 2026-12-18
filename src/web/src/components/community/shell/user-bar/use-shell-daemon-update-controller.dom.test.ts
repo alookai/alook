@@ -5,6 +5,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import {
+  DAEMON_UPDATE_UPDATING_TIMEOUT_MS,
   daemonUpdateCollapseStorageKey,
   useShellDaemonUpdateController,
 } from "./use-shell-daemon-update-controller"
@@ -61,11 +62,13 @@ function Capture({
   initialState,
   version,
   requestUpdate,
+  updatingTimeoutMs,
   onResult,
 }: {
   initialState: UserBarExtensionState
   version?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
+  updatingTimeoutMs?: number
   onResult: (snapshot: Snapshot) => void
 }) {
   const [state, dispatch] = useReducer(userBarExtensionReducer, initialState)
@@ -75,6 +78,7 @@ function Capture({
     dispatch,
     latestDaemonVersion: version,
     requestUpdate,
+    updatingTimeoutMs,
   })
   onResult({ state, controller })
   return null
@@ -84,10 +88,12 @@ async function renderController({
   initialState = initialUserBarExtensionState,
   version = latestVersion,
   requestUpdate = vi.fn(async () => {}),
+  updatingTimeoutMs,
 }: {
   initialState?: UserBarExtensionState
   version?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
+  updatingTimeoutMs?: number
 } = {}) {
   let current!: Snapshot
   let renderer!: ReturnType<typeof rtlRender>
@@ -95,6 +101,7 @@ async function renderController({
     initialState,
     version,
     requestUpdate,
+    updatingTimeoutMs,
     onResult: (snapshot) => { current = snapshot },
   })
   await act(async () => {
@@ -343,5 +350,62 @@ describe("useShellDaemonUpdateController", () => {
     })
     await act(async () => hook.current.controller.open())
     expect(hook.current.state.active).toBe("update")
+  })
+
+  it("silently clears updating after timeout so a stalled daemon update can be requested again", async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+      const requestUpdate = vi.fn(async () => {})
+      const hook = await renderController({
+        initialState: activeUpdate(),
+        requestUpdate,
+      })
+
+      await act(async () => hook.current.controller.request())
+      expect(hook.current.state.update).toMatchObject({
+        phase: "updating",
+        acceptedMachineIds: ["machine-1"],
+      })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS - 1)
+      })
+      expect(hook.current.state.update).toMatchObject({
+        phase: "updating",
+        acceptedMachineIds: ["machine-1"],
+      })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(hook.current.state.update).toMatchObject({
+        phase: "expanded",
+        acceptedMachineIds: [],
+        failedMachineIds: [],
+      })
+
+      await act(async () => hook.current.controller.request())
+      expect(requestUpdate).toHaveBeenCalledTimes(2)
+      hook.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("cancels the updating timeout cleanly when unmounted before expiry", async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+      const hook = await renderController({
+        initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),
+        updatingTimeoutMs: 5_000,
+      })
+      expect(vi.getTimerCount()).toBe(1)
+      hook.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
