@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.104",
+    "date": "2026-12-19",
+    "summary": "Cold-Boot Recovery, Inbox Unread Triage, and Security & Privacy Hardening",
+    "highlights": [
+      "Hardened cold-boot, weak-network, and reconnect recovery across @mention, / channel references, Member List, Inbox reply and unread cards, Quick Switcher, Server Rail, Work Threads, and Bot List—replacing silent empty states and legacy Loading/Dismiss overlays with aligned skeletons, retry controls, and automatic reconnect and foreground recovery while keeping Focused Tab presence and DM subscriptions alive.",
+      "Added the Inbox unread triage card when 8 or more unread cards pile up on an active machine, opening a dedicated Ideas Thread to organize urgent items and FYIs without marking messages read or sending replies until confirmed.",
+      "Hardened security and local privacy across Web, API, WebSockets, and Daemon: added Native OAuth callback binding, pre-auth WebSocket timeout and alarm cleanup, headless local-preview loopback isolation, Work CSRF enforcement, bounded ZIP/GZIP archive PII scanning, soft-deleted bot trigger cleanup, and subprocess environment sanitization.",
+      "Restored runtime backward compatibility for existing custom daemon PII filter scripts (supporting legacy string and text/triggered object return values as block-only) while continuing to require strict boolean return values for newly registered filters."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.104"
+  },
+  {
     "version": "v0.1.103",
     "date": "2026-12-19",
     "summary": "Desktop Home, Focused Tabs, Workbench & Media Continuity, and Faster Landing",
