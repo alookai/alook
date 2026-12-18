@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { buildExecutionPlan, loadScopeManifest, parseNameStatus, queryNativeTasks, stablePlanJson } from "./changed-scopes.mjs"
+import { withLocalCheckSlot } from "./local-resource-guard.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
@@ -184,7 +185,12 @@ export async function runCli(argv = process.argv.slice(2), { root = ROOT } = {})
   }
   if (fast && !planOnly) {
     const input = collectLocalChanges({ root, base, stagedOnly: !base })
-    await runLocalChecks(null, { root, fast: true, changes: input.changes })
+    if (changedLintCommands(input.changes, { root }).length > 0) {
+      await withLocalCheckSlot(
+        () => runLocalChecks(null, { root, fast: true, changes: input.changes }),
+        { root, label: "check-local:fast" },
+      )
+    }
     return null
   }
   let plan
@@ -204,11 +210,11 @@ export async function runCli(argv = process.argv.slice(2), { root = ROOT } = {})
   if (plan.fallback_reason) {
     process.stderr.write(`[check-local] fallback reason: ${plan.fallback_reason}\n`)
   }
+  const waves = localCheckWaves(plan, { fast, changes, root })
   if (planOnly) {
-    const waves = localCheckWaves(plan, { fast, changes, root })
     process.stdout.write(`${JSON.stringify({ plan, commands: waves.flat(), waves }, null, 2)}\n`)
-  } else {
-    await runLocalChecks(plan, { root, fast, changes })
+  } else if (waves.length > 0) {
+    await withLocalCheckSlot(() => runLocalChecks(plan, { root, fast, changes }), { root, label: "check-local" })
   }
   return plan
 }

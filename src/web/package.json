@@ -19,7 +19,7 @@
     "verify:community-budget": "tsx scripts/verify-community-budget.ts",
     "preflight:bug-reports": "tsx scripts/preflight-bug-reports.ts",
     "start": "next start",
-    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src scripts readme-capture app-store-capture && node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js --concurrency auto --max-warnings=0 src/ scripts/ readme-capture/ app-store-capture/",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src scripts readme-capture app-store-capture && node ../../scripts/ci/runners/local-resource-guard.mjs --eslint node_modules/eslint/bin/eslint.js --max-warnings=0 src/ scripts/ readme-capture/ app-store-capture/",
     "deploy": "pnpm build && wrangler deploy",
     "deploy:blog": "pnpm build:blog && opennextjs-cloudflare deploy --config blog/wrangler.toml",
     "deploy:auth": "wrangler deploy --config auth/wrangler.toml",
