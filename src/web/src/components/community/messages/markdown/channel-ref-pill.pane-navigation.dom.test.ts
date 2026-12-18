@@ -1,3 +1,5 @@
+import { DesktopSlotContext, DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { MarkdownBlockquote } from "./message-markdown-blocks"
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -39,6 +41,18 @@ function mount(children: React.ReactNode = React.createElement(ChannelRefPill, n
 }
 beforeEach(() => { vi.resetAllMocks(); m.api.mockResolvedValue({ target }) })
 describe("channel ref rendered navigation and query ownership", () => {
+  it.each([false, true])("focused source link uses tab navigation for sent quote=%s", async quote => {
+    const openInTab = vi.fn(() => true)
+    const pill = React.createElement(ChannelRefPill, null, ref)
+    const body = quote ? React.createElement(MarkdownBlockquote, null,
+      React.createElement("p", null, pill), React.createElement("p", null, "Quoted code")) : pill
+    mount(React.createElement(DesktopTabsActionsContext, { value: { openInTab } as unknown as DesktopTabNavigationBridge },
+      React.createElement(DesktopSlotContext, { value: "focused" }, body)))
+    fireEvent.click(quote ? await screen.findByTitle("Jump to Archived post #18") : await screen.findByRole("button", { name: /Archived post.*#18/ }))
+    expect(openInTab).toHaveBeenCalledExactlyOnceWith("/c/channels/s/post?seq=18", { activate: true })
+    expect(m.navigate).not.toHaveBeenCalled()
+  })
+
   it("opens a numbered archived post from DM through page navigation with seq", async () => {
     mount()
     const button = await screen.findByRole("button", { name: /Archived post.*#18/ })

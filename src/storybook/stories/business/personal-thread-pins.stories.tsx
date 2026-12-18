@@ -5,7 +5,6 @@ import { USE_SERVER_DEFAULT } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
-import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
 import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
 import { ForumPostItem } from "@/components/community/channels/forum/forum-post-item"
@@ -335,8 +334,6 @@ function PersonalThreadPinsShowcase({
                   notifLevel={USE_SERVER_DEFAULT}
                   onSetNotifLevel={fn()}
                   tools={{ threads: false }}
-                  compactActions
-                  endActions={<ThreadPanelActions onFullscreen={fn()} onClose={fn()} />}
                 />
               </div>
             </div>

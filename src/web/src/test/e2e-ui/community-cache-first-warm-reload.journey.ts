@@ -971,7 +971,7 @@ test("a warm desktop thread reload qualifies its child and independently reconci
   const threadMessageId = await seedMessage("alice", threadId, threadBody)
   const { page } = await asUser("alice", { viewport: { width: 1280, height: 900 } })
   await page.goto(`/c/channels/${serverId}/${threadId}`)
-  await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "split", {
+  await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "full", {
     timeout: 20_000,
   })
   await expect(page.getByText(threadBody, { exact: false }).first()).toBeVisible({ timeout: 20_000 })
@@ -983,7 +983,6 @@ test("a warm desktop thread reload qualifies its child and independently reconci
     { key: ["community", "db", userId("alice"), "folders"] },
     { key: ["community", "db", userId("alice"), "categories"] },
     { key: ["community", "db", userId("alice"), "channels"], containsId: channelId },
-    { key: ["community", "db", userId("alice"), "messages"], containsId: openerId },
     { key: ["community", "db", userId("alice"), "messages"], containsId: threadMessageId },
   ])
 
@@ -993,33 +992,22 @@ test("a warm desktop thread reload qualifies its child and independently reconci
     await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-community-conversation-subtype", "thread")
     await expect(page.getByTestId(tid.threadSplitPanel).getByTestId(tid.message(threadMessageId))).toBeVisible()
     await expect(page.getByTestId(tid.threadSplitPanel).getByTestId(tid.composerInput)).toBeVisible()
-    await expect(page.getByTestId(tid.threadSplitPanel).getByTestId(tid.message(threadMessageId))).toBeVisible()
     await expect(page.getByTestId(tid.threadSplitPanel).getByText(threadBody, { exact: false })).toBeVisible()
-    await expect(page.getByTestId(tid.threadSplitParent).getByTestId(tid.message(openerId))).toBeVisible()
-    await expect(page.getByTestId(tid.threadSplitParent).getByText(parentBody, { exact: false })).toBeVisible()
-    await expect(page.getByTestId(tid.threadSplitParent).getByTestId(tid.messageScroller)).toHaveAttribute("data-pagination-enabled", "false")
-    await expect(page.getByTestId(tid.threadSplitParent).locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "false")
+    await expect(page.getByTestId(tid.threadSplitParent)).toHaveCount(0)
   }, async () => {
-    await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "split", {
+    await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "full", {
       timeout: 10_000,
     })
-    await expect(page.getByTestId(tid.threadSplitParent).getByTestId(tid.message(openerId)))
-      .toBeVisible()
-    await expect(page.getByTestId(tid.threadSplitParent).getByText(parentBody, { exact: false }))
-      .toBeVisible()
     await expect(page.getByTestId(tid.threadSplitPanel).getByTestId(tid.message(threadMessageId)))
       .toBeVisible()
     await expect(page.getByTestId(tid.threadSplitPanel).getByText(threadBody, { exact: false }))
       .toBeVisible()
   }, async () => {
-    await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "split")
-    await expect(page.getByTestId(tid.threadSplitParent).getByText(parentBody, { exact: false }))
-      .toBeVisible()
+    await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "full")
     await expect(page.getByTestId(tid.threadSplitPanel).getByText(threadBody, { exact: false }))
       .toBeVisible()
-    await expect(page.getByTestId(tid.threadSplitParent).getByTestId(tid.composerInput)).toBeVisible()
     await expect(page.getByTestId(tid.threadSplitPanel).getByTestId(tid.composerInput)).toBeVisible()
-  }, caseResources, channelId)
+  }, caseResources, threadId)
 })
 }
 

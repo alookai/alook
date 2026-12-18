@@ -1,3 +1,5 @@
+import { useState } from "react"
+import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
@@ -667,7 +669,15 @@ describe("HTML preview full message compositions", () => {
     expect(verifyHtmlPreviewUrl(fullscreenSrc!, "https://alook.ai").ok).toBe(true)
   })
 
-  it("re-mints a fresh token when opening fullscreen near expiry and when clicking fullscreen Retry after timeout", async () => {
+  it.each(["fullscreen", "pane"])("re-mints a fresh token when opening %s near expiry and on Retry after timeout", async mode => {
+    function PreviewHost() {
+      const [pane, setPane] = useState<DesktopPaneContent | null>(null)
+      return (
+        <DesktopPaneContext value={mode === "pane" ? setPane : null}>
+          {pane ? <section aria-label={pane.title}>{typeof pane.body === "function" ? pane.body(() => setPane(null)) : pane.body}</section> : <HtmlAttachmentPreview attachment={file} />}
+        </DesktopPaneContext>
+      )
+    }
     vi.useFakeTimers()
     const mintedUrls = [
       "https://preview.alook.page/_att/fresh_open.sig",
@@ -693,7 +703,7 @@ describe("HTML preview full message compositions", () => {
     })
     vi.stubGlobal("fetch", fetchMock)
 
-    const view = setup(<HtmlAttachmentPreview attachment={file} />, {
+    const view = setup(<PreviewHost />, {
       seedTokens: [
         {
           id: file.id,
@@ -708,17 +718,16 @@ describe("HTML preview full message compositions", () => {
     expect(fetchMock).not.toHaveBeenCalled()
     frameMessage(inlineFrame, { type: "alook-html-ready" })
 
-    // Opening fullscreen with < 60s remaining must immediately mint a fresh token
-    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    fireEvent.click(view.getByRole("button", { name: mode === "pane" ? "Open in side panel" : "View fullscreen" }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    if (mode === "pane") expect(inlineFrame.isConnected).toBe(false)
     const getFullscreenFrame = () =>
       Array.from(document.querySelectorAll("iframe")).find((candidate) => candidate.dataset.testid !== tid.htmlPreviewFrame("a1"))
     expect(getFullscreenFrame()).toHaveAttribute("src", mintedUrls[0])
 
-    // Timeout fullscreen frame -> Retry inside fullscreen must re-mint a fresh token
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-    const dialog = document.querySelector('[role="dialog"]')!
+    const dialog = mode === "pane" ? view.getByRole("region", { name: file.name }) : view.getByRole("dialog")
     const retryButton = Array.from(dialog.querySelectorAll("button")).find((btn) => btn.textContent === "Retry")
     expect(retryButton).toBeDefined()
     fireEvent.click(retryButton!)

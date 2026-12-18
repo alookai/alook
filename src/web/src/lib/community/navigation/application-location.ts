@@ -1,8 +1,11 @@
 import { isCommunityApplicationPath } from "./application-route"
 
+export type DesktopHistorySlot = { accountId: string; tabId: string }
+
 export type CommunityApplicationLocationSnapshot = {
   pathname: string
   href: string
+  desktopSlot?: DesktopHistorySlot
 }
 
 const listeners = new Set<() => void>()
@@ -14,7 +17,15 @@ function snapshotsEqual(
   a: CommunityApplicationLocationSnapshot | null,
   b: CommunityApplicationLocationSnapshot | null,
 ): boolean {
-  return a === b || (a !== null && b !== null && a.pathname === b.pathname && a.href === b.href)
+  return a === b || (a !== null && b !== null && a.pathname === b.pathname && a.href === b.href
+    && a.desktopSlot?.accountId === b.desktopSlot?.accountId && a.desktopSlot?.tabId === b.desktopSlot?.tabId)
+}
+
+function readDesktopSlot(): DesktopHistorySlot | undefined {
+  const slot = window.history?.state?.alookDesktopSlot
+  if (typeof slot?.accountId !== "string" || !slot.accountId || slot.accountId.length > 128
+    || typeof slot.tabId !== "string" || !slot.tabId || slot.tabId.length > 128) return undefined
+  return { accountId: slot.accountId, tabId: slot.tabId }
 }
 
 function readWindowLocation(): CommunityApplicationLocationSnapshot | null {
@@ -25,9 +36,11 @@ function readWindowLocation(): CommunityApplicationLocationSnapshot | null {
   if (!isCommunityApplicationPath(pathname)) return null
   const rawSearch = typeof location.search === "string" ? location.search : ""
   const search = rawSearch ? new URLSearchParams(rawSearch).toString() : ""
+  const desktopSlot = readDesktopSlot()
   return {
     pathname,
     href: search ? `${pathname}?${search}` : pathname,
+    ...(desktopSlot && { desktopSlot }),
   }
 }
 
@@ -84,7 +97,23 @@ export function subscribeCommunityApplicationLocation(listener: () => void): () 
   }
 }
 
-export function commitCommunityApplicationHistory(method: "push" | "replace", href: string): void {
-  window.history[method === "push" ? "pushState" : "replaceState"](null, "", href)
+export function commitCommunityApplicationHistory(
+  method: "push" | "replace",
+  href: string,
+  desktopSlot?: DesktopHistorySlot | null,
+): void {
+  const current = readDesktopSlot()
+  let data: Record<string, unknown> | null = null
+  if (current || desktopSlot !== undefined) {
+    const samePage = href.split(/[?#]/, 1)[0] === window.location.pathname
+    const next = desktopSlot === undefined ? (method === "replace" || samePage ? current : null) : desktopSlot
+    const state = { ...window.history.state }
+    delete state.__NA
+    delete state._N
+    if (next) state.alookDesktopSlot = next
+    else delete state.alookDesktopSlot
+    data = state
+  }
+  window.history[method === "push" ? "pushState" : "replaceState"](data, "", href)
   notifyCommunityApplicationLocation()
 }

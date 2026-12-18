@@ -1,5 +1,6 @@
 "use client"
 
+import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
@@ -63,6 +64,9 @@ export function AlookSlidesSheetSurface({
   const maxClicks = countSlideClicks(currentSlide)
   const activeThemeCss = editing ? (useCustomTheme ? (doc?.themeCss ?? null) : null) : (doc?.themeCss ?? null)
   const isDirty = editing && doc !== null && (draftMarkdown !== doc.markdown || useCustomTheme !== Boolean(doc.themeCss))
+  useDesktopPaneGuard(isDirty, saving || uploadingImg)
+  const embedded = Boolean(useDesktopPaneItem())
+  const SideTag = embedded ? "div" : "aside"
   const displayTitle = doc?.title ?? page?.title ?? "Slides"
   const assetBaseUrl = useMemo(() => {
     if (!page) return "/api/community/pages/none/assets"
@@ -297,7 +301,7 @@ export function AlookSlidesSheetSurface({
       {doc && (
         <div className={styles.workspace}>
           {editing && !showGrid && (
-            <aside className={`${styles.filmstrip} text-foreground`} aria-label="Slides list">
+            <SideTag className={`${styles.filmstrip} text-foreground`} aria-label="Slides list">
               <div className="flex items-center justify-between border-b border-border px-2.5 py-2">
                 <span className="text-xs font-medium text-muted-foreground">Slides</span>
                 <div className="flex items-center gap-0.5">
@@ -317,7 +321,7 @@ export function AlookSlidesSheetSurface({
                   ))}
                 </div>
               </ScrollArea>
-            </aside>
+            </SideTag>
           )}
 
           <div className={styles.stageArea}>
@@ -349,13 +353,13 @@ export function AlookSlidesSheetSurface({
           </div>
 
           {showMd && (
-            <aside className="flex w-72 shrink-0 flex-col border-l border-border bg-card sm:w-80">
+            <SideTag className="flex w-72 shrink-0 flex-col border-l border-border bg-card sm:w-80">
               <div className="flex items-center justify-between border-b border-border px-3 py-2">
                 <span className="font-mono text-xs font-medium text-foreground">slides.md</span>
                 <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close Markdown" onClick={() => setShowMd(false)} className="size-6"><XIcon className="size-3.5" /></IconButton>
               </div>
               <textarea value={activeMarkdown} readOnly={!editing} onChange={(e) => { if (editing) setDraftMarkdown(e.target.value) }} aria-label="Slides Markdown source" className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none" />
-            </aside>
+            </SideTag>
           )}
         </div>
       )}

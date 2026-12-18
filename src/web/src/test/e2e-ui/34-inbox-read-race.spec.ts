@@ -430,7 +430,7 @@ test.describe("Inbox/read refresh ownership", () => {
     expect(puts).toBe(2)
   })
 
-  test("reads only the selected cold forum opener while its parent is visible in split view", async ({ caseActors }) => {
+  test("reads only the selected cold forum opener when navigating directly to the post channel", async ({ caseActors }) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
     const { seedChannel, seedJoinServer, seedServer } = actors.seed
@@ -504,10 +504,9 @@ test.describe("Inbox/read refresh ownership", () => {
     await preview.getByTestId(tid.forumThreadCard(firstChildId)).click()
     expect((await parentRead).status()).toBe(200)
     await expect(page).toHaveURL(`/c/channels/${serverId}/${firstChildId}`)
-    await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "split")
-    const parentPane = page.getByTestId(tid.threadSplitParent)
-    for (const childId of childIds) await expect(parentPane.getByTestId(tid.forumThreadCard(childId))).toBeInViewport()
-    await page.waitForTimeout(1_200) // Allow any deferred visible-parent read to reach the transport.
+    await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "full")
+    await expect(page.getByTestId(tid.threadSplitParent)).toHaveCount(0)
+    await page.waitForTimeout(1_200) // Allow any deferred read to reach the transport.
     expect(parentTargets).toEqual([first!.messageId])
     expect(childTargets).toEqual([])
 
@@ -528,7 +527,10 @@ test.describe("Inbox/read refresh ownership", () => {
       response.request().method() === "PUT"
       && new URL(response.url()).pathname === `/api/community/channels/${forumId}/read`
     ))
-    await parentPane.getByTestId(tid.forumThreadCard(laterChildId)).hover()
+    await page.getByTestId(tid.threadSplitPanel).getByRole("button", { name: "Back" }).click()
+    await expect(page).toHaveURL(`/c/channels/${serverId}/${forumId}`)
+    for (const childId of childIds) await expect(page.getByTestId(tid.forumThreadCard(childId))).toBeVisible()
+    await page.getByTestId(tid.forumThreadCard(laterChildId)).hover()
     await page.mouse.wheel(0, -120)
     expect((await visibleParentRead).status()).toBe(200)
     expect(parentTargets).toEqual([first!.messageId, later!.messageId])

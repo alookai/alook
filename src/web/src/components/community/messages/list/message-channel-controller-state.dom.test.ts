@@ -1,3 +1,4 @@
+import { DesktopSlotContext, DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { messageSeedFixture } from "@/test/community-resource-fixtures"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import React from "react"
@@ -343,6 +344,19 @@ describe("useMessageChannelController", () => {
     act(() => { expect(latest.acceptMessage("at present")).toBe(true) })
     expect(latest.localSubmitVersion).toBe(3)
     expect(jumpToPresent).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([null, "server_1"])("focused source chip uses the parent and seq without escaping on refusal (%s)", serverId => {
+    const navigate = vi.fn()
+    const navigatePath = vi.fn()
+    const openInTab = vi.fn(() => false)
+    const value = props({ serverId, serverParam: serverId, uiHandlers: { navigate, navigatePath } })
+    rtlRender(React.createElement(DesktopTabsActionsContext, { value: { openInTab } as unknown as DesktopTabNavigationBridge },
+      React.createElement(DesktopSlotContext, { value: "focused" }, React.createElement(Probe, { value }))))
+    act(() => latest.jumpToQuote({ sourceRef: null, messageId: "starter", sourceChannelId: "parent", sourceSeq: 14 }))
+    expect(openInTab).toHaveBeenCalledExactlyOnceWith(serverId ? "/c/channels/server_1/parent?seq=14" : "/c/me/parent?seq=14", { activate: true })
+    expect(navigate).not.toHaveBeenCalled()
+    expect(navigatePath).not.toHaveBeenCalled()
   })
 
   it("preserves pending/context/seq navigation without claiming global pane handlers", () => {

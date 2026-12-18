@@ -2382,36 +2382,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/thread-panel-actions.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-threads-and-panels--parallel-threads",
-        "region": "Fullscreen/close Action callbacks in actual thread action frame"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/channels/thread-split-parent-surface.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-pages-community-shell--server-thread",
-        "region": "Original parent surface in desktop thread split; inspect at wide width"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/components/community/channels/thread-split-view.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-threads-and-panels--parallel-threads",
-        "region": "Resizable parent/thread surfaces; resolving-parent variant"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
   "src/web/src/components/community/community-dnd.tsx": {
     "kind": "composition",
     "examples": [
@@ -7146,6 +7116,30 @@
     "kind": "environment",
     "examples": [],
     "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
+  },
+  "src/web/src/components/community/shell/desktop-tabs/desktop-chat-pane.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-desktop-home--home-and-tabs",
+        "region": "Desktop Home workspace hosting a persistent DesktopChatPane alongside the left channel sidebar"
+      },
+      {
+        "story": "web-business-desktop-home--focused-chat-with-side-pane",
+        "region": "Focused tab pure-chat canvas with frameless rounded DesktopChatPane side panel and DesktopPaneTabs strip"
+      }
+    ],
+    "reason": "The authored Desktop Home stories mount DesktopChatPane and DesktopPaneTabs directly in Home and Focused Tab modes."
+  },
+  "src/web/src/components/community/shell/desktop-tabs/desktop-pane-sheet.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-desktop-home--focused-chat-with-side-pane",
+        "region": "Embedded resource sheets rendered inside DesktopChatPane via DesktopPaneSheet without duplicate sheet chrome"
+      }
+    ],
+    "reason": "DesktopPaneSheet adapts resource sheets (Doc/Code/Table/Attachment/Forwarded) for embedded rendering inside DesktopChatPane."
   },
   "src/web/src/components/community/shell/desktop-tabs/desktop-tab-bar.tsx": {
     "kind": "direct",

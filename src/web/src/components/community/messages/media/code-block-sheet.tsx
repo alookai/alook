@@ -10,8 +10,10 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
-} from "@/components/ui/sheet"
-import { SheetResizeHandle, useSheetResize } from "@/components/ui/sheet-resize-handle"
+  SheetResizeHandle,
+  useDesktopPaneSheetEmbedded,
+  useSheetResize,
+} from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
   formatCodeLanguageLabel,
@@ -101,7 +103,7 @@ export function CodeBlockSheetBody({
   const gridCols = showLineNumbers ? gutterWidthClass(maxLineNumber) : "grid-cols-[minmax(0,1fr)]"
 
   return (
-    <section
+    <div
       data-testid={tid.codePreview}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
@@ -175,7 +177,7 @@ export function CodeBlockSheetBody({
           </div>
         )}
       </ScrollArea>
-    </section>
+    </div>
   )
 }
 
@@ -194,6 +196,7 @@ function CodeBlockSheetSurface({
   lineNumbers?: boolean
   startLine?: number
 }) {
+  const hosted = useDesktopPaneSheetEmbedded()
   const resize = useSheetResize({
     defaultWidth: DEFAULT_CODE_SHEET_WIDTH,
     minWidth: MIN_CODE_SHEET_WIDTH,
@@ -298,7 +301,7 @@ function CodeBlockSheetSurface({
             {copyState === "copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
           </IconButton>
 
-          <IconButton
+          {hosted ? null : <IconButton
             type="button"
             variant="ghost"
             size="icon-sm"
@@ -308,7 +311,7 @@ function CodeBlockSheetSurface({
             className="size-10 rounded-lg text-muted-foreground hover:text-foreground sm:size-8"
           >
             <XIcon className="size-4" />
-          </IconButton>
+          </IconButton>}
         </div>
       </header>
 

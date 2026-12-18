@@ -809,4 +809,43 @@ describe("OpenArtifactSheet", () => {
       vi.stubGlobal("fetch", originalFetch)
     }
   })
+
+  it("preserves native Alook Doc corner actions and fullscreen inside DesktopPaneItemContext without duplicate close or invented subbar", async () => {
+    const { DesktopPaneItemContext } = await import("@/contexts/community/desktop-pane-context")
+    const docPage = { kind: "alook_page" as const, id: "pg_embedded_doc", type: "docs", title: "Release Spec" }
+    const markdown = "# Release Spec\n\n## Overview\n\nShip cleanly.\n\n## Risks\n\nNone.\n\n## Plan\n\nGo."
+    const ast = markdownToDocJson(markdown)
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: docPage.id,
+      type: "docs",
+      title: "Release Spec",
+      markdown,
+      doc: ast,
+      headings: extractDocHeadings(ast),
+      etag: "doc_e1",
+      updatedAt: "2026-12-18T08:00:00.000Z",
+      canEdit: true,
+      canManageShare: true,
+    })
+
+    const paneClose = vi.fn()
+    renderCommunity(
+      <DesktopPaneItemContext value={{ active: true, close: paneClose, guard: () => () => {} }}>
+        <OpenArtifactSheet page={docPage} open onOpenChange={vi.fn()} />
+      </DesktopPaneItemContext>,
+    )
+
+    const reader = await waitFor(() => screen.getByTestId(tid.docReader))
+    expect(reader.textContent).toContain("Ship cleanly.")
+    expect(document.querySelector('[data-slot="desktop-pane-doc-subbar"]')).toBeNull()
+    expect(screen.queryByText("Alook Doc")).toBeNull()
+    expect(screen.queryByLabelText("Close page")).toBeNull()
+    expect(screen.getByTestId(tid.openArtifactFullscreen)).toBeVisible()
+    expect(screen.getByTestId(tid.docEditButton)).toBeVisible()
+
+    const sheet = screen.getByTestId(tid.openArtifactSheet)
+    expect(sheet).toHaveAttribute("data-fullscreen", "false")
+    fireEvent.click(screen.getByTestId(tid.openArtifactFullscreen))
+    expect(sheet).toHaveAttribute("data-fullscreen", "true")
+  })
 })

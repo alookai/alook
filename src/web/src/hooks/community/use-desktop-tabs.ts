@@ -1,12 +1,16 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { isDesktopPaneGuarded, mayRemoveDesktopPane } from "@/contexts/community/desktop-pane-context"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
-import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
+import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
 import {
   createDesktopTabsStore,
+  DESKTOP_HOME_ID,
   DESKTOP_TABS_MAX_COUNT,
   type DesktopTab,
   type DesktopTabsState,
@@ -16,42 +20,54 @@ import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversat
 import { getNativeDesktopPlatform } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import type { DesktopWindowChromeAdapter } from "@/lib/desktop-chrome/types"
 import { openQuickSwitcherForNewTab } from "./use-quick-switcher-shortcut"
-import { useDesktopTabShortcuts } from "./use-desktop-tab-shortcuts"
+import { hasOpenBlockingModal, useDesktopTabShortcuts } from "./use-desktop-tab-shortcuts"
 
-function captureActiveConversationAnchorSeq(
+function readSeqParam(href: string): number | undefined {
+  const query = href.split("#", 1)[0]?.split("?")[1]
+  return query ? parsePositiveSeqParam(new URLSearchParams(query).get("seq")) : undefined
+}
+
+function withSeqParam(href: string, seq: number): string {
+  const [withoutHash = href, hash] = href.split("#", 2)
+  const [pathname = withoutHash, search = ""] = withoutHash.split("?", 2)
+  const params = new URLSearchParams(search)
+  params.set("seq", String(seq))
+  return `${pathname}?${params.toString()}${hash !== undefined ? `#${hash}` : ""}`
+}
+
+function cappedTabToastMessage(accountId: string, tabs: readonly DesktopTab[], action: "open" | "reopen"): string {
+  const hasGuarded = tabs.some(tab => !tab.pinned && isDesktopPaneGuarded(desktopSlotId(accountId, tab.id)))
+  if (hasGuarded) return `Close, unpin, or save an open tab to ${action} another`
+  return `Close or unpin a tab to ${action} another`
+}
+
+function captureActiveConversationAnchor(
   registry: ReturnType<typeof useOptionalCommunityDbRegistry>,
-): number | null {
-  if (typeof document === "undefined" || !registry) return null
-  const mainRoot = document.getElementById("community-main-content") ?? document
-  const viewports = mainRoot.querySelectorAll<HTMLElement>(
+  tabId: string,
+  channelId: string,
+): number | null | undefined {
+  if (typeof document === "undefined" || !registry) return undefined
+  const main = document.getElementById("community-main-content")
+  const primary = Array.from(main?.querySelectorAll("[data-desktop-primary]") ?? [])
+    .find(element => !element.closest("[hidden]")) ?? (tabId === DESKTOP_HOME_ID ? main : null)
+  const viewport = Array.from(primary?.querySelectorAll<HTMLElement>(
     '[data-alook="message-stream"] [data-slot="scroll-area-viewport"]',
-  )
-  if (viewports.length === 0) return null
-  const viewport = viewports[viewports.length - 1]!
+  ) ?? []).find(el => !el.closest("[data-desktop-side-pane]") && !el.closest("[hidden]")) ?? null
+  if (!viewport || !viewport.clientHeight || viewport.getAttribute("aria-busy") === "true") return undefined
   if (viewport.scrollHeight <= viewport.clientHeight + 1) return null
-
-  const capsuleHeight = Number(viewport.dataset.composerOcclusion ?? "0")
-  const safeCapsule = Number.isFinite(capsuleHeight) && capsuleHeight > 0 ? capsuleHeight : 0
-  const distanceFromBottom =
-    viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop - safeCapsule
-  if (distanceFromBottom <= CONVERSATION_TAIL_SPACE_PX) {
-    return null
-  }
+  const capsule = Number(viewport.dataset.composerOcclusion ?? "0")
+  const safeCapsule = Number.isFinite(capsule) && capsule > 0 ? capsule : 0
+  if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop - safeCapsule <= CONVERSATION_TAIL_SPACE_PX) return null
 
   const viewportRect = viewport.getBoundingClientRect()
-  const messageRows = viewport.querySelectorAll<HTMLElement>("[data-msg-id]")
-  for (const row of messageRows) {
+  for (const row of viewport.querySelectorAll<HTMLElement>("[data-msg-id]")) {
     const rect = row.getBoundingClientRect()
-    if (rect.bottom > viewportRect.top + 4) {
-      const msgId = row.dataset.msgId
-      if (!msgId) continue
-      const message = registry.collections.messages.get(msgId)
-      if (typeof message?.seq === "number" && message.seq > 0) {
-        return message.seq
-      }
+    if (rect.bottom > viewportRect.top && rect.top < viewportRect.top + viewport.clientHeight - safeCapsule) {
+      const msg = row.dataset.msgId ? registry.collections.messages.get(row.dataset.msgId) : undefined
+      if (msg?.channelId === channelId && typeof msg.seq === "number" && msg.seq > 0) return msg.seq
     }
   }
-  return null
+  return undefined
 }
 
 function resolveHintsForRoute(
@@ -60,29 +76,22 @@ function resolveHintsForRoute(
 ): TabRouteHints | undefined {
   if (!registry) return undefined
   const preliminary = normalizeTabRouteKey(pathname)
-  if (!preliminary) return undefined
-  const channelId = preliminary.entity.type === "server-channel"
-    ? preliminary.entity.channelId
-    : preliminary.entity.type === "dm"
-      ? preliminary.entity.dmId
-      : null
-  if (!channelId) return undefined
-  const channel = registry.collections.channels.get(channelId)
+  const channelId = preliminary?.entity.type === "server-channel" ? preliminary.entity.channelId
+    : preliminary?.entity.type === "dm" ? preliminary.entity.dmId : null
+  const channel = channelId ? registry.collections.channels.get(channelId) : undefined
   if (!channel) return undefined
-  const parent = channel.parentChannelId
-    ? registry.collections.channels.get(channel.parentChannelId)
-    : undefined
+  const parent = channel.parentChannelId ? registry.collections.channels.get(channel.parentChannelId) : undefined
   return {
     channelType: channel.type,
     parentChannelType: parent?.type === "text" || parent?.type === "forum" || parent?.type === "dm" || parent?.type === "group_dm"
-      ? parent.type
-      : undefined,
+      ? parent.type : undefined,
   }
 }
 
 export function useDesktopTabs({
   accountId,
   frameHref,
+  frameTabId = null,
   enabled,
   adapter,
   onNavigate,
@@ -90,258 +99,264 @@ export function useDesktopTabs({
 }: {
   accountId: string
   frameHref: string
+  frameTabId?: string | null
   enabled: boolean
   adapter: DesktopWindowChromeAdapter
-  onNavigate: (href: string) => void
+  onNavigate: (href: string, slot: DesktopHistorySlot | null) => void
   onBridgeChange?: (bridge: DesktopTabNavigationBridge | null) => void
 }) {
   const registry = useOptionalCommunityDbRegistry()
-  const [{ owner, ownerAccountId }, setOwnerState] = useState(() => ({
-    ownerAccountId: accountId,
-    owner: createDesktopTabsStore(accountId, frameHref),
-  }))
-
+  const newTabRef = useRef<HTMLButtonElement>(null)
+  const createOwner = () => createDesktopTabsStore(accountId, frameHref, {
+    canRemove: id => mayRemoveDesktopPane(desktopSlotId(accountId, id)),
+    canEvict: id => !isDesktopPaneGuarded(desktopSlotId(accountId, id)),
+  })
+  const [{ owner, ownerAccountId }, setOwnerState] = useState(() => ({ ownerAccountId: accountId, owner: createOwner() }))
   let activeOwner = owner
   if (ownerAccountId !== accountId) {
-    activeOwner = createDesktopTabsStore(accountId, frameHref)
+    activeOwner = createOwner()
     setOwnerState({ ownerAccountId: accountId, owner: activeOwner })
   }
 
-  const state: DesktopTabsState = useSelector(activeOwner.store, (current) => current)
-  const silentRestoreRef = useRef<{ routeKey: string; anchorSeq: number } | null>(null)
-  const lastSyncedHrefRef = useRef<string | null>(null)
+  const state: DesktopTabsState = useSelector(activeOwner.store, current => current)
+  const liveOwner = useRef<typeof activeOwner | null>(null)
+  const queuedSeq = useRef(new Map<string, { routeKey: string; seq: number }>())
+  const silentRestoreRef = useRef<{ tabId: string; routeKey: string; anchorSeq: number } | null>(null)
+  const lastSynced = useRef<{ href: string; tabId: string } | null>(null)
+
+  useLayoutEffect(() => {
+    if (!enabled) return
+    liveOwner.current = activeOwner
+    const queue = queuedSeq.current
+    return () => { liveOwner.current = null; queue.clear(); silentRestoreRef.current = null; lastSynced.current = null }
+  }, [activeOwner, enabled])
+
+  const togglePin = useCallback((tabId: string) => {
+    if (liveOwner.current === activeOwner) activeOwner.dispatch({ type: "toggle-pin", tabId })
+  }, [activeOwner])
+
+  const ownsTab = useCallback((tabId: string, href: string) => {
+    const key = normalizeTabRouteKey(href)?.routeKey
+    return activeOwner.store.state.tabs.some(tab => tab.id === tabId && tab.routeKey === key)
+  }, [activeOwner])
 
   const captureOutgoingAnchor = useCallback(() => {
-    const currentState = activeOwner.store.state
-    const currentTab = currentState.tabs.find((tab) => tab.id === currentState.activeTabId)
-    if (!currentTab) return
-    const target = normalizeTabRouteKey(currentTab.routeKey, "", resolveHintsForRoute(currentTab.routeKey, registry))
-    if (!target?.supportsAnchorSeq) return
-    const seq = captureActiveConversationAnchorSeq(registry)
-    activeOwner.dispatch({ type: "record-anchor-seq", tabId: currentTab.id, anchorSeq: seq })
+    const cur = activeOwner.store.state
+    const tab = cur.activeTabId === DESKTOP_HOME_ID ? cur.home : cur.tabs.find(t => t.id === cur.activeTabId)
+    if (!tab || registry?.accountId !== cur.accountId) return
+    const target = normalizeTabRouteKey(tab.routeKey, "", resolveHintsForRoute(tab.routeKey, registry))
+    const channelId = target?.supportsAnchorSeq
+      ? (target.entity.type === "dm" ? target.entity.dmId : target.entity.type === "server-channel" ? target.entity.channelId : null)
+      : null
+    if (!channelId) return
+    const anchorSeq = captureActiveConversationAnchor(registry, tab.id, channelId)
+    if (anchorSeq !== undefined) activeOwner.dispatch({ type: "record-anchor-seq", tabId: tab.id, anchorSeq })
   }, [activeOwner, registry])
 
-  const navigateToTab = useCallback((tab: DesktopTab) => {
+  const prepareRestore = useCallback((tab: DesktopTab, explicitSeq?: number) => {
     const target = normalizeTabRouteKey(tab.routeKey, "", resolveHintsForRoute(tab.routeKey, registry))
-    if (tab.anchorSeq != null && target?.supportsAnchorSeq) {
-      silentRestoreRef.current = { routeKey: tab.routeKey, anchorSeq: tab.anchorSeq }
-    } else if (silentRestoreRef.current?.routeKey === tab.routeKey) {
-      silentRestoreRef.current = null
-    }
-    lastSyncedHrefRef.current = tab.lastHref
-    onNavigate(tab.lastHref)
-  }, [onNavigate, registry])
+    silentRestoreRef.current = !explicitSeq && target?.supportsAnchorSeq && tab.anchorSeq
+      ? { tabId: tab.id, routeKey: tab.routeKey, anchorSeq: tab.anchorSeq }
+      : null
+  }, [registry])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return
-    if (lastSyncedHrefRef.current === frameHref) return
-    lastSyncedHrefRef.current = frameHref
+    const onPop = () => {
+      if (liveOwner.current !== activeOwner) return
+      const slot = window.history.state?.alookDesktopSlot
+      if (slot && slot.accountId !== accountId) return
+      const href = window.location.pathname + window.location.search
+      const cur = activeOwner.store.state
+      const tab = !slot ? cur.home : cur.tabs.find(item => item.id === slot.tabId)
+      silentRestoreRef.current = null
+      if (cur.activeTabId !== tab?.id) captureOutgoingAnchor()
+      if (!tab || cur.activeTabId === tab.id || tab.routeKey !== normalizeTabRouteKey(href)?.routeKey) return
+      prepareRestore(tab, readSeqParam(href))
+      activeOwner.dispatch({ type: "sync-route", tabId: tab.id, pathname: href, now: Date.now(), hints: resolveHintsForRoute(href, registry) })
+      lastSynced.current = { href, tabId: tab.id }
+    }
+    window.addEventListener("popstate", onPop, true)
+    return () => window.removeEventListener("popstate", onPop, true)
+  }, [accountId, activeOwner, captureOutgoingAnchor, enabled, prepareRestore, registry])
+
+  const navigateToTab = useCallback((tab: DesktopTab, explicitSeq?: number) => {
+    if (liveOwner.current !== activeOwner) return
+    const queued = queuedSeq.current.get(tab.id)
+    queuedSeq.current.delete(tab.id)
+    const seq = explicitSeq ?? (queued?.routeKey === tab.routeKey ? queued.seq : undefined)
+    prepareRestore(tab, seq)
+    const href = seq == null ? tab.lastHref : withSeqParam(tab.lastHref, seq)
+    lastSynced.current = { href, tabId: tab.id }
+    onNavigate(href, tab.id === DESKTOP_HOME_ID ? null : { accountId, tabId: tab.id })
+  }, [accountId, activeOwner, onNavigate, prepareRestore])
+
+  useLayoutEffect(() => {
+    if (!enabled) return
+    const tabId = frameTabId ?? DESKTOP_HOME_ID
+    if (lastSynced.current?.href === frameHref && lastSynced.current.tabId === tabId) return
+    const initial = !lastSynced.current
+    lastSynced.current = { href: frameHref, tabId }
     const hints = resolveHintsForRoute(frameHref, registry)
-    const normalized = normalizeTabRouteKey(frameHref, "", hints)
-    if (
-      silentRestoreRef.current
-      && normalized?.routeKey !== silentRestoreRef.current.routeKey
-    ) {
+    const normalized = normalizeTabRouteKey(frameHref, undefined, hints)
+    const explicitSeq = readSeqParam(frameHref)
+    if (explicitSeq || normalized?.routeKey !== silentRestoreRef.current?.routeKey || tabId !== silentRestoreRef.current?.tabId) {
       silentRestoreRef.current = null
     }
-    const transition = activeOwner.dispatch({
-      type: "sync-route",
-      pathname: frameHref,
-      hints,
-      now: Date.now(),
-    })
-    if (transition.capped) {
-      toast("Close or unpin a tab to open another")
-    }
-  }, [activeOwner, enabled, frameHref, registry])
+    const { activatedTab } = activeOwner.dispatch({ type: "sync-route", tabId, pathname: frameHref, hints, now: Date.now() })
+    if (initial && activatedTab?.id === tabId) prepareRestore(activatedTab, explicitSeq)
+  }, [activeOwner, enabled, frameHref, frameTabId, prepareRestore, registry])
 
   const selectTab = useCallback((tabId: string) => {
-    if (activeOwner.store.state.activeTabId === tabId) return
+    if (liveOwner.current !== activeOwner || activeOwner.store.state.activeTabId === tabId) return
     captureOutgoingAnchor()
     const transition = activeOwner.dispatch({ type: "activate-tab", tabId, now: Date.now() })
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
   }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
-  const closeTab = useCallback((tabId: string) => {
-    if (activeOwner.store.state.activeTabId === tabId) {
-      captureOutgoingAnchor()
-    }
-    const transition = activeOwner.dispatch({ type: "close-tab", tabId, now: Date.now() })
+  const selectHome = useCallback(() => selectTab(DESKTOP_HOME_ID), [selectTab])
+
+  const closeTab = useCallback((tabId: string, options?: { force?: boolean }) => {
+    if (liveOwner.current !== activeOwner) return
+    if (activeOwner.store.state.activeTabId === tabId) captureOutgoingAnchor()
+    const transition = activeOwner.dispatch({ type: "close-tab", tabId, force: options?.force, now: Date.now() })
     if (transition.shouldCloseWindow) {
+      if (!options?.force && !mayRemoveDesktopPane(desktopSlotId(accountId, DESKTOP_HOME_ID))) return
       void adapter.windowActions.close()
       return
     }
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
-  }, [activeOwner, adapter.windowActions, captureOutgoingAnchor, navigateToTab])
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
+  }, [accountId, activeOwner, adapter.windowActions, captureOutgoingAnchor, navigateToTab])
 
-  const closeActiveTab = useCallback(() => {
-    closeTab(activeOwner.store.state.activeTabId)
+  const closeActiveTab = useCallback((options?: { force?: boolean }) => {
+    closeTab(activeOwner.store.state.activeTabId, options)
   }, [activeOwner, closeTab])
 
   const closeOtherTabs = useCallback((keepTabId: string) => {
-    const transition = activeOwner.dispatch({ type: "close-other-tabs", keepTabId, now: Date.now() })
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
-  }, [activeOwner, navigateToTab])
-
-  const closeTabsToRight = useCallback((fromTabId: string) => {
-    const transition = activeOwner.dispatch({ type: "close-tabs-to-right", fromTabId, now: Date.now() })
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
-  }, [activeOwner, navigateToTab])
-
-  const reopenClosedTab = useCallback(() => {
+    if (liveOwner.current !== activeOwner) return
     captureOutgoingAnchor()
-    const transition = activeOwner.dispatch({ type: "reopen-closed-tab", now: Date.now() })
-    if (transition.capped) {
-      toast("Close or unpin a tab to reopen another")
-      return
-    }
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
+    const transition = activeOwner.dispatch({ type: "close-other-tabs", keepTabId, now: Date.now() })
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
   }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
+  const closeTabsToRight = useCallback((fromTabId: string) => {
+    if (liveOwner.current !== activeOwner) return
+    captureOutgoingAnchor()
+    const transition = activeOwner.dispatch({ type: "close-tabs-to-right", fromTabId, now: Date.now() })
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
+  }, [activeOwner, captureOutgoingAnchor, navigateToTab])
+
+  const reopenClosedTab = useCallback(() => {
+    if (liveOwner.current !== activeOwner) return
+    captureOutgoingAnchor()
+    const transition = activeOwner.dispatch({ type: "reopen-closed-tab", now: Date.now() })
+    if (transition.capped) { toast(cappedTabToastMessage(accountId, activeOwner.store.state.tabs, "reopen")); return }
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
+  }, [accountId, activeOwner, captureOutgoingAnchor, navigateToTab])
+
   const openInTab = useCallback((href: string, options?: { activate?: boolean }) => {
+    if (liveOwner.current !== activeOwner) return false
     const activate = options?.activate ?? false
-    if (activate) captureOutgoingAnchor()
     const hints = resolveHintsForRoute(href, registry)
-    const transition = activeOwner.dispatch({
-      type: "open-tab",
-      pathname: href,
-      hints,
-      activate,
-      now: Date.now(),
-    })
-    if (transition.capped) {
-      toast("Close or unpin a tab to open another")
-      return
+    const target = normalizeTabRouteKey(href, undefined, hints)
+    if (!target) return false
+    const current = activeOwner.store.state
+    const existing = current.tabs.find(tab => tab.routeKey === target.routeKey)
+    const allPinned = current.tabs.length >= DESKTOP_TABS_MAX_COUNT && current.tabs.every(tab => tab.pinned)
+    if (activate && existing?.id !== current.activeTabId && (existing || !allPinned)) captureOutgoingAnchor()
+    const transition = activeOwner.dispatch({ type: "open-tab", pathname: href, hints, activate, now: Date.now() })
+    if (transition.capped) { toast(cappedTabToastMessage(accountId, current.tabs, "open")); return false }
+    const tab = transition.state.tabs.find(item => item.routeKey === target.routeKey)
+    if (!tab) return false
+    const seq = readSeqParam(href)
+    for (const id of queuedSeq.current.keys()) {
+      if (!transition.state.tabs.some(item => item.id === id)) queuedSeq.current.delete(id)
     }
-    if (activate && transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
+    if (activate) {
+      if (current.activeTabId !== tab.id || seq !== undefined || existing?.lastHref !== tab.lastHref) navigateToTab(tab, seq)
+    } else if (seq !== undefined) {
+      queuedSeq.current.set(tab.id, { routeKey: tab.routeKey, seq })
     }
-  }, [activeOwner, captureOutgoingAnchor, navigateToTab, registry])
+    return true
+  }, [accountId, activeOwner, captureOutgoingAnchor, navigateToTab, registry])
 
   const openNewTab = useCallback(() => {
-    const allPinnedAtCap =
-      activeOwner.store.state.tabs.length >= DESKTOP_TABS_MAX_COUNT
-      && activeOwner.store.state.tabs.every((tab) => tab.pinned)
-    if (allPinnedAtCap) {
-      toast("Close or unpin a tab to open another")
-      return
-    }
+    if (liveOwner.current !== activeOwner) return
+    newTabRef.current?.focus({ preventScroll: true })
     openQuickSwitcherForNewTab()
   }, [activeOwner])
 
-  const togglePin = useCallback((tabId: string) => {
-    activeOwner.dispatch({ type: "toggle-pin", tabId })
-  }, [activeOwner])
-
   const activateIndex = useCallback((indexOneBased: number) => {
+    if (liveOwner.current !== activeOwner) return
+    const previous = activeOwner.store.state.activeTabId
     captureOutgoingAnchor()
     const transition = activeOwner.dispatch({ type: "activate-index", indexOneBased, now: Date.now() })
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
+    if (transition.activatedTab && transition.activatedTab.id !== previous) navigateToTab(transition.activatedTab)
   }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
   const cycleTab = useCallback((direction: 1 | -1) => {
+    if (liveOwner.current !== activeOwner) return
     captureOutgoingAnchor()
     const transition = activeOwner.dispatch({ type: "cycle-tab", direction, now: Date.now() })
-    if (transition.activatedTab) {
-      navigateToTab(transition.activatedTab)
-    }
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
   }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
   const promoteWorkDraftTab = useCallback((channelId: string, title?: string) => {
-    const transition = activeOwner.dispatch({
-      type: "promote-work-draft",
-      channelId,
-      title,
-      now: Date.now(),
-    })
-    if (transition.activatedTab) {
-      lastSyncedHrefRef.current = transition.activatedTab.lastHref
+    if (liveOwner.current !== activeOwner) return false
+    const transition = activeOwner.dispatch({ type: "promote-work-draft", channelId, title, now: Date.now() })
+    if (!transition.activatedTab) return false
+    lastSynced.current = { href: transition.activatedTab.lastHref, tabId: transition.activatedTab.id }
+    return true
+  }, [activeOwner])
+
+  const peekSilentRestoreAnchorSeq = useCallback((routeKey: string) => {
+    const pending = silentRestoreRef.current
+    return liveOwner.current === activeOwner && pending?.routeKey === routeKey && pending.tabId === activeOwner.store.state.activeTabId
+      ? pending.anchorSeq : null
+  }, [activeOwner])
+
+  const clearSilentRestoreAnchorSeq = useCallback((routeKey: string) => {
+    if (liveOwner.current === activeOwner && silentRestoreRef.current?.routeKey === routeKey && silentRestoreRef.current.tabId === activeOwner.store.state.activeTabId) {
+      silentRestoreRef.current = null
     }
   }, [activeOwner])
 
-  const peekSilentRestoreAnchorSeq = useCallback((routeKey: string): number | null => {
-    const pending = silentRestoreRef.current
-    return pending && pending.routeKey === routeKey ? pending.anchorSeq : null
-  }, [])
-
-  const clearSilentRestoreAnchorSeq = useCallback((routeKey: string) => {
-    if (silentRestoreRef.current?.routeKey === routeKey) {
-      silentRestoreRef.current = null
-    }
-  }, [])
-
   useEffect(() => {
     if (!enabled) return
-    return adapter.onNativeCloseTabRequest(closeActiveTab)
+    return adapter.onNativeCloseTabRequest(() => { if (!hasOpenBlockingModal()) closeActiveTab() })
   }, [adapter, closeActiveTab, enabled])
 
   const shortcutHandlers = useMemo(() => ({
-    onNewTab: openNewTab,
-    onCloseTab: closeActiveTab,
-    onReopenClosedTab: reopenClosedTab,
-    onActivateIndex: activateIndex,
-    onCycleTab: cycleTab,
+    onNewTab: openNewTab, onCloseTab: closeActiveTab, onReopenClosedTab: reopenClosedTab, onActivateIndex: activateIndex, onCycleTab: cycleTab,
   }), [activateIndex, closeActiveTab, cycleTab, openNewTab, reopenClosedTab])
 
-  useDesktopTabShortcuts({
-    enabled,
-    platform: getNativeDesktopPlatform(),
-    handlers: shortcutHandlers,
-  })
+  useDesktopTabShortcuts({ enabled, platform: getNativeDesktopPlatform(), handlers: shortcutHandlers })
+
+  const focusedSlots = useSelector(
+    activeOwner.store,
+    cur => cur.tabs.map(tab => ({ slotId: desktopSlotId(accountId, tab.id), routeKey: tab.routeKey })),
+    {
+      compare: (a, b) => a.length === b.length && a.every((slot, i) => slot.slotId === b[i]!.slotId && slot.routeKey === b[i]!.routeKey),
+    },
+  )
 
   const bridge: DesktopTabNavigationBridge = useMemo(() => ({
-    openInTab,
-    closeActiveTab,
-    openNewTab,
-    reopenClosedTab,
-    promoteWorkDraftTab,
-    peekSilentRestoreAnchorSeq,
-    clearSilentRestoreAnchorSeq,
-  }), [
-    clearSilentRestoreAnchorSeq,
-    closeActiveTab,
-    openInTab,
-    openNewTab,
-    peekSilentRestoreAnchorSeq,
-    promoteWorkDraftTab,
-    reopenClosedTab,
-  ])
+    accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab,
+    promoteWorkDraftTab, peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq,
+  }), [accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab, promoteWorkDraftTab, peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq])
+
+  const onBridgeChangeRef = useRef(onBridgeChange)
+  useLayoutEffect(() => { onBridgeChangeRef.current = onBridgeChange }, [onBridgeChange])
 
   useEffect(() => {
     if (!onBridgeChange) return
     onBridgeChange(enabled ? bridge : null)
-    return () => {
-      onBridgeChange(null)
-    }
   }, [bridge, enabled, onBridgeChange])
 
-  const canOpenNewTab = !(
-    state.tabs.length >= DESKTOP_TABS_MAX_COUNT
-    && state.tabs.every((tab) => tab.pinned)
-  )
+  useEffect(() => () => { onBridgeChangeRef.current?.(null) }, [])
 
   return {
-    state,
-    bridge,
-    canOpenNewTab,
-    selectTab,
-    closeTab,
-    closeOtherTabs,
-    closeTabsToRight,
-    reopenClosedTab,
-    openNewTab,
-    togglePin,
+    state, bridge, canOpenNewTab: enabled, newTabRef,
+    selectHome, selectTab, closeTab, closeOtherTabs, closeTabsToRight, reopenClosedTab, openNewTab, togglePin,
   }
 }

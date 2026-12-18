@@ -22,6 +22,7 @@ import {
   Users,
   X,
 } from "@/components/icons/lucide"
+import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
@@ -846,6 +847,7 @@ export function QuickSwitcherDialogContent({
       <DialogContent
         data-slot="quick-switcher-dialog"
         data-alook="quick-switcher-dialog"
+        data-new-tab={openInNewTab ? "true" : undefined}
         showCloseButton={false}
         disableContentAnimation
         finalFocus={(closeType) => (
@@ -853,21 +855,27 @@ export function QuickSwitcherDialogContent({
             ? returnFocusRef.current
             : false
         )}
-        overlayClassName={cn("backdrop-blur-none", styles.backdrop)}
+        overlayClassName={cn("backdrop-blur-none", styles.backdrop, openInNewTab && "top-(--app-shell-top)! bg-background! *:data-[slot=app-edge-fade]:hidden")}
         className={cn(
           styles.surface,
-          "top-3 flex translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl border-0 p-0 ring-0 sm:top-[14vh] sm:max-w-140",
+          openInNewTab
+            ? "top-[7vh] flex max-h-[calc(100%-2rem)] translate-y-0 flex-col items-center gap-6 overflow-visible border-0 bg-transparent p-0 shadow-none ring-0 sm:top-[10vh] sm:max-w-140"
+            : "top-3 flex translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl border-0 p-0 ring-0 sm:top-[14vh] sm:max-w-140",
         )}
       >
-        {rendered ? (
-          <ConnectedQuickSwitcherBody
-            workThreadsData={workThreadsQuery.data}
-            onSelectThreads={onSelectThreads}
-            onSelectWorkThread={onSelectWorkThread}
-            openInNewTab={openInNewTab}
-            onClose={() => onOpenChange(false)}
-          />
-        ) : null}
+        {rendered && (openInNewTab ? (
+          <>
+            <div className="flex shrink-0 flex-col items-center gap-2.5 select-none">
+              <AlookLogoMark className="size-11" aria-hidden="true" />
+              <h2 className="text-2xl font-semibold tracking-tight text-foreground" style={{ fontFamily: "var(--font-brand)" }}>New tab</h2>
+            </div>
+            <div data-slot="new-tab-surface" className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl">
+              <ConnectedQuickSwitcherBody workThreadsData={workThreadsQuery.data} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab onClose={() => onOpenChange(false)} />
+            </div>
+          </>
+        ) : (
+          <ConnectedQuickSwitcherBody workThreadsData={workThreadsQuery.data} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={false} onClose={() => onOpenChange(false)} />
+        ))}
       </DialogContent>
     </Dialog>
   )

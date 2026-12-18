@@ -1,5 +1,6 @@
 "use client"
 
+import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { AlertCircle, Lock, Maximize, Minimize, RefreshCw, XIcon } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -27,14 +28,17 @@ export function PageLoadingOverlay({
 export function ArtifactWindowButtons({
   fullscreen, onToggleFullscreen, onClose, closeTooltip, compactClose = false,
 }: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string; compactClose?: boolean }) {
+  const embedded = Boolean(useDesktopPaneItem())
   return (
     <>
       <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.openArtifactFullscreen} tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"} aria-pressed={fullscreen} onClick={onToggleFullscreen} className="hidden size-8 sm:inline-flex">
         {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
       </IconButton>
-      <IconButton type="button" variant="ghost" size="icon-sm" tooltip={closeTooltip} onClick={onClose} className={compactClose ? "size-8" : "size-11 sm:size-8"}>
-        <XIcon className="size-4" />
-      </IconButton>
+      {!embedded && (
+        <IconButton type="button" variant="ghost" size="icon-sm" tooltip={closeTooltip} onClick={onClose} className={compactClose ? "size-8" : "size-11 sm:size-8"}>
+          <XIcon className="size-4" />
+        </IconButton>
+      )}
     </>
   )
 }

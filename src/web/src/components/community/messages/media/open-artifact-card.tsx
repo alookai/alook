@@ -1,5 +1,6 @@
 "use client"
 
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useState } from "react"
 import { preconnect } from "react-dom"
 import { ArrowUpRight, File, FileText, Presentation } from "@/components/icons/lucide"
@@ -18,7 +19,7 @@ import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
-import { preloadOpenArtifactSheet } from "./open-artifact-lazy"
+import { LazyOpenArtifactSheet, preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -129,6 +130,7 @@ export function OpenArtifactCard({
     }
     onPrefetch?.()
   }
+  const openPane = useOpenDesktopPane()
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
     onPrefetch || isNativeMarkdown ? triggerImmediatePrefetch : undefined,
     disabled,
@@ -152,7 +154,16 @@ export function OpenArtifactCard({
       onClick={() => {
         cancelPrefetch()
         triggerImmediatePrefetch()
-        onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)
+        const target = sourceMessageId ? { ...page, sourceMessageId } : page
+        if (openPane && onOpen) {
+          openPane({
+            key: `page:${page.id}`,
+            title: page.title || "Page",
+            icon: isSlides ? "slides" : isDoc ? "doc" : "page",
+            body: close => <LazyOpenArtifactSheet page={target} open loadControl={{ active: true, dismiss: close }}
+              onOpenChange={next => { if (!next) close() }} />,
+          })
+        } else onOpen?.(target)
       }}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
     >

@@ -485,4 +485,32 @@ describe("video attachment", () => {
     view.rerender(<VideoAttachmentBlock attachment={cachedAttachment} />)
     expect(view.container.querySelector("article")?.style.aspectRatio).toBe("640/480")
   })
+
+  it("expands directly to fullscreen dialog even inside a wide DesktopChatPane without opening a side panel", async () => {
+    const { DesktopChatPane } = await import("@/components/community/shell/desktop-tabs/desktop-chat-pane")
+    const resizeCallbacks = new Map<Element, (width: number) => void>()
+    vi.stubGlobal("ResizeObserver", class implements ResizeObserver {
+      constructor(private readonly cb: ResizeObserverCallback) {}
+      observe(target: Element) {
+        resizeCallbacks.set(target, width => this.cb([{ target, contentRect: new DOMRect(0, 0, width, 600) } as ResizeObserverEntry], this))
+      }
+      unobserve(target: Element) { resizeCallbacks.delete(target) }
+      disconnect() {}
+    })
+    const view = render(
+      <DesktopChatPane active enablePane>
+        <VideoAttachmentBlock attachment={attachment} />
+      </DesktopChatPane>,
+    )
+    mounted.push(view)
+    act(() => resizeCallbacks.get(view.container.firstElementChild!)?.(960))
+    const inlineVideo = view.container.querySelector("video")!
+    metadata(inlineVideo)
+    fireEvent.seeked(inlineVideo)
+
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip.mp4" })))
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Expand video" })))
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.querySelector("[data-desktop-side-pane]")).toBeNull()
+  })
 })

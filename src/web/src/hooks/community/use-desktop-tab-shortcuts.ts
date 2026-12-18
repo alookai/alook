@@ -6,7 +6,7 @@ import type { DesktopChromePlatform } from "@/lib/desktop-chrome/types"
 
 const BLOCKING_MODAL_SELECTOR = '[role="dialog"], [role="alertdialog"]'
 
-function hasOpenBlockingModal(): boolean {
+export function hasOpenBlockingModal(): boolean {
   if (typeof document === "undefined") return false
   return document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
 }

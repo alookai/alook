@@ -1,5 +1,7 @@
 "use client"
 
+import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import {
   Children,
   cloneElement,
@@ -40,7 +42,7 @@ import {
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
+import { navigateToChannelRefTarget, parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import {
   buildCodeBlockQuote,
   buildMermaidBlockQuote,
@@ -400,6 +402,7 @@ function ChannelRefMarkdownBlockquote({
 }) {
   const paneNav = useMessagePaneNavigation()
   const ui = useUiHandlers()
+  const openFocused = useFocusedMessageNavigation()
   const resolution = useChannelRefTarget(sourceRef)
   const { target, state, messageSeq } = resolution
   const canJump = state === "ready" && target !== null && messageSeq !== undefined
@@ -412,11 +415,7 @@ function ChannelRefMarkdownBlockquote({
           paneNav.jumpToSeq(messageSeq)
           return
         }
-        if (current.server) {
-          ui.navigate?.(current.server.id, current.channel.id, { seq: messageSeq })
-        } else {
-          ui.navigatePath?.(`/c/me/${current.channel.id}?seq=${messageSeq}`)
-        }
+        navigateToChannelRefTarget(current, messageSeq, ui, paneNav?.channelId, openFocused)
       }
     : undefined
 
@@ -501,6 +500,7 @@ export function MarkdownTableBlock({
   const storageKey = resolveBlockStorageKey(messageId, "table", node, extractCodeText(children))
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey, { defaultExpanded: true })
   const effectiveExpanded = expanded || shareMode
+  const openPane = useOpenDesktopPane()
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyTable } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(
@@ -570,7 +570,9 @@ export function MarkdownTableBlock({
         )}
         <MessageBlockActionButton
           label="View fullscreen"
-          onClick={() => setFullscreenOpen(true)}
+          onClick={() => openPane && storageKey
+            ? openPane({ key: `block:${storageKey}`, title: "Table", icon: "table", body: close => <TableBlockSheet open onOpenChange={next => { if (!next) close() }}>{children}</TableBlockSheet> })
+            : setFullscreenOpen(true)}
         >
           <Maximize2 />
         </MessageBlockActionButton>
@@ -638,6 +640,7 @@ function MarkdownCodeBlock({
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const effectiveExpanded = expanded || shareMode
+  const openPane = useOpenDesktopPane()
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const hasActionHeader = actionsEnabled && !shareMode
@@ -696,7 +699,9 @@ function MarkdownCodeBlock({
         )}
         <MessageBlockActionButton
           label="View fullscreen"
-          onClick={() => setFullscreenOpen(true)}
+          onClick={() => openPane && storageKey
+            ? openPane({ key: `block:${storageKey}`, title: "Code", icon: "code", body: close => <CodeBlockSheet open onOpenChange={next => { if (!next) close() }} code={code} language={language} lineNumbers={lineNumbers} startLine={startLine} /> })
+            : setFullscreenOpen(true)}
         >
           <Maximize2 />
         </MessageBlockActionButton>
@@ -725,88 +730,71 @@ function MarkdownCodeBlock({
   )
 }
 
-function MermaidFullscreenCanvas({
-  svg,
-  onOpenChange,
-  open,
-}: {
-  svg: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const { view, isDefault, canZoomIn, canZoomOut, zoomIn, zoomOut, reset, consumeDragSuppression, handlers } = useDiagramZoom()
+function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: ReturnType<typeof useDiagramZoom>; onBackdropClick?: () => void }) {
   const markup = useMemo(() => ({ __html: svg }), [svg])
+  return (
+    <div
+      role="region" tabIndex={0} draggable={false} data-zoom-scale={zoom.view.scale} data-dragging={zoom.isDragging ? "true" : undefined}
+      aria-label="Mermaid diagram canvas. Use plus and minus to zoom, zero to reset, or drag to pan."
+      className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
+      style={{ touchAction: "none" }}
+      onDragStart={(event) => event.preventDefault()}
+      onClick={onBackdropClick ? (event) => {
+        if (zoom.consumeDragSuppression()) return
+        if (event.target === event.currentTarget) { zoom.reset(); onBackdropClick() }
+      } : undefined}
+      {...zoom.handlers}
+    >
+      <div
+        role="img" aria-label="Mermaid diagram" draggable={false}
+        onDragStart={(event) => event.preventDefault()}
+        className={cn(
+          "flex max-h-full max-w-full items-center justify-center motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:max-h-full [&_svg]:max-w-full [&_svg]:select-none [-webkit-user-drag:none]",
+          zoom.isDragging ? "transition-none" : "transition-transform duration-100 ease-out",
+        )}
+        style={{ transform: `translate3d(${zoom.view.x}px, ${zoom.view.y}px, 0) scale(${zoom.view.scale})` }}
+        dangerouslySetInnerHTML={markup}
+      />
+    </div>
+  )
+}
 
+function MermaidPaneView({ svg }: { svg: string }) {
+  const zoom = useDiagramZoom()
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  return (
+    <div data-streamdown="mermaid-side-panel" className="relative flex size-full min-h-0 flex-1 flex-col bg-background">
+      <div role="toolbar" aria-label="Diagram controls" className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm">
+        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}><MinusIcon className="size-4" /></IconButton>
+        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Reset zoom" disabled={zoom.isDefault} onClick={zoom.reset}><RotateCcwIcon className="size-4" /></IconButton>
+        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}><PlusIcon className="size-4" /></IconButton>
+        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Expand to full screen" onClick={() => setFullscreenOpen(true)}><Maximize2 className="size-4" /></IconButton>
+      </div>
+      <MermaidZoomCanvas svg={svg} zoom={zoom} />
+      <MermaidFullscreenCanvas svg={svg} open={fullscreenOpen} onOpenChange={setFullscreenOpen} />
+    </div>
+  )
+}
+
+function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const zoom = useDiagramZoom()
   return (
     <MessageBlockFullscreenModal
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) reset()
-        onOpenChange(nextOpen)
-      }}
+      onOpenChange={(nextOpen) => { if (!nextOpen) zoom.reset(); onOpenChange(nextOpen) }}
       title="Mermaid diagram"
       blockKind="mermaid"
       toolbarLabel="Diagram controls"
       data-streamdown="mermaid-fullscreen"
-      toolbarControls={
+      toolbarControls={(
         <>
-          <IconButton
-            variant="ghost"
-            size="icon"
-            className="size-10 sm:size-8"
-            tooltip="Zoom out"
-            disabled={!canZoomOut}
-            onClick={zoomOut}
-          >
-            <MinusIcon />
-          </IconButton>
-          <IconButton
-            variant="ghost"
-            size="icon"
-            className="size-10 sm:size-8"
-            tooltip="Reset zoom"
-            disabled={isDefault}
-            onClick={reset}
-          >
-            <RotateCcwIcon />
-          </IconButton>
-          <IconButton
-            variant="ghost"
-            size="icon"
-            className="size-10 sm:size-8"
-            tooltip="Zoom in"
-            disabled={!canZoomIn}
-            onClick={zoomIn}
-          >
-            <PlusIcon />
-          </IconButton>
+          <IconButton variant="ghost" size="icon" className="size-10 sm:size-8" tooltip="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}><MinusIcon /></IconButton>
+          <IconButton variant="ghost" size="icon" className="size-10 sm:size-8" tooltip="Reset zoom" disabled={zoom.isDefault} onClick={zoom.reset}><RotateCcwIcon /></IconButton>
+          <IconButton variant="ghost" size="icon" className="size-10 sm:size-8" tooltip="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}><PlusIcon /></IconButton>
         </>
-      }
+      )}
     >
-      <div
-        role="region"
-        aria-label="Mermaid diagram canvas. Use plus and minus to zoom, zero to reset, or drag to pan."
-        tabIndex={0}
-        data-zoom-scale={view.scale}
-        className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
-        style={{ touchAction: "none" }}
-        onClick={(event) => {
-          if (consumeDragSuppression()) return
-          if (event.target === event.currentTarget) {
-            reset()
-            onOpenChange(false)
-          }
-        }}
-        {...handlers}
-      >
-        <div
-          role="img"
-          aria-label="Mermaid diagram"
-          className="flex max-h-full max-w-full items-center justify-center transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-full [&_svg]:max-w-full"
-          style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
-          dangerouslySetInnerHTML={markup}
-        />
-      </div>
+      <MermaidZoomCanvas svg={svg} zoom={zoom} onBackdropClick={() => onOpenChange(false)} />
     </MessageBlockFullscreenModal>
   )
 }
@@ -819,6 +807,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const { onQuoteBlock } = useMessageBlockActions()
+  const openPane = useOpenDesktopPane()
   const shareMode = useIsShareImage()
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey, { defaultExpanded: true })
   const effectiveExpanded = expanded || shareMode
@@ -869,9 +858,11 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label="View fullscreen"
+          label={openPane ? "Open in side panel" : "View fullscreen"}
           disabled={!svg}
-          onClick={() => setFullscreenOpen(true)}
+          onClick={() => openPane && svg
+            ? openPane({ key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`, title: "Mermaid diagram", icon: "diagram", body: <MermaidPaneView svg={svg} /> })
+            : setFullscreenOpen(true)}
         >
           <Maximize2 />
         </MessageBlockActionButton>

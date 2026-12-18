@@ -438,6 +438,16 @@ describe("useCommunityNavigationController", () => {
     expect(current.navigationPending).toBe(false)
     expect(current.pendingHref).toBeNull()
 
+    const slot = { accountId: "a", tabId: "slot_1" }
+    await act(async () => current.pushDesktopTab("/c/me/dm2?seq=7", slot))
+    expect(current.entryIntent?.href).toBe("/c/me/dm2?seq=7")
+    await act(async () => current.pushDesktopTab("/c/me", slot))
+    expect(pushState).toHaveBeenLastCalledWith({ alookDesktopSlot: slot }, "", "/c/me")
+    expect(current.entryIntent).toBeNull()
+    await act(async () => current.pushDesktopTab("/c/me", null))
+    expect(pushState).toHaveBeenLastCalledWith({}, "", "/c/me")
+    expect(current.navigationPending).toBe(false)
+
     await act(async () => current.push("/settings"))
     expect(mocks.flushSync).toHaveBeenCalledTimes(1)
     expect(mocks.push).toHaveBeenCalledWith("/settings")

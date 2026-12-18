@@ -1,6 +1,10 @@
+import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
+import { DesktopPaneContext } from "@/contexts/community/desktop-pane-context"
+import { ConversationActivityContext } from "@/contexts/view-activity"
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import React from "react"
+import { DesktopSlotContext, DesktopTabsActionsContext } from "@/contexts/community/desktop-tabs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { render as renderBase } from "@/test/react-dom-harness"
@@ -15,10 +19,15 @@ function render(node: React.ReactNode) {
   return renderBase(node, { wrapper: ({ children }) => React.createElement(CommunityTestProvider, { client: navigationOwner.client, registry: navigationOwner.registry, userId: "viewer_1", retainOwner: true }, children) })
 }
 const mocks = vi.hoisted(() => ({
+  preview: undefined as undefined | ((image: import("@/lib/community/models/message").ImagePreview) => void),
+  previewImage: vi.fn(),
+  navigate: vi.fn(),
   push: vi.fn(),
   cancel: vi.fn(),
   close: vi.fn(),
   openThread: undefined as undefined | ((threadId: string) => void),
+  createThread: undefined as undefined | ((messageId: string) => Promise<void>),
+  createThreadAsync: vi.fn(),
   pin: undefined as undefined | ((messageId: string) => void),
   reply: undefined as undefined | ((messageId: string) => void),
   toggleReaction: undefined as undefined | ((messageId: string, emoji: string) => void),
@@ -75,19 +84,25 @@ vi.mock("@/components/ui/sheet-resize-handle", () => ({
 }))
 vi.mock("./message-row", () => ({
   MessageRow: ({
+    onPreviewImage,
     onOpenThread,
+    onCreateThreadId,
     onPinId,
     onReplyId,
     onToggleReactionId,
     onReactId,
   }: {
+    onPreviewImage: typeof mocks.preview
     onOpenThread: (threadId: string) => void
+    onCreateThreadId?: (messageId: string) => Promise<void>
     onPinId?: (messageId: string) => void
     onReplyId?: (messageId: string) => void
     onToggleReactionId?: (messageId: string, emoji: string) => void
     onReactId?: (messageId: string, emoji: string) => void
   }) => {
     mocks.openThread = onOpenThread
+    mocks.createThread = onCreateThreadId
+    mocks.preview = onPreviewImage
     mocks.pin = onPinId
     mocks.reply = onReplyId
     mocks.toggleReaction = onToggleReactionId
@@ -102,12 +117,12 @@ vi.mock("../dividers", () => ({ DateDivider: () => null }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer_1" }),
 }))
-vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(), useUiHandlers: () => ({ cancelPendingNavigation: mocks.cancel }) }))
+vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(), useUiHandlers: () => ({ cancelPendingNavigation: mocks.cancel, previewImage: mocks.previewImage, navigate: mocks.navigate }) }))
 vi.mock("@/hooks/use-hover-capable", () => ({ useHoverCapable: () => true }))
 vi.mock("@/hooks/community/mutations", () => ({
   usePinMessage: () => ({ mutate: mocks.pinMutate }),
   useUnpinMessage: () => ({ mutate: mocks.unpinMutate }),
-  useCreateThread: () => ({ mutateAsync: vi.fn() }),
+  useCreateThread: () => ({ mutateAsync: mocks.createThreadAsync }),
   useToggleMark: () => vi.fn(),
   useToggleReactionApi: () => mocks.toggleReactionApi,
   useAddReactionApi: () => mocks.addReactionApi,
@@ -196,6 +211,8 @@ describe("MessageContextSheet thread navigation", () => {
     await publishCommunityMessages(navigationOwner.client, { channelId: "parent_1", messages: [messageResourceFixture({ id: "message_1", channelId: "parent_1", authorId: "author_1", authorName: "Author" })], profiles: [{ id: "author_1", name: "Author", discriminator: "0042", avatar: null, avatarVersion: 0 }], proof: { token: captureCommunityLiveSnapshotToken(navigationOwner.client) } })
     vi.clearAllMocks()
     mocks.openThread = undefined
+    mocks.createThread = undefined
+    mocks.createThreadAsync.mockReset()
     mocks.pin = undefined
     mocks.reply = undefined
     mocks.canonicalMessages.mockReturnValue(new Map([["message_1", {
@@ -251,6 +268,60 @@ describe("MessageContextSheet thread navigation", () => {
     expect(mocks.canonicalMessages).toHaveBeenCalledWith([])
   })
 
+  describe.each([
+    { type: "channel", serverId: "target_server" },
+    { type: "dm", serverId: undefined },
+  ] as const)("focused context child in $type", ({ type, serverId }) => {
+    function mountFocused(accepted: boolean) {
+      const openInTab = vi.fn().mockReturnValue(accepted)
+      const bridge = {
+        accountId: "viewer_1", openInTab, closeActiveTab: vi.fn(), openNewTab: vi.fn(), reopenClosedTab: vi.fn(),
+        promoteWorkDraftTab: vi.fn(), peekSilentRestoreAnchorSeq: vi.fn(), clearSilentRestoreAnchorSeq: vi.fn(),
+      }
+      const view = render(React.createElement(DesktopTabsActionsContext, { value: bridge },
+        React.createElement(DesktopSlotContext, { value: JSON.stringify(["viewer_1", "focused"]) },
+          React.createElement(MessageContextSheet, {
+            embedded: true, open: true, onOpenChange: mocks.close, channelId: "parent_1",
+            targetSeq: 1, type, serverId, isGroupDm: type === "dm",
+          }))))
+      return { view, openInTab }
+    }
+
+    it("ignores a thread created after the context was closed", async () => {
+      const { view, openInTab } = mountFocused(true)
+      let resolve!: (value: { id: string }) => void
+      mocks.createThreadAsync.mockReturnValue(new Promise(done => { resolve = done }))
+      const completion = mocks.createThread!("message_1")
+      expect(mocks.createThreadAsync).toHaveBeenCalledOnce()
+      view.unmount()
+      await act(async () => { resolve({ id: "late" }); await completion })
+      expect(openInTab).not.toHaveBeenCalled()
+      expect(mocks.push).not.toHaveBeenCalled()
+      expect(mocks.close).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { fresh: false, accepted: false }, { fresh: false, accepted: true },
+      { fresh: true, accepted: false }, { fresh: true, accepted: true },
+    ])("uses the slot action and closes only on acceptance, fresh=$fresh accepted=$accepted", async ({ fresh, accepted }) => {
+      const { openInTab } = mountFocused(accepted)
+      mocks.createThreadAsync.mockResolvedValue({ id: "created" })
+      if (fresh) {
+        await act(async () => { await mocks.createThread!("message_1") })
+        expect(mocks.createThreadAsync).toHaveBeenCalledWith(expect.objectContaining({
+          serverId: serverId ?? null, channelId: "parent_1", messageId: "message_1",
+        }))
+      } else act(() => mocks.openThread!("child_1"))
+      const id = fresh ? "created" : "child_1"
+      const href = type === "channel" ? channelHref(serverId, id) : dmHref(id)
+      expect(openInTab).toHaveBeenCalledExactlyOnceWith(href, { activate: true })
+      expect(mocks.push).not.toHaveBeenCalled()
+      expect(mocks.cancel).not.toHaveBeenCalled()
+      if (accepted) expect(mocks.close).toHaveBeenCalledExactlyOnceWith(false)
+      else expect(mocks.close).not.toHaveBeenCalled()
+    })
+  })
+
   it("opens a rendered channel thread by its flat child id and closes the sheet", () => {
     render(React.createElement(MessageContextSheet, {
       open: true,
@@ -263,6 +334,7 @@ describe("MessageContextSheet thread navigation", () => {
 
     expect(mocks.cancel).toHaveBeenCalledOnce()
     expect(mocks.cancel.mock.invocationCallOrder[0]).toBeLessThan(mocks.push.mock.invocationCallOrder[0]!)
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith(channelHref("target_server", "child_1"))
     expect(mocks.push).toHaveBeenCalledWith("/c/channels/target_server/child_1")
     expect(mocks.close).toHaveBeenCalledWith(false)
   })
@@ -317,6 +389,31 @@ describe("MessageContextSheet thread navigation", () => {
     }))
 
     expect(mocks.setQueryData).not.toHaveBeenCalled()
+  })
+
+  it("keeps context image preview in the original ImageLightbox even inside a DesktopPaneContext", () => {
+    const openPane = vi.fn()
+    render(React.createElement(DesktopPaneContext, { value: openPane },
+      React.createElement(MessageContextSheet, { open: true, onOpenChange: mocks.close, channelId: "parent_1", targetSeq: 1 })))
+    act(() => mocks.preview?.({ attachmentId: "img1", key: "message_1:0", name: "photo.png", originalUrl: "/original" }))
+    expect(openPane).not.toHaveBeenCalled()
+    expect(mocks.previewImage).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "img1", originalUrl: "/original" }))
+  })
+
+  it("focused source cannot replace a newer active document on delayed Pin success", () => {
+    const onOpenPinned = vi.fn()
+    const sheet = (active: boolean) => React.createElement(DesktopSlotContext, { value: "focused" },
+      React.createElement(ConversationActivityContext, { value: active },
+        React.createElement(MessageContextSheet, {
+          open: true, onOpenChange: mocks.close, channelId: "parent_1", targetSeq: 1, canManagePins: true, onOpenPinned,
+        })))
+    const view = render(sheet(true))
+    act(() => mocks.pin?.("message_1"))
+    const options = mocks.pinMutate.mock.calls.at(-1)?.[1]
+    view.rerender(sheet(false))
+    act(() => options.onSuccess())
+    expect(onOpenPinned).not.toHaveBeenCalled()
+    expect(mocks.close).not.toHaveBeenCalled()
   })
 
   it("exposes preview Pin only to managers and opens pinned only after success", () => {
@@ -378,5 +475,54 @@ describe("MessageContextSheet thread navigation", () => {
     act(() => options.onSuccess())
     expect(mocks.close).not.toHaveBeenCalled()
     expect(onOpenPinned).not.toHaveBeenCalled()
+  })
+
+  it("dispatches pendingReply and navigates back when replying from a side-panel MessageContext after switching channels", async () => {
+    const { LazyMessageContextSheet, preloadMessageContextSheet } = await import("./message-context-sheet-lazy")
+    const { DesktopPaneTabs } = await import("@/components/community/shell/desktop-tabs/desktop-chat-pane")
+    await preloadMessageContextSheet()
+    mocks.navigate.mockClear()
+    navigationOwner.runtime.ui.actions.setCurrentChannelId("other_channel")
+
+    const opened: import("@/contexts/community/desktop-pane-context").DesktopPaneContent[] = []
+    const onReply = vi.fn()
+    const onOpenPinned = vi.fn()
+    const onOpenChange = vi.fn()
+    const view = render(React.createElement(DesktopPaneContext, { value: item => opened.push(item) },
+      React.createElement(LazyMessageContextSheet, {
+        open: true,
+        onOpenChange,
+        channelId: "parent_1",
+        serverId: "target_server",
+        targetSeq: 1,
+        canManagePins: true,
+        onReply,
+        onOpenPinned,
+      })))
+    expect(opened).toHaveLength(1)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    const closePane = vi.fn()
+    view.rerender(React.createElement(DesktopPaneTabs, {
+      items: opened,
+      active: opened[0]!.key,
+      select: vi.fn(),
+      close: closePane,
+      guard: () => vi.fn(),
+    }))
+    await waitFor(() => expect(mocks.reply).toBeTypeOf("function"))
+
+    act(() => mocks.pin?.("message_1"))
+    act(() => mocks.pinMutate.mock.calls.at(-1)?.[1].onSuccess())
+    expect(onOpenPinned).not.toHaveBeenCalled()
+
+    act(() => mocks.reply?.("message_1"))
+    expect(onReply).not.toHaveBeenCalled()
+    expect(navigationOwner.runtime.ui.get().pendingReply).toMatchObject({
+      channelId: "parent_1",
+      target: { id: "message_1" },
+    })
+    expect(mocks.navigate).toHaveBeenCalledWith("target_server", "parent_1")
+    expect(closePane).toHaveBeenCalledWith(opened[0]!.key)
   })
 })

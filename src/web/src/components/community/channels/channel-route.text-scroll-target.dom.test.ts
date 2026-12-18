@@ -6,7 +6,6 @@ import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as render, renderCommunityHook } from "@/test/community-owner-harness"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { ChannelRoute } from "./channel-route"
-import { ThreadSplitView } from "./thread-split-view"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 import { ForumChannelSurface } from "./forum/forum-channel-surface"
 import { MessageList } from "../messages/list/message-list"
@@ -30,10 +29,6 @@ const {
   mockOpenerGate,
   mockForumOpener,
   mockSearchParams,
-  mockSplitMode,
-  mockSplitContainerRef,
-  mockUseThreadSplitMode,
-  mockSplitParentSurface,
   mockCommitLastCommunityRoute,
   mockSetLastChannel,
   mockClearLastChannel,
@@ -57,10 +52,6 @@ const {
   mockOpenerGate: vi.fn(() => null),
   mockForumOpener: { data: null as null | { content: string }, isLoading: false, isError: false, isSuccess: false, error: null as Error | null, isFetching: false, refetch: vi.fn(() => Promise.resolve()) },
   mockSearchParams: { value: "seq=42&keep=1" },
-  mockSplitMode: { value: "full" as "pending" | "split" | "full" },
-  mockSplitContainerRef: vi.fn(),
-  mockUseThreadSplitMode: vi.fn<typeof import("@/hooks/community/use-thread-split-mode").useThreadSplitMode>(),
-  mockSplitParentSurface: vi.fn((_props: Record<string, unknown>): React.ReactNode => null),
   mockCommitLastCommunityRoute: vi.fn(),
   mockSetLastChannel: vi.fn(),
   mockClearLastChannel: vi.fn(),
@@ -196,7 +187,6 @@ vi.mock("@/components/community/channels/forum/forum-channel-surface", () => ({
 }))
 vi.mock("../shell/community-me-routes-bundle", async () => ({
   ForumChannelSurface: (await import("@/components/community/channels/forum/forum-channel-surface")).ForumChannelSurface,
-  ThreadSplitParentSurface: mockSplitParentSurface,
 }))
 beforeAll(async () => {
   await import("../shell/community-me-routes-bundle")
@@ -254,68 +244,6 @@ vi.mock("@/hooks/community/use-channel-route-model", () => ({
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({
   useNativeSystemNotificationConversationDismissal: (...args: unknown[]) =>
     mockDismissConversation(...args),
-}))
-vi.mock("@/hooks/community/use-thread-split-mode", () => ({
-  useThreadSplitMode: (options: Parameters<typeof mockUseThreadSplitMode>[0]) =>
-    mockUseThreadSplitMode(options) ?? { modeMarkerRef: mockSplitContainerRef, mode: mockSplitMode.value },
-}))
-vi.mock("@/components/community/channels/thread-split-parent-surface", () => ({
-  ThreadSplitParentSurface: mockSplitParentSurface,
-}))
-vi.mock("@/components/community/channels/thread-split-view", () => ({
-  ThreadSplitView: vi.fn(({
-    split,
-    layoutPending = false,
-    parent,
-    thread,
-    conversationSubtype,
-    resolvingParent,
-    modeMarkerRef,
-    parentReadPaused = false,
-    onResumeParentRead,
-  }: {
-    split: boolean
-    layoutPending?: boolean
-    parent: React.ReactNode
-    thread: React.ReactNode
-    conversationSubtype?: string
-    resolvingParent?: boolean
-    modeMarkerRef?: React.RefCallback<HTMLElement>
-    parentReadPaused?: boolean
-    onResumeParentRead?: () => void
-  }) => {
-    const hasPrimaryParent = conversationSubtype !== "thread" && !split && !layoutPending && parent != null && thread == null
-    const resumeParentRead = split && parentReadPaused ? onResumeParentRead : undefined
-    return React.createElement(
-      "main",
-      {
-        "data-testid": conversationSubtype === "thread" ? "community-thread-split" : undefined,
-        "data-layout": layoutPending || resolvingParent ? "pending" : split ? "split" : "full",
-        "data-layout-pending": layoutPending || undefined,
-        "data-community-conversation-subtype": conversationSubtype === "unknown" ? undefined : conversationSubtype,
-      },
-      React.createElement("span", { ref: modeMarkerRef, "data-testid": "split-mode-marker" }),
-      resolvingParent && React.createElement("main", { "aria-label": "Resolving conversation", "data-community-conversation-subtype": "unknown" }),
-      (split || layoutPending || hasPrimaryParent) && React.createElement(
-        "section",
-        {
-          "data-testid": split || layoutPending ? "community-thread-split-parent" : undefined,
-          "data-thread-parent": split || layoutPending ? "" : undefined,
-          "data-read-observation-paused": split && parentReadPaused ? true : undefined,
-          onPointerDownCapture: resumeParentRead,
-          onWheelCapture: resumeParentRead,
-          onKeyDownCapture: resumeParentRead,
-          inert: !split && !hasPrimaryParent,
-        },
-        parent,
-      ),
-      !hasPrimaryParent && React.createElement(
-        "section",
-        { "data-testid": conversationSubtype === "thread" ? "community-thread-split-panel" : undefined },
-        thread,
-      ),
-    )
-  }),
 }))
 vi.mock("@/hooks/community/use-forum-opener-hint", () => ({
   useForumOpenerHint: () => mockForumOpener,
@@ -470,21 +398,6 @@ function configureThreadRoute() {
   }]
 }
 
-async function observeSecondary() {
-  const ws = await import("@/hooks/community/use-community-ws")
-  vi.spyOn(ws, "communityWsClaimSecondaryChannel").mockImplementation((...args) => mockClaimSecondary(...args))
-  vi.spyOn(ws, "communityWsReleaseSecondaryChannel").mockImplementation((...args) => mockReleaseSecondary(...args))
-}
-
-function useMockParentIdentity(props: Record<string, unknown>) {
-  const channelId = (props.channel as { id: string }).id
-  const onIdentity = props.onIdentity as (id: string, confirmed: boolean) => void
-  React.useLayoutEffect(() => {
-    onIdentity(channelId, true)
-    return () => onIdentity(channelId, false)
-  }, [channelId, onIdentity])
-}
-
 describe("ChannelRoute message surface ownership", () => {
   beforeEach(() => {
     vi.mocked(useChannelRouteModel).mockImplementation(() => mockRouteModel)
@@ -501,14 +414,9 @@ describe("ChannelRoute message surface ownership", () => {
     Object.assign(mockForumOpener, { data: null, isLoading: false, isError: false, isSuccess: false, error: null, isFetching: false })
     mockForumOpener.refetch.mockClear()
     mockSearchParams.value = "seq=42&keep=1"
-    mockSplitMode.value = "full"
-    mockSplitContainerRef.mockClear()
-    mockUseThreadSplitMode.mockReset()
     mockClaimSecondary.mockClear()
     mockReleaseSecondary.mockClear()
     mockUseChannelMetadata.mockClear()
-    mockSplitParentSurface.mockReset()
-    mockSplitParentSurface.mockImplementation((props) => { useMockParentIdentity(props); return null })
     mockBreakpoint.value = "desktop"
     mockHeaderServerNavigate.current = undefined
     mockHeaderParentNavigate.current = undefined
@@ -600,7 +508,6 @@ describe("ChannelRoute message surface ownership", () => {
     "unhydrated",
     "pending",
     "denied",
-    "resolving parent",
   ] as const)("qualifies role display separately from member reads for %s", async (boundary) => {
     Object.assign(mockRouteModel, { isForum: true, channel: { id: "channel_1", name: "Forum", type: "forum" }, skeletonSubtype: "forum", layoutHint: { subtype: "forum", parentChannelId: null, parentSubtype: "unknown" } })
     mockBreakpoint.value = "mobile"
@@ -619,14 +526,6 @@ describe("ChannelRoute message surface ownership", () => {
     if (boundary === "forward thread") {
       mockNavigation.entryIntent = { href: "/c/channels/server_1/channel_1" }
       configureThreadRoute()
-      mockedUseChannelMessageFeed.mockReturnValue(feed())
-    }
-    if (boundary === "resolving parent") {
-      mockBreakpoint.value = "desktop"
-      mockSplitMode.value = "split"
-      configureThreadRoute()
-      mockSplitParentSurface.mockImplementation(() => null)
-      mockRouteModel.routeLifecycle = "pending"
       mockedUseChannelMessageFeed.mockReturnValue(feed())
     }
     mockMemberViewModel.canShowLeaveChannel = true
@@ -704,84 +603,12 @@ describe("ChannelRoute message surface ownership", () => {
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
   })
 
-  it("keeps the actual server-layout parent through pending B, superseding C and C commit", () => {
-    configureThreadRoute()
-    mockSplitMode.value = "split"
-    mockSearchParams.value = "seq=10&inboxThreadOpener=nonceA"
-    mockedUseChannelMessageFeed.mockReturnValue(feed({ anchorInCache: true }))
-    mockSplitParentSurface.mockImplementation((props) => {
-      useMockParentIdentity(props)
-      const { onOpenChild } = props
-      return React.createElement("div", null,
-      React.createElement("input", { "data-testid": "parent-draft", defaultValue: "" }),
-      React.createElement("div", { "data-testid": "parent-scroll" }, "Parent"),
-      React.createElement("button", { onClick: () => (onOpenChild as (id: string) => void)("channel_2") }, "Open B"),
-    ) })
-    const node = () => React.createElement(ServerLayout, null)
-    const renderer = render(node())
-    const outer = renderer.container.firstElementChild
-    const parent = screen.getByTestId("community-thread-split-parent")
-    const draft = screen.getByTestId("parent-draft") as HTMLInputElement
-    const scroll = screen.getByTestId("parent-scroll")
-    draft.value = "Parent draft"
-    scroll.scrollTop = 120
-    fireEvent.click(screen.getByRole("button", { name: "Open B" }))
-    expect(mockNavigation.push).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/channel_2", { scroll: false })
-    mockNavigation.navigationPending = true
-    mockNavigation.pendingHref = "/c/channels/server_1/channel_2?seq=20&inboxThreadOpener=nonceB"
-    Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending" })
-    mockCurrentChannelId.value = "channel_2"
-    mockedUseChannelMessageFeed.mockClear()
-    mockOpenerGate.mockClear()
-    renderer.rerender(node())
-    expect(screen.getByTestId("community-thread-split-parent")).toBe(parent)
-    expect(screen.getByTestId("parent-draft")).toBe(draft)
-    expect(draft.value).toBe("Parent draft")
-    expect(scroll.scrollTop).toBe(120)
-    expect(screen.getByTestId("community-thread-split-panel").querySelector("[data-message-list-skeleton]")).not.toBeNull()
-    expect(renderer.container.querySelector('[data-channel-id="channel_1"]')).toBeNull()
-    expect(mockOpenerGate).not.toHaveBeenCalled()
-    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalled()
-    mockNavigation.pendingHref = "/c/channels/server_1/channel_3?seq=30&inboxThreadOpener=nonceC"
-    mockCurrentChannelId.value = "channel_3"
-    renderer.rerender(node())
-    expect(screen.getByTestId("parent-draft")).toBe(draft)
-    configureThreadRoute()
-    mockRouteModel.currentChannelMeta!.id = "channel_3"
-    Object.assign(mockRouteModel, { routeHydrated: true, routeLifecycle: "ready" })
-    renderer.rerender(node())
-    expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({ childChannelId: "channel_3", lifecycle: "pending" }))
-    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_3", anchorSeq: 30}))
-    mockOpenerGate.mockClear()
-    mockPathname.value = "/c/channels/server_1/channel_3"
-    mockSearchParams.value = "seq=30&inboxThreadOpener=nonceC"
-    renderer.rerender(node())
-    expect(renderer.container.firstElementChild).toBe(outer)
-    expect(screen.getByTestId("community-thread-split-parent")).toBe(parent)
-    expect(mockSplitContainerRef).toHaveBeenCalledTimes(1)
-    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "channel_3", anchorSeq: 30,
-    }))
-    expect(mockOpenerGate).toHaveBeenCalledExactlyOnceWith({
-      serverId: "server_1", childChannelId: "channel_3", parentChannelId: "parent_1",
-      openerMessageId: "opener_1", lifecycle: "ready",
-    })
-    expect(mockRouter.replace).not.toHaveBeenCalledWith(expect.stringContaining("mA"), expect.anything())
-    renderer.unmount()
-  })
-
   it("retires a cancelled target and consumes each Back/Forward child and query together", () => {
     configureThreadRoute()
-    mockSplitMode.value = "split"
     mockSearchParams.value = "seq=10&inboxThreadOpener=nonceA"
     mockedUseChannelMessageFeed.mockReturnValue(feed({ anchorInCache: true }))
-    mockSplitParentSurface.mockImplementation((props) => { useMockParentIdentity(props); return React.createElement("input", {
-      "data-testid": "parent-draft", defaultValue: "",
-    }) })
     const node = () => React.createElement(ServerLayout, null)
     const renderer = render(node())
-    const draft = screen.getByTestId("parent-draft") as HTMLInputElement
-    draft.value = "Retained parent draft"
     mockNavigation.navigationPending = true
     mockNavigation.pendingHref = "/c/channels/server_1/channel_2?seq=99&inboxThreadOpener=cancelled"
     mockCurrentChannelId.value = "channel_2"
@@ -810,52 +637,20 @@ describe("ChannelRoute message surface ownership", () => {
       expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({
         channelId: child, anchorSeq,
       }))
-      expect(screen.getByTestId("parent-draft")).toBe(draft)
-      expect(draft.value).toBe("Retained parent draft")
       expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({ childChannelId: child }))
     }
     expect(mockedUseChannelMessageFeed).not.toHaveBeenCalledWith(expect.objectContaining({ anchorSeq: 99 }))
     renderer.unmount()
   })
 
-  it.each(["parent", "server", "account"] as const)("retires the actual parent frame when the %s scope changes", (scope) => {
-    configureThreadRoute()
-    mockSearchParams.value = ""
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    mockSplitParentSurface.mockImplementation((props) => { useMockParentIdentity(props); return React.createElement("input", {
-      "data-testid": "parent-draft", defaultValue: "",
-    }) })
-    const node = () => React.createElement(ServerLayout, null)
-    const renderer = render(node())
-    const draft = screen.getByTestId("parent-draft") as HTMLInputElement
-    draft.value = "Old scope draft"
-    if (scope === "parent") {
-      mockRouteModel.layoutHint.parentChannelId = "parent_2"
-      mockRouteModel.currentChannelMeta!.parentChannelId = "parent_2"
-      mockRouteModel.server.categories = [{ channels: [{ id: "parent_2", name: "other", type: "text" }] }]
-    } else if (scope === "server") {
-      mockPathname.value = "/c/channels/server_2/channel_1"
-      mockRouteModel.server.id = "server_2"
-    } else mockViewerId.value = "viewer_2"
-    renderer.rerender(node())
-    const nextDraft = screen.getByTestId("parent-draft") as HTMLInputElement
-    expect(nextDraft).not.toBe(draft)
-    expect(draft.isConnected).toBe(false)
-    expect(nextDraft.value).toBe("")
-    renderer.unmount()
-  })
-
-  it("uses pending full and seq parameters without entering the old committed opener gate", () => {
+  it("uses pending seq parameters without entering the old committed opener gate", () => {
     configureThreadRoute()
     mockSearchParams.value = "seq=5&inboxThreadOpener=old"
-    mockSplitMode.value = "full"
     const renderer = render(React.createElement(ChannelRoute, {
       serverParam: "server_1", channelId: "channel_1",
-      targetHref: "/c/channels/server_1/channel_1?threadView=full&seq=12&inboxThreadOpener=new",
+      targetHref: "/c/channels/server_1/channel_1?seq=12&inboxThreadOpener=new",
       routeCommitted: false,
     }))
-    expect(mockUseThreadSplitMode).toHaveBeenLastCalledWith({ breakpoint: "desktop", enabled: true, forceFullscreen: true })
     expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({lifecycle: "pending"}))
     expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_1", anchorSeq: 12}))
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
@@ -864,136 +659,11 @@ describe("ChannelRoute message surface ownership", () => {
     renderer.unmount()
   })
 
-  it("shows the cached split parent without admitting member/subscription effects before commit", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    configureThreadRoute()
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    mockSplitParentSurface.mockImplementation(props => React.createElement(ThreadSplitParentSurface, props as never))
-    const node = (routeCommitted: boolean) => React.createElement(ChannelRoute, {serverParam: "server_1", channelId: "channel_1", routeCommitted})
-    const renderer = render(node(false))
-    await act(async () => {})
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1"}))
-    expect(mockClaimSecondary).not.toHaveBeenCalled()
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1", accessAllowed: false}))
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1", roleDisplayAllowed: true}))
-    renderer.rerender(node(true))
-    expect(mockClaimSecondary).toHaveBeenLastCalledWith(expect.anything(), expect.any(Symbol), "parent_1")
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1", accessAllowed: true}))
-    mockedUseChannelMemberViewModel.mockClear()
-    renderer.rerender(node(false))
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1", accessAllowed: false, roleDisplayAllowed: true}))
-    mockedUseChannelMemberViewModel.mockClear()
-    renderer.rerender(node(true))
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1", accessAllowed: true, roleDisplayAllowed: true}))
-  })
-
-  it("forwards canShowLeaveChannel from ThreadSplitParentSurface to private forum parents while inactive", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    const shared = await import("@alook/shared")
-    const isForumSpy = vi.spyOn(shared, "isForum").mockImplementation((type) => type === "forum")
-    try {
-      configureThreadRoute()
-      mockRouteModel.parent = { id: "parent_1", name: "secret-forum", type: "forum" } as never
-      mockRouteModel.server.categories = [{
-        channels: [{ id: "parent_1", name: "secret-forum", type: "forum" }],
-      }]
-      mockMemberViewModel.canShowLeaveChannel = true
-      mockSplitMode.value = "split"
-      mockedUseChannelMessageFeed.mockReturnValue(feed())
-      mockSplitParentSurface.mockImplementation(props => React.createElement(ThreadSplitParentSurface, props as never))
-      const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1", routeCommitted: false }))
-      await act(async () => {})
-      expect(mockedForumChannelSurface).toHaveBeenCalledWith(
-        expect.objectContaining({
-          channelId: "parent_1",
-          canShowLeaveChannel: true,
-          onLeaveChannel: undefined,
-          embedded: true,
-        }),
-        undefined,
-      )
-      renderer.unmount()
-    } finally {
-      isForumSpy.mockRestore()
-    }
-  })
-
-  it("lets the real parent surface read independently and retires it when its own proof is lost", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    configureThreadRoute()
-    Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending" })
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    const node = () => React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" })
-    const renderer = render(node())
-    expect(mockUseChannelMetadata).toHaveBeenCalledWith("server_1", "parent_1")
-    const [runtime, owner] = mockClaimSecondary.mock.calls.at(-1)!
-    expect(mockClaimSecondary).toHaveBeenCalledWith(runtime, expect.any(Symbol), "parent_1")
-    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({ channelId: "parent_1" }))
-    expect(mockedUseChannelMessageFeed.mock.calls.every(([options]) => options.channelId === "parent_1")).toBe(true)
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_1", accessAllowed: true }))
-    mockedUseChannelMessageFeed.mockClear()
-    mockedUseChannelMemberViewModel.mockClear()
-    mockParentMetadata.canRead = false
-    mockParentMetadata.status = "denied"
-    renderer.rerender(node())
-    expect(screen.getByTestId("community-thread-split-parent").querySelector("[data-message-list-skeleton]")).not.toBeNull()
-    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalled()
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_1", accessAllowed: false }))
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_1", roleDisplayAllowed: false }))
-    expect(mockUseThreadSplitMode).toHaveBeenLastCalledWith({ breakpoint: "desktop", enabled: true, forceFullscreen: false })
-    expect(mockReleaseSecondary).toHaveBeenLastCalledWith(runtime, owner)
-    expect(screen.queryByLabelText("Resolving conversation")).not.toBeInTheDocument()
-    mockParentMetadata.canRead = true
-    mockParentMetadata.status = "readable"
-    renderer.rerender(node())
-    expect(mockClaimSecondary).toHaveBeenLastCalledWith(runtime, owner, "parent_1")
-    mockUseChannelMetadata.mockClear()
-    mockSplitMode.value = "full"
-    renderer.rerender(node())
-    expect(mockUseChannelMetadata).not.toHaveBeenCalled()
-    expect(mockReleaseSecondary).toHaveBeenLastCalledWith(runtime, owner)
-    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-    renderer.unmount()
-  })
-
-  it("keeps the real parent owner for a same-parent child and replaces it only for a changed parent", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    configureThreadRoute()
-    Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending" })
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    const [runtime, owner] = mockClaimSecondary.mock.calls.at(-1)!
-    renderer.rerender(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_2" }))
-    expect(mockClaimSecondary).toHaveBeenCalledOnce()
-    expect(mockReleaseSecondary).not.toHaveBeenCalled()
-    mockRouteModel.server.categories = [{ channels: [{ id: "parent_2", name: "other", type: "text" }] }]
-    mockRouteModel.layoutHint = { subtype: "thread", parentChannelId: "parent_2", parentSubtype: "text" }
-    renderer.rerender(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_2" }))
-    expect(mockReleaseSecondary).toHaveBeenCalledWith(runtime, owner)
-    const [, nextOwner, parentId] = mockClaimSecondary.mock.calls.at(-1)!
-    expect(nextOwner).not.toBe(owner)
-    expect(parentId).toBe("parent_2")
-    mockRouteModel.layoutHint = { subtype: "thread", parentChannelId: null, parentSubtype: "unknown" }
-    renderer.rerender(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_2" }))
-    expect(mockReleaseSecondary).toHaveBeenLastCalledWith(runtime, nextOwner)
-    renderer.unmount()
-  })
-
   it("keeps one cold loading target when mobile adopts its Drawer container", () => {
     configureThreadRoute()
     Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending",
       layoutHint: { subtype: "thread", parentChannelId: null, parentSubtype: "unknown" } })
     mockBreakpoint.value = "unknown"
-    mockSplitMode.value = "pending"
     const props = { serverParam: "server_1", channelId: "channel_1" }
     const renderer = render(React.createElement(ChannelRoute, props))
     const pane = screen.getByTestId("community-thread-split-panel")
@@ -1002,7 +672,6 @@ describe("ChannelRoute message surface ownership", () => {
     expect(renderer.container.querySelector('[data-community-conversation-subtype="unknown"]')).toBeNull()
     mockRouteModel.layoutHint = { subtype: "thread", parentChannelId: "parent_1", parentSubtype: "text" }
     mockBreakpoint.value = "mobile"
-    mockSplitMode.value = "full"
     renderer.rerender(React.createElement(ChannelRoute, props))
     const mobilePane = screen.getByTestId("community-thread-split-panel")
     expect(mobilePane.closest('[data-slot="mobile-page"]')).not.toBeNull()
@@ -1014,177 +683,8 @@ describe("ChannelRoute message surface ownership", () => {
     renderer.unmount()
   })
 
-  it("keeps a qualified changed-parent child readable while its parent verifies independently", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    configureThreadRoute()
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    const outer = renderer.container.firstElementChild
-    const right = screen.getByTestId("community-thread-split-panel")
-    mockRouteModel.server.categories = [{ channels: [{ id: "parent_2", name: "other", type: "text" }] }]
-    mockRouteModel.currentChannelMeta!.id = "channel_2"
-    mockRouteModel.currentChannelMeta!.parentChannelId = "parent_2"
-    mockRouteModel.layoutHint = { subtype: "thread", parentChannelId: "parent_2", parentSubtype: "text" }
-    mockCurrentChannelId.value = "channel_2"
-    Object.assign(mockParentMetadata, { identityKnown: false, canRead: false, status: "pending" })
-    mockedUseChannelMessageFeed.mockClear()
-    renderer.rerender(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_2" }))
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "split")
-    expect(screen.queryByLabelText("Resolving conversation")).not.toBeInTheDocument()
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_2" }))
-    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_2" }))
-    expect(mockUseChannelMetadata).toHaveBeenLastCalledWith("server_1", "parent_2")
-    mockParentMetadata.identityKnown = true
-    renderer.rerender(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_2" }))
-    expect(renderer.container.firstElementChild).toBe(outer)
-    expect(screen.getByTestId("community-thread-split-panel")).toBe(right)
-    expect(screen.queryByLabelText("Resolving conversation")).not.toBeInTheDocument()
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "split")
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_2" }))
-    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_2" }))
-    renderer.unmount()
-  })
-
-  it.each(["pending", "denied"])("never claims an initially %s parent", async (status) => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    configureThreadRoute()
-    Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending" })
-    Object.assign(mockParentMetadata, { canRead: false, status })
-    mockSplitMode.value = "split"
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    expect(mockClaimSecondary).not.toHaveBeenCalled()
-    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalled()
-    expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_1", accessAllowed: false }))
-    renderer.unmount()
-  })
-
-  it.each(["server", "account"] as const)("releases the real parent owner on %s scope change and unmount", async (scope) => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    configureThreadRoute()
-    Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending" })
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    const [runtime, owner] = mockClaimSecondary.mock.calls.at(-1)!
-    if (scope === "server") mockRouteModel.server.id = "server_2"
-    else mockViewerId.value = "viewer_2"
-    renderer.rerender(React.createElement(ChannelRoute, { serverParam: mockRouteModel.server.id, channelId: "channel_1" }))
-    expect(mockReleaseSecondary).toHaveBeenCalledWith(runtime, owner)
-    const [, nextOwner] = mockClaimSecondary.mock.calls.at(-1)!
-    expect(nextOwner).not.toBe(owner)
-    renderer.unmount()
-    expect(mockReleaseSecondary).toHaveBeenLastCalledWith(runtime, nextOwner)
-  })
-
-  it("does not load a mobile parent underlay or keep its owner through narrow desktop", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    configureThreadRoute()
-    mockBreakpoint.value = "mobile"
-    mockSplitMode.value = "full"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    const node = () => React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" })
-    const renderer = render(node())
-    for (const breakpoint of ["mobile", "desktop", "mobile"] as const) {
-      mockBreakpoint.value = breakpoint
-      renderer.rerender(node())
-      expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-      expect(mockUseChannelMetadata).not.toHaveBeenCalled()
-      expect(mockClaimSecondary).not.toHaveBeenCalled()
-    }
-    mockBreakpoint.value = "desktop"
-    mockSplitMode.value = "split"
-    renderer.rerender(node())
-    expect(screen.getByTestId("community-thread-split-parent")).toBeInTheDocument()
-    const [runtime, owner] = mockClaimSecondary.mock.calls.at(-1)!
-    mockBreakpoint.value = "mobile"
-    mockSplitMode.value = "full"
-    renderer.rerender(node())
-    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-    expect(mockReleaseSecondary).toHaveBeenCalledWith(runtime, owner)
-    renderer.unmount()
-  })
-
-  it("starts no transient parent resources through mobile and desktop CSS mode transitions", async () => {
-    await observeSecondary()
-    const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    const { useThreadSplitMode } = await vi.importActual<typeof import("@/hooks/community/use-thread-split-mode")>("@/hooks/community/use-thread-split-mode")
-    const modes: string[] = []
-    mockUseThreadSplitMode.mockImplementation(function useMeasuredMode(options) {
-      const result = useThreadSplitMode(options)
-      modes.push(result.mode)
-      return result
-    })
-    let cssMode = "full"
-    const computed = window.getComputedStyle.bind(window)
-    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
-      const style = computed(element, pseudo)
-      return element.getAttribute("data-testid") === "split-mode-marker"
-        ? Object.assign(Object.create(style), { getPropertyValue: (property: string) => property === "--thread-split-mode" ? cssMode : style.getPropertyValue(property) })
-        : style
-    })
-    vi.stubGlobal("ResizeObserver", undefined)
-    mockSplitParentSurface.mockImplementation((props) => React.createElement(ThreadSplitParentSurface, props as never))
-    configureThreadRoute()
-    mockBreakpoint.value = "mobile"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    const node = () => React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" })
-    const renderer = render(node())
-    const outer = renderer.container.firstElementChild
-    const panel = screen.getByTestId("community-thread-split-panel")
-    const header = panel.querySelector('[data-header-kind="thread"]')
-    const composer = panel.querySelector<HTMLTextAreaElement>('[data-draft-key="server_1/channel_1"]')!
-    expect(header).not.toBeNull()
-    expect(composer).not.toBeNull()
-    fireEvent.change(composer, { target: { value: "Keep this draft" } })
-    for (const breakpoint of ["desktop", "mobile", "desktop"] as const) {
-      mockBreakpoint.value = breakpoint
-      cssMode = "full"
-      renderer.rerender(node())
-      expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "full")
-      expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-      expect({
-        parentRenders: mockSplitParentSurface.mock.calls.length,
-        metadataReads: mockUseChannelMetadata.mock.calls.length,
-        secondaryClaims: mockClaimSecondary.mock.calls.length,
-        parentFeeds: mockedUseChannelMessageFeed.mock.calls.filter(([options]) => options.channelId === "parent_1").length,
-      }).toEqual({ parentRenders: 0, metadataReads: 0, secondaryClaims: 0, parentFeeds: 0 })
-      expect(renderer.container.firstElementChild).toBe(outer)
-      expect(screen.getByTestId("community-thread-split-panel")).toBe(panel)
-      expect(panel.querySelector('[data-header-kind="thread"]')).toBe(header)
-      expect(panel.querySelector('[data-draft-key="server_1/channel_1"]')).toBe(composer)
-      expect(composer).toHaveValue("Keep this draft")
-    }
-    expect(modes).toContain("pending")
-    cssMode = "split"
-    act(() => window.dispatchEvent(new Event("resize")))
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "split")
-    expect(mockUseChannelMetadata).toHaveBeenCalled()
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "parent_1" }))
-    const [runtime, owner] = mockClaimSecondary.mock.calls.at(-1)!
-    expect(owner).toBeDefined()
-    mockBreakpoint.value = "mobile"
-    cssMode = "full"
-    renderer.rerender(node())
-    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-    expect(mockReleaseSecondary).toHaveBeenCalledWith(runtime, owner)
-    expect(panel.querySelector('[data-header-kind="thread"]')).toBe(header)
-    expect(panel.querySelector('[data-draft-key="server_1/channel_1"]')).toBe(composer)
-    expect(composer).toHaveValue("Keep this draft")
-    renderer.unmount()
-  })
-
   it.each(["full", "non-thread"] as const)("starts no parent resources for a ready %s target", (kind) => {
     configureThreadRoute()
-    mockSplitMode.value = "full"
     mockedUseChannelMessageFeed.mockReturnValue(feed())
     if (kind === "full") mockSearchParams.value = "threadView=full"
     if (kind === "non-thread") Object.assign(mockRouteModel, {
@@ -1195,7 +695,6 @@ describe("ChannelRoute message surface ownership", () => {
     const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
     expect(mockUseChannelMetadata).not.toHaveBeenCalled()
     expect(mockClaimSecondary).not.toHaveBeenCalled()
-    expect(mockSplitParentSurface).not.toHaveBeenCalled()
     expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_1" }))
     expect(renderer.container.querySelector('[data-community-conversation-subtype="unknown"]')).toBeNull()
     renderer.unmount()
@@ -1292,23 +791,18 @@ describe("ChannelRoute message surface ownership", () => {
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
   })
 
-  it("keeps eligible unknown-parent resolution neutral while the target retains its own typed slot", () => {
-    mockSplitParentSurface.mockImplementation(() => null)
+  it("renders pending forum post child directly in full layout without mounting a forum parent", () => {
     Object.assign(mockRouteModel, {
       server: null, channel: null, parent: null, currentChannelMeta: null,
       routeLifecycle: "pending", routeHydrated: false, skeletonSubtype: "thread",
       layoutHint: { subtype: "thread", parentChannelId: "forum_1", parentSubtype: "forum" },
     })
-    mockSplitMode.value = "split"
     mockRouteModel.routeHydrated = false
     mockCurrentChannelId.value = null
     render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "pending")
-    expect(screen.getByLabelText("Resolving conversation")).toBeInTheDocument()
+    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "full")
     expect(screen.queryByTestId("forum-view-skeleton")).not.toBeInTheDocument()
     expect(screen.getByTestId("community-thread-split-panel").querySelector("[data-message-list-skeleton]")).not.toBeNull()
-    expect(mockUseThreadSplitMode).toHaveBeenLastCalledWith({ breakpoint: "desktop", enabled: true, forceFullscreen: false })
-    expect(mockSplitParentSurface).toHaveBeenCalledWith(expect.objectContaining({ channel: expect.objectContaining({ id: "forum_1" }) }), undefined)
     expect(mockedUseChannelMessageFeed).not.toHaveBeenCalled()
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
     expect(mockDismissConversation).toHaveBeenLastCalledWith("viewer_1", {
@@ -1316,105 +810,16 @@ describe("ChannelRoute message surface ownership", () => {
     }, false)
   })
 
-  it.each(["unknown", "desktop"] as const)("prepares split actions before geometry resolves with breakpoint %s", (breakpoint) => {
-    configureThreadRoute()
-    mockBreakpoint.value = breakpoint
-    mockSplitMode.value = "pending"
-    const props = { serverParam: "server_1", channelId: "channel_1" }
-    const renderer = render(React.createElement(ChannelRoute, props))
-    const panel = screen.getByTestId("community-thread-split-panel")
-    const fullscreen = screen.getByTestId("community-thread-split-fullscreen")
-    const close = screen.getByTestId("community-thread-split-close")
-    expect(mockHeaderParentNavigate.current).toBeTypeOf("function")
-    mockBreakpoint.value = "desktop"
-    mockSplitMode.value = "split"
-    renderer.rerender(React.createElement(ChannelRoute, props))
-    expect(screen.getByTestId("community-thread-split-panel")).toBe(panel)
-    expect(screen.getByTestId("community-thread-split-fullscreen")).toBe(fullscreen)
-    expect(screen.getByTestId("community-thread-split-close")).toBe(close)
-    expect(mockHeaderParentNavigate.current).toBeUndefined()
-    mockSplitMode.value = "full"
-    renderer.rerender(React.createElement(ChannelRoute, props))
-    expect(screen.queryByTestId("community-thread-split-fullscreen")).not.toBeInTheDocument()
-    expect(mockHeaderParentNavigate.current).toBeTypeOf("function")
-    renderer.unmount()
-  })
-
-  it("keeps readable target content independent of unresolved geometry and unknown parent type", () => {
-    configureThreadRoute()
-    mockSplitMode.value = "pending"
-    const props = { serverParam: "server_1", channelId: "channel_1" }
-    const renderer = render(React.createElement(ChannelRoute, props))
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "pending")
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout-pending", "true")
-    const reservation = screen.getByTestId("community-thread-split-parent")
-    expect(reservation).toBeEmptyDOMElement()
-    expect(reservation).toHaveAttribute("inert")
-    expect(mockSplitParentSurface).not.toHaveBeenCalled()
-    expect(renderer.container.querySelector('[data-community-conversation-subtype="unknown"]')).toBeNull()
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_1" }))
-    Object.assign(mockRouteModel, {
-      parent: null, currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending",
-      skeletonSubtype: "thread",
-      layoutHint: { subtype: "thread", parentChannelId: null, parentSubtype: "unknown" },
-    })
-    mockSplitMode.value = "split"
-    renderer.rerender(React.createElement(ChannelRoute, props))
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "pending")
-    expect(screen.getByLabelText("Resolving conversation")).toBeInTheDocument()
-    expect(mockSplitParentSurface).not.toHaveBeenCalled()
-    renderer.unmount()
-  })
-
-  it("keeps the measurement frame and split nodes while pending content becomes readable", () => {
-    Object.assign(mockRouteModel, { channel: null, routeLifecycle: "pending", routeHydrated: false,
-      skeletonSubtype: "thread",
-      layoutHint: { subtype: "thread", parentChannelId: "parent_1", parentSubtype: "text" } })
-    mockSplitMode.value = "pending"
-    const props = { serverParam: "server_1", channelId: "channel_1" }
-    const renderer = render(React.createElement(ChannelRoute, props))
-    const outer = renderer.container.firstElementChild
-    expect(outer?.tagName).toBe("DIV")
-    const measurement = screen.getByTestId("split-mode-marker")
-    expect(measurement.parentElement).toBe(screen.getByTestId("community-thread-split"))
-    expect(mockSplitContainerRef).toHaveBeenCalledWith(measurement)
-    Object.assign(mockRouteModel, {
-      skeletonSubtype: "thread",
-      layoutHint: { subtype: "thread", parentChannelId: "parent_1", parentSubtype: "text" },
-    })
-    mockSplitMode.value = "split"
-    renderer.rerender(React.createElement(ChannelRoute, props))
-    const split = screen.getByTestId("community-thread-split")
-    const parent = screen.getByTestId("community-thread-split-parent")
-    const thread = screen.getByTestId("community-thread-split-panel")
-    configureThreadRoute()
-    Object.assign(mockRouteModel, { routeLifecycle: "ready", routeHydrated: true })
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    renderer.rerender(React.createElement(ChannelRoute, props))
-    expect(renderer.container.firstElementChild).toBe(outer)
-    expect(screen.getByTestId("community-thread-split")).toBe(split)
-    expect(screen.getByTestId("community-thread-split-parent")).toBe(parent)
-    expect(screen.getByTestId("community-thread-split-panel")).toBe(thread)
-    expect(mockSplitContainerRef).toHaveBeenCalledTimes(1)
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledOnce()
-    mockRouteModel.metadataError = true
-    renderer.rerender(React.createElement(ChannelRoute, props))
-    expect(renderer.container.firstElementChild).toBe(outer)
-    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
-    renderer.unmount()
-  })
-
-  it.each(["Post title", "Post"])("keeps qualified parent and child while the Forum title waits for %s", title => {
+  it.each(["Post title", "Post"])("keeps direct full-channel forum post mounted while the Forum title waits for %s", title => {
     configureThreadRoute()
     mockRouteModel.isForumPostChild = true
-    mockSplitMode.value = "split"
     mockForumOpener.isLoading = true
     const props = { serverParam: "server_1", channelId: "channel_1" }
     const renderer = render(React.createElement(ChannelRoute, props))
     const split = screen.getByTestId("community-thread-split")
+    expect(split).toHaveAttribute("data-layout", "full")
     expect(screen.getByTestId("community-message-header-title-loading")).toBeInTheDocument()
     expect(screen.queryByTestId("resolved-header-title")).toBeNull()
-    expect(mockSplitParentSurface).toHaveBeenLastCalledWith(expect.objectContaining({ channel: expect.objectContaining({ id: "parent_1" }) }), undefined)
     expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_1" }))
     Object.assign(mockForumOpener, { data: { content: title }, isLoading: false })
     renderer.rerender(React.createElement(ChannelRoute, props))
@@ -1429,7 +834,6 @@ describe("ChannelRoute message surface ownership", () => {
     configureThreadRoute()
     mockRouteModel.isForumPostChild = true
     mockRouteModel.windowReady = false
-    mockSplitMode.value = "split"
     mockForumOpener.data = null
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const opener = {
@@ -1559,24 +963,23 @@ describe("ChannelRoute message surface ownership", () => {
     })
     const node = () => React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" })
     const view = render(node())
-    expect(vi.mocked(ThreadSplitView).mock.lastCall?.[0]).toMatchObject({ conversationSubtype: "unknown", resolvingParent: true })
+    expect(screen.getByLabelText("Resolving conversation")).toBeInTheDocument()
     expect(mockedUseChannelMessageFeed).not.toHaveBeenCalled()
     Object.assign(mockRouteModel, { routeLifecycle: "terminal-error", metadataError: true })
     view.rerender(node())
-    expect(vi.mocked(ThreadSplitView).mock.lastCall?.[0]).toMatchObject({ conversationSubtype: "unknown", resolvingParent: false })
+    expect(screen.queryByLabelText("Resolving conversation")).toBeNull()
     expect(screen.getByRole("button", { name: "Retry" })).not.toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(mockRouteModel.retryMetadata).toHaveBeenCalledTimes(1)
     Object.assign(mockRouteModel, { routeLifecycle: "pending", retryingMetadata: true })
     view.rerender(node())
-    expect(vi.mocked(ThreadSplitView).mock.lastCall?.[0]).toMatchObject({ resolvingParent: false })
+    expect(screen.queryByLabelText("Resolving conversation")).toBeNull()
     expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled()
     view.unmount()
   })
 
-  it("shows an authoritative split target before the effect-owned pointer commits", async () => {
+  it("shows an authoritative full-width thread target before the effect-owned pointer commits", async () => {
     configureThreadRoute()
-    mockSplitMode.value = "split"
     mockCurrentChannelId.value = null
     mockedUseChannelMessageFeed.mockReturnValue(feed())
 
@@ -1588,15 +991,13 @@ describe("ChannelRoute message surface ownership", () => {
       }))
     })
 
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute(
-      "data-layout",
-      "split",
-    )
-    expect(screen.getByTestId("community-thread-split-parent")).toBeInTheDocument()
+    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "full")
+    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
     expect(screen.getByTestId("community-thread-split-panel")).toBeInTheDocument()
     expect(mockedUseChannelMessageFeed).toHaveBeenCalled()
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
     expect(mockDismissConversation).toHaveBeenLastCalledWith("viewer_1", expect.objectContaining({ channelId: "channel_1" }), false)
+    renderer.unmount()
   })
 
   it("shows a qualified target while the previous pointer still fences client commit", () => {
@@ -1831,50 +1232,13 @@ describe("ChannelRoute message surface ownership", () => {
     )
   })
 
-  it("composes a wide child route as parent + thread with fullscreen and close actions", async () => {
+  it.each(["text", "forum"] as const)("opens a %s child thread directly into a full-width channel with Back navigation and zero split parent", async (parentType) => {
     configureThreadRoute()
-    mockSplitMode.value = "split"
-    mockSearchParams.value = "keep=1"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
-    let renderer!: ReturnType<typeof render>
-
-    await act(async () => {
-      renderer = render(React.createElement(ChannelRoute, {
-        serverParam: "server_1",
-        channelId: "channel_1",
-      }))
-    })
-
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute(
-      "data-layout",
-      "split",
-    )
-    expect(mockSplitParentSurface).toHaveBeenCalledWith(expect.objectContaining({
-      channel: expect.objectContaining({ id: "parent_1", type: "text" }),
-    }), undefined)
-
-    fireEvent.click(screen.getByTestId("community-thread-split-fullscreen"))
-    expect(mockUiHandlers.cancelPendingNavigation).toHaveBeenCalledOnce()
-    expect(mockUiHandlers.cancelPendingNavigation.mock.invocationCallOrder[0])
-      .toBeLessThan(mockNavigation.push.mock.invocationCallOrder[0]!)
-    expect(mockNavigation.push).toHaveBeenCalledWith(
-      "/c/channels/server_1/channel_1?keep=1&threadView=full",
-      { scroll: false },
-    )
-
-    expect(mockRouter.push).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByTestId("community-thread-split-close"))
-    expect(mockUiHandlers.goBackMobile).toHaveBeenCalledWith("/c/channels/server_1/parent_1")
-  })
-
-  it("uses the same split parent contract for a forum post", async () => {
-    configureThreadRoute()
-    mockSplitMode.value = "split"
-    mockRouteModel.parent = { id: "parent_1", name: "questions", type: "forum" }
-    mockRouteModel.isForumPostChild = true
+    mockRouteModel.parent = { id: "parent_1", name: parentType === "forum" ? "questions" : "general", type: parentType }
+    mockRouteModel.isForumPostChild = parentType === "forum"
+    mockRouteModel.layoutHint = { subtype: "thread", parentChannelId: "parent_1", parentSubtype: parentType }
     mockRouteModel.server.categories = [{
-      channels: [{ id: "parent_1", name: "questions", type: "forum" }],
+      channels: [{ id: "parent_1", name: parentType === "forum" ? "questions" : "general", type: parentType }],
     }]
     mockedUseChannelMessageFeed.mockReturnValue(feed())
 
@@ -1885,9 +1249,11 @@ describe("ChannelRoute message surface ownership", () => {
       }))
     })
 
-    expect(mockSplitParentSurface).toHaveBeenCalledWith(expect.objectContaining({
-      channel: expect.objectContaining({ id: "parent_1", type: "forum" }),
-    }), undefined)
+    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "full")
+    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
+    expect(mockHeaderParentNavigate.current).toBeTypeOf("function")
+    act(() => mockHeaderParentNavigate.current?.())
+    expect(mockUiHandlers.goBackMobile).toHaveBeenCalledWith("/c/channels/server_1/parent_1")
   })
 
   afterEach(() => {
@@ -1924,21 +1290,6 @@ describe("ChannelRoute message surface ownership", () => {
     expect(mockedMessageList).toHaveBeenCalled()
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
     expect(mockDismissConversation).toHaveBeenLastCalledWith("viewer_1", { kind: "server", serverId: "server_1", channelId: "channel_1" }, false)
-  })
-
-  it("keeps the qualified child visible while the parent independently waits for permission", () => {
-    configureThreadRoute()
-    mockSplitMode.value = "split"
-    mockParentMetadata.identityKnown = false
-    mockParentMetadata.canRead = false
-    mockParentMetadata.status = "pending"
-    mockSplitParentSurface.mockImplementation(() => null)
-    const view = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "split")
-    expect(view.container.querySelector('[aria-label="Resolving conversation"]')).toBeNull()
-    expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_1" }))
-    expect(mockParentMetadata.canRead).toBe(false)
-    expect(mockClaimSecondary).not.toHaveBeenCalled()
   })
 
   it("keeps cold document metadata and body on the same explicit target after URL cleanup", async () => {
@@ -2151,91 +1502,6 @@ describe("ChannelRoute message surface ownership", () => {
     })
 
     expect(renderer.container.querySelector("main")).toBe(mainBefore)
-    renderer.unmount()
-  })
-
-  it("preserves desktop text parent DOM, draft, and secondary WS claim lifecycle across split open, close, and reopen", async () => {
-    await observeSecondary()
-    mockBreakpoint.value = "desktop"
-    mockSplitMode.value = "split"
-    mockedUseChannelMessageFeed.mockImplementation(({ channelId }) =>
-      channelId === "parent_1"
-        ? feed({ messages: [{ id: "p_msg_1", content: "parent msg" }] })
-        : feed({ messages: [{ id: "t_msg_1", content: "thread msg" }] }),
-    )
-    Object.assign(mockRouteModel, {
-      server: {
-        id: "server_1",
-        name: "Server",
-        categories: [{ id: "cat_1", name: "Text", channels: [{ id: "parent_1", name: "general", type: "text" }] }],
-      },
-      channel: { id: "parent_1", name: "general", type: "text" },
-      parent: null,
-      isChild: false,
-      isForum: false,
-      routeLifecycle: "ready",
-      routeHydrated: true,
-      skeletonSubtype: "text",
-      layoutHint: { parentChannelId: null, kind: "text" },
-    })
-
-    const renderer = render(
-      React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
-    )
-    const parentComposer = renderer.container.querySelector<HTMLTextAreaElement>('[data-draft-key="server_1/parent_1"]')!
-    expect(parentComposer).not.toBeNull()
-    fireEvent.change(parentComposer, { target: { value: "Parent draft kept" } })
-    expect(mockClaimSecondary).not.toHaveBeenCalled()
-
-    // Open split thread from desktop parent: parent stays mounted without ThreadSplitParentSurface.
-    configureThreadRoute()
-    act(() => {
-      renderer.rerender(
-        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
-      )
-    })
-    expect(mockSplitParentSurface).not.toHaveBeenCalled()
-    expect(screen.getByTestId("community-thread-split-parent")).toContainElement(parentComposer)
-    expect(parentComposer).toHaveValue("Parent draft kept")
-    expect(mockClaimSecondary).toHaveBeenCalledWith(expect.anything(), expect.any(Symbol), "parent_1")
-    const [claimedRuntime, claimedOwner] = mockClaimSecondary.mock.calls.at(-1)!
-
-    // Close thread back to desktop parent: exact same composer node & draft survive, secondary WS released.
-    Object.assign(mockRouteModel, {
-      server: {
-        id: "server_1",
-        name: "Server",
-        categories: [{ id: "cat_1", name: "Text", channels: [{ id: "parent_1", name: "general", type: "text" }] }],
-      },
-      channel: { id: "parent_1", name: "general", type: "text" },
-      parent: null,
-      isChild: false,
-      isForum: false,
-      routeLifecycle: "ready",
-      routeHydrated: true,
-      skeletonSubtype: "text",
-      layoutHint: { parentChannelId: null, kind: "text" },
-    })
-    act(() => {
-      renderer.rerender(
-        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
-      )
-    })
-    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBe(parentComposer)
-    expect(parentComposer).toHaveValue("Parent draft kept")
-    expect(mockReleaseSecondary).toHaveBeenCalledWith(claimedRuntime, claimedOwner)
-
-    // Fullscreen thread unmounts retained parent cleanly.
-    mockSplitMode.value = "full"
-    configureThreadRoute()
-    act(() => {
-      renderer.rerender(
-        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
-      )
-    })
-    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
-    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBeNull()
     renderer.unmount()
   })
 

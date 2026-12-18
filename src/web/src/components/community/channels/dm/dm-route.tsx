@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { notifLevelDisplay, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "../channel-header"
@@ -10,9 +10,9 @@ import { DmRouteErrorFrame } from "./dm-route-error-frame"
 import { DmLoadingFrame } from "./dm-loading-frame"
 import { PendingSkeletonHost } from "../conversation-resolution-pending-frame"
 import { ThreadChannelSurface } from "../thread-channel-surface"
-import { ThreadSplitView } from "../thread-split-view"
 import { MobilePage } from "@/components/community/shell/mobile-page"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
@@ -21,7 +21,6 @@ import { useChannelMemberViewModel } from "@/components/community/members/channe
 import { useGroupDmThreadRouteLifecycle } from "@/hooks/community/use-group-dm-thread-route"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useSetChannelNotif } from "@/hooks/community/mutations"
-import { useThreadSplitMode } from "@/hooks/community/use-thread-split-mode"
 import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { useDmProjection, useRouteChannelProjection } from "@/lib/community-db/projections"
@@ -31,25 +30,13 @@ import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
+import { tid } from "@/lib/community/testids"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { clearLastMeLocation, getLastMeLeaf, ME_ROOT } from "@/lib/community/navigation/last-me-location"
 import {
   COMMUNITY_COLD_ENTRY_FALLBACK,
   consumeCommunityColdEntryFailure,
 } from "@/lib/community/navigation/last-community-route"
-
-const THREAD_VIEW_PARAM = "threadView"
-
-function DeferredGroupDmParent({
-  parentId,
-  onOpenThread,
-}: {
-  parentId: string
-  onOpenThread: (threadId: string) => void
-}) {
-  const ready = useDeferredValue(true, false)
-  return ready ? <DmView dmId={parentId} embedded routeCommitted onOpenThread={onOpenThread} /> : null
-}
 
 function GroupDmThreadPane({
   threadId,
@@ -59,8 +46,6 @@ function GroupDmThreadPane({
   channelName,
   parentMessageId,
   creatorId,
-  splitActions,
-  layoutPending,
   onNavigateParent,
   onOpenThread,
 }: {
@@ -71,8 +56,6 @@ function GroupDmThreadPane({
   channelName: string
   parentMessageId: string | null
   creatorId: string | null
-  splitActions?: { onFullscreen: () => void; onClose: () => void }
-  layoutPending?: boolean
   onNavigateParent: () => void
   onOpenThread: (childId: string) => void
 }) {
@@ -155,8 +138,7 @@ function GroupDmThreadPane({
       onOpenChild={onOpenThread}
       onOpenProfile={openProfile}
       resolveUserName={memberView.resolveUserName}
-      splitActions={splitActions}
-      layoutPending={layoutPending}
+      embedded
     />
   )
 }
@@ -176,6 +158,8 @@ export function DmRoute({
   const routeFrame = useContext(CommunityRouteContext)
   const fallbackBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? fallbackBreakpoint
+  const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
+  const { openInTab, closeActiveTab } = useOptionalDesktopTabActions() ?? {}
   const navigation = routeFrame?.navigation ?? null
   const search = targetHref !== undefined
     ? (targetHref.split("?")[1] ?? "")
@@ -207,15 +191,6 @@ export function DmRoute({
   const blocked = verification.denialCode === "blocked"
   const exitedTarget = useRef<string | null>(null)
 
-  const forceFullscreen = new URLSearchParams(search).get(THREAD_VIEW_PARAM) === "full"
-  const { modeMarkerRef, mode } = useThreadSplitMode({
-    breakpoint,
-    enabled: isGroupDmThread,
-    forceFullscreen,
-  })
-  const split = isGroupDmThread && mode === "split"
-  const layoutPending = isGroupDmThread && mode === "pending"
-
   useEffect(() => {
     if (isGroupDm || isGroupDmThread) wasGroupScopedIdRef.current = dmId
     if (!routeCommitted || blocked || verification.status !== "denied" || verification.identityKnown || knownDm) return
@@ -225,6 +200,7 @@ export function DmRoute({
     if (wasGroupScopedIdRef.current === dmId && !consumeVoluntaryGroupDmExit(dmId)) {
       toast("You no longer have access to this group chat.")
     }
+    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     const href = dmHref(dmId)
     const destination = consumeCommunityColdEntryFailure(currentUser.id, href)
       ? COMMUNITY_COLD_ENTRY_FALLBACK
@@ -232,29 +208,26 @@ export function DmRoute({
     if (getLastMeLeaf() === dmId) clearLastMeLocation()
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     router.replace(destination)
-  }, [currentUser.id, dmId, isGroupDm, isGroupDmThread, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked])
+  }, [closeActiveTab, currentUser.id, dmId, focusedDesktop, isGroupDm, isGroupDmThread, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked])
 
   const enterThread = useCallback((threadId: string) => {
+    if (focusedDesktop) { openInTab?.(dmHref(threadId), { activate: true }); return }
     const push = navigation?.push ?? router.push
-    if (split) push(dmHref(threadId), { scroll: false })
-    else push(dmHref(threadId))
-  }, [navigation, router, split])
+    push(dmHref(threadId))
+  }, [focusedDesktop, navigation, openInTab, router])
 
   const navigateParent = useCallback(() => {
     if (!parentGroupDmId) return
+    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     const push = navigation?.push ?? router.push
     push(dmHref(parentGroupDmId))
-  }, [navigation, parentGroupDmId, router, runtime])
+  }, [closeActiveTab, focusedDesktop, navigation, parentGroupDmId, router, runtime])
 
-  const openFullscreen = useCallback(() => {
-    const base = targetHref ?? dmHref(dmId)
-    const [path, rawQuery] = base.split("?")
-    const params = new URLSearchParams(rawQuery ?? "")
-    params.set(THREAD_VIEW_PARAM, "full")
-    const replace = navigation?.replace ?? router.replace
-    replace(`${path}?${params.toString()}`)
-  }, [dmId, navigation, router, targetHref])
+  const exitGroup = useCallback(() => {
+    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
+    router.replace(ME_ROOT)
+  }, [closeActiveTab, focusedDesktop, router])
 
   const wrapMobilePage = (content: ReactNode, parentPath = ME_ROOT) => (
     routeFrame ? <MobilePage active parentPath={parentPath}>{content}</MobilePage> : content
@@ -281,13 +254,11 @@ export function DmRoute({
         channelName={threadName}
         parentMessageId={parentMessageId}
         creatorId={creatorId}
-        splitActions={split ? { onFullscreen: openFullscreen, onClose: navigateParent } : undefined}
-        layoutPending={layoutPending}
         onNavigateParent={navigateParent}
         onOpenThread={enterThread}
       />
     )
-    const showMobileBackdrop = Boolean(routeFrame && breakpoint === "mobile")
+    const showMobileBackdrop = Boolean(!focusedDesktop && routeFrame && breakpoint === "mobile")
     return (
       <>
         {showMobileBackdrop && (
@@ -303,17 +274,21 @@ export function DmRoute({
           <ConversationPresentationContext value>
             {wrapMobilePage(
               <div data-community-target-href={targetHref ?? dmHref(dmId)} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <ThreadSplitView
-                  modeMarkerRef={modeMarkerRef}
-                  allowSplit={breakpoint !== "mobile"}
-                  split={split}
-                  layoutPending={layoutPending}
-                  resolvingParent={false}
-                  conversationSubtype="thread"
-                  revealScopeKey={parentGroupDmId}
-                  parent={split ? <DeferredGroupDmParent parentId={parentGroupDmId} onOpenThread={enterThread} /> : null}
-                  thread={threadPane}
-                />
+                <main
+                  data-testid={tid.threadSplit}
+                  data-layout="full"
+                  data-community-conversation-subtype="thread"
+                  className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+                >
+                  <section
+                    data-alook="thread-panel"
+                    data-testid={tid.threadSplitPanel}
+                    aria-label="Thread"
+                    className="flex min-h-0 min-w-0 flex-1 flex-col"
+                  >
+                    {threadPane}
+                  </section>
+                </main>
               </div>,
               dmHref(parentGroupDmId),
             )}
@@ -336,7 +311,7 @@ export function DmRoute({
             dmId={dmId}
             routeCommitted={routeCommitted}
             onOpenThread={enterThread}
-            onExitGroupDm={() => router.replace(ME_ROOT)}
+            onExitGroupDm={exitGroup}
           />
         </ConversationResourceProvider>,
       )}

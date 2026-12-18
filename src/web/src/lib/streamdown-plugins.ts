@@ -38,6 +38,39 @@ const DARK_MERMAID_VARS = {
   fontSize: "14px",
 } as const
 
+const MERMAID_SAFE_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([^)]+\))$/i
+let colorCanvasCtx: CanvasRenderingContext2D | null | undefined
+
+function toMermaidColor(raw: string, fallback: string): string {
+  const value = raw.trim()
+  if (!value) return fallback
+  if (MERMAID_SAFE_COLOR_RE.test(value)) return value
+  if (typeof document === "undefined") return fallback
+  if (colorCanvasCtx === undefined) {
+    try {
+      const canvas = document.createElement("canvas")
+      canvas.width = 1
+      canvas.height = 1
+      colorCanvasCtx = canvas.getContext("2d", { willReadFrequently: true })
+    } catch {
+      colorCanvasCtx = null
+    }
+  }
+  if (!colorCanvasCtx) return fallback
+  try {
+    colorCanvasCtx.clearRect(0, 0, 1, 1)
+    colorCanvasCtx.fillStyle = fallback
+    colorCanvasCtx.fillStyle = value
+    colorCanvasCtx.fillRect(0, 0, 1, 1)
+    const [r, g, b, a] = colorCanvasCtx.getImageData(0, 0, 1, 1).data
+    if (a === undefined || a === 0) return fallback
+    if (a < 255) return `rgba(${r}, ${g}, ${b}, ${Number((a / 255).toFixed(3))})`
+    return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`
+  } catch {
+    return fallback
+  }
+}
+
 function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   const isBrowser = typeof document !== "undefined" && typeof getComputedStyle === "function"
   const dark = isBrowser && (
@@ -55,11 +88,12 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   }
   const style = getComputedStyle(document.body ?? document.documentElement)
   const pick = (name: string, fb: string) => style.getPropertyValue(name).trim() || fb
-  const surface = pick("--diagram-surface", fallback.mainBkg)
-  const bg = pick("--diagram-bg", fallback.secondaryColor)
-  const border = pick("--diagram-border", fallback.nodeBorder)
-  const text = pick("--diagram-text", fallback.textColor)
-  const line = pick("--diagram-line", fallback.lineColor)
+  const pickColor = (name: string, fb: string) => toMermaidColor(style.getPropertyValue(name), fb)
+  const surface = pickColor("--diagram-surface", fallback.mainBkg)
+  const bg = pickColor("--diagram-bg", fallback.secondaryColor)
+  const border = pickColor("--diagram-border", fallback.nodeBorder)
+  const text = pickColor("--diagram-text", fallback.textColor)
+  const line = pickColor("--diagram-line", fallback.lineColor)
   return {
     theme: "base",
     themeVariables: {

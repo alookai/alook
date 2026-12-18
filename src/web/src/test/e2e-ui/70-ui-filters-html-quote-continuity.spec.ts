@@ -202,7 +202,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     // Creating a forum post enters the new thread and closes the parent composer
     await page.waitForURL((url) => !url.pathname.endsWith(`/${forumId}`), { timeout: 20_000, waitUntil: "commit" })
     await expect(page.getByTestId(tid.threadSplitPanel).getByText("Submitted directly with keyboard shortcut")).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId(tid.threadSplitParent).getByRole("region", { name: "Create post" })).toHaveCount(0)
+    await expect(page.getByRole("region", { name: "Create post" })).toHaveCount(0)
 
     // Return to forum list
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${forumId}`)

@@ -8,6 +8,7 @@ import { flushSync } from "react-dom"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { useCommunityApplicationHref } from "@/hooks/community/use-community-application-location"
 import { isCommunityApplicationPath } from "@/lib/community/navigation/application-route"
+import { commitCommunityApplicationHistory, type DesktopHistorySlot } from "@/lib/community/navigation/application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import {
@@ -31,7 +32,7 @@ export function hasPendingParentReturn({ entryIntent, navigationPending, pending
 
 export function useCommunityNavigationController(
   committedFrame: CommunityCommittedFrame,
-): CommunityNavigationController {
+): CommunityNavigationController & { pushDesktopTab: (href: string, slot: DesktopHistorySlot | null) => void } {
   const router = useRouter()
   const applicationNavigation = useContext(CommunityApplicationNavigation)
   const publishedHref = useCommunityApplicationHref()
@@ -150,6 +151,16 @@ export function useCommunityNavigationController(
     }
   }, [applicationNavigation])
 
+  const pushDesktopTab = useCallback((href: string, slot: DesktopHistorySlot | null) => {
+    if (!usesInAppHistory(href)) return
+    cancelPendingNavigation()
+    settledIntentRef.current = null
+    const search = new URLSearchParams(normalizeCommunityHref(href).search)
+    setEntryIntent(search.has("seq") ? { href } : null)
+    void prepareNavigationMetadata(queryClient, href)
+    submitNavigation(() => commitCommunityApplicationHistory("push", href, slot))
+  }, [cancelPendingNavigation, queryClient, setEntryIntent, submitNavigation, usesInAppHistory])
+
   const push = useCallback((...args: Parameters<typeof router.push>) => {
     const [href] = args
     if (captureEntryIntent(href)) { settledIntentRef.current = null; return }
@@ -255,6 +266,7 @@ export function useCommunityNavigationController(
     publishedHref,
     navigationPending,
     pendingHref,
+    pushDesktopTab,
     push,
     pushImmediate,
     replace,
@@ -266,6 +278,7 @@ export function useCommunityNavigationController(
     publishedHref,
     navigationPending,
     pendingHref,
+    pushDesktopTab,
     push,
     pushImmediate,
     replace,

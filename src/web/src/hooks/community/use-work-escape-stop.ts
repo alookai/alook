@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import { isEventInDesktopSidePane } from "@/contexts/community/desktop-pane-context"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 
 const OPEN_OVERLAY_SELECTOR = [
@@ -41,6 +42,7 @@ export function useWorkEscapeStop(enabled: boolean, onStop: () => void): void {
       if (event.defaultPrevented || event.repeat) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isFormInputTarget(event.target) || isFormInputTarget(document.activeElement)) return
+      if (isEventInDesktopSidePane(event)) return
       if (document.querySelector(OPEN_OVERLAY_SELECTOR)) return
       event.preventDefault()
       onStopRef.current()

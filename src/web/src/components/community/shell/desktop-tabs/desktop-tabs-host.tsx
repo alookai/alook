@@ -1,7 +1,9 @@
 "use client"
 
 import { useMemo } from "react"
-import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { useDesktopPaneToggle } from "@/contexts/community/desktop-pane-context"
+import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
 import { useDesktopTabs } from "@/hooks/community/use-desktop-tabs"
 import { useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useDesktopWindowChrome } from "@/hooks/use-desktop-window-chrome"
@@ -18,7 +20,8 @@ import type { DesktopTabBadgeState, DesktopTabViewItem } from "./desktop-tab-ite
 export type DesktopTabsHostProps = {
   accountId: string
   frameHref: string
-  onNavigate: (href: string) => void
+  frameTabId: string | null
+  onNavigate: (href: string, slot: DesktopHistorySlot | null) => void
   onBridgeChange: (bridge: DesktopTabNavigationBridge | null) => void
 }
 
@@ -34,6 +37,7 @@ const HOME_TITLES: Record<"root" | "friends" | "machines" | "bots" | "privacy" |
 export function DesktopTabsHost({
   accountId,
   frameHref,
+  frameTabId,
   onNavigate,
   onBridgeChange,
 }: DesktopTabsHostProps) {
@@ -43,11 +47,15 @@ export function DesktopTabsHost({
   const tabsController = useDesktopTabs({
     accountId,
     frameHref,
+    frameTabId,
     enabled,
     adapter,
     onNavigate,
     onBridgeChange,
   })
+
+  const activeSlot = enabled ? desktopSlotId(accountId, tabsController.state.activeTabId) : null
+  const sidePaneToggle = useDesktopPaneToggle(activeSlot)
 
   const channelsById = useCanonicalChannelsById()
   const serversById = useCanonicalServersById()
@@ -191,6 +199,7 @@ export function DesktopTabsHost({
         title,
         subtitle,
         pinned: tab.pinned,
+        canPin: !tab.ephemeral,
         active,
         badge: { unread, mentionCount, workStatus },
         dmKind,
@@ -220,6 +229,8 @@ export function DesktopTabsHost({
       canReopenClosed={tabsController.state.closedStack.length > 0}
       canOpenNewTab={tabsController.canOpenNewTab}
       windowActions={adapter.windowActions}
+      newTabRef={tabsController.newTabRef}
+      onSelectHome={tabsController.selectHome}
       onSelectTab={tabsController.selectTab}
       onCloseTab={tabsController.closeTab}
       onNewTab={tabsController.openNewTab}
@@ -227,6 +238,7 @@ export function DesktopTabsHost({
       onCloseOtherTabs={tabsController.closeOtherTabs}
       onCloseTabsToRight={tabsController.closeTabsToRight}
       onReopenClosedTab={tabsController.reopenClosedTab}
+      sidePaneToggle={sidePaneToggle}
     />
   )
 }

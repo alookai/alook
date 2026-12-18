@@ -3,6 +3,7 @@
 import { memo, useCallback, useState, type MouseEvent, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { LogOut, Pin, X } from "@/components/icons/lucide"
+import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import {
   ContextMenu,
@@ -82,8 +83,10 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
 }) {
   const dragActive = useChannelDragActive()
   const hoverCapable = useHoverCapable()
+  const openInTab = useOptionalDesktopTabActions()?.openInTab
+  const canOpenInTab = Boolean(openInTab && href)
   const isPinned = Boolean(thread.pinnedAt)
-  const hasMenu = Boolean(onTogglePinThread || onLeaveThread)
+  const hasMenu = Boolean(canOpenInTab || onTogglePinThread || onLeaveThread)
   const showLeaveButton = Boolean(onLeaveThread) && hoverCapable
   const [menuActivated, setMenuActivated] = useState(false)
   const activateMenu = useCallback(() => {
@@ -202,13 +205,14 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       </ContextMenuTrigger>
       {menuActivated && (
         <ContextMenuContent className="w-44">
+          <OpenInNewTabMenuItem href={href} />
           {onTogglePinThread && (
             <ContextMenuItem onClick={handleTogglePin}>
               {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
               {isPinned ? "Unpin from top" : "Pin to top"}
             </ContextMenuItem>
           )}
-          {onTogglePinThread && onLeaveThread && <ContextMenuSeparator />}
+          {(canOpenInTab || onTogglePinThread) && onLeaveThread && <ContextMenuSeparator />}
           {onLeaveThread && (
             <ContextMenuItem
               variant="destructive"

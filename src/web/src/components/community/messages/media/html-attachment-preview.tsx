@@ -33,6 +33,7 @@ import {
   MessageBlockActionButton,
   useMessageBlockActions,
 } from "../markdown/message-block-action-bar"
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { MessageBlockFullscreenModal } from "../markdown/message-block-fullscreen-modal"
 
 const noopHeight = () => {}
@@ -113,50 +114,16 @@ function HtmlPreviewFullscreenFrame({
   )
 }
 
-export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachment & { id: string } }) {
+function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: boolean, initialAttempt: string | number = 0) {
   const owner = useApplicationOwner()
-  const lifecycle = useSelector(owner.lifecycle)
-  return lifecycle.active ? <HtmlPreviewDocument key={`${owner.userId}:${lifecycle.generation}:${attachment.id}:${attachment.url}`} attachment={attachment} /> : null
-}
-
-function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
-  const owner = useApplicationOwner()
-  const { onQuoteBlock } = useMessageBlockActions()
-  const selectionQuoteHost = useMessageSelectionQuoteHost()
+  const id = attachment.id
   const { mode: resolvedTheme, revisionKey: themeRevisionKey } = useThemeScope()
   const fonts = useMemo(() => typeof document === "undefined" ? [] : collectHtmlPreviewFonts(document,
     getComputedStyle(document.documentElement).getPropertyValue("--font-dm-sans") + "," + getComputedStyle(document.documentElement).getPropertyValue("--font-dm-mono")), [])
-  const id = attachment.id
-  const { height: naturalHeight, recordHeight } = useHtmlPreviewHeight(owner, id, attachment.url)
-  const root = useRef<HTMLDivElement>(null)
-  const frame = useRef<HTMLIFrameElement>(null)
-  const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`, { defaultExpanded: true })
-  const [fullscreenOpen, setFullscreenOpen] = useState(false)
-  const {
-    attachRoot,
-    container,
-    renderedHeight,
-    canScroll,
-    canExpand,
-    hovering,
-    scrollFade,
-    maskImage,
-    dragging,
-    scrollbarVisible,
-    thumbHeight,
-    thumbOffset,
-    reportScrollMetrics,
-    handleRootPointerEnter,
-    handleRootPointerMove,
-    handleRootPointerLeave,
-    handleTrackPointerDown,
-    handleThumbPointerDown,
-  } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
-  const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? ""
   const isStaticFixture = isStaticFixtureHtmlPreviewUrl(attachment.url)
   const staticUrl = isStaticFixture ? staticFixtureHtmlPreviewUrl(attachment.url, appVersion) : null
-  const [tokenAttempt, setTokenAttempt] = useState(0)
+  const [tokenAttempt, setTokenAttempt] = useState(initialAttempt)
   const preconnectOrigin = useMemo(
     () => (isStaticFixture ? null : resolveHtmlPreviewPreconnectOrigin()),
     [isStaticFixture],
@@ -190,6 +157,68 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       return css
     },
   }, owner.queryClient).data
+  const refresh = () => {
+    if (!isStaticFixture) setTokenAttempt(prev => typeof prev === "number" ? prev + 1 : crypto.randomUUID())
+  }
+  const ensureFresh = (inPane: boolean) => {
+    if (!isStaticFixture) {
+      const expiresAtMs = tokenQuery.data?.expiresAt ? Date.parse(tokenQuery.data.expiresAt) : NaN
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs - Date.now() < 60_000) {
+        const next = inPane || typeof tokenAttempt === "string" ? crypto.randomUUID() : tokenAttempt + 1
+        setTokenAttempt(next)
+        return next
+      }
+    }
+    return tokenAttempt
+  }
+  return { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, ensureFresh, tokenError: !isStaticFixture && mounted && tokenQuery.isError }
+}
+
+function HtmlPaneDocument({ attachment, initialAttempt }: { attachment: FileAttachment & { id: string }; initialAttempt: string | number }) {
+  const { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, tokenError } = usePreviewSource(attachment, true, initialAttempt)
+  return <HtmlPreviewFullscreenFrame name={attachment.name} url={url} tokenError={tokenError}
+    onRetry={refresh} resolvedTheme={resolvedTheme} themeRevisionKey={themeRevisionKey} fontSheet={fontSheet} />
+}
+
+export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachment & { id: string } }) {
+  const owner = useApplicationOwner()
+  const lifecycle = useSelector(owner.lifecycle)
+  return lifecycle.active ? <HtmlPreviewDocument key={`${owner.userId}:${lifecycle.generation}:${attachment.id}:${attachment.url}`} attachment={attachment} /> : null
+}
+
+function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
+  const owner = useApplicationOwner()
+  const { onQuoteBlock } = useMessageBlockActions()
+  const selectionQuoteHost = useMessageSelectionQuoteHost()
+  const openPane = useOpenDesktopPane()
+  const id = attachment.id
+  const { height: naturalHeight, recordHeight } = useHtmlPreviewHeight(owner, id, attachment.url)
+  const root = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`, { defaultExpanded: true })
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const {
+    attachRoot,
+    container,
+    renderedHeight,
+    canScroll,
+    canExpand,
+    hovering,
+    scrollFade,
+    maskImage,
+    dragging,
+    scrollbarVisible,
+    thumbHeight,
+    thumbOffset,
+    reportScrollMetrics,
+    handleRootPointerEnter,
+    handleRootPointerMove,
+    handleRootPointerLeave,
+    handleTrackPointerDown,
+    handleThumbPointerDown,
+  } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
+  const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
+  const { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, tokenError, ensureFresh } = usePreviewSource(attachment, mounted)
   const { attempt, status: bridgeStatus, themeApplied, frameColorScheme, handleFrameLoad, error: bridgeError, retry: retryBridge } = useHtmlPreviewBridge({
     mounted,
     frameUrl: url,
@@ -202,19 +231,17 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     onSelectionChange: selectionQuoteHost?.reportIframeSelection,
     onSelectionClear: selectionQuoteHost?.clearIframeSelection,
   })
-  const tokenError = !isStaticFixture && mounted && tokenQuery.isError
   const error = bridgeError || tokenError
   const status = error ? "error" : bridgeStatus
   const retry = () => {
-    if (!isStaticFixture) setTokenAttempt((prev) => prev + 1)
+    refresh()
     retryBridge()
   }
   const openFullscreen = () => {
-    if (!isStaticFixture) {
-      const expiresAtMs = tokenQuery.data?.expiresAt ? Date.parse(tokenQuery.data.expiresAt) : NaN
-      if (!Number.isFinite(expiresAtMs) || expiresAtMs - Date.now() < 60_000) {
-        setTokenAttempt((prev) => prev + 1)
-      }
+    const initialAttempt = ensureFresh(!!openPane)
+    if (openPane) {
+      openPane({ key: `attachment:${id}`, title: attachment.name, icon: "html", body: <HtmlPaneDocument key={JSON.stringify([id, attachment.url, initialAttempt])} attachment={attachment} initialAttempt={initialAttempt} /> })
+      return
     }
     setFullscreenOpen(true)
   }
@@ -267,7 +294,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
             </MessageBlockActionButton>
           )}
           <MessageBlockActionButton
-            label="View fullscreen"
+            label={openPane ? "Open in side panel" : "View fullscreen"}
             onClick={openFullscreen}
           >
             <Maximize2 />

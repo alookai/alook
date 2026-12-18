@@ -17,6 +17,14 @@
   transition-duration: 130ms;
 }
 
+.backdrop[data-new-tab="true"] {
+  top: var(--app-shell-top, 0px) !important;
+  background: var(--background) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.backdrop[data-new-tab="true"] > [data-slot="app-edge-fade"] { display: none; }
+
 /* Alook Technostalgia Spotlight chassis: warm Macintosh beige paper inside
  * an ivory rim in light mode; deep matte obsidian with backlit rim in dark mode. */
 .surface {
@@ -41,6 +49,21 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.18),
     0 28px 66px -12px rgb(0 0 0 / 0.94),
     0 8px 22px -6px rgb(0 0 0 / 0.72);
+}
+
+.surface[data-new-tab="true"],
+:global(.dark) .surface[data-new-tab="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.surface[data-new-tab="true"] > [data-slot="new-tab-surface"] {
+  background-color: var(--tn-sticker-face, var(--card));
+  box-shadow: inset 0 0 0 4px var(--tn-sticker-rim, var(--background)), 0 0 0 1px color-mix(in oklab, var(--border) 75%, transparent), var(--e1);
+}
+
+:global(.dark) .surface[data-new-tab="true"] > [data-slot="new-tab-surface"] {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 13%, transparent), var(--e1);
 }
 
 .surface[data-starting-style],

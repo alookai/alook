@@ -16,4 +16,3 @@ registerLoadedDmRoute(DmRoute)
 
 export { DmRoute }
 export { ForumChannelSurface } from "../channels/forum/forum-channel-surface"
-export { ThreadSplitParentSurface } from "../channels/thread-split-parent-surface"

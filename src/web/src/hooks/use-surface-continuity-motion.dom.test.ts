@@ -6,7 +6,6 @@ import {
   useComposerTrayExit,
   useExpandRevealMotion,
   useSkeletonRevealMotion,
-  useSplitPanelRevealMotion,
   useSurfaceContinuityMotion,
   useTransientRevealScope,
 } from "./use-surface-continuity-motion"
@@ -380,31 +379,6 @@ describe("useSkeletonRevealMotion", () => {
         [{ opacity: 0 }, { opacity: 1 }],
         { duration: 100, easing: "ease-out" },
       )
-      env.emit("finish")
-      view.unmount()
-    } finally {
-      env.restore()
-    }
-  })
-})
-
-describe("useSplitPanelRevealMotion", () => {
-  it("suppresses reveal across scopeKey changes and supports reduced-motion fallback", () => {
-    const env = stubMotionEnvironment(true)
-    try {
-      function Probe({ open, scopeKey }: { open: boolean; scopeKey: string }) {
-        const ref = useRef<HTMLDivElement>(null)
-        useSplitPanelRevealMotion({ ref, open, settled: true, scopeKey })
-        return createElement("div", { ref })
-      }
-      const view = render(createElement(Probe, { open: false, scopeKey: "ch-a" }))
-      view.rerender(createElement(Probe, { open: true, scopeKey: "ch-b" }))
-      expect(env.animate).not.toHaveBeenCalled()
-
-      view.rerender(createElement(Probe, { open: false, scopeKey: "ch-b" }))
-      view.rerender(createElement(Probe, { open: true, scopeKey: "ch-b" }))
-      expect(env.animate).toHaveBeenCalledTimes(1)
-      expect(env.animate.mock.calls[0]?.[0]).toEqual([{ opacity: 0.9 }, { opacity: 1 }])
       env.emit("finish")
       view.unmount()
     } finally {

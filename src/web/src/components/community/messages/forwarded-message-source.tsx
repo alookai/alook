@@ -1,5 +1,6 @@
 "use client"
 
+import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -29,6 +30,7 @@ function ConnectedForwardedSourceLink({
 }) {
   const currentChannelId = useCommunityStore((s) => s.currentChannelId)
   const ui = useUiHandlers()
+  const openFocused = useFocusedMessageNavigation()
   const paneNav = useMessagePaneNavigation()
   const resolution = useChannelRefTarget(sourceRef)
   const { target, state, messageSeq } = resolution
@@ -44,12 +46,12 @@ function ConnectedForwardedSourceLink({
       onClick={() => {
         const current = resolution.currentTarget()
         if (!current) return
-        onNavigate?.()
         if (messageSeq !== undefined && paneNav && paneNav.channelId === current.channel.id) {
           paneNav.jumpToSeq(messageSeq)
+          onNavigate?.()
           return
         }
-        navigateToChannelRefTarget(current, messageSeq, ui, currentChannelId)
+        if (navigateToChannelRefTarget(current, messageSeq, ui, currentChannelId, openFocused)) onNavigate?.()
       }}
       className="min-w-0 cursor-pointer truncate font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >

@@ -285,54 +285,31 @@ test.describe("composer and viewport scroll anchors", () => {
     const frame = await expectUniqueSsrCommunityFrame(alice.page)
     const split = frame.getByTestId(tid.threadSplit)
     await expect(split).toHaveCount(1)
-    await expect(split).toHaveAttribute("data-layout", "split", { timeout: 30_000 })
-    const parentPanel = split.getByTestId(tid.threadSplitParent)
+    await expect(split).toHaveAttribute("data-layout", "full", { timeout: 30_000 })
     const threadPanel = split.getByTestId(tid.threadSplitPanel)
-    const parentSurface = parentPanel.locator('[data-slot="community-conversation-surface"]')
     const threadSurface = threadPanel.locator('[data-slot="community-conversation-surface"]')
-    await expect(parentSurface).toHaveAttribute("data-channel-id", composerChannelId)
     await expect(threadSurface).toHaveAttribute("data-channel-id", splitThreadId)
-    await expect(parentSurface).toHaveCount(1)
     await expect(threadSurface).toHaveCount(1)
 
-    const parentEditable = composerEditable(alice.page, parentPanel)
     const threadEditable = composerEditable(alice.page, threadPanel)
-    await parentEditable.fill(composerLines("split-parent", 2))
     await threadEditable.fill(composerLines("split-thread", 6))
-    const parentScroller = parentPanel.getByTestId(tid.messageScroller)
     const threadScroller = threadPanel.getByTestId(tid.messageScroller)
-    await establishTailMessageBelowViewportPrecondition(
-      parentScroller,
-      "split-parent-away",
-      composerProfile.ids.at(-1)!,
-    )
     await establishTailMessageBelowViewportPrecondition(
       threadScroller,
       "split-thread-away",
       splitProfile.ids.at(-1)!,
     )
-    const parentGeometry = await waitForCommittedGeometry(parentScroller)
     const threadGeometry = await waitForCommittedGeometry(threadScroller)
-    const parentComposerBox = await parentSurface
-      .locator('[data-slot="community-conversation-footer"]')
-      .boundingBox()
     const threadComposerBox = await threadSurface
       .locator('[data-slot="community-conversation-footer"]')
       .boundingBox()
-    expect(parentGeometry.surfaceChannelId).toBe(composerChannelId)
     expect(threadGeometry.surfaceChannelId).toBe(splitThreadId)
-    expect(parentComposerBox).not.toBeNull()
     expect(threadComposerBox).not.toBeNull()
-    expect(Math.abs(parentGeometry.composerRect!.top - parentComposerBox!.y)).toBeLessThanOrEqual(1)
     expect(Math.abs(threadGeometry.composerRect!.top - threadComposerBox!.y)).toBeLessThanOrEqual(1)
-    expect(threadGeometry.composerRect!.top).not.toBe(parentGeometry.composerRect!.top)
-    expectComposerOverlayGeometry(parentGeometry, "split-parent")
     expectComposerOverlayGeometry(threadGeometry, "split-thread")
     expect(mutationPosts).toBe(2)
 
-    await parentEditable.fill("")
     await threadEditable.fill("")
-    const parentBefore = await waitForCommittedGeometry(parentScroller)
     const content = `thread local acceptance ${Date.now()}`
     const post = alice.page.waitForResponse(response => response.request().method() === "POST"
       && new URL(response.url()).pathname === `/api/community/channels/${splitThreadId}/messages`
@@ -349,7 +326,5 @@ test.describe("composer and viewport scroll anchors", () => {
     await expect(threadPanel.getByTestId(tid.message(result.message.id))).toBeVisible()
     await expect(threadPanel.getByText(content, { exact: true })).toHaveCount(1)
     await waitForStableTail(threadScroller, "thread-local-submit-ack")
-    const parentAfter = await waitForCommittedGeometry(parentScroller)
-    expectViewportAnchorPreserved(parentBefore, parentAfter, "thread-local-submit-parent")
   })
 })

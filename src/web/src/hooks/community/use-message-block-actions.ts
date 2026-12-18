@@ -489,6 +489,7 @@ function clampZoom(scale: number): number {
 
 export function useDiagramZoom() {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
+  const [isDragging, setIsDragging] = useState(false)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null)
   const suppressClickRef = useRef(false)
 
@@ -501,6 +502,7 @@ export function useDiagramZoom() {
   }, [])
 
   const reset = useCallback(() => {
+    setIsDragging(false)
     setView({ scale: 1, x: 0, y: 0 })
   }, [])
 
@@ -530,6 +532,7 @@ export function useDiagramZoom() {
     const dy = event.clientY - drag.startY
     if (!drag.moved && Math.hypot(dx, dy) >= 4) {
       drag.moved = true
+      setIsDragging(true)
       try {
         event.currentTarget.setPointerCapture?.(event.pointerId)
       } catch {
@@ -546,6 +549,7 @@ export function useDiagramZoom() {
     if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
     if (drag.moved) {
+      setIsDragging(false)
       suppressClickRef.current = true
     }
     try {
@@ -583,6 +587,7 @@ export function useDiagramZoom() {
 
   return {
     view,
+    isDragging,
     isDefault,
     canZoomIn,
     canZoomOut,

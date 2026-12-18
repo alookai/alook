@@ -2,23 +2,7 @@ import { expect, test } from "./_fixtures/case-fixture"
 
 import { tid } from "./_fixtures/testids"
 
-async function resizeThreadPanel(page: import("@playwright/test").Page, targetWidth: number) {
-  const divider = page.getByRole("separator", { name: "Resize thread panel" })
-  const thread = page.getByTestId(tid.threadSplitPanel)
-  const [dividerBox, threadBox] = await Promise.all([
-    divider.boundingBox(),
-    thread.boundingBox(),
-  ])
-  if (!dividerBox || !threadBox) throw new Error("Thread split geometry is unavailable")
-
-  const y = dividerBox.y + dividerBox.height / 2
-  await page.mouse.move(dividerBox.x + dividerBox.width / 2, y)
-  await page.mouse.down()
-  await page.mouse.move(threadBox.x + threadBox.width - targetWidth, y, { steps: 8 })
-  await page.mouse.up()
-}
-
-test.describe("desktop thread split view", () => {
+test.describe("desktop thread return continuity", () => {
   test("keeps virtualized message rows non-overlapping across width resize, split-view toggle, and mobile hidden-pane restore", async ({ caseActors }) => {
     test.setTimeout(120_000)
 
@@ -84,22 +68,17 @@ test.describe("desktop thread split view", () => {
     await page.setViewportSize({ width: 820, height: 840 })
     await expectNoRowOverlap(mainScroller, 6)
 
-    // 2. Desktop split-view toggle (open thread split, resize thread panel, fullscreen toggle, close).
+    // 2. Desktop full-width thread open -> Back return to parent channel.
     await page.setViewportSize({ width: 1440, height: 900 })
     await expectNoRowOverlap(mainScroller, 6)
     await page.goto(`/c/channels/${serverId}/${threadId}`)
     const shell = page.getByTestId(tid.threadSplit)
-    const parent = page.getByTestId(tid.threadSplitParent)
     const thread = page.getByTestId(tid.threadSplitPanel)
-    await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
-    await expectNoRowOverlap(parent.getByTestId(tid.messageScroller), 6)
+    await expect(shell).toHaveAttribute("data-layout", "full", { timeout: 20_000 })
+    await expect(page.getByTestId(tid.threadSplitParent)).toHaveCount(0)
     await expectNoRowOverlap(thread.getByTestId(tid.messageScroller), 4)
 
-    await resizeThreadPanel(page, 560)
-    await expectNoRowOverlap(parent.getByTestId(tid.messageScroller), 6)
-    await expectNoRowOverlap(thread.getByTestId(tid.messageScroller), 4)
-
-    await page.getByTestId(tid.threadSplitClose).click()
+    await thread.getByRole("button", { name: "Back", exact: true }).click()
     await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
     await expectNoRowOverlap(page.getByTestId(tid.messageScroller), 6)
 
@@ -169,25 +148,16 @@ test.describe("desktop thread split view", () => {
     expect(baseline.scrollTop).toBeGreaterThan(200)
     expect(baseline.distanceFromBottom).toBeLessThanOrEqual(4)
 
-    // Open thread split view and let both panes settle at split width.
+    // Open full-width thread view and let it settle before returning.
     await threadPill.click()
     const shell = page.getByTestId(tid.threadSplit)
-    const parent = page.getByTestId(tid.threadSplitParent)
     const thread = page.getByTestId(tid.threadSplitPanel)
-    await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+    await expect(shell).toHaveAttribute("data-layout", "full", { timeout: 20_000 })
     await expect(thread.getByText("Return thread reply 2", { exact: false })).toBeVisible({ timeout: 20_000 })
-    await expect.poll(async () => parent.getByTestId(tid.messageScroller).evaluate((el) => el.clientWidth), {
-      timeout: 20_000,
-    }).toBeLessThan(baseline.width - 200)
 
-    // Start a per-frame post-paint probe before closing the thread split view.
-    // Sampling via MessageChannel posted from rAF runs immediately after all rAF
-    // callbacks, ResizeObserver, and that frame's paint, capturing the exact
-    // painted scroll position and thread pill presence on every frame.
     const pillTestId = tid.threadIndicator(openerId)
     const scrollerTestId = tid.messageScroller
-    const splitTestId = tid.threadSplit
-    await page.evaluate(({ pillTid, scrollerTid, splitTid }) => {
+    await page.evaluate(({ pillTid, scrollerTid, cid }) => {
       type Sample = {
         scrollTop: number
         scrollHeight: number
@@ -199,29 +169,23 @@ test.describe("desktop thread split view", () => {
       let stopped = false
       let rafId = 0
       const channel = new MessageChannel()
-      channel.port1.onmessage = () => {
-        if (stopped) return
-        if (!document.querySelector(`[data-testid="${splitTid}"][data-layout="split"]`)) {
-          const el = document.querySelector<HTMLElement>(`[data-testid="${scrollerTid}"]`)
-          if (el && el.clientWidth > 0 && el.scrollHeight > el.clientHeight + 50) {
-            samples.push({
-              scrollTop: el.scrollTop,
-              scrollHeight: el.scrollHeight,
-              clientHeight: el.clientHeight,
-              distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
-              pillPresent: document.querySelector(`[data-testid="${pillTid}"]`) !== null,
-            })
-          }
+      const capture = () => {
+        const surface = document.querySelector<HTMLElement>(`[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`)
+        const el = surface?.querySelector<HTMLElement>(`[data-testid="${scrollerTid}"]`)
+        if (el && el.clientWidth > 0 && el.scrollHeight > el.clientHeight + 50) {
+          samples.push({
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+            distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+            pillPresent: surface?.querySelector(`[data-testid="${pillTid}"]`) !== null,
+          })
         }
       }
+      channel.port1.onmessage = () => { if (!stopped) capture() }
       const tick = () => {
         if (stopped) return
-        if (!document.querySelector(`[data-testid="${splitTid}"][data-layout="split"]`)) {
-          const el = document.querySelector<HTMLElement>(`[data-testid="${scrollerTid}"]`)
-          if (el && el.clientWidth > 0 && el.scrollHeight > el.clientHeight + 50) {
-            channel.port2.postMessage(null)
-          }
-        }
+        channel.port2.postMessage(null)
         rafId = requestAnimationFrame(tick)
       }
       rafId = requestAnimationFrame(tick)
@@ -232,9 +196,9 @@ test.describe("desktop thread split view", () => {
         channel.port2.close()
         return samples
       }
-    }, { pillTid: pillTestId, scrollerTid: scrollerTestId, splitTid: splitTestId })
+    }, { pillTid: pillTestId, scrollerTid: scrollerTestId, cid: channelId })
 
-    await page.getByTestId(tid.threadSplitClose).click()
+    await thread.getByRole("button", { name: "Back", exact: true }).click()
     await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
     await expect(scroller).toBeVisible({ timeout: 20_000 })
     await expect(threadPill).toBeVisible({ timeout: 20_000 })
@@ -648,39 +612,17 @@ test.describe("desktop thread split view", () => {
       await expect(page.locator('[data-message-list-content][data-initial-position-phase="revealed"]')).toBeVisible({ timeout: 20_000 })
       await page.waitForTimeout(250)
 
-      // A. Open split -> close split
+      // Open full-width thread -> Back to channel
       await pill.click()
       const shell = page.getByTestId(tid.threadSplit)
       const thread = page.getByTestId(tid.threadSplitPanel)
-      await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+      await expect(shell).toHaveAttribute("data-layout", "full", { timeout: 20_000 })
+      await expect(page.getByTestId(tid.threadSplitParent)).toHaveCount(0)
       await expect(thread.getByText(replyText, { exact: false })).toBeVisible({ timeout: 20_000 })
       await page.waitForTimeout(250)
 
       await startDesktopPillProbe(channelId, openerId)
-      await page.getByTestId(tid.threadSplitClose).click()
-      await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
-      await expect(pill).toBeVisible({ timeout: 20_000 })
-      const splitSamples = await stopDesktopPillProbe()
-      const splitSettled = await readDesktopSettled(channelId, openerId)
-      expect(splitSamples.length, `${label}-split-close: expected samples`).toBeGreaterThan(0)
-      const splitBounced = splitSamples.filter((s) => (
-        Math.abs(s.gapToFooter - splitSettled.gapToFooter) > 2
-        || Math.abs(s.pillBottom - splitSettled.pillBottom) > 2
-      ))
-      if (splitBounced.length > 0) {
-        desktopFailures.push(`${label}-split-close: ${JSON.stringify({ settled: splitSettled, firstBounced: splitBounced[0], lastBounced: splitBounced.at(-1), bouncedCount: splitBounced.length, totalSamples: splitSamples.length })}`)
-      }
-
-      // B. Open split -> fullscreen (?threadView=full) -> Back to channel
-      await pill.click()
-      await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
-      await page.getByTestId(tid.threadSplitFullscreen).click()
-      await expect(shell).toHaveAttribute("data-layout", "full", { timeout: 20_000 })
-      await expect(page.getByTestId(tid.threadSplitParent)).toHaveCount(0)
-      await page.waitForTimeout(250)
-
-      await startDesktopPillProbe(channelId, openerId)
-      await page.getByRole("banner").getByRole("button", { name: "Back", exact: true }).click()
+      await thread.getByRole("button", { name: "Back", exact: true }).click()
       await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
       await expect(pill).toBeVisible({ timeout: 20_000 })
       const fullSamples = await stopDesktopPillProbe()

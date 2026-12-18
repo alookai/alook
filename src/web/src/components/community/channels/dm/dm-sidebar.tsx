@@ -7,6 +7,7 @@ import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { PinOff, type LucideIcon } from "lucide-react";
 import { Users, UserPlus, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus, ChevronRight } from "@/components/icons/lucide";
+import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
@@ -198,7 +199,9 @@ const DmSidebarRow = memo(function DmSidebarRow({
     />
   ) : null
 
-  if (!onTogglePinDm) {
+  const openInTab = useOptionalDesktopTabActions()?.openInTab
+  const canOpenInTab = Boolean(openInTab)
+  if (!onTogglePinDm && !canOpenInTab) {
     return (
       <div className="flex w-full flex-col">
         {rowHeader}
@@ -223,10 +226,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </ContextMenuTrigger>
         {menuActivated && (
           <ContextMenuContent className="w-44">
-            <ContextMenuItem onClick={handleTogglePin}>
-              {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-              {isPinned ? "Unpin from top" : "Pin to top"}
-            </ContextMenuItem>
+            <OpenInNewTabMenuItem href={dmHref(dm.id)} />
+            {onTogglePinDm && (
+              <ContextMenuItem onClick={handleTogglePin}>
+                {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                {isPinned ? "Unpin from top" : "Pin to top"}
+              </ContextMenuItem>
+            )}
           </ContextMenuContent>
         )}
       </ContextMenu>

@@ -11,6 +11,9 @@ import { getQualifiedConversationScope } from "@/lib/community/navigation/conver
 import { isChannelMetadataTokenCurrent, conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { useCommunityRouter } from "@/contexts/community/module-route"
+import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { useConversationActivity } from "@/contexts/view-activity"
+import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { toast } from "sonner"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CommunityMessageResourcesSchema, communityMessageProfileIds, deriveThreadName } from "@alook/shared"
@@ -75,17 +78,13 @@ export function openMessageContextThread({
   serverId?: string
   isGroupDm?: boolean
   threadId: string
-  push: (href: string) => void
+  push: (href: string) => boolean | void
   close: () => void
 }): boolean {
-  if (type === "dm") {
-    if (!isGroupDm) return false
-    push(dmHref(threadId))
-    close()
-    return true
-  }
-  if (!serverId) return false
-  push(channelHref(serverId, threadId))
+  const href = type === "dm"
+    ? isGroupDm && dmHref(threadId)
+    : serverId && channelHref(serverId, threadId)
+  if (!href || push(href) === false) return false
   close()
   return true
 }
@@ -174,11 +173,12 @@ export function MessageContextSheet(props: React.ComponentProps<typeof MessageCo
   if (!props.open || !lifecycle.active || ws.profileViewerId === null || !getCommunityDbRegistry(client)) return null
   const token = captureCommunityLiveSnapshotToken(client, props.channelId)
   const scopeKey = conversationListScopeKey({ proof: token, tag: null })
-  if (denied) return <CommunitySheet open onOpenChange={props.onOpenChange} title="Message"><p role="alert" className="p-4 text-sm text-muted-foreground">You can no longer read this conversation.</p></CommunitySheet>
+  if (denied) return <CommunitySheet embedded={props.embedded} open onOpenChange={props.onOpenChange} title="Message"><p role="alert" className="p-4 text-sm text-muted-foreground">You can no longer read this conversation.</p></CommunitySheet>
   return <MessageContextSheetContent key={JSON.stringify([scopeKey, props.targetMessageId ?? props.targetSeq])} {...props} />
 }
 
 function MessageContextSheetContent({
+  embedded,
   open,
   onOpenChange,
   channelId,
@@ -196,6 +196,7 @@ function MessageContextSheetContent({
   isGroupDm = false,
 }: {
   open: boolean
+  embedded?: boolean
   onOpenChange: (v: boolean) => void
   channelId: string
   serverId?: string
@@ -211,7 +212,7 @@ function MessageContextSheetContent({
   // Fired when Reply is clicked in the sheet. Parent should seed its
   // composer's replyTo state AND close the sheet — the sheet is a
   // read-only preview, replying belongs on the main surface.
-  onReply?: (target: ReplyTarget) => void
+  onReply?: (target: ReplyTarget, source?: {channelId: string; serverId?: string | null}) => void
   canManagePins?: boolean
   onOpenPinned?: () => void
   type?: ScopeType
@@ -221,6 +222,10 @@ function MessageContextSheetContent({
   const uiHandlers = useUiHandlers()
   const queryClient = useQueryClient()
   const router = useCommunityRouter()
+  const slotId = useDesktopSlotId()
+  const openInTab = useOptionalDesktopTabActions()?.openInTab
+  const active = useConversationActivity()
+  const threadView = useCommunityViewSource(JSON.stringify([slotId, channelId]), slotId !== null)
   const pinMessageMut = usePinMessage()
   const unpinMessageMut = useUnpinMessage()
   const createThreadMut = useCreateThread()
@@ -373,10 +378,18 @@ function MessageContextSheetContent({
         onError: (e) => toastApiError(e, "Failed to unpin message"),
       })
     } else {
+      const origin = slotId !== null ? threadView.tryCapture() : undefined
       pinMessageMut.mutate({ channelId, messageId: id }, {
         onSuccess: () => {
           toast("Message pinned")
           if (onOpenPinned) {
+            if (slotId !== null && !origin) return
+            try {
+              origin?.()
+            } catch (error) {
+              if (isAbortError(error)) return
+              throw error
+            }
             onOpenChange(false)
             onOpenPinned()
           }
@@ -384,44 +397,46 @@ function MessageContextSheetContent({
         onError: (e) => toastApiError(e, "Failed to pin message"),
       })
     }
-  }, [type, channelId, pinnedIds, pinMessageMut, unpinMessageMut, onOpenChange, onOpenPinned])
+  }, [type, channelId, pinnedIds, pinMessageMut, unpinMessageMut, onOpenChange, onOpenPinned, slotId, threadView])
 
   const allowThreads = type === "channel" || (type === "dm" && isGroupDm)
-  const onCreateThreadId = useCallback(async (id: string) => {
-    if (!allowThreads) return
-    if (type === "channel" && !serverId) return
-    const m = findMessage(id)
-    const name = deriveThreadName(m, "channel")
-    try {
-      const created = await createThreadMut.mutateAsync({
-        serverId: type === "channel" ? serverId! : null,
-        channelId,
-        messageId: id,
-        name,
-      })
-      if (type === "dm" && isGroupDm) {
-        uiHandlers.cancelPendingNavigation?.()
-        router.push(dmHref(created.id))
-        onOpenChange(false)
-      }
-    } catch (e) {
-      if (!isAbortError(e)) toastApiError(e, "Failed to create thread")
-    }
-  }, [allowThreads, type, serverId, isGroupDm, channelId, findMessage, createThreadMut, uiHandlers, router, onOpenChange])
-
   const onOpenThreadId = useCallback((threadId: string) => {
+    if (embedded && !active) return
     openMessageContextThread({
       type,
       serverId,
       isGroupDm,
       threadId,
       push: (href) => {
+        if (slotId !== null) return openInTab?.(href, { activate: true }) ?? false
         uiHandlers.cancelPendingNavigation?.()
         router.push(href)
       },
       close: () => onOpenChange(false),
     })
-  }, [type, router, serverId, isGroupDm, onOpenChange, uiHandlers])
+  }, [active, embedded, isGroupDm, onOpenChange, openInTab, router, serverId, slotId, type, uiHandlers])
+
+  const onCreateThreadId = useCallback(async (id: string) => {
+    if (!allowThreads) return
+    if (type === "channel" && !serverId) return
+    const m = findMessage(id)
+    const name = deriveThreadName(m, "channel")
+    try {
+      const assertActive = slotId !== null ? threadView.tryCapture() : undefined
+      if (slotId !== null && !assertActive) return
+      const created = await createThreadMut.mutateAsync({
+        serverId: type === "channel" ? serverId! : null,
+        channelId,
+        messageId: id,
+        name,
+        assertActive,
+      })
+      assertActive?.()
+      if (slotId !== null || type === "dm") onOpenThreadId(created.id)
+    } catch (e) {
+      if (!isAbortError(e)) toastApiError(e, "Failed to create thread")
+    }
+  }, [allowThreads, channelId, createThreadMut, findMessage, onOpenThreadId, serverId, slotId, threadView, type])
 
   const onPreviewImage = useCallback((image: ImagePreview) => {
     uiHandlers.previewImage?.(withImageGallery(image, renderRows))
@@ -475,6 +490,7 @@ function MessageContextSheetContent({
 
   return (
     <CommunitySheet
+      embedded={embedded}
       open={open}
       onOpenChange={onOpenChange}
       title={channelLabel ? (

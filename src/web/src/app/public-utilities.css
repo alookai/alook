@@ -38,7 +38,6 @@
 @source "../components/community/channels/channel-header.tsx";
 @source "../components/community/channels/channel-icon.tsx";
 @source "../components/community/channels/message-header.tsx";
-@source "../components/community/channels/thread-panel-actions.tsx";
 @source "../components/community/channels/dm/dm-header.tsx";
 @source "../components/community/channels/dm/dm-sidebar.tsx";
 @source "../components/community/channels/dm/dm-sidebar-bot-tasks.tsx";
@@ -106,6 +105,7 @@
 @source "../components/community/shell/community-navigation-link.tsx";
 @source "../components/community/shell/community-preview-navigation.tsx";
 @source "../components/community/shell/community-sheet.tsx";
+@source "../components/community/shell/desktop-tabs/desktop-pane-sheet.tsx";
 @source "../components/community/shell/shell.tsx";
 @source "../components/community/shell/inbox/community-inbox-popover.tsx";
 @source "../components/community/shell/inbox/inbox-deck-placeholders.tsx";

@@ -29,8 +29,9 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
-} from "@/components/ui/sheet"
-import { SheetResizeHandle, useSheetResize } from "@/components/ui/sheet-resize-handle"
+  SheetResizeHandle,
+  useSheetResize,
+} from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
 import { Switch } from "@/components/ui/switch"
 import {
   applicationKey,
@@ -64,6 +65,7 @@ const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
 
 function DocTocPopover({ headings }: { headings: DocHeading[] }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const [tocOpen, setTocOpen] = useState(false)
   return (
     <Popover open={tocOpen} onOpenChange={setTocOpen}>
@@ -73,6 +75,7 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
             type="button"
             variant="ghost"
             size="icon-sm"
+            ref={trigger}
             data-testid={tid.docTocTrigger}
             tooltip="Contents"
             className="size-11 sm:size-8"
@@ -93,7 +96,9 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
                   type="button"
                   onClick={() => {
                     setTocOpen(false)
-                    document.getElementById(heading.id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+                    const viewer = trigger.current?.closest('[role="tabpanel"], [role="dialog"]')
+                    const section = viewer ? viewer.querySelector<HTMLElement>("#" + CSS.escape(heading.id)) : document.getElementById(heading.id)
+                    section?.scrollIntoView({ behavior: "smooth", block: "start" })
                   }}
                   className={cn(
                     "w-full truncate rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",

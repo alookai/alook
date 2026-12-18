@@ -69,6 +69,7 @@ const communityLayoutStorage: Pick<Storage, "getItem" | "setItem"> = {
 }
 
 type CommunityShellLayoutProps = {
+  focused?: boolean
   breakpoint: Breakpoint
   surface: CommunitySurface
   rail: ReactNode
@@ -116,6 +117,7 @@ function releaseDesktopGeometryConstraint() {
 
 /** The single geometry owner for authenticated and session-pending community shells. */
 export function CommunityShellLayout({
+  focused = false,
   breakpoint,
   surface,
   rail,
@@ -387,6 +389,11 @@ export function CommunityShellLayout({
 
   useInsertionEffect(() => {
     renderedBreakpointRef.current = breakpoint
+    if (focused) {
+      clearDesktopSidebarLock()
+      releaseDesktopGeometryConstraint()
+      return
+    }
     if (breakpoint === "mobile") {
       clearDesktopSidebarLock()
     }
@@ -412,7 +419,7 @@ export function CommunityShellLayout({
       }
       constrainDesktopGeometry(pendingDesktopRestoreRef.current.target)
     }
-  }, [breakpoint, clearDesktopSidebarLock, persistedSidebarPercentage])
+  }, [breakpoint, clearDesktopSidebarLock, focused, persistedSidebarPercentage])
 
   const syncDesktopUserBarWidth = useCallback((size: PanelSize) => {
     if (
@@ -458,6 +465,7 @@ export function CommunityShellLayout({
   }, [applyDesktopSidebarWidth, onLayoutChanged, setDesktopSidebarResizing])
 
   useLayoutEffect(() => {
+    if (focused) return
     const onDoubleClick = (event: MouseEvent) => {
       const resizeHandle = resizeHandleRef.current
       if (!resizeHandle) return
@@ -527,9 +535,10 @@ export function CommunityShellLayout({
       window.removeEventListener("blur", endResize)
       setDesktopSidebarResizing(false)
     }
-  }, [breakpoint, persistDoubleClickReset, setDesktopSidebarResizing])
+  }, [breakpoint, focused, persistDoubleClickReset, setDesktopSidebarResizing])
 
   useLayoutEffect(() => {
+    if (focused) return
     if (defaultLayout === undefined) {
       if (
         breakpoint === "desktop"
@@ -575,11 +584,11 @@ export function CommunityShellLayout({
         desktopUserBarInitialOverlayCssWidth(defaultLayout.sidebar),
       )
     }
-  }, [applyDesktopSidebarWidth, breakpoint, defaultLayout, hydratedClient])
+  }, [applyDesktopSidebarWidth, breakpoint, defaultLayout, focused, hydratedClient])
 
   useLayoutEffect(() => {
     if (
-      busy
+      focused || busy
       || defaultLayout === undefined
       || !hydratedLayoutAppliedRef.current
       || pendingDesktopRestoreRef.current !== null
@@ -591,13 +600,13 @@ export function CommunityShellLayout({
     requestAnimationFrame(() => {
       releaseDesktopGeometryConstraint()
     })
-  }, [breakpoint, busy, defaultLayout])
+  }, [breakpoint, busy, defaultLayout, focused])
 
   useLayoutEffect(() => {
     committedBreakpointRef.current = breakpoint
     const pendingRestore = pendingDesktopRestoreRef.current
     if (
-      breakpoint !== "desktop"
+      focused || breakpoint !== "desktop"
       || pendingRestore === null
     ) return
 
@@ -704,7 +713,7 @@ export function CommunityShellLayout({
         releaseDesktopGeometryConstraint()
       }
     }
-  }, [applyDesktopSidebarWidth, breakpoint, defaultLayout])
+  }, [applyDesktopSidebarWidth, breakpoint, defaultLayout, focused])
 
   const isDesktop = breakpoint === "desktop"
   const isMobileList = breakpoint === "mobile" && surface === "list"
@@ -749,7 +758,7 @@ export function CommunityShellLayout({
           Skip to main content
         </a>
       )}
-      {(!isMobileDetail || preserveHiddenMobileModules) && (
+      {!focused && (!isMobileDetail || preserveHiddenMobileModules) && (
         <div
           data-community-rail
           {...shellScopeDomProps}
@@ -774,20 +783,23 @@ export function CommunityShellLayout({
           data-slot="community-app-surface"
           data-alook="app-surface"
           {...contentScopeDomProps}
-          className={cn(contentScopeDomProps?.className, SHELL_SURFACE_CLASS, !preview && "community-app-surface-extended")}
+          className={cn(contentScopeDomProps?.className, SHELL_SURFACE_CLASS, focused && "rounded-tl-none border-l-0", !preview && "community-app-surface-extended")}
         >
           <ThemeScopeProvider
             scope={hydratedServerScope}
             mountPortalHost={Boolean(hydratedServerScope)}
           >
           <ResizablePanelGroup
-            id="community-shell"
+            // Let each mounted preview register its own group, even when hidden.
+            id={preview ? undefined : "community-shell"}
+            data-testid="community-shell"
             groupRef={panelGroupHandleRef}
             orientation="horizontal"
-            disabled={!isDesktop}
+            disabled={focused || !isDesktop}
             style={!preview ? { overflow: "visible" } : undefined}
             className={cn(
               "min-h-0 flex-1",
+              focused && "*:data-[alook=shell-sidebar]:hidden! *:data-[alook=shell-main]:flex-1!",
               [
                 "max-sm:*:data-[mobile-layer=true]:fixed!",
                 "max-sm:*:data-[mobile-layer=true]:z-20!",
@@ -805,7 +817,7 @@ export function CommunityShellLayout({
               ],
             )}
             defaultLayout={hydratedClient ? defaultLayout : undefined}
-            onLayoutChanged={onLayoutChanged}
+            onLayoutChanged={focused ? undefined : onLayoutChanged}
           >
             <ResizablePanel
               id="sidebar"
@@ -814,8 +826,8 @@ export function CommunityShellLayout({
               minSize={COMMUNITY_SIDEBAR_MIN_WIDTH}
               maxSize={COMMUNITY_SIDEBAR_MAX_WIDTH}
               groupResizeBehavior="preserve-pixel-size"
-              onResize={syncDesktopUserBarWidth}
-              disabled={!isDesktop}
+              onResize={focused ? undefined : syncDesktopUserBarWidth}
+              disabled={focused || !isDesktop}
               data-alook="shell-sidebar"
               data-mobile-active={sidebarMobileActive || undefined}
               data-mobile-hidden={sidebarMobileHidden || undefined}
@@ -850,7 +862,7 @@ export function CommunityShellLayout({
                   isInitialDetail && "max-sm:hidden",
                 )}
               >
-                {sidebar}
+                {!focused && sidebar}
               </div>
               {SidebarFooter && (
                 <div
@@ -867,9 +879,10 @@ export function CommunityShellLayout({
               )}
             </ResizablePanel>
             <ResizableHandle
-              disabled={!isDesktop}
+              disabled={focused || !isDesktop}
               className={cn(
                 "bg-transparent",
+                focused && "hidden!",
                 !isDesktop && "max-sm:w-0! max-sm:min-w-0! max-sm:max-w-0! max-sm:overflow-hidden",
               )}
               disableDoubleClick
@@ -878,13 +891,13 @@ export function CommunityShellLayout({
             <ResizablePanel
               id="main"
               groupResizeBehavior="preserve-relative-size"
-              disabled={!isDesktop}
+              disabled={focused || !isDesktop}
               data-alook="shell-main"
               data-mobile-active={mainMobileActive || undefined}
               data-mobile-hidden={mainMobileHidden || undefined}
               data-mobile-layer={surface === "detail" || undefined}
               style={!preview ? { overflow: "visible", isolation: "isolate" } : undefined}
-              className={cn("relative flex min-w-0 flex-col sm:bg-background max-sm:absolute max-sm:inset-0 max-sm:pointer-events-none", isInitialDetail && "max-sm:bg-background", mainMobileHidden && "max-sm:hidden")}
+              className={cn("relative has-data-[fullscreen=true]:z-30 flex min-w-0 flex-col sm:bg-background max-sm:absolute max-sm:inset-0 max-sm:pointer-events-none", isInitialDetail && "max-sm:bg-background", mainMobileHidden && "max-sm:hidden")}
             >
               {!preview && <div aria-hidden data-slot="community-main-background" className="community-pane-background community-main-background" />}
               {breakpoint !== "mobile" && MainBackdrop && (
@@ -917,7 +930,7 @@ export function CommunityShellLayout({
           </ThemeScopeProvider>
         </AppSurface>
 
-        {showUserBar && (
+        {!focused && showUserBar && (
           <div
             ref={userBarOverlayRef}
             data-slot="community-user-bar-overlay"

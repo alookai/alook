@@ -1,9 +1,8 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-
-import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useQueryClient } from "@tanstack/react-query"
 import { formatHandle, type NotifLevel } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -26,7 +25,6 @@ import { LazyMessageContextSheet as MessageContextSheet } from "@/components/com
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
-import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ConversationSurface } from "./conversation-surface"
 import { buildMessageListProps } from "./build-message-list-props"
 import {
@@ -91,8 +89,6 @@ export function ThreadChannelSurface({
   onOpenProfile,
   resolveUserName,
   embedded = false,
-  splitActions,
-  layoutPending = false,
 }: {
   channelId: string
   serverId: string | null
@@ -138,15 +134,25 @@ export function ThreadChannelSurface({
   onOpenProfile: OpenProfile
   resolveUserName: (userId: string) => string
   embedded?: boolean
-  splitActions?: { onFullscreen: () => void; onClose: () => void }
-  layoutPending?: boolean
 }) {
   const router = useCommunityRouter()
   const queryClient = useQueryClient()
   const routeFrame = useContext(CommunityRouteContext)
   const detectedBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
-  const [rightPanel, setRightPanel] = useAtom(useCreateAtom<RightPanel>(null))
+  const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
+  const openInTab = useOptionalDesktopTabActions()?.openInTab
+  const [panelState, setPanelState] = useState<{ channelId: string; panel: RightPanel }>({ channelId, panel: null })
+  const rightPanel = panelState.channelId === channelId ? panelState.panel : null
+  const setRightPanel = useCallback((panel: RightPanel) => {
+    setPanelState({ channelId, panel })
+  }, [channelId])
+  const togglePanel = useCallback((panel: Exclude<RightPanel, null>) => {
+    setPanelState((current) => ({
+      channelId,
+      panel: current.channelId === channelId && current.panel === panel ? null : panel,
+    }))
+  }, [channelId])
   const renameChannel = useRenameChannel()
   const renameView = useCommunityViewSource(JSON.stringify(["thread-rename", serverId, channelId]))
   const mentionInsertion = useAuthorMentionInsertion({
@@ -187,19 +193,11 @@ export function ThreadChannelSurface({
   const routeActive = useConversationActivity()
   const canWrite = canPost
   const inputActive = routeActive && feed.navigationBlocked === false && canWrite
-  const compactActions = !!splitActions && !layoutPending
   const orderedComposerMembers = useMemo(
     () => orderMembersByRecentSpeakers(composerMembers, feed.messages),
     [composerMembers, feed.messages],
   )
 
-  useEffect(() => {
-    setRightPanel(null)
-  }, [channelId, setRightPanel])
-
-  const togglePanel = useCallback((panel: Exclude<RightPanel, null>) => {
-    setRightPanel((current) => current === panel ? null : panel)
-  }, [setRightPanel])
   const openPinned = useCallback(() => setRightPanel("pinned"), [setRightPanel])
   const insertQuote = useCallback((quote: ComposerQuoteInput) => {
     mentionInsertion.composerRef.current?.insertQuote(quote)
@@ -262,10 +260,15 @@ export function ThreadChannelSurface({
       onPreviewAttachment={(attachment) => uiHandlers.previewAttachment?.(attachment)}
       onJump={parentChannelId
         ? (seq) => {
-            uiHandlers.cancelPendingNavigation?.()
             const query = seq != null ? `?seq=${seq}` : ""
             const base = serverParam ? channelHref(serverParam, parentChannelId) : dmHref(parentChannelId)
-            router.push(`${base}${query}`)
+            const href = `${base}${query}`
+            if (focusedDesktop) {
+              openInTab?.(href, { activate: true })
+              return
+            }
+            uiHandlers.cancelPendingNavigation?.()
+            router.push(href)
           }
         : undefined}
     />
@@ -312,21 +315,14 @@ export function ThreadChannelSurface({
               inheritedNotifLevel={inheritedNotificationLevel}
               defaultNotifHint={defaultNotificationHint}
               onSetNotifLevel={onSetNotificationLevel}
-              mobileBack={compactActions ? undefined : onNavigateParent}
+              mobileBack={focusedDesktop ? undefined : onNavigateParent}
               mobileBackDisplay="always"
               tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
-              onRename={parentChannelId && !compactActions ? rename : undefined}
+              onRename={parentChannelId ? rename : undefined}
               isPrivate={isPrivate}
               isReadOnly={isReadOnly}
-              showLeave={!compactActions && canShowLeaveChannel}
-              onLeave={!compactActions && onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
-              compactActions={compactActions}
-              endActions={splitActions ? (
-                <ThreadPanelActions
-                  onFullscreen={splitActions.onFullscreen}
-                  onClose={splitActions.onClose}
-                />
-              ) : undefined}
+              showLeave={canShowLeaveChannel}
+              onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
             />
           )}
           messageListProps={{
@@ -335,7 +331,6 @@ export function ThreadChannelSurface({
             onOpenContextSeq: controller.openContextSeq,
             channel: displayName,
             kind: "thread",
-            compactOverscan: Boolean(splitActions),
             pinnedIds: controller.pinnedIds,
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,
@@ -388,7 +383,7 @@ export function ThreadChannelSurface({
                 replyingTo={controller.replyTo ?? undefined}
                 onCancelReply={() => controller.setReplyTo(null)}
                 autoFocus={breakpoint === "desktop"}
-                deferEditorMount={breakpoint === "mobile" || Boolean(splitActions)}
+                deferEditorMount={breakpoint === "mobile"}
                 draftKey={`${serverId ?? "dm"}/${channelId}`}
               />
           ) : (

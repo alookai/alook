@@ -5,22 +5,12 @@ import { tid } from "@/lib/community/testids"
 import { ChannelHeaderSkeleton } from "./channel-header"
 
 describe("ChannelHeaderSkeleton", () => {
-  it.each([false, true])("matches the thread Back footprint on desktop in compact mode %s", (compactActions) => {
-    const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, { kind: "thread", compactActions }))
+  it("matches the thread Back footprint on desktop without interactive controls", () => {
+    const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, { kind: "thread" }))
     const leadingClasses = html.match(/data-slot="loading-mobile-leading"[^>]*class="([^"]*)"/)?.[1]
 
     expect(leadingClasses).toContain("size-11")
-    expect(leadingClasses?.includes("sm:hidden")).toBe(compactActions)
-    expect(html).not.toContain("<button")
-  })
-
-  it("pre-emits both action slots in one pending thread header without interactive controls", () => {
-    const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, { kind: "thread", layoutPending: true }))
-    expect(html.match(/data-slot="message-header-identity"/g)).toHaveLength(1)
-    expect(html.match(/data-slot="message-header-actions"/g)).toHaveLength(1)
-    expect(html.match(/data-thread-panel-actions/g)).toHaveLength(1)
-    expect(html.match(/data-channel-header-full/g)).toHaveLength(2)
-    expect(html.match(/data-slot="skeleton"/g)).toHaveLength(8)
+    expect(leadingClasses?.includes("sm:hidden")).toBe(false)
     expect(html).not.toContain("<button")
   })
 
@@ -43,7 +33,7 @@ describe("ChannelHeaderSkeleton", () => {
   it.each([
     [{}, 6],
     [{ kind: "forum" as const }, 5],
-    [{ kind: "thread" as const, compactActions: true }, 5],
+    [{ kind: "thread" as const }, 6],
   ])("reserves the authoritative action footprint for %o", (props, skeletonCount) => {
     const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, props))
     expect(html.match(/data-slot="skeleton"/g)).toHaveLength(skeletonCount)

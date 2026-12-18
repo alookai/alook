@@ -1,4 +1,5 @@
 "use client"
+import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { createAtom, createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { formatHandle, messagePreviewText } from "@alook/shared"
 import { formatQuoteSourceRef, type QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
@@ -206,12 +207,12 @@ export function useMessageChannelController({
     setContextTarget({ serverId, channelId, label: channelName, messageId })
   }, [source, profileQueryClient, setContextTarget, serverId, channelId, channelName])
 
-  const onSheetReply = useCallback((target: ReplyTarget) => {
-    if (contextTarget && contextTarget.channelId !== channelId) {
-      communityRuntime.ui.actions.setPendingReply({ channelId: contextTarget.channelId, target })
+  const onSheetReply = useCallback((target: ReplyTarget, origin: { channelId: string; serverId?: string | null } | null = contextTarget) => {
+    if (origin && origin.channelId !== channelId) {
+      communityRuntime.ui.actions.setPendingReply({ channelId: origin.channelId, target })
       setContextTarget(null)
-      if (contextTarget.serverId) uiHandlers.navigate?.(contextTarget.serverId, contextTarget.channelId)
-      else uiHandlers.navigatePath?.(dmHref(contextTarget.channelId))
+      if (origin.serverId) uiHandlers.navigate?.(origin.serverId, origin.channelId)
+      else uiHandlers.navigatePath?.(dmHref(origin.channelId))
       return
     }
     setReplyTo(target)
@@ -265,10 +266,12 @@ export function useMessageChannelController({
     else setContextTarget({ serverId, channelId, label: channelName, seq })
   }, [source, actionContext, getMessage, setScrollTargetId, setContextTarget, serverId, channelId, channelName])
 
+  const openFocused = useFocusedMessageNavigation()
   const jumpToQuote = useCallback((target: QuoteChipJumpTarget) => {
     if (target.sourceChannelId && target.sourceChannelId !== channelId) {
       if (target.sourceSeq !== null) {
-        if (serverId) uiHandlers.navigate?.(serverId, target.sourceChannelId, { seq: target.sourceSeq })
+        if (openFocused) openFocused(serverId, target.sourceChannelId, target.sourceSeq)
+        else if (serverId) uiHandlers.navigate?.(serverId, target.sourceChannelId, { seq: target.sourceSeq })
         else uiHandlers.navigatePath?.(`${dmHref(target.sourceChannelId)}?seq=${target.sourceSeq}`)
       }
       return
@@ -283,7 +286,7 @@ export function useMessageChannelController({
       if (message) setScrollTargetId(message.id)
       else setContextTarget({ serverId, channelId, label: channelName, messageId: target.messageId })
     }
-  }, [channelId, channelName, getMessage, jumpToSeq, serverId, setContextTarget, setScrollTargetId, source, uiHandlers])
+  }, [channelId, channelName, getMessage, jumpToSeq, openFocused, serverId, setContextTarget, setScrollTargetId, source, uiHandlers])
 
   const resolveQuoteSourceRef = useCallback((seq?: number): string | null => {
     if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null

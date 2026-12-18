@@ -1,7 +1,8 @@
 import { createElement, useLayoutEffect, useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import * as themeStyles from "@/lib/theme/theme-styles"
@@ -455,7 +456,7 @@ describe("ShellFrameView", () => {
     expect(renderer.container.querySelectorAll("[data-shell-overlays]")).toHaveLength(1)
     expect(latestProps(mocks.railProps).bottomInset).toBe(60)
     expect(renderer.container.querySelectorAll("[data-community-rail].flex.min-h-0")).toHaveLength(1)
-    const group = latestProps(mocks.groupProps)
+    const group = latestProps(mocks.groupProps, "community-shell")
     expect(group.id).toBe("community-shell")
     expect(group.orientation).toBe("horizontal")
     expect(group.disabled).toBe(false)
@@ -540,7 +541,7 @@ describe("ShellFrameView", () => {
       inbox,
     }, createElement("main-content")))
 
-    const group = latestProps(mocks.groupProps)
+    const group = latestProps(mocks.groupProps, "community-shell")
     expect(group.defaultLayout).toEqual({ sidebar: 18.75, main: 81.25 })
     expect(renderer.container.querySelector<HTMLElement>(
       '[data-slot="community-user-bar-overlay"]',
@@ -1744,5 +1745,65 @@ describe("ShellFrameView", () => {
 
     expect(renderForSurface("detail")).toBe(false)
     expect(renderForSurface("list")).toBe(true)
+  })
+
+  it("unmounts and clears an open Home Side Panel immediately when switching accounts", async () => {
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    } as unknown as MediaQueryList))
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
+      x: 0, y: 0, width: 1000, height: 800, top: 0, right: 1000, bottom: 800, left: 0, toJSON: () => ({}),
+    }))
+    function OpenSecretTrigger() {
+      const openPane = useOpenDesktopPane()
+      return createElement("button", {
+        type: "button",
+        onClick: () => openPane?.({
+          key: "doc:account-a",
+          title: "Account A Doc",
+          icon: "doc",
+          body: createElement("div", null, "Account A Private Content"),
+        }),
+      }, "Open secret doc")
+    }
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      routeCommitted: true,
+      rail,
+      inbox,
+      sidebar: () => createElement("sidebar-content"),
+      checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail"),
+    }
+    const view = render(createElement(
+      ShellFrameView,
+      { ...baseProps, profile: { ...profile, currentUser: { ...profile.currentUser, id: "user-a", name: "Alice" } } },
+      createElement(OpenSecretTrigger),
+    ))
+    try {
+      fireEvent.click(view.getByRole("button", { name: "Open secret doc" }))
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-desktop-side-pane]")).not.toBeNull()
+        expect(view.getByText("Account A Private Content")).toBeInTheDocument()
+      })
+
+      view.rerender(createElement(
+        ShellFrameView,
+        { ...baseProps, profile: { ...profile, currentUser: { ...profile.currentUser, id: "user-b", name: "Bob" } } },
+        createElement(OpenSecretTrigger),
+      ))
+
+      expect(view.container.querySelector("[data-desktop-side-pane]")).toBeNull()
+      expect(view.queryByText("Account A Private Content")).toBeNull()
+    } finally {
+      view.unmount()
+      rectSpy.mockRestore()
+      matchMediaSpy.mockRestore()
+    }
   })
 })

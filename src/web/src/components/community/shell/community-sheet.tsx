@@ -1,5 +1,6 @@
 "use client"
 
+import { useDesktopPaneGuard } from "@/contexts/community/desktop-pane-context"
 import * as React from "react"
 import { XIcon } from "@/components/icons/lucide";
 
@@ -13,11 +14,10 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from "@/components/ui/sheet"
-import {
   SheetResizeHandle,
+  useDesktopPaneSheetEmbedded,
   useSheetResize,
-} from "@/components/ui/sheet-resize-handle"
+} from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { cn } from "@/lib/utils"
 
@@ -25,6 +25,7 @@ const COMMUNITY_SHEET_WIDTH = 480
 const COMMUNITY_SHEET_MIN_WIDTH = 320
 
 type CommunitySheetProps = {
+  embedded?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   onOpenChangeComplete?: (open: boolean) => void
@@ -51,6 +52,7 @@ export function CommunitySheet({
   onOpenChange,
   onOpenChangeComplete,
   dirty = false,
+  embedded = false,
   title,
   description,
   headerLeading,
@@ -67,6 +69,7 @@ export function CommunitySheet({
   contentTestId,
   bodyTestId,
 }: CommunitySheetProps) {
+  useDesktopPaneGuard(embedded && dirty && open)
   const onOpen = React.useCallback(() => onOpenChange(true), [onOpenChange])
   const onClose = React.useCallback(() => onOpenChange(false), [onOpenChange])
   const closeGuard = useUnsavedCloseGuard({
@@ -80,6 +83,7 @@ export function CommunitySheet({
   return (
     <>
       <Sheet
+        embedded={embedded}
         open={open}
         onOpenChange={closeGuard.onOpenChange}
         onOpenChangeComplete={onOpenChangeComplete}
@@ -178,6 +182,7 @@ function CommunitySheetContent({
   bodyTestId,
   requestClose,
 }: CommunitySheetContentProps) {
+  const hosted = useDesktopPaneSheetEmbedded()
   const footerContent = typeof footer === "function" ? footer(requestClose) : footer
 
   return (
@@ -197,22 +202,34 @@ function CommunitySheetContent({
       )}
     >
       {resize && <SheetResizeHandle {...resize} />}
-      <SheetHeader className="pr-14 sm:pr-14">
-        {headerLeading == null ? (
-          <>
-            <SheetTitle className="truncate">{title}</SheetTitle>
-            {description != null && <SheetDescription>{description}</SheetDescription>}
-          </>
-        ) : (
-          <div className="flex min-w-0 items-start gap-3">
-            <div data-slot="sheet-header-leading" className="shrink-0">{headerLeading}</div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
+      {hosted && description == null && headerLeading == null ? (
+        <div className="sr-only">
+          <SheetTitle>{title}</SheetTitle>
+        </div>
+      ) : hosted ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/40 bg-background px-4 py-2 text-xs text-muted-foreground">
+          <div className="sr-only"><SheetTitle>{title}</SheetTitle></div>
+          {headerLeading != null && <div data-slot="sheet-header-leading" className="shrink-0">{headerLeading}</div>}
+          {description != null && <SheetDescription className="truncate text-xs">{description}</SheetDescription>}
+        </div>
+      ) : (
+        <SheetHeader className="pr-14 sm:pr-14">
+          {headerLeading == null ? (
+            <>
               <SheetTitle className="truncate">{title}</SheetTitle>
               {description != null && <SheetDescription>{description}</SheetDescription>}
+            </>
+          ) : (
+            <div className="flex min-w-0 items-start gap-3">
+              <div data-slot="sheet-header-leading" className="shrink-0">{headerLeading}</div>
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <SheetTitle className="truncate">{title}</SheetTitle>
+                {description != null && <SheetDescription>{description}</SheetDescription>}
+              </div>
             </div>
-          </div>
-        )}
-      </SheetHeader>
+          )}
+        </SheetHeader>
+      )}
       {headerSubbar}
       <SheetBody ref={bodyRef} data-testid={bodyTestId} className={bodyClassName} viewportClassName={bodyViewportClassName} scrollable={bodyScrollable}>
         {children}
@@ -222,7 +239,7 @@ function CommunitySheetContent({
           {footerContent}
         </SheetFooter>
       )}
-      <IconButton
+      {hosted ? null : <IconButton
         type="button"
         variant="ghost"
         size="icon-sm"
@@ -233,7 +250,7 @@ function CommunitySheetContent({
       >
         <XIcon />
         <span className="sr-only">{closeLabel}</span>
-      </IconButton>
+      </IconButton>}
     </SheetContent>
   )
 }

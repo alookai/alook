@@ -1,5 +1,6 @@
 "use client"
 
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { cn } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { ReactNode } from "react"
@@ -19,6 +20,12 @@ import {
   fileDownloadStatusText,
   useFileDownload,
 } from "@/lib/file-download"
+
+const PanePreview = createPreloadableLazy(
+  () => import("./attachment-preview-sheet").then(module => module.AttachmentPreviewSheet),
+  undefined,
+  { label: "attachment" },
+).Component
 
 const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
   image: FileImage,
@@ -103,11 +110,20 @@ function FileAttachmentCard({
   onPreview?: (attachment: FileAttachment) => void
   contextMenuDisabled?: boolean
 }) {
+  const openPane = useOpenDesktopPane()
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
+  const preview = onPreview && openPane && attachment.id
+    ? (file: FileAttachment) => openPane({
+        key: `attachment:${file.id}`,
+        title: file.name,
+        icon: presentation.category === "code" ? "code" : "file",
+        body: close => <PanePreview embedded open attachment={file} onOpenChange={next => { if (!next) close() }} />,
+      })
+    : onPreview
   const download = useFileDownload(attachment)
   const Icon = CATEGORY_ICONS[presentation.category]
   const hasUrl = attachment.url.trim().length > 0
-  const canPreview = hasUrl && presentation.previewKind !== null && !!onPreview
+  const canPreview = hasUrl && presentation.previewKind !== null && !!preview
   const isUnavailable = !hasUrl
   const statusText = canPreview ? null : fileDownloadStatusText(download.state)
   const ActionIcon = canPreview
@@ -130,7 +146,7 @@ function FileAttachmentCard({
   const detailText = statusText ?? attachment.size ?? ""
   const handlePrimaryAction = () => (
     canPreview
-      ? onPreview(attachment)
+      ? preview(attachment)
       : hasUrl
         ? (download.state.status === "downloading" ? download.cancel() : void download.start())
         : undefined
@@ -178,7 +194,7 @@ function FileAttachmentCard({
       attachmentName={attachment.name}
       trigger={card}
       disabled={contextMenuDisabled || isUnavailable}
-      onOpen={canPreview ? () => onPreview(attachment) : undefined}
+      onOpen={canPreview ? () => preview(attachment) : undefined}
       onDownload={() => { if (hasUrl) void download.start() }}
       downloading={download.state.status === "downloading"}
     />

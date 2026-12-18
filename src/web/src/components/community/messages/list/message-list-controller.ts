@@ -27,6 +27,7 @@ import { useOnScopeChange } from "@/hooks/use-deferred-mount"
 import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { formatSelectedMessagesForCopy } from "@/lib/community/messages/format-selected-messages"
+import { isEventInDesktopSidePane } from "@/contexts/community/desktop-pane-context"
 import { useConversationFooterSlot } from "../composer/conversation-footer-shell"
 
 const MAX_REMEMBERED_FOLD_GROUPS = 500
@@ -340,7 +341,8 @@ export function useMessageListController({
     if (!selectMode || shareOpen || forwardOpen) return
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return
+      if (isEventInDesktopSidePane(event)) return
       event.preventDefault()
       exitSelect()
     }

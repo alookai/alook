@@ -21,8 +21,10 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
-} from "@/components/ui/sheet"
-import { SheetResizeHandle, useSheetResize } from "@/components/ui/sheet-resize-handle"
+  SheetResizeHandle,
+  useDesktopPaneSheetEmbedded,
+  useSheetResize,
+} from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
 import { useTableScrollHints } from "@/hooks/community/use-message-block-actions"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { tid } from "@/lib/community/testids"
@@ -137,12 +139,12 @@ export function TableBlockSheetBody({
   pinFirstColumn: boolean
   tableRef?: RefObject<HTMLTableElement | null>
 }) {
-  const hostRef = useRef<HTMLElement | null>(null)
+  const hostRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   useTableScrollHints(hostRef, viewportRef, `${wrap}:${pinFirstColumn}`)
 
   return (
-    <section
+    <div
       ref={hostRef}
       data-testid={tid.tablePreview}
       data-table-block-sheet="true"
@@ -169,7 +171,7 @@ export function TableBlockSheetBody({
         data-table-scroll-hint-right=""
         className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-linear-to-l from-background/90 to-transparent opacity-0 transition-opacity duration-150 group-data-[has-more-x=true]/table-sheet:opacity-100 motion-reduce:transition-none"
       />
-    </section>
+    </div>
   )
 }
 
@@ -182,6 +184,7 @@ function TableBlockSheetSurface({
   onOpenChange: (open: boolean) => void
   children: ReactNode
 }) {
+  const hosted = useDesktopPaneSheetEmbedded()
   const resize = useSheetResize({
     defaultWidth: DEFAULT_TABLE_SHEET_WIDTH,
     minWidth: MIN_TABLE_SHEET_WIDTH,
@@ -306,7 +309,7 @@ function TableBlockSheetSurface({
             {copyState === "copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
           </IconButton>
 
-          <IconButton
+          {hosted ? null : <IconButton
             type="button"
             variant="ghost"
             size="icon-sm"
@@ -316,7 +319,7 @@ function TableBlockSheetSurface({
             className="size-10 rounded-lg text-muted-foreground hover:text-foreground sm:size-8"
           >
             <XIcon className="size-4" />
-          </IconButton>
+          </IconButton>}
         </div>
       </header>
 
