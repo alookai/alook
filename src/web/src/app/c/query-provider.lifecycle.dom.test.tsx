@@ -15,7 +15,7 @@ import { fullResourceBundleFixture, serverResourceFixture } from "@/test/communi
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
 import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } from "@/lib/community-db/sync"
-import { businessSchemaLifecycle, maybeAutoUpdateHiddenDocument, noteAvailableDocumentBuild, registerBusinessSchemaOwner, requestBusinessSchemaUpdate, requestDocumentBuildUpdate } from "@/lib/business-schema-lifecycle"
+import { businessSchemaLifecycle, maybeAutoUpdateHiddenDocument, noteAvailableDocumentBuild, registerBusinessSchemaOwner, reloadForLatestDocument, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useApplicationOwner, type ApplicationOwner } from "@/lib/application-owner"
 import { FileDownloadButton } from "@/components/runtime/file-download-button"
@@ -149,6 +149,12 @@ describe("actual native community account provider", () => {
     } }))
     vi.stubGlobal("navigator", {})
     sessionStorage.clear()
+    let versionReply: { schemaVersion: number; buildId: string } = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" }
+    vi.stubGlobal("fetch", vi.fn((input: string) => (
+      String(input).endsWith("/version.json")
+        ? Promise.resolve(new Response(JSON.stringify(versionReply), { status: 200, headers: { "Content-Type": "application/json" } }))
+        : new Promise<Response>((resolve) => { complete = resolve })
+    )))
     let release!: () => void
     const held = new Promise<void>(resolve => { release = resolve })
     const unregister = registerBusinessSchemaOwner(() => held)
@@ -156,24 +162,21 @@ describe("actual native community account provider", () => {
     try {
       await act(async () => {
         queued = writer.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: { queries: [], mutations: [] } })
-        requestDocumentBuildUpdate("next-build")
+        await reloadForLatestDocument()
+        window.dispatchEvent(new Event("pagehide"))
       })
       expect(old.runtime.lifecycle.get().active).toBe(false)
-      expect(replace).not.toHaveBeenCalled()
+      expect(replace).toHaveBeenCalledOnce()
       await act(async () => {
         if (retirement === "account") { identity.id = "B"; mounted.rerender(<App id="B" />) }
         if (retirement === "permission") await writer.retireChannels(["c1"])
         if (retirement === "schema") {
-          vi.stubGlobal("fetch", vi.fn((input: string) => (
-            String(input).endsWith("/version.json")
-              ? Promise.resolve(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "schema-next" }), { status: 200, headers: { "Content-Type": "application/json" } }))
-              : new Promise<Response>((resolve) => { complete = resolve })
-          )))
+          versionReply = { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "schema-next" }
           requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
         }
         release()
       })
-      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+      if (retirement === "schema") await waitFor(() => expect(replace).toHaveBeenCalledTimes(2))
       await act(async () => mounted.unmount())
       await act(async () => { lateResponse(Response.json({ late: true }, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })); await queued })
       expect(await done).toMatchObject({ name: "AbortError" })

@@ -35,7 +35,7 @@ class UpdateOverlayErrorBoundary extends Component<
 }
 
 function renderOverlayFallback(phase: "updating" | "failed", showReload: boolean): ReactNode {
-  const buttonClass = "inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium"
+  const buttonClass = "inline-flex h-11 items-center justify-center rounded-full border border-input bg-background px-6 text-sm font-medium sm:h-10"
   if (phase === "failed") {
     return (
       <>
@@ -69,29 +69,33 @@ export function ServiceWorkerRegistration() {
     rememberBusinessUpdateAttempt()
     if (process.env.NODE_ENV !== "production") return
     let disposed = false
-    let registered = false
     let registrationPromise: Promise<void> | null = null
     let periodicTimer: ReturnType<typeof setInterval> | undefined
 
     const ensureRegistered = () => {
-      if (disposed || registered || registrationPromise || !("serviceWorker" in navigator)) return
+      if (disposed || registrationPromise || !("serviceWorker" in navigator)) return
       let container: ServiceWorkerContainer | undefined
       try { container = navigator.serviceWorker } catch {
         console.warn("Public asset service worker registration unavailable")
         return
       }
       if (!container || typeof container.register !== "function") return
-      const pending = Promise.resolve(container.register("/sw.js", { scope: "/", updateViaCache: "none" }))
-        .then(() => { if (!disposed) registered = true })
+      const pending = (async () => {
+        if (typeof container.getRegistration === "function") {
+          const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)
+          if (disposed || existing) return
+        }
+        await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
+      })()
         .catch(() => { console.warn("Public asset service worker registration unavailable") })
         .finally(() => { if (registrationPromise === pending) registrationPromise = null })
       registrationPromise = pending
     }
 
     const check = () => {
-      if (disposed || document.visibilityState === "hidden") return
+      if (disposed) return
       ensureRegistered()
-      if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
+      if (document.visibilityState !== "hidden" && isCurrentBusinessDocument()) void discoverDocumentUpdate()
     }
 
     const clearPeriodicCheck = () => {

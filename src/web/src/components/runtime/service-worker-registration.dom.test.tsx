@@ -252,6 +252,20 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     } finally {
       view.unmount()
     }
+
+    // Desktop UA does NOT register Android back handler, and development mode does NOT register /sw.js
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+    const desktopRegister = vi.fn()
+    vi.stubGlobal("navigator", { serviceWorker: { register: desktopRegister } })
+    onBackButtonPress.mockClear()
+    const desktopView = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
+      expect(onBackButtonPress).not.toHaveBeenCalled()
+      expect(desktopRegister).not.toHaveBeenCalled()
+    } finally {
+      desktopView.unmount()
+    }
   })
 
   it("registers /sw.js in production, keeps public routes out of overlay, and degrades on SW failure/unsupported", async () => {
@@ -285,6 +299,46 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     vi.stubGlobal("navigator", denied)
     await mount()
     expect(screen.getByText("Online app content")).toBeVisible()
+  })
+
+  it("registers /sw.js on hidden business-route mount without polling /version.json and self-heals via getRegistration after SW unregister", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "hidden"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    stubLocation("https://alook.test/c/me")
+    let activeRegistration: object | undefined
+    const getRegistration = vi.fn(async () => activeRegistration)
+    const register = vi.fn(async () => {
+      activeRegistration = { scope: "https://alook.test/" }
+      return activeRegistration
+    })
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+    const fetchMock = vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      // Hidden mount registers /sw.js immediately without polling /version.json
+      await waitFor(() => expect(register).toHaveBeenCalledTimes(1))
+      expect(getRegistration).toHaveBeenCalledWith("/")
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      // Visible focus with existing registration does not re-register, but does check /version.json
+      visibility = "visible"
+      await act(async () => { window.dispatchEvent(new Event("focus")) })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      expect(register).toHaveBeenCalledTimes(1)
+
+      // Sibling tab unregisters SW -> next focus self-heals by re-registering /sw.js
+      activeRegistration = undefined
+      await act(async () => { window.dispatchEvent(new Event("focus")) })
+      await waitFor(() => expect(register).toHaveBeenCalledTimes(2))
+    } finally {
+      view.unmount()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
   })
 
   it("discovers /version.json on mount, focus, 10m visible interval, and auto-updates only when hidden and clean", async () => {

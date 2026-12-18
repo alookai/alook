@@ -18,10 +18,12 @@ import {
   retryBusinessSchemaUpdate,
 } from "./business-schema-lifecycle"
 
-type VersionReply = { schemaVersion: number; buildId: string } | "503" | "offline"
+type VersionReply = { schemaVersion: number; buildId: string } | "404" | "html" | "503" | "offline"
 
 function makeVersionResponse(reply: VersionReply): Promise<Response> {
   if (reply === "offline") return Promise.reject(new TypeError("offline"))
+  if (reply === "404") return Promise.resolve(new Response("Not Found", { status: 404, headers: { "Content-Type": "text/plain" } }))
+  if (reply === "html") return Promise.resolve(new Response("<html><body>shell</body></html>", { status: 200, headers: { "Content-Type": "text/html" } }))
   if (reply === "503") return Promise.resolve(new Response("error", { status: 503, headers: { "Content-Type": "application/json" } }))
   return Promise.resolve(new Response(JSON.stringify(reply), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }))
 }
@@ -62,6 +64,7 @@ function setupHarness(options?: {
   })
 
   const unregister = vi.fn(async () => true)
+  const register = vi.fn(async () => ({ unregister }))
   const swMode = options?.serviceWorkerMode ?? "ok"
   if (swMode === "missing") {
     vi.stubGlobal("navigator", { get onLine() { return onLine } })
@@ -72,7 +75,7 @@ function setupHarness(options?: {
   } else {
     vi.stubGlobal("navigator", {
       get onLine() { return onLine },
-      serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })) },
+      serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })), register },
     })
   }
 
@@ -84,6 +87,7 @@ function setupHarness(options?: {
     reload,
     replaceState,
     unregister,
+    register,
     fetchMock,
     storage,
     windowEvents,
@@ -273,22 +277,194 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       .toBe(`${BUSINESS_SCHEMA_VERSION + 1}:build-no-sw`)
   })
 
-  it("does not unregister SW when reloadBusinessSchemaUpdate runs offline and trips failed when navigation stalls", async () => {
+  it("fails closed on reloadBusinessSchemaUpdate when /version.json returns null (both offline and online) and deduplicates double-clicks", async () => {
     const h = setupHarness({ initialVersion: "offline", onLine: false })
-    businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, edgeReady: true }))
-    reloadBusinessSchemaUpdate()
+    const retired = vi.fn(async () => undefined)
+    const unregisterOwner = registerBusinessSchemaOwner(retired)
+    try {
+      // Offline: never unregisters SW, never skips retireOwners, never navigates
+      businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, edgeReady: true }))
+      reloadBusinessSchemaUpdate()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.replace).not.toHaveBeenCalled()
+      expect(retired).not.toHaveBeenCalled()
+      expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
+
+      // Online with 503/offline null: STILL fail-closed (never unregisters SW or bypasses retireOwners)
+      h.setOnLine(true)
+      h.setVersion("503")
+      businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, edgeReady: true }))
+      reloadBusinessSchemaUpdate()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.replace).not.toHaveBeenCalled()
+      expect(retired).not.toHaveBeenCalled()
+      expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
+
+      // Concurrent double-clicks share one in-flight check and still retire owners before replacing
+      let resolveFetch!: (res: Response) => void
+      h.fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveFetch = resolve }))
+      const callsBefore = h.fetchMock.mock.calls.length
+      reloadBusinessSchemaUpdate()
+      reloadBusinessSchemaUpdate()
+      expect(h.fetchMock.mock.calls.length).toBe(callsBefore + 1)
+      resolveFetch(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "b-click" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(retired).toHaveBeenCalledExactlyOnceWith(true)
+      expect(h.unregister).toHaveBeenCalledOnce()
+      expect(h.replace).toHaveBeenCalledOnce()
+
+      // Navigation stall past 4.5s without pagehide re-registers SW and transitions to failed
+      await vi.advanceTimersByTimeAsync(4_500)
+      expect(businessSchemaLifecycle.get().phase).toBe("failed")
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+    } finally {
+      unregisterOwner()
+    }
+  })
+
+  it("aborts in-flight /version.json fetch and immediately repolls on Try again, V+1->V+2 escalation, and online via pollToken", async () => {
+    const h = setupHarness({ initialVersion: "503" })
+    const resolvers: Array<{ resolve: (r: Response) => void; signal?: AbortSignal }> = []
+    h.fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise<Response>(resolve => {
+      resolvers.push({ resolve, signal: init?.signal ?? undefined })
+    }))
+
+    // 1. Escalation V+1 -> V+2 while V+1 poll is in flight aborts old poll and immediately issues a fresh poll
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    expect(resolvers).toHaveLength(1)
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 2)
+    expect(resolvers[0]!.signal?.aborted).toBe(true)
+    expect(resolvers).toHaveLength(2)
+
+    // Resolving aborted stale poll does NOT overwrite state or navigate
+    resolvers[0]!.resolve(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 2, buildId: "stale-ignored" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.unregister).not.toHaveBeenCalled()
     expect(h.replace).not.toHaveBeenCalled()
 
-    // Online escape hatch replaces and fails if navigation stalls past 4.5s without pagehide
-    h.setOnLine(true)
-    reloadBusinessSchemaUpdate()
+    // 2. Online event while fetch #2 is in flight immediately aborts #2 and triggers #3
+    h.windowEvents.dispatchEvent(new Event("online"))
+    expect(resolvers[1]!.signal?.aborted).toBe(true)
+    expect(resolvers).toHaveLength(3)
+
+    // 3. Try again from failed while background 15s poll is in flight immediately aborts old poll and starts fresh poll
+    businessSchemaLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 2 }))
+    retryBusinessSchemaUpdate()
+    expect(resolvers[2]!.signal?.aborted).toBe(true)
+    expect(resolvers).toHaveLength(4)
+    resolvers[3]!.resolve(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 2, buildId: "fresh-v2" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.unregister).toHaveBeenCalledOnce()
     expect(h.replace).toHaveBeenCalledOnce()
-    await vi.advanceTimersByTimeAsync(4_500)
-    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(new URL(h.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+      .toBe(`${BUSINESS_SCHEMA_VERSION + 2}:fresh-v2`)
+  })
+
+  it("handles 404/HTML rollout responses, 30s owner retirement timeout, owner failure retry, anti-flicker, and BFCache pagehide/pageshow", async () => {
+    // 404 and HTML fail closed without premature Reload now, and bound cleanly at 5m
+    const h = setupHarness({ initialVersion: "404" })
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(businessSchemaLifecycle.get()).toEqual({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+    h.setVersion("html")
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
+
+    // BFCache pagehide pauses polling and deadline; pageshow resumes and recovers
+    const callsBeforePageHide = h.fetchMock.mock.calls.length
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(h.fetchMock.mock.calls.length).toBe(callsBeforePageHide)
+    expect(businessSchemaLifecycle.get().phase).toBe("updating")
+
+    // Rejecting owner -> failed; lastAutoRecoveredMarker stops 15s flicker; newer buildId auto-recovers retrying ONLY failed owner
+    let failOwnerOnce = true
+    const goodOwner = vi.fn(async () => undefined)
+    const flakyOwner = vi.fn(async () => {
+      if (failOwnerOnce) {
+        failOwnerOnce = false
+        throw new Error("IDB busy")
+      }
+    })
+    const unsubGood = registerBusinessSchemaOwner(goodOwner)
+    const unsubFlaky = registerBusinessSchemaOwner(flakyOwner)
+    try {
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-flaky" })
+      h.windowEvents.dispatchEvent(new Event("pageshow"))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get().phase).toBe("failed")
+      expect(goodOwner).toHaveBeenCalledTimes(1)
+      expect(flakyOwner).toHaveBeenCalledTimes(1)
+      expect(h.replace).not.toHaveBeenCalled()
+
+      // Wait 15s in failed with SAME buildId -> anti-flicker skips re-attempting build-flaky
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(businessSchemaLifecycle.get().phase).toBe("failed")
+      expect(flakyOwner).toHaveBeenCalledTimes(1)
+
+      // Newer buildId auto-recovers, retrying ONLY failed owner without re-running already-retired goodOwner
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-fixed" })
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(goodOwner).toHaveBeenCalledTimes(1)
+      expect(flakyOwner).toHaveBeenCalledTimes(2)
+      expect(h.replace).toHaveBeenCalledOnce()
+    } finally {
+      unsubGood()
+      unsubFlaky()
+    }
+
+    // Hung owner caps cleanly at OWNER_RETIRE_TIMEOUT_MS (30s) into failed without freezing Updating…
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const unsubHung = registerBusinessSchemaOwner(() => new Promise<void>(() => {}))
+    try {
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 2, buildId: "build-hung" })
+      requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", edgeReady: true })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    } finally {
+      unsubHung()
+    }
+  })
+
+  it("handles mixed-PoP < schema in reloadForLatestDocument and re-registers SW when cancelled hidden update had unregistered", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION - 1, buildId: "older-pop-build" } })
+    // Mixed-PoP < schema must NOT unregister SW or navigate with a lower-schema marker
+    await reloadForLatestDocument()
+    expect(h.unregister).not.toHaveBeenCalled()
+    expect(h.replace).not.toHaveBeenCalled()
+    expect(h.reload).toHaveBeenCalledOnce()
+
+    // Hidden update validates preconditions before unregistering, and re-registers SW if tab becomes visible mid-unregister
+    let releaseUnregister!: () => void
+    h.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseUnregister = () => resolve(true) }))
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      noteAvailableDocumentBuild("hidden-next-build")
+      h.setVisibility("hidden")
+      expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      // Blink visible -> hidden while unregister is awaiting -> must abort AND re-register SW!
+      h.setVisibility("visible")
+      h.setVisibility("hidden")
+      releaseUnregister()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).not.toHaveBeenCalled()
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+    } finally {
+      releaseUnregister?.()
+      removeProbe()
+    }
   })
 
   it("handles same-schema discovery, hidden clean auto-update, dirty deferral, and ViewRecovery reloadForLatestDocument", async () => {
@@ -372,5 +548,83 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     noteAvailableDocumentBuild("ignored-build")
     expect(businessSchemaLifecycle.get()).toEqual({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
     expect(pub.fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("enforces URL-marker loop guard when sessionStorage throws, retires late owners, fails closed on throwing cleanliness probes, and aborts when leaving business routes", async () => {
+    // 1. sessionStorage denied -> falls back to URL query-param marker for loop guard; explicit retry strips marker and succeeds
+    const marker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION + 1, "b-denied")
+    const h = setupHarness({
+      href: `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}`,
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "b-denied" },
+    })
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => { throw new DOMException("denied", "SecurityError") },
+      setItem: () => { throw new DOMException("denied", "SecurityError") },
+      removeItem: () => { throw new DOMException("denied", "SecurityError") },
+    })
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(h.replace).not.toHaveBeenCalled()
+
+    // Late owner registering mid-retirement is also retired before location.replace
+    let releaseFirst!: () => void
+    const lateRetired = vi.fn(async () => undefined)
+    let unsubLate = () => {}
+    const unsubFirst = registerBusinessSchemaOwner(() => new Promise<void>(resolve => { releaseFirst = resolve }))
+    try {
+      retryBusinessSchemaUpdate()
+      await vi.advanceTimersByTimeAsync(0)
+      unsubLate = registerBusinessSchemaOwner(lateRetired)
+      releaseFirst()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lateRetired).toHaveBeenCalledExactlyOnceWith(true)
+      expect(h.replace).toHaveBeenCalledOnce()
+    } finally {
+      releaseFirst?.()
+      unsubFirst()
+      unsubLate()
+    }
+
+    // 2. Cleanliness guard fails closed with 0 probes or throwing probe/blocker
+    expect(isDocumentCleanForAutoUpdate()).toBe(false)
+    const unsubThrowingProbe = registerAutoReloadCleanlinessProbe(() => { throw new Error("boom") })
+    expect(isDocumentCleanForAutoUpdate()).toBe(false)
+    unsubThrowingProbe()
+    const unsubOkProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const unsubThrowingBlocker = registerAutoReloadBlocker(() => { throw new Error("boom") })
+    expect(isDocumentCleanForAutoUpdate()).toBe(false)
+    unsubThrowingBlocker()
+    unsubOkProbe()
+
+    // 3. Leaving business route mid-flight aborts reloadForLatestDocument and schema poll cleanly
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    let href = "https://alook.test/c/channels/s1/c1"
+    const replaceRoute = vi.fn()
+    vi.stubGlobal("window", Object.assign(new EventTarget(), {
+      location: { get href() { return href }, origin: "https://alook.test", replace: replaceRoute, reload: vi.fn() },
+    }))
+    let resolveRouteFetch!: (res: Response) => void
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { resolveRouteFetch = resolve })))
+    const pendingReload = reloadForLatestDocument()
+    href = "https://alook.test/c/channels/s1/c2"
+    resolveRouteFetch(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "other-build" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
+    await pendingReload
+    expect(replaceRoute).not.toHaveBeenCalled()
+
+    // Leaving to public /blog during schema poll returns to current cleanly
+    href = "https://alook.test/c/me"
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    href = "https://alook.test/blog"
+    resolveRouteFetch(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "future" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get()).toEqual({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
+    expect(replaceRoute).not.toHaveBeenCalled()
   })
 })
