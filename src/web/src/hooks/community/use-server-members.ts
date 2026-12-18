@@ -373,7 +373,7 @@ export function useServerMemberSearch(serverId: string | null, base: UseServerMe
       intent.setState((state) => state.query === searchIntent.query ? { ...state, debounced: state.query } : state)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [intent, searchIntent.query, searchIntent.debounced, serverId, source.signal, source])
+  }, [intent, searchIntent.query, searchIntent.debounced, serverId, source])
   const key = communityKeys.members(serverId ?? "__none__")
   const searching = !!serverId && !!searchIntent.query
   const searchKey = useMemo(() => [...key, "search", searchIntent.debounced] as const, [key, searchIntent.debounced])

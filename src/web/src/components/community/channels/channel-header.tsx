@@ -1,7 +1,7 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useEffect, useRef, type ReactNode } from "react"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { AtSign, Bell, BellOff, Lock, PencilOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
@@ -144,7 +144,7 @@ export function ChannelHeader({
       <Icon className="size-4" />
     </IconButton>
   )
-  const [renameOpen, setRenameOpen] = useAtom(useCreateAtom(false))
+  const [renameOpen, setRenameOpen] = useState(false)
   const hoverCapable = useHoverCapable()
   const canRename = Boolean(onRename && titleState === "ready")
   const showMobileRenameInMenu = Boolean(canRename && mobileBack)
@@ -291,7 +291,7 @@ function ChannelOverflowMenu({
   leaveDisabledReason?: string
 }) {
   const [confirmTarget, setConfirmTarget] = useAtom(useCreateAtom<{ channel: string; mode: "leave" | "dissolve" } | null>(null))
-  const [leaving, setLeaving] = useAtom(useCreateAtom(false))
+  const [leaving, setLeaving] = useState(false)
   const leavingRef = useRef(false)
   const active = useConversationActivity()
   const hoverCapable = useHoverCapable()
@@ -558,7 +558,7 @@ function HeaderRenameDialog({
   dialogTitle?: string
 }) {
   const [draft, setDraft] = useAtom(useCreateAtom(label))
-  const [saving, setSaving] = useAtom(useCreateAtom(false))
+  const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   // Keep the draft mirror in sync with the upstream label whenever the dialog
   // is closed — covers WS-driven renames and channel switches (the parent

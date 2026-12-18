@@ -1,10 +1,11 @@
 "use client"
 
 import "./streamdown-message.css"
-import { useState, type MouseEvent, type ReactNode } from "react"
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react"
 import { XIcon } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { useEdgeFadeColor } from "@/hooks/use-edge-fade-color"
 import { cn } from "@/lib/utils"
 
 type MessageBlockKind = "html" | "table" | "code" | "mermaid"
@@ -41,6 +42,10 @@ export function MessageBlockFullscreenModal({
   }
   const closing = !open && mounted
   const isOpaque = backdrop === "opaque"
+  const edgeFadeColor = useEdgeFadeColor()
+  const edgeStyle = isOpaque && edgeFadeColor
+    ? ({ "--app-edge-fade-color": edgeFadeColor } as CSSProperties)
+    : undefined
 
   const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) {
@@ -59,6 +64,7 @@ export function MessageBlockFullscreenModal({
       {mounted && (
         <DialogContent
           disableContentAnimation
+          overlayStyle={edgeStyle}
           overlayClassName={cn(
             closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay",
             isOpaque && "bg-(--app-edge-fade-color,var(--app-bg)) supports-backdrop-filter:backdrop-blur-none",
@@ -75,6 +81,7 @@ export function MessageBlockFullscreenModal({
         >
           <div
             data-message-block-fullscreen-canvas
+            style={edgeStyle}
             className={cn(
               "relative flex size-full min-h-0 flex-col overflow-hidden",
               isOpaque ? "bg-(--app-edge-fade-color,var(--app-bg))" : "bg-transparent",

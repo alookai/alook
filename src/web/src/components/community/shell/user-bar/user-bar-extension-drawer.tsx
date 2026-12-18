@@ -37,8 +37,14 @@ export function UserBarExtensionDrawer({
   const [retained, setRetained] = useAtom(useCreateAtom(children))
   const committedActive = useRef(children?.props.active)
   useLayoutEffect(() => {
-    if (children) setRetained(children)
-  }, [children, setRetained])
+    if (children) {
+      setRetained(children)
+      return
+    }
+    if (host?.closest("[data-slot='community-user-bar-overlay'][data-mobile-detail='true'], [data-slot='community-user-bar-overlay'][aria-hidden='true']")) {
+      setRetained(null)
+    }
+  }, [children, host, setRetained])
   useLayoutEffect(() => {
     const previous = committedActive.current
     const active = children?.props.active

@@ -3,7 +3,7 @@
     .shellBody[data-community-sidebar-locked="true"]:not([data-community-sidebar-resizing="true"])
     > [data-slot="community-app-surface"]
     > [data-slot="resizable-panel-group"]
-    > [data-slot="resizable-panel"][data-testid="sidebar"] {
+    > [data-slot="resizable-panel"][id="sidebar"] {
     flex: 0 0 clamp(152px, var(--community-desktop-sidebar-width), 360px) !important;
   }
 
@@ -11,7 +11,7 @@
     .shellBody[data-community-sidebar-locked="true"]:not([data-community-sidebar-resizing="true"])
     > [data-slot="community-app-surface"]
     > [data-slot="resizable-panel-group"]
-    > [data-slot="resizable-panel"][data-testid="main"] {
+    > [data-slot="resizable-panel"][id="main"] {
     flex: 1 1 0% !important;
   }
 }

@@ -1,5 +1,5 @@
 "use client"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
@@ -102,18 +102,25 @@ type ChannelRouteProps = {
 
 export function ChannelRoute(props: ChannelRouteProps) {
   const { breakpoint } = useCommunityRouteFrame()
-  const [mobileSeen, setMobileSeen] = useState(breakpoint === "mobile")
-  if (breakpoint === "mobile" && !mobileSeen) setMobileSeen(true)
-  const [initialId, setInitialId] = useState(props.channelId)
-  if (!mobileSeen && breakpoint !== "mobile" && initialId !== props.channelId) setInitialId(props.channelId)
+  const [mobileInitialId, setMobileInitialId] = useState<string | null>(() => (breakpoint === "mobile" ? props.channelId : null))
+  const enteringMobile = breakpoint === "mobile" && mobileInitialId === null
+  if (enteringMobile) setMobileInitialId(props.channelId)
+  const isMobileRoute = mobileInitialId !== null || breakpoint === "mobile"
+  const initialId = mobileInitialId ?? props.channelId
   const identity = useRouteChannelProjection(props.channelId)
   const parentId = identity?.parentChannelId
   const [retained, setRetained] = useState({ current: props.channelId, previous: null as string | null })
-  if (retained.current !== props.channelId) setRetained({ current: props.channelId, previous: retained.current })
-  const previous = retained.current !== props.channelId ? retained.current : retained.previous
-  const backgroundId = mobileSeen || breakpoint === "mobile" ? parentId ?? (identity === undefined ? previous : null) : null
+  if (enteringMobile && (retained.current !== props.channelId || retained.previous !== null)) {
+    setRetained({ current: props.channelId, previous: null })
+  } else if (isMobileRoute && retained.current !== props.channelId) {
+    setRetained({ current: props.channelId, previous: retained.current })
+  }
+  const previous = isMobileRoute && !enteringMobile
+    ? (retained.current !== props.channelId ? retained.current : retained.previous)
+    : null
+  const backgroundId = isMobileRoute ? parentId ?? (identity === undefined ? previous : null) : null
   const ids = backgroundId && backgroundId !== props.channelId ? [backgroundId, props.channelId] : [props.channelId]
-  return <>{ids.map(id => <ConversationActivityContext key={!mobileSeen && breakpoint !== "mobile" || id === initialId ? "initial" : id} value={id === props.channelId}>
+  return <>{ids.map(id => <ConversationActivityContext key={!isMobileRoute || id === initialId ? "initial" : id} value={id === props.channelId}>
     <ConversationPresentationContext value={id === props.channelId}>
       <ChannelRouteLayer {...props} channelId={id} foreground={id === props.channelId} backgroundVisible={id === parentId} routeCommitted={id === props.channelId ? props.routeCommitted : true} targetHref={id === props.channelId ? props.targetHref : channelHref(props.serverParam, id)} />
     </ConversationPresentationContext>
@@ -248,11 +255,12 @@ function ChannelRouteFrame(target: RouteTarget) {
   const resumeParentRead = useCallback(() => {
     setParentReadEntry(current => current.activated ? current : { ...current, activated: true })
   }, [])
-  const [parentIdentity, setParentIdentity] = useAtom(useCreateAtom<{ serverId: string; id: string; confirmed: boolean } | null>(null))
+  const [parentIdentity, setParentIdentity] = useState<{ serverId: string; id: string; confirmed: boolean } | null>(null)
   const onParentIdentity = useCallback((id: string, confirmed: boolean) => {
     setParentIdentity((current) => current?.serverId === serverId && current.id === id && current.confirmed === confirmed ? current : { serverId, id, confirmed })
-  }, [serverId, setParentIdentity])
-  const [retainedDesktopParent, setRetainedDesktopParent] = useState<RetainedDesktopParent | null>(null)
+  }, [serverId])
+  const retainedDesktopParentAtom = useCreateAtom<RetainedDesktopParent | null>(null)
+  const retainedDesktopParent = useSelector(retainedDesktopParentAtom, (state) => (isThread ? state : null))
   const preserveMountedParent = Boolean(
     presented
     && breakpoint === "desktop"
@@ -264,31 +272,45 @@ function ChannelRouteFrame(target: RouteTarget) {
     && retainedDesktopParent.serverId === serverId
     && retainedDesktopParent.channelId === parent.id,
   )
-  if (primaryInParent && presented && breakpoint === "desktop") {
-    const nextChannelName = routeModel.channel?.name ?? ""
-    const nextIsForum = routeModel.channel ? routeModel.isForum : routeModel.skeletonSubtype === "forum"
-    const nextEntryCanSend = routeModel.entryCanSend
-    if (
-      !retainedDesktopParent
-      || retainedDesktopParent.viewerId !== currentUser.id
-      || retainedDesktopParent.serverId !== serverId
-      || retainedDesktopParent.channelId !== channelId
-      || retainedDesktopParent.isForum !== nextIsForum
-      || retainedDesktopParent.channelName !== nextChannelName
-      || retainedDesktopParent.entryCanSend !== nextEntryCanSend
-    ) {
-      setRetainedDesktopParent({
-        viewerId: currentUser.id,
-        serverId,
-        channelId,
-        channelName: nextChannelName,
-        isForum: nextIsForum,
-        entryCanSend: nextEntryCanSend,
-      })
+  const nextRetainedChannelName = routeModel.channel?.name ?? ""
+  const nextRetainedIsForum = routeModel.channel ? routeModel.isForum : routeModel.skeletonSubtype === "forum"
+  const nextRetainedEntryCanSend = routeModel.entryCanSend
+  useLayoutEffect(() => {
+    if (primaryInParent && presented && breakpoint === "desktop") {
+      retainedDesktopParentAtom.set((current) => (
+        current
+        && current.viewerId === currentUser.id
+        && current.serverId === serverId
+        && current.channelId === channelId
+        && current.isForum === nextRetainedIsForum
+        && current.channelName === nextRetainedChannelName
+        && current.entryCanSend === nextRetainedEntryCanSend
+          ? current
+          : {
+              viewerId: currentUser.id,
+              serverId,
+              channelId,
+              channelName: nextRetainedChannelName,
+              isForum: nextRetainedIsForum,
+              entryCanSend: nextRetainedEntryCanSend,
+            }
+      ))
+    } else if (!preserveMountedParent) {
+      retainedDesktopParentAtom.set((current) => (current === null ? current : null))
     }
-  } else if (!preserveMountedParent && retainedDesktopParent !== null) {
-    setRetainedDesktopParent(null)
-  }
+  }, [
+    breakpoint,
+    channelId,
+    currentUser.id,
+    nextRetainedChannelName,
+    nextRetainedEntryCanSend,
+    nextRetainedIsForum,
+    preserveMountedParent,
+    presented,
+    primaryInParent,
+    retainedDesktopParentAtom,
+    serverId,
+  ])
   const resolvingParent = split && routeModel.routeLifecycle !== "ready" && !preserveMountedParent &&
     (!parent || parentIdentity?.serverId !== serverId || parentIdentity.id !== parent.id || !parentIdentity.confirmed)
   const resolvingLayout = routeModel.routeLifecycle === "pending" && routeModel.skeletonSubtype === "unknown" && !routeModel.metadataError

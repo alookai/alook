@@ -14,7 +14,8 @@ import {
   queryRowByKey,
   rowMessageBody,
 } from "@/lib/community/navigation/conversation-dom-contract"
-import type { MessagePositionState } from "@/lib/community/messages/message-position"
+import type { MessagePositionState, MessageRequest } from "@/lib/community/messages/message-position"
+import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 
 export type PositionOutcome = "pending" | "success" | "user-cancelled" | "cancelled" | "empty" | "error"
 export type NewDividerVisibility = "pending" | "above" | "visible" | "below" | "missing"
@@ -59,6 +60,7 @@ export type VirtualizerScrollBridge = {
   setTransientPinKeys: (keys: readonly string[]) => void
   hasWarmObservedRect?: () => boolean
   syncObservedRect?: (width: number, height: number) => void
+  getViewportHeight?: () => number | null
 }
 
 export type ScrollState =
@@ -601,4 +603,151 @@ export function computeDragAnchorAdjustment(
     return { kind: "update-first-key", firstKey: currentFirstKey }
   }
   return { kind: "none" }
+}
+
+export function findLastVirtualIndexAbove(
+  measurements: readonly { start: number; size: number }[],
+  itemCount: number,
+  contentOffset: number,
+): number {
+  const count = Math.min(itemCount, measurements.length)
+  if (count === 0) return -1
+  let lo = 0
+  let hi = count - 1
+  let candidate = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    const item = measurements[mid]
+    if (item && item.start < contentOffset) {
+      candidate = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  while (candidate >= 0) {
+    const item = measurements[candidate]
+    if (item && item.size > 0 && item.start < contentOffset) return candidate
+    candidate -= 1
+  }
+  return -1
+}
+
+export function findFirstVirtualMessageAtOrBelow(
+  items: readonly FlatItem[],
+  measurements: readonly { end: number }[],
+  contentOffset: number,
+): number | null {
+  const count = Math.min(items.length, measurements.length)
+  if (count === 0) return null
+  let lo = 0
+  let hi = count - 1
+  let startIdx = count
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    const item = measurements[mid]
+    if (item && item.end > contentOffset) {
+      startIdx = mid
+      hi = mid - 1
+    } else {
+      lo = mid + 1
+    }
+  }
+  for (let i = startIdx; i < count; i += 1) {
+    if (items[i]?.kind === "message") return i
+  }
+  for (let i = Math.min(startIdx - 1, count - 1); i >= 0; i -= 1) {
+    if (items[i]?.kind === "message") return i
+  }
+  return null
+}
+
+export type VirtualizerBridgeProxy = VirtualizerScrollBridge & {
+  attach: (live: VirtualizerScrollBridge | null) => void
+}
+
+export function createVirtualizerBridgeProxy(): VirtualizerBridgeProxy {
+  let live: VirtualizerScrollBridge | null = null
+  return {
+    attach(next) { live = next },
+    getTotalSize: () => live?.getTotalSize() ?? 0,
+    getListTopOffset: () => live?.getListTopOffset() ?? 0,
+    getItemBounds: (index) => live?.getItemBounds(index) ?? null,
+    findLastIndexAbove: (contentOffset) => live?.findLastIndexAbove(contentOffset) ?? -1,
+    findFirstMessageAtOrBelow: (contentOffset) => live?.findFirstMessageAtOrBelow(contentOffset) ?? null,
+    estimatePrefixHeight: (items, count) => live?.estimatePrefixHeight(items, count) ?? 0,
+    syncScrollOffset: (offset) => { live?.syncScrollOffset(offset) },
+    setTransientPinKeys: (keys) => { live?.setTransientPinKeys(keys) },
+    hasWarmObservedRect: () => live?.hasWarmObservedRect?.() ?? false,
+    syncObservedRect: (width, height) => { live?.syncObservedRect?.(width, height) },
+    getViewportHeight: () => live?.getViewportHeight?.() ?? null,
+  }
+}
+
+export type ScrollBridgeControl = {
+  writeFencedScrollTop: (top: number, behavior?: ScrollBehavior) => void
+  getMode: () => ScrollState["mode"]
+  getAnchorKey: () => string | null
+  getAnchorId: () => string | null
+  getJumpTargetKey: () => string | null
+  notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
+  shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
+  getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
+  isInitialTailPending?: () => boolean
+  onBeforeVirtualizerScroll?: () => void
+}
+
+export type ConversationScrollInput = {
+  items: FlatItem[]
+  messageRows?: object
+  scopeKey?: string
+  newDividerBefore?: string
+  newDividerSeq?: number
+  initialScrollReady: boolean
+  preserveInitialPresentation?: boolean
+  positionDataState?: MessagePositionState
+  targetPositionDataState?: MessagePositionState
+  messageWindow?: object
+  active?: boolean
+  positioningActive?: boolean
+  scrollToMessageId?: string | null
+  initialPositionMessageId?: string | null
+  positionEntry?: object | null
+  positionScope?: ConversationListScope
+  onScrollTargetPositioned?: (id: string) => void
+  onScrollTargetCancelled?: (id: string) => void
+  hasMoreOlder?: boolean
+  hasMoreNewer?: boolean
+  isFetchingOlder?: boolean
+  isFetchingNewer?: boolean
+  presentVersion?: number
+  presentRequest?: MessageRequest | null
+  presentPending?: boolean
+  onJumpToPresent?: () => MessageRequest | void
+  localSubmitVersion?: number
+  tailPaddingEnd?: number
+  viewportInsetEnd?: number
+  onInitialPositionSettled?: (outcome: PositionOutcome) => void
+  onUserTakeover?: () => void
+  newBoundaryOwner?: object
+  onNewBoundaryReached?: (boundary: { id: string; entry: object | null | undefined; owner: object | undefined; epoch: number }) => void
+  onReadingMessage?: (messageId: string) => void
+  onReadingRange?: (topMessageId: string, bottomMessageId?: string) => void
+  virtualizerBridge?: VirtualizerScrollBridge
+}
+
+export type ResolvedConversationScrollProps = ConversationScrollInput & {
+  messageRows: object
+  dataState: MessagePositionState
+  targetDataState: MessagePositionState
+  preserveInitialPresentation: boolean
+  active: boolean
+  visible: boolean
+  entryChanged: boolean
+  hasMoreNewer: boolean
+  isFetchingOlder: boolean
+  isFetchingNewer: boolean
+  presentPending: boolean
+  tailPaddingEnd: number
+  viewportInsetEnd: number
 }

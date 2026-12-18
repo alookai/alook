@@ -59,6 +59,11 @@ export const COMMUNITY_BOOT_API_RULE_IDS = {
   forbidden: 'runtime-community-boot-api-forbidden',
 }
 
+export const LEAK_PROBE_STEADY_BUDGET = {
+  maxSteadyNodes: 6000,
+  maxSteadyListeners: 2200,
+}
+
 export const COMMUNITY_LIVE_ROOT_HAS_PATTERN =
   /(?:^|[\s>+~,(])(?:html|body|:root|\*|\[data-community-shell[^\]]*\]|\[data-community-startup-frame[^\]]*\])(?:\[[^\]]*\]|\.[a-zA-Z0-9_-]+|:[a-zA-Z-]+(?:\([^)]*\))?)*:has\(/i
 
@@ -182,9 +187,6 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/components/community/shell/rail/rail-icon.tsx::transition-[color,background-color,border-radius,box-shadow,transform]',
       'src/web/src/components/community/shell/rail/rail-indicator.tsx::transition-[height]',
       'src/web/src/components/community/shell/rail/server-rail.tsx::transition-[color,background-color,border-color,box-shadow,transform]',
-      'src/web/src/components/community/work/work-threads-sidebar.tsx::style:transitionProperty=grid-template-rows, opacity',
-      'src/web/src/components/ui/popover.tsx::transition-[opacity,backdrop-filter]',
-      'src/web/src/components/ui/sheet.tsx::transition-[opacity,backdrop-filter]',
       'src/web/src/components/ui/slider.tsx::transition-[color,box-shadow]',
       'src/web/src/components/ui/toast.tsx::[transition:transform_300ms_cubic-bezier(0.2,0.8,0.2,1),opacity_200ms,height_150ms]',
     ],
@@ -235,7 +237,17 @@ export const alookConfig = defineUiPerfCheckConfig({
       'sidebar_drag_resize',
       'server_rail_folder_toggle',
       'member_profile_card',
+      'popover_inbox_toggle',
+      'quick_switcher_spotlight',
+      'offline_machine_alert_popover',
+      'settings_modal_toggle',
     ],
+    styleRecalcBlastBudgets: {
+      thread_panel_toggle: { maxRatio: 0.5, minElements: 200 },
+      work_threads_mobile_viewport: { maxRatio: 0.5, minElements: 200 },
+      mobile_viewport_navigation: { maxRatio: 0.5, minElements: 200 },
+      member_sidebar_toggle: { maxRatio: 0.5, minElements: 200 },
+    },
     zeroFullLayoutScenarios: [
       'message_hover_sweep',
       'composer_typing',
@@ -251,13 +263,34 @@ export const alookConfig = defineUiPerfCheckConfig({
       'warm_dm_switch',
       'server_rail_folder_toggle',
       'member_profile_card',
+      'message_click',
+      'composer_typing',
+      'message_list_scroll',
+      'thread_panel_toggle',
+      'popover_inbox_toggle',
+      'settings_modal_toggle',
+      'quick_switcher_spotlight',
+      'offline_machine_alert_popover',
+      'member_sidebar_toggle',
+      'forum_channel_switch_and_scroll',
+      'docs_sheet_open_50kb',
+      'home_module_routes',
+      'work_threads',
+      'work_threads_heavy_turn',
+      'work_threads_streaming',
+      'work_threads_mobile_viewport',
+      'mobile_viewport_navigation',
     ],
     forcedReflowLoopMinCount: 6,
+    forcedLayoutTotalMaxMs: 42,
+    switchLoafInpWarnMs: 136,
+    switchLoafInpErrorMs: 150,
     switchTimerFireStormMax: 100,
   },
   runtime: {
     companionLabel: 'UserBar',
     postSwitchLabel: 'channel switch',
+    leakBudget: LEAK_PROBE_STEADY_BUDGET,
     bootBundle: {
       route: '/c',
       budget: COMMUNITY_BOOT_JS_BUDGET,

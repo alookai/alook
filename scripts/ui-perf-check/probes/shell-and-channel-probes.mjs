@@ -20,6 +20,7 @@ import {
   COMMUNITY_BOOT_JS_BUDGET,
   COMMUNITY_LIVE_ROOT_HAS_PATTERN,
   COMMUNITY_UNRELATED_CONTAINER_PATTERN,
+  LEAK_PROBE_STEADY_BUDGET,
 } from '../config.mjs'
 
 export function withAlookCdpTrace(cdp, page, scenario, fn, options = {}) {
@@ -282,7 +283,13 @@ export async function runChannelInteractionProbes({
         const m = await sampleCdpMetrics(cdp)
         threadSamples.push({ cycle: c, ...m })
       }
-      leakProbes.push(analyzeNavigationLeak({ cycleName: 'thread_open_close', samples: threadSamples }))
+      leakProbes.push(
+        analyzeNavigationLeak({
+          cycleName: 'thread_open_close',
+          samples: threadSamples,
+          budget: LEAK_PROBE_STEADY_BUDGET,
+        }),
+      )
     }
   }
 
@@ -358,7 +365,13 @@ export async function runServerResizeAndDragProbes({
         const m = await sampleCdpMetrics(cdp)
         srvSamples.push({ cycle: c, ...m })
       }
-      leakProbes.push(analyzeNavigationLeak({ cycleName: 'server_switch', samples: srvSamples }))
+      leakProbes.push(
+        analyzeNavigationLeak({
+          cycleName: 'server_switch',
+          samples: srvSamples,
+          budget: LEAK_PROBE_STEADY_BUDGET,
+        }),
+      )
     }
   }
 

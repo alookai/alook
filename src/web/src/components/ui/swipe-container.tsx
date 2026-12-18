@@ -18,10 +18,31 @@ import { NestedPortalBoundary, useBaseUiPortalContainer } from "@/lib/theme/port
 import { canStartSwipe, isSystemSwipeStart, type SwipeDirection } from "./swipe-gesture-policy"
 import styles from "./swipe-container.module.css"
 
+const NON_INHERITED_DRAWER_CSS_VARS = [
+  "--nested-drawers",
+  "--drawer-height",
+  "--drawer-frontmost-height",
+] as const
+
+let drawerCssPropsRegistered = false
+
+function ensureNonInheritedDrawerCssProps() {
+  if (drawerCssPropsRegistered || typeof CSS === "undefined" || typeof CSS.registerProperty !== "function") return
+  drawerCssPropsRegistered = true
+  for (const name of NON_INHERITED_DRAWER_CSS_VARS) {
+    try {
+      CSS.registerProperty({ name, syntax: "*", inherits: false })
+    } catch {
+      // Already registered or unsupported.
+    }
+  }
+}
+
 type SwipeKind = "page" | "overlay"
 const SwipeContext = React.createContext({
   enabled: false,
   active: true,
+  passthrough: false,
   kind: "overlay" as SwipeKind,
   swipeDirection: "right" as SwipeDirection,
   cancelledRef: { current: false },
@@ -30,21 +51,23 @@ const SwipeContext = React.createContext({
 export type SwipeRootProps = Drawer.Root.Props & {
   kind?: SwipeKind
   swipeEnabled?: boolean
+  passthrough?: boolean
 }
 
 export function SwipeRoot({
-  kind = "overlay", swipeEnabled = true, swipeDirection = "right",
+  kind = "overlay", swipeEnabled = true, passthrough = false, swipeDirection = "right",
   onOpenChange, onOpenChangeComplete, ...props
 }: SwipeRootProps) {
+  ensureNonInheritedDrawerCssProps()
   const mobile = useIsMobile()
   const conversationActive = useConversationActivity()
   const active = kind === "page" || conversationActive
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(props.defaultOpen ?? false)
   const cancelledRef = React.useRef(false)
   const back = useNativeBackRoot(onOpenChangeComplete)
-  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active, active, kind, swipeDirection, cancelledRef }}>
+  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active && !passthrough, active, passthrough, kind, swipeDirection, cancelledRef }}>
     <Drawer.Root {...props} swipeDirection={swipeDirection}
-      open={active && (props.open ?? uncontrolledOpen)}
+      open={!passthrough && active && (props.open ?? uncontrolledOpen)}
       onOpenChange={(next, details) => {
         if (!next && details.reason === "swipe" && (cancelledRef.current || details.event.type.endsWith("cancel"))) {
           details.cancel()
@@ -81,7 +104,7 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
   onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, onClick, onContextMenu, ...props
 }, ref) {
-  const { enabled, kind, swipeDirection, cancelledRef } = React.useContext(SwipeContext)
+  const { enabled, kind, passthrough, swipeDirection, cancelledRef } = React.useContext(SwipeContext)
   const sequence = React.useRef({ started: false, owned: false, touch: false, retired: false })
   const overlayUnsubRef = React.useRef<(() => void) | null>(null)
   const detachOverlayWatch = React.useCallback(() => {
@@ -129,7 +152,7 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
       } as unknown as React.TouchEvent<HTMLDivElement>, activeCancel)
     })
   }
-  return <div {...props} ref={mergedRef} data-swipe-viewport={kind}
+  return <div {...props} hidden={passthrough ? undefined : props.hidden} ref={mergedRef} data-swipe-viewport={kind}
     onPointerDown={(event) => {
       if (sequence.current.started && sequence.current.touch && event.isPrimary === false) {
         if (sequence.current.owned) cancelledRef.current = true
@@ -221,22 +244,36 @@ export function SwipeViewport({ className, ...props }: Omit<Drawer.Viewport.Prop
   return <Drawer.Viewport {...props} className={cn(styles.viewport, className)} render={<SwipeViewportElement />} />
 }
 
-function SwipePopupElement({ elementProps, state, render }: {
+function SwipePopupElement({ elementProps, state, render, passthrough }: {
   elementProps: React.ComponentPropsWithRef<"div">
   state: Drawer.Popup.State
   render: Drawer.Popup.Props["render"]
+  passthrough: boolean
 }) {
-  return useRender<Drawer.Popup.State & Record<string, unknown>, HTMLDivElement>({ render, state: { ...state }, props: { ...elementProps, inert: !state.open || elementProps.inert }, ref: elementProps.ref })
+  return useRender<Drawer.Popup.State & Record<string, unknown>, HTMLDivElement>({
+    render,
+    state: { ...state },
+    props: {
+      ...elementProps,
+      hidden: passthrough ? undefined : elementProps.hidden,
+      ...(passthrough ? { "data-open": "", "data-closed": undefined } : {}),
+      // Avoid toggling `inert` during the exit animation (`transitionStatus === "ending"`),
+      // which triggers a full-subtree Blink style recalc on all popup descendants while
+      // they are sliding out to unmount/hide.
+      inert: passthrough ? false : ((!state.open && state.transitionStatus !== "ending") || elementProps.inert),
+    },
+    ref: elementProps.ref,
+  })
 }
 
 export function SwipePopup({ className, render, finalFocus, ref, ...props }: Drawer.Popup.Props) {
-  const { kind, active } = React.useContext(SwipeContext)
+  const { kind, active, passthrough } = React.useContext(SwipeContext)
   const popupRef = React.useRef<HTMLDivElement>(null)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
   const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
   const inertRender = React.useCallback((elementProps: React.ComponentPropsWithRef<"div">, state: Drawer.Popup.State) => (
-    <SwipePopupElement elementProps={elementProps} state={state} render={render} />
-  ), [render])
+    <SwipePopupElement elementProps={elementProps} state={state} render={render} passthrough={passthrough} />
+  ), [passthrough, render])
   const popupRender = useNativeBackPopupRender<Drawer.Popup.State>(inertRender)
   return <Drawer.Popup {...props} ref={mergedRef} className={cn(styles.popup, className)}
     {...(!active ? { hidden: true } : {})}

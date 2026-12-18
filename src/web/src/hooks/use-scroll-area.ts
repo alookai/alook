@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { schedulePostFrame } from "@/lib/post-frame"
 
 const MIN_THUMB_SIZE_PX = 18
 const SCROLL_IDLE_TIMEOUT_MS = 400
@@ -32,6 +33,9 @@ type ScrollAreaContextValue = {
   hovering: boolean
   setHovering: React.Dispatch<React.SetStateAction<boolean>>
   computeThumbPosition: () => void
+  onViewportResize: (entries?: readonly ResizeObserverEntry[]) => void
+  onContentResize: (entries?: readonly ResizeObserverEntry[]) => void
+  onScrollbarResize: (axis: "x" | "y", entries?: readonly ResizeObserverEntry[]) => void
   onViewportScroll: () => void
   onTrackPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
   onThumbPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
@@ -88,12 +92,15 @@ type ScrollAreaGeometrySnapshot = {
 }
 type ScrollAreaSyncTask = { read: () => ScrollAreaGeometrySnapshot | null; write: (snapshot: ScrollAreaGeometrySnapshot) => void }
 
-const pendingScrollAreaTasks = new Set<ScrollAreaSyncTask>()
-let scrollAreaBatchScheduled = false
 const pendingScrollAreaRafTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaRafId: number | null = null
+let cancelScrollAreaPostFrame: (() => void) | null = null
 
-function runScrollAreaTaskBatch(tasks: ScrollAreaSyncTask[]) {
+function flushPendingScrollAreaRafTasks() {
+  cancelScrollAreaPostFrame = null
+  if (pendingScrollAreaRafTasks.size === 0) return
+  const tasks = Array.from(pendingScrollAreaRafTasks)
+  pendingScrollAreaRafTasks.clear()
   const snapshots = tasks.map((task) => task.read())
   for (let i = 0; i < tasks.length; i += 1) {
     const snap = snapshots[i]
@@ -101,43 +108,37 @@ function runScrollAreaTaskBatch(tasks: ScrollAreaSyncTask[]) {
   }
 }
 
-function flushPendingScrollAreaTasks() {
-  scrollAreaBatchScheduled = false
-  const tasks = Array.from(pendingScrollAreaTasks)
-  pendingScrollAreaTasks.clear()
-  runScrollAreaTaskBatch(tasks)
-}
-
-function flushPendingScrollAreaRafTasks() {
-  scrollAreaRafId = null
-  const tasks = Array.from(pendingScrollAreaRafTasks)
-  pendingScrollAreaRafTasks.clear()
-  runScrollAreaTaskBatch(tasks)
-}
-
-function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
-  pendingScrollAreaRafTasks.delete(task)
-  pendingScrollAreaTasks.add(task)
-  if (!scrollAreaBatchScheduled) {
-    scrollAreaBatchScheduled = true
-    queueMicrotask(flushPendingScrollAreaTasks)
+function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
+  pendingScrollAreaRafTasks.add(task)
+  if (cancelScrollAreaPostFrame === null) {
+    if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(scrollAreaRafId)
+      scrollAreaRafId = null
+    }
+    cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
   }
 }
 
 function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask) {
-  if (pendingScrollAreaTasks.has(task)) return
   pendingScrollAreaRafTasks.add(task)
-  if (scrollAreaRafId === null && typeof requestAnimationFrame === "function") {
-    scrollAreaRafId = requestAnimationFrame(flushPendingScrollAreaRafTasks)
+  if (scrollAreaRafId === null && cancelScrollAreaPostFrame === null && typeof requestAnimationFrame === "function") {
+    scrollAreaRafId = requestAnimationFrame(() => {
+      scrollAreaRafId = null
+      if (pendingScrollAreaRafTasks.size === 0) return
+      cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
+    })
   }
 }
 
 function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
-  pendingScrollAreaTasks.delete(task)
   pendingScrollAreaRafTasks.delete(task)
-  if (pendingScrollAreaRafTasks.size === 0 && scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(scrollAreaRafId)
-    scrollAreaRafId = null
+  if (pendingScrollAreaRafTasks.size === 0) {
+    if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(scrollAreaRafId)
+      scrollAreaRafId = null
+    }
+    cancelScrollAreaPostFrame?.()
+    cancelScrollAreaPostFrame = null
   }
 }
 
@@ -227,9 +228,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const readThumbGeometry = React.useCallback((forceRefresh = false): ScrollAreaGeometrySnapshot | null => {
     const viewport = viewportRef.current
     if (!viewport) return null
+    const dims = cachedDimsRef.current
     const { scrollHeight, scrollWidth } = viewport
     if (scrollHeight === 0 || scrollWidth === 0) return null
-    const dims = cachedDimsRef.current
     const clientHeight = !forceRefresh && dims.clientHeight !== null ? dims.clientHeight : viewport.clientHeight
     const clientWidth = !forceRefresh && dims.clientWidth !== null ? dims.clientWidth : viewport.clientWidth
     dims.clientHeight = clientHeight
@@ -339,14 +340,42 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     if (snap) applyThumbGeometry(snap)
   }, [applyThumbGeometry, readThumbGeometry])
 
-  const computeThumbPosition = React.useCallback(() => {
-    invalidateDimensions()
+  const scheduleResizeMeasure = React.useCallback(() => {
     if (typeof ResizeObserver === "undefined") {
       syncThumbPositionNow()
       return
     }
-    scheduleScrollAreaTask(getSyncTask())
-  }, [getSyncTask, invalidateDimensions, syncThumbPositionNow])
+    scheduleScrollAreaPostFrameTask(getSyncTask())
+  }, [getSyncTask, syncThumbPositionNow])
+
+  const computeThumbPosition = React.useCallback(() => {
+    invalidateDimensions()
+    scheduleResizeMeasure()
+  }, [invalidateDimensions, scheduleResizeMeasure])
+
+  const onViewportResize = React.useCallback((entries?: readonly ResizeObserverEntry[]) => {
+    invalidateDimensions()
+    const rect = entries?.[0]?.contentRect
+    if (entries?.length && rect && rect.height === 0 && rect.width === 0) return
+    scheduleResizeMeasure()
+  }, [invalidateDimensions, scheduleResizeMeasure])
+
+  const onContentResize = React.useCallback((entries?: readonly ResizeObserverEntry[]) => {
+    const rect = entries?.[0]?.contentRect
+    if (entries?.length && rect && rect.height === 0 && rect.width === 0) return
+    scheduleResizeMeasure()
+  }, [scheduleResizeMeasure])
+
+  const onScrollbarResize = React.useCallback((axis: "x" | "y", entries?: readonly ResizeObserverEntry[]) => {
+    if (axis === "y") {
+      cachedDimsRef.current.trackHeight = null
+    } else {
+      cachedDimsRef.current.trackWidth = null
+    }
+    const rect = entries?.[0]?.contentRect
+    if (entries?.length && rect && (axis === "y" ? rect.height <= 0 : rect.width <= 0)) return
+    scheduleResizeMeasure()
+  }, [scheduleResizeMeasure])
 
   React.useEffect(() => {
     if (hiddenState.x && hiddenState.y) return
@@ -489,6 +518,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       hovering,
       setHovering,
       computeThumbPosition,
+      onViewportResize,
+      onContentResize,
+      onScrollbarResize,
       onViewportScroll,
       onTrackPointerDown,
       onThumbPointerDown,
@@ -503,10 +535,13 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       computeThumbPosition,
       hiddenState,
       hovering,
+      onContentResize,
+      onScrollbarResize,
       onThumbPointerDown,
       onThumbPointerMove,
       onThumbPointerUp,
       onTrackPointerDown,
+      onViewportResize,
       onViewportScroll,
     ],
   )
@@ -514,7 +549,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
 
 export function useScrollAreaElementObserver(
   elementRef: React.RefObject<HTMLDivElement | null>,
-  onResize: (() => void) | undefined,
+  onResize: ((entries?: readonly ResizeObserverEntry[]) => void) | undefined,
   fallbackMicrotaskWhenNoObserver: boolean,
   mounted = true,
 ) {
@@ -524,11 +559,11 @@ export function useScrollAreaElementObserver(
     if (!element || !onResize) return
     if (typeof ResizeObserver === "undefined") {
       if (fallbackMicrotaskWhenNoObserver) {
-        queueMicrotask(onResize)
+        queueMicrotask(() => onResize())
       }
       return
     }
-    const observer = new ResizeObserver(onResize)
+    const observer = new ResizeObserver((entries) => onResize(entries))
     observer.observe(element)
     return () => observer.disconnect()
   }, [elementRef, fallbackMicrotaskWhenNoObserver, mounted, onResize])

@@ -285,4 +285,86 @@ describe("peer arrival after upward takeover", () => {
     expect(Math.abs(bodyTop(root, "m165") - body)).toBeLessThanOrEqual(1)
     expect(root.querySelector('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
   })
+
+  const makeSwitchMessages = (prefix: string, authorId: string, authorName: string, baseMs: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}${i}`,
+      seq: i + 1,
+      authorId,
+      authorName,
+      content: `Channel ${prefix.toUpperCase()} msg ${i}`,
+      createdAt: new Date(baseMs + i * 1000).toISOString(),
+    }))
+
+  it("preserves the outer scroller DOM node across warm channel switches while showing the new channel messages", () => {
+    const msgsA = makeSwitchMessages("a", "u1", "Alice", 1_700_000_000_000, 6)
+    const msgsB = makeSwitchMessages("b", "u2", "Bob", 1_700_000_100_000, 6)
+    const view = render(React.createElement(MessageList, {
+      channelId: "ch-a",
+      channel: "Alpha",
+      viewerUserId: "viewer",
+      messages: msgsA,
+      positionEntry: {},
+      positionDataState: "ready",
+      onOpenThread: () => {},
+    }))
+    resize()
+    const scroller = view.getByTestId(tid.messageScroller)
+    expect(scroller.querySelector('[data-msg-id="a5"]')).not.toBeNull()
+
+    view.rerender(React.createElement(MessageList, {
+      channelId: "ch-b",
+      channel: "Beta",
+      viewerUserId: "viewer",
+      messages: msgsB,
+      positionEntry: {},
+      positionDataState: "ready",
+      onOpenThread: () => {},
+    }))
+    resize()
+    expect(view.getByTestId(tid.messageScroller)).toBe(scroller)
+    expect(scroller.querySelector('[data-msg-id="b5"]')).not.toBeNull()
+    expect(scroller.querySelector('[data-msg-id="a5"]')).toBeNull()
+    view.unmount()
+  })
+
+  it("resets scroll geometry, detached scroll input, and pending jump timers on warm channel switch", () => {
+    const msgsA = makeSwitchMessages("a", "u1", "Alice", 1_700_000_000_000, 40)
+    const msgsB = makeSwitchMessages("b", "u2", "Bob", 1_700_000_100_000, 40)
+    const view = render(React.createElement(MessageList, {
+      channelId: "ch-a",
+      channel: "Alpha",
+      viewerUserId: "viewer",
+      messages: msgsA,
+      newDividerBefore: "a35",
+      positionEntry: {},
+      positionDataState: "ready",
+      onOpenThread: () => {},
+    }))
+    resize()
+    const scroller = view.getByTestId(tid.messageScroller)
+    // Detach upward in channel A (sets lastGeometry, previewAnchor, lastScrollInput, dividerVisibility).
+    fireEvent.wheel(scroller, { deltaY: -400 })
+    act(() => scroller.scrollTo({ top: 120 }))
+    runFrames()
+    expect(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop).toBeGreaterThan(200)
+
+    // Warm switch to channel B must land cleanly at B's tail without leaking A's detached state.
+    view.rerender(React.createElement(MessageList, {
+      channelId: "ch-b",
+      channel: "Beta",
+      viewerUserId: "viewer",
+      messages: msgsB,
+      positionEntry: {},
+      positionDataState: "ready",
+      onOpenThread: () => {},
+    }))
+    resize()
+    runFrames()
+    expect(view.getByTestId(tid.messageScroller)).toBe(scroller)
+    expect(scroller.querySelector('[data-msg-id="b39"]')).not.toBeNull()
+    expect(Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)).toBeLessThanOrEqual(1)
+    expect(scroller.querySelector('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
+    view.unmount()
+  })
 })

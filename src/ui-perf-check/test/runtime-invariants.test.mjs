@@ -64,6 +64,41 @@ test('detects monotonic DOM and event-listener leaks across repeated cycles with
   assert.equal(healthy.hazards.length, 0)
 })
 
+test('detects steady-state DOM node and JS event listener ceiling breaches even when cycle delta is zero', () => {
+  const budget = { maxSteadyNodes: 6000, maxSteadyListeners: 2200 }
+
+  const bloatedSteady = analyzeNavigationLeak({
+    cycleName: 'heavy_view_switch',
+    budget,
+    samples: [
+      { cycle: 1, nodes: 12225, listeners: 2586 },
+      { cycle: 2, nodes: 12225, listeners: 2586 },
+      { cycle: 3, nodes: 12225, listeners: 2586 },
+      { cycle: 4, nodes: 12225, listeners: 2586 },
+    ],
+  })
+  assert.equal(bloatedSteady.nodeDelta, 0)
+  assert.equal(bloatedSteady.listenerDelta, 0)
+  assert.equal(bloatedSteady.steadyNodes, 12225)
+  assert.equal(bloatedSteady.steadyListeners, 2586)
+  assert.deepEqual(bloatedSteady.hazards.map(h => h.ruleId), [
+    'runtime-navigation-dom-ceiling',
+    'runtime-navigation-listener-ceiling',
+  ])
+
+  const withinCeiling = analyzeNavigationLeak({
+    cycleName: 'normal_view_switch',
+    budget,
+    samples: [
+      { cycle: 1, nodes: 3131, listeners: 1755 },
+      { cycle: 2, nodes: 3131, listeners: 1755 },
+      { cycle: 3, nodes: 3131, listeners: 1755 },
+      { cycle: 4, nodes: 3131, listeners: 1755 },
+    ],
+  })
+  assert.equal(withinCeiling.hazards.length, 0)
+})
+
 test('detects resize bounce, shell drift, and companion panel desync with customizable label', () => {
   const resizeRes = analyzeResizeGeometry({
     sidebarBounceMaxPx: 72.52,

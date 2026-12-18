@@ -7,7 +7,7 @@ import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
 import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
@@ -116,17 +116,73 @@ import {
   useRouteChannelProjection,
 } from "@/lib/community-db/projections"
 
-export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string; href?: string; routeCommitted?: boolean }) {
-  const { frame, ownerDeleteRouteScope } = useCommunityRouteFrame()
-  const target = normalizeCommunityHref(href ?? frame.href)
-  if (target.scope.kind !== "server" || target.scope.serverId !== serverId) return null
-  return <ServerSidebar key={serverId} serverId={serverId} href={target.href} routeCommitted={routeCommitted
-    && frame.scope.kind === "server" && frame.scope.serverId === serverId && ownerDeleteRouteScope?.serverId === serverId} />
+type ServerSidebarProps = {
+  serverId: string
+  href: string
+  routeCommitted: boolean
+  pathname: string
+  searchParams: ReturnType<typeof useCommunityApplicationLocation>["searchParams"]
+  navigation: ReturnType<typeof useCommunityRouteFrame>["navigation"]
+  ownerDeleteRouteScope: ReturnType<typeof useCommunityRouteFrame>["ownerDeleteRouteScope"]
 }
 
-function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; href: string; routeCommitted: boolean }) {
-  const { navigation, ownerDeleteRouteScope } = useCommunityRouteFrame()
+const MemoServerSidebar = memo(ServerSidebar)
+
+export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string; href?: string; routeCommitted?: boolean }) {
+  const { frame, navigation, ownerDeleteRouteScope, breakpoint } = useCommunityRouteFrame()
   const { pathname, searchParams } = useCommunityApplicationLocation()
+  const target = normalizeCommunityHref(href ?? frame.href)
+  const effectiveRouteCommitted = routeCommitted
+    && frame.scope.kind === "server"
+    && frame.scope.serverId === serverId
+    && ownerDeleteRouteScope?.serverId === serverId
+  const targetMatchesServer = target.scope.kind === "server" && target.scope.serverId === serverId
+  const targetProps = useMemo<ServerSidebarProps | null>(
+    () => (targetMatchesServer
+      ? {
+          serverId,
+          href: target.href,
+          routeCommitted: effectiveRouteCommitted,
+          pathname,
+          searchParams,
+          navigation,
+          ownerDeleteRouteScope,
+        }
+      : null),
+    [
+      effectiveRouteCommitted,
+      navigation,
+      ownerDeleteRouteScope,
+      pathname,
+      searchParams,
+      serverId,
+      target.href,
+      targetMatchesServer,
+    ],
+  )
+  const deferredProps = useDeferredValue(targetProps)
+  // On desktop server switches, keep ServerSidebar on the previous server for
+  // frame 0 so the main channel surface paints inside the click frame, then
+  // swap ServerSidebar on the immediate concurrent transition commit.
+  const displayed = breakpoint === "desktop"
+    && targetProps !== null
+    && deferredProps !== null
+    && deferredProps.serverId !== targetProps.serverId
+    ? deferredProps
+    : targetProps
+  if (!displayed) return null
+  return <MemoServerSidebar {...displayed} />
+}
+
+function ServerSidebar({
+  serverId,
+  href,
+  routeCommitted,
+  pathname,
+  searchParams,
+  navigation,
+  ownerDeleteRouteScope,
+}: ServerSidebarProps) {
   const modulePlan = resolveCommunityModulePlan(href)
   const routeChannelId = modulePlan.main.kind === "server-conversation" ? modulePlan.main.leafId : null
   const queryClient = useQueryClient()
@@ -224,17 +280,6 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   }, [forumSidebar.threads])
 
   const serversList = useServers()
-  const serverDestination = useCallback(async (id: string) => {
-    const lastChannel = getLastChannel(id)
-    const read = () => communityDb ? Array.from(communityDb.collections.channels.values()).filter((channel) => channel.serverId === id && channel.type !== "thread" && !channel.pending).map((channel) => channel.id) : []
-    if (!getServerDirectoryWindow(communityDb, id) && !lastChannel && read().length === 0) {
-      try {
-        await queryClient.query({ queryKey: communityKeys.server(id), queryFn: ({ signal }) => serverProjectedQueryFn(queryClient, id, signal)(), staleTime: Infinity, select: undefined })
-      } catch {}
-    }
-    const channelIds = read()
-    return pickServerLandingHref(id, channelIds, lastChannel)
-  }, [communityDb, queryClient])
 
   const createChannelMut = useCreateChannel()
   const renameChannelMut = useRenameChannel()
@@ -244,38 +289,6 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   const deleteCategoryMut = useDeleteCategory()
   const reorderCategoriesMut = useReorderCategories()
   const reorderChannelsMut = useReorderChannels()
-  const deleteServerMut = useDeleteServer({
-    routeToken: ownerDeleteRouteToken,
-    onSuccess: ({ serverId: deletedServerId, isUiCurrent }, { needsNavigation }) => {
-      if (isUiCurrent?.()) toast("Server deleted")
-      clearLastChannel(deletedServerId)
-      if (!needsNavigation || !ownerDeleteRouteToken) return
-      void (async () => {
-        const survivor = readCommunityServerRailServers(communityDb!).find((server) => server.id !== deletedServerId)
-        const destination = survivor
-          ? await serverDestination(survivor.id)
-          : "/c/me"
-        if (!isUiCurrent?.()) return
-        if (!claimOwnerServerDeleteNavigation(queryClient,
-          deletedServerId,
-          ownerDeleteRouteToken,
-          destination,
-        )) return
-        cancelPendingNavigation()
-        router.replace(destination)
-      })()
-    },
-    onError: (error, { isUiCurrent }) => { if (isUiCurrent?.()) toastApiError(error, "Failed to delete server", () => { if (!isUiCurrent?.()) throw new DOMException("Retired delete navigation", "AbortError") }) },
-  })
-  const updateServerMut = useUpdateServer()
-  const transferServerOwnershipMut = useTransferServerOwnership()
-  const uploadServerIconMut = useUploadServerIcon()
-  const setServerNotifMut = useSetServerNotifLevel()
-  const setMemberRoleMut = useSetMemberRole()
-  const kickMemberMut = useKickMember()
-  const banMemberMut = useBanMember()
-  const unbanMemberMut = useUnbanMember()
-  const revokeInviteMut = useRevokeInvite()
 
   // Eject when the URL is scoped to a server the viewer isn't in. Covers
   // four triggers with one effect:
@@ -291,14 +304,17 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   // true after a first 5xx, while a failed background refetch may retain
   // last-good data; treating either as authoritative ejects valid URLs on a
   // transient read failure. The ref prevents a re-fire during navigation.
-  const ejectedRef = useRef(false)
+  const ejectedServerIdRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!routeCommitted || ejectedRef.current) return
+    if (ejectedServerIdRef.current !== null && ejectedServerIdRef.current !== serverId) {
+      ejectedServerIdRef.current = null
+    }
+    if (!routeCommitted || ejectedServerIdRef.current === serverId) return
     if (navigation.navigationPending
       && communityServerId(navigation.pendingHref ?? "") !== serverId) return
     if (typeof window !== "undefined"
       && communityServerId(window.location.pathname) !== serverId) return
-    ejectedRef.current = runAuthoritativeServerEject({
+    if (runAuthoritativeServerEject({
       serverId,
       servers: serversList.servers,
       // A target-specific 403/404 is already definitive even if revoking the
@@ -319,49 +335,42 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
         cancelPendingNavigation()
         router.replace(destination)
       },
-    })
+    })) {
+      ejectedServerIdRef.current = serverId
+    }
   }, [routeCommitted, cancelPendingNavigation, currentUser.id, navigation.navigationPending, navigation.pendingHref, pathname, serverAccessRevoked, serverId, serversList.isLiveAuthoritative, serversList.isSuccess, serversList.isFetching, serversList.servers, router, searchParams, queryClient])
-  // Reset the guard when the URL changes to a NEW server id — otherwise
-  // navigating server → dangling-server → server would leave the ref
-  // latched and skip the eject.
-  useEffect(() => {
-    ejectedRef.current = false
-  }, [serverId])
 
   const hasServerRole = routeCommitted && (role !== undefined || isAdmin)
-  const [serverSettingsOpen, setServerSettingsOpen] = useAtom(useCreateAtom(false))
+  const [settingsDialog, setSettingsDialog] = useAtom(
+    useCreateAtom<{ serverId: string; open: boolean; section: SettingsSection }>({
+      serverId,
+      open: false,
+      section: "overview",
+    }),
+  )
+  const [inviteDialogServerId, setInviteDialogServerId] = useAtom(useCreateAtom<string | null>(null))
+  const serverSettingsOpen = settingsDialog.serverId === serverId && settingsDialog.open
+  const settingsSection: SettingsSection = settingsDialog.serverId === serverId ? settingsDialog.section : "overview"
+  const invitePopoverOpen = inviteDialogServerId === serverId
   const settingsAdmitted = !!currentServer && !sidebarHintOnly && hasServerRole && serverSettingsOpen
-  const settingsView = useCommunityViewSource("server-settings:" + serverId, settingsAdmitted)
-  const [settingsSection, setSettingsSection] = useAtom(useCreateAtom<SettingsSection>("overview"))
-  const [invitePopoverOpen, setInvitePopoverOpen] = useAtom(useCreateAtom(false))
-  const iconCropTask = useCreateAtom<(IconCropSource & { assertActive: ReturnType<typeof settingsView.capture> }) | null>(null)
-  const [pendingIconCrop, setPendingIconCrop] = useAtom(iconCropTask)
-  useEffect(() => {
-    if (!pendingIconCrop) return
-    const task = pendingIconCrop
-    const retire = () => { task.release(); setPendingIconCrop((current) => current === task ? null : current) }
-    if (task.assertActive.signal.aborted) retire()
-    else task.assertActive.signal.addEventListener("abort", retire, { once: true })
-    return () => { task.assertActive.signal.removeEventListener("abort", retire); task.release() }
-  }, [pendingIconCrop, setPendingIconCrop])
 
-  const admittedDialogs = useRef({ settings: false, invite: false })
+  const admittedDialogs = useRef({ serverId, settings: false, invite: false })
   useEffect(() => {
-    const settings = settingsAdmitted
+    const sameServer = admittedDialogs.current.serverId === serverId
     const invite = !sidebarHintOnly && !!currentServer && invitePopoverOpen
-    if (admittedDialogs.current.settings && !settings) setServerSettingsOpen(false)
-    if (admittedDialogs.current.invite && !invite) setInvitePopoverOpen(false)
-    admittedDialogs.current = { settings, invite }
-  }, [sidebarHintOnly, currentServer, settingsAdmitted, invitePopoverOpen, setServerSettingsOpen, setInvitePopoverOpen])
-
-  // Close server-scoped dialogs when the user navigates to another server —
-  // without this, settings for server A would remain open after switching
-  // to server B, mixing A's draft with B's loaded metadata.
-  useEffect(() => {
-    setServerSettingsOpen(false)
-    setSettingsSection("overview")
-    setInvitePopoverOpen(false)
-  }, [serverId, setInvitePopoverOpen, setServerSettingsOpen, setSettingsSection])
+    if (!sameServer) {
+      setSettingsDialog((current) => (current.serverId !== serverId && current.open ? { serverId, open: false, section: "overview" } : current))
+      setInviteDialogServerId((current) => (current !== null && current !== serverId ? null : current))
+    } else {
+      if (admittedDialogs.current.settings && !settingsAdmitted) {
+        setSettingsDialog((current) => (current.serverId === serverId ? { ...current, open: false } : current))
+      }
+      if (admittedDialogs.current.invite && !invite) {
+        setInviteDialogServerId((current) => (current === serverId ? null : current))
+      }
+    }
+    admittedDialogs.current = { serverId, settings: settingsAdmitted, invite }
+  }, [serverId, sidebarHintOnly, currentServer, settingsAdmitted, invitePopoverOpen, setSettingsDialog, setInviteDialogServerId])
 
   // Open the dialog the instant we see the flag — this only touches local
   // state, so it can't race with the sibling default-channel page's own
@@ -372,14 +381,12 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   useEffect(() => {
     if (!routeCommitted || communityServerId(pathname) !== serverId) return
     if (searchParams.get("notifications") === "1") {
-      setSettingsSection("notifications")
-      setServerSettingsOpen(true)
+      setSettingsDialog({ serverId, open: true, section: "notifications" })
     } else if (searchParams.get("settings") === "1") {
-      setSettingsSection("overview")
-      setServerSettingsOpen(true)
+      setSettingsDialog({ serverId, open: true, section: "overview" })
     }
-    if (searchParams.get("invite") === "1") setInvitePopoverOpen(true)
-  }, [routeCommitted, pathname, serverId, searchParams, setInvitePopoverOpen, setServerSettingsOpen, setSettingsSection])
+    if (searchParams.get("invite") === "1") setInviteDialogServerId(serverId)
+  }, [routeCommitted, pathname, serverId, searchParams, setInviteDialogServerId, setSettingsDialog])
 
   useEffect(() => {
     // These flags land on the bare `/c/channels/:serverId` URL
@@ -447,14 +454,24 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   }, [cancelPendingNavigation, queryClient, serverId])
 
   const onSidebarOpenSettings = useCallback((section?: SettingsSection) => {
-    setSettingsSection(section ?? (isAdmin ? "overview" : "notifications"))
-    setServerSettingsOpen(true)
-  }, [isAdmin, setServerSettingsOpen, setSettingsSection])
+    setSettingsDialog({ serverId, open: true, section: section ?? (isAdmin ? "overview" : "notifications") })
+  }, [isAdmin, serverId, setSettingsDialog])
 
   const onSidebarOpenNotifications = useCallback(() => {
-    setSettingsSection("notifications")
-    setServerSettingsOpen(true)
-  }, [setServerSettingsOpen, setSettingsSection])
+    setSettingsDialog({ serverId, open: true, section: "notifications" })
+  }, [serverId, setSettingsDialog])
+
+  const setInvitePopoverOpen = useCallback((open: boolean) => {
+    setInviteDialogServerId(open ? serverId : null)
+  }, [serverId, setInviteDialogServerId])
+
+  const setSettingsSection = useCallback((section: SettingsSection) => {
+    setSettingsDialog((current) => ({
+      serverId,
+      open: current.serverId === serverId ? current.open : false,
+      section,
+    }))
+  }, [serverId, setSettingsDialog])
 
   const onSidebarLeaveServer = useServerLeaveAction({
     serverId,
@@ -569,12 +586,9 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
   }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, onLeaveThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, notifs.server, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
-  const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
-
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.openProfile?.(name, e, discriminator, userId)
-  }
-
-  const closeSettings = () => { settingsView.retire(); setServerSettingsOpen(false); setSettingsSection("overview") }
+  const onCloseSettings = useCallback(() => {
+    setSettingsDialog({ serverId, open: false, section: "overview" })
+  }, [serverId, setSettingsDialog])
 
   const sidebar = useCallback((opts: { noHeader?: boolean } = {}) => (
     <ForumPostCountsProvider serverId={serverId} enabled={sidebarDataReady && forumSidebar.projectionReady}>
@@ -600,6 +614,130 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     sidebarDataReady,
   ])
 
+  const [settingsMountedServerId, setSettingsMountedServerId] = useState<string | null>(null)
+  if (settingsAdmitted && settingsMountedServerId !== serverId) {
+    setSettingsMountedServerId(serverId)
+  }
+  const mountSettingsHost = settingsAdmitted || settingsMountedServerId === serverId
+
+  return <>{serverReadFailed && !currentServer || forumSidebar.sidebar.status === "error" ? (
+    <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <ConversationResolutionErrorFrame
+        as="div"
+        title={serverReadFailed && !currentServer ? "Couldn't load server channels." : "Couldn't load threads."}
+        retrying={!routeCommitted || serverReadPending || forumSidebar.isFetching}
+        onRetry={() => { if (!currentServer) void retryServerRead(); else void forumSidebar.refetch() }}
+      />
+    </aside>
+  ) : sidebar()}{mountSettingsHost ? (
+    <ServerSettingsHost
+      key={serverId}
+      serverId={serverId}
+      currentServer={currentServer}
+      settingsAdmitted={settingsAdmitted}
+      settingsSection={settingsSection}
+      setSettingsSection={setSettingsSection}
+      onCloseSettings={onCloseSettings}
+      ownerDeleteRouteToken={ownerDeleteRouteToken}
+      cancelPendingNavigation={cancelPendingNavigation}
+    />
+  ) : null}</>
+}
+
+function ServerSettingsHost({
+  serverId,
+  currentServer,
+  settingsAdmitted,
+  settingsSection,
+  setSettingsSection,
+  onCloseSettings,
+  ownerDeleteRouteToken,
+  cancelPendingNavigation,
+}: {
+  serverId: string
+  currentServer: ReturnType<typeof useServer>["server"]
+  settingsAdmitted: boolean
+  settingsSection: SettingsSection
+  setSettingsSection: (section: SettingsSection) => void
+  onCloseSettings: () => void
+  ownerDeleteRouteToken: NonNullable<ReturnType<typeof useCommunityRouteFrame>["ownerDeleteRouteScope"]>["token"] | undefined
+  cancelPendingNavigation: () => void
+}) {
+  const { navigation } = useCommunityRouteFrame()
+  const queryClient = useQueryClient()
+  const communityDb = useOptionalCommunityDbRegistry()
+  const router = useRouter()
+  const currentUser = useCurrentUser()
+  const currentUserId = currentUser.id
+  const role = useViewerServerRole(serverId, currentUserId)
+  const isAdmin = canManageServer(role)
+  const isOwner = isServerOwner(role)
+  const notifs = useNotificationSettings(false)
+  const notifLevel = resolveServerNotificationDisplayLevel(
+    notifs.server[serverId],
+    currentServer?.defaultNotificationLevel,
+  )
+  const hasServerNotificationOverride = Boolean(notifs.server[serverId])
+  const membersHook = useServerMembers(settingsAdmitted && isAdmin ? serverId : null)
+  const openProfile = useCallback((name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
+    getCommunityRuntime(queryClient).ui.get().uiHandlers.openProfile?.(name, e, discriminator, userId)
+  }, [queryClient])
+  const serverDestination = useCallback(async (id: string) => {
+    const lastChannel = getLastChannel(id)
+    const read = () => communityDb ? Array.from(communityDb.collections.channels.values()).filter((channel) => channel.serverId === id && channel.type !== "thread" && !channel.pending).map((channel) => channel.id) : []
+    if (!getServerDirectoryWindow(communityDb, id) && !lastChannel && read().length === 0) {
+      try {
+        await queryClient.query({ queryKey: communityKeys.server(id), queryFn: ({ signal }) => serverProjectedQueryFn(queryClient, id, signal)(), staleTime: Infinity, select: undefined })
+      } catch {}
+    }
+    return pickServerLandingHref(id, read(), lastChannel)
+  }, [communityDb, queryClient])
+  const deleteServerMut = useDeleteServer({
+    routeToken: ownerDeleteRouteToken,
+    onSuccess: ({ serverId: deletedServerId, isUiCurrent }, { needsNavigation }) => {
+      if (isUiCurrent?.()) toast("Server deleted")
+      clearLastChannel(deletedServerId)
+      if (!needsNavigation || !ownerDeleteRouteToken) return
+      void (async () => {
+        const survivor = readCommunityServerRailServers(communityDb!).find((server) => server.id !== deletedServerId)
+        const destination = survivor
+          ? await serverDestination(survivor.id)
+          : "/c/me"
+        if (!isUiCurrent?.()) return
+        if (!claimOwnerServerDeleteNavigation(queryClient,
+          deletedServerId,
+          ownerDeleteRouteToken,
+          destination,
+        )) return
+        cancelPendingNavigation()
+        router.replace(destination)
+      })()
+    },
+    onError: (error, { isUiCurrent }) => { if (isUiCurrent?.()) toastApiError(error, "Failed to delete server", () => { if (!isUiCurrent?.()) throw new DOMException("Retired delete navigation", "AbortError") }) },
+  })
+  const updateServerMut = useUpdateServer()
+  const transferServerOwnershipMut = useTransferServerOwnership()
+  const uploadServerIconMut = useUploadServerIcon()
+  const setServerNotifMut = useSetServerNotifLevel()
+  const setMemberRoleMut = useSetMemberRole()
+  const kickMemberMut = useKickMember()
+  const banMemberMut = useBanMember()
+  const unbanMemberMut = useUnbanMember()
+  const revokeInviteMut = useRevokeInvite()
+
+  const settingsView = useCommunityViewSource("server-settings:" + serverId, settingsAdmitted)
+  const iconCropTask = useCreateAtom<(IconCropSource & { assertActive: ReturnType<typeof settingsView.capture> }) | null>(null)
+  const [pendingIconCrop, setPendingIconCrop] = useAtom(iconCropTask)
+  useEffect(() => {
+    if (!pendingIconCrop) return
+    const task = pendingIconCrop
+    const retire = () => { task.release(); setPendingIconCrop((current) => current === task ? null : current) }
+    if (task.assertActive.signal.aborted) retire()
+    else task.assertActive.signal.addEventListener("abort", retire, { once: true })
+    return () => { task.assertActive.signal.removeEventListener("abort", retire); task.release() }
+  }, [pendingIconCrop, setPendingIconCrop])
+
+  const closeSettings = () => { settingsView.retire(); onCloseSettings() }
   const settingsEditor = useServerSettingsEditor({
     serverId, open: settingsAdmitted && isAdmin,
     name: currentServer?.name ?? "", desc: currentServer?.description ?? "",
@@ -612,29 +750,26 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onClose: closeSettings,
   })
 
-  const membersHook = useServerMembers(settingsAdmitted && isAdmin ? serverId : null)
-  const [settingsEverOpened, setSettingsEverOpened] = useState(false)
-  const renderServerSettings = settingsEverOpened || settingsAdmitted
-  if (settingsAdmitted && !settingsEverOpened) {
-    setSettingsEverOpened(true)
+  const cancelCrop = () => {
+    pendingIconCrop?.release()
+    setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
   }
 
-  const serverSettingsDialog = (
+  return (
     <>
       <Dialog open={settingsAdmitted} onOpenChange={settingsCloseGuard.onOpenChange}>
         <DialogContent data-alook="settings-dialog" className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl" showCloseButton={false}>
-          {renderServerSettings && (
           <ServerSettings
             loadControl={{ active: settingsAdmitted, dismiss: () => settingsCloseGuard.requestClose() }}
             isAdmin={isAdmin}
             isOwner={isOwner}
             myRole={role}
-            currentUserId={currentUser.id}
+            currentUserId={currentUserId}
             invitePolicy={currentServer?.invitePolicy ?? "everyone"}
             privateChannelCreatePolicy={currentServer?.privateChannelCreatePolicy ?? "everyone"}
             defaultNotificationLevel={currentServer?.defaultNotificationLevel ?? "all"}
             notificationLevel={notifLevel}
-            hasServerNotificationOverride={Boolean(notifs.server[serverId])}
+            hasServerNotificationOverride={hasServerNotificationOverride}
             onSetNotificationLevel={(level) => setServerNotifMut.mutate({ serverId, level }, {
               onError: (e) => toastApiError(e, "Failed to update notification level"),
             })}
@@ -671,93 +806,92 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
             setSection={setSettingsSection}
             guardClose={false}
             onClose={() => settingsCloseGuard.requestClose()}
-          serverId={serverId}
-          serverName={currentServer?.name ?? ""}
-          serverIcon={currentServer?.icon ?? null}
-          members={membersHook.members}
-          membersLoading={membersHook.loading}
-          membersKnown={membersHook.displayReady}
-          membersFailed={membersHook.failed || membersHook.refreshFailed}
-          membersRefreshing={membersHook.refreshing}
-          onRetryMembers={membersHook.refresh}
-          membersLoadingMore={membersHook.loadingMore}
-          membersHasMore={membersHook.hasMore}
-          membersTotal={membersHook.total}
-          onLoadMoreMembers={membersHook.loadMore}
-          onSearchMembers={membersHook.searchMembers}
-          onKickMember={membersHook.observed ? (memberId) => {
-            if (!membersHook.isCurrentRead()) return
-            const assert = settingsView.capture()
-            kickMemberMut.mutate({ serverId, memberId, assertActive: assert }, {
-              onSuccess: () => { try { assert(); toast("Member kicked") } catch {} },
-              onError: (e) => toastApiError(e, "Failed to kick member", assert),
-            })
-          } : undefined}
-          onBanMember={membersHook.observed ? (memberId, userId, reason) => {
-            if (!membersHook.isCurrentRead()) return
-            const assert = settingsView.capture()
-            banMemberMut.mutate({ serverId, memberId, userId, reason, assertActive: assert }, {
-              onSuccess: () => { try { assert(); toast("Member banned") } catch {} },
-              onError: (e) => toastApiError(e, "Failed to ban member", assert),
-            })
-          } : undefined}
-          onUnbanMember={(userId) => {
-            const assert = settingsView.capture()
-            unbanMemberMut.mutate({ serverId, userId, assertActive: assert }, {
-              onSuccess: () => { try { assert(); toast("User unbanned") } catch {} },
-              onError: (e) => toastApiError(e, "Failed to unban user", assert),
-            })
-          }}
-          onSetRole={membersHook.observed ? (memberId, role) => {
-            if (!membersHook.isCurrentRead()) return
-            const assert = settingsView.capture()
-            setMemberRoleMut.mutate({ serverId, memberId, role, assertActive: assert }, {
-              onSuccess: () => { try { assert(); toast("Role updated") } catch {} },
-              onError: (e) => toastApiError(e, "Failed to update role", assert),
-            })
-          } : undefined}
-          onRevokeInvite={(code) => {
-            const assert = settingsView.capture()
-            revokeInviteMut.mutate({ serverId, code, assertActive: assert }, {
-              onSuccess: () => { try { assert(); toast("Invite revoked") } catch {} },
-              onError: (e) => toastApiError(e, "Failed to revoke invite", assert),
-            })
-          }}
-          onCopyInvite={(code) => {
-            const assert = settingsView.capture()
-            assert()
-            void navigator.clipboard.writeText(`${window.location.origin}/c/invite/${code}`).then(() => { try { assert(); toast("Invite copied") } catch {} }, (error) => toastApiError(error, "Couldn't copy invite", assert))
-          }}
-          onDeleteServer={async () => {
-            closeSettings()
-            deleteServerMut.mutate({ serverId, isUiCurrent: navigation.captureIntent() })
-          }}
-          onUploadIcon={() => {
-            const assert = settingsView.capture()
-            const input = document.createElement("input")
-            input.type = "file"
-            input.accept = "image/png,image/jpeg,image/webp"
-            input.onchange = () => {
-              try { assert() } catch { return }
-              const f = input.files?.[0]
-              if (!f) return
-              const check = acquireIconCropSource(f)
-              if (!check.ok) {
-                toast(check.error)
-                return
+            serverId={serverId}
+            serverName={currentServer?.name ?? ""}
+            serverIcon={currentServer?.icon ?? null}
+            members={membersHook.members}
+            membersLoading={membersHook.loading}
+            membersKnown={membersHook.displayReady}
+            membersFailed={membersHook.failed || membersHook.refreshFailed}
+            membersRefreshing={membersHook.refreshing}
+            onRetryMembers={membersHook.refresh}
+            membersLoadingMore={membersHook.loadingMore}
+            membersHasMore={membersHook.hasMore}
+            membersTotal={membersHook.total}
+            onLoadMoreMembers={membersHook.loadMore}
+            onSearchMembers={membersHook.searchMembers}
+            onKickMember={membersHook.observed ? (memberId) => {
+              if (!membersHook.isCurrentRead()) return
+              const assert = settingsView.capture()
+              kickMemberMut.mutate({ serverId, memberId, assertActive: assert }, {
+                onSuccess: () => { try { assert(); toast("Member kicked") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to kick member", assert),
+              })
+            } : undefined}
+            onBanMember={membersHook.observed ? (memberId, userId, reason) => {
+              if (!membersHook.isCurrentRead()) return
+              const assert = settingsView.capture()
+              banMemberMut.mutate({ serverId, memberId, userId, reason, assertActive: assert }, {
+                onSuccess: () => { try { assert(); toast("Member banned") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to ban member", assert),
+              })
+            } : undefined}
+            onUnbanMember={(userId) => {
+              const assert = settingsView.capture()
+              unbanMemberMut.mutate({ serverId, userId, assertActive: assert }, {
+                onSuccess: () => { try { assert(); toast("User unbanned") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to unban user", assert),
+              })
+            }}
+            onSetRole={membersHook.observed ? (memberId, role) => {
+              if (!membersHook.isCurrentRead()) return
+              const assert = settingsView.capture()
+              setMemberRoleMut.mutate({ serverId, memberId, role, assertActive: assert }, {
+                onSuccess: () => { try { assert(); toast("Role updated") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to update role", assert),
+              })
+            } : undefined}
+            onRevokeInvite={(code) => {
+              const assert = settingsView.capture()
+              revokeInviteMut.mutate({ serverId, code, assertActive: assert }, {
+                onSuccess: () => { try { assert(); toast("Invite revoked") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to revoke invite", assert),
+              })
+            }}
+            onCopyInvite={(code) => {
+              const assert = settingsView.capture()
+              assert()
+              void navigator.clipboard.writeText(`${window.location.origin}/c/invite/${code}`).then(() => { try { assert(); toast("Invite copied") } catch {} }, (error) => toastApiError(error, "Couldn't copy invite", assert))
+            }}
+            onDeleteServer={async () => {
+              closeSettings()
+              deleteServerMut.mutate({ serverId, isUiCurrent: navigation.captureIntent() })
+            }}
+            onUploadIcon={() => {
+              const assert = settingsView.capture()
+              const input = document.createElement("input")
+              input.type = "file"
+              input.accept = "image/png,image/jpeg,image/webp"
+              input.onchange = () => {
+                try { assert() } catch { return }
+                const f = input.files?.[0]
+                if (!f) return
+                const check = acquireIconCropSource(f)
+                if (!check.ok) {
+                  toast(check.error)
+                  return
+                }
+                iconCropTask.get()?.release()
+                setPendingIconCrop({ ...check.source, assertActive: assert })
               }
-              iconCropTask.get()?.release()
-              setPendingIconCrop({ ...check.source, assertActive: assert })
-            }
-            input.click()
-          }}
-          editor={settingsEditor}
-          captureSaveFeedback={settingsView.capture}
-          onOpenProfile={openProfile}
-        />
-          )}
-      </DialogContent>
-    </Dialog>
+              input.click()
+            }}
+            editor={settingsEditor}
+            captureSaveFeedback={settingsView.capture}
+            onOpenProfile={openProfile}
+          />
+        </DialogContent>
+      </Dialog>
       {settingsEditor.dirty || settingsCloseGuard.confirmOpen ? (
         <UnsavedChangesDialog
           open={settingsCloseGuard.confirmOpen}
@@ -765,41 +899,25 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
           onDiscard={settingsCloseGuard.confirmDiscard}
         />
       ) : null}
+      {pendingIconCrop && (
+        <ImageCropDialog
+          loadControl={overlayLoad(cancelCrop)}
+          imageSrc={pendingIconCrop.src}
+          originalFileName={pendingIconCrop.fileName}
+          maskShape="square"
+          onCropped={(file) => {
+            if (iconCropTask.get() !== pendingIconCrop) { pendingIconCrop.release(); return }
+            try { pendingIconCrop.assertActive() } catch { pendingIconCrop.release(); return }
+            uploadServerIconMut.mutate({ serverId, file }, {
+              onSuccess: () => { try { pendingIconCrop.assertActive(); toast("Server icon updated") } catch {} },
+              onError: (e) => toastApiError(e, "Failed to upload icon", pendingIconCrop.assertActive),
+            })
+            pendingIconCrop.release()
+            setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
+          }}
+          onCancel={cancelCrop}
+        />
+      )}
     </>
   )
-
-  const cancelCrop = () => {
-    pendingIconCrop?.release()
-    setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
-  }
-  const iconCropDialog = pendingIconCrop && (
-    <ImageCropDialog
-      loadControl={overlayLoad(cancelCrop)}
-      imageSrc={pendingIconCrop.src}
-      originalFileName={pendingIconCrop.fileName}
-      maskShape="square"
-      onCropped={(file) => {
-        if (iconCropTask.get() !== pendingIconCrop) { pendingIconCrop.release(); return }
-        try { pendingIconCrop.assertActive() } catch { pendingIconCrop.release(); return }
-        uploadServerIconMut.mutate({ serverId, file }, {
-          onSuccess: () => { try { pendingIconCrop.assertActive(); toast("Server icon updated") } catch {} },
-          onError: (e) => toastApiError(e, "Failed to upload icon", pendingIconCrop.assertActive),
-        })
-        pendingIconCrop.release()
-        setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
-      }}
-      onCancel={cancelCrop}
-    />
-  )
-
-  return <>{serverReadFailed && !currentServer || forumSidebar.sidebar.status === "error" ? (
-    <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ConversationResolutionErrorFrame
-        as="div"
-        title={serverReadFailed && !currentServer ? "Couldn't load server channels." : "Couldn't load threads."}
-        retrying={!routeCommitted || serverReadPending || forumSidebar.isFetching}
-        onRetry={() => { if (!currentServer) void retryServerRead(); else void forumSidebar.refetch() }}
-      />
-    </aside>
-  ) : sidebar()}{serverSettingsDialog}{iconCropDialog}</>
 }

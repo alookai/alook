@@ -310,3 +310,158 @@ test('applies +10% jitter buffer warning band (50-55ms forced layout, 200-220ms 
   )
   assert.equal(isTimingOnlyFailure(aboveBuffer), true)
 })
+
+test('catches cross-frame forced synchronous layout totals even when LoAF reports 0ms, with +10% jitter band and 3-sample median', () => {
+  const makeReflowEvents = (count, durUs, fnName = 'computeThumb') =>
+    Array.from({ length: count }, () => ({
+      ph: 'X',
+      name: 'UpdateLayoutTree',
+      dur: durUs,
+      args: {
+        elementCount: 80,
+        beginData: {
+          stackTrace: [
+            { functionName: fnName, url: 'http://localhost:3000/_next/static/chunks/scroll.js', lineNumber: 12, columnNumber: 4 },
+          ],
+        },
+      },
+    }))
+
+  const traceOpts = { forcedLayoutTotalMaxMs: 42 }
+
+  const clean = analyzeScenarioTrace({
+    scenario: 'list_scroll',
+    totalDomNodes: 1200,
+    options: traceOpts,
+    traceEvents: makeReflowEvents(4, 9000),
+    loafEntries: [],
+  })
+  assert.equal(clean.metrics.forcedLayoutTotalMs, 36)
+  assert.equal(clean.hazards.length, 0)
+
+  const warnBand = analyzeScenarioTrace({
+    scenario: 'list_scroll',
+    totalDomNodes: 1200,
+    options: traceOpts,
+    traceEvents: makeReflowEvents(4, 11000),
+    loafEntries: [],
+  })
+  assert.equal(warnBand.metrics.forcedLayoutTotalMs, 44)
+  assert.deepEqual(warnBand.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-forced-layout-total-budget', 'warning'],
+  ])
+  assert.equal(isTimingOnlyFailure(warnBand), false)
+
+  const errorBreach = analyzeScenarioTrace({
+    scenario: 'list_scroll',
+    totalDomNodes: 1200,
+    options: traceOpts,
+    traceEvents: makeReflowEvents(4, 15000),
+    loafEntries: [],
+  })
+  assert.equal(errorBreach.metrics.forcedLayoutTotalMs, 60)
+  assert.deepEqual(errorBreach.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-forced-layout-total-budget', 'error'],
+  ])
+  assert.equal(errorBreach.hazards[0].warnThresholdMs, 42)
+  assert.equal(errorBreach.hazards[0].errorThresholdMs, 46)
+  assert.match(errorBreach.hazards[0].topFrame, /computeThumb/)
+  assert.equal(isTimingOnlyFailure(errorBreach), true)
+
+  const suppressed = selectMedianTimingAnalysis([errorBreach, clean, clean])
+  assert.equal(suppressed.hazards.length, 0)
+  assert.equal(suppressed.confirmationSamples[0].forcedLayoutTotalMs, 60)
+
+  const sustained = selectMedianTimingAnalysis([errorBreach, clean, errorBreach])
+  assert.equal(
+    sustained.hazards.some(h => h.ruleId === 'runtime-forced-layout-total-budget' && h.severity === 'error'),
+    true,
+  )
+
+  const overridden = analyzeScenarioTrace({
+    scenario: 'heavy_modal',
+    totalDomNodes: 1200,
+    options: { forcedLayoutTotalMaxMs: 42, forcedLayoutTotalBudgets: { heavy_modal: 80 } },
+    traceEvents: makeReflowEvents(4, 15000),
+  })
+  assert.equal(overridden.hazards.length, 0)
+})
+
+test('supports custom per-scenario styleRecalcBlastBudgets alongside 25% localO1Scenarios', () => {
+  const opts = {
+    localO1Scenarios: ['popover_toggle'],
+    styleRecalcBlastBudgets: {
+      split_panel_toggle: { maxRatio: 0.5, minElements: 200 },
+    },
+  }
+
+  const splitHealthy = analyzeScenarioTrace({
+    scenario: 'split_panel_toggle',
+    totalDomNodes: 1200,
+    options: opts,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 4000, args: { elementCount: 420 } },
+    ],
+  })
+  assert.equal(splitHealthy.hazards.length, 0)
+
+  const splitBlast = analyzeScenarioTrace({
+    scenario: 'split_panel_toggle',
+    totalDomNodes: 1200,
+    options: opts,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 12000, args: { elementCount: 1050 } },
+    ],
+  })
+  assert.deepEqual(splitBlast.hazards.map(h => h.ruleId), ['runtime-style-recalc-blast-radius'])
+  assert.equal(splitBlast.hazards[0].maxRatio, 0.5)
+
+  const popoverBlast = analyzeScenarioTrace({
+    scenario: 'popover_toggle',
+    totalDomNodes: 1200,
+    options: opts,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 5000, args: { elementCount: 360 } },
+    ],
+  })
+  assert.deepEqual(popoverBlast.hazards.map(h => h.ruleId), ['runtime-style-recalc-blast-radius'])
+  assert.equal(popoverBlast.hazards[0].maxRatio, 0.25)
+})
+
+test('enforces tighter switchLoafInpWarnMs / switchLoafInpErrorMs only on switchScenarios', () => {
+  const opts = {
+    switchScenarios: ['warm_room_switch'],
+    switchLoafInpWarnMs: 136,
+    switchLoafInpErrorMs: 150,
+  }
+
+  const switchWarn = analyzeScenarioTrace({
+    scenario: 'warm_room_switch',
+    totalDomNodes: 1000,
+    options: opts,
+    loafEntries: [{ duration: 145, blockingDuration: 95, scripts: [] }],
+  })
+  assert.deepEqual(switchWarn.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-inp-breach', 'warning'],
+  ])
+  assert.equal(switchWarn.hazards[0].errorThresholdMs, 150)
+
+  const switchErr = analyzeScenarioTrace({
+    scenario: 'warm_room_switch',
+    totalDomNodes: 1000,
+    options: opts,
+    loafEntries: [{ duration: 182.9, blockingDuration: 132.9, scripts: [] }],
+  })
+  assert.deepEqual(switchErr.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-inp-breach', 'error'],
+  ])
+  assert.equal(isTimingOnlyFailure(switchErr), true)
+
+  const nonSwitchOk = analyzeScenarioTrace({
+    scenario: 'modal_open',
+    totalDomNodes: 1000,
+    options: opts,
+    loafEntries: [{ duration: 182.9, blockingDuration: 132.9, scripts: [] }],
+  })
+  assert.equal(nonSwitchOk.hazards.length, 0)
+})

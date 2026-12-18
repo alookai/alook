@@ -6691,6 +6691,7 @@
       "source": "src/web/src/components/community/shell/me-sidebar.tsx",
       "application": "Web",
       "candidates": [
+        "MeDmSidebar",
         "MeSidebar"
       ],
       "kind": "composition",
@@ -7022,7 +7023,9 @@
       "application": "Web",
       "candidates": [
         "ImageCropDialog",
+        "MemoServerSidebar",
         "ServerSettings",
+        "ServerSettingsHost",
         "ServerSidebar",
         "ServerSidebarSlot"
       ],

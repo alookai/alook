@@ -1787,4 +1787,134 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(latestRows).toContain(35)
     view.unmount()
   })
+
+  it("progressively expands compactOverscan across initial animation frames without changing total height", () => {
+    const scopeKey = "test:compact-initial-window"
+    const items: FlatItem[] = Array.from({ length: 30 }, (_, i) => makeMessageItem(`cmp-${i}`, i + 1))
+    for (const item of items) {
+      rowHeightByKey.set(item.key, 60)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 60, 480)
+    }
+    recordObservedScrollRect(scopeKey, 480, 600)
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    const control = createMockScrollBridgeControl()
+    let latestRows: number[] = []
+    let latestTotalSize = 0
+
+    function CompactHarness() {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        compactOverscan: true,
+        deferWarmScrollAttach: false,
+      })
+      const rows = virtualizer.getVirtualItems().map((row) => row.index)
+      const totalSize = virtualizer.getTotalSize()
+      useLayoutEffect(() => {
+        latestRows = rows
+        latestTotalSize = totalSize
+      }, [rows, totalSize])
+      return <div ref={bindScroller} style={{ overflow: "auto", height: 600, width: 480 }} />
+    }
+
+    try {
+      const view = render(<CompactHarness />)
+      // Frame 0: total height stays exact (30 * 60 = 1800) while materialized rows stay bounded to 2 tail rows.
+      expect(latestTotalSize).toBe(1800)
+      expect(latestRows.length).toBeLessThanOrEqual(2)
+      expect(latestRows).toContain(29)
+
+      // Frame 1 steps upward (up to 6 rows) without changing totalSize.
+      act(() => {
+        rafCallbacks.shift()?.(16)
+      })
+      expect(latestTotalSize).toBe(1800)
+      expect(latestRows.length).toBeGreaterThan(2)
+      expect(latestRows.length).toBeLessThanOrEqual(6)
+
+      // Frame 2 expands to full viewport + compact overscan without changing totalSize.
+      act(() => {
+        while (rafCallbacks.length > 0) {
+          rafCallbacks.shift()?.(32)
+        }
+      })
+      expect(latestTotalSize).toBe(1800)
+      expect(latestRows.length).toBeGreaterThan(6)
+      expect(latestRows).toContain(29)
+      view.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
+
+  it("recomputes warm-tail eligibility per scopeKey and does not truncate jump-target channel B to 5 rows on frame 0", () => {
+    const scopeA = "test:warm-switch-a"
+    const scopeB = "test:warm-switch-b-jump"
+    const itemsA: FlatItem[] = Array.from({ length: 20 }, (_, i) => makeMessageItem(`a-${i}`, 60))
+    const itemsB: FlatItem[] = Array.from({ length: 20 }, (_, i) => makeMessageItem(`b-${i}`, 60))
+    const adapter: Parameters<typeof useMessageListVirtualizer>[0]["heightCache"] = {
+      normalizeViewportWidthBucket: () => 640,
+      recordMeasuredItemSize: () => {},
+      resolveItemSize: () => 60,
+      getCachedItemSize: () => 60,
+      getInitialObservedScrollRect: () => ({ width: 640, height: 600, exact: true }),
+    }
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    let latestRows: number[] = []
+    function SwitchHarness({ scopeKey, items, hasTarget }: { scopeKey: string; items: FlatItem[]; hasTarget: boolean }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) {
+          Object.defineProperty(node, "clientWidth", { configurable: true, get: () => 640 })
+          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 600 })
+        }
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: adapter,
+        scrollBridgeControl: createMockScrollBridgeControl(),
+        hasInitialPositionTarget: hasTarget,
+        deferWarmScrollAttach: false,
+      })
+      const rows = virtualizer.getVirtualItems().map((row) => row.index)
+      useLayoutEffect(() => { latestRows = rows }, [rows])
+      return <div ref={bindScroller} style={{ overflow: "auto", height: 600, width: 640 }} />
+    }
+    try {
+      const view = render(<SwitchHarness scopeKey={scopeA} items={itemsA} hasTarget={false} />)
+      // Frame 0 on warm tail channel A caps to 5 rows.
+      expect(latestRows.length).toBeLessThanOrEqual(5)
+
+      // Switching to jump-target channel B must NOT truncate frame 0 to 5 rows.
+      view.rerender(<SwitchHarness scopeKey={scopeB} items={itemsB} hasTarget />)
+      expect(latestRows.length).toBeGreaterThan(5)
+      view.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
 })

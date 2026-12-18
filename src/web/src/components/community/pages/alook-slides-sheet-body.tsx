@@ -33,7 +33,7 @@ const THEME_META: Record<SlideTheme, { label: string; bg: string; accent: string
 }
 
 export function AlookSlidesSheetSurface({
-  openNonce, page, sourceMessageId, open, fullscreen, onToggleFullscreen, onClose, titleSlot, shareTrigger,
+  openNonce: _openNonce, page, sourceMessageId, open, fullscreen, onToggleFullscreen, onClose, titleSlot, shareTrigger,
 }: {
   openNonce: number; page: AlookPageOpenTarget | null; sourceMessageId?: string; open: boolean; fullscreen: boolean
   onToggleFullscreen: () => void; onClose: () => void
@@ -54,7 +54,7 @@ export function AlookSlidesSheetSurface({
   const [customHex, setCustomHex] = useState("")
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, openNonce)
+  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open)
   const doc = savedDoc ?? docQuery.data ?? null
   const activeMarkdown = editing ? draftMarkdown : (doc?.markdown ?? "")
   const deck = useMemo(() => parseSlidesDeck(activeMarkdown), [activeMarkdown])

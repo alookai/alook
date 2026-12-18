@@ -19,6 +19,63 @@ import { toastApiError } from "@/lib/api/client"
 
 export function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommitted: boolean }) {
   const communityRuntime = useCommunityRuntime()
+  const main = resolveCommunityModulePlan(pathname).main
+  const routeThreadId = main.kind === "work-thread" ? main.channelId : null
+  const routeIsThreads = main.kind === "work-threads" || main.kind === "work-thread"
+
+  const enterWorkThread = useCallback((id: string) => {
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    communityRuntime.ui.get().uiHandlers.navigatePath?.(workThreadHref(id))
+  }, [communityRuntime.ui])
+
+  const handleDeletedActiveThread = useCallback((nextChannelId: string | null) => {
+    if (nextChannelId) setLastWorkThreadId(nextChannelId)
+    else clearLastWorkThreadId()
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    const targetHref = nextChannelId ? workThreadHref(nextChannelId) : workThreadsHref()
+    const handlers = communityRuntime.ui.get().uiHandlers
+    if (handlers.replacePath) handlers.replacePath(targetHref)
+    else handlers.navigatePath?.(targetHref)
+  }, [communityRuntime.ui])
+
+  const onShowMachines = useCallback(() => {
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/machines")
+  }, [communityRuntime.ui])
+
+  if (routeIsThreads) {
+    return (
+      <WorkThreadsSidebar
+        activeChannelId={routeThreadId}
+        onSelectThread={enterWorkThread}
+        onDeletedActiveThread={handleDeletedActiveThread}
+        onOpenMachines={onShowMachines}
+      />
+    )
+  }
+
+  return (
+    <MeDmSidebar
+      pathname={pathname}
+      routeCommitted={routeCommitted}
+      routeDmId={main.kind === "dm" ? main.dmId : null}
+      onShowMachines={onShowMachines}
+    />
+  )
+}
+
+function MeDmSidebar({
+  pathname,
+  routeCommitted,
+  routeDmId,
+  onShowMachines,
+}: {
+  pathname: string
+  routeCommitted: boolean
+  routeDmId: string | null
+  onShowMachines: () => void
+}) {
+  const communityRuntime = useCommunityRuntime()
   const {
     dms,
     isDisplayReady,
@@ -29,10 +86,6 @@ export function MeSidebar({ pathname, routeCommitted }: { pathname: string; rout
   const { blocked } = useFriends({ enabled: false })
   const dmsLoading = !isDisplayReady && !initialError
   const friendRequestCount = useInboxUnreads().friendRequests.length
-  const main = resolveCommunityModulePlan(pathname).main
-  const routeDmId = main.kind === "dm" ? main.dmId : null
-  const routeThreadId = main.kind === "work-thread" ? main.channelId : null
-  const routeIsThreads = main.kind === "work-threads" || main.kind === "work-thread"
   const routeChannel = useRouteChannelProjection(routeDmId)
   const currentChannelId = routeChannel?.serverId === null && routeChannel.parentChannelId
     ? routeChannel.parentChannelId
@@ -50,21 +103,6 @@ export function MeSidebar({ pathname, routeCommitted }: { pathname: string; rout
     communityRuntime.ui.get().uiHandlers.navigatePath?.(dmHref(id))
   }, [communityRuntime.ui])
 
-  const enterWorkThread = useCallback((id: string) => {
-    communityRuntime.ui.actions.setCurrentChannelId(null)
-    communityRuntime.ui.get().uiHandlers.navigatePath?.(workThreadHref(id))
-  }, [communityRuntime.ui])
-
-  const handleDeletedActiveThread = useCallback((nextChannelId: string | null) => {
-    if (nextChannelId) setLastWorkThreadId(nextChannelId)
-    else clearLastWorkThreadId()
-    communityRuntime.ui.actions.setCurrentChannelId(null)
-    const targetHref = nextChannelId ? workThreadHref(nextChannelId) : workThreadsHref()
-    const handlers = communityRuntime.ui.get().uiHandlers
-    if (handlers.replacePath) handlers.replacePath(targetHref)
-    else handlers.navigatePath?.(targetHref)
-  }, [communityRuntime.ui])
-
   const onShowFriends = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)
     communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/friends")
@@ -73,11 +111,6 @@ export function MeSidebar({ pathname, routeCommitted }: { pathname: string; rout
   const onNewFriend = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)
     communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/friends?tab=new")
-  }, [communityRuntime.ui])
-
-  const onShowMachines = useCallback(() => {
-    communityRuntime.ui.actions.setCurrentChannelId(null)
-    communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/machines")
   }, [communityRuntime.ui])
 
   const onShowBots = useCallback(() => {
@@ -113,17 +146,6 @@ export function MeSidebar({ pathname, routeCommitted }: { pathname: string; rout
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
   const openCreateBot = useCallback(() => setCreateBotOpen(true), [])
-
-  if (routeIsThreads) {
-    return (
-      <WorkThreadsSidebar
-        activeChannelId={routeThreadId}
-        onSelectThread={enterWorkThread}
-        onDeletedActiveThread={handleDeletedActiveThread}
-        onOpenMachines={onShowMachines}
-      />
-    )
-  }
 
   return (
     <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>

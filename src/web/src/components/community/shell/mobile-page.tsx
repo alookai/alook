@@ -12,11 +12,12 @@ import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup } from "@/components/
 import { useThemeScope } from "@/lib/theme/theme-scope"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 
-export function MobilePage({ children, parentPath, active = true, backgroundVisible = true }: {
+export function MobilePage({ children, parentPath, active = true, backgroundVisible = true, desktopPassthrough = false }: {
   children: ReactNode
   parentPath: string
   active?: boolean
   backgroundVisible?: boolean
+  desktopPassthrough?: boolean
 }) {
   const { breakpoint, navigation, frame } = useCommunityRouteFrame()
   const registry = useContext(MobilePageBackContext)
@@ -59,7 +60,7 @@ export function MobilePage({ children, parentPath, active = true, backgroundVisi
   }, [active, mobile, registry, request])
   return <div inert={!active} aria-hidden={!active || undefined} data-mobile-page-active={active}
     hidden={!active && (!mobile || !backgroundVisible)} className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:absolute max-sm:inset-0">
-    <SwipeRoot kind="page" open={open} swipeEnabled={mobile && active && (!navigation.navigationPending || parentReturnPending)}
+    <SwipeRoot kind="page" open={open} passthrough={desktopPassthrough && !mobile} swipeEnabled={mobile && active && (!navigation.navigationPending || parentReturnPending)}
       onOpenChange={(next, details) => {
         if (next) return
         if (details.reason !== "swipe" || !request(parentPath)) details.cancel()

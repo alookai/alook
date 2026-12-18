@@ -238,24 +238,33 @@ function useConsumePrefetchedDoc(
   return { initialData, consumeInFlightPrefetch }
 }
 
+const DOC_CONTENT_GC_TIME_MS = 5 * 60_000
+
+export function alookDocContentQueryKey(
+  owner: ReturnType<typeof useApplicationOwner>,
+  pageId: string | null,
+  sourceMessageId?: string,
+) {
+  return applicationKey(owner, "alook-doc-content", pageId, sourceMessageId?.trim() || null)
+}
+
 export function useAlookDocQuery(
   pageId: string | null,
   sourceMessageId: string | undefined,
   open: boolean,
-  openNonce: number,
 ) {
   const owner = useApplicationOwner()
   const { initialData, consumeInFlightPrefetch } = useConsumePrefetchedDoc(pageId, sourceMessageId, open)
   return useQuery({
-    queryKey: applicationKey(owner, "alook-doc-content", pageId, sourceMessageId ?? null, openNonce),
+    queryKey: alookDocContentQueryKey(owner, pageId, sourceMessageId),
     enabled: open && pageId !== null,
     initialData,
-    staleTime: Infinity,
-    gcTime: 0,
+    staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
+    gcTime: DOC_CONTENT_GC_TIME_MS,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchOnMount: false,
+    refetchOnMount: true,
     queryFn: async ({ signal }) => {
       const token = captureApplicationOwner(owner)
       assertApplicationOwner(token, signal)

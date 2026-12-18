@@ -21,6 +21,7 @@ import { formatImSenderLabel } from "@/lib/community/private-events"
 export function BotActivityRow({ event }: { event: AuditEvent }) {
   return (
     <div
+      data-slot="bot-activity-row"
       data-testid="bot-activity-row"
       className="group grid min-h-11 grid-cols-[64px_56px_minmax(0,1fr)] items-center gap-x-3 px-4 hover:bg-accent/30 sm:min-h-0 sm:items-baseline sm:py-1.5"
     >

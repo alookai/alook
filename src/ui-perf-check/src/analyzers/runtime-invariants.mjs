@@ -60,16 +60,40 @@ export function analyzeListScaling({
   }
 }
 
-export function analyzeNavigationLeak({ cycleName, samples }) {
+function toOptionalPositiveLimit(value) {
+  if (value === null || value === undefined) return null
+  const num = Number(value)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+export function analyzeNavigationLeak({
+  cycleName,
+  samples,
+  budget = null,
+  maxSteadyNodes = null,
+  maxSteadyListeners = null,
+}) {
   const hazards = []
+  const resolvedMaxNodes = toOptionalPositiveLimit(maxSteadyNodes ?? budget?.maxSteadyNodes)
+  const resolvedMaxListeners = toOptionalPositiveLimit(maxSteadyListeners ?? budget?.maxSteadyListeners)
   if (!Array.isArray(samples) || samples.length < 4) {
-    return { cycleName, samples: samples ?? [], nodeDelta: 0, listenerDelta: 0, hazards }
+    return {
+      cycleName,
+      samples: samples ?? [],
+      nodeDelta: 0,
+      listenerDelta: 0,
+      steadyNodes: 0,
+      steadyListeners: 0,
+      hazards,
+    }
   }
 
   const first = samples[0]
   const last = samples[samples.length - 1]
   const nodeDelta = last.nodes - first.nodes
   const listenerDelta = last.listeners - first.listeners
+  const steadyNodes = last.nodes
+  const steadyListeners = last.listeners
 
   let nodesStrictlyIncreasing = true
   let listenersStrictlyIncreasing = true
@@ -106,7 +130,45 @@ export function analyzeNavigationLeak({ cycleName, samples }) {
     })
   }
 
-  return { cycleName, samples, nodeDelta, listenerDelta, hazards }
+  if (resolvedMaxNodes !== null && steadyNodes > resolvedMaxNodes) {
+    hazards.push({
+      ruleId: 'runtime-navigation-dom-ceiling',
+      category: 'dom-complexity',
+      severity: 'error',
+      cycleName,
+      steadyNodes,
+      maxSteadyNodes: resolvedMaxNodes,
+      reason: `Steady-state "${cycleName}" DOM footprint (${steadyNodes} Blink Nodes) exceeds ceiling (budget: ≤ ${resolvedMaxNodes}).`,
+    })
+  }
+
+  if (resolvedMaxListeners !== null && steadyListeners > resolvedMaxListeners) {
+    hazards.push({
+      ruleId: 'runtime-navigation-listener-ceiling',
+      category: 'dom-complexity',
+      severity: 'error',
+      cycleName,
+      steadyListeners,
+      maxSteadyListeners: resolvedMaxListeners,
+      reason: `Steady-state "${cycleName}" JS event listener footprint (${steadyListeners} listeners) exceeds ceiling (budget: ≤ ${resolvedMaxListeners}).`,
+    })
+  }
+
+  const effectiveBudget =
+    resolvedMaxNodes !== null || resolvedMaxListeners !== null
+      ? { maxSteadyNodes: resolvedMaxNodes, maxSteadyListeners: resolvedMaxListeners }
+      : null
+
+  return {
+    cycleName,
+    samples,
+    nodeDelta,
+    listenerDelta,
+    steadyNodes,
+    steadyListeners,
+    ...(effectiveBudget ? { budget: effectiveBudget } : {}),
+    hazards,
+  }
 }
 
 export function analyzeResizeGeometry({

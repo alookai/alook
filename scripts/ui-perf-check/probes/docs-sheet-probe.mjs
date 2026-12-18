@@ -7,7 +7,7 @@ function round2(n) {
 }
 
 export const DOCS_SHEET_BUDGET = {
-  maxOpenToPaintMs: 500,
+  maxOpenToPaintMs: 260,
   maxCoverRequests: 0,
   maxIframeCount: 0,
   maxTiptapReadChunks: 0,

@@ -1,11 +1,10 @@
 "use client"
 
-import { memo, useCallback } from "react"
+import { memo, useCallback, useState } from "react"
 import { ForumPostCount } from "../forum/forum-post-count"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { BellOff, BotOff, Loader2, Pencil, PencilOff, Trash2, Users } from "@/components/icons/lucide";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -65,8 +64,8 @@ export const SortableChannel = memo(function SortableChannel({
   onManageMembers?: (channel: NavigationChannel) => void
   canReorder?: boolean
 }) {
-  const [confirmingDelete, setConfirmingDelete] = useAtom(useCreateAtom(false))
-  const [menuActivated, setMenuActivated] = useAtom(useCreateAtom(false))
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [menuActivated, setMenuActivated] = useState(false)
   const {
     elementRef,
     headerRef,

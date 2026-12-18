@@ -25,11 +25,13 @@ vi.mock("@/components/ui/dialog", () => ({
 }))
 vi.mock("./shell-overlays-bundle", () => ({
   UserSettings: host("user-settings"),
-  ProfileCard: host("profile-card"),
   ImageLightbox: host("image-lightbox"),
   AttachmentPreviewSheet: host("attachment-sheet"),
   ForwardedMessagesSheet: host("forwarded-messages-sheet"),
   ImageCropDialog: host("crop-dialog"),
+}))
+vi.mock("../social/profile-card", () => ({
+  ProfileCard: host("profile-card"),
 }))
 vi.mock("../messages/media/open-artifact-sheet", () => ({
   OpenArtifactSheet: host("open-artifact-sheet"),

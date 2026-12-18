@@ -403,7 +403,7 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
       intent.setState((state) => state.query === searchIntent.query ? { ...state, debounced: state.query } : state)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [active, intent, searchIntent.debounced, searchIntent.query, source, source.signal])
+  }, [active, intent, searchIntent.debounced, searchIntent.query, source])
 
   const baseOptions = channelMembersOptions(client, channelId, serverId, dimension)
   const query = useQuery({
@@ -427,7 +427,9 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
 
   const resolvedServerId = activeWindow?.serverId === null ? null : activeWindow?.serverId ?? query.data?.serverId ?? serverId ?? null
   const pendingKickMemberIds = useMutationState({
-    filters: { mutationKey: ["community", "member-command"], status: "pending" },
+    filters: active
+      ? { mutationKey: ["community", "member-command"], status: "pending" }
+      : { predicate: () => false },
     select: (mutation) => {
       const variables = mutation.state.variables as { kind?: string; input?: { serverId?: string; memberId?: string } } | undefined
       return variables?.kind === "kick" && resolvedServerId && variables.input?.serverId === resolvedServerId ? variables.input.memberId : undefined
@@ -644,7 +646,7 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
       intent.setState((state) => state.query === searchIntent.query ? { ...state, debounced: state.query } : state)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [active, intent, searchIntent.debounced, searchIntent.query, source, source.signal])
+  }, [active, intent, searchIntent.debounced, searchIntent.query, source])
 
   const baseKey = communityKeys.channelAddableMembers(channelId)
   const query = useQuery({
@@ -671,7 +673,9 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
   const activeWindow = searching ? (searchReady ? searchQueryResult.data : undefined) : query.data
 
   const pendingKickMemberIds = useMutationState({
-    filters: { mutationKey: ["community", "member-command"], status: "pending" },
+    filters: active
+      ? { mutationKey: ["community", "member-command"], status: "pending" }
+      : { predicate: () => false },
     select: (mutation) => {
       const variables = mutation.state.variables as { kind?: string; input?: { serverId?: string; memberId?: string } } | undefined
       return variables?.kind === "kick" && resolvedServerId && variables.input?.serverId === resolvedServerId ? variables.input.memberId : undefined

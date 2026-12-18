@@ -23,6 +23,7 @@ import {
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { useOnScopeChange } from "@/hooks/use-deferred-mount"
 import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { formatSelectedMessagesForCopy } from "@/lib/community/messages/format-selected-messages"
@@ -403,6 +404,7 @@ export function useMessageListController({
   const scrollResult = useConversationScroll({
     items,
     messageRows: messages,
+    scopeKey,
     newDividerBefore: dividerTarget,
     newDividerSeq: lookback.initialized ? lookback.targetSeq : newBoundary?.target?.seq,
     initialScrollReady,
@@ -795,6 +797,24 @@ export function useMessageListController({
   const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null)
   const [deletingPending, setDeletingPending] = useState(false)
   const [deletingError, setDeletingError] = useState<string | null>(null)
+  useOnScopeChange(scopeKey, () => {
+    if (jumpClearTimerRef.current !== null) {
+      clearTimeout(jumpClearTimerRef.current)
+      jumpClearTimerRef.current = null
+    }
+    if (jumpVisibilityFrameRef.current !== null) {
+      window.cancelAnimationFrame(jumpVisibilityFrameRef.current)
+      jumpVisibilityFrameRef.current = null
+    }
+    setSelectMode(false)
+    setSelectedIds(new Set<string>())
+    setShareOpen(false)
+    setForwardOpen(false)
+    setJumped(null)
+    setDeletingMessageId(null)
+    setDeletingPending(false)
+    setDeletingError(null)
+  })
   const deletingMessage = useMemo(
     () => (deletingMessageId ? messages.find((message) => message.id === deletingMessageId) ?? null : null),
     [deletingMessageId, messages],

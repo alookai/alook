@@ -184,7 +184,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
     getItemKey,
     estimateSize,
     rangeExtractor,
-    overscan: 6,
+    overscan: isMobile ? 2 : 6,
     initialRect: { width: 240, height: 600 },
     measureElement: measureCommunityVirtualizerElementFromResizeObserver,
     observeElementRect: observeCommunityVirtualizerRect,

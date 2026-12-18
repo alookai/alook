@@ -430,6 +430,19 @@ export function useServerRailVirtualizer({
   )
 
   const getScrollElement = useDeferredVirtualizerScrollElement(scrollRef)
+  const observedViewportHeightRef = useRef<number | null>(null)
+  const observeRailRect = useCallback<typeof observeCommunityVirtualizerRect>(
+    (instance, cb) => {
+      let liveCallbackReady = false
+      const unsub = observeCommunityVirtualizerRect(instance, (rect) => {
+        if (liveCallbackReady) observedViewportHeightRef.current = rect.height
+        cb(rect)
+      })
+      liveCallbackReady = true
+      return unsub
+    },
+    [],
+  )
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -446,7 +459,7 @@ export function useServerRailVirtualizer({
     initialRect: RAIL_VIRTUALIZER_INITIAL_RECT,
     rangeExtractor,
     measureElement,
-    observeElementRect: observeCommunityVirtualizerRect,
+    observeElementRect: observeRailRect,
   })
 
   useIsomorphicVirtualizerOrderMeasure(virtualizer, orderKey)
@@ -461,7 +474,7 @@ export function useServerRailVirtualizer({
   }, [virtualizer])
 
   const lastAutoScrolledActiveRef = useRef<string | null>(null)
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     if (!isServerView || !activeServerId) {
       lastAutoScrolledActiveRef.current = null
       return
@@ -480,16 +493,19 @@ export function useServerRailVirtualizer({
 
     const tryAutoScroll = (): boolean => {
       if (lastAutoScrolledActiveRef.current === targetKey) return true
-      if (scrollEl.clientHeight <= 0) return false
+      const observedHeight = observedViewportHeightRef.current
+      const clientHeight = observedHeight !== null && observedHeight > 0 ? observedHeight : scrollEl.clientHeight
+      if (clientHeight <= 0) return false
       lastAutoScrolledActiveRef.current = targetKey
+      const currentScrollTop = virtualizer.scrollOffset ?? scrollEl.scrollTop
       const nextScrollTop = computeRailAutoScrollTop({
         itemTop: layout.top,
         itemBottom: layout.bottom,
-        scrollTop: scrollEl.scrollTop,
-        clientHeight: scrollEl.clientHeight,
+        scrollTop: currentScrollTop,
+        clientHeight,
         viewportPaddingY: RAIL_VIEWPORT_PADDING_Y,
       })
-      if (nextScrollTop !== null && nextScrollTop !== scrollEl.scrollTop) {
+      if (nextScrollTop !== null && nextScrollTop !== currentScrollTop) {
         scrollEl.scrollTop = nextScrollTop
       }
       return true
@@ -512,7 +528,7 @@ export function useServerRailVirtualizer({
     }
     window.addEventListener("resize", onResize, { passive: true })
     return cleanup
-  }, [accountKey, activeServerId, entries, isServerView, layoutOptions, renderState, scrollRef])
+  }, [accountKey, activeServerId, entries, isServerView, layoutOptions, renderState, scrollRef, virtualizer])
 
   const activeEntityOffset = useMemo(() => {
     if (!isServerView || !activeServerId) return -1

@@ -25,6 +25,7 @@ import {
   MessageMarkdownPluginsProvider,
 } from "./message-markdown-blocks"
 import { localFileLinkPlugin } from "./local-file-link"
+import { CachedStaticMarkdownBlock } from "./static-markdown-cache"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -141,6 +142,8 @@ const STREAMING_ANIMATE_OPTIONS = {
 // URL stays as a plain auto-linked <a> in the message body, and a rich join
 // card renders BELOW it. Both surfaces coexist so users can still copy/share
 // the raw link even when the card is present.
+const SINGLE_STATIC_BLOCK = (markdown: string) => (markdown ? [markdown] : [])
+
 export function MessageBodyView({
   messageId,
   text,
@@ -182,6 +185,7 @@ export function MessageBodyView({
     code: MarkdownCodeOrMermaidBlock,
   }), [onOpenProfile])
   const pluginKeys = plugins ? Object.keys(plugins).sort().join(",") : ""
+  const useStaticHastCache = !streaming && !pendingPlugins && selected.size === 0 && !plugins?.math && !plugins?.mermaid
   useMessageBlockScrollFade(
     streaming ? disabledScrollFadeRef : bodyRef,
     streaming ? "" : `${pluginKeys}\0${text}`,
@@ -198,10 +202,12 @@ export function MessageBodyView({
         <HtmlPreviewAttachments.Provider value={selected}>
           <Streamdown
             className="message-markdown-blocks flex flex-col gap-2 space-y-0"
-            mode={streaming ? "streaming" : "static"}
+            mode={streaming || useStaticHastCache ? "streaming" : "static"}
             parseIncompleteMarkdown={streaming}
             isAnimating={Boolean(streaming)}
             animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
+            BlockComponent={useStaticHastCache ? CachedStaticMarkdownBlock : undefined}
+            parseMarkdownIntoBlocksFn={streaming ? undefined : SINGLE_STATIC_BLOCK}
             plugins={plugins}
             remarkPlugins={remarkPlugins}
             remarkRehypeOptions={REMARK_REHYPE_OPTIONS}

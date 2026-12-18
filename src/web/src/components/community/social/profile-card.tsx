@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useEffect, type ComponentProps, type CSSProperties, type ReactNode } from "react"
+import { useEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode } from "react"
 import { Bot, Check, Eye, EyeOff, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
 import { pickMaskedBotStatus } from "@alook/shared"
 import { cn } from "@/lib/utils"
@@ -211,6 +211,24 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     data.userId,
     x,
     y,
+  )
+  // Virtual point anchor avoids Floating UI walking shell DOM ancestors via
+  // getOverflowAncestors(getComputedStyle) on every open/close cycle.
+  const pointAnchor = useMemo(
+    () => ({
+      getBoundingClientRect: () => ({
+        x,
+        y,
+        width: 0,
+        height: 0,
+        top: y,
+        left: x,
+        right: x,
+        bottom: y,
+        toJSON: () => ({ x, y, width: 0, height: 0, top: y, left: x, right: x, bottom: y }),
+      }),
+    }),
+    [x, y],
   )
   const backdropSeed = resolveProfileBackdropSeed(avatar, data.userId, name)
   const close = () => {
@@ -705,6 +723,9 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       />
       <PopoverContent
         ref={popoverRef}
+        anchor={pointAnchor}
+        positionMethod="fixed"
+        disableAnchorTracking
         data-alook-profile-card-popover=""
         aria-label={`${name} profile`}
         side="right"

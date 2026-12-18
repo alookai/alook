@@ -405,13 +405,13 @@ describe("QuickSwitcherPalette", () => {
 
     try {
       vi.resetModules()
-      vi.doMock("./shell-overlays-bundle", async () => {
+      vi.doMock("./quick-switcher-dialog-content", async () => {
         attempt += 1
         loaderSpy(attempt)
         if (attempt === 1) {
           return Promise.reject(new Error("ChunkLoadError: Loading quick switcher failed"))
         }
-        const { QuickSwitcherDialogContent } = await import("./quick-switcher-dialog-content")
+        const { QuickSwitcherDialogContent } = await vi.importActual<typeof import("./quick-switcher-dialog-content")>("./quick-switcher-dialog-content")
         return { QuickSwitcherDialogContent }
       })
 
@@ -436,9 +436,7 @@ describe("QuickSwitcherPalette", () => {
       view.unmount()
     } finally {
       process.off("unhandledRejection", unhandled)
-      vi.doMock("./shell-overlays-bundle", async () => ({
-        QuickSwitcherDialogContent: (await import("./quick-switcher-dialog-content")).QuickSwitcherDialogContent,
-      }))
+      vi.doUnmock("./quick-switcher-dialog-content")
       vi.resetModules()
     }
   })
@@ -483,7 +481,7 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     })
 
     // Workspace entry + non-archived threads appear, archived thread stays hidden on empty query
-    expect(screen.getByText("Workbench")).toBeInTheDocument()
+    expect(await screen.findByText("Workbench")).toBeInTheDocument()
     expect(screen.getByText("Work Threads")).toBeInTheDocument()
     expect(screen.getByText("Fix Spotlight focus trap")).toBeInTheDocument()
     expect(screen.getByText("Migrate D1 retention index")).toBeInTheDocument()
@@ -594,5 +592,56 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     expect(screen.getByText("Workbench")).toBeInTheDocument()
     expect(screen.getByText("Friends")).toBeInTheDocument()
     expect(screen.queryByText(/Network offline/i)).toBeNull()
+  })
+
+  it("scrolls the wrapped last option into view on the next frame when pressing ArrowUp past the initial render window", () => {
+    const manyItems: QuickSwitcherItem[] = Array.from({ length: 24 }, (_, idx) => ({
+      id: `ch:${String(idx).padStart(2, "0")}`,
+      kind: "channel" as const,
+      label: `channel-${String(idx).padStart(2, "0")}`,
+      subtitle: "Alook",
+      serverId: "s1",
+      serverInitial: "A",
+      href: `/c/channels/s1/ch-${idx}`,
+    }))
+    const expectedLastId = filterQuickSwitcherItems(manyItems, "channel").at(-1)!.id
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const view = render(<QuickSwitcherPalette items={manyItems} onSelect={vi.fn()} onClose={vi.fn()} />)
+      const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+
+      // Filter to 24 results so progressive initial render limit (4 rows) leaves the last option unmounted.
+      fireEvent.change(input, { target: { value: "channel" } })
+      expect(document.getElementById(`quick-switcher-opt-${expectedLastId}`)).toBeNull()
+
+      fireEvent.keyDown(input, { key: "ArrowUp" })
+
+      // Progressive render window expanded to materialize the wrapped last option.
+      const lastOption = document.getElementById(`quick-switcher-opt-${expectedLastId}`)
+      expect(lastOption).not.toBeNull()
+
+      // Deferred rAF scroll scrolls the newly materialized last option into view.
+      act(() => {
+        while (rafCallbacks.length > 0) {
+          rafCallbacks.shift()?.(16)
+        }
+      })
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" })
+      view.unmount()
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
   })
 })

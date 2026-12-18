@@ -19,6 +19,7 @@ async function tabTo(page: Page, target: Locator) {
 }
 
 async function openTouchCategoryMenu(page: Page, header: Locator) {
+  await expect(page.getByRole("menu")).toHaveCount(0)
   await header.scrollIntoViewIfNeeded()
   const box = await header.boundingBox()
   if (!box) throw new Error("category title is outside the viewport")

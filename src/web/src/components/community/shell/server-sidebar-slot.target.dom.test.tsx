@@ -59,7 +59,7 @@ it("uses the canonical target sidebar before commit, retaining its node while de
   expect(view.getByText("Target channel")).toBeVisible()
   const input = view.getByRole("textbox") as HTMLInputElement
   input.value = "Target state"
-  expect(mocks.members).toHaveBeenLastCalledWith(null)
+  expect(mocks.members).not.toHaveBeenCalled()
   expect(mocks.presence).toHaveBeenLastCalledWith(null)
   expect(mocks.props).toHaveBeenLastCalledWith(expect.objectContaining({ onCreateChannel: undefined, onOpenSettings: undefined }))
   expect(view.queryByText("Server settings")).toBeNull()
@@ -69,7 +69,7 @@ it("uses the canonical target sidebar before commit, retaining its node while de
   view.rerender(node(true))
   expect(view.getByRole("textbox")).toBe(input)
   expect(input).toHaveValue("Target state")
-  expect(mocks.members).toHaveBeenLastCalledWith(null)
+  expect(mocks.members).not.toHaveBeenCalled()
   expect(mocks.presence).toHaveBeenLastCalledWith("target")
 })
 

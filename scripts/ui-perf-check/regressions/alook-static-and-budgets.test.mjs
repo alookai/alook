@@ -4,6 +4,8 @@ import {
   analyzeBootApis,
   analyzeBootBundle,
   analyzeCssContent,
+  analyzeNavigationLeak,
+  analyzeScenarioTrace,
   analyzeSourceContent,
   buildReport,
   markdownReport,
@@ -15,6 +17,7 @@ import {
   COMMUNITY_BOOT_API_RULE_IDS,
   COMMUNITY_BOOT_BUNDLE_RULE_ID,
   COMMUNITY_BOOT_JS_BUDGET,
+  LEAK_PROBE_STEADY_BUDGET,
 } from '../config.mjs'
 import {
   analyzeSurfaceCoverage,
@@ -207,7 +210,7 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
   ])
 })
 
-test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >500ms, /cover, iframe, Tiptap, and micromark leaks', () => {
+test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >260ms, /cover, iframe, Tiptap, and micromark leaks', () => {
   const clean = analyzeDocsSheetProbe({
     docBytes: 51 * 1024,
     openToPaintMs: 123.4,
@@ -220,6 +223,19 @@ test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >500
   })
   assert.equal(clean.hazards.length, 0)
   assert.equal(clean.openToPaintMs, 123.4)
+  assert.equal(clean.budget.maxOpenToPaintMs, 260)
+
+  const slowDocs = analyzeDocsSheetProbe({
+    docBytes: 51 * 1024,
+    openToPaintMs: 384.8,
+    sheetMountMs: 95.0,
+    readerDomMs: 330.0,
+    coverRequests: [],
+    iframeCount: 0,
+    tiptapReadChunks: [],
+    micromarkReadChunks: [],
+  })
+  assert.deepEqual(slowDocs.hazards.map(h => h.ruleId), ['runtime-docs-open-budget'])
 
   const regressed = analyzeDocsSheetProbe({
     docBytes: 51 * 1024,
@@ -239,6 +255,54 @@ test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >500
     'runtime-docs-read-micromark-leak',
   ])
   assert.ok(regressed.hazards.every(h => h.severity === 'error'))
+})
+
+test('Alook tightened trace, leak ceiling, and static transition configs reject audited P0/P1 regressions', () => {
+  assert.equal(alookConfig.trace.forcedLayoutTotalMaxMs, 42)
+  assert.equal(alookConfig.trace.switchLoafInpWarnMs, 136)
+  assert.equal(alookConfig.trace.switchLoafInpErrorMs, 150)
+  assert.equal(LEAK_PROBE_STEADY_BUDGET.maxSteadyNodes, 6000)
+  assert.equal(LEAK_PROBE_STEADY_BUDGET.maxSteadyListeners, 2200)
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('message_list_scroll'))
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('work_threads'))
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('quick_switcher_spotlight'))
+  assert.ok(alookConfig.trace.localO1Scenarios.has('popover_inbox_toggle'))
+  assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
+  assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('work_threads_mobile_viewport'))
+  assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
+
+  const workThreadCeiling = analyzeNavigationLeak({
+    cycleName: 'work_thread_switch',
+    budget: alookConfig.runtime.leakBudget,
+    samples: Array.from({ length: 4 }, (_, i) => ({ cycle: i + 1, nodes: 12225, listeners: 2586 })),
+  })
+  assert.deepEqual(workThreadCeiling.hazards.map(h => h.ruleId), [
+    'runtime-navigation-dom-ceiling',
+    'runtime-navigation-listener-ceiling',
+  ])
+
+  const warmSwitchFail = analyzeScenarioTrace({
+    scenario: 'warm_channel_switch',
+    totalDomNodes: 1285,
+    options: alookConfig.trace,
+    loafEntries: [{ duration: 217.7, blockingDuration: 167.7, scripts: [] }],
+  })
+  assert.deepEqual(warmSwitchFail.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-inp-breach', 'error'],
+  ])
+
+  const unallowlisted = [
+    'src/web/src/components/ui/popover.tsx::transition-[opacity,backdrop-filter]',
+    'src/web/src/components/ui/sheet.tsx::transition-[opacity,backdrop-filter]',
+    'src/web/src/components/community/work/work-threads-sidebar.tsx::style:transitionProperty=grid-template-rows, opacity',
+  ]
+  for (const key of unallowlisted) {
+    assert.equal(
+      alookConfig.source.legacyNonCompositedTransitionClasses.includes(key),
+      false,
+      `expected ${key} to be removed from legacy allowlist`,
+    )
+  }
 })
 
 test('Alook report configuration preserves Community (/c), Alook Docs 50KB, UserBar, and CommunityModuleRoute headings', () => {

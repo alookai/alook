@@ -18,14 +18,14 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { ServerSidebarSlot } from "./server-sidebar-slot"
 import { useCommunityNavigationController } from "./use-community-navigation-controller"
 
-const mocks = vi.hoisted(() => ({ pathname: "/c/channels/target", push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), load: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pathname: "/c/channels/target", push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), load: vi.fn(), useServerMembers: vi.fn((_serverId: string | null) => ({ members: [] })) }))
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, replace: mocks.replace, prefetch: mocks.prefetch }), usePathname: () => mocks.pathname, useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: mocks.load }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "mobile", useIsMobile: () => true }))
-vi.mock("@/hooks/community/use-server-members", () => ({ useServerMembers: () => ({ members: [] }) }))
+vi.mock("@/hooks/community/use-server-members", () => ({ useServerMembers: (serverId: string | null) => mocks.useServerMembers(serverId) }))
 vi.mock("@/hooks/community/use-server-panels", async original => ({ ...await original<typeof import("@/hooks/community/use-server-panels")>(), usePresence: () => {} }))
-vi.mock("@/components/community/settings/server-settings", () => ({ ServerSettings: () => null }))
+vi.mock("@/components/community/settings/server-settings", () => ({ ServerSettings: ({ serverId }: { serverId: string }) => <div data-testid={`server-settings-${serverId}`} /> }))
 beforeEach(() => { vi.clearAllMocks(); mocks.pathname = "/c/channels/target"; mocks.load.mockImplementation(() => new Promise(() => {})) })
 
 it.each([false, true])("keeps real same-server list, row and category nodes through native pending/commit and return, grouped=%s", async grouped => {
@@ -152,4 +152,86 @@ it.each([false, true])("keeps real same-server list, row and category nodes thro
   await user.keyboard("{Escape}")
   expect(mocks.load.mock.calls.map(([path]) => path)).toEqual(["/api/community/channels/channel/messages?entry=1&window=tail&includeRefs=1"])
   expect(mocks.load.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true)
+})
+
+it("scopes dialogs to serverId on frame 0 without fetching Server B members and still ejects consecutively inaccessible servers", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const serverA = { id: "srv-a", name: "Server A", discriminator: "0001", description: "", icon: null, ownerId: "viewer" }
+  const serverB = { id: "srv-b", name: "Server B", discriminator: "0002", description: "", icon: null, ownerId: "viewer" }
+  const proof = { kind: "structural" as const, token: captureCommunityLiveSnapshotToken(client), signal: undefined }
+  mocks.load.mockResolvedValueOnce(serverRailResponseFixture({
+    servers: [
+      { ...serverA, role: "owner", isOwner: true, memberId: "m-a" },
+      { ...serverB, role: "owner", isOwner: true, memberId: "m-b" },
+    ],
+  }))
+  await client.query({ queryKey: communityKeys.servers(), queryFn: serversProjectedQueryFn(client) })
+  mocks.load.mockClear()
+  for (const s of [serverA, serverB]) {
+    await publishCommunityLiveSnapshot(client, {
+      snapshot: { kind: "server-detail", data: serverDirectoryFixture({ ...s, categories: [{ id: `cat-${s.id}`, name: "", private: false, channels: [{ id: `ch-${s.id}`, name: "general", active: false, unread: false, muted: false, type: "text" }] }] }) },
+      proof,
+    })
+    client.setQueryData(communityKeys.forumSidebarThreads(s.id), { threads: [], verifiedEpoch: 0, serverNow: new Date().toISOString(), serverClockOffsetMs: 0, window: { version: BUSINESS_SCHEMA_VERSION, accountId: registry.accountId, serverId: s.id, parents: [`ch-${s.id}`], base: [], retained: null } })
+  }
+  const token = createOwnerServerDeleteRouteToken(client)
+  function Harness({ serverId, href, rev }: { serverId: string; href: string; rev: number }) {
+    const frame: CommunityCommittedFrame = { ...normalizeCommunityHref(href), revision: rev }
+    const navigation = useCommunityNavigationController(frame)
+    return (
+      <CommunityRouteContext value={{ breakpoint: "mobile", frame, navigation, ownerDeleteRouteScope: { serverId, token } }}>
+        <ServerSidebarSlot serverId={serverId} href={href} routeCommitted />
+      </CommunityRouteContext>
+    )
+  }
+  const wrap = (serverId: string, href: string, rev: number) => (
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", name: "Viewer", avatar: "V", email: "viewer@example.test" }}>
+        <Harness serverId={serverId} href={href} rev={rev} />
+      </CurrentUserProvider>
+    </CommunityTestProvider>
+  )
+
+  mocks.pathname = "/c/channels/srv-a"
+  window.history.replaceState(null, "", mocks.pathname)
+  const view = render(wrap("srv-a", mocks.pathname, 0))
+  await view.findByRole("button", { name: "Server A" })
+  expect(mocks.useServerMembers).not.toHaveBeenCalled()
+
+  // 1. Open Invite dialog on Server A, then switch to warm Server B -> closes synchronously on frame 0.
+  fireEvent.click(view.getByRole("button", { name: "Invite to server" }))
+  await waitFor(() => expect(view.queryByRole("dialog")).not.toBeNull())
+  mocks.pathname = "/c/channels/srv-b"
+  window.history.replaceState(null, "", mocks.pathname)
+  view.rerender(wrap("srv-b", mocks.pathname, 1))
+  expect(view.queryByRole("dialog")).toBeNull()
+  expect(mocks.useServerMembers).not.toHaveBeenCalled()
+
+  // 2. Open Server Settings on Server A, then switch to warm Server B -> never flashes or fetches Server B members.
+  mocks.pathname = "/c/channels/srv-a"
+  window.history.replaceState(null, "", mocks.pathname)
+  view.rerender(wrap("srv-a", mocks.pathname, 2))
+  fireEvent.click(view.getByRole("button", { name: "Server A" }))
+  fireEvent.click(await view.findByTestId(tid.serverSettingsOpen))
+  await waitFor(() => expect(document.querySelector('[data-alook="settings-dialog"]')).not.toBeNull())
+  expect(mocks.useServerMembers).toHaveBeenCalledWith("srv-a")
+
+  mocks.useServerMembers.mockClear()
+  mocks.pathname = "/c/channels/srv-b"
+  window.history.replaceState(null, "", mocks.pathname)
+  view.rerender(wrap("srv-b", mocks.pathname, 3))
+  expect(document.querySelector('[data-alook="settings-dialog"]')).toBeNull()
+  expect(mocks.useServerMembers).not.toHaveBeenCalledWith("srv-b")
+
+  // 3. Consecutive eject across two inaccessible servers must NOT be skipped by a stale boolean ejectedRef.
+  mocks.replace.mockClear()
+  mocks.pathname = "/c/channels/missing-1"
+  window.history.replaceState(null, "", mocks.pathname)
+  view.rerender(wrap("missing-1", mocks.pathname, 4))
+  await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1))
+
+  mocks.pathname = "/c/channels/missing-2"
+  window.history.replaceState(null, "", mocks.pathname)
+  view.rerender(wrap("missing-2", mocks.pathname, 5))
+  await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(2))
 })

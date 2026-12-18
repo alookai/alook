@@ -290,3 +290,21 @@ test('parses pathological repeated spaces and variant colons in linear time with
     [['ts-non-composited-transition-class', 'hover:transition-[height]', ['height']]],
   )
 })
+
+test('does not misclassify dynamic property template literal as implicit all while still catching explicit non-composited properties', () => {
+  const tsx = `
+export function DynamicProp({ prop, dur }: { prop: string; dur: string }) {
+  return (
+    <div>
+      <div style={{ transition: \`\${prop} 200ms ease\` }} />
+      <div style={{ transition: \`height \${dur}\` }} />
+    </div>
+  )
+}
+`
+  const res = analyzeSourceContent('ui/components/dynamic-prop.tsx', tsx)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.offendingProperties]),
+    [['ts-non-composited-transition-class', ['height']]],
+  )
+})

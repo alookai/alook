@@ -56,6 +56,7 @@ function DialogOverlay({
 function DialogContent({
   className,
   overlayClassName,
+  overlayStyle,
   children,
   showCloseButton = true,
   disableContentAnimation = false,
@@ -76,6 +77,7 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
   overlayClassName?: string
+  overlayStyle?: React.CSSProperties
   disableContentAnimation?: boolean
 }) {
   const hoverCapable = useHoverCapable()
@@ -92,7 +94,7 @@ function DialogContent({
 
   return (
     <DialogPortal>
-      <DialogOverlay className={overlayClassName} disableAnimation={disableContentAnimation} forceRender />
+      <DialogOverlay className={overlayClassName} style={overlayStyle} disableAnimation={disableContentAnimation} forceRender />
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
         data-slot="dialog-content"

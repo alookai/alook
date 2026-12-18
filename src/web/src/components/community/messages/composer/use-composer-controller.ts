@@ -16,6 +16,7 @@ import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { schedulePostFrame } from "@/lib/post-frame"
 import { tid } from "@/lib/community/testids"
 import { emitThemeInteraction } from "@/lib/theme/pack-registry-runtime"
 import {
@@ -436,9 +437,30 @@ export function useComposerController(
   }, [active, clearTypingTimer, editor, isComposingAtom, isForumThreadBody, protocol, resetPopups])
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable
-    if (editor && currentEditable !== active) {
-      editor.setEditable(active, false)
+    if (!editor || currentEditable === active) return
+    if (active) {
+      editor.setEditable(true, false)
+      return
     }
+    const dom = editor.view?.dom
+    if (dom?.ownerDocument?.activeElement === dom) {
+      dom.blur?.()
+    }
+    if (typeof requestAnimationFrame === "function" && dom?.closest?.("[hidden], [data-mobile-page-active='false']") != null) {
+      let cancelPostFrame: (() => void) | null = null
+      const frameId = requestAnimationFrame(() => {
+        cancelPostFrame = schedulePostFrame(() => {
+          if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== false) {
+            editor.setEditable(false, false)
+          }
+        })
+      })
+      return () => {
+        cancelAnimationFrame(frameId)
+        cancelPostFrame?.()
+      }
+    }
+    editor.setEditable(false, false)
   }, [active, editor])
   useLayoutEffect(() => {
     editorRef.current = editor

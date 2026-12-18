@@ -112,6 +112,13 @@ function buildCommunityDbRegistry(
     notificationSettings,
   } as const
   channels.createIndex((row) => row.parentMessageId, { indexType: BasicIndex })
+  channels.createIndex((row) => row.serverId, { indexType: BasicIndex })
+  channels.createIndex((row) => row.parentChannelId, { indexType: BasicIndex })
+  categories.createIndex((row) => row.serverId, { indexType: BasicIndex })
+  serverMemberships.createIndex((row) => row.serverId, { indexType: BasicIndex })
+  channelMemberships.createIndex((row) => row.channelId, { indexType: BasicIndex })
+  attentionScopes.createIndex((row) => row.serverId, { indexType: BasicIndex })
+  messages.createIndex((row) => row.channelId, { indexType: BasicIndex })
   messages.createIndex((row) => row.seq, { indexType: BasicIndex })
   type CollectionName = keyof typeof collections
   const restoration = createStore({ captured: false, names: new Set<string>(), hasData: false })

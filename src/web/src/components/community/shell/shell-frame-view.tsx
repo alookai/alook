@@ -372,7 +372,7 @@ export function ShellFrameView({
     const isMeDetail = mainKind !== "dm-route" && surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
     const meDetailParentPath = modulePlan.route === "me-thread-detail" ? workThreadsHref() : "/c/me"
     return isMeDetail
-      ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
+      ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath} desktopPassthrough>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
@@ -426,7 +426,7 @@ export function ShellFrameView({
           className="flex min-h-0 flex-1 flex-col"
         >
           <DmSidebarSlot visible={checkpoint.sidebar.kind === "keep"} href={contentHref} routeCommitted={routeCommitted} />
-          {targetSidebar.kind === "server" && <ServerSidebarSlot key={`${profile.currentUser.id}/${targetSidebar.serverId}`}
+          {targetSidebar.kind === "server" && <ServerSidebarSlot key={profile.currentUser.id}
             serverId={targetSidebar.serverId} href={contentHref} routeCommitted={routeCommitted} />}
           {breakpoint === "desktop" ? sidebar() : sidebar({ noHeader: false })}
         </div>

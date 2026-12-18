@@ -79,27 +79,29 @@ export function ShellFrameOverlays({
   return (
     <>
       <ThemeScopeProvider scope={serverThemeScope} mountPortalHost={Boolean(serverThemeScope)}>
-        {profile && !suppressProfileCard && (
-          <ProfileCard
-            loadControl={overlayLoad(controller.closeProfile)}
-            key={`${profile.data.userId ?? profile.data.name}:${profile.x}:${profile.y}`}
-            data={profile.data}
-            x={profile.x}
-            y={profile.y}
-            bp={breakpoint}
-            onClose={controller.closeProfile}
-            onMessage={controller.profileMessage}
-            canMessage={controller.canMessage}
-            friendAction={controller.friendAction}
-            onAddFriend={controller.addProfileFriend}
-            onAcceptFriend={controller.acceptProfileFriend}
-            isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
-            onUpdateStatus={controller.updateOwnStatus}
-            onOpenOwnerProfile={controller.openOwnerProfile}
-            hiddenInServer={controller.profileHiddenInServer}
-            maskedStatus={controller.profileMaskedStatus}
-          />
-        )}
+        <div className="pointer-events-none fixed top-0 left-0 size-0" style={{ contain: "strict" }}>
+          {profile && !suppressProfileCard && (
+            <ProfileCard
+              loadControl={overlayLoad(controller.closeProfile)}
+              key={`${profile.data.userId ?? profile.data.name}:${profile.x}:${profile.y}`}
+              data={profile.data}
+              x={profile.x}
+              y={profile.y}
+              bp={breakpoint}
+              onClose={controller.closeProfile}
+              onMessage={controller.profileMessage}
+              canMessage={controller.canMessage}
+              friendAction={controller.friendAction}
+              onAddFriend={controller.addProfileFriend}
+              onAcceptFriend={controller.acceptProfileFriend}
+              isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
+              onUpdateStatus={controller.updateOwnStatus}
+              onOpenOwnerProfile={controller.openOwnerProfile}
+              hiddenInServer={controller.profileHiddenInServer}
+              maskedStatus={controller.profileMaskedStatus}
+            />
+          )}
+        </div>
         <imageLightboxLazy.Component
           loadControl={{ ...overlayLoad(closePreview, Boolean(preview)), onFailure: handlePreviewError, scope: preview?.key }}
           image={preview}

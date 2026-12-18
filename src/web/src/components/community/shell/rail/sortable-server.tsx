@@ -112,6 +112,7 @@ function SortableServerImpl({
           navigationDisabled={navigationDisabled}
           draggable={false}
           ref={linkRef}
+          data-slot="server-rail-icon"
           data-testid={tid.serverIcon(server.id)}
           data-dragging={isDragActive || undefined}
           aria-label={server.official ? `${server.name}, Official server` : server.name}

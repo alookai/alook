@@ -4,6 +4,7 @@ import { Fragment, useCallback, useMemo, useState } from "react"
 import { Check, Copy } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
+import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import {
   extractDocHeadings,
   extractPlainText,
@@ -15,6 +16,8 @@ import {
 } from "@alook/shared/doc-markdown-ast"
 import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
+
+const INITIAL_DOC_BLOCK_BATCH = 28
 
 function CodeBlockView({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -271,10 +274,33 @@ export function AlookDocReader({
     }
   }, [externalDoc, markdown, externalHeadings])
 
+  const totalBlocks = parsed.doc.content?.length ?? 0
+  const { stage: revealStage, settleNow: revealNow } = useAnimationFrameStage(
+    parsed.doc,
+    1,
+    totalBlocks > INITIAL_DOC_BLOCK_BATCH,
+  )
+  const fullyRendered = revealStage >= 1
+
+  const visibleNodes = useMemo(() => {
+    const nodes = parsed.doc.content
+    if (!nodes || fullyRendered) return nodes
+    return nodes.slice(0, INITIAL_DOC_BLOCK_BATCH)
+  }, [fullyRendered, parsed.doc.content])
+
   const renderedBlocks = useMemo(() => {
     const seen = new Map<string, number>()
-    return renderDocBlocks(parsed.doc.content, seen, "doc")
-  }, [parsed.doc])
+    return renderDocBlocks(visibleNodes, seen, "doc")
+  }, [visibleNodes])
+
+  const handleTocClick = useCallback((id: string) => {
+    if (!fullyRendered) {
+      revealNow()
+      requestAnimationFrame(() => scrollToDocHeading(id))
+      return
+    }
+    scrollToDocHeading(id)
+  }, [fullyRendered, revealNow])
 
   const hasToc = parsed.headings.length >= 3
 
@@ -306,7 +332,7 @@ export function AlookDocReader({
                   <button
                     type="button"
                     className={`${styles.tocLink} ${heading.level === 3 ? styles.tocLinkSub : ""}`}
-                    onClick={() => scrollToDocHeading(heading.id)}
+                    onClick={() => handleTocClick(heading.id)}
                   >
                     {heading.text}
                   </button>

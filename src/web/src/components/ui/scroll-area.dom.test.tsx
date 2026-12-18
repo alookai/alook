@@ -113,6 +113,7 @@ describe("ScrollArea", () => {
     await act(async () => {
       await Promise.resolve()
       contentObserver!.callback([], {} as ResizeObserver)
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
     expect(root).not.toHaveAttribute("data-overflow-y-end")
@@ -120,7 +121,7 @@ describe("ScrollArea", () => {
     scrollHeight = 1200
     await act(async () => {
       contentObserver!.callback([], {} as ResizeObserver)
-      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).not.toBeNull()
     expect(root).toHaveAttribute("data-overflow-y-end")
@@ -324,6 +325,7 @@ describe("ScrollArea", () => {
     expect(viewportObserver).toBeDefined()
     await act(async () => {
       viewportObserver!.callback([], {} as ResizeObserver)
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(scrollHeightReads).toBeGreaterThan(0)
     const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')
@@ -336,6 +338,7 @@ describe("ScrollArea", () => {
     expect(scrollbarObserver).toBeDefined()
     await act(async () => {
       scrollbarObserver!.callback([], {} as ResizeObserver)
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(thumb!.style.height).toBe("50px")
     expect(thumb!.style.transform).toBe("translate3d(0,0px,0)")
@@ -400,7 +403,7 @@ describe("ScrollArea", () => {
     await act(async () => {
       obsA.callback([], {} as ResizeObserver)
       obsB.callback([], {} as ResizeObserver)
-      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
     const firstWrite = order.findIndex((entry) => entry.startsWith("write:"))
@@ -503,11 +506,21 @@ describe("ScrollArea", () => {
       Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
       Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
 
+      const flushRafAndPostFrame = async () => {
+        await act(async () => {
+          for (const [id, cb] of Array.from(pendingRafs.entries())) {
+            pendingRafs.delete(id)
+            cb(performance.now())
+          }
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+
       // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight.
       const vpObs = observers.find((entry) => entry.targets.includes(viewport))!
       await act(async () => {
         vpObs.callback([], {} as ResizeObserver)
-        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 0))
       })
       const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
       const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
@@ -540,12 +553,7 @@ describe("ScrollArea", () => {
       expect(pendingRafs.size).toBe(1)
       expect(scrollHeightReads).toBe(0)
 
-      act(() => {
-        for (const [id, cb] of Array.from(pendingRafs.entries())) {
-          pendingRafs.delete(id)
-          cb(performance.now())
-        }
-      })
+      await flushRafAndPostFrame()
       expect(scrollHeightReads).toBe(1)
       expect(clientHeightReads).toBe(0)
       expect(trackHeightReads).toBe(1)
@@ -563,23 +571,18 @@ describe("ScrollArea", () => {
         viewport.scrollTop = 500
         fireEvent.scroll(viewport)
       })
-      act(() => {
-        for (const [id, cb] of Array.from(pendingRafs.entries())) {
-          pendingRafs.delete(id)
-          cb(performance.now())
-        }
-      })
+      await flushRafAndPostFrame()
       expect(scrollHeightReads).toBe(1)
       expect(clientHeightReads).toBe(0)
       expect(trackHeightReads).toBe(0)
       expect(thumb.style.height).toBe("33px")
 
-      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight.
+      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight in a post-paint macrotask.
       clientHeight = 250
       trackHeight = 250
       await act(async () => {
         vpObs.callback([], {} as ResizeObserver)
-        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 0))
       })
       expect(clientHeightReads).toBe(1)
       expect(trackHeightReads).toBe(1)
@@ -600,5 +603,93 @@ describe("ScrollArea", () => {
       globalThis.requestAnimationFrame = origRaf
       globalThis.cancelAnimationFrame = origCancelRaf
     }
+  })
+
+  it("reveals horizontal scrollbar on overflowing children, honors padded viewports, and tracks programmatic scrollTop updates", async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: [] }
+        observers.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      disconnect() {}
+      unobserve() {}
+    })
+
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-50">
+        <ScrollAreaViewport data-testid="geom-viewport" className="py-4">
+          <ScrollAreaContent data-testid="geom-content">
+            <pre>Wide overflowing table / code block</pre>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar orientation="vertical" />
+        <ScrollBar orientation="horizontal" />
+      </ScrollAreaRoot>,
+    )
+
+    const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+    const viewport = view.getByTestId("geom-viewport")
+    const content = view.getByTestId("geom-content")
+    let scrollHeight = 600
+    let scrollTop = 0
+    // Padded viewport: clientHeight (232) > contentRect.height (200).
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 232 })
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: () => scrollHeight })
+    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
+    // Child overflows horizontally (scrollWidth=500) even though ScrollAreaContent borderBoxSize === 200.
+    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 500 })
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v },
+    })
+
+    const vpObs = observers.find((e) => e.targets.includes(viewport))!
+    const contentObs = observers.find((e) => e.targets.includes(content))!
+    const flush = async () => {
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+
+    // Deliver realistic ResizeObserver entries with padded contentRect and content borderBox === viewport width.
+    vpObs.callback([{ contentRect: { width: 200, height: 200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    contentObs.callback([{
+      contentRect: { width: 200, height: 600 },
+      borderBoxSize: [{ inlineSize: 200, blockSize: 600 }],
+    } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    await flush()
+
+    // (a) Horizontal scrollbar + overflow edge must mount despite content borderBoxSize === clientWidth.
+    const hBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]')
+    const vBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]')
+    expect(hBar).not.toBeNull()
+    expect(vBar).not.toBeNull()
+    expect(root).toHaveAttribute("data-overflow-x-end")
+    expect(root).toHaveAttribute("data-overflow-y-end")
+
+    // (b) Vertical thumb height must use padded clientHeight (232 / 600 * 232 = 90px), NOT contentRect (200).
+    Object.defineProperty(vBar!, "offsetHeight", { configurable: true, value: 232 })
+    const vThumb = vBar!.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+    const vBarObs = observers.find((e) => e.targets.includes(vBar!))!
+    vBarObs.callback([], {} as ResizeObserver)
+    await flush()
+    expect(vThumb.style.height).toBe("90px")
+
+    // (c) Programmatic scrollTop jump + content shrink without a scroll event updates thumb & edges.
+    scrollTop = 168
+    scrollHeight = 400
+    contentObs.callback([{
+      contentRect: { width: 200, height: 400 },
+      borderBoxSize: [{ inlineSize: 200, blockSize: 400 }],
+    } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    await flush()
+    expect(root).toHaveAttribute("data-overflow-y-start")
+    expect(root).not.toHaveAttribute("data-overflow-y-end")
+    expect(vThumb.style.transform).not.toBe("translate3d(0,0px,0)")
   })
 })

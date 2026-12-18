@@ -17,7 +17,7 @@ export type QuickSwitcherDialogProps = {
 }
 
 const quickSwitcherContentLazy = createPreloadableLazy(
-  () => import("./shell-overlays-bundle").then((mod) => mod.QuickSwitcherDialogContent),
+  () => import("./quick-switcher-dialog-content").then((mod) => mod.QuickSwitcherDialogContent),
 )
 
 const LazyQuickSwitcherDialogContent = quickSwitcherContentLazy.Component

@@ -1,4 +1,5 @@
 import { analyzeListScaling, analyzeNavigationLeak } from '../lib.mjs'
+import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
 import {
   connectWorkMockDaemon,
   pairPerfWorkMachine,
@@ -718,7 +719,13 @@ export async function runWorkThreadsProbe({
         const m = await sampleCdpMetricsFn(cdp)
         samples.push({ cycle: c, ...m })
       }
-      leakProbes.push(analyzeNavigationLeak({ cycleName: 'work_thread_switch', samples }))
+      leakProbes.push(
+        analyzeNavigationLeak({
+          cycleName: 'work_thread_switch',
+          samples,
+          budget: LEAK_PROBE_STEADY_BUDGET,
+        }),
+      )
     }
 
     // Mobile 390x844 viewport probe for /c/me/threads/:id with horizontal overflow check and virtualized back navigation

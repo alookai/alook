@@ -725,4 +725,23 @@ describe("message-list-height-cache", () => {
     // Two work folds on mobile add +8px each (+16px) plus any narrower-width wrapping
     expect(substantiveMobile).toBeGreaterThanOrEqual(substantiveDesktop + 16)
   })
+
+  it("estimates markdown lists, blockquotes, and horizontally scrolling code blocks accurately", () => {
+    const plain = makeChatItem("md-plain", { content: "Short intro" }, { paddingTop: 8, paddingBottom: 8 })
+    const bulletList = makeChatItem("md-list", {
+      content: "Summary:\n- First item\n- Second item\n- Third item",
+    }, { paddingTop: 8, paddingBottom: 8 })
+    const codeBlock = makeChatItem("md-code", {
+      content: "Code:\n```ts\nexport function step(x: number) {\n  return x * 2\n}\n```",
+    }, { paddingTop: 8, paddingBottom: 8 })
+    const blockquote = makeChatItem("md-quote", {
+      content: "> Quoted note with details.\n\nFollow-up paragraph.",
+    }, { paddingTop: 8, paddingBottom: 8 })
+
+    expect(estimateFlatItemSize(plain, 1066, 1)).toBe(65)
+    expect(estimateFlatItemSize(bulletList, 1066, 1)).toBeGreaterThanOrEqual(180)
+    expect(estimateFlatItemSize(codeBlock, 1066, 1)).toBe(estimateFlatItemSize(codeBlock, 390, 1))
+    expect(estimateFlatItemSize(codeBlock, 1066, 1)).toBeGreaterThanOrEqual(185)
+    expect(estimateFlatItemSize(blockquote, 1066, 1)).toBeGreaterThanOrEqual(105)
+  })
 })
