@@ -158,6 +158,7 @@ export function useMessageListVirtualizer({
   const shouldDeferWarmOverscan = !compactOverscan && typeof window !== "undefined" && window.innerWidth > 0 && (window.innerWidth < 640 || hasWarmTailCache)
   // Defer scrollElement attach (0 -> 1 after 1 rAF+paint, else 2 rAFs), then expand overscan (1 -> 2) in rAF #2 (registered before parent ScrollArea, guarded on attach).
   const [scrollAttachDeferred] = useState(() => deferWarmScrollAttach && scopeObserved.exact && !hasInitialPositionTarget && typeof ResizeObserver !== "undefined")
+  const [deferOverscanOnAttach] = useState(() => shouldDeferWarmOverscan)
   const [warmStage, setWarmStage] = useState<0 | 1 | 2>(() => (scrollAttachDeferred ? 0 : 2))
   const deferredScrollAttachRef = useRef(scrollAttachDeferred)
   const scrollElementReady = warmStage >= 1 || hasInitialPositionTarget
@@ -171,18 +172,19 @@ export function useMessageListVirtualizer({
     let missedFrame2 = false
     let frame2Id: number | null = null
     let timerId: ReturnType<typeof setTimeout> | null = null
+    const advanceStage = (next: 1 | 2) => setWarmStage((prev) => (prev >= next ? prev : next))
     const armAttach = (next: 1 | 2) => {
       timerId = setTimeout(() => {
         timerId = null
         attached = true
-        setWarmStage(next)
-        if (next === 1 && missedFrame2) frame2Id = requestAnimationFrame(() => { frame2Id = null; setWarmStage(2) })
+        advanceStage(next)
+        if (next === 1 && missedFrame2) frame2Id = requestAnimationFrame(() => { frame2Id = null; advanceStage(2) })
       }, 0)
     }
     const frame1Id = requestAnimationFrame(() => {
-      if (shouldDeferWarmOverscan) {
+      if (deferOverscanOnAttach) {
         armAttach(1)
-        frame2Id = requestAnimationFrame(() => { frame2Id = null; if (attached) setWarmStage(2); else missedFrame2 = true })
+        frame2Id = requestAnimationFrame(() => { frame2Id = null; if (attached) advanceStage(2); else missedFrame2 = true })
       } else {
         frame2Id = requestAnimationFrame(() => { frame2Id = null; armAttach(2) })
       }
@@ -192,7 +194,7 @@ export function useMessageListVirtualizer({
       if (frame2Id !== null) cancelAnimationFrame(frame2Id)
       if (timerId !== null) clearTimeout(timerId)
     }
-  }, [scrollAttachDeferred, shouldDeferWarmOverscan])
+  }, [deferOverscanOnAttach, scrollAttachDeferred])
   const getVirtualizerScrollElement = useCallback(() => (scrollElementReady ? getScrollElement() : null), [getScrollElement, scrollElementReady])
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
   const lastSyncedOffsetRef = useRef<number | null>(null)

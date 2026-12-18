@@ -1784,14 +1784,27 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         })
       }
 
-      const threadView = render(
-        <VirtualListHarness
-          items={threadItems}
-          scopeKey={threadScope}
-          scrollBridgeControl={createMockScrollBridgeControl()}
-          setupScroller={setupHeightCountingScroller}
-        />,
-      )
+      const renderTracked = (
+        items: FlatItem[],
+        scopeKey: string,
+        bridgeProxy?: ReturnType<typeof createVirtualizerBridgeProxy>,
+      ) => {
+        scrollHeightReads = 0
+        const control = createMockScrollBridgeControl()
+        const buildElement = (nextItems: FlatItem[]) => (
+          <VirtualListHarness
+            items={nextItems}
+            scopeKey={scopeKey}
+            scrollBridgeControl={control}
+            bridgeProxy={bridgeProxy}
+            setupScroller={setupHeightCountingScroller}
+          />
+        )
+        const view = render(buildElement(items))
+        return { view, rerenderItems: (nextItems: FlatItem[]) => view.rerender(buildElement(nextItems)) }
+      }
+
+      const { view: threadView, rerenderItems: rerenderThreadItems } = renderTracked(threadItems, threadScope)
       expect(scrollHeightReads).toBe(0)
       raf.flushBatch()
       await flushPostPaintTimer()
@@ -1800,18 +1813,23 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(scrollHeightReads).toBe(0)
       await flushPostPaintTimer()
       expect(scrollHeightReads).toBeGreaterThan(0)
+
+      // Steady state (warmStage === 2): flipping shouldDeferWarmOverscan false -> true via a
+      // newly cached tail arrival must keep warmStage at 2 with zero row unmount/remounts.
+      const steadyRowsBefore = Array.from(threadView.container.querySelectorAll<HTMLElement>("[data-index]"))
+      expect(steadyRowsBefore.length).toBeGreaterThan(5)
+      const arrivedTail = makeMessageItem("thread-arrived-tail", 16)
+      recordMeasuredItemSize(threadScope, resolveItemCacheKey(arrivedTail)!, 90, 900)
+      rerenderThreadItems([...threadItems, arrivedTail])
+      raf.flushBatch()
+      await flushPostPaintTimer()
+      raf.flushBatch()
+      expect(steadyRowsBefore.every((row) => row.isConnected)).toBe(true)
+      expect(threadView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(5)
       threadView.unmount()
 
       // Unmounting between rAF #1 and rAF #2 cancels frame2 cleanly without attaching.
-      scrollHeightReads = 0
-      const cancelledThreadView = render(
-        <VirtualListHarness
-          items={threadItems}
-          scopeKey={threadScope}
-          scrollBridgeControl={createMockScrollBridgeControl()}
-          setupScroller={setupHeightCountingScroller}
-        />,
-      )
+      const { view: cancelledThreadView } = renderTracked(threadItems, threadScope)
       raf.flushBatch()
       cancelledThreadView.unmount()
       raf.flushBatch()
@@ -1824,15 +1842,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const parentScope = "test:thread-toggle-parent-return"
       const parentItems = makeMessageItems("parent", 40)
       seedWarmScope(parentScope, parentItems, 900, 700, 90)
-      scrollHeightReads = 0
-      const parentView = render(
-        <VirtualListHarness
-          items={parentItems}
-          scopeKey={parentScope}
-          scrollBridgeControl={createMockScrollBridgeControl()}
-          setupScroller={setupHeightCountingScroller}
-        />,
-      )
+      const { view: parentView } = renderTracked(parentItems, parentScope)
       const initialRowCount = parentView.container.querySelectorAll("[data-index]").length
       expect(scrollHeightReads).toBe(0)
       raf.flushBatch()
@@ -1846,15 +1856,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
       // (c) Slow Frame 1 race guard: if rAF #2 fires before Frame 1's post-paint attach timer,
       // overscan stays deferred until after attach and then expands on the following rAF.
-      scrollHeightReads = 0
-      const raceView = render(
-        <VirtualListHarness
-          items={parentItems}
-          scopeKey={parentScope}
-          scrollBridgeControl={createMockScrollBridgeControl()}
-          setupScroller={setupHeightCountingScroller}
-        />,
-      )
+      const { view: raceView } = renderTracked(parentItems, parentScope)
       raf.flushBatch()
       raf.flushBatch()
       expect(scrollHeightReads).toBe(0)
@@ -1865,6 +1867,21 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       raf.flushBatch()
       expect(raceView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
       raceView.unmount()
+
+      // (d) Early syncObservedRect advancing warmStage to 2 before the armed Frame 1 attach timer
+      // fires must stay monotonically at 2 without regressing overscan back to stage 1.
+      const syncBridgeProxy = createVirtualizerBridgeProxy()
+      const { view: earlySyncView } = renderTracked(parentItems, parentScope, syncBridgeProxy)
+      raf.flushBatch()
+      act(() => {
+        syncBridgeProxy.syncObservedRect?.(640, 700)
+      })
+      const expandedRowsAfterSync = Array.from(earlySyncView.container.querySelectorAll<HTMLElement>("[data-index]"))
+      expect(expandedRowsAfterSync.length).toBeGreaterThan(initialRowCount)
+      await flushPostPaintTimer()
+      expect(earlySyncView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
+      expect(expandedRowsAfterSync.every((row) => row.isConnected)).toBe(true)
+      earlySyncView.unmount()
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
       raf.restore()
