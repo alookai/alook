@@ -42,9 +42,10 @@ describe("scoped forum window persistence", () => {
     const owner = setup()
     const rows = { ...owner.rows, directory: { ...owner.rows.directory, channelIds: ["forum", "text"] },
       channels: [...owner.rows.channels, canonicalChannelRow(channelResourceFixture({ id: "text", serverId, type: "text" }))] }
-    expect(forumSidebarWindowComplete(owner.result.window, rows, accountId, serverId)).toBe(false)
-    expect(forumSidebarWindowComplete({ ...owner.result.window, parents: ["forum", "text"] }, rows, accountId, serverId)).toBe(true)
-    expect(forumSidebarWindowComplete({ ...owner.result.window, parents: ["forum", "text"] }, { ...rows, directory: owner.rows.directory }, accountId, serverId)).toBe(false)
+    const serverNowMs = Date.parse(owner.result.serverNow)
+    expect(forumSidebarWindowComplete(owner.result.window, rows, accountId, serverId, null, serverNowMs)).toBe(false)
+    expect(forumSidebarWindowComplete({ ...owner.result.window, parents: ["forum", "text"] }, rows, accountId, serverId, null, serverNowMs)).toBe(true)
+    expect(forumSidebarWindowComplete({ ...owner.result.window, parents: ["forum", "text"] }, { ...rows, directory: owner.rows.directory }, accountId, serverId, null, serverNowMs)).toBe(false)
   })
 
   it.each([false, true])("restores only a complete minimal %s window without entity copies or access proof", async empty => {
@@ -57,7 +58,8 @@ describe("scoped forum window persistence", () => {
       data: { threads: [], verifiedEpoch: -1, window: owner.result.window } })
     expect(JSON.stringify(state.data)).not.toContain("Canonical title")
     expect(JSON.stringify(state.data)).not.toContain("Must not persist")
-    expect(forumSidebarWindowComplete(readForumSidebarWindowResult(state.data)!.window, owner.rows, accountId, serverId)).toBe(true)
+    const restoredWindow = readForumSidebarWindowResult(state.data)!
+    expect(forumSidebarWindowComplete(restoredWindow.window, owner.rows, accountId, serverId, null, Date.parse(restoredWindow.serverNow))).toBe(true)
   })
 
   it.each(["messages", "channelMemberships", "parent", "server", "directory"])("rejects a descriptor with missing %s before hydrate", async missing => {
@@ -122,8 +124,9 @@ describe("scoped forum window persistence", () => {
     const owner = setup()
     const result = readForumSidebarWindowResult(owner.result)!
     const window = { ...result.window, retained: { id: "archived-child", disposition: "opener-archived" as const } }
-    expect(forumSidebarWindowComplete(window, owner.rows, accountId, serverId, "archived-child")).toBe(true)
-    expect(forumSidebarWindowComplete(window, owner.rows, accountId, serverId, "other-child")).toBe(false)
-    expect(forumSidebarWindowComplete(window, owner.rows, accountId, serverId, null)).toBe(true)
+    const serverNowMs = Date.parse(result.serverNow)
+    expect(forumSidebarWindowComplete(window, owner.rows, accountId, serverId, "archived-child", serverNowMs)).toBe(true)
+    expect(forumSidebarWindowComplete(window, owner.rows, accountId, serverId, "other-child", serverNowMs)).toBe(false)
+    expect(forumSidebarWindowComplete(window, owner.rows, accountId, serverId, null, serverNowMs)).toBe(true)
   })
 })

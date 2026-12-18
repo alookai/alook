@@ -202,4 +202,44 @@ describe("work-unread-storage cold-start /c/servers/* Inbox mark-read (unloaded 
       hook.unmount()
     }
   })
+
+  it.each([
+    ["+10m fast browser clock", 10 * 60 * 1000],
+    ["-10m slow browser clock", -10 * 60 * 1000],
+  ] as const)("re-baselines null-timestamp cold-start mark-read cleanly under %s without swallowing or resurrecting unreads", async (_label, skewMs) => {
+    const serverT0 = "2026-12-12T09:00:00.000Z"
+    const serverTNext = "2026-12-12T09:02:00.000Z"
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(serverT0) + skewMs)
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        seenAt: { "wt-skew-1": "2026-12-12T08:00:00.000Z" },
+        unread: { "wt-skew-1": true },
+      }))
+      const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
+      const { clearAttentionScopeOptimistically, ingestAttentionSnapshot } = await import("@/lib/community-db/sync-attention")
+      const { registry } = await createCommunityQueryOwner(OWNER_ID)
+
+      const nullSnapshot = makeWorkThreadSnapshot("wt-skew-1", serverT0, 5)
+      nullSnapshot.included.workThreads![0]!.lastMessageAt = null
+      nullSnapshot.resources.channels[0]!.lastMessageAt = null
+      ingestAttentionSnapshot(registry, nullSnapshot)
+      clearAttentionScopeOptimistically(registry, "wt-skew-1", 5)
+
+      const { useWorkThreadUnread } = await import("@/hooks/community/use-work-threads-prefs")
+      const hook = renderHook(
+        ({ lastMessageAt }: { lastMessageAt: string }) => useWorkThreadUnread([makeWorkThreadSummary("wt-skew-1", lastMessageAt)], null),
+        { initialProps: { lastMessageAt: serverT0 } },
+      )
+      try {
+        expect(hook.result.current.unreadChannelIds.has("wt-skew-1")).toBe(false)
+        hook.rerender({ lastMessageAt: serverTNext })
+        expect(hook.result.current.unreadChannelIds.has("wt-skew-1")).toBe(true)
+      } finally {
+        hook.unmount()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

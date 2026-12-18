@@ -16,6 +16,7 @@ export type WorkLifecycleHooks = {
   onMarkChannelsRead?: (
     channelIds: readonly string[] | "all",
     timestamps?: ReadonlyMap<string, string>,
+    rebaselineChannelIds?: ReadonlySet<string>,
   ) => (() => void) | void
 }
 
@@ -60,17 +61,18 @@ export function runWorkPrefsInvalidateHooks(): void {
 export function runWorkChannelsMarkedReadHooks(
   channelIds: readonly string[] | "all",
   timestamps?: ReadonlyMap<string, string>,
+  rebaselineChannelIds?: ReadonlySet<string>,
 ): (() => void) | undefined {
   const undos: Array<() => void> = []
   let handledByHook = false
   for (const hooks of registeredHooks.values()) {
     if (!hooks.onMarkChannelsRead) continue
     handledByHook = true
-    const undo = hooks.onMarkChannelsRead(channelIds, timestamps)
+    const undo = hooks.onMarkChannelsRead(channelIds, timestamps, rebaselineChannelIds)
     if (typeof undo === "function") undos.push(undo)
   }
   if (!handledByHook) {
-    const undo = markWorkChannelsReadInStorage(channelIds, timestamps)
+    const undo = markWorkChannelsReadInStorage(channelIds, timestamps, rebaselineChannelIds)
     if (undo) {
       undos.push(() => {
         undo()

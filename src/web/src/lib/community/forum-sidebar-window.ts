@@ -41,7 +41,7 @@ export function readForumSidebarWindowResult(data: unknown) {
 }
 
 export function forumSidebarWindowComplete(
-  window: ForumSidebarWindow, rows: ForumSidebarWindowRows, accountId: string | null, serverId: string, retainId?: string | null, serverNowMs = Date.now(), visibleThreads?: readonly ForumSidebarThread[],
+  window: ForumSidebarWindow, rows: ForumSidebarWindowRows, accountId: string | null, serverId: string, retainId: string | null, serverNowMs: number, visibleThreads?: readonly ForumSidebarThread[],
 ) {
   const directory = readServerDirectoryWindow(rows.directory)
   if (window.accountId !== accountId || window.serverId !== serverId

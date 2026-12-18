@@ -70,36 +70,44 @@ export function applyWorkChannelsMarkedRead(
   options?: {
     timestamps?: ReadonlyMap<string, string>
     knownTimestamps?: ReadonlyMap<string, string>
-    fallbackTs?: string
+    rebaselineChannelIds?: ReadonlySet<string>
   },
 ): WorkUnreadStoragePayload | null {
   const knownTimestamps = options?.knownTimestamps
   const timestamps = options?.timestamps
+  const rebaselineChannelIds = options?.rebaselineChannelIds
   const targets = channelIds === "all"
     ? new Set([
         ...Object.keys(payload.unread),
         ...Object.keys(payload.seenAt),
         ...(knownTimestamps ? knownTimestamps.keys() : []),
         ...(timestamps ? timestamps.keys() : []),
+        ...(rebaselineChannelIds ?? []),
       ])
     : new Set(channelIds)
   if (targets.size === 0) return null
-  const fallbackTs = options?.fallbackTs ?? new Date().toISOString()
   const nextSeenAt = { ...payload.seenAt }
   const nextUnread = { ...payload.unread }
   let changed = false
   for (const channelId of targets) {
     const knownTs = knownTimestamps?.get(channelId)
     const providedTs = timestamps?.get(channelId)
-    const hadLocalState = Boolean(nextUnread[channelId]) || nextSeenAt[channelId] !== undefined
+    const hadUnread = Boolean(nextUnread[channelId])
+    const hadSeenAt = nextSeenAt[channelId] !== undefined
+    const hadLocalState = hadUnread || hadSeenAt
     if (channelIds !== "all" && !hadLocalState && !knownTs && !providedTs) continue
-    if (nextUnread[channelId]) {
+    if (hadUnread) {
       delete nextUnread[channelId]
       changed = true
     }
-    const candidateTs = pickLatestTimestamp(knownTs, providedTs) ?? fallbackTs
-    if (candidateTs && (!nextSeenAt[channelId] || candidateTs > nextSeenAt[channelId])) {
-      nextSeenAt[channelId] = candidateTs
+    const candidateTs = pickLatestTimestamp(knownTs, providedTs)
+    if (candidateTs) {
+      if (!nextSeenAt[channelId] || candidateTs > nextSeenAt[channelId]) {
+        nextSeenAt[channelId] = candidateTs
+        changed = true
+      }
+    } else if (hadSeenAt && (channelIds !== "all" || hadUnread || rebaselineChannelIds?.has(channelId))) {
+      delete nextSeenAt[channelId]
       changed = true
     }
   }
@@ -109,11 +117,15 @@ export function applyWorkChannelsMarkedRead(
 export function markWorkChannelsReadInStorage(
   channelIds: readonly string[] | "all",
   timestamps?: ReadonlyMap<string, string>,
+  rebaselineChannelIds?: ReadonlySet<string>,
 ): (() => void) | undefined {
   const key = `${WORK_UNREAD_STORAGE_PREFIX}${resolveWorkStorageScope()}`
   const previousRaw = readRawWorkStorage(key)
   const previousPayload = parseWorkUnreadPayload(previousRaw)
-  const nextPayload = applyWorkChannelsMarkedRead(previousPayload, channelIds, { timestamps })
+  const nextPayload = applyWorkChannelsMarkedRead(previousPayload, channelIds, {
+    timestamps,
+    rebaselineChannelIds,
+  })
   if (!nextPayload) return undefined
   const serialized = JSON.stringify(nextPayload)
   writeRawWorkStorage(key, serialized)

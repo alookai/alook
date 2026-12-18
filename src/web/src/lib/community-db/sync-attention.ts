@@ -666,21 +666,34 @@ function notifyWorkChannelsMarkedRead(
     if (!existing || ts > existing) timestamps.set(channelId, ts)
   }
   if (channelIds === "all") {
-    const fallbackTs = new Date().toISOString()
-    for (const [channelId, wt] of includedWorkThreads) recordTs(channelId, wt.lastMessageAt ?? fallbackTs)
+    const rebaselineIds = new Set<string>()
+    for (const [channelId, wt] of includedWorkThreads) {
+      const ts = pickLatestIsoTimestamp(
+        wt.lastMessageAt,
+        readCommunityCollectionRow(registry, "channels", channelId)?.lastMessageAt,
+      )
+      if (ts) recordTs(channelId, ts)
+      else rebaselineIds.add(channelId)
+    }
     for (const scope of collectionRows(registry, "attentionScopes")) {
       if (scope.kind === "work_thread") {
         const ts = pickLatestIsoTimestamp(
           includedWorkThreads.get(scope.channelId)?.lastMessageAt,
           readCommunityCollectionRow(registry, "channels", scope.channelId)?.lastMessageAt,
         )
-        recordTs(scope.channelId, ts ?? fallbackTs)
+        if (ts) recordTs(scope.channelId, ts)
+        else rebaselineIds.add(scope.channelId)
       }
     }
     for (const channel of collectionRows(registry, "channels")) {
       if (channel.type === "work_thread") recordTs(channel.id, channel.lastMessageAt)
     }
-    return runWorkChannelsMarkedReadHooks("all", timestamps)
+    for (const channelId of timestamps.keys()) rebaselineIds.delete(channelId)
+    return runWorkChannelsMarkedReadHooks(
+      "all",
+      timestamps,
+      rebaselineIds.size > 0 ? rebaselineIds : undefined,
+    )
   }
   const scopes = collectionRows(registry, "attentionScopes")
   const targets: string[] = []
@@ -693,7 +706,6 @@ function notifyWorkChannelsMarkedRead(
     targets.push(channelId)
     const ts = pickLatestIsoTimestamp(includedWorkThreads.get(channelId)?.lastMessageAt, channel?.lastMessageAt)
     if (ts) timestamps.set(channelId, ts)
-    else if (isWorkThread) timestamps.set(channelId, new Date().toISOString())
   }
   if (targets.length === 0) return undefined
   return runWorkChannelsMarkedReadHooks(targets, timestamps)
