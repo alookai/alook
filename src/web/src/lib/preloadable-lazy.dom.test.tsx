@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createPreloadableLazy } from "./preloadable-lazy"
+import { overlayLoad } from "./overlay-load"
 import { ViewRecovery } from "@/lib/view-recovery"
 
 describe("createPreloadableLazy", () => {
@@ -211,6 +212,34 @@ describe("foreground loading deadlines", () => {
     await act(async () => current.reject(new Error("closed")))
     expect(failed).not.toHaveBeenCalled()
     expect(view.container).toBeEmptyDOMElement()
+    view.unmount()
+  })
+
+  it("overlayLoad suppresses the loading dialog during loading and slow phases, while keeping failure recovery", async () => {
+    const pending = Promise.withResolvers<typeof LoadedPanel>()
+    const loader = vi.fn(() => pending.promise)
+    const lazy = createPreloadableLazy(loader)
+    const dismiss = vi.fn()
+    const view = render(<lazy.Component label="Overlay" loadControl={overlayLoad(dismiss)} />)
+
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("status")).toBeNull()
+    expect(screen.queryByText("Loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await advance(3_000)
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("status")).toBeNull()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await act(async () => pending.reject(new Error("chunk failed")))
+    expect(screen.getByRole("dialog")).toBeVisible()
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load")
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(dismiss).toHaveBeenCalledOnce()
     view.unmount()
   })
 })

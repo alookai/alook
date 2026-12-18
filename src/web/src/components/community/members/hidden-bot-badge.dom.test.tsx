@@ -144,6 +144,83 @@ describe("HiddenBotBadge & server member surfaces", () => {
     )
 
     expect(nonOwnerView.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+    nonOwnerView.unmount()
+  })
+
+  it("tapping HiddenBotBadge inside MemberList opens the explanation tooltip without opening ProfileCard, and dismisses cleanly", async () => {
+    const { client, registry } = await createCommunityQueryOwner("u-gus", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const onOpenProfile = vi.fn()
+
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="hidden-mobile-tap-test"
+            members={SAMPLE_MEMBERS}
+            myRole="owner"
+            currentUserId="u-gus"
+            hiddenBotIds={new Set(["u-alli"])}
+            onOpenProfile={onOpenProfile}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+
+    const badge = view.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)
+    const row = view.container.querySelector(`[data-testid="${tid.memberRow("u-alli")}"]`)
+    expect(badge).not.toBeNull()
+    expect(row).not.toBeNull()
+
+    fireEvent.pointerDown(badge!, { pointerType: "touch" })
+    fireEvent.pointerUp(badge!, { pointerType: "touch" })
+    fireEvent.click(badge!)
+
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe("Hidden as human in this server. Only you see this.")
+      expect(tooltip?.getAttribute("data-touch-allowed")).toBe("true")
+    })
+    expect(onOpenProfile).not.toHaveBeenCalled()
+
+    fireEvent.pointerDown(badge!, { pointerType: "touch" })
+    fireEvent.pointerUp(badge!, { pointerType: "touch" })
+    fireEvent.click(badge!)
+
+    await waitFor(() => {
+      expect(document.body.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    })
+    expect(onOpenProfile).not.toHaveBeenCalled()
+
+    fireEvent.pointerDown(badge!, { pointerType: "touch" })
+    fireEvent.pointerUp(badge!, { pointerType: "touch" })
+    fireEvent.click(badge!)
+
+    await waitFor(() => {
+      expect(document.body.querySelector('[data-slot="tooltip-content"]')).not.toBeNull()
+    })
+
+    fireEvent.pointerDown(document.body, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(document.body.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    })
+
+    fireEvent.click(badge!)
+    await waitFor(() => {
+      expect(document.body.querySelector('[data-slot="tooltip-content"]')).not.toBeNull()
+    })
+    fireEvent.keyDown(document, { key: "Escape" })
+    await waitFor(() => {
+      expect(document.body.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    })
+
+    fireEvent.click(row!)
+    expect(onOpenProfile).toHaveBeenCalledTimes(1)
+    expect(onOpenProfile.mock.calls[0]?.[0]).toBe("Alli")
+    expect(onOpenProfile.mock.calls[0]?.[3]).toBe("u-alli")
+
+    view.unmount()
   })
 
   it("Server Settings Members renders Hidden badge strictly for hiddenBotIds", () => {
@@ -169,9 +246,10 @@ describe("HiddenBotBadge & server member surfaces", () => {
       />,
     )
     expect(nonOwnerView.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+    nonOwnerView.unmount()
   })
 
-  it("AddMemberRow and MentionRow render Hidden badge only when isHiddenOwnBot is true", () => {
+  it("AddMemberRow renders Hidden badge only when isHiddenOwnBot is true, while MentionRow never renders it", () => {
     const addOwner = render(
       <AddMemberRow
         candidate={{ userId: "u-alli", name: "Alli", avatar: "A" }}
@@ -193,28 +271,7 @@ describe("HiddenBotBadge & server member surfaces", () => {
     expect(addOther.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
     addOther.unmount()
 
-    const mentionOwner = render(
-      <MentionRow
-        item={{
-          kind: "member",
-          id: "m-alli",
-          userId: "u-alli",
-          label: "Alli#6011",
-          name: "Alli",
-          discriminator: "6011",
-          avatar: "A",
-          status: "online",
-        }}
-        selected={false}
-        isHiddenOwnBot
-        showMembersHeader={false}
-        onSelect={vi.fn()}
-      />,
-    )
-    expect(mentionOwner.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-alli")}"]`)).not.toBeNull()
-    mentionOwner.unmount()
-
-    const mentionOther = render(
+    const mentionView = render(
       <MentionRow
         item={{
           kind: "member",
@@ -231,6 +288,7 @@ describe("HiddenBotBadge & server member surfaces", () => {
         onSelect={vi.fn()}
       />,
     )
-    expect(mentionOther.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+    expect(mentionView.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
+    mentionView.unmount()
   })
 })

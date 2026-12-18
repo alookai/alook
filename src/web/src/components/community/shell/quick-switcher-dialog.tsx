@@ -93,7 +93,7 @@ function QuickSwitcherDialogLive({
       loadControl={{
         active: open,
         dismiss: dismissLoading,
-        wrapStatus: status => <LoadingOverlay dismiss={dismissLoading}>{status}</LoadingOverlay>,
+        wrapStatus: (status, failed) => (failed ? <LoadingOverlay dismiss={dismissLoading}>{status}</LoadingOverlay> : null),
       }}
       open={open}
       rendered={rendered}
