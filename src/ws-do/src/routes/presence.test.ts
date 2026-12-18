@@ -299,6 +299,57 @@ describe("ws-do router", () => {
       ])
     })
 
+    it("isolates partial relay chunk failures (hop 1 succeeds while hop 2 returns 503 or throws)", async () => {
+      const ids = Array.from({ length: 1000 }, (_, i) => `u${i}`)
+      const hop2Len = ids.slice(797).length
+      for (const hop2Mode of ["non-ok", "throw"] as const) {
+        loggerMocks.info.mockClear()
+        doMock.stubFetch.mockImplementation(async (request: Request) => {
+          const parsedUrl = new URL(request.url)
+          if (parsedUrl.pathname === "/room/relay-batch-presence") {
+            const payload = await request.json() as { userIds: string[]; hop: number }
+            if (payload.hop === 2) {
+              if (hop2Mode === "throw") throw new Error("hop 2 network down")
+              return new Response("hop 2 unavailable", { status: 503 })
+            }
+            return Response.json({
+              ok: true,
+              online: payload.userIds.slice(0, 10),
+              offline: payload.userIds.slice(10),
+              staleCount: 0,
+              failureCount: 0,
+              failureCounts: { throw: 0, "non-ok": 0, "invalid-json": 0, "invalid-body": 0 },
+              resultCount: payload.userIds.length,
+              maxActive: 40,
+              batchCount: Math.ceil(payload.userIds.length / 40),
+            })
+          }
+          return Response.json({ online: false })
+        })
+
+        const res = await handler.fetch(new Request("http://localhost/presence/users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids }),
+        }), env as any)
+
+        expect(res.status).toBe(200)
+        const body = await res.json() as { online: string[]; offline: string[] }
+        expect(body.online).toEqual(ids.slice(398, 408))
+        expect(body.offline.length).toBe(398 + (399 - 10))
+        expect(loggerMocks.info).toHaveBeenCalledWith(
+          "bulk_presence_check_complete",
+          expect.objectContaining({
+            failureCount: hop2Len,
+            failureCounts: expect.objectContaining({
+              [hop2Mode]: hop2Len,
+              [hop2Mode === "throw" ? "non-ok" : "throw"]: 0,
+            }),
+          }),
+        )
+      }
+    })
+
     it("keeps online ids in input order when target responses settle out of order", async () => {
       const gates = new Map([
         ["u1", deferred<Response>()],

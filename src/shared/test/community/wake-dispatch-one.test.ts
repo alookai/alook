@@ -284,4 +284,107 @@ describe("dispatchOneUnreadWake", () => {
       "/internal/broadcast-bot-audit-events",
     ]));
   });
+
+  it("excludes forbidden/already_read/muted/self_authored bots, supports DM per-bot notice fallback, and isolates message D1 throws", async () => {
+    const msgDm = { ...MESSAGE_CHANNEL, id: "msg_dm", channelId: "dm_1", authorId: "bot_self" };
+    mockGetWakeMessageScopeById.mockImplementation(async (_db, id) => {
+      if (id === "msg_boom") throw new Error("D1 transient error");
+      return msgDm;
+    });
+    const botIds = ["bot_ok", "bot_self", "bot_forbid", "bot_read", "bot_muted", "bot_boom"];
+    mockGetBotWakeContexts.mockResolvedValue(new Map(
+      botIds.map((id) => [id, { ...BOT_READY, botUserId: id, machineId: "m_1" }]),
+    ));
+    mockResolveNotificationEligibilityForUsers.mockResolvedValue(new Map([
+      ["bot_ok", { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }],
+      ["bot_self", { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }],
+      ["bot_forbid", { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }],
+      ["bot_read", { currentLevel: "all", hasAttention: false, isUnread: false, isReadable: true }],
+      ["bot_muted", { currentLevel: "nothing", hasAttention: false, isUnread: true, isReadable: true }],
+    ]));
+    mockCanBotsReadWakeScope.mockResolvedValue(new Map([
+      ["bot_ok", true],
+      ["bot_forbid", false],
+      ["bot_read", true],
+      ["bot_muted", true],
+    ]));
+    // Shared non-DM lookup returns null -> per-bot DM fallback resolves "/.dm/peer#0001"
+    mockResolveUnreadNoticeChannel.mockImplementation(async (_db, _scope, viewerId) =>
+      viewerId ? `/.dm/peer#${viewerId}` : null,
+    );
+    mockGetUsersByIds.mockResolvedValue([{ id: "bot_self", name: "sender", discriminator: "0001" }]);
+    mockHasMentionForMessage.mockResolvedValue(false);
+    mockInsertBotAuditWakeTrigger.mockResolvedValue({ id: "evt_1", createdAt: "2026-07-23T00:00:00.000Z" });
+
+    const wakeBodies: Array<{ agentId?: string; commands?: Array<{ agentId: string }> }> = [];
+    const env = makeEnv(async (url, init) => {
+      if (url.includes("/forward-agent-wake")) {
+        wakeBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(JSON.stringify({ attempted: 1 }), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const inputs = [
+      ...["bot_ok", "bot_self", "bot_forbid", "bot_read", "bot_muted"].map((botUserId) => ({ messageId: "msg_dm", botUserId })),
+      { messageId: "msg_boom", botUserId: "bot_boom" },
+    ];
+    const batchContext = createUnreadWakeBatchContext(fakeDb, env, inputs);
+    const settled = await Promise.allSettled(inputs.map((i) => dispatchOneUnreadWake(fakeDb, env, i, { batchContext })));
+
+    expect(settled.slice(0, 5)).toEqual([
+      { status: "fulfilled", value: { outcome: "attempted" } },
+      { status: "fulfilled", value: { outcome: "skip", reason: "self_authored" } },
+      { status: "fulfilled", value: { outcome: "skip", reason: "forbidden" } },
+      { status: "fulfilled", value: { outcome: "skip", reason: "already_read" } },
+      { status: "fulfilled", value: { outcome: "skip", reason: "muted" } },
+    ]);
+    expect(settled[5]!.status).toBe("rejected");
+    expect(wakeBodies).toHaveLength(1);
+    expect(wakeBodies[0]!.agentId).toBe("bot_ok");
+    expect(mockInsertBotAuditWakeTrigger).toHaveBeenCalledTimes(1);
+    expect(mockInsertBotAuditWakeTrigger).toHaveBeenCalledWith(
+      fakeDb,
+      expect.objectContaining({ botId: "bot_ok", payload: expect.objectContaining({ channel: "/.dm/peer#bot_ok" }) }),
+    );
+    expect(mockInsertBotAuditWakeTriggersBatch).not.toHaveBeenCalled();
+  });
+
+  it("chunks >200 commands per machine and isolates chunk-level failures", async () => {
+    const count = 205;
+    const inputs = Array.from({ length: count }, (_, i) => ({ messageId: "msg_1", botUserId: `bot_${i}` }));
+    mockGetWakeMessageScopeById.mockResolvedValue(MESSAGE_CHANNEL);
+    mockGetBotWakeContexts.mockResolvedValue(new Map(
+      inputs.map(({ botUserId }) => [botUserId, { ...BOT_READY, botUserId, machineId: "m_1" }]),
+    ));
+    mockResolveNotificationEligibilityForUsers.mockResolvedValue(new Map(
+      inputs.map(({ botUserId }) => [botUserId, { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }]),
+    ));
+    mockCanBotsReadWakeScope.mockResolvedValue(new Map(inputs.map(({ botUserId }) => [botUserId, true])));
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv_1/general");
+    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
+    mockListMentionedUserIdsForMessage.mockResolvedValue(new Set());
+    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([]);
+
+    const chunkSizes: number[] = [];
+    let wakeCalls = 0;
+    const env = makeEnv(async (url, init) => {
+      if (url.includes("/forward-agent-wake-batch")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { commands: unknown[] };
+        chunkSizes.push(body.commands.length);
+        wakeCalls += 1;
+        return wakeCalls === 1
+          ? new Response(JSON.stringify({ attempted: body.commands.length }), { status: 200 })
+          : new Response("chunk 2 boom", { status: 503 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const batchContext = createUnreadWakeBatchContext(fakeDb, env, inputs);
+    const settled = await Promise.allSettled(inputs.map((i) => dispatchOneUnreadWake(fakeDb, env, i, { batchContext })));
+
+    expect(chunkSizes).toEqual([200, 5]);
+    expect(settled.slice(0, 200).every((r) => r.status === "fulfilled" && r.value.outcome === "attempted")).toBe(true);
+    expect(settled.slice(200).every((r) => r.status === "rejected")).toBe(true);
+  });
 });

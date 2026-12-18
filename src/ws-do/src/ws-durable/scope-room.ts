@@ -311,11 +311,19 @@ async function scheduleScopeRoomAlarm(context: WsDurableContext, room: ScopeRoom
   } catch { }
 }
 
-function partitionRelayHop0<T>(
+function partitionRelay<T>(
   items: readonly T[],
   maxPerHop: number,
+  hop: number,
+  directCap = maxPerHop,
 ): { direct: readonly T[]; relayChunks: Array<{ hop: number; items: readonly T[] }> } {
-  if (items.length <= maxPerHop) return { direct: items, relayChunks: [] }
+  if (items.length <= directCap) return { direct: items, relayChunks: [] }
+  if (hop > 0) {
+    return {
+      direct: items.slice(0, maxPerHop),
+      relayChunks: hop < MAX_RELAY_HOPS ? [{ hop: hop + 1, items: items.slice(maxPerHop) }] : [],
+    }
+  }
   const maxTotalSubrequests = maxPerHop + 1
   let relayCount = Math.min(MAX_RELAY_HOPS, Math.ceil((items.length - maxPerHop) / maxPerHop))
   while (relayCount < MAX_RELAY_HOPS && (maxTotalSubrequests - relayCount) + relayCount * maxPerHop < items.length) {
@@ -385,14 +393,7 @@ export async function fanOutToRecipientsWithRelay(
   hop = 0,
 ): Promise<number> {
   if (recipients.length === 0) return 0
-  const { direct, relayChunks } = hop === 0
-    ? partitionRelayHop0(recipients, ROOM_HOP_MAX_RECIPIENTS)
-    : {
-        direct: recipients.slice(0, ROOM_HOP_MAX_RECIPIENTS),
-        relayChunks: recipients.length > ROOM_HOP_MAX_RECIPIENTS && hop < MAX_RELAY_HOPS
-          ? [{ hop: hop + 1, items: recipients.slice(ROOM_HOP_MAX_RECIPIENTS) }]
-          : [],
-      }
+  const { direct, relayChunks } = partitionRelay(recipients, ROOM_HOP_MAX_RECIPIENTS, hop)
   let preparedPayload: ReturnType<typeof prepareInternalBrowserBroadcastPayload>
   try {
     preparedPayload = prepareInternalBrowserBroadcastPayload(payload)
@@ -436,14 +437,7 @@ export async function checkHumansOnlineWithRelay(
   hop = 0,
 ): Promise<string[]> {
   if (userIds.length === 0) return []
-  const { direct, relayChunks } = hop === 0
-    ? partitionRelayHop0(userIds, ROOM_HOP_MAX_RECIPIENTS)
-    : {
-        direct: userIds.slice(0, ROOM_HOP_MAX_RECIPIENTS),
-        relayChunks: userIds.length > ROOM_HOP_MAX_RECIPIENTS && hop < MAX_RELAY_HOPS
-          ? [{ hop: hop + 1, items: userIds.slice(ROOM_HOP_MAX_RECIPIENTS) }]
-          : [],
-      }
+  const { direct, relayChunks } = partitionRelay(userIds, ROOM_HOP_MAX_RECIPIENTS, hop)
 
   const directPromise = settleWithConcurrency(direct, async (memberId) => {
     const doId = context.env.WS_DO.idFromName("user:" + memberId)
@@ -531,17 +525,12 @@ export async function checkBatchPresenceTargetsWithRelay(
   },
 ): Promise<BatchPresenceHopResult> {
   const hop = options.hop ?? 0
-  const maxPerHop = BATCH_PRESENCE_HOP_MAX_TARGETS - 1
-  const { direct, relayChunks } = userIds.length <= BATCH_PRESENCE_HOP_MAX_TARGETS
-    ? { direct: userIds, relayChunks: [] as Array<{ hop: number; items: readonly string[] }> }
-    : hop === 0
-      ? partitionRelayHop0(userIds, maxPerHop)
-      : {
-          direct: userIds.slice(0, maxPerHop),
-          relayChunks: hop < MAX_RELAY_HOPS
-            ? [{ hop: hop + 1, items: userIds.slice(maxPerHop) }]
-            : [],
-        }
+  const { direct, relayChunks } = partitionRelay(
+    userIds,
+    BATCH_PRESENCE_HOP_MAX_TARGETS - 1,
+    hop,
+    BATCH_PRESENCE_HOP_MAX_TARGETS,
+  )
 
   let active = 0
   let maxActive = 0
@@ -556,9 +545,9 @@ export async function checkBatchPresenceTargetsWithRelay(
   }, options.batchSize)
 
   const relayPromises = relayChunks.map(async (chunk): Promise<{ ok: true; data: Partial<BatchPresenceHopResult> } | { ok: false; kind: "non-ok" | "throw"; count: number }> => {
-    const relayId = env.WS_DO.idFromName(relayBatchPresenceRoomDoName(chunk.hop))
-    const relayStub = env.WS_DO.get(relayId)
     try {
+      const relayId = env.WS_DO.idFromName(relayBatchPresenceRoomDoName(chunk.hop))
+      const relayStub = env.WS_DO.get(relayId)
       const resp = await relayStub.fetch(new Request("http://internal/room/relay-batch-presence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -567,6 +556,7 @@ export async function checkBatchPresenceTargetsWithRelay(
       if (resp.ok) {
         return { ok: true, data: await resp.json() as Partial<BatchPresenceHopResult> }
       }
+      void resp.body?.cancel?.().catch?.(() => {})
       return { ok: false, kind: "non-ok", count: chunk.items.length }
     } catch {
       return { ok: false, kind: "throw", count: chunk.items.length }

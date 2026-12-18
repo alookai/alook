@@ -183,35 +183,28 @@ export default {
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
-    const botWakeCounts = new Map<string, number>()
-    for (const { task } of botWakeEntries) {
-      botWakeCounts.set(task.messageId, (botWakeCounts.get(task.messageId) ?? 0) + 1)
+    const countByMessage = <T extends { messageId: string }>(items: readonly T[]) => {
+      const counts = new Map<string, number>()
+      for (const item of items) counts.set(item.messageId, (counts.get(item.messageId) ?? 0) + 1)
+      return { counts, batchable: items.filter((item) => (counts.get(item.messageId) ?? 0) > 1) }
     }
-    const batchableWakeTasks = botWakeEntries
-      .filter(({ task }) => (botWakeCounts.get(task.messageId) ?? 0) > 1)
-      .map(({ task }) => task)
-    const botWakeBatchContext = batchableWakeTasks.length > 0
-      ? createUnreadWakeBatchContext(db, env, batchableWakeTasks, waitUntil ? { waitUntil } : undefined)
+    const botWakes = countByMessage(botWakeEntries.map((e) => e.task))
+    const botWakeBatchContext = botWakes.batchable.length > 0
+      ? createUnreadWakeBatchContext(db, env, botWakes.batchable, waitUntil ? { waitUntil } : undefined)
       : undefined
-    const mobilePushCounts = new Map<string, number>()
-    const mobilePushTasks: MobilePushQueueTaskV1[] = []
-    for (const { task } of otherEntries) {
-      if (task.kind === "mobile-push") {
-        mobilePushTasks.push(task)
-        mobilePushCounts.set(task.messageId, (mobilePushCounts.get(task.messageId) ?? 0) + 1)
-      }
-    }
-    const batchableTasks = mobilePushTasks.filter((task) => (mobilePushCounts.get(task.messageId) ?? 0) > 1)
-    const mobilePushBatchContext = batchableTasks.length > 0
-      ? createMobilePushBatchContext(db, batchableTasks)
+    const mobilePushes = countByMessage(
+      otherEntries.map((e) => e.task).filter((t): t is MobilePushQueueTaskV1 => t.kind === "mobile-push"),
+    )
+    const mobilePushBatchContext = mobilePushes.batchable.length > 0
+      ? createMobilePushBatchContext(db, mobilePushes.batchable)
       : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       try {
-        const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
+        const batchCtx = task.kind === "mobile-push" && (mobilePushes.counts.get(task.messageId) ?? 0) > 1
           ? mobilePushBatchContext
           : undefined
-        const wakeCtx = task.kind === "bot-wake" && (botWakeCounts.get(task.messageId) ?? 0) > 1
+        const wakeCtx = task.kind === "bot-wake" && (botWakes.counts.get(task.messageId) ?? 0) > 1
           ? botWakeBatchContext
           : undefined
         const opts = waitUntil || batchCtx || wakeCtx

@@ -120,84 +120,97 @@ function scanPhysicalLinesBackward(
   return true;
 }
 
-export function scanTimelineFileWithStatus(filePath: string): ScannedTimelineFile | null {
+function withReadableRegularFile<T>(
+  filePath: string,
+  onMissing: T,
+  onError: T,
+  fn: (fd: number, size: number, source: fs.BigIntStats) => T,
+): T {
   let source: fs.BigIntStats;
   try {
     source = fs.lstatSync(filePath, { bigint: true });
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? { lines: [], totalBytes: 0, clean: true, stat: null }
-      : null;
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? onMissing : onError;
   }
-  if (!source.isFile()) return null;
+  if (!source.isFile()) return onError;
 
   let fd: number | null = null;
   try {
     fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return null;
-
-    const newest: TimelineLine[] = [];
-    let retainedBytes = 0;
-    let overflowed = false;
-    let suffixHasBarrier = false;
-    let latestEvictedBarrier: TimelineLine | null = null;
-    let dirty = false;
-
-    const ok = scanPhysicalLinesBackward(fd, stat.size, TIMELINE_READ_CHUNK_BYTES, (event) => {
-      if (event.kind !== "line") {
-        dirty = true;
-        return true;
-      }
-      if (event.hadCr) dirty = true;
-      try {
-        const raw = event.buf.toString("utf8");
-        const entry = canonicalTimelineEntry(JSON.parse(raw));
-        const line = entry ? timelineLine(entry) : null;
-        if (!line) { dirty = true; return true; }
-        if (line.text !== raw) dirty = true;
-        if (!overflowed && retainedBytes + line.bytes <= TIMELINE_MAX_BYTES) {
-          newest.push(line);
-          retainedBytes += line.bytes;
-          if (line.barrier) suffixHasBarrier = true;
-          return true;
-        }
-        overflowed = true;
-        dirty = true;
-        if (suffixHasBarrier) return false;
-        if (line.barrier) {
-          latestEvictedBarrier = line;
-          return false;
-        }
-      } catch {
-        dirty = true;
-      }
-      return true;
-    });
-    if (!ok) return null;
-
-    const sentinel = latestEvictedBarrier as TimelineLine | null;
-    if (sentinel && !suffixHasBarrier) {
-      while (newest.length > 0 && sentinel.bytes + retainedBytes > TIMELINE_MAX_BYTES) {
-        retainedBytes -= newest.pop()!.bytes;
-      }
-    }
-    const chronological = newest.reverse();
-    const lines = sentinel && !suffixHasBarrier
-      ? [sentinel, ...chronological]
-      : chronological;
-    const totalBytes = sentinel && !suffixHasBarrier
-      ? sentinel.bytes + retainedBytes
-      : retainedBytes;
-    const clean = !dirty && !overflowed && Number(source.size) === totalBytes;
-    return { lines, totalBytes, clean, stat: source };
+    if (!stat.isFile()) return onError;
+    return fn(fd, stat.size, source);
   } catch {
-    return null;
+    return onError;
   } finally {
     if (fd !== null) {
       try { fs.closeSync(fd); } catch { }
     }
   }
+}
+
+export function scanTimelineFileWithStatus(filePath: string): ScannedTimelineFile | null {
+  return withReadableRegularFile<ScannedTimelineFile | null>(
+    filePath,
+    { lines: [], totalBytes: 0, clean: true, stat: null },
+    null,
+    (fd, size, source) => {
+      const newest: TimelineLine[] = [];
+      let retainedBytes = 0;
+      let overflowed = false;
+      let suffixHasBarrier = false;
+      let latestEvictedBarrier: TimelineLine | null = null;
+      let dirty = false;
+
+      const ok = scanPhysicalLinesBackward(fd, size, TIMELINE_READ_CHUNK_BYTES, (event) => {
+        if (event.kind !== "line") {
+          dirty = true;
+          return true;
+        }
+        if (event.hadCr) dirty = true;
+        try {
+          const raw = event.buf.toString("utf8");
+          const entry = canonicalTimelineEntry(JSON.parse(raw));
+          const line = entry ? timelineLine(entry) : null;
+          if (!line) { dirty = true; return true; }
+          if (line.text !== raw) dirty = true;
+          if (!overflowed && retainedBytes + line.bytes <= TIMELINE_MAX_BYTES) {
+            newest.push(line);
+            retainedBytes += line.bytes;
+            if (line.barrier) suffixHasBarrier = true;
+            return true;
+          }
+          overflowed = true;
+          dirty = true;
+          if (suffixHasBarrier) return false;
+          if (line.barrier) {
+            latestEvictedBarrier = line;
+            return false;
+          }
+        } catch {
+          dirty = true;
+        }
+        return true;
+      });
+      if (!ok) return null;
+
+      const sentinel = latestEvictedBarrier as TimelineLine | null;
+      if (sentinel && !suffixHasBarrier) {
+        while (newest.length > 0 && sentinel.bytes + retainedBytes > TIMELINE_MAX_BYTES) {
+          retainedBytes -= newest.pop()!.bytes;
+        }
+      }
+      const chronological = newest.reverse();
+      const lines = sentinel && !suffixHasBarrier
+        ? [sentinel, ...chronological]
+        : chronological;
+      const totalBytes = sentinel && !suffixHasBarrier
+        ? sentinel.bytes + retainedBytes
+        : retainedBytes;
+      const clean = !dirty && !overflowed && Number(source.size) === totalBytes;
+      return { lines, totalBytes, clean, stat: source };
+    },
+  );
 }
 
 export function scanTimelineFile(filePath: string): TimelineLine[] | null {
@@ -275,50 +288,44 @@ function visitTimelineFileBackward(
   filePath: string,
   visitor: (entry: ContextTimelineEntry) => boolean,
 ): "done" | "continue" | "overflow" {
-  let source: fs.BigIntStats;
-  try {
-    source = fs.lstatSync(filePath, { bigint: true });
-  } catch {
-    return "continue";
-  }
-  if (!source.isFile()) return "continue";
-
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size === 0) return "continue";
-
-    let retainedBytes = 0;
-    let status: "done" | "continue" | "overflow" = "continue";
-    const ok = scanPhysicalLinesBackward(fd, stat.size, RESUME_INITIAL_CHUNK_BYTES, (event) => {
-      if (event.kind !== "line") return true;
-      if (retainedBytes + event.buf.length + 1 > TIMELINE_MAX_BYTES) {
-        status = "overflow";
-        return false;
-      }
-      try {
-        const entry = canonicalTimelineEntry(JSON.parse(event.buf.toString("utf8")));
-        if (entry) {
-          retainedBytes += event.buf.length + 1;
-          if (visitor(entry)) {
-            status = "done";
-            return false;
+  let fedAny = false;
+  const outcome = withReadableRegularFile<"done" | "continue" | "overflow" | "error">(
+    filePath,
+    "continue",
+    "error",
+    (fd, size) => {
+      if (size === 0) return "continue";
+      let retainedBytes = 0;
+      let status: "done" | "continue" | "overflow" = "continue";
+      const ok = scanPhysicalLinesBackward(fd, size, RESUME_INITIAL_CHUNK_BYTES, (event) => {
+        if (event.kind !== "line") return true;
+        try {
+          const entry = canonicalTimelineEntry(JSON.parse(event.buf.toString("utf8")));
+          if (entry) {
+            const entryBytes = entry.system
+              ? Buffer.byteLength(JSON.stringify(entry), "utf8") + 1
+              : event.buf.length + 1;
+            if (retainedBytes + entryBytes > TIMELINE_MAX_BYTES) {
+              status = "overflow";
+              return false;
+            }
+            retainedBytes += entryBytes;
+            fedAny = true;
+            if (visitor(entry)) {
+              status = "done";
+              return false;
+            }
           }
+        } catch {
+          /* skip corrupt line, matching scanTimelineFileWithStatus */
         }
-      } catch {
-        /* skip corrupt line, matching scanTimelineFileWithStatus */
-      }
-      return true;
-    });
-    return ok ? status : "continue";
-  } catch {
-    return "continue";
-  } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch { }
-    }
-  }
+        return true;
+      });
+      return ok ? status : "overflow";
+    },
+  );
+  if (outcome === "error") return fedAny ? "overflow" : "continue";
+  return outcome;
 }
 
 export function resolveRecentSessionFromDir<T>(

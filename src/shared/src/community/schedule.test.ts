@@ -308,5 +308,28 @@ describe("schedule recurrence and timezone math", () => {
       "2026-04-04T22:30:00.000Z", // Apr 5 09:00 +10:30 (30-min DST fall-back)
       "2026-04-05T22:30:00.000Z", // Apr 6 09:00 +10:30
     ])
+
+    // Cross-year leap day clamping (Jan 31 -> 2028-02-29 -> 2028-03-31 -> ... -> 2029-02-28)
+    const leapMonthly = expandScheduleOccurrences(
+      {
+        id: "sch_leap",
+        startAtMs: Date.parse("2028-01-31T08:00:00.000Z"),
+        durationMinutes: 30,
+        timeZone: "UTC",
+        recurrence: { freq: "monthly", interval: 1, count: 14 },
+      },
+      Date.parse("2028-01-01T00:00:00.000Z"),
+      Date.parse("2029-04-01T00:00:00.000Z"),
+    )
+    expect(leapMonthly.map((o) => o.startAt.slice(0, 10)).slice(0, 3)).toEqual(["2028-01-31", "2028-02-29", "2028-03-31"])
+    expect(leapMonthly.at(-1)?.startAt.slice(0, 10)).toBe("2029-02-28")
+
+    // Half-hour negative offset DST (America/St_Johns -03:30 <-> -02:30) & 2-hour DST fold (Antarctica/Troll +02:00 -> +00:00)
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 3, day: 8, hour: 2, minute: 30, second: 0 }, "America/St_Johns")).toISOString())
+      .toBe("2026-03-08T06:00:00.000Z")
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 11, day: 1, hour: 1, minute: 30, second: 0 }, "America/St_Johns")).toISOString())
+      .toBe("2026-11-01T04:00:00.000Z")
+    expect(new Date(zonedDateTimeToUtcMs({ year: 2026, month: 10, day: 25, hour: 1, minute: 30, second: 0 }, "Antarctica/Troll")).toISOString())
+      .toBe("2026-10-24T23:30:00.000Z")
   })
 })

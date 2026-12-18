@@ -13,6 +13,13 @@ vi.mock("../../src/db/queries/community/bot", () => ({
 const mockHasMentionForMessage = vi.fn();
 vi.mock("../../src/db/queries/community/mention", () => ({
   hasMentionForMessage: (...a: unknown[]) => mockHasMentionForMessage(...a),
+  listMentionedUserIdsForMessage: async (db: unknown, messageId: string, userIds: readonly string[]) => {
+    const mentioned = new Set<string>();
+    for (const userId of userIds) {
+      if (await mockHasMentionForMessage(db, messageId, userId)) mentioned.add(userId);
+    }
+    return mentioned;
+  },
 }));
 
 const mockInsertBotAuditWakeTrigger = vi.fn();

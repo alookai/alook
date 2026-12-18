@@ -30,13 +30,11 @@ export async function executeQueueTask(
 ): Promise<void> {
   if (task.kind === "bot-wake") {
     const payload = { messageId: task.messageId, botUserId: task.botUserId }
-    const dispatchOpts = options?.waitUntil || options?.botWakeBatchContext
-      ? {
-          ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
-          ...(options.botWakeBatchContext ? { batchContext: options.botWakeBatchContext } : {}),
-        }
-      : undefined
-    const result = dispatchOpts
+    const dispatchOpts = {
+      ...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
+      ...(options?.botWakeBatchContext ? { batchContext: options.botWakeBatchContext } : {}),
+    }
+    const result = Object.keys(dispatchOpts).length > 0
       ? await dependencies.dispatchWake(db, env, payload, dispatchOpts)
       : await dependencies.dispatchWake(db, env, payload)
     if (result.outcome === "skip") {

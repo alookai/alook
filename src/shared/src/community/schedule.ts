@@ -291,19 +291,19 @@ function getCachedOffsetMs(
   bucket: number,
   bucketMs: number,
 ): number {
+  const existing = cache.get(timeZone)?.get(bucket)
+  if (existing !== undefined) return existing
+  const boundaryUtcMs = bucket * bucketMs
+  const offset = partsToUtcWallMs(getZonedPartsUncached(boundaryUtcMs, timeZone)) - boundaryUtcMs
   let zoneMap = cache.get(timeZone)
   if (!zoneMap) {
     if (cache.size > 64) cache.clear()
     zoneMap = new Map()
     cache.set(timeZone, zoneMap)
+  } else if (zoneMap.size > 256) {
+    zoneMap.clear()
   }
-  let offset = zoneMap.get(bucket)
-  if (offset === undefined) {
-    if (zoneMap.size > 256) zoneMap.clear()
-    const boundaryUtcMs = bucket * bucketMs
-    offset = partsToUtcWallMs(getZonedPartsUncached(boundaryUtcMs, timeZone)) - boundaryUtcMs
-    zoneMap.set(bucket, offset)
-  }
+  zoneMap.set(bucket, offset)
   return offset
 }
 
@@ -325,10 +325,14 @@ function getStableBucketOffsetMs(
   return offset
 }
 
+function getStableOffsetMs(timeZone: string, utcMs: number, marginMs = 0): number | null {
+  return getStableBucketOffsetMs(tzBucketOffsetCache, timeZone, utcMs, TZ_OFFSET_BUCKET_MS, marginMs)
+    ?? getStableBucketOffsetMs(tzDayOffsetCache, timeZone, utcMs, TZ_OFFSET_DAY_MS, marginMs)
+}
+
 export function getZonedParts(utcMs: number, timeZone: string): ZonedDateTimeParts {
   if (isUtcTimeZone(timeZone)) return utcDateParts(utcMs)
-  const offset = getStableBucketOffsetMs(tzBucketOffsetCache, timeZone, utcMs, TZ_OFFSET_BUCKET_MS)
-    ?? getStableBucketOffsetMs(tzDayOffsetCache, timeZone, utcMs, TZ_OFFSET_DAY_MS)
+  const offset = getStableOffsetMs(timeZone, utcMs)
   return offset !== null ? utcDateParts(utcMs + offset) : getZonedPartsUncached(utcMs, timeZone)
 }
 
@@ -340,9 +344,7 @@ function zonedWallMsToUtcMsFast(desiredWallMs: number, timeZone: string): number
     Math.floor(desiredWallMs / TZ_OFFSET_BUCKET_MS),
     TZ_OFFSET_BUCKET_MS,
   )
-  const approxUtcMs = desiredWallMs - baseOffset
-  const stable = getStableBucketOffsetMs(tzBucketOffsetCache, timeZone, approxUtcMs, TZ_OFFSET_BUCKET_MS, TZ_OFFSET_BUCKET_MARGIN_MS)
-    ?? getStableBucketOffsetMs(tzDayOffsetCache, timeZone, approxUtcMs, TZ_OFFSET_DAY_MS, TZ_OFFSET_BUCKET_MARGIN_MS)
+  const stable = getStableOffsetMs(timeZone, desiredWallMs - baseOffset, TZ_OFFSET_BUCKET_MARGIN_MS)
   return stable !== null ? desiredWallMs - stable : zonedWallMsToUtcMsExact(desiredWallMs, timeZone, baseOffset)
 }
 
@@ -359,7 +361,7 @@ function zonedWallMsToUtcMsExact(desiredWallMs: number, timeZone: string, initia
     const earlierOffset = partsToUtcWallMs(getZonedParts(earlier, timeZone)) - earlier
     return desiredWallMs - earlierOffset
   }
-  for (const shiftMs of [3_600_000, 1_800_000]) {
+  for (const shiftMs of [7_200_000, 3_600_000, 1_800_000]) {
     const earlier = guess - shiftMs
     if (partsToUtcWallMs(getZonedParts(earlier, timeZone)) === desiredWallMs) return earlier
   }
@@ -666,7 +668,7 @@ export function expandScheduleOccurrences(
   rangeEndMs: number,
   runByScheduledMs: ReadonlyMap<number, ScheduleOccurrenceRunMeta> = new Map(),
 ): ScheduleOccurrence[] {
-  const entries: Array<{ startMs: number; item: ScheduleOccurrence }> = []
+  const occurrences: ScheduleOccurrence[] = []
   const seenMs = new Set<number>()
   const durationMs = event.durationMinutes * 60_000
 
@@ -674,28 +676,16 @@ export function expandScheduleOccurrences(
     if (seenMs.has(startMs)) return
     seenMs.add(startMs)
     const startAt = new Date(startMs).toISOString()
-    const status: ScheduleOccurrenceStatus = typeof meta === "string"
-      ? meta
-      : meta
-        ? meta.status
-        : "scheduled"
-    const ackedAt = typeof meta === "object" && meta !== null && meta.ackedAtMs != null
-      ? new Date(meta.ackedAtMs).toISOString()
-      : undefined
-    const ackResult = typeof meta === "object" && meta !== null && meta.ackResult
-      ? meta.ackResult
-      : undefined
-    entries.push({
-      startMs,
-      item: {
-        eventId: event.id,
-        occurrenceKey: `${event.id}:${startAt}`,
-        startAt,
-        endAt: new Date(startMs + durationMs).toISOString(),
-        runStatus: status,
-        ...(ackedAt !== undefined ? { ackedAt } : {}),
-        ...(ackResult !== undefined ? { ackResult } : {}),
-      },
+    const runMeta = typeof meta === "object" && meta !== null ? meta : null
+    const runStatus: ScheduleOccurrenceStatus = typeof meta === "string" ? meta : runMeta?.status ?? "scheduled"
+    occurrences.push({
+      eventId: event.id,
+      occurrenceKey: `${event.id}:${startAt}`,
+      startAt,
+      endAt: new Date(startMs + durationMs).toISOString(),
+      runStatus,
+      ...(runMeta?.ackedAtMs != null ? { ackedAt: new Date(runMeta.ackedAtMs).toISOString() } : {}),
+      ...(runMeta?.ackResult ? { ackResult: runMeta.ackResult } : {}),
     })
   }
 
@@ -708,8 +698,7 @@ export function expandScheduleOccurrences(
   const recurrence = normalizeRecurrence(event.recurrence)
   const first = computeFirstOccurrenceMs(event)
   if (first !== null) {
-    const lookbackStart = rangeStartMs - durationMs
-    const start = fastForwardToOrAfter(event, first, 0, lookbackStart)
+    const start = fastForwardToOrAfter(event, first, 0, rangeStartMs - durationMs)
     const current = start.occurrenceMs
     let priorCount = start.priorCount
     let generated = 0
@@ -723,80 +712,69 @@ export function expandScheduleOccurrences(
       const untilMs = untilLimitMs(recurrence)
       const maxCount = recurrence.count ?? Infinity
       const timeZone = event.timeZone
+      const isHourly = recurrence.freq === "hourly"
+      const anchor = isHourly ? null : getZonedParts(event.startAtMs, timeZone)
+      const anchorTimeOfDayMs = anchor ? ((anchor.hour * 60 + anchor.minute) * 60 + anchor.second) * 1000 : 0
+      const curParts = isHourly ? null : getZonedParts(cur, timeZone)
+      let curYear = curParts?.year ?? 0
+      let curMonth = curParts?.month ?? 0
+      let curDay = curParts?.day ?? 0
+      let curWeekday = curParts?.weekday ?? 0
+      const weekdays = recurrence.freq === "weekly" ? effectiveWeekdays(recurrence, anchor!.weekday) : null
+      const anchorMonths = anchor ? anchor.year * 12 + (anchor.month - 1) : 0
+      let monthStep = recurrence.freq === "monthly"
+        ? Math.max(0, Math.floor(((curYear * 12 + (curMonth - 1)) - anchorMonths) / recurrence.interval))
+        : 0
 
-      if (recurrence.freq === "hourly") {
-        const stepMs = recurrence.interval * 3_600_000
-        while (cur < rangeEndMs && generated < SCHEDULE_MAX_OCCURRENCES_PER_EVENT) {
-          if (cur + durationMs > rangeStartMs) {
-            addOccurrence(cur, runByScheduledMs.get(cur))
-            generated += 1
-          }
-          priorCount += 1
-          if (priorCount >= maxCount) break
-          const next = cur + stepMs
-          if (untilMs !== null && next > untilMs) break
-          cur = next
+      const stepByDays = (deltaDays: number, allowAdvanceIfNotAfter: boolean): number => {
+        let dayUtc = Date.UTC(curYear, curMonth - 1, curDay + deltaDays)
+        let nextMs = zonedWallMsToUtcMsFast(dayUtc + anchorTimeOfDayMs, timeZone)
+        if (allowAdvanceIfNotAfter && nextMs <= cur) {
+          dayUtc += deltaDays * 86_400_000
+          nextMs = zonedWallMsToUtcMsFast(dayUtc + anchorTimeOfDayMs, timeZone)
         }
-      } else {
-        const anchor = getZonedParts(event.startAtMs, timeZone)
-        const anchorTimeOfDayMs = ((anchor.hour * 60 + anchor.minute) * 60 + anchor.second) * 1000
-        const currentParts = getZonedParts(cur, timeZone)
-        let { year: curYear, month: curMonth, day: curDay, weekday: curWeekday } = currentParts
-        const weekdays = recurrence.freq === "weekly" ? effectiveWeekdays(recurrence, anchor.weekday) : null
-        const anchorMonths = anchor.year * 12 + (anchor.month - 1)
-        let monthStep = recurrence.freq === "monthly"
-          ? Math.max(0, Math.floor(((curYear * 12 + (curMonth - 1)) - anchorMonths) / recurrence.interval))
-          : 0
+        const nextDate = new Date(dayUtc)
+        curYear = nextDate.getUTCFullYear()
+        curMonth = nextDate.getUTCMonth() + 1
+        curDay = nextDate.getUTCDate()
+        return nextMs
+      }
 
-        const stepByDays = (deltaDays: number, allowAdvanceIfNotAfter: boolean): number => {
-          let dayUtc = Date.UTC(curYear, curMonth - 1, curDay + deltaDays)
-          let nextMs = zonedWallMsToUtcMsFast(dayUtc + anchorTimeOfDayMs, timeZone)
-          if (allowAdvanceIfNotAfter && nextMs <= cur) {
-            dayUtc += deltaDays * 86_400_000
-            nextMs = zonedWallMsToUtcMsFast(dayUtc + anchorTimeOfDayMs, timeZone)
-          }
-          const nextDate = new Date(dayUtc)
-          curYear = nextDate.getUTCFullYear()
-          curMonth = nextDate.getUTCMonth() + 1
-          curDay = nextDate.getUTCDate()
-          return nextMs
+      while (cur < rangeEndMs && generated < SCHEDULE_MAX_OCCURRENCES_PER_EVENT) {
+        if (cur + durationMs > rangeStartMs) {
+          addOccurrence(cur, runByScheduledMs.get(cur))
+          generated += 1
         }
+        priorCount += 1
+        if (priorCount >= maxCount) break
 
-        while (cur < rangeEndMs && generated < SCHEDULE_MAX_OCCURRENCES_PER_EVENT) {
-          if (cur + durationMs > rangeStartMs) {
-            addOccurrence(cur, runByScheduledMs.get(cur))
-            generated += 1
-          }
-          priorCount += 1
-          if (priorCount >= maxCount) break
-
-          let nextMs: number
-          if (recurrence.freq === "daily") {
-            nextMs = stepByDays(recurrence.interval, true)
-          } else if (recurrence.freq === "weekly") {
-            const laterInWeek = weekdays!.find((d) => d > curWeekday)
-            const deltaDays = laterInWeek !== undefined
-              ? laterInWeek - curWeekday
-              : -curWeekday + recurrence.interval * 7 + weekdays![0]!
-            nextMs = stepByDays(deltaDays, false)
-            curWeekday = (curWeekday + deltaDays) % 7
-          } else {
-            monthStep += 1
-            const nextTotalMonths = anchorMonths + monthStep * recurrence.interval
-            curYear = Math.floor(nextTotalMonths / 12)
-            curMonth = (nextTotalMonths % 12) + 1
-            curDay = Math.min(anchor.day, daysInMonth(curYear, curMonth))
-            nextMs = zonedWallMsToUtcMsFast(Date.UTC(curYear, curMonth - 1, curDay) + anchorTimeOfDayMs, timeZone)
-          }
-          if (untilMs !== null && nextMs > untilMs) break
-          cur = nextMs
+        let nextMs: number
+        if (isHourly) {
+          nextMs = cur + recurrence.interval * 3_600_000
+        } else if (recurrence.freq === "daily") {
+          nextMs = stepByDays(recurrence.interval, true)
+        } else if (recurrence.freq === "weekly") {
+          const laterInWeek = weekdays!.find((d) => d > curWeekday)
+          const deltaDays = laterInWeek !== undefined
+            ? laterInWeek - curWeekday
+            : -curWeekday + recurrence.interval * 7 + weekdays![0]!
+          nextMs = stepByDays(deltaDays, false)
+          curWeekday = (curWeekday + deltaDays) % 7
+        } else {
+          monthStep += 1
+          const nextTotalMonths = anchorMonths + monthStep * recurrence.interval
+          curYear = Math.floor(nextTotalMonths / 12)
+          curMonth = (nextTotalMonths % 12) + 1
+          curDay = Math.min(anchor!.day, daysInMonth(curYear, curMonth))
+          nextMs = zonedWallMsToUtcMsFast(Date.UTC(curYear, curMonth - 1, curDay) + anchorTimeOfDayMs, timeZone)
         }
+        if (untilMs !== null && nextMs > untilMs) break
+        cur = nextMs
       }
     }
   }
 
-  entries.sort((a, b) => a.startMs - b.startMs)
-  return entries.map((entry) => entry.item)
+  return occurrences.sort((a, b) => (a.startAt < b.startAt ? -1 : a.startAt > b.startAt ? 1 : 0))
 }
 
 const PROMPT_WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
