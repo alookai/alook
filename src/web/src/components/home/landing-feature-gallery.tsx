@@ -45,9 +45,14 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   const drag = useRef<{ x: number; scroll: number; moved: boolean } | null>(null)
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
   const keyboardMove = useRef(false)
+  const hasSelectedChanged = useRef(false)
   const current = features[selected]
 
   useEffect(() => {
+    if (!hasSelectedChanged.current) {
+      hasSelectedChanged.current = true
+      return
+    }
     const tab = tabs.current[selected]
     const list = tab?.parentElement
     if (!tab || !list) return
@@ -61,7 +66,6 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
     const list = tabList.current
     if (!list) return
     const sync = () => setEdges({ left: list.scrollLeft > 1, right: list.scrollLeft + list.clientWidth < list.scrollWidth - 1 })
-    sync()
     list.addEventListener("scroll", sync, { passive: true })
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || list.scrollWidth <= list.clientWidth) return
@@ -72,9 +76,13 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
       list.scrollLeft = next
     }
     list.addEventListener("wheel", wheel, { passive: false })
-    const observer = new ResizeObserver(sync)
-    observer.observe(list)
-    return () => { list.removeEventListener("scroll", sync); list.removeEventListener("wheel", wheel); observer.disconnect() }
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(sync)
+      observer.observe(list)
+      return () => { list.removeEventListener("scroll", sync); list.removeEventListener("wheel", wheel); observer.disconnect() }
+    }
+    sync()
+    return () => { list.removeEventListener("scroll", sync); list.removeEventListener("wheel", wheel) }
   }, [])
 
   useEffect(() => {

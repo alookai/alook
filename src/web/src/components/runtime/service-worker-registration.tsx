@@ -199,12 +199,26 @@ export function ServiceWorkerRegistration() {
     const unlisten = listenNativeWindowLifecycle({ resumed: resume, suspended: () => {} })
     syncPeriodicCheck()
 
-    void check(false).catch(() => {
-      console.warn("Public asset service worker registration unavailable")
-    })
+    const startCheck = () => {
+      void check(false).catch(() => {
+        console.warn("Public asset service worker registration unavailable")
+      })
+    }
+    let onWindowLoad: (() => void) | undefined
+    if (!isCurrentBusinessDocument() && document.readyState !== "complete") {
+      onWindowLoad = () => {
+        if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
+        onWindowLoad = undefined
+        startCheck()
+      }
+      window.addEventListener("load", onWindowLoad, { once: true })
+    } else {
+      startCheck()
+    }
 
     return () => {
       disposed = true
+      if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
       if (attachedRegistration && typeof attachedRegistration.removeEventListener === "function") {
         attachedRegistration.removeEventListener("updatefound", onUpdateFound)

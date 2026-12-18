@@ -27,7 +27,6 @@ export function syncThemeColorToVisibleBackground(
   doc: Document = document,
   readStyle: typeof getComputedStyle = getComputedStyle,
 ) {
-  registerNonInheritedEdgeFadeProperty();
   const pathname = doc.location?.pathname;
   let surface = pathname === "/c" || pathname?.startsWith("/c/")
     ? doc.querySelector<HTMLElement>('[data-community-startup-frame] [data-slot="community-frame-paint"]')
@@ -42,6 +41,7 @@ export function syncThemeColorToVisibleBackground(
   }
   if (!surface) backgroundColor = readStyle(doc.body).backgroundColor.trim();
   if (!backgroundColor || TRANSPARENT_COLORS.has(backgroundColor)) return;
+  registerNonInheritedEdgeFadeProperty();
 
   let changed = false;
   if (doc.documentElement?.style && doc.documentElement.style.backgroundColor !== backgroundColor) {
@@ -109,7 +109,6 @@ export function ThemeColorSync() {
       });
     };
 
-    syncThemeColorToVisibleBackground();
     scheduleSync();
     window.addEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
     window.addEventListener("alook:theme-surface-change", scheduleSync);
