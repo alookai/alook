@@ -111,7 +111,6 @@ export function handleLocalWorkFrame(
       activeTurnId: frame.turnId,
       pendingInput: frame.pendingInput,
       sessionPhase: nextPhase,
-      updatedAt: new Date().toISOString(),
     }))
     return
   }
@@ -126,41 +125,21 @@ export function handleLocalWorkFrame(
     return
   }
   applyLocalWorkTurnDone(frame.channelId, frame)
-  if (fromSnapshot) {
-    patchCachedWorkThread(queryClient, frame.channelId, (existing) => {
-      if (existing.activeTurnId !== frame.turnId) return existing
-      return {
-        ...existing,
-        status: frame.status === "failed" ? "failed" : "idle",
-        activeTurnId: null,
-        pendingInput: null,
-        sessionPhase: undefined,
-        subagents: undefined,
-        lastError: frame.status === "failed" ? (frame.error ?? "Turn failed") : null,
-        ...(frame.externalSessionId ? { externalSessionId: frame.externalSessionId } : {}),
-        ...(frame.resolvedModel ? { model: frame.resolvedModel } : {}),
-        ...(frame.resolvedEffort ? { effort: frame.resolvedEffort } : {}),
-        ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
-        ...(frame.usage ? { lastUsage: frame.usage } : {}),
-      }
-    })
-    return
-  }
-  const nowIso = new Date().toISOString()
-  patchCachedWorkThread(queryClient, frame.channelId, (existing) => ({
-    ...existing,
-    status: frame.status === "failed" ? "failed" : "idle",
-    activeTurnId: null,
-    pendingInput: null,
-    sessionPhase: undefined,
-    subagents: undefined,
-    lastError: frame.status === "failed" ? (frame.error ?? "Turn failed") : null,
-    ...(frame.externalSessionId ? { externalSessionId: frame.externalSessionId } : {}),
-    ...(frame.resolvedModel ? { model: frame.resolvedModel } : {}),
-    ...(frame.resolvedEffort ? { effort: frame.resolvedEffort } : {}),
-    ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
-    ...(frame.usage ? { lastUsage: frame.usage } : {}),
-    updatedAt: nowIso,
-    lastMessageAt: existing.lastMessageAt && existing.lastMessageAt > nowIso ? existing.lastMessageAt : nowIso,
-  }))
+  patchCachedWorkThread(queryClient, frame.channelId, (existing) => {
+    if (fromSnapshot && existing.activeTurnId !== frame.turnId) return existing
+    return {
+      ...existing,
+      status: frame.status === "failed" ? "failed" : "idle",
+      activeTurnId: null,
+      pendingInput: null,
+      sessionPhase: undefined,
+      subagents: undefined,
+      lastError: frame.status === "failed" ? (frame.error ?? "Turn failed") : null,
+      ...(frame.externalSessionId ? { externalSessionId: frame.externalSessionId } : {}),
+      ...(frame.resolvedModel ? { model: frame.resolvedModel } : {}),
+      ...(frame.resolvedEffort ? { effort: frame.resolvedEffort } : {}),
+      ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
+      ...(frame.usage ? { lastUsage: frame.usage } : {}),
+    }
+  })
 }

@@ -67,11 +67,13 @@ function invalidatePrefsMemoryCache(): void {
 function markWorkChannelsReadLocally(
   channelIds: readonly string[] | "all",
   timestamps?: ReadonlyMap<string, string>,
+  rebaselineChannelIds?: ReadonlySet<string>,
 ): (() => void) | void {
   const { key, payload } = readUnreadSnapshot()
   const nextPayload = applyWorkChannelsMarkedRead(payload, channelIds, {
     timestamps,
     knownTimestamps: latestThreadMessageAt,
+    rebaselineChannelIds,
   })
   if (!nextPayload) return
   const previousPayload = payload
