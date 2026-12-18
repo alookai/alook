@@ -213,7 +213,7 @@ describe("blogTopics", () => {
       "multi-agent-chat-room":
         "Run a structured multi-agent chat room for internal teams and external clients or communities",
       "introducing-alook":
-        "See how people and AI agents talk directly in shared rooms",
+        "Learn what Alook is and how teams bring local coding agents into shared agent rooms",
       "human-agent-collaboration":
         "Keep questions, evidence and decisions connected when teammates bring their own agents",
       "team-agent-memory-architecture":

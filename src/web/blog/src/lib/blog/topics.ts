@@ -130,7 +130,7 @@ export const blogTopics = [
       },
       {
         slug: "introducing-alook",
-        userJob: "See how people and AI agents talk directly in shared rooms",
+        userJob: "Learn what Alook is and how teams bring local coding agents into shared agent rooms",
       },
       { slug: "human-agent-collaboration", userJob: "Keep questions, evidence and decisions connected when teammates bring their own agents" },
       { slug: "team-agent-memory-architecture", userJob: "Design a four-layer agent memory system with private workspaces, aligned channels, shared task marks, and Git rules" },
