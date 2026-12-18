@@ -12,6 +12,8 @@ import {
   formatDesktopAgentLabel,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
+  resolveDesktopOnboardingConnectProgress,
+  resolveDesktopOnboardingConnectStage,
 } from "./desktop-onboarding"
 
 describe("desktop-onboarding storage and prompt", () => {
@@ -185,5 +187,25 @@ describe("formatDesktopAgentLabel and extractHealthyDesktopAgents", () => {
       { id: "pi-durable", label: "Pi Durable", defaultModelId: "anthropic/claude-sonnet-4-6" },
       { id: "cursor-sdk", label: "Cursor SDK", defaultModelId: null },
     ])
+  })
+})
+
+describe("resolveDesktopOnboardingConnectProgress and stage", () => {
+  it("maps runtime check, elapsed connecting milestones, and started state monotonically without hitting 1.0", () => {
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: true, started: false, elapsedSec: 0 })).toBe(0.15)
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: false, started: false, elapsedSec: 0 })).toBe(0.22)
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: false, started: false, elapsedSec: 5 })).toBe(0.4)
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: false, started: false, elapsedSec: 10 })).toBe(0.56)
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: false, started: false, elapsedSec: 20 })).toBe(0.72)
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: false, started: false, elapsedSec: 30 })).toBe(0.8)
+    expect(resolveDesktopOnboardingConnectProgress({ checkingRuntime: false, started: true, elapsedSec: 10 })).toBe(0.88)
+
+    expect(resolveDesktopOnboardingConnectStage(0)).toBe("initial")
+    expect(resolveDesktopOnboardingConnectStage(9)).toBe("initial")
+    expect(resolveDesktopOnboardingConnectStage(10)).toBe("calm")
+    expect(resolveDesktopOnboardingConnectStage(19)).toBe("calm")
+    expect(resolveDesktopOnboardingConnectStage(20)).toBe("patient")
+    expect(resolveDesktopOnboardingConnectStage(29)).toBe("patient")
+    expect(resolveDesktopOnboardingConnectStage(30)).toBe("skip-ready")
   })
 })

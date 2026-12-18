@@ -39,6 +39,9 @@ import { captureMachinesPublication, publishMachines } from "@/lib/community/bot
 import { useBots } from "@/hooks/community/use-bots"
 import { useAcceptedMachinePairing } from "@/stores/community"
 import { communityKeys } from "@/lib/query-keys"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { markDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
+import { dismissWebDesktopDownloadPrompt } from "@/lib/community/web-desktop-download-prompt"
 import { tid } from "@/lib/community/testids"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
@@ -58,6 +61,12 @@ const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
 const MACHINE_LIST_HEADING_ACTION_CLASS = "w-fit shrink-0"
 
 export { MachineListSkeleton }
+
+function latchOnboardingForAccount(accountId: string | null | undefined): void {
+  if (!accountId) return
+  markDesktopOnboardingCompleted(accountId)
+  dismissWebDesktopDownloadPrompt(accountId)
+}
 
 export function canUpdateMachine(
   machine: Pick<MachineSummary, "status" | "daemonVersion">,
@@ -159,7 +168,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       const original = captureMachinesPublication(queryClient)
       await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, { method: kind === "delete" ? "DELETE" : "POST", assertActive: assert })
       origin.assert(token)
-      if (kind === "delete" && !await publishMachines(queryClient, original, (current) => current ? replaceMachines(current, current.machines.filter((row) => row.id !== id)) : current)) return
+      if (kind === "delete") {
+        latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
+        if (!await publishMachines(queryClient, original, (current) => current ? replaceMachines(current, current.machines.filter((row) => row.id !== id)) : current)) return
+      }
       if (queryClient.getQueryCache().get(original.query.queryHash) !== original.query) return
       await queryClient.invalidateQueries({ queryKey: key, exact: true })
       origin.assert(token)
@@ -171,8 +183,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (pairMode.kind === "reconnect" && acceptedPairing.machineId !== pairMode.machineId) return
     const justConnected = machines.find((machine) => machine.id === acceptedPairing.machineId
       && machine.lastSeenAt && isPresenceOnline(machine.status))
-    if (justConnected && !connectedHostname) setConnectedHostname(justConnected.hostname || "machine")
-  }, [machines, acceptedPairing, pendingTokenId, pairOpen, pairMode, connectedHostname, setConnectedHostname])
+    if (justConnected && !connectedHostname) {
+      latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
+      setConnectedHostname(justConnected.hostname || "machine")
+    }
+  }, [machines, acceptedPairing, pendingTokenId, pairOpen, pairMode, connectedHostname, queryClient, setConnectedHostname])
 
   const openPair = useCallback(() => {
     setPairMode({ kind: "pair" })

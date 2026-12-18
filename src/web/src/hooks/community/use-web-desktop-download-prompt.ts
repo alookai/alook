@@ -1,11 +1,10 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { isPresenceOnline } from "@alook/shared"
 import { getClientPlatform } from "@alook/shared/mode"
-import { useBots } from "@/hooks/community/use-bots"
-import { useMachines } from "@/hooks/community/use-machines"
+import { useOnboardingAccountEligibility } from "@/hooks/community/use-onboarding-account-eligibility"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import type { Breakpoint } from "@/hooks/use-mobile"
@@ -37,7 +36,17 @@ export function useWebDesktopDownloadPrompt({
   const [pendingTokenId, setPendingTokenId] = useState<string | null>(null)
 
   const shouldInspectAccount = !dismissed
-  const machinesQuery = useMachines({ enabled: shouldInspectAccount || pairOpen })
+  const {
+    machinesQuery,
+    machinesSettledEmpty,
+    serversSettledEmpty,
+    allSettledEmpty,
+    hasExistingAccountActivity,
+  } = useOnboardingAccountEligibility({
+    shouldInspect: shouldInspectAccount,
+    keepMachinesEnabled: pairOpen,
+    inspectSecondaryAllowed: shouldInspectAccount && !pairOpen,
+  })
   const environment = useDownloadEnvironment(undefined, shouldInspectAccount)
   const acceptedPairing = useAcceptedMachinePairing()
 
@@ -47,32 +56,23 @@ export function useWebDesktopDownloadPrompt({
     || environment.platform === "android"
     || getClientPlatform() !== "desktop"
 
-  const machinesSettledEmpty =
-    !machinesQuery.isPending
-    && !machinesQuery.isError
-    && machinesQuery.data !== undefined
-    && machinesQuery.data.complete !== false
-    && !(machinesQuery.data.source === "restored_idb" && machinesQuery.isFetching)
-    && machinesQuery.machines.length === 0
+  useEffect(() => {
+    if (!dismissed && !pairOpen && hasExistingAccountActivity) {
+      dismissWebDesktopDownloadPrompt(accountId)
+    }
+  }, [accountId, dismissed, hasExistingAccountActivity, pairOpen])
 
-  const botsQuery = useBots({ enabled: shouldInspectAccount && machinesSettledEmpty })
-  const botsData = botsQuery.data as (typeof botsQuery.data & { complete?: boolean }) | undefined
-  const botsSettledEmpty =
-    !botsQuery.isPending
-    && !botsQuery.isError
-    && botsData !== undefined
-    && botsData.complete !== false
-    && !(botsData.source === "restored_idb" && botsQuery.isFetching)
-    && botsQuery.bots.length === 0
-
-  const eligible = !dismissed && machinesSettledEmpty && botsSettledEmpty
+  const eligible = !dismissed && allSettledEmpty
   const open =
     eligible
     && !pairOpen
     && !hasActiveShellOverlay
     && !hasOtherOpenDialogInDocument(WEB_DIALOG_MARKERS)
 
-  const { catalog } = useDownloadCatalog(!isMobileExperience && open)
+  const { catalog } = useDownloadCatalog(
+    !isMobileExperience
+      && ((shouldInspectAccount && machinesSettledEmpty && serversSettledEmpty) || open),
+  )
 
   const justConnectedMachine =
     pairOpen && pendingTokenId && acceptedPairing?.tokenId === pendingTokenId

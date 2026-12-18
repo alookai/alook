@@ -225,6 +225,28 @@ export const Connecting: Story = {
   args: {
     state: {
       kind: "connecting",
+      progress: 0.22,
+      stage: "initial",
+    },
+  },
+}
+
+export const Connecting20s: Story = {
+  args: {
+    state: {
+      kind: "connecting",
+      progress: 0.72,
+      stage: "patient",
+    },
+  },
+}
+
+export const Connecting30sSkip: Story = {
+  args: {
+    state: {
+      kind: "connecting",
+      progress: 0.8,
+      stage: "skip-ready",
     },
   },
 }

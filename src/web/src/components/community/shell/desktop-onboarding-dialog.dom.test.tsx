@@ -1,6 +1,7 @@
 import React, { StrictMode } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { cleanup } from "@testing-library/react"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { machineResourceFixture } from "@/test/community-resource-fixtures"
@@ -44,6 +45,19 @@ const mocks = vi.hoisted(() => ({
     isError: false,
     data: { threads: [] as Array<{ id: string }> } as { threads: Array<{ id: string }> } | undefined,
   },
+  servers: {
+    servers: [] as Array<{ id: string }>,
+    isPending: false,
+    isError: false,
+    data: [] as string[] | undefined,
+  },
+  dms: {
+    dms: [] as Array<{ id: string }>,
+    isPending: false,
+    isError: false,
+    data: { ids: [] as string[] } as { ids: string[] } | undefined,
+  },
+  sourceOnline: true,
   pair: {
     runtimeCapability: { available: true, reason: null, nodeVersion: "22.12.0" } as {
       available: boolean
@@ -99,6 +113,25 @@ vi.mock("@/hooks/community/use-work-threads", () => ({
   useWorkThreads: () => mocks.workThreads,
   useCreateWorkThread: () => ({ mutateAsync: mocks.createThreadMutateAsync }),
 }))
+
+vi.mock("@/hooks/community/use-servers", () => ({
+  useServers: () => mocks.servers,
+}))
+
+vi.mock("@/hooks/community/use-dms", () => ({
+  useDms: () => mocks.dms,
+}))
+
+vi.mock("@/hooks/community/use-community-view-source", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/use-community-view-source")>()
+  return {
+    ...actual,
+    useCommunityViewSource: (...args: Parameters<typeof actual.useCommunityViewSource>) => ({
+      ...actual.useCommunityViewSource(...args),
+      online: mocks.sourceOnline,
+    }),
+  }
+})
 
 vi.mock("@/hooks/community/use-desktop-machine-pair", () => ({
   useDesktopMachinePair: () => mocks.pair,
@@ -219,6 +252,19 @@ describe("DesktopOnboardingPrompt", () => {
       isError: false,
       data: { threads: [] },
     }
+    mocks.servers = {
+      servers: [],
+      isPending: false,
+      isError: false,
+      data: [],
+    }
+    mocks.dms = {
+      dms: [],
+      isPending: false,
+      isError: false,
+      data: { ids: [] },
+    }
+    mocks.sourceOnline = true
     mocks.pair = {
       runtimeCapability: { available: true, reason: null, nodeVersion: "22.12.0" },
       checkingRuntime: false,
@@ -246,6 +292,8 @@ describe("DesktopOnboardingPrompt", () => {
   })
 
   afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     clearAccountLocalStorage()
     localStorage.clear()
@@ -646,5 +694,154 @@ describe("DesktopOnboardingPrompt", () => {
     )
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("codex")))
     expect(onPickAgent).not.toHaveBeenCalled()
+  })
+
+  it("auto-latches completion when an existing machine is seen so deleting the last machine never re-enters setup", () => {
+    mocks.machines.machines = [machineResourceFixture({ id: "machine-existing", status: "online" })]
+    const { rerender } = renderPrompt()
+
+    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
+
+    // User deletes their last machine -> machines becomes empty, onboarding stays permanently suppressed
+    mocks.machines.machines = []
+    rerender()
+    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+    expect(mocks.pair.connect).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["servers", () => { mocks.servers = { servers: [{ id: "srv-1" }], isPending: false, isError: false, data: ["srv-1"] } }],
+    ["dms", () => { mocks.dms = { dms: [{ id: "dm-1" }], isPending: false, isError: false, data: { ids: ["dm-1"] } } }],
+    ["workThreads", () => { mocks.workThreads = { isPending: false, isError: false, data: { threads: [{ id: "wt-1" }] } } }],
+    ["bots", () => { mocks.bots.bots = [{ id: "bot-1" }] }],
+  ])("auto-latches completion when existing %s activity settles so invitees and existing accounts never see setup", (_label, seed) => {
+    seed()
+    const { rerender } = renderPrompt()
+
+    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
+
+    // Even if activity later becomes empty, onboarding never re-arms
+    mocks.servers = { servers: [], isPending: false, isError: false, data: [] }
+    mocks.dms = { dms: [], isPending: false, isError: false, data: { ids: [] } }
+    mocks.workThreads = { isPending: false, isError: false, data: { threads: [] } }
+    mocks.bots.bots = []
+    rerender()
+    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+    expect(mocks.pair.connect).not.toHaveBeenCalled()
+  })
+
+  it("advances GPU scaleX progress and staged reassurance at 10s/20s/30s and unlocks Skip for now at 30s", () => {
+    vi.useFakeTimers()
+    mocks.pair.connect.mockImplementation(() => new Promise(() => {}))
+
+    renderPrompt()
+    const dialog = screen.getByTestId(tid.desktopOnboardingDialog)
+    expect(dialog).toHaveAttribute("data-state-kind", "connecting")
+    const progressbar = screen.getByRole("progressbar", { name: "Setup progress" })
+    const fill = dialog.querySelector('[data-slot="desktop-onboarding-progress-fill"]') as HTMLElement
+    const reassurance = dialog.querySelector('[data-slot="desktop-onboarding-reassurance"]') as HTMLElement
+    expect(progressbar).toHaveAttribute("aria-valuenow", "22")
+    expect(fill.style.transform).toBe("scaleX(0.22)")
+    expect(screen.queryByTestId(tid.desktopOnboardingSkip)).toBeNull()
+
+    // 5s: progress advances to 40%, still no reassurance or Skip
+    act(() => {
+      vi.advanceTimersByTime(5_000)
+    })
+    expect(progressbar).toHaveAttribute("aria-valuenow", "40")
+    expect(fill.style.transform).toBe("scaleX(0.4)")
+    expect(screen.queryByTestId(tid.desktopOnboardingSkip)).toBeNull()
+
+    // 10s: calm reassurance appears, still non-dismissible
+    act(() => {
+      vi.advanceTimersByTime(5_000)
+    })
+    expect(progressbar).toHaveAttribute("aria-valuenow", "56")
+    expect(fill.style.transform).toBe("scaleX(0.56)")
+    expect(reassurance).toHaveTextContent("First-time setup can take a little while…")
+    expect(screen.queryByTestId(tid.desktopOnboardingSkip)).toBeNull()
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toBeVisible()
+
+    // 20s: patient reassurance appears, still non-dismissible
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(progressbar).toHaveAttribute("aria-valuenow", "72")
+    expect(fill.style.transform).toBe("scaleX(0.72)")
+    expect(reassurance).toHaveTextContent("Still getting things ready on this computer…")
+    expect(screen.queryByTestId(tid.desktopOnboardingSkip)).toBeNull()
+
+    // 30s: final reassurance + Skip for now revealed and dismissible
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(progressbar).toHaveAttribute("aria-valuenow", "80")
+    expect(fill.style.transform).toBe("scaleX(0.8)")
+    expect(reassurance).toHaveTextContent(
+      "Taking longer than usual. You can keep waiting or skip for now.",
+    )
+    const skipBtn = screen.getByTestId(tid.desktopOnboardingSkip)
+    expect(skipBtn).toBeVisible()
+
+    fireEvent.click(skipBtn)
+    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
+    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+  })
+
+  it("recovers from machine disconnect during pick-agent, offline connecting, and silent connect aborts into dismissible error state", async () => {
+    // 1. Machine connects -> pick-agent -> disconnects offline -> recoverable error (not stuck in connecting)
+    mocks.pair.connect.mockResolvedValue({ key: "pair-token-1" })
+    const first = renderPrompt()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    mocks.pair.started = true
+    mocks.machines.machines = [
+      machineResourceFixture({
+        id: "machine-local",
+        status: "online",
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
+      }),
+    ]
+    first.rerender()
+    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "pick-agent")
+
+    mocks.machines.machines = [
+      machineResourceFixture({
+        id: "machine-local",
+        status: "offline",
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
+      }),
+    ]
+    first.rerender()
+    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+    expect(screen.getByText("Lost connection to this computer. Try again.")).toBeVisible()
+    expect(screen.getByTestId(tid.desktopOnboardingSkip)).toBeVisible()
+    first.view.unmount()
+
+    // 2. Offline during connecting -> recoverable error
+    mocks.machines.machines = []
+    mocks.pair.started = false
+    mocks.sourceOnline = false
+    const second = renderPrompt({ accountId: "acct-offline" })
+    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+    expect(screen.getByText("You're offline. Check your connection and try again.")).toBeVisible()
+    expect(screen.getByTestId(tid.desktopOnboardingSkip)).toBeVisible()
+    second.view.unmount()
+
+    // 3. Silent connect() null/abort without launchError -> recoverable error
+    mocks.sourceOnline = true
+    mocks.pair.connect.mockResolvedValue(null)
+    const third = renderPrompt({ accountId: "acct-abort" })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+    expect(screen.getByText("Couldn't finish setup. Try again.")).toBeVisible()
+    expect(screen.getByTestId(tid.desktopOnboardingSkip)).toBeVisible()
+    third.view.unmount()
   })
 })

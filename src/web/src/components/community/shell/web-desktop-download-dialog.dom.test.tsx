@@ -43,6 +43,23 @@ const mocks = vi.hoisted(() => ({
       | { complete?: boolean; source?: string }
       | undefined,
   },
+  workThreads: {
+    isPending: false,
+    isError: false,
+    data: { threads: [] as Array<{ id: string }> } as { threads: Array<{ id: string }> } | undefined,
+  },
+  servers: {
+    servers: [] as Array<{ id: string }>,
+    isPending: false,
+    isError: false,
+    data: [] as string[] | undefined,
+  },
+  dms: {
+    dms: [] as Array<{ id: string }>,
+    isPending: false,
+    isError: false,
+    data: { ids: [] as string[] } as { ids: string[] } | undefined,
+  },
   lastBotsEnabled: undefined as boolean | undefined,
   lastCatalogEnabled: undefined as boolean | undefined,
   pairSheetProps: null as Record<string, unknown> | null,
@@ -91,6 +108,18 @@ vi.mock("@/hooks/community/use-bots", () => ({
     mocks.lastBotsEnabled = options?.enabled
     return mocks.bots
   },
+}))
+
+vi.mock("@/hooks/community/use-work-threads", () => ({
+  useWorkThreads: () => mocks.workThreads,
+}))
+
+vi.mock("@/hooks/community/use-servers", () => ({
+  useServers: () => mocks.servers,
+}))
+
+vi.mock("@/hooks/community/use-dms", () => ({
+  useDms: () => mocks.dms,
 }))
 
 import {
@@ -144,6 +173,23 @@ describe("WebDesktopDownloadPrompt", () => {
       isError: false,
       isFetching: false,
       data: { complete: true, source: "network" },
+    }
+    mocks.workThreads = {
+      isPending: false,
+      isError: false,
+      data: { threads: [] },
+    }
+    mocks.servers = {
+      servers: [],
+      isPending: false,
+      isError: false,
+      data: [],
+    }
+    mocks.dms = {
+      dms: [],
+      isPending: false,
+      isError: false,
+      data: { ids: [] },
     }
     mocks.lastBotsEnabled = undefined
     mocks.lastCatalogEnabled = undefined
@@ -204,19 +250,21 @@ describe("WebDesktopDownloadPrompt", () => {
 
   it("stays suppressed when machines > 0, bots > 0, another shell overlay is open, or another DOM dialog exists", () => {
     mocks.machines.machines = [{ id: "m1", hostname: "MacBook", status: "online" }]
-    const first = renderPrompt()
+    const first = renderPrompt({ accountId: "acct-has-machine" })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     expect(mocks.lastBotsEnabled).toBe(false)
+    expect(isWebDesktopDownloadPromptDismissed("acct-has-machine")).toBe(true)
     first.view.unmount()
 
     mocks.machines.machines = []
     mocks.bots.bots = [{ id: "b1" }]
-    const second = renderPrompt()
+    const second = renderPrompt({ accountId: "acct-has-bot" })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(isWebDesktopDownloadPromptDismissed("acct-has-bot")).toBe(true)
     second.view.unmount()
 
     mocks.bots.bots = []
-    const third = renderPrompt({ hasActiveShellOverlay: true })
+    const third = renderPrompt({ accountId: "acct-overlay", hasActiveShellOverlay: true })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     third.view.unmount()
 
@@ -225,7 +273,7 @@ describe("WebDesktopDownloadPrompt", () => {
     otherDialog.setAttribute("data-alook", "settings-dialog")
     document.body.appendChild(otherDialog)
     try {
-      renderPrompt()
+      renderPrompt({ accountId: "acct-other-dialog" })
       expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     } finally {
       otherDialog.remove()
@@ -305,5 +353,39 @@ describe("WebDesktopDownloadPrompt", () => {
     fireEvent.click(screen.getByTestId(tid.webMobileWelcomeChat))
     expect(onWantBots).toHaveBeenCalledTimes(1)
     expect(onJustChat).toHaveBeenCalledTimes(1)
+  })
+
+  it("auto-latches dismissal when a machine is present so deleting the last machine never opens the web prompt", () => {
+    mocks.machines.machines = [{ id: "m1", hostname: "MacBook", status: "online" }]
+    const { view, client, registry } = renderPrompt({ accountId: "acct-del-web" })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(isWebDesktopDownloadPromptDismissed("acct-del-web")).toBe(true)
+
+    mocks.machines.machines = []
+    view.rerender(
+      <CommunityTestProvider client={client} registry={registry}>
+        <WebDesktopDownloadPrompt accountId="acct-del-web" breakpoint="desktop" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+  })
+
+  it.each([
+    ["servers", () => { mocks.servers = { servers: [{ id: "srv-1" }], isPending: false, isError: false, data: ["srv-1"] } }],
+    ["dms", () => { mocks.dms = { dms: [{ id: "dm-1" }], isPending: false, isError: false, data: { ids: ["dm-1"] } } }],
+    ["workThreads", () => { mocks.workThreads = { isPending: false, isError: false, data: { threads: [{ id: "wt-1" }] } } }],
+  ])("suppresses and latches web prompt when %s already exist", (label, seed) => {
+    seed()
+    const accountId = `acct-${label}`
+    renderPrompt({ accountId, breakpoint: "desktop" })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(isWebDesktopDownloadPromptDismissed(accountId)).toBe(true)
+  })
+
+  it("prefetches the desktop download catalog on Web PC before open once machines and servers settle empty", () => {
+    mocks.bots.isPending = true
+    renderPrompt({ accountId: "acct-prefetch", breakpoint: "desktop" })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    expect(mocks.lastCatalogEnabled).toBe(true)
   })
 })

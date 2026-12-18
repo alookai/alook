@@ -12264,6 +12264,18 @@
       "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
     },
     {
+      "id": "web-business-desktop-onboarding--connecting-20-s",
+      "title": "Web/Business/Desktop Onboarding",
+      "name": "Connecting 20 S",
+      "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-onboarding--connecting-30-s-skip",
+      "title": "Web/Business/Desktop Onboarding",
+      "name": "Connecting 30 S Skip",
+      "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
+    },
+    {
       "id": "web-business-desktop-onboarding--no-agents",
       "title": "Web/Business/Desktop Onboarding",
       "name": "No Agents",

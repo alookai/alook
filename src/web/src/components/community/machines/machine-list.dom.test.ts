@@ -100,6 +100,7 @@ vi.mock("./machine-card", async () => {
   return {
     MachineCard: ({
       machine,
+      onDelete,
       onStop,
       stopping,
       onRefresh,
@@ -109,6 +110,7 @@ vi.mock("./machine-card", async () => {
       onTriggerMachineRuntimeUpdates,
     }: {
       machine: Parameters<typeof getUpgradableRuntimeIds>[0]
+      onDelete?: () => void
       onStop?: () => void
       stopping?: boolean
       onRefresh?: () => void
@@ -121,6 +123,7 @@ vi.mock("./machine-card", async () => {
       return React.createElement(
         "div",
         { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status },
+        onDelete ? React.createElement("button", { onClick: onDelete }, "Delete machine") : null,
         onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing }, "Stop") : null,
         onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing }, "Refresh") : null,
         onUpdate ? React.createElement("button", { onClick: onUpdate }, "Update") : null,
@@ -157,6 +160,9 @@ vi.mock("@/lib/api/config", () => ({
 vi.mock("@/lib/utils", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/utils")>(), getAppMode: () => "production" }))
 
 import type { CommunityMachineSummary } from "@alook/shared"
+import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
+import { isDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
+import { isWebDesktopDownloadPromptDismissed } from "@/lib/community/web-desktop-download-prompt"
 import { tid } from "@/lib/community/testids"
 import {
   canUpdateMachine,
@@ -694,5 +700,46 @@ describe("machine daemon update UI", () => {
       "Update requested for 2 agents — versions refresh once installed.",
     )
     expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it("latches Desktop and Web onboarding completion before clearing machines on delete", async () => {
+    clearAccountLocalStorage()
+    localStorage.clear()
+    mocks.apiFetch.mockReset()
+    mocks.machinesLoading.current = false
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
+    mocks.machines.current = [machine({ id: "m-delete-1", hostname: "MacBook Pro" })]
+    mocks.apiFetch.mockResolvedValue(undefined)
+
+    const owner = await createCommunityQueryOwner()
+    const accountId = owner.registry.accountId!
+    expect(isDesktopOnboardingCompleted(accountId)).toBe(false)
+    expect(isWebDesktopDownloadPromptDismissed(accountId)).toBe(false)
+
+    const view = renderNative(
+      React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, retainOwner: true },
+        React.createElement(MachineList),
+      ),
+    )
+
+    fireEvent.click(view.getByRole("button", { name: "Delete machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Delete" }))
+
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/machines/m-delete-1",
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    )
+    await waitFor(() => {
+      expect(isDesktopOnboardingCompleted(accountId)).toBe(true)
+      expect(isWebDesktopDownloadPromptDismissed(accountId)).toBe(true)
+    })
+    clearAccountLocalStorage()
+    localStorage.clear()
   })
 })

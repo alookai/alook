@@ -30,6 +30,7 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type {
   DesktopOnboardingAgent,
+  DesktopOnboardingConnectStage,
   DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
 import { tid } from "@/lib/community/testids"
@@ -40,6 +41,13 @@ import {
 } from "../work/use-work-thread-send"
 import { rememberWorkRuntimeDefaults } from "../work/work-draft-store"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
+
+const CONNECT_STAGE_COPY: Record<DesktopOnboardingConnectStage, string | null> = {
+  initial: null,
+  calm: "First-time setup can take a little while…",
+  patient: "Still getting things ready on this computer…",
+  "skip-ready": "Taking longer than usual. You can keep waiting or skip for now.",
+}
 
 function DesktopOnboardingEmblem() {
   return (
@@ -72,8 +80,17 @@ export function DesktopOnboardingDialog({
   onSkip?: () => void
 }) {
   const id = useId()
-  const dismissible = state.kind === "no-agents" || state.kind === "error"
   const isConnecting = state.kind === "connecting"
+  const connectStage: DesktopOnboardingConnectStage = isConnecting
+    ? (state.stage ?? "initial")
+    : "initial"
+  const connectProgress = isConnecting
+    ? Math.min(1, Math.max(0, state.progress ?? 0.22))
+    : 0
+  const connectProgressPercent = Math.round(connectProgress * 100)
+  const connectReassurance = CONNECT_STAGE_COPY[connectStage]
+  const isSkipReady = isConnecting && connectStage === "skip-ready"
+  const dismissible = state.kind === "no-agents" || state.kind === "error" || isSkipReady
   const isPicking = state.kind === "pick-agent"
   const isStarting = isPicking && Boolean(state.startingAgentId)
 
@@ -98,21 +115,84 @@ export function DesktopOnboardingDialog({
         initialFocus={false}
         className={cn(
           isConnecting
-            ? "gap-2 px-6 py-7 sm:max-w-85"
+            ? "gap-0 sm:max-w-88"
             : isPicking
               ? "gap-5 p-6 sm:max-w-115"
               : "gap-5 p-6 sm:max-w-100",
         )}
       >
         {state.kind === "connecting" ? (
-          <div className="flex flex-col items-center gap-2.5 pb-1 text-center">
-            <div className="flex h-24 w-32 items-center justify-center">
-              <AlookLoading size={128} label="Setting up" />
+          <div className="relative flex min-h-60 flex-col items-center justify-center text-center">
+            <div
+              data-slot="desktop-onboarding-connecting-stack"
+              className={cn(
+                "flex w-full flex-col items-center gap-2 transition-transform duration-300 ease-out motion-reduce:transition-none",
+                isSkipReady ? "-translate-y-5" : "translate-y-1.5",
+              )}
+            >
+              <div className="flex h-24 w-32 items-center justify-center">
+                <AlookLoading size={128} label="Setting up" />
+              </div>
+              <DialogTitle>
+                <span className="block font-brand text-3xl leading-tight font-bold tracking-tight text-primary">
+                  Setting up…
+                </span>
+              </DialogTitle>
+              <DialogDescription className="sr-only">Setting up Alook</DialogDescription>
+              <div
+                role="progressbar"
+                aria-label="Setup progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={connectProgressPercent}
+                data-slot="desktop-onboarding-progress"
+                className="mt-1 h-1.5 w-full max-w-60 overflow-hidden rounded-full border border-border/60"
+                style={{
+                  background: "var(--surface-recessed)",
+                  boxShadow: "var(--surface-recessed-shadow)",
+                }}
+              >
+                <div
+                  data-slot="desktop-onboarding-progress-fill"
+                  className="h-full w-full origin-left rounded-full bg-primary will-change-transform transition-transform duration-700 ease-out motion-reduce:transition-none"
+                  style={{ transform: `scaleX(${connectProgress})` }}
+                />
+              </div>
+              <p
+                role="status"
+                aria-live="polite"
+                data-slot="desktop-onboarding-reassurance"
+                className="flex min-h-11 max-w-[30ch] items-start justify-center pt-0.5 text-center text-xs leading-relaxed text-muted-foreground text-balance"
+              >
+                {connectReassurance}
+              </p>
             </div>
-            <DialogTitle className="text-base font-medium text-foreground">
-              Setting up…
-            </DialogTitle>
-            <DialogDescription className="sr-only">Setting up Alook</DialogDescription>
+            <div
+              aria-hidden={!isSkipReady || undefined}
+              className={cn(
+                "absolute inset-x-0 -bottom-1.5 flex justify-center transition-transform duration-300 ease-out motion-reduce:transition-none",
+                isSkipReady ? "translate-y-0" : "pointer-events-none translate-y-2",
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-flex transition-opacity duration-300 ease-out motion-reduce:transition-none",
+                  isSkipReady ? "opacity-100" : "opacity-0",
+                )}
+              >
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  tabIndex={isSkipReady ? 0 : -1}
+                  className="h-8 text-xs text-muted-foreground hover:text-foreground"
+                  data-testid={isSkipReady ? tid.desktopOnboardingSkip : undefined}
+                  onClick={isSkipReady ? onSkip : undefined}
+                >
+                  Skip for now
+                </Button>
+              </span>
+            </div>
           </div>
         ) : state.kind === "pick-agent" ? (
           <>
@@ -309,8 +389,6 @@ function DesktopOnboardingPromptLive({
     settleOptimisticLiveTurn: settleWorkOptimisticLiveTurn,
     rollbackOptimisticSend: rollbackWorkChannelOptimisticSend,
   })
-
-  if (!sessionActive) return null
 
   return (
     <DesktopOnboardingDialog

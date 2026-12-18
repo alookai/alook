@@ -10,6 +10,10 @@ import {
 
 export const DESKTOP_ONBOARDING_COMPLETED_PREFIX = "community:desktopOnboardingCompleted:"
 
+export const DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC = [5, 10, 20, 30] as const
+
+export type DesktopOnboardingConnectStage = "initial" | "calm" | "patient" | "skip-ready"
+
 export const DESKTOP_ONBOARDING_SETUP_PROMPT =
   "I'm new to Alook. Briefly explain what Alook can do for me and what we can set up together right here, then ask one quick question to get started."
 
@@ -20,7 +24,11 @@ export type DesktopOnboardingAgent = {
 }
 
 export type DesktopOnboardingViewState =
-  | { kind: "connecting" }
+  | {
+      kind: "connecting"
+      progress?: number
+      stage?: DesktopOnboardingConnectStage
+    }
   | {
       kind: "pick-agent"
       agents: readonly DesktopOnboardingAgent[]
@@ -29,6 +37,33 @@ export type DesktopOnboardingViewState =
     }
   | { kind: "no-agents"; refreshing?: boolean }
   | { kind: "error"; message: string; retrying?: boolean }
+
+export function resolveDesktopOnboardingConnectProgress({
+  checkingRuntime,
+  started,
+  elapsedSec,
+}: {
+  checkingRuntime: boolean
+  started: boolean
+  elapsedSec: number
+}): number {
+  if (started) return 0.88
+  if (checkingRuntime && elapsedSec < 5) return 0.15
+  if (elapsedSec >= 30) return 0.8
+  if (elapsedSec >= 20) return 0.72
+  if (elapsedSec >= 10) return 0.56
+  if (elapsedSec >= 5) return 0.4
+  return 0.22
+}
+
+export function resolveDesktopOnboardingConnectStage(
+  elapsedSec: number,
+): DesktopOnboardingConnectStage {
+  if (elapsedSec >= 30) return "skip-ready"
+  if (elapsedSec >= 20) return "patient"
+  if (elapsedSec >= 10) return "calm"
+  return "initial"
+}
 
 export function formatDesktopAgentLabel(id: string, allIds: readonly string[]): string {
   switch (id) {
