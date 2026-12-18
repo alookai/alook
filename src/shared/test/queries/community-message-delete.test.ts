@@ -334,4 +334,32 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     expect(sqlite.prepare("SELECT count(*) AS n FROM user WHERE isBot = 1").get()).toEqual({ n: 1 })
     expect(sqlite.prepare("SELECT count(*) AS n FROM community_server").get()).toEqual({ n: 1 })
   })
+
+  it("ignores surviving type=system messages when recomputing channel lastMessageAt on softDeleteMessage", async () => {
+    const store = createMigratedDb()
+    handles.push(store)
+    const { sqlite, db } = store
+
+    const t1 = "2026-08-24T01:00:00.000Z"
+    const t2 = "2026-08-24T01:01:00.000Z"
+    const t3 = "2026-08-24T01:02:00.000Z"
+
+    sqlite.prepare("INSERT INTO user (id, email, name, discriminator, isBot) VALUES ('u_a', 'a@example.com', 'A', '0001', 0)").run()
+    sqlite.prepare("INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator) VALUES ('s1', 'srv', '', 'u_a', ?, '0001')").run(t1)
+    sqlite.prepare("INSERT INTO community_channel (id, server_id, name, type, message_count, last_message_at, created_at) VALUES ('c1', 's1', 'general', 'text', 3, ?, ?)").run(t3, t1)
+    sqlite.prepare(`
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq)
+      VALUES ('m1', 'u_a', 'first real', 'default', ?, 'c1', 1),
+             ('m2_sys', 'u_a', 'system notice', 'system', ?, 'c1', 2),
+             ('m3', 'u_a', 'latest real', 'default', ?, 'c1', 3)
+    `).run(t1, t2, t3)
+
+    const delLatest = await softDeleteMessage(db as never, { messageId: "m3", channelId: "c1" })
+    expect(delLatest.deleted).toBe(true)
+    expect(delLatest.lastMessageAt).toBe(t1)
+
+    const delFirst = await softDeleteMessage(db as never, { messageId: "m1", channelId: "c1" })
+    expect(delFirst.deleted).toBe(true)
+    expect(delFirst.lastMessageAt).toBeNull()
+  })
 })

@@ -4019,4 +4019,99 @@ describe("revision tracking and typing membership lookup", () => {
       batchSpy.mockRestore()
     }
   })
+
+  it("projects type=system community:message.create without updating channels.lastMessageAt while type=chat updates it", async () => {
+    const db = await registry()
+    const priorAt = "2026-10-09T00:01:00.000Z"
+    const sysAt = "2026-10-09T00:05:00.000Z"
+    const chatAt = "2026-10-09T00:06:00.000Z"
+    ingestServerDetail(db, serverDirectoryFixture({
+      id: "s-sys",
+      name: "System Test Server",
+      categories: [{
+        id: "cat-sys",
+        name: "General",
+        channels: [
+          { id: "ch-active", name: "active", lastMessageAt: priorAt },
+          { id: "ch-empty", name: "empty", lastMessageAt: null },
+        ],
+      }],
+    }))
+
+    const channelWrites: unknown[] = []
+    const chSub = db.collections.channels.subscribeChanges((batch) => {
+      channelWrites.push(...batch)
+    }, { includeInitialState: false })
+    try {
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: "ch-active",
+        message: messageResourceFixture({
+          id: "m-sys-active",
+          channelId: "ch-active",
+          type: "system",
+          seq: 2,
+          authorId: "bot-1",
+          content: "Sent DM to @Alice#1234: hi",
+          createdAt: sysAt,
+        }),
+        profiles: [profileResourceFixture({ id: "bot-1", name: "Alli", kind: "bot" })],
+      })
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: "ch-empty",
+        message: messageResourceFixture({
+          id: "m-sys-empty",
+          channelId: "ch-empty",
+          type: "system",
+          systemKind: "thread",
+          seq: 1,
+          authorId: "peer-1",
+          content: "Started a thread",
+          createdAt: sysAt,
+        }),
+        profiles: [profileResourceFixture({ id: "peer-1", name: "Peer" })],
+      })
+
+      expect(db.collections.messages.get("m-sys-active")?.type).toBe("system")
+      expect(db.collections.messages.get("m-sys-empty")?.type).toBe("system")
+      expect(db.collections.channels.get("ch-active")?.lastMessageAt).toBe(priorAt)
+      expect(db.collections.channels.get("ch-empty")?.lastMessageAt).toBeNull()
+      expect(channelWrites).toHaveLength(0)
+
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: "ch-active",
+        message: messageResourceFixture({
+          id: "m-chat-active",
+          channelId: "ch-active",
+          type: "chat",
+          seq: 3,
+          authorId: "peer-1",
+          content: "Real message",
+          createdAt: chatAt,
+        }),
+        profiles: [profileResourceFixture({ id: "peer-1", name: "Peer" })],
+      })
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: "ch-empty",
+        message: messageResourceFixture({
+          id: "m-chat-empty",
+          channelId: "ch-empty",
+          type: "chat",
+          seq: 2,
+          authorId: "peer-1",
+          content: "First real message",
+          createdAt: chatAt,
+        }),
+        profiles: [profileResourceFixture({ id: "peer-1", name: "Peer" })],
+      })
+
+      expect(db.collections.channels.get("ch-active")?.lastMessageAt).toBe(chatAt)
+      expect(db.collections.channels.get("ch-empty")?.lastMessageAt).toBe(chatAt)
+    } finally {
+      chSub.unsubscribe()
+    }
+  })
 })

@@ -364,6 +364,7 @@ export async function deleteAccountRows(
         SELECT MAX(remaining_message.created_at) FROM ${communityMessage} AS remaining_message
         WHERE remaining_message.channel_id = ${communityChannel.id}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
+          AND COALESCE(remaining_message.type, 'default') != 'system'
       )`,
     }).where(and(
       inArray(communityChannel.id, affectedChannelIdsQuery),

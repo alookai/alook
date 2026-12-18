@@ -378,6 +378,13 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
       env,
     )
     expect(createGroup.status).toBe(201)
+    await expect(createGroup.json()).resolves.toMatchObject({
+      conversation: {
+        id: "grp12345",
+        activityAt: "2026-12-14T00:00:00.000Z",
+        channel: { lastMessageAt: null, messageCount: 1 },
+      },
+    })
 
     mockResolveChannelAccessContext.mockResolvedValue({
       channel: { id: "th_1", type: "thread", serverId: "s_1", parentChannelId: "ch_1" },

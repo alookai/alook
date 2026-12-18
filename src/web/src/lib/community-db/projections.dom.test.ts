@@ -1021,20 +1021,20 @@ describe("community DB projections", () => {
       })
       expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 })
 
-      // 3. Invite bots to 5/32 while a system message WS event bumps lastMessageAt mid-flight
+      // 3. Invite bots to 5/32 while a chat message WS event bumps lastMessageAt mid-flight
       const inviteDmsToken = captureCommunityLiveSnapshotToken(client)
       act(() => {
         projectCommunityWsEventToDb(client, {
           type: "community:message.create",
           channelId: "grp-1",
           message: {
-            id: "msg-sys-1",
+            id: "msg-chat-1",
             channelId: "grp-1",
-            type: "system",
+            type: "chat",
             authorId: "viewer",
             authorName: "Gus",
             authorAvatarVersion: 0,
-            content: "Added Nova, Orion to the group",
+            content: "Welcome Nova and Orion!",
             replyToId: null,
             clientNonce: null,
             attachments: [],
