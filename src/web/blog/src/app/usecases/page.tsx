@@ -8,11 +8,9 @@ import { cn } from "@/lib/utils";
 import { RecentPosts } from "../blog/(index)/recent-posts";
 
 const intro = "Real multi-agent setups teams run in Alook — from Slack triggers to client rooms.";
-const seoDescription =
-  "Explore real multi-agent team use cases in Alook: cross-CLI code reviews, Slack triggers, scheduled ops, and shared client rooms with zero seat fees.";
 export const metadata = buildPublicPageMetadata({
   title: "AI Agent Team Use Cases: Code, Ops & Client Rooms — Alook",
-  description: seoDescription,
+  description: "Explore real multi-agent team use cases in Alook: cross-CLI code reviews, Slack triggers, scheduled ops, and shared client rooms with zero seat fees.",
   path: "/usecases",
 });
 

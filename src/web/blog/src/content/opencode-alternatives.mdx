@@ -69,7 +69,7 @@ export const jsonLd = [
 
 ![Editorial watercolor illustration comparing a solo developer at a compact terminal desk on the left with teammates and multiple tabletop coding-agent companions collaborating around a shared studio table on the right.](/blog/opencode-alternatives/hero.webp)
 
-Seven OpenCode alternatives in 2026 split cleanly across four workflows—$0/seat shared team rooms over local CLIs (Alook), flagship vendor CLIs (Claude Code, OpenAI Codex), Apache 2.0 local terminal and editor tools (Goose, Aider, Cline / Roo Code), and full AI IDEs (Cursor)—starting at $0/month for open-source options and $20/month for hosted subscriptions.
+Seven OpenCode alternatives in 2026 split cleanly across four workflows—$0/seat shared team rooms over local CLIs (Alook), flagship vendor CLIs (Claude Code, OpenAI Codex), Apache 2.0 local terminal and editor tools (Goose, Aider, Cline), and full AI IDEs (Cursor)—starting at $0/month for open-source options and $20/month for hosted subscriptions.
 
 [OpenCode](https://opencode.ai) ([`anomalyco/opencode`](https://github.com/anomalyco/opencode)) earned its reputation as a go-to MIT-licensed coding harness for developers who refuse single-vendor lock-in: install one terminal and desktop client, switch providers mid-thread with `/models`, connect local [Ollama](https://ollama.com/) or LM Studio servers, or subscribe to OpenCode Go ($10/month) without rebuilding your workflow.
 
@@ -80,7 +80,7 @@ Most developers start searching for **OpenCode alternatives** when one of four c
 > - **Native Anthropic auto memory & deterministic lifecycle hooks:** **Claude Code** ($20–$200/mo Claude plans or API).
 > - **Diff-first reviews & built-in Git worktrees on ChatGPT plans:** **OpenAI Codex** ($20–$100+/mo ChatGPT plans or API).
 > - **100% local open-source solo MCP or Git-first terminal workflows:** **Goose** or **Aider** ($0 Apache 2.0 + BYOK / Ollama).
-> - **Editor-native visual diffs inside VS Code or a full AI IDE:** **Cline / Roo Code** ($0 Apache 2.0) or **Cursor** ($20+/user/mo).
+> - **Editor-native visual diffs inside VS Code or a full AI IDE:** **Cline** ($0 Apache 2.0) or **Cursor** ($20+/user/mo).
 
 *Pricing, licenses, and runtime capabilities verified December 17, 2026 against public documentation and open-source repositories. Check vendor pages before committing a team rollout.*
 
@@ -95,7 +95,7 @@ These seven alternatives split cleanly into four jobs: multiplayer team workspac
 | **OpenAI Codex** | Fast diff reviews, inline comments & built-in worktrees | Local CLI, ChatGPT Desktop, IDE, or Codex Cloud | ChatGPT Plus $20, Pro $100+/mo, or API | Included with eligible ChatGPT plans | Proprietary |
 | **Goose (Block / AAIF)** | 100% local desktop & CLI agent centered on MCP extensions | Local macOS, Windows, or Linux machine | BYOK API keys across 85+ providers or local Ollama | $0 software + model spend | Apache 2.0 |
 | **Aider** | Git-native terminal pair programming with automatic commits | Local terminal against your Git checkout | Direct API keys or local Ollama / LM Studio | $0 open-source CLI + API spend | Apache 2.0 |
-| **Cline / Roo Code** | Open-source agentic editing inside VS Code with visual diffs | Local VS Code extension | BYOK APIs, OpenRouter, or local models | $0 extension + model spend | Apache 2.0 |
+| **Cline** | Open-source agentic editing inside VS Code with visual diffs | Local VS Code extension | BYOK APIs, OpenRouter, or local models | $0 extension + model spend | Apache 2.0 |
 | **Cursor** | Editor-native Tab completion, inline diffs & multi-model chat | Local desktop IDE (plus optional cloud agents) | Cursor Pro $20/mo and team tiers | $20+/user/mo | Proprietary |
 
 ## When to stay with OpenCode
@@ -153,11 +153,11 @@ For developers who love OpenCode's terminal speed and open-source transparency b
 
 Aider connects directly to Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, or local Ollama models using your own API keys—zero wrapper subscription fees. The catch is that Aider assumes a developer who lives in Git diffs and terminal prompts; it does not provide a multi-human review room, phone remote control, or built-in IM bridges.
 
-### 6. Cline and Roo Code — Best open-source alternatives inside VS Code
+### 6. Cline — Best open-source alternative inside VS Code
 
-If your biggest hesitation with OpenCode is leaving your editor's visual diff gutter and file tree, [Cline](https://github.com/cline/cline) and its community fork [Roo Code](https://github.com/RooCodeInc/Roo-Code) (both Apache 2.0) bring full multi-provider agentic coding straight into VS Code. You supply your own API keys, OpenRouter balance, or local Ollama server, inspect every proposed file change inline, and approve terminal commands step by step.
+If your biggest hesitation with OpenCode is leaving your editor's visual diff gutter and file tree, [Cline](https://github.com/cline/cline) (Apache 2.0) brings multi-provider agentic coding straight into VS Code. You supply your own API keys, OpenRouter balance, or local Ollama server, inspect every proposed file change inline, and approve terminal commands step by step.
 
-Roo Code adds custom modes (Architect, Code, Debug, Ask) with per-mode model assignment, echoing OpenCode's multi-provider flexibility inside an IDE shell. Both tools remain single-player extensions tied to one developer's editor window.
+Cline separates Plan and Act modes with per-mode model assignment and MCP support, echoing OpenCode's multi-provider flexibility inside an IDE shell. (Its former fork, Roo Code, was discontinued and archived read-only in May 2026, leaving Cline as the active open-source option here.) Like OpenCode, Cline remains a single-player extension tied to one developer's editor window.
 
 ### 7. Cursor — Best proprietary IDE for inline Tab completion + agent loops
 
