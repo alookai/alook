@@ -175,6 +175,7 @@ test.describe("mobile Inbox deck and navigation", () => {
     await imageButton.click()
     const lightbox = bob.page.locator('[data-slot="dialog-content"]')
     await expect(lightbox).toBeVisible()
+    await expect.poll(() => lightbox.evaluate((el) => el.contains(document.activeElement))).toBe(true)
     await bob.page.keyboard.press("Escape")
     await expect(lightbox).toHaveCount(0)
     await expect(inboxSurface).toBeVisible()

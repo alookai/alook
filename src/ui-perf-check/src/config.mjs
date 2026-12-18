@@ -85,6 +85,7 @@ export function defineUiPerfCheckConfig(config) {
     switchScenarios: normalizeSet(config.trace?.switchScenarios),
     forcedReflowLoopScenarios: normalizeSet(config.trace?.forcedReflowLoopScenarios),
     forcedReflowLoopMinCount: Number(config.trace?.forcedReflowLoopMinCount ?? 6),
+    forcedReflowLoopWindowMs: Number(config.trace?.forcedReflowLoopWindowMs ?? 50),
     forcedLayoutTotalMaxMs:
       config.trace?.forcedLayoutTotalMaxMs != null ? Number(config.trace.forcedLayoutTotalMaxMs) : null,
     forcedLayoutTotalBudgets: normalizeMap(config.trace?.forcedLayoutTotalBudgets),

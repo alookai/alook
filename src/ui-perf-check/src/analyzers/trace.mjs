@@ -1,4 +1,5 @@
 export const DEFAULT_FORCED_REFLOW_LOOP_MIN_COUNT = 6
+export const DEFAULT_FORCED_REFLOW_LOOP_WINDOW_MS = 50
 export const DEFAULT_SWITCH_TIMER_FIRE_STORM_MAX = 100
 
 export const TIMING_JITTER_BUFFER_RATIO = 0.1
@@ -86,6 +87,19 @@ function round2(n) {
   return Math.round(n * 100) / 100
 }
 
+function maxForcedReflowBurstCount(timestampsUs, untimestampedCount, windowUs) {
+  if (timestampsUs.length === 0) return untimestampedCount
+  const sorted = [...timestampsUs].sort((a, b) => a - b)
+  let best = 0
+  let left = 0
+  for (let right = 0; right < sorted.length; right += 1) {
+    while (sorted[right] - sorted[left] > windowUs) left += 1
+    const span = right - left + 1
+    if (span > best) best = span
+  }
+  return best + untimestampedCount
+}
+
 export function isTimingOnlyFailure(analysis) {
   const errors = (analysis?.hazards ?? []).filter(h => h.severity === 'error')
   return errors.length > 0 && errors.every(h => TIMING_ONLY_HAZARD_RULES.has(h.ruleId))
@@ -167,6 +181,7 @@ export function analyzeScenarioTrace({
   switchScenarios = null,
   forcedReflowLoopScenarios = null,
   forcedReflowLoopMinCount = null,
+  forcedReflowLoopWindowMs = null,
   forcedLayoutTotalMaxMs = null,
   forcedLayoutTotalBudgets = null,
   switchLoafInpWarnMs = null,
@@ -183,6 +198,10 @@ export function analyzeScenarioTrace({
   const reflowLoopMinCount = Number(
     forcedReflowLoopMinCount ?? options?.forcedReflowLoopMinCount ?? DEFAULT_FORCED_REFLOW_LOOP_MIN_COUNT,
   )
+  const reflowLoopWindowMs =
+    toOptionalPositiveNumber(forcedReflowLoopWindowMs ?? options?.forcedReflowLoopWindowMs) ??
+    DEFAULT_FORCED_REFLOW_LOOP_WINDOW_MS
+  const reflowLoopWindowUs = reflowLoopWindowMs * 1000
   const forcedTotalBudget = resolveForcedLayoutTotalBudget(
     scenario,
     forcedLayoutTotalMaxMs ?? options?.forcedLayoutTotalMaxMs,
@@ -201,6 +220,38 @@ export function analyzeScenarioTrace({
   const forcedReflowGroups = new Map()
   const styleBlastEvents = []
   const layoutBlastEvents = []
+
+  function recordForcedReflow({ eventName, stack, durMs, tsUs, elementCount, dirtyObjects, isLocalBlast }) {
+    forcedLayoutTotalMs += durMs
+    const top = formatStackFrame(stack[0])
+    const key = `${eventName}::${top}`
+    const hasTs = typeof tsUs === 'number' && Number.isFinite(tsUs)
+    const existing = forcedReflowGroups.get(key)
+    if (existing) {
+      existing.count += 1
+      existing.totalMs = round2(existing.totalMs + durMs)
+      existing.maxMs = round2(Math.max(existing.maxMs, durMs))
+      if (elementCount !== undefined) existing.maxElements = Math.max(existing.maxElements ?? 0, elementCount)
+      if (dirtyObjects !== undefined) existing.maxDirtyObjects = Math.max(existing.maxDirtyObjects ?? 0, dirtyObjects)
+      existing.isLocalBlast = existing.isLocalBlast || isLocalBlast
+      if (hasTs) existing.timestampsUs.push(tsUs)
+      else existing.untimestampedCount += 1
+      return
+    }
+    forcedReflowGroups.set(key, {
+      eventName,
+      topFrame: top,
+      stack: stack.slice(0, 4).map(formatStackFrame),
+      count: 1,
+      totalMs: round2(durMs),
+      maxMs: round2(durMs),
+      ...(elementCount !== undefined ? { maxElements: elementCount } : {}),
+      ...(dirtyObjects !== undefined ? { maxDirtyObjects: dirtyObjects } : {}),
+      isLocalBlast,
+      timestampsUs: hasTs ? [tsUs] : [],
+      untimestampedCount: hasTs ? 0 : 1,
+    })
+  }
 
   let recalcCount = 0
   let recalcTotalMs = 0
@@ -229,33 +280,12 @@ export function analyzeScenarioTrace({
       if (elementCount > recalcMaxElements) recalcMaxElements = elementCount
 
       if (stack.length > 0 && !isHarnessStack(stack) && (durMs >= 1.0 || elementCount >= 20)) {
-        forcedLayoutTotalMs += durMs
-        const top = formatStackFrame(stack[0])
-        const key = `UpdateLayoutTree::${top}`
         const isLocalBlast =
           styleBlastBudget !== null &&
           totalDomNodes > 0 &&
           elementCount >= styleBlastBudget.minElements &&
           elementCount / totalDomNodes >= styleBlastBudget.maxRatio
-        const existing = forcedReflowGroups.get(key)
-        if (existing) {
-          existing.count += 1
-          existing.totalMs = round2(existing.totalMs + durMs)
-          existing.maxMs = round2(Math.max(existing.maxMs, durMs))
-          existing.maxElements = Math.max(existing.maxElements, elementCount)
-          existing.isLocalBlast = existing.isLocalBlast || isLocalBlast
-        } else {
-          forcedReflowGroups.set(key, {
-            eventName: 'UpdateLayoutTree',
-            topFrame: top,
-            stack: stack.slice(0, 4).map(formatStackFrame),
-            count: 1,
-            totalMs: round2(durMs),
-            maxMs: round2(durMs),
-            maxElements: elementCount,
-            isLocalBlast,
-          })
-        }
+        recordForcedReflow({ eventName: 'UpdateLayoutTree', stack, durMs, tsUs: ev.ts, elementCount, isLocalBlast })
       }
 
       if (
@@ -282,33 +312,12 @@ export function analyzeScenarioTrace({
       if (totalObjects > layoutMaxTotalObjects) layoutMaxTotalObjects = totalObjects
 
       if (stack.length > 0 && !isHarnessStack(stack) && (durMs >= 1.0 || dirtyObjects >= 10)) {
-        forcedLayoutTotalMs += durMs
-        const top = formatStackFrame(stack[0])
-        const key = `Layout::${top}`
         const isLocalBlast =
           zeroFullLayoutSet.has(scenario) &&
           totalObjects > 0 &&
           dirtyObjects >= 100 &&
           dirtyObjects / totalObjects >= 0.25
-        const existing = forcedReflowGroups.get(key)
-        if (existing) {
-          existing.count += 1
-          existing.totalMs = round2(existing.totalMs + durMs)
-          existing.maxMs = round2(Math.max(existing.maxMs, durMs))
-          existing.maxDirtyObjects = Math.max(existing.maxDirtyObjects ?? 0, dirtyObjects)
-          existing.isLocalBlast = existing.isLocalBlast || isLocalBlast
-        } else {
-          forcedReflowGroups.set(key, {
-            eventName: 'Layout',
-            topFrame: top,
-            stack: stack.slice(0, 4).map(formatStackFrame),
-            count: 1,
-            totalMs: round2(durMs),
-            maxMs: round2(durMs),
-            maxDirtyObjects: dirtyObjects,
-            isLocalBlast,
-          })
-        }
+        recordForcedReflow({ eventName: 'Layout', stack, durMs, tsUs: ev.ts, dirtyObjects, isLocalBlast })
       }
 
       if (
@@ -361,22 +370,31 @@ export function analyzeScenarioTrace({
         stack: group.stack,
         reason: `JavaScript forced full-tree synchronous ${group.eventName} ${group.count}x (max ${group.maxElements ?? group.maxDirtyObjects} nodes, max ${group.maxMs}ms, total ${group.totalMs}ms) during "${scenario}" from ${group.topFrame}.`,
       })
-    } else if (reflowLoopSet.has(scenario) && group.count >= reflowLoopMinCount) {
-      hazards.push({
-        ruleId: 'runtime-forced-reflow-loop',
-        category: 'forced-reflow',
-        severity: 'error',
-        scenario,
-        eventName: group.eventName,
-        count: group.count,
-        totalMs: group.totalMs,
-        maxMs: group.maxMs,
-        maxElements: group.maxElements ?? null,
-        maxDirtyObjects: group.maxDirtyObjects ?? null,
-        topFrame: group.topFrame,
-        stack: group.stack,
-        reason: `JavaScript forced synchronous ${group.eventName} ${group.count}x in a loop (max ${group.maxMs}ms, total ${group.totalMs}ms) during "${scenario}" from ${group.topFrame} — per-row/per-frame layout thrashing.`,
-      })
+    } else if (reflowLoopSet.has(scenario)) {
+      const burstCount = maxForcedReflowBurstCount(
+        group.timestampsUs,
+        group.untimestampedCount,
+        reflowLoopWindowUs,
+      )
+      if (burstCount >= reflowLoopMinCount) {
+        hazards.push({
+          ruleId: 'runtime-forced-reflow-loop',
+          category: 'forced-reflow',
+          severity: 'error',
+          scenario,
+          eventName: group.eventName,
+          count: group.count,
+          burstCount,
+          burstWindowMs: reflowLoopWindowMs,
+          totalMs: group.totalMs,
+          maxMs: group.maxMs,
+          maxElements: group.maxElements ?? null,
+          maxDirtyObjects: group.maxDirtyObjects ?? null,
+          topFrame: group.topFrame,
+          stack: group.stack,
+          reason: `JavaScript forced synchronous ${group.eventName} ${burstCount}x within <=${reflowLoopWindowMs}ms (${group.count}x total, max ${group.maxMs}ms, total ${group.totalMs}ms) during "${scenario}" from ${group.topFrame} — per-row/per-frame layout thrashing.`,
+        })
+      }
     }
   }
 

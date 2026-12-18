@@ -1323,6 +1323,7 @@ describe("Turbo CI execution", () => {
     const shaOld = "0".repeat(40)
     const shaNew = "f".repeat(40)
     const hash64 = "a".repeat(64)
+    const hash64New = "b".repeat(64)
     const samplePayload = JSON.stringify({
       actions_caches: [
         { id: 1, size_in_bytes: 1100, created_at: "2026-12-16T18:00:00Z", key: `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.27.7-${shaOld}-100-1` },
@@ -1347,7 +1348,9 @@ describe("Turbo CI execution", () => {
         { id: 20, size_in_bytes: 2, created_at: "2026-12-16T19:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaNew}` },
         { id: 21, size_in_bytes: 559, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-x86_64-unknown-linux-gnu-build-unix-Linux-x64-0c0b627b-f6e541c8" },
         { id: 22, size_in_bytes: 410, created_at: "2026-12-16T17:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64}` },
+        { id: 27, size_in_bytes: 412, created_at: "2026-12-16T19:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64New}` },
         { id: 23, size_in_bytes: 506, created_at: "2026-12-16T17:00:00Z", key: `node-cache-Linux-x64-pnpm-${hash64}` },
+        { id: 28, size_in_bytes: 508, created_at: "2026-12-16T19:00:00Z", key: `node-cache-Linux-x64-pnpm-${hash64New}` },
         { id: 24, size_in_bytes: 307, created_at: "2026-12-16T17:00:00Z", key: "playwright-chromium-Linux-X64-1.65.1" },
         { id: 25, size_in_bytes: 10, created_at: "2026-12-16T17:00:00Z", key: `d1-migrated-v1-Linux-X64-${hash64}` },
         { id: 26, size_in_bytes: 1, created_at: "2026-12-16T17:00:00Z", key: `ui-perf-seed-v2-Linux-X64-${hash64}` },
@@ -1362,7 +1365,7 @@ describe("Turbo CI execution", () => {
       .filter(Boolean)
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
-    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 15, 17, 19])
+    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 15, 17, 19, 22, 23])
   })
 
   it("keeps staging-*.yml workflows strictly workflow_dispatch-only using real YAML parsing", () => {

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   analyzeScenarioTrace,
+  DEFAULT_FORCED_REFLOW_LOOP_WINDOW_MS,
   isTimingOnlyFailure,
   LOAF_FORCED_LAYOUT_ERROR_MS,
   LOAF_FORCED_LAYOUT_WARN_MS,
@@ -464,4 +465,64 @@ test('enforces tighter switchLoafInpWarnMs / switchLoafInpErrorMs only on switch
     loafEntries: [{ duration: 182.9, blockingDuration: 132.9, scripts: [] }],
   })
   assert.equal(nonSwitchOk.hazards.length, 0)
+})
+
+test('evaluates runtime-forced-reflow-loop within a <=50ms burst window while preserving total forced-layout budget', () => {
+  assert.equal(DEFAULT_FORCED_REFLOW_LOOP_WINDOW_MS, 50)
+  const opts = {
+    forcedReflowLoopScenarios: ['message_list_scroll'],
+    forcedReflowLoopMinCount: 6,
+    forcedLayoutTotalMaxMs: 42,
+  }
+  const makeScrollLayout = (tsUs, durUs = 400) => ({
+    ph: 'X',
+    name: 'Layout',
+    ts: tsUs,
+    dur: durUs,
+    args: {
+      beginData: {
+        dirtyObjects: 40,
+        totalObjects: 1200,
+        stackTrace: [
+          { functionName: 'measureRow', url: 'http://localhost:3000/_next/static/chunks/virt.js', lineNumber: 42, columnNumber: 8 },
+        ],
+      },
+    },
+  })
+
+  const spacedScroll = analyzeScenarioTrace({
+    scenario: 'message_list_scroll',
+    totalDomNodes: 1300,
+    options: opts,
+    traceEvents: Array.from({ length: 16 }, (_, i) => makeScrollLayout(1_000_000 + i * 60_000, 400)),
+  })
+  assert.equal(spacedScroll.hazards.length, 0)
+  assert.equal(spacedScroll.forcedReflowDiagnostics[0].count, 16)
+
+  const burstLoop = analyzeScenarioTrace({
+    scenario: 'message_list_scroll',
+    totalDomNodes: 1300,
+    options: opts,
+    traceEvents: [
+      makeScrollLayout(1_000_000, 400),
+      ...Array.from({ length: 6 }, (_, i) => makeScrollLayout(2_000_000 + i * 4_000, 400)),
+      makeScrollLayout(3_000_000, 400),
+    ],
+  })
+  assert.deepEqual(burstLoop.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-forced-reflow-loop', 'error'],
+  ])
+  assert.equal(burstLoop.hazards[0].burstCount, 6)
+  assert.equal(burstLoop.hazards[0].burstWindowMs, 50)
+  assert.equal(burstLoop.hazards[0].count, 8)
+
+  const spacedSlow = analyzeScenarioTrace({
+    scenario: 'message_list_scroll',
+    totalDomNodes: 1300,
+    options: opts,
+    traceEvents: Array.from({ length: 16 }, (_, i) => makeScrollLayout(1_000_000 + i * 60_000, 3_500)),
+  })
+  assert.deepEqual(spacedSlow.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-forced-layout-total-budget', 'error'],
+  ])
 })
