@@ -389,7 +389,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         competitor: "Closed proprietary service operated inside Meta's cloud infrastructure with no self-hosting option.",
       },
       {
-        factor: "Best overall fit",
+        factor: "Best-fit scenario",
         alook: "Developers, startups, agencies, and technical teams collaborating with local coding agents alongside teammates and clients.",
         competitor: "Individuals and solo small-business owners who want a turnkey personal cloud assistant for errands, calendars, and connected SaaS admin.",
       },
@@ -542,7 +542,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         competitor: "MIT open-source software ($0). Self-hosting pays only for VPS ($4 to $25/month) and API tokens; optional Nous Portal cloud plans start at Free, Plus (~$20/month), Super (~$100/month), and Ultra (~$200/month).",
       },
       {
-        factor: "Best overall fit",
+        factor: "Best-fit scenario",
         alook: "Engineering teams, startups, agencies, and builders who want teammates, clients, and multiple local coding CLIs collaborating live in one workspace.",
         competitor: "Solo builders, researchers, and operators who want one autonomous MIT agent with self-improving skills and scheduled background runs.",
       },
@@ -607,8 +607,8 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
     competitorName: "OpenCode",
     competitorMark: "opencode",
     category: "Local & Open-Source",
-    cardSummary: "Shared team and client rooms connecting OpenCode plus 8+ local CLIs vs. a single-developer multi-provider coding CLI.",
-    heroDescription: "OpenCode runs one developer's multi-provider CLI. Alook brings OpenCode, 8+ local agents, and teams into one room.",
+    cardSummary: "Shared team and client rooms connecting 9+ local CLIs (including OpenCode) vs. a single-developer multi-provider coding CLI.",
+    heroDescription: "OpenCode runs one developer's multi-provider CLI. Alook brings 9+ local CLIs (including OpenCode) and teams into one room.",
     metaDescription: "Compare Alook vs OpenCode in 2026: shared team rooms for OpenCode and 8+ local CLIs vs. a solo multi-provider CLI. See pricing, Claude plans, and best fit.",
     keyFactors: ["Works with OpenCode", "Teammates join free", "Zero token markup"],
     visualCompare: {
@@ -690,7 +690,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         competitor: "MIT open-source CLI ($0). Optional paid tiers: Go ($10/month), Go Plus ($40/month), and Go Teams ($20/member/month), or pay-as-you-go API keys and free local Ollama.",
       },
       {
-        factor: "Best overall fit",
+        factor: "Best-fit scenario",
         alook: "Startups, engineering teams, and agencies bringing OpenCode, Claude Code, Codex, teammates, and external clients into one live workspace.",
         competitor: "Solo developers who want an MIT open-source coding CLI with fast mid-thread model switching across providers.",
       },
@@ -839,7 +839,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         competitor: "Proprietary closed source. Requires paid Claude Pro ($20/month), Max ($100/month), Ultra ($200/month), or Team ($20 to $25/seat/month) and Enterprise tiers.",
       },
       {
-        factor: "Best overall fit",
+        factor: "Best-fit scenario",
         alook: "Developers, startups, agencies, and cross-functional teams combining local coding agents, teammates, and external clients in one open workspace.",
         competitor: "Individuals on macOS or Windows who want a turnkey, no-terminal Claude Desktop workflow for documents, decks, and connected SaaS files.",
       },
