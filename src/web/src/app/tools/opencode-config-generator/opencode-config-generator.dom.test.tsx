@@ -70,6 +70,14 @@ describe("OpenCodeConfigGeneratorPage", () => {
     expect(screen.getByTestId("opencode-merge-preview").textContent).toContain('"openai/gpt-5.2-codex"')
 
     for (const faq of OPENCODE_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
+    const windowsPathCode = Array.from(container.querySelectorAll("code")).find(
+      (node) => node.textContent === "%USERPROFILE%\\.config\\opencode\\opencode.json",
+    )
+    expect(windowsPathCode).toBeDefined()
+    const editorialWrapper = windowsPathCode?.closest("div")
+    expect(editorialWrapper).toHaveClass("wrap-anywhere", "[&_code]:wrap-anywhere")
+    const footnote = container.querySelector("#opencode-locations-heading")?.closest("section")?.querySelector("p.mt-4")
+    expect(footnote).toHaveClass("wrap-anywhere", "[&_code]:wrap-anywhere")
     const exploreRow = screen.getByText(/Explore more tools/i).parentElement
     expect(exploreRow?.textContent).not.toContain("·")
 

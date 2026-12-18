@@ -4,7 +4,13 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
-import { BLOG_CODE_LIGHT_BG, TECHNOSTALGIA_LIGHT_SHIKI_THEME, createBlogMdxOptions } from "./mdx-options.mts";
+import {
+  BLOG_CODE_DARK_BG,
+  BLOG_CODE_LIGHT_BG,
+  TECHNOSTALGIA_DARK_SHIKI_THEME,
+  TECHNOSTALGIA_LIGHT_SHIKI_THEME,
+  createBlogMdxOptions,
+} from "./mdx-options.mts";
 
 const OPAQUE_HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -62,8 +68,8 @@ describe("createBlogMdxOptions remark-gfm singleTilde policy", () => {
   });
 });
 
-describe("createBlogMdxOptions light Shiki theme WCAG AA contrast", () => {
-  it("uses an opaque Technostalgia light theme with >= 4.5:1 contrast against #EFE7D8 and keeps vitesse-dark", () => {
+describe("createBlogMdxOptions Shiki themes WCAG AA contrast", () => {
+  it("uses opaque Technostalgia light and dark themes with >= 4.5:1 contrast against #EFE7D8 and #161A24", () => {
     const { rehypePlugins } = createBlogMdxOptions();
     const prettyCodeEntry = rehypePlugins.find(
       (entry) => Array.isArray(entry) && entry[0] === "rehype-pretty-code",
@@ -72,34 +78,53 @@ describe("createBlogMdxOptions light Shiki theme WCAG AA contrast", () => {
     if (!Array.isArray(prettyCodeEntry)) return;
 
     const options = prettyCodeEntry[1] as {
-      theme: { light: typeof TECHNOSTALGIA_LIGHT_SHIKI_THEME; dark: string };
+      theme: {
+        light: typeof TECHNOSTALGIA_LIGHT_SHIKI_THEME;
+        dark: typeof TECHNOSTALGIA_DARK_SHIKI_THEME;
+      };
       keepBackground: boolean;
     };
     expect(options.keepBackground).toBe(false);
-    expect(options.theme.dark).toBe("vitesse-dark");
 
-    const lightTheme = options.theme.light;
-    expect(lightTheme.name).toBe("technostalgia-light");
-    expect(lightTheme.type).toBe("light");
+    const themes = [
+      {
+        theme: options.theme.light,
+        expectedName: "technostalgia-light",
+        expectedType: "light",
+        bg: BLOG_CODE_LIGHT_BG,
+      },
+      {
+        theme: options.theme.dark,
+        expectedName: "technostalgia-dark",
+        expectedType: "dark",
+        bg: BLOG_CODE_DARK_BG,
+      },
+    ] as const;
 
-    const colorsToCheck: Array<{ label: string; hex: string }> = [
-      { label: "fg", hex: lightTheme.fg },
-      { label: "editor.foreground", hex: lightTheme.colors["editor.foreground"] ?? "" },
-      ...lightTheme.tokenColors
-        .filter((rule) => rule.settings.foreground !== undefined)
-        .map((rule) => ({
-          label: Array.isArray(rule.scope) ? rule.scope.join(", ") : rule.scope,
-          hex: rule.settings.foreground!,
-        })),
-    ];
+    for (const { theme, expectedName, expectedType, bg } of themes) {
+      expect(theme.name).toBe(expectedName);
+      expect(theme.type).toBe(expectedType);
+      expect(theme.bg).toBe(bg);
 
-    expect(colorsToCheck.length).toBeGreaterThan(10);
-    for (const { label, hex } of colorsToCheck) {
-      expect(hex, `${label} must be an opaque 6-digit hex color`).toMatch(OPAQUE_HEX_RE);
-      expect(
-        contrastRatio(hex, BLOG_CODE_LIGHT_BG),
-        `${label} (${hex}) contrast against ${BLOG_CODE_LIGHT_BG} must be >= 4.5:1`,
-      ).toBeGreaterThanOrEqual(4.5);
+      const colorsToCheck: Array<{ label: string; hex: string }> = [
+        { label: "fg", hex: theme.fg },
+        { label: "editor.foreground", hex: theme.colors["editor.foreground"] ?? "" },
+        ...theme.tokenColors
+          .filter((rule) => rule.settings.foreground !== undefined)
+          .map((rule) => ({
+            label: Array.isArray(rule.scope) ? rule.scope.join(", ") : rule.scope,
+            hex: rule.settings.foreground!,
+          })),
+      ];
+
+      expect(colorsToCheck.length).toBeGreaterThan(10);
+      for (const { label, hex } of colorsToCheck) {
+        expect(hex, `${expectedName} ${label} must be an opaque 6-digit hex color`).toMatch(OPAQUE_HEX_RE);
+        expect(
+          contrastRatio(hex, bg),
+          `${expectedName} ${label} (${hex}) contrast against ${bg} must be >= 4.5:1`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 });

@@ -81,10 +81,10 @@ export function ClaudeGuardrailsWorkbench() {
                     <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-xs font-semibold text-muted-foreground" aria-hidden="true">$</span>
                     <Input id="guardrail-sim-input" value={simInput} onChange={(e) => setSimInput(e.target.value)} placeholder="git push --force origin main" className="h-9.5 pl-7 font-mono text-xs" />
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground">
                     <span>Try:</span>
                     {SIMULATOR_SAMPLES.map((cmd) => (
-                      <button key={cmd} type="button" onClick={() => setSimInput(cmd)} className={`rounded-sm font-mono text-xs underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${simInput === cmd ? "font-semibold text-foreground underline" : ""}`}>
+                      <button key={cmd} type="button" onClick={() => setSimInput(cmd)} className={`inline-flex min-h-6 items-center rounded-sm px-1.5 py-0.5 font-mono text-xs underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${simInput === cmd ? "font-semibold text-foreground underline" : ""}`}>
                         {cmd}
                       </button>
                     ))}
@@ -120,7 +120,7 @@ export function ClaudeGuardrailsWorkbench() {
                 {config[activeBucket].map((rule) => (
                   <span key={rule} className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-mono text-xs">
                     <span className="break-all">{rule}</span>
-                    <IconButton type="button" variant="ghost" size="icon-xs" tooltip={`Remove ${rule} from ${activeBucket}`} onClick={() => updateConfig((p) => ({ ...p, [activeBucket]: p[activeBucket].filter((r) => r !== rule) }))} className="size-5 text-muted-foreground hover:text-foreground"><X className="size-3" aria-hidden="true" /></IconButton>
+                    <IconButton type="button" variant="ghost" size="icon-xs" tooltip={`Remove ${rule} from ${activeBucket}`} onClick={() => updateConfig((p) => ({ ...p, [activeBucket]: p[activeBucket].filter((r) => r !== rule) }))} className="size-6 text-muted-foreground hover:text-foreground"><X className="size-3" aria-hidden="true" /></IconButton>
                   </span>
                 ))}
               </div>
