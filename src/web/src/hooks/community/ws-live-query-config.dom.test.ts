@@ -6,6 +6,7 @@ import { renderHook, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { communityKeys } from "@/lib/query-keys"
+import { ApiError } from "@/lib/errors"
 import { useChannelPresence, useInvites, usePresence } from "./use-server-panels"
 import { useServer, useServers } from "./use-servers"
 import { useServerMembers } from "./use-server-members"
@@ -50,7 +51,13 @@ describe("Native WS-live query options", () => {
       } else {
         expect(staleTime).toBe(_name === "server detail" || _name === "server rail" ? 30_000 : Infinity)
       }
-      expect(options.refetchOnReconnect).toBe(true)
+      expect(typeof options.refetchOnReconnect).toBe("function")
+      const reconnect = options.refetchOnReconnect as (query: typeof resource) => boolean
+      expect(reconnect(resource)).toBe(true)
+      expect(reconnect({ state: { status: "error", error: new ApiError("Service Unavailable", 503) } } as typeof resource)).toBe(true)
+      expect(reconnect({ state: { status: "error", error: new ApiError("Forbidden", 403) } } as typeof resource)).toBe(false)
+      expect(reconnect({ state: { status: "error", error: new ApiError("Not Found", 404) } } as typeof resource)).toBe(false)
+      expect(reconnect({ state: { status: "error", error: new DOMException("Aborted", "AbortError") } } as typeof resource)).toBe(false)
     })
   })
 

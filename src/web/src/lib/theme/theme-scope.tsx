@@ -36,6 +36,7 @@ import {
   createThemeScope,
   type ResolvedThemeScope,
 } from "./pack-contract"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { useEnsureThemePack, useThemePackLoadVersion } from "@/hooks/use-theme-pack-assets"
 
 const SERVER_THEME_MODE_OVERRIDES_STORAGE_KEY = "alook-server-theme-mode-overrides"
@@ -61,6 +62,17 @@ function emitModeOverridesChange() {
 function emitOptOutsChange() {
   for (const listener of optOutListeners) listener()
 }
+
+function resetServerThemeStorageCache() {
+  cachedModeOverridesRaw = CACHE_UNSET
+  cachedModeOverridesValue = EMPTY_MODE_OVERRIDES
+  cachedOptOutsRaw = CACHE_UNSET
+  cachedOptOutsValue = EMPTY_OPT_OUTS
+  emitModeOverridesChange()
+  emitOptOutsChange()
+}
+
+registerAccountStorageResetListener(resetServerThemeStorageCache)
 
 function subscribeServerModeOverrides(listener: () => void) {
   modeOverrideListeners.add(listener)

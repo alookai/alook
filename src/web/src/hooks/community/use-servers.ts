@@ -2,7 +2,7 @@
 import { ServerDirectorySnapshotSchema, getServerDirectoryWindow, type ServerDirectorySnapshot, type ServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { CommunityChannelResourceSchema, CommunityCategoryResourceSchema, serverSchema, type CommunityCategoryResource } from "@alook/shared"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
+import { conversationReadRetryPolicy, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { useSelector } from "@tanstack/react-store"
 
 import {
@@ -148,7 +148,7 @@ export function useServers(): UseQueryResult<string[]> & { servers: NavigationSe
   const queryClient = useQueryClient()
   const structuralGeneration = useCommunityWsStore((state) => `${state.profileViewerId ?? ""}:${state.profileAccountEpoch}:${state.accessEpoch}`)
   const serverAccess = useCommunityWsStore((state) => state.revokedServerIds)
-  const query = useQuery({ ...serversQueryOptions(queryClient), refetchOnReconnect: true })
+  const query = useQuery({ ...serversQueryOptions(queryClient), refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect })
   const servers = useMemo(() => {
     const raw = dbRail?.servers.filter((_server) => !serverAccess.has(_server.id))
     if (!raw) return EMPTY_SERVERS as NavigationServer[]
@@ -302,7 +302,7 @@ export function useServer(
     queryFn,
     enabled,
     staleTime: 30_000,
-    refetchOnReconnect: true,
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     retryOnMount: false,
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey: communityKeys.server(serverId ?? "__none__") }).retry),
     networkMode: "always",

@@ -62,6 +62,37 @@ function walkProductionTs(dir: string, out: string[] = []): string[] {
   return out
 }
 
+function unwrapTsExpression(node: ts.Expression): ts.Expression {
+  let current = node
+  while (
+    ts.isParenthesizedExpression(current)
+    || ts.isAsExpression(current)
+    || ts.isSatisfiesExpression(current)
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
+function findBareRefetchOnReconnectTrue(sf: ts.SourceFile): string[] {
+  const violations: string[] = []
+  function visit(node: ts.Node): void {
+    if (ts.isPropertyAssignment(node)) {
+      const propName = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : null
+      if (propName === "refetchOnReconnect") {
+        const init = unwrapTsExpression(node.initializer)
+        if (init.kind === ts.SyntaxKind.TrueKeyword || (ts.isStringLiteral(init) && init.text === "always")) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
+          violations.push(`refetchOnReconnect: ${init.getText(sf)} at line ${line + 1}`)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return violations
+}
+
 function findRawBrowserClockCalls(sf: ts.SourceFile): string[] {
   const violations: string[] = []
   function visit(node: ts.Node): void {
@@ -158,6 +189,49 @@ describe("work clock-skew static AST contract", () => {
     expect(serverNowParam).toBeDefined()
     expect(serverNowParam!.questionToken).toBeUndefined()
     expect(serverNowParam!.initializer).toBeUndefined()
+  })
+
+  it("forbids bare refetchOnReconnect: true anywhere under hooks/community/** and lib/community/**", () => {
+    const violations: string[] = []
+    for (const dir of ["hooks/community", "lib/community"]) {
+      for (const file of walkProductionTs(path.join(SRC_ROOT, dir))) {
+        for (const hit of findBareRefetchOnReconnectTrue(parseTs(file))) {
+          violations.push(`${file} :: ${hit}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it("rejects bare refetchOnReconnect: true / 'always' in negative fixtures and allows shouldRefetchCommunityQueryOnReconnect", () => {
+    const bad = ts.createSourceFile(
+      "fixture.ts",
+      [
+        "useQuery({ queryKey: ['a'], refetchOnReconnect: true })",
+        "useQuery({ queryKey: ['b'], refetchOnReconnect: (true as const) })",
+        "useQuery({ queryKey: ['c'], 'refetchOnReconnect': 'always' })",
+      ].join("\n"),
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    )
+    expect(findBareRefetchOnReconnectTrue(bad)).toEqual([
+      "refetchOnReconnect: true at line 1",
+      "refetchOnReconnect: true at line 2",
+      "refetchOnReconnect: 'always' at line 3",
+    ])
+
+    const good = ts.createSourceFile(
+      "fixture.ts",
+      [
+        "useQuery({ queryKey: ['a'], refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect })",
+        "useQuery({ queryKey: ['b'], refetchOnReconnect: false })",
+      ].join("\n"),
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    )
+    expect(findBareRefetchOnReconnectTrue(good)).toEqual([])
   })
 })
 

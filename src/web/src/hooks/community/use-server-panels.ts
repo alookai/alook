@@ -1,5 +1,6 @@
 "use client"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
+import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { CommunityInvitesReadSchema, CommunityPresenceReadSchema, type CommunityPresenceRead } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { QueryFunctionContext } from "@tanstack/react-query"
@@ -146,7 +147,7 @@ export function usePresence(
       : (() => Promise.reject(new Error("disabled"))),
     enabled,
     placeholderData: keepPreviousData,
-    refetchOnReconnect: true,
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   return {
     ...query,
@@ -183,7 +184,7 @@ export function useChannelPresence(
     enabled: active,
     subscribed: active,
     placeholderData: keepPreviousData,
-    refetchOnReconnect: true,
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   return {
     ...query,

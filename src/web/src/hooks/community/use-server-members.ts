@@ -7,6 +7,7 @@ import { apiFetch, toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
+import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { beginCommunityProfileSeed, writeCommunityProfilePatches, communityUserProfilePatch, patchProfilePreservingGlobalBot } from "@/lib/community/social/profile-seed"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
@@ -316,7 +317,7 @@ export function useServerMemberBase(serverId: string | null): UseServerMembersBa
     initialPageParam: null as string | null | undefined,
     getNextPageParam: (last) => last.hasMore ? last.cursor : undefined,
     enabled: !!serverId, subscribed: !!serverId,
-    staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: true,
+    staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     structuralSharing: (previous, next) => mergeMemberWindows(queryClient, key, previous, next),
   })
   const projected = useProjectedServerMemberWindow(serverId, infinite.data, !!serverId, infinite)
@@ -383,7 +384,7 @@ export function useServerMemberSearch(serverId: string | null, base: UseServerMe
     initialPageParam: null as string | null | undefined,
     getNextPageParam: (last) => last.hasMore ? last.cursor : undefined,
     enabled: searchReady, subscribed: searchReady,
-    retry: false, staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: true,
+    retry: false, staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     structuralSharing: (previous, next) => mergeMemberWindows(queryClient, searchKey, previous, next),
   })
   useEffect(() => {

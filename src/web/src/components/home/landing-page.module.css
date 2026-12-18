@@ -129,7 +129,7 @@
 }
 
 .heroBackendIncoming {
-  animation: hero-backend-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: hero-backend-in 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .heroBackendOutgoing {
@@ -713,7 +713,7 @@
   grid-template-rows: 1fr auto;
   align-items: start;
   gap: 32px clamp(40px, 6vw, 88px);
-  animation: timeline-in 240ms ease-out both;
+  animation: timeline-in 240ms ease-out backwards;
 }
 
 .timelineRoom {

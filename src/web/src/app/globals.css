@@ -388,11 +388,11 @@
 
 /* ─── Use Cases demo panel ─── */
 .usecase-demo-slide-left {
-  animation: ipod-slide-in-left 0.4s cubic-bezier(0.25, 1, 0.5, 1) both;
+  animation: ipod-slide-in-left 0.4s cubic-bezier(0.25, 1, 0.5, 1) backwards;
 }
 
 .usecase-demo-slide-right {
-  animation: ipod-slide-in-right 0.4s cubic-bezier(0.25, 1, 0.5, 1) both;
+  animation: ipod-slide-in-right 0.4s cubic-bezier(0.25, 1, 0.5, 1) backwards;
 }
 
 @keyframes ipod-slide-in-left {
@@ -2012,7 +2012,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   [data-slot="sheet-content"][data-side="right"][data-open] {
-    animation: alook-sheet-in-right var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+    animation: alook-sheet-in-right var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) backwards;
   }
 
   [data-slot="sheet-content"][data-side="right"][data-closed] {
@@ -2020,7 +2020,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   [data-slot="sheet-content"][data-side="left"][data-open] {
-    animation: alook-sheet-in-left var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+    animation: alook-sheet-in-left var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) backwards;
   }
 
   [data-slot="sheet-content"][data-side="left"][data-closed] {
@@ -2028,7 +2028,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   [data-slot="sheet-content"][data-side="top"][data-open] {
-    animation: alook-sheet-in-top var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+    animation: alook-sheet-in-top var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) backwards;
   }
 
   [data-slot="sheet-content"][data-side="top"][data-closed] {
@@ -2036,7 +2036,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   [data-slot="sheet-content"][data-side="bottom"][data-open] {
-    animation: alook-sheet-in-bottom var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+    animation: alook-sheet-in-bottom var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) backwards;
   }
 
   [data-slot="sheet-content"][data-side="bottom"][data-closed] {
@@ -2089,7 +2089,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 .alook-lightbox-chrome {
-  animation: alook-lightbox-chrome-in 180ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+  animation: alook-lightbox-chrome-in 180ms cubic-bezier(0.22, 1, 0.36, 1) 40ms backwards;
   transition: opacity 140ms ease-out, transform 140ms ease-out;
 }
 
@@ -2100,7 +2100,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-open] {
-  animation: alook-popup-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  animation: alook-popup-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
 }
 
 [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-closed] {
@@ -2109,7 +2109,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 [data-alook-profile-card-popover][data-open] {
-  animation: alook-profile-card-in 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: alook-profile-card-in 300ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
 }
 
 [data-alook-profile-card-popover][data-closed] {

@@ -1,3 +1,4 @@
+import { notifyAccountStorageReset } from "@/lib/account-storage-reset"
 import { clearPendingComposerDrafts } from "./messages/composer-draft"
 import { lastCommunityRouteKey } from "./navigation/last-community-route"
 import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
@@ -5,8 +6,9 @@ import { runWorkPrefsInvalidateHooks } from "./work/work-lifecycle-hooks"
 
 export const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 
-const ACCOUNT_SCOPED_PREFIXES = [
+export const ACCOUNT_SCOPED_PREFIXES = [
   "community:lastChannel:",
+  "community:lastRoute:",
   "community:recentRoutes:",
   "community:collapsedCategories:",
   "community:desktopTabs:",
@@ -16,6 +18,12 @@ const ACCOUNT_SCOPED_PREFIXES = [
   "community:railGentleRemindersDismissed:",
   "c-composer-draft:",
   "alook:work-threads:",
+  "alook:message-block-expanded:v1",
+  "alook:forum-tag:",
+  "alook:daemon-update-check:",
+  "alook:daemon-update-collapsed:",
+  "alook-server-theme-mode-overrides",
+  "alook-server-theme-opt-outs",
 ] as const
 
 function readLocalStorage(): Storage | null {
@@ -54,6 +62,7 @@ export function clearAccountLocalStorage(accountId?: string | null): void {
   }
   resetNavigationMemoryCache()
   runWorkPrefsInvalidateHooks()
+  notifyAccountStorageReset()
 }
 
 export function bindAccountLocalStorageOwner(accountId: string | null): void {
