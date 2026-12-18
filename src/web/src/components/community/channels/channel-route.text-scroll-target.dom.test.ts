@@ -1549,4 +1549,27 @@ describe("ChannelRoute message surface ownership", () => {
     expect(composer).toHaveValue("Survive 640px resize")
     renderer.unmount()
   })
+
+  it("forwards server cold-boot error and retry controls into useChannelMemberViewModel", () => {
+    mockedUseChannelMessageFeed.mockReturnValue(feed())
+    Object.assign(mockRouteModel, {
+      server: null,
+      serverError: true,
+      retryingServer: true,
+      routeLifecycle: "ready",
+      routeHydrated: true,
+      skeletonSubtype: "text",
+    })
+    const renderer = render(
+      React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
+    )
+    expect(mockedUseChannelMemberViewModel).toHaveBeenLastCalledWith(expect.objectContaining({
+      serverId: "server_1",
+      currentServer: null,
+      serverError: true,
+      retryingServer: true,
+      onRetryServer: mockRouteModel.retryServer,
+    }))
+    renderer.unmount()
+  })
 })

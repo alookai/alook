@@ -143,12 +143,16 @@ describe("unresolved metadata terminal error and retry", () => {
 
   it("keeps a qualified target ready while the independent server directory fails", async () => {
     mocks.apiFetch.mockResolvedValue(payload())
-    Object.assign(mocks.server, { server: null, isError: true })
+    Object.assign(mocks.server, { server: null, isError: true, isFetching: false })
     await mount()
     await until(() => current.routeHydrated)
     expect(current.routeLifecycle).toBe("ready")
     expect(current.currentChannelMeta?.parentChannelId).toBe("parent-1")
     expect(mocks.server.refetch).not.toHaveBeenCalled()
+    expect(current.serverError).toBe(true)
+    expect(current.retryingServer).toBe(false)
+    await act(async () => { current.retryServer() })
+    expect(mocks.server.refetch).toHaveBeenCalledExactlyOnceWith({ cancelRefetch: false })
   })
 
   it("waits for the original automatic retries before showing a persistent error", async () => {

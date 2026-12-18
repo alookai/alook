@@ -90,6 +90,9 @@ export function useChannelMemberViewModel({
   channelId,
   channelName,
   currentServer,
+  serverError = false,
+  retryingServer = false,
+  onRetryServer,
   channelInServer,
   currentChannelMeta,
   isChildChannel,
@@ -103,6 +106,9 @@ export function useChannelMemberViewModel({
   channelId: string
   channelName: string
   currentServer: ServerModel
+  serverError?: boolean
+  retryingServer?: boolean
+  onRetryServer?: () => void
   channelInServer: ChannelModel
   currentChannelMeta: ChannelMeta
   isChildChannel: boolean
@@ -379,11 +385,16 @@ export function useChannelMemberViewModel({
     usesParentAccessRoster,
   ])
 
+  const waitingForServer = Boolean(accessAllowed && serverId && !currentServer)
+  const panelWaitingForServer = waitingForServer && !isNotifyUnit
   const retryComposerChannelMembers = useCallback(() => {
     void composerMemberSource.refetch()
   }, [composerMemberSource])
-  const composerMentionCandidates = useMemo<ChannelMentionCandidates | undefined>(
-    () => usesParentAccessRoster
+  const composerMentionCandidates = useMemo<ChannelMentionCandidates | undefined>(() => {
+    if (waitingForServer) {
+      return serverError ? { loading: false, failed: true, retry: onRetryServer } : { loading: true, failed: false }
+    }
+    return usesParentAccessRoster
       ? {
           loading: composerMemberSource.loading,
           failed: composerMemberSource.failed,
@@ -407,8 +418,11 @@ export function useChannelMemberViewModel({
           loadMore: composerMembersHook.loadMore,
           retry: composerMembersHook.refresh,
           search: composerMembersHook.searchMembers,
-        },
-    [
+        }
+  }, [
+      waitingForServer,
+      serverError,
+      onRetryServer,
       usesParentAccessRoster,
       composerMemberSource.loading,
       composerMemberSource.failed,
@@ -513,12 +527,12 @@ export function useChannelMemberViewModel({
   const memberPanelProps = useMemo<ChannelMemberPanelProps>(() => ({
     memberScopeId: `${serverId ?? "dm"}:${channelId}`,
     members: panelMembers,
-    membersLoading: scopedDrawer ? channelMembersHook.loading : panelMembersHook.loading,
-    membersKnown: scopedDrawer ? channelMembersHook.data !== undefined : panelMembersHook.displayReady,
+    membersLoading: panelWaitingForServer ? !serverError : scopedDrawer ? channelMembersHook.loading : panelMembersHook.loading,
+    membersKnown: panelWaitingForServer ? false : scopedDrawer ? channelMembersHook.data !== undefined : panelMembersHook.displayReady,
     memberActionsEnabled: scopedDrawer ? channelMembersHook.observed : panelMembersHook.observed,
-    membersFailed: scopedDrawer ? channelMembersHook.failed || channelMembersHook.isError : panelMembersHook.failed || panelMembersHook.refreshFailed,
-    membersRefreshing: scopedDrawer ? channelMembersHook.isFetching : panelMembersHook.refreshing,
-    onRetryMembers: scopedDrawer ? retryScopedMembers : panelMembersHook.refresh,
+    membersFailed: panelWaitingForServer ? serverError : scopedDrawer ? channelMembersHook.failed || channelMembersHook.isError : panelMembersHook.failed || panelMembersHook.refreshFailed,
+    membersRefreshing: panelWaitingForServer ? retryingServer : scopedDrawer ? channelMembersHook.isFetching : panelMembersHook.refreshing,
+    onRetryMembers: panelWaitingForServer ? onRetryServer : scopedDrawer ? retryScopedMembers : panelMembersHook.refresh,
     membersLoadingMore: scopedDrawer ? Boolean(channelMembersHook.loadingMore) : panelMembersHook.loadingMore,
     membersHasMore: scopedDrawer ? Boolean(channelMembersHook.hasMore) : panelMembersHook.hasMore,
     onLoadMoreMembers: scopedDrawer ? channelMembersHook.loadMore : panelMembersHook.loadMore,
@@ -557,12 +571,16 @@ export function useChannelMemberViewModel({
     currentUser.id,
     hiddenBotIds,
     onKickMember,
+    onRetryServer,
     onSetRole,
     openManageMembers,
     panelMembers,
+    panelWaitingForServer,
+    retryingServer,
     retryScopedMembers,
     scopedDrawer,
     searchLocalMembers,
+    serverError,
     serverId,
   ])
 
