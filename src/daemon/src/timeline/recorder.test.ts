@@ -834,4 +834,68 @@ describe("createTimelineRecorder session and filesystem safety", () => {
 
     expect(fs.readdirSync(outside)).toEqual([]);
   });
+
+  it("short-circuits fullBarrier without reading day files and resolves multi-day newest-first sessions", () => {
+    const dir = mkDir();
+    const dayOld = new Date("2026-08-27T10:00:00Z");
+    const dayToday = new Date("2026-08-29T10:00:00Z");
+    fs.writeFileSync(
+      path.join(dir, "2026-08-27.jsonl"),
+      JSON.stringify({ session_id: "sess-from-2d-ago", messages: [], agent_responses: [], provider: "claude" }) + "\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, "2026-08-29.jsonl"),
+      JSON.stringify({ system: { type: "commit", time: dayToday.toISOString(), no: 1 } }) + "\n"
+      + JSON.stringify({ session_id: "sess-other-provider", messages: [], agent_responses: [], provider: "codex" }) + "\n",
+    );
+    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: () => dayToday });
+    expect(recorder.resolveResumeSession("a", "claude")).toEqual({
+      kind: "session",
+      sessionId: "sess-from-2d-ago",
+      stalledSessionId: null,
+      fencedSessionId: null,
+    });
+    expect(dayOld.getTime()).toBeLessThan(dayToday.getTime());
+
+    // After forgetSession writes fullBarrier, resume resolves to barrier even if today's file is absent/unreadable
+    recorder.forgetSession("a", "reset_session");
+    fs.unlinkSync(path.join(dir, "2026-08-29.jsonl"));
+    expect(recorder.resolveResumeSession("a", "claude")).toEqual({
+      kind: "barrier",
+      type: "reset_session",
+      forgottenSessionId: null,
+      fencedSessionId: null,
+    });
+  });
+
+  it("decodes multi-byte UTF-8 lines split across the 8 KiB backward chunk boundary losslessly", () => {
+    const dir = mkDir();
+    const dayToday = new Date("2026-08-29T10:00:00Z");
+    const utf8SessionId = `sess-utf8-\u00e9-\u20ac-\ud83d\ude80`;
+    const targetLine = JSON.stringify({
+      session_id: utf8SessionId,
+      messages: [{ from: "gus#1813", text: "\u00e9\u20ac\ud83d\ude80".repeat(600) }],
+      agent_responses: ["ok-\u20ac-\ud83d\ude80".repeat(200)],
+      provider: "claude",
+    }) + "\n";
+    // Pad the tail with another provider so resolveResumeSession MUST decode targetLine across the 8,192-byte chunk split.
+    const tailLine = JSON.stringify({
+      session_id: "sess-other-provider-tail",
+      messages: [{ from: "gus#1813", text: "a".repeat(7_600) }],
+      agent_responses: [],
+      provider: "codex",
+    }) + "\n";
+    const fileContent = targetLine + tailLine;
+    expect(Buffer.byteLength(tailLine, "utf8")).toBeLessThan(8_192);
+    expect(Buffer.byteLength(fileContent, "utf8")).toBeGreaterThan(8_192);
+    fs.writeFileSync(path.join(dir, "2026-08-29.jsonl"), fileContent, "utf8");
+
+    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: () => dayToday });
+    expect(recorder.resolveResumeSession("a", "claude")).toEqual({
+      kind: "session",
+      sessionId: utf8SessionId,
+      stalledSessionId: null,
+      fencedSessionId: null,
+    });
+  });
 });

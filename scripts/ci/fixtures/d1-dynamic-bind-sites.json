@@ -372,6 +372,9 @@
     "key": "src/shared/src/db/queries/community/bot.ts:findWakeCandidates:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot.ts:getBotWakeContexts:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot.ts:publishOwnedBotAvatar:inArray:1"
   },
   {
@@ -735,6 +738,12 @@
     "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:6"
   },
   {
+    "key": "src/shared/src/db/queries/community/member.ts:canBotsReadWakeScope:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:canBotsReadWakeScope:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member.ts:findServerMembersByHandles:inArray:1"
   },
   {
@@ -745,6 +754,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:getMemberships:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:listChannelMemberUserIdsByRelation:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:listServerIdsForUsers:inArray:1"
@@ -763,6 +775,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:buildUnreadMentionScopesAnchorScopedQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mention.ts:listMentionedUserIdsForMessage:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:1"

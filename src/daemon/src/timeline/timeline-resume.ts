@@ -187,64 +187,84 @@ export type ResumeSessionResolution =
     }
   | { kind: "none"; stalledSessionId: string | null; fencedSessionId: string | null };
 
-export function resolveResumableSession(
-  rows: ContextTimelineEntry[],
-  provider?: string,
-): ResumeSessionResolution {
+export interface ResumableSessionScanner {
+  /** Feed one entry in reverse chronological order. Returns true when resolution is final. */
+  feed(entry: ContextTimelineEntry): boolean;
+  finish(): ResumeSessionResolution;
+}
+
+export function createResumableSessionScanner(provider?: string): ResumableSessionScanner {
   let candidateSessionId: string | null = null;
   let recoveryMarkerSeen = false;
   let stalledSessionId: string | null = null;
   let fencedSessionId: string | null = null;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const e = rows[i];
-    if (e.system) {
-      if (e.system.type === "commit") continue;
-      if (e.system.type === "stall_recovery_attempt") {
-        if (!recoveryMarkerSeen) {
-          recoveryMarkerSeen = true;
-          stalledSessionId = e.system.backend_session_id ?? null;
+  let settled: ResumeSessionResolution | null = null;
+
+  const sessionResult = (): ResumeSessionResolution => ({
+    kind: "session",
+    sessionId: candidateSessionId!,
+    stalledSessionId: stalledSessionId === candidateSessionId ? stalledSessionId : null,
+    fencedSessionId,
+  });
+
+  return {
+    feed(e: ContextTimelineEntry): boolean {
+      if (settled !== null) return true;
+      if (e.system) {
+        if (e.system.type === "commit") return false;
+        if (e.system.type === "stall_recovery_attempt") {
+          if (!recoveryMarkerSeen) {
+            recoveryMarkerSeen = true;
+            stalledSessionId = e.system.backend_session_id ?? null;
+          }
+          return false;
         }
-        continue;
+        if (e.system.type === "stall_recovery_clear") {
+          if (!recoveryMarkerSeen) recoveryMarkerSeen = true;
+          return false;
+        }
+        if (e.system.type === "stall_recovery" && fencedSessionId === null) {
+          fencedSessionId = e.system.backend_session_id ?? null;
+        }
+        settled = candidateSessionId !== null
+          ? sessionResult()
+          : {
+              kind: "barrier",
+              type: e.system.type,
+              forgottenSessionId: e.system.backend_session_id ?? null,
+              fencedSessionId,
+            };
+        return true;
       }
-      if (e.system.type === "stall_recovery_clear") {
-        if (!recoveryMarkerSeen) recoveryMarkerSeen = true;
-        continue;
+      if (!e.session_id || (provider && e.provider !== provider)) return false;
+      if (candidateSessionId === null) {
+        candidateSessionId = e.session_id;
+        return false;
       }
-      if (e.system.type === "stall_recovery" && fencedSessionId === null) {
-        fencedSessionId = e.system.backend_session_id ?? null;
+      if (candidateSessionId !== e.session_id) {
+        settled = sessionResult();
+        return true;
       }
-      if (candidateSessionId !== null) {
-        return {
-          kind: "session",
-          sessionId: candidateSessionId,
-          stalledSessionId: stalledSessionId === candidateSessionId ? stalledSessionId : null,
-          fencedSessionId,
-        };
-      }
-      return {
-        kind: "barrier",
-        type: e.system.type,
-        forgottenSessionId: e.system.backend_session_id ?? null,
-        fencedSessionId,
-      };
-    }
-    if (!e.session_id) continue;
-    if (provider && e.provider !== provider) continue;
-    if (candidateSessionId === null) {
-      candidateSessionId = e.session_id;
-      continue;
-    }
-    if (candidateSessionId !== e.session_id) break;
+      return false;
+    },
+    finish(): ResumeSessionResolution {
+      if (settled !== null) return settled;
+      return candidateSessionId !== null
+        ? sessionResult()
+        : { kind: "none", stalledSessionId, fencedSessionId };
+    },
+  };
+}
+
+export function resolveResumableSession(
+  rows: ContextTimelineEntry[],
+  provider?: string,
+): ResumeSessionResolution {
+  const scanner = createResumableSessionScanner(provider);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (scanner.feed(rows[i]!)) break;
   }
-  if (candidateSessionId !== null) {
-    return {
-      kind: "session",
-      sessionId: candidateSessionId,
-      stalledSessionId: stalledSessionId === candidateSessionId ? stalledSessionId : null,
-      fencedSessionId,
-    };
-  }
-  return { kind: "none", stalledSessionId, fencedSessionId };
+  return scanner.finish();
 }
 
 export function findResumableSession(rows: ContextTimelineEntry[], provider?: string): string | null {

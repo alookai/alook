@@ -949,4 +949,44 @@ describe("native model observations", () => {
       })
     } finally { sqlite.close() }
   })
+
+  it("resolves getBotWakeContexts across ready, inactive, unbound, deleted, human, and missing ids", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      await db.insert(user).values([
+        { id: "bot_ready", name: "Ready", email: "r@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1001" },
+        { id: "bot_inactive", name: "Inactive", email: "i@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1002" },
+        { id: "bot_unbound", name: "Unbound", email: "u@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1003" },
+        { id: "bot_deleted", name: "Deleted", email: "d@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1004", deletedAt: "2026-01-02" },
+      ]).run()
+      await db.insert(communityBotBinding).values([
+        { userId: "bot_ready", machineId: "machine_1", runtime: "codex", modelName: "gpt-5", reasoningEffort: "high", runtimeConfigRevision: 3, isActive: true, createdAt: "2026-01-01" },
+        { userId: "bot_inactive", machineId: "machine_1", runtime: "codex", isActive: false, createdAt: "2026-01-01" },
+        { userId: "bot_deleted", machineId: "machine_1", runtime: "codex", isActive: true, createdAt: "2026-01-01" },
+      ]).run()
+
+      expect(await q.getBotWakeContexts(db, [])).toEqual(new Map())
+      const single = await q.getBotWakeContext(db, "bot_ready")
+      expect(single).toMatchObject({
+        state: "ready",
+        botUserId: "bot_ready",
+        machineId: "machine_1",
+        runtime: "codex",
+        modelName: "gpt-5",
+        reasoningEffort: "high",
+        runtimeConfigRevision: 3,
+        ownerUserId: "owner_1",
+      })
+      const batch = await q.getBotWakeContexts(db, [
+        "bot_ready", "bot_inactive", "bot_unbound", "bot_deleted", "owner_1", "ghost", "bot_ready", "",
+      ])
+      expect(batch.get("bot_ready")).toEqual(single)
+      expect(batch.get("bot_inactive")).toEqual({ state: "bot_inactive" })
+      expect(batch.get("bot_unbound")).toEqual({ state: "bot_unbound" })
+      expect(batch.get("bot_deleted")).toEqual({ state: "bot_deleted" })
+      expect(batch.get("owner_1")).toEqual({ state: "bot_missing" })
+      expect(batch.get("ghost")).toEqual({ state: "bot_missing" })
+      expect(batch.has("")).toBe(false)
+    } finally { sqlite.close() }
+  })
 })

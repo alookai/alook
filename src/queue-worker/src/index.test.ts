@@ -488,4 +488,27 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(msgB.retry).toHaveBeenCalledTimes(1)
     expect(msgB.ack).not.toHaveBeenCalled()
   })
+
+  it("shares a botWakeBatchContext across multi-bot wake batches while isolating per-message retry/ack", async () => {
+    const msgA = makeMessage({ ...botWake, botUserId: "bot-a" })
+    const msgB = makeMessage({ ...botWake, botUserId: "bot-b" })
+    mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
+      if (task.botUserId === "bot-b") throw new Error("machine_2 offline 503")
+    })
+
+    await handler.queue(
+      { queue: "alook-queue", messages: [msgA, msgB] } as never,
+      env,
+    )
+
+    expect(mockExecuteQueueTask).toHaveBeenCalledTimes(2)
+    const ctxA = mockExecuteQueueTask.mock.calls[0]?.[4]?.botWakeBatchContext
+    const ctxB = mockExecuteQueueTask.mock.calls[1]?.[4]?.botWakeBatchContext
+    expect(ctxA).toBeDefined()
+    expect(ctxA).toBe(ctxB)
+    expect(msgA.ack).toHaveBeenCalledTimes(1)
+    expect(msgA.retry).not.toHaveBeenCalled()
+    expect(msgB.retry).toHaveBeenCalledTimes(1)
+    expect(msgB.ack).not.toHaveBeenCalled()
+  })
 })

@@ -496,6 +496,26 @@ export async function hasMentionForMessage(
   return rows.length > 0;
 }
 
+export async function listMentionedUserIdsForMessage(
+  db: Database,
+  messageId: string,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return new Set();
+  const rows = await db
+    .selectDistinct({ userId: communityMention.userId })
+    .from(communityMention)
+    .where(
+      and(
+        eq(communityMention.messageId, messageId),
+        eq(communityMention.kind, MENTION_KIND.MENTION),
+        inArray(communityMention.userId, jsonTextSet(db, uniqueIds)),
+      ),
+    );
+  return new Set(rows.map((r) => r.userId));
+}
+
 export async function dismissMentionWithRevision(
   db: Database,
   userId: string,

@@ -271,6 +271,27 @@ export async function buildUnreadWakeCommandFromResolved(input: {
   };
 }
 
+function isPolicyEligible(policy: notificationEligibility.NotificationEligibilityState | undefined): boolean {
+  return Boolean(
+    policy && policy.isReadable && policy.isUnread && policyAllows(policy.currentLevel, policy.hasAttention),
+  );
+}
+
+function resolveWakeSkipReason(
+  canRead: boolean,
+  policy: notificationEligibility.NotificationEligibilityState | undefined,
+  channel: ChannelRef | null,
+): SkipReason | null {
+  if (!canRead) return "forbidden";
+  if (!policy) return "message_missing";
+  if (!policy.isReadable) return "forbidden";
+  if (!policy.isUnread) return "already_read";
+  if (!policyAllows(policy.currentLevel, policy.hasAttention)) {
+    return policy.currentLevel === "nothing" ? "muted" : "mention_only";
+  }
+  return channel ? null : "notice_channel_unresolvable";
+}
+
 async function prepareUnreadWakeCommand(
   db: Database,
   input: { messageId: string; botUserId: string },
@@ -291,57 +312,28 @@ async function prepareUnreadWakeCommand(
 
   const scope = { channelId: msg.channelId };
   const policy = policyByUser.get(input.botUserId);
-  const policyEligible = Boolean(
-    policy
-    && policy.isReadable
-    && policy.isUnread
-    && policyAllows(policy.currentLevel, policy.hasAttention),
-  );
+  const policyEligible = isPolicyEligible(policy);
 
   const [canRead, channel, launchId] = await Promise.all([
     member.canBotReadWakeScope(db, input.botUserId, scope),
-    policyEligible
-      ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId)
-      : Promise.resolve(null),
-    policyEligible
-      ? unreadWakeLaunchId({ botUserId: botCtx.botUserId, messageId: msg.id })
-      : Promise.resolve(""),
+    policyEligible ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId) : Promise.resolve(null),
+    policyEligible ? unreadWakeLaunchId({ botUserId: botCtx.botUserId, messageId: msg.id }) : Promise.resolve(""),
   ]);
 
-  if (!canRead) return { state: "skip", reason: "forbidden" };
-  if (!policy) return { state: "skip", reason: "message_missing" };
-  if (!policy.isReadable) return { state: "skip", reason: "forbidden" };
-  if (!policy.isUnread) return { state: "skip", reason: "already_read" };
-  if (!policyAllows(policy.currentLevel, policy.hasAttention)) {
-    return {
-      state: "skip",
-      reason: policy.currentLevel === "nothing" ? "muted" : "mention_only",
-    };
-  }
-  if (!channel) return { state: "skip", reason: "notice_channel_unresolvable" };
+  const skipReason = resolveWakeSkipReason(canRead, policy, channel);
+  if (skipReason) return { state: "skip", reason: skipReason };
 
   const built = await buildUnreadWakeCommandFromResolved({
-    botUserId: botCtx.botUserId,
-    name: botCtx.name,
-    discriminator: botCtx.discriminator,
-    ownerUserId: botCtx.ownerUserId,
-    machineId: botCtx.machineId,
-    runtime: botCtx.runtime,
-    modelName: botCtx.modelName,
-    reasoningEffort: botCtx.reasoningEffort,
-    runtimeConfigRevision: botCtx.runtimeConfigRevision,
+    ...botCtx,
     messageId: msg.id,
     channelId: scope.channelId,
-    channel,
+    channel: channel!,
     seq: msg.seq,
     authorId: msg.authorId,
     launchId,
   });
 
-  return {
-    state: "ready",
-    ...built,
-  };
+  return { state: "ready", ...built };
 }
 
 const MAX_AUDIT_BROADCAST_EVENTS_PER_POST = 100;
@@ -393,15 +385,55 @@ export async function runWakeTriggerAuditsBatchSafe(
     const senderCache = options?.senderHandleByAuthorId ?? new Map<string, Promise<string | null>>();
     const cacheOptions: WakeAuditOptions = { senderHandleByAuthorId: senderCache };
 
+    const missingAuthorIds = [...new Set(
+      eligible
+        .filter((input) => input.senderHandle === undefined && !senderCache.has(input.authorId))
+        .map((input) => input.authorId),
+    )];
+    if (missingAuthorIds.length > 1) {
+      const bulkAuthorsPromise = getUsersByIds(db, missingAuthorIds).then((rows) => {
+        const byId = new Map<string, string | null>();
+        for (const sender of rows) {
+          byId.set(sender.id, `@${formatHandle(sender.name, sender.discriminator)}`);
+        }
+        return byId;
+      });
+      for (const authorId of missingAuthorIds) {
+        senderCache.set(authorId, bulkAuthorsPromise.then((byId) => byId.get(authorId) ?? null));
+      }
+    }
+
+    const mentionSetByMessage = new Map<string, Promise<Set<string>>>();
+    const listMentionedBatch = Object.prototype.hasOwnProperty.call(mention, "listMentionedUserIdsForMessage")
+      ? mention.listMentionedUserIdsForMessage
+      : undefined;
+    if (typeof listMentionedBatch === "function") {
+      const botsByMessage = new Map<string, string[]>();
+      for (const input of eligible) {
+        if (input.isMention !== undefined) continue;
+        let list = botsByMessage.get(input.messageId);
+        if (!list) { list = []; botsByMessage.set(input.messageId, list); }
+        list.push(input.botUserId);
+      }
+      for (const [messageId, botUserIds] of botsByMessage) {
+        if (botUserIds.length > 1) {
+          mentionSetByMessage.set(messageId, listMentionedBatch(db, messageId, botUserIds));
+        }
+      }
+    }
+
     const resolvedMeta = await Promise.all(
       eligible.map(async (input) => {
+        const batchedMentions = mentionSetByMessage.get(input.messageId);
         const [senderHandleRes, mentionRes] = await Promise.allSettled([
           input.senderHandle !== undefined
             ? Promise.resolve(input.senderHandle)
             : resolveWakeAuditSenderHandle(db, input.authorId, cacheOptions),
           input.isMention !== undefined
             ? Promise.resolve(input.isMention)
-            : mention.hasMentionForMessage(db, input.messageId, input.botUserId),
+            : batchedMentions
+              ? batchedMentions.then((set) => set.has(input.botUserId))
+              : mention.hasMentionForMessage(db, input.messageId, input.botUserId),
         ]);
         if (senderHandleRes.status !== "fulfilled" || !senderHandleRes.value) return null;
         return {
@@ -624,8 +656,196 @@ export type DispatchOneWakeResult =
  * swallows a `buildUnreadWakeCommand`/`sendWakeToMachine` throw (a transient
  * D1/network failure) — it propagates so the caller can retry.
  */
+export interface UnreadWakeBatchContext {
+  dispatch(input: { messageId: string; botUserId: string }): Promise<DispatchOneWakeResult>;
+}
+
 export interface DispatchOneWakeOptions {
   waitUntil?: (promise: Promise<unknown>) => void;
+  batchContext?: UnreadWakeBatchContext;
+}
+
+const WAKE_BATCH_TEXT_ENCODER = new TextEncoder();
+
+function wakeBatchKey(input: { messageId: string; botUserId: string }): string {
+  return `${input.messageId}\0${input.botUserId}`;
+}
+
+function chunkMachineWakeEntries<T extends { command: HostCommand }>(entries: readonly T[]): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let currentBytes = 16;
+  for (const entry of entries) {
+    const cmdBytes = WAKE_BATCH_TEXT_ENCODER.encode(JSON.stringify(entry.command)).byteLength + 1;
+    if (
+      current.length > 0
+      && (current.length >= AGENT_WAKE_BATCH_MAX_COMMANDS
+        || currentBytes + cmdBytes > AGENT_WAKE_BATCH_BODY_MAX_BYTES)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 16;
+    }
+    current.push(entry);
+    currentBytes += cmdBytes;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+export function createUnreadWakeBatchContext(
+  db: Database,
+  env: { WS_DO_WORKER: FetcherLike },
+  inputs: readonly { messageId: string; botUserId: string }[],
+  options?: { waitUntil?: (promise: Promise<unknown>) => void },
+): UnreadWakeBatchContext {
+  const byMessage = new Map<string, string[]>();
+  const allBotIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  for (const input of inputs) {
+    const key = wakeBatchKey(input);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    allBotIds.add(input.botUserId);
+    const bots = byMessage.get(input.messageId);
+    if (bots) bots.push(input.botUserId);
+    else byMessage.set(input.messageId, [input.botUserId]);
+  }
+
+  let runPromise: Promise<Map<string, Promise<DispatchOneWakeResult>>> | null = null;
+
+  const startBatch = (): Promise<Map<string, Promise<DispatchOneWakeResult>>> => {
+    if (runPromise) return runPromise;
+    runPromise = (async () => {
+      const outcomeByKey = new Map<string, Promise<DispatchOneWakeResult>>();
+      const setSkip = (key: string, reason: SkipReason) =>
+        outcomeByKey.set(key, Promise.resolve({ outcome: "skip", reason }));
+
+      const botCtxPromise = bot.getBotWakeContexts(db, [...allBotIds]);
+      type ReadyEntry = { key: string; machineId: string; command: HostCommand; audit: WakeAuditInput };
+      const readyEntries: ReadyEntry[] = [];
+
+      await Promise.all(
+        [...byMessage.entries()].map(async ([messageId, botIds]) => {
+          try {
+            const [botCtxById, msg, policyByUser] = await Promise.all([
+              botCtxPromise,
+              message.getWakeMessageScopeById(db, messageId),
+              notificationEligibility.resolveNotificationEligibilityForUsers(db, botIds, messageId),
+            ]);
+
+            if (!msg || msg.type === "system") {
+              const reason: SkipReason = msg ? "invalid_message_scope" : "message_missing";
+              for (const botUserId of botIds) setSkip(wakeBatchKey({ messageId, botUserId }), reason);
+              return;
+            }
+
+            const activeCandidates: Array<{
+              botUserId: string;
+              botCtx: Extract<bot.BotWakeContext, { state: "ready" }>;
+              policy: notificationEligibility.NotificationEligibilityState | undefined;
+              policyEligible: boolean;
+            }> = [];
+
+            for (const botUserId of botIds) {
+              const key = wakeBatchKey({ messageId, botUserId });
+              if (msg.authorId === botUserId) { setSkip(key, "self_authored"); continue; }
+              const botCtx = botCtxById.get(botUserId) ?? { state: "bot_missing" as const };
+              if (botCtx.state !== "ready") { setSkip(key, botCtx.state); continue; }
+              const policy = policyByUser.get(botUserId);
+              activeCandidates.push({ botUserId, botCtx, policy, policyEligible: isPolicyEligible(policy) });
+            }
+            if (activeCandidates.length === 0) return;
+
+            const scope = { channelId: msg.channelId };
+            const eligibleCandidates = activeCandidates.filter((c) => c.policyEligible);
+            const [canReadByBot, sharedNoticeChannel] = await Promise.all([
+              member.canBotsReadWakeScope(db, activeCandidates.map((c) => c.botUserId), scope),
+              eligibleCandidates.length > 0 ? agentInbox.resolveUnreadNoticeChannel(db, scope) : Promise.resolve(null),
+            ]);
+
+            const dmNoticeByBot = new Map<string, ChannelRef | null>();
+            if (sharedNoticeChannel === null && eligibleCandidates.length > 0) {
+              await Promise.all(
+                eligibleCandidates.map(async (c) => {
+                  if (!canReadByBot.get(c.botUserId)) return;
+                  dmNoticeByBot.set(c.botUserId, await agentInbox.resolveUnreadNoticeChannel(db, scope, c.botUserId));
+                }),
+              );
+            }
+
+            const toBuild: Array<{
+              key: string;
+              botCtx: Extract<bot.BotWakeContext, { state: "ready" }>;
+              channel: ChannelRef;
+            }> = [];
+            for (const { botUserId, botCtx, policy } of activeCandidates) {
+              const key = wakeBatchKey({ messageId, botUserId });
+              const channel = sharedNoticeChannel ?? dmNoticeByBot.get(botUserId) ?? null;
+              const skipReason = resolveWakeSkipReason(Boolean(canReadByBot.get(botUserId)), policy, channel);
+              if (skipReason) setSkip(key, skipReason);
+              else toBuild.push({ key, botCtx, channel: channel! });
+            }
+
+            const builtEntries = await Promise.all(
+              toBuild.map(async ({ key, botCtx, channel }) => ({
+                key,
+                ...(await buildUnreadWakeCommandFromResolved({
+                  ...botCtx,
+                  messageId: msg.id,
+                  channelId: scope.channelId,
+                  channel,
+                  seq: msg.seq,
+                  authorId: msg.authorId,
+                })),
+              })),
+            );
+            readyEntries.push(...builtEntries);
+          } catch (error) {
+            const rejected = Promise.reject<DispatchOneWakeResult>(error);
+            rejected.catch(() => {});
+            for (const botUserId of botIds) outcomeByKey.set(wakeBatchKey({ messageId, botUserId }), rejected);
+          }
+        }),
+      );
+
+      if (readyEntries.length === 0) return outcomeByKey;
+
+      const auditPromise = runWakeTriggerAuditsBatchSafe(db, env, readyEntries.map((e) => e.audit));
+      options?.waitUntil?.(auditPromise);
+
+      const byMachine = new Map<string, ReadyEntry[]>();
+      for (const entry of readyEntries) {
+        const list = byMachine.get(entry.machineId);
+        if (list) list.push(entry);
+        else byMachine.set(entry.machineId, [entry]);
+      }
+
+      for (const [machineId, entries] of byMachine) {
+        for (const chunk of chunkMachineWakeEntries(entries)) {
+          const chunkWakePromise = sendWakeBatchToMachine(env, machineId, chunk.map((e) => e.command))
+            .then(async ({ attempted }): Promise<DispatchOneWakeResult> => {
+              if (!options?.waitUntil) await auditPromise;
+              return attempted ? { outcome: "attempted" } : { outcome: "attempted_nowhere", machineId };
+            });
+          chunkWakePromise.catch(() => {});
+          for (const entry of chunk) outcomeByKey.set(entry.key, chunkWakePromise);
+        }
+      }
+
+      return outcomeByKey;
+    })();
+    return runPromise;
+  };
+
+  return {
+    async dispatch(input) {
+      const key = wakeBatchKey(input);
+      if (!seenKeys.has(key)) return dispatchOneUnreadWake(db, env, input, options);
+      const outcomePromise = (await startBatch()).get(key);
+      return outcomePromise ?? dispatchOneUnreadWake(db, env, input, options);
+    },
+  };
 }
 
 export async function dispatchOneUnreadWake(
@@ -634,6 +854,9 @@ export async function dispatchOneUnreadWake(
   input: { messageId: string; botUserId: string },
   options?: DispatchOneWakeOptions,
 ): Promise<DispatchOneWakeResult> {
+  if (options?.batchContext) {
+    return options.batchContext.dispatch(input);
+  }
   const prepared = await prepareUnreadWakeCommand(db, input);
   if (prepared.state === "skip") return { outcome: "skip", reason: prepared.reason };
 

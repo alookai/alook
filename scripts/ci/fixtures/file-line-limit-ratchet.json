@@ -5,7 +5,7 @@
   "maxLinesByFile": {
     "src/shared/src/community/cli-contract.ts": 1691,
     "src/shared/src/db/queries/community/agent-inbox.ts": 1023,
-    "src/shared/src/db/queries/community/bot.ts": 1401,
+    "src/shared/src/db/queries/community/bot.ts": 1399,
     "src/shared/src/db/queries/community/channel.ts": 2606,
     "src/shared/src/db/queries/community/friendship.ts": 1584,
     "src/shared/src/db/queries/community/message.ts": 1167,

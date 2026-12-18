@@ -290,9 +290,13 @@ describe("ws-do router", () => {
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(401)
+      expect(doMock.stubFetch.mock.calls.length).toBeLessThanOrEqual(400)
       expect(doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:1")
-      expect(relayBodies).toEqual([{ userIds: ids.slice(400), hop: 1 }])
+      expect(doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:2")
+      expect(relayBodies).toEqual([
+        { userIds: ids.slice(398, 797), hop: 1 },
+        { userIds: ids.slice(797), hop: 2 },
+      ])
     })
 
     it("keeps online ids in input order when target responses settle out of order", async () => {

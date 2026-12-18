@@ -11,6 +11,7 @@ import {
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
+import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
@@ -619,4 +620,90 @@ describe("getMemberById", () => {
     expect(result!.userName).toBe("User 2");
     expect(result!.userId).toBe("u_2");
   });
+});
+
+it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all scope types", async () => {
+  const { db, sqlite } = createMigratedDb();
+  try {
+    await db.insert(user).values([
+      { id: "owner_1", name: "Owner1", email: "o1@t.test" },
+      { id: "owner_2", name: "Owner2", email: "o2@t.test" },
+      { id: "bot_a", name: "BotA", email: "ba@t.test", isBot: true, ownerUserId: "owner_1" },
+      { id: "bot_b", name: "BotB", email: "bb@t.test", isBot: true, ownerUserId: "owner_2" },
+      { id: "bot_inactive", name: "BotI", email: "bi@t.test", isBot: true, ownerUserId: "owner_1" },
+      { id: "bot_out", name: "BotO", email: "bo@t.test", isBot: true, ownerUserId: "owner_1" },
+    ]).run();
+    await db.insert(communityMachine).values([
+      { id: "m_1", userId: "owner_1", displayName: "M1", status: "online", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      { id: "m_2", userId: "owner_2", displayName: "M2", status: "online", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+    ]).run();
+    await db.insert(communityBotBinding).values([
+      { userId: "bot_a", machineId: "m_1", runtime: "codex", isActive: true, createdAt: "2026-01-01" },
+      { userId: "bot_b", machineId: "m_2", runtime: "codex", isActive: true, createdAt: "2026-01-01" },
+      { userId: "bot_inactive", machineId: "m_1", runtime: "codex", isActive: false, createdAt: "2026-01-01" },
+    ]).run();
+    await db.insert(communityServer).values({ id: "srv_1", name: "S1", ownerId: "owner_1" }).run();
+    await db.insert(communityServerMember).values([
+      { id: "sm_o1", serverId: "srv_1", userId: "owner_1", role: "owner", hideMyBots: false, allowBotInPrivateWithoutOwner: false },
+      { id: "sm_o2", serverId: "srv_1", userId: "owner_2", role: "member", hideMyBots: true, allowBotInPrivateWithoutOwner: true },
+      { id: "sm_ba", serverId: "srv_1", userId: "bot_a", role: "member" },
+      { id: "sm_bb", serverId: "srv_1", userId: "bot_b", role: "member" },
+      { id: "sm_bi", serverId: "srv_1", userId: "bot_inactive", role: "member" },
+    ]).run();
+    await db.insert(communityCategory).values([
+      { id: "cat_pub", serverId: "srv_1", name: "Public", private: 0 },
+      { id: "cat_priv", serverId: "srv_1", name: "Private", private: 1 },
+    ]).run();
+    await db.insert(communityChannel).values([
+      { id: "dm_1", type: "dm" },
+      { id: "wt_1", type: "work_thread", creatorId: "owner_1" },
+      { id: "gdm_1", type: "group_dm", creatorId: "owner_1" },
+      { id: "gdm_th", type: "thread", parentChannelId: "gdm_1", creatorId: "owner_1" },
+      { id: "ch_pub", serverId: "srv_1", categoryId: "cat_pub", name: "general", type: "text", botDefaultPermission: "none" },
+      { id: "ch_pub_th", serverId: "srv_1", categoryId: "cat_pub", name: "th", type: "thread", parentChannelId: "ch_pub" },
+      { id: "ch_priv", serverId: "srv_1", categoryId: "cat_priv", name: "secret", type: "text", creatorId: "owner_2" },
+    ]).run();
+    await db.insert(communityChannelMember).values([
+      { id: "cm_dm_a", channelId: "dm_1", userId: "bot_a", relation: "access" },
+      { id: "cm_wt_a", channelId: "wt_1", userId: "bot_a", relation: "access" },
+      { id: "cm_wt_b", channelId: "wt_1", userId: "bot_b", relation: "access" },
+      { id: "cm_wt_i", channelId: "wt_1", userId: "bot_inactive", relation: "access" },
+      { id: "cm_gdm_a", channelId: "gdm_1", userId: "bot_a", relation: "access" },
+      { id: "cm_gdm_b", channelId: "gdm_1", userId: "bot_b", relation: "access" },
+      { id: "cm_gdm_th_a", channelId: "gdm_th", userId: "bot_a", relation: "notify" },
+      // ch_pub has botDefaultPermission='none': bot_a gets perm_read override, bot_b is hidden (hideMyBots=true -> treated as non-bot), bot_inactive gets perm_none
+      { id: "cm_pub_a", channelId: "ch_pub", userId: "bot_a", relation: "perm_read" },
+      { id: "cm_pub_i", channelId: "ch_pub", userId: "bot_inactive", relation: "perm_none" },
+      { id: "cm_pub_th_a", channelId: "ch_pub_th", userId: "bot_a", relation: "notify" },
+      // ch_priv: bot_a has access but owner_1 is NOT in ch_priv (unattended bot -> blocked); bot_b has access and owner_2 is creator+allowBotInPrivateWithoutOwner -> allowed
+      { id: "cm_priv_a", channelId: "ch_priv", userId: "bot_a", relation: "access" },
+      { id: "cm_priv_b", channelId: "ch_priv", userId: "bot_b", relation: "access" },
+    ]).run();
+
+    const probeIds = ["bot_a", "bot_b", "bot_inactive", "bot_out"];
+    const cases: Array<[string, Record<string, boolean>]> = [
+      ["dm_1", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
+      ["wt_1", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
+      ["gdm_1", { bot_a: true, bot_b: true, bot_inactive: false, bot_out: false }],
+      ["gdm_th", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
+      ["ch_pub", { bot_a: true, bot_b: true, bot_inactive: false, bot_out: false }],
+      ["ch_pub_th", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
+      ["ch_priv", { bot_a: false, bot_b: true, bot_inactive: false, bot_out: false }],
+      ["missing_ch", { bot_a: false, bot_b: false, bot_inactive: false, bot_out: false }],
+    ];
+
+    for (const [channelId, expected] of cases) {
+      const batched = await memberQueries.canBotsReadWakeScope(db, probeIds, { channelId });
+      expect(Object.fromEntries(batched)).toEqual(expected);
+      for (const uid of probeIds) {
+        expect(await memberQueries.canBotReadWakeScope(db, uid, { channelId })).toBe(expected[uid]);
+      }
+    }
+    // Single-id and empty-id fast paths + work_thread creator access
+    expect(await memberQueries.canBotsReadWakeScope(db, [], { channelId: "dm_1" })).toEqual(new Map());
+    expect(Object.fromEntries(await memberQueries.canBotsReadWakeScope(db, ["bot_a"], { channelId: "dm_1" }))).toEqual({ bot_a: true });
+    expect(Object.fromEntries(await memberQueries.canBotsReadWakeScope(db, ["owner_1", "bot_a"], { channelId: "wt_1" }))).toEqual({ owner_1: true, bot_a: true });
+  } finally {
+    sqlite.close();
+  }
 });

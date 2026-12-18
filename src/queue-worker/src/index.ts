@@ -1,4 +1,5 @@
 import { createLogger, mapWithConcurrency, parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "@alook/shared"
+import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
 import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
@@ -162,7 +163,7 @@ export default {
       return
     }
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
-    const botWakeEntries: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = []
+    const botWakeEntries: Array<{ msg: Message<unknown>; task: Extract<AlookQueueTask, { kind: "bot-wake" }> }> = []
     const otherEntries: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = []
     for (const msg of batch.messages) {
       const parsed = parseQueueTask(msg.body)
@@ -178,10 +179,13 @@ export default {
       }
     }
 
-    const prioritized = [...botWakeEntries, ...otherEntries]
+    const prioritized: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = [...botWakeEntries, ...otherEntries]
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
+    const botWakeBatchContext = botWakeEntries.length > 1
+      ? createUnreadWakeBatchContext(db, env, botWakeEntries.map((e) => e.task), waitUntil ? { waitUntil } : undefined)
+      : undefined
     const mobilePushCounts = new Map<string, number>()
     const mobilePushTasks: MobilePushQueueTaskV1[] = []
     for (const { task } of otherEntries) {
@@ -200,8 +204,13 @@ export default {
         const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
           ? mobilePushBatchContext
           : undefined
-        const opts = waitUntil || batchCtx
-          ? { ...(waitUntil ? { waitUntil } : {}), ...(batchCtx ? { mobilePushBatchContext: batchCtx } : {}) }
+        const wakeCtx = task.kind === "bot-wake" ? botWakeBatchContext : undefined
+        const opts = waitUntil || batchCtx || wakeCtx
+          ? {
+              ...(waitUntil ? { waitUntil } : {}),
+              ...(batchCtx ? { mobilePushBatchContext: batchCtx } : {}),
+              ...(wakeCtx ? { botWakeBatchContext: wakeCtx } : {}),
+            }
           : undefined
         await (opts ? executeQueueTask(db, env, task, undefined, opts) : executeQueueTask(db, env, task))
         msg.ack()

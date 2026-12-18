@@ -4,7 +4,7 @@ import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { createActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe, fanOutBotFollowUnfollowed, fanOutToUsers } from "../../services/fanout"
+import { fanOutBotFollowUnfollowed, fanOutToUsers } from "../../services/fanout"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "../../services/group-dm"
 import { parseBoundedInt } from "../../services/member-dto"
 import { readCommunityMembers } from "../../services/member-read"
@@ -621,8 +621,6 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       db,
       channelId,
     )
-    for (const userId of new Set([...remaining, targetUserId])) {
-      void broadcastToUserSafe(fanoutDeps, userId, event)
-    }
+    void fanOutToUsers(fanoutDeps, [...new Set([...remaining, targetUserId])], event)
     return new Response(null, { status: 204 })
   })
