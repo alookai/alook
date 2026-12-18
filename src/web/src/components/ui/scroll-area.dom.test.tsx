@@ -20,7 +20,9 @@ afterEach(() => {
 
 async function flushFrame() {
   await act(async () => {
-    if (typeof requestAnimationFrame === "function") await new Promise((r) => requestAnimationFrame(() => r(undefined)))
+    if (typeof requestAnimationFrame === "function") {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined))))
+    }
     await new Promise((r) => setTimeout(r, 0))
   })
 }
@@ -521,9 +523,11 @@ describe("ScrollArea", () => {
 
       const flushRafAndPostFrame = async () => {
         await act(async () => {
-          for (const [id, cb] of Array.from(pendingRafs.entries())) {
-            pendingRafs.delete(id)
-            cb(performance.now())
+          while (pendingRafs.size > 0) {
+            for (const [id, cb] of Array.from(pendingRafs.entries())) {
+              pendingRafs.delete(id)
+              cb(performance.now())
+            }
           }
           await new Promise((resolve) => setTimeout(resolve, 0))
         })
@@ -733,10 +737,16 @@ describe("ScrollArea", () => {
     const obsA = observers.find((e) => e.targets.includes(ctA))!
     const obsB = observers.find((e) => e.targets.includes(ctB))!
 
-    // (a) Initial mount and programmatic scrollTop + scroll update overflow edges in one frame (no 96ms idle delay).
+    // (a) Initial mount and programmatic scrollTop + scroll defer past Frame 1 passive commits
+    // and update overflow edges after Frame 2 paint (no 96ms idle delay).
     await act(async () => {
       obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
       obsB.callback([{ contentRect: { width: 200, height: hB } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(18)
+    })
+    expect(readsA).toBe(0)
+    expect(readsB).toBe(0)
+    await act(async () => {
       await vi.advanceTimersByTimeAsync(20)
     })
     expect(rootA!).toHaveAttribute("data-overflow-y-end")
@@ -764,7 +774,8 @@ describe("ScrollArea", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(120) })
     expect(readsA).toBe(1)
 
-    // (c) Hovering flushes a pending idle resize immediately.
+    // (c) Hovering flushes a pending idle resize immediately; subsequent resizes while already
+    // hovering defer across Frame 1 via rAF instead of forcing a 0-frame post-message layout read.
     readsA = 0; hA = 1600
     await act(async () => {
       obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
@@ -772,6 +783,17 @@ describe("ScrollArea", () => {
     })
     expect(readsA).toBe(0)
     await act(async () => { fireEvent.pointerEnter(rootA!, { pointerType: "mouse" }) })
+    expect(readsA).toBe(1)
+
+    readsA = 0; hA = 1800
+    await act(async () => {
+      obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(18)
+    })
+    expect(readsA).toBe(0)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20)
+    })
     expect(readsA).toBe(1)
   })
 })

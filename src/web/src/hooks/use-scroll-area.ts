@@ -417,8 +417,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       return
     }
     const task = getSyncTask()
-    if (hoveringRef.current || dragRef.current !== null) scheduleScrollAreaPostFrameTask(task)
-    else if (!hasMeasuredOnceRef.current) scheduleScrollAreaRafTask(task)
+    if (dragRef.current !== null) scheduleScrollAreaPostFrameTask(task)
+    else if (hoveringRef.current || !hasMeasuredOnceRef.current) scheduleScrollAreaRafTask(task, true)
     else scheduleScrollAreaIdleTask(task)
   }, [getSyncTask, syncThumbPositionNow])
 
@@ -462,7 +462,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     if (typeof ResizeObserver === "undefined" || typeof requestAnimationFrame !== "function") {
       syncThumbPositionNow()
     } else {
-      scheduleScrollAreaRafTask(getSyncTask(), Boolean(event?.isTrusted))
+      scheduleScrollAreaRafTask(getSyncTask(), Boolean(event?.isTrusted) || !hasMeasuredOnceRef.current)
     }
     setScrolling(true)
     clearScrollTimer()

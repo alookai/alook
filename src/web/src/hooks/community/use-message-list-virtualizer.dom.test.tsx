@@ -148,6 +148,12 @@ function mockRowOffsetHeight(getter: (el: HTMLElement, key: string | null, prev:
   }
 }
 
+async function flushPostPaintTimer() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
 function installMockRaf() {
   const callbacks = new Map<number, FrameRequestCallback>()
   let nextId = 1
@@ -728,7 +734,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     targetedView.unmount()
   })
 
-  it("seeds warm observeRect without synchronous clientWidth/clientHeight reads and updates from ResizeObserver contentRect", () => {
+  it("seeds warm observeRect without synchronous clientWidth/clientHeight reads and updates from ResizeObserver contentRect", async () => {
     const scopeKey = "test:warm-observe-rect"
     recordObservedScrollRect(scopeKey, 446, 700)
     const stableItems = makeInitialItems(false)
@@ -765,11 +771,15 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(scrollerClientWidthReads).toBe(0)
 
       const scroller = view.getByTestId("scroller")
-      // On Frame 1, warm virtualizer defers attaching scrollElement until rAF
-      // so `_willUpdate()` skips synchronous scrollTop / scrollHeight reads.
+      // Warm virtualizer defers attaching scrollElement into Frame 1's clean
+      // post-paint valley (1 rAF + macrotask) before Frame 2 overscan expands.
       expect(findResizeObserver(scroller)).toBeUndefined()
 
       raf.flushBatch()
+      expect(scrollerClientWidthReads).toBe(0)
+      expect(findResizeObserver(scroller)).toBeUndefined()
+
+      await flushPostPaintTimer()
       expect(scrollerClientWidthReads).toBe(0)
 
       const observerRecord = findResizeObserver(scroller)
@@ -787,6 +797,12 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const cancelledView = render(renderHarness())
       cancelledView.unmount()
       expect(raf.cancelSpy).toHaveBeenCalled()
+
+      // Unmounting between rAF and post-paint timer cancels the timer cleanly.
+      const timerCancelView = render(renderHarness())
+      raf.flushBatch()
+      timerCancelView.unmount()
+      await flushPostPaintTimer()
     } finally {
       raf.restore()
     }
@@ -887,7 +903,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     view.unmount()
   })
 
-  it("does not drop warm tail rows on deferred scroll attach while initial tail entry is still pending", () => {
+  it("does not drop warm tail rows on deferred scroll attach while initial tail entry is still pending", async () => {
     const scopeKey = "test:warm-tail-pending-guard"
     const manyItems = makeMessageItems("guard", 40)
     seedWarmScope(scopeKey, manyItems, 446, 700, 100)
@@ -911,8 +927,9 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
       expect(view.container.querySelector('[data-index="0"]')).toBeNull()
 
-      // Flush deferred rAF while scroller.scrollTop is still 0 and initial tail entry is pending.
+      // Flush Frame 1 rAF + post-paint attach while scroller.scrollTop is still 0 and initial tail entry is pending.
       raf.flushBatch()
+      await flushPostPaintTimer()
 
       // Tail rows must stay mounted instead of flashing back to index 0.
       expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
@@ -1581,6 +1598,293 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
       view.unmount()
       scroller.remove()
+    }
+  })
+
+  it("reads settled post-commit row heights on width resize instead of stale pre-commit ResizeObserver heights", () => {
+    const scopeKey = "test:post-commit-resize-no-overlap"
+    const items = makeInitialItems(false)
+    scrollerSize = { width: 1120, height: 700 }
+    for (const item of items) {
+      rowHeightByKey.set(item.key, 80)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 80, 1120)
+    }
+    recordObservedScrollRect(scopeKey, 1120, 700)
+
+    // Simulate a responsive/theme transition where row heights are still stale (80px)
+    // when scroller ResizeObserver fires, then grow (+22px wrapped line) once React commits
+    // the new viewportWidthBucket before useLayoutEffect runs.
+    let widthCommitted = false
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key, prev) => {
+      if (key) return widthCommitted ? 102 : 80
+      return prev()
+    })
+
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={createMockScrollBridgeControl()}
+        deferWarmScrollAttach={false}
+      />,
+    )
+    try {
+      const scroller = view.getByTestId("scroller")
+      const scrollerRo = findResizeObserver(scroller)
+      expect(scrollerRo).toBeDefined()
+
+      // Inside scroller ResizeObserver, height is still 80px; row heights settle to 102px
+      // before React flushes commit/useLayoutEffect.
+      act(() => {
+        scrollerSize = { width: 390, height: 700 }
+        scrollerRo!.callback(
+          [{ target: scroller, contentRect: { width: 390, height: 700 } } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+        widthCommitted = true
+      })
+
+      const rows = Array.from(view.container.querySelectorAll<HTMLElement>("[data-index]"))
+        .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+      expect(rows.length).toBe(items.length)
+      for (let i = 1; i < rows.length; i += 1) {
+        const prevTop = parsePx(rows[i - 1]!.style.top)
+        const nextTop = parsePx(rows[i]!.style.top)
+        expect(nextTop).toBeGreaterThanOrEqual(prevTop + 102)
+      }
+      expect(getCachedItemSize(scopeKey, resolveItemCacheKey(items[0]!)!, 390)).toBe(102)
+    } finally {
+      view.unmount()
+      restoreOffsetHeight()
+    }
+  })
+
+  it("avoids synchronous scrollTop and offsetHeight forced layouts on warm mount, overscan expansion, and -240px upward scroll", async () => {
+    const scopeKey = "test:zero-sync-layout-warm-and-upward-scroll"
+    const items = makeMessageItems("perf", 40)
+    const prevInnerWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 })
+    // Seed exact viewport rect and cached tail rows (35..39), leaving upper rows (0..34) uncached
+    // to mirror warm channel switches, thread toggles, and upward wheel scrolling.
+    recordObservedScrollRect(scopeKey, 640, 700)
+    for (let i = 35; i < items.length; i += 1) {
+      rowHeightByKey.set(items[i]!.key, 90)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(items[i]!)!, 90, 640)
+    }
+    for (let i = 0; i < 35; i += 1) {
+      rowHeightByKey.set(items[i]!.key, 110)
+    }
+
+    let scrollTopReads = 0
+    let offsetHeightReads = 0
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key, prev) => {
+      if (key) {
+        offsetHeightReads += 1
+        return rowHeightByKey.get(key) ?? 110
+      }
+      return prev()
+    })
+
+    let currentScrollTop = 0
+    const setupCountingScroller = (node: HTMLDivElement) => {
+      installScrollerMetrics(node)
+      Object.defineProperty(node, "scrollTop", {
+        configurable: true,
+        get: () => {
+          scrollTopReads += 1
+          return currentScrollTop
+        },
+        set: (value: number) => {
+          currentScrollTop = value
+        },
+      })
+    }
+
+    const control = createMockScrollBridgeControl()
+    let mode: "following" | "detached" = "following"
+    vi.mocked(control.getMode).mockImplementation(() => mode)
+    const raf = installMockRaf()
+
+    try {
+      const view = render(
+        <VirtualListHarness
+          items={items}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          setupScroller={setupCountingScroller}
+        />,
+      )
+      // Frame 0 warm mount: zero synchronous scrollTop or offsetHeight reads.
+      expect(scrollTopReads).toBe(0)
+      expect(offsetHeightReads).toBe(0)
+
+      // Frame 1 rAF + post-paint macrotask attaches scrollElement cleanly before Frame 2 overscan expands.
+      raf.flushBatch()
+      expect(scrollTopReads).toBe(0)
+      expect(offsetHeightReads).toBe(0)
+      await flushPostPaintTimer()
+      expect(offsetHeightReads).toBe(0)
+
+      // Frame 2 rAF expands warm overscan above viewport without sync offsetHeight reads.
+      raf.flushBatch()
+      expect(offsetHeightReads).toBe(0)
+
+      // Simulate -240px upward wheel steps from tail while detached: newly exposed offscreen rows
+      // inside [scrollOffset - 260, scrollOffset] must NOT trigger synchronous offsetHeight reads.
+      const scroller = view.getByTestId("scroller")
+      mode = "detached"
+      currentScrollTop = 2400
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      offsetHeightReads = 0
+      for (let step = 1; step <= 4; step += 1) {
+        currentScrollTop = 2400 - step * 240
+        act(() => {
+          scroller.dispatchEvent(new Event("scroll"))
+        })
+      }
+      expect(offsetHeightReads).toBe(0)
+
+      // ResizeObserver settles exact uncached row height into heightCache cleanly.
+      const sampleRow = view.container.querySelector<HTMLElement>('[data-index="20"]')
+      expect(sampleRow).not.toBeNull()
+      const rowRo = findResizeObserver(sampleRow!)
+      expect(rowRo).toBeDefined()
+      triggerResizeEntry(rowRo!, { target: sampleRow!, borderBoxSize: [{ blockSize: 110, inlineSize: 640 }] })
+      expect(getCachedItemSize(scopeKey, resolveItemCacheKey(items[20]!)!, 640)).toBe(110)
+
+      view.unmount()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
+      raf.restore()
+      restoreOffsetHeight()
+    }
+  })
+
+  it("defers _elementMaxScrollOffset (scrollHeight) past overscan and Frame 1 passive commits on thread toggle open and parent return", async () => {
+    const prevInnerWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 })
+    const raf = installMockRaf()
+    try {
+      // (a) Thread panel open: exact observed rect, uncached tail (shouldDeferWarmOverscan === false).
+      // Must wait 2 rAFs + post-paint macrotask before attaching scrollElement and reading scrollHeight.
+      const threadScope = "test:thread-toggle-open-uncached"
+      const threadItems = makeMessageItems("thread", 15)
+      recordObservedScrollRect(threadScope, 900, 700)
+      let scrollHeightReads = 0
+      const setupHeightCountingScroller = (node: HTMLDivElement) => {
+        installScrollerMetrics(node)
+        Object.defineProperty(node, "scrollHeight", {
+          configurable: true,
+          get: () => {
+            scrollHeightReads += 1
+            return 2400
+          },
+        })
+      }
+
+      const renderTracked = (
+        items: FlatItem[],
+        scopeKey: string,
+        bridgeProxy?: ReturnType<typeof createVirtualizerBridgeProxy>,
+      ) => {
+        scrollHeightReads = 0
+        const control = createMockScrollBridgeControl()
+        const buildElement = (nextItems: FlatItem[]) => (
+          <VirtualListHarness
+            items={nextItems}
+            scopeKey={scopeKey}
+            scrollBridgeControl={control}
+            bridgeProxy={bridgeProxy}
+            setupScroller={setupHeightCountingScroller}
+          />
+        )
+        const view = render(buildElement(items))
+        return { view, rerenderItems: (nextItems: FlatItem[]) => view.rerender(buildElement(nextItems)) }
+      }
+
+      const { view: threadView, rerenderItems: rerenderThreadItems } = renderTracked(threadItems, threadScope)
+      expect(scrollHeightReads).toBe(0)
+      raf.flushBatch()
+      await flushPostPaintTimer()
+      expect(scrollHeightReads).toBe(0)
+      raf.flushBatch()
+      expect(scrollHeightReads).toBe(0)
+      await flushPostPaintTimer()
+      expect(scrollHeightReads).toBeGreaterThan(0)
+
+      // Steady state (warmStage === 2): flipping shouldDeferWarmOverscan false -> true via a
+      // newly cached tail arrival must keep warmStage at 2 with zero row unmount/remounts.
+      const steadyRowsBefore = Array.from(threadView.container.querySelectorAll<HTMLElement>("[data-index]"))
+      expect(steadyRowsBefore.length).toBeGreaterThan(5)
+      const arrivedTail = makeMessageItem("thread-arrived-tail", 16)
+      recordMeasuredItemSize(threadScope, resolveItemCacheKey(arrivedTail)!, 90, 900)
+      rerenderThreadItems([...threadItems, arrivedTail])
+      raf.flushBatch()
+      await flushPostPaintTimer()
+      raf.flushBatch()
+      expect(steadyRowsBefore.every((row) => row.isConnected)).toBe(true)
+      expect(threadView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(5)
+      threadView.unmount()
+
+      // Unmounting between rAF #1 and rAF #2 cancels frame2 cleanly without attaching.
+      const { view: cancelledThreadView } = renderTracked(threadItems, threadScope)
+      raf.flushBatch()
+      cancelledThreadView.unmount()
+      raf.flushBatch()
+      await flushPostPaintTimer()
+      expect(scrollHeightReads).toBe(0)
+
+      // (b) Warm deferred-overscan mount (exact observed rect + warm cached tail, shouldDeferWarmOverscan === true):
+      // Must attach in Frame 1's post-paint valley (1 rAF + macrotask) while overscan stays 0,
+      // then expand overscan on the following rAF so `_elementMaxScrollOffset` never races with overscan.
+      const parentScope = "test:thread-toggle-parent-return"
+      const parentItems = makeMessageItems("parent", 40)
+      seedWarmScope(parentScope, parentItems, 900, 700, 90)
+      const { view: parentView } = renderTracked(parentItems, parentScope)
+      const initialRowCount = parentView.container.querySelectorAll("[data-index]").length
+      expect(scrollHeightReads).toBe(0)
+      raf.flushBatch()
+      expect(scrollHeightReads).toBe(0)
+      await flushPostPaintTimer()
+      expect(scrollHeightReads).toBeGreaterThan(0)
+      expect(parentView.container.querySelectorAll("[data-index]").length).toBe(initialRowCount)
+      raf.flushBatch()
+      expect(parentView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
+      parentView.unmount()
+
+      // (c) Slow Frame 1 race guard: if rAF #2 fires before Frame 1's post-paint attach timer,
+      // overscan stays deferred until after attach and then expands on the following rAF.
+      const { view: raceView } = renderTracked(parentItems, parentScope)
+      raf.flushBatch()
+      raf.flushBatch()
+      expect(scrollHeightReads).toBe(0)
+      expect(raceView.container.querySelectorAll("[data-index]").length).toBe(initialRowCount)
+      await flushPostPaintTimer()
+      expect(scrollHeightReads).toBeGreaterThan(0)
+      expect(raceView.container.querySelectorAll("[data-index]").length).toBe(initialRowCount)
+      raf.flushBatch()
+      expect(raceView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
+      raceView.unmount()
+
+      // (d) Early syncObservedRect advancing warmStage to 2 before the armed Frame 1 attach timer
+      // fires must stay monotonically at 2 without regressing overscan back to stage 1.
+      const syncBridgeProxy = createVirtualizerBridgeProxy()
+      const { view: earlySyncView } = renderTracked(parentItems, parentScope, syncBridgeProxy)
+      raf.flushBatch()
+      act(() => {
+        syncBridgeProxy.syncObservedRect?.(640, 700)
+      })
+      const expandedRowsAfterSync = Array.from(earlySyncView.container.querySelectorAll<HTMLElement>("[data-index]"))
+      expect(expandedRowsAfterSync.length).toBeGreaterThan(initialRowCount)
+      await flushPostPaintTimer()
+      expect(earlySyncView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
+      expect(expandedRowsAfterSync.every((row) => row.isConnected)).toBe(true)
+      earlySyncView.unmount()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
+      raf.restore()
     }
   })
 })
