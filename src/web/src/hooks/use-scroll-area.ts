@@ -275,7 +275,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     const viewport = viewportRef.current
     if (!viewport) return null
     const dims = cachedDimsRef.current
-    if (!forceRefresh && !hoveringRef.current && !dragRef.current
+    if (!forceRefresh && !dragRef.current
       && dims.clientHeight !== null && dims.clientWidth !== null && dims.contentHeight !== null && dims.contentWidth !== null) {
       const scrollHeight = Math.max(dims.clientHeight, dims.contentHeight)
       const scrollWidth = Math.max(dims.clientWidth, dims.contentWidth)

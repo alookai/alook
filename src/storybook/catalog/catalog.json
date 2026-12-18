@@ -7024,6 +7024,7 @@
       "candidates": [
         "ImageCropDialog",
         "ServerSettings",
+        "ServerSettingsHost",
         "ServerSidebar",
         "ServerSidebarSlot"
       ],

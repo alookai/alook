@@ -426,7 +426,7 @@ export function ShellFrameView({
           className="flex min-h-0 flex-1 flex-col"
         >
           <DmSidebarSlot visible={checkpoint.sidebar.kind === "keep"} href={contentHref} routeCommitted={routeCommitted} />
-          {targetSidebar.kind === "server" && <ServerSidebarSlot key={`${profile.currentUser.id}/${targetSidebar.serverId}`}
+          {targetSidebar.kind === "server" && <ServerSidebarSlot key={profile.currentUser.id}
             serverId={targetSidebar.serverId} href={contentHref} routeCommitted={routeCommitted} />}
           {breakpoint === "desktop" ? sidebar() : sidebar({ noHeader: false })}
         </div>

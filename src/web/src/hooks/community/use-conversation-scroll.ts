@@ -1281,7 +1281,7 @@ function createScrollEngine(
       let alive = true
       const observedFooter = new WeakSet<Element>()
       const syncFooter = () => {
-        if (!alive || !entryResolved || !root.isConnected || !props.visible) return
+        if (!alive || !entryResolved || !lastGeometry || !root.isConnected || !props.visible) return
         const geo = readGeometry(root)
         if (geo.clientHeight <= 0) return
         if (!lastGeometry || lastGeometry.clientHeight !== geo.clientHeight || lastGeometry.clientWidth !== geo.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd) {
