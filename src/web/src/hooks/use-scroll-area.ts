@@ -35,6 +35,8 @@ type ScrollAreaContextValue = {
   computeThumbPosition: () => void
   onViewportResize: (entries?: readonly ResizeObserverEntry[]) => void
   onContentResize: (entries?: readonly ResizeObserverEntry[]) => void
+  onScrollbarYResize: (entries?: readonly ResizeObserverEntry[]) => void
+  onScrollbarXResize: (entries?: readonly ResizeObserverEntry[]) => void
   onViewportScroll: () => void
   onTrackPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
   onThumbPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
@@ -452,6 +454,32 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     scheduleResizeMeasure()
   }, [scheduleResizeMeasure])
 
+  const onScrollbarYResize = React.useCallback((entries?: readonly ResizeObserverEntry[]) => {
+    if (!entries?.length) {
+      computeThumbPosition()
+      return
+    }
+    const entry = entries[0]
+    const borderBox = Array.isArray(entry?.borderBoxSize) ? entry.borderBoxSize[0] : entry?.borderBoxSize
+    const height = borderBox?.blockSize ?? entry?.contentRect?.height ?? 0
+    cachedDimsRef.current.trackHeight = height > 0 ? Math.round(height) : null
+    if (height <= 0) return
+    scheduleResizeMeasure()
+  }, [computeThumbPosition, scheduleResizeMeasure])
+
+  const onScrollbarXResize = React.useCallback((entries?: readonly ResizeObserverEntry[]) => {
+    if (!entries?.length) {
+      computeThumbPosition()
+      return
+    }
+    const entry = entries[0]
+    const borderBox = Array.isArray(entry?.borderBoxSize) ? entry.borderBoxSize[0] : entry?.borderBoxSize
+    const width = borderBox?.inlineSize ?? entry?.contentRect?.width ?? 0
+    cachedDimsRef.current.trackWidth = width > 0 ? Math.round(width) : null
+    if (width <= 0) return
+    scheduleResizeMeasure()
+  }, [computeThumbPosition, scheduleResizeMeasure])
+
   React.useEffect(() => {
     if (hiddenState.x && hiddenState.y) return
     if (typeof ResizeObserver === "undefined") {
@@ -461,8 +489,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
 
   const onViewportScroll = React.useCallback(() => {
     const viewport = viewportRef.current
-    if (viewport) {
-      const dims = cachedDimsRef.current
+    const dims = cachedDimsRef.current
+    const task = getSyncTask()
+    if (viewport && !scrollingRef.current) {
       dims.lastScrollTop = viewport.scrollTop
       dims.lastScrollLeft = viewport.scrollLeft
       scrollOffsetDirtyRef.current = false
@@ -472,7 +501,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     if (typeof ResizeObserver === "undefined" || typeof requestAnimationFrame !== "function") {
       syncThumbPositionNow()
     } else {
-      scheduleScrollAreaRafTask(getSyncTask())
+      scheduleScrollAreaRafTask(task)
     }
     setScrolling(true)
     clearScrollTimer()
@@ -605,6 +634,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       computeThumbPosition,
       onViewportResize,
       onContentResize,
+      onScrollbarYResize,
+      onScrollbarXResize,
       onViewportScroll,
       onTrackPointerDown,
       onThumbPointerDown,
@@ -621,6 +652,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       hiddenState,
       hovering,
       onContentResize,
+      onScrollbarXResize,
+      onScrollbarYResize,
       onThumbPointerDown,
       onThumbPointerMove,
       onThumbPointerUp,

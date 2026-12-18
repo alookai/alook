@@ -1291,17 +1291,17 @@ function createScrollEngine(
         }
       }
       const queueFooter = () => { if (footerQueued) return; footerQueued = true; queueMicrotask(() => { footerQueued = false; syncFooter() }) }
-      const footerMo = footer && typeof MutationObserver !== "undefined" ? new MutationObserver(() => { attachFooter(); queueFooter() }) : null
+      const footerMo = footer && typeof MutationObserver !== "undefined" ? new MutationObserver((records) => { if (!attachFooter() && (records.some((r) => r.type === "attributes") || footer.contains(root.ownerDocument.activeElement))) queueFooter() }) : null
       const attachFooter = () => {
-        if (!footer || !footerMo) return
-        const obs = (node: Element | null | undefined, opt: MutationObserverInit) => { if (node && !observedFooter.has(node)) { observedFooter.add(node); footerMo.observe(node, opt) } }
+        if (!footer || !footerMo) return false
+        const obs = (node: Element | null | undefined, opt: MutationObserverInit) => { if (!node || observedFooter.has(node)) return false; observedFooter.add(node); footerMo.observe(node, opt); return true }
         obs(footer, { attributes: true, attributeFilter: [FOOTER_SELECTION_ACTIVE_ATTR], childList: true, subtree: false })
         for (const child of footer.children) {
           const slot = child.getAttribute("data-slot")
           if (slot !== COMPOSER_ACCESSORY_SLOT && slot !== SELECTION_FOOTER_SLOT) obs(child, { childList: true, subtree: false })
         }
         obs(footer.querySelector<HTMLElement>(COMPOSER_BASE_SELECTOR)?.parentElement, { childList: true, subtree: false })
-        obs(footer.querySelector<HTMLElement>('[contenteditable="true"]'), { childList: true, subtree: false })
+        return obs(footer.querySelector<HTMLElement>('[contenteditable="true"]'), { childList: true, subtree: false })
       }
       const onFooterInput = () => { attachFooter(); queueFooter() }
 

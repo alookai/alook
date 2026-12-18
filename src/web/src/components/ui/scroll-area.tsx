@@ -160,7 +160,8 @@ function ScrollBar({
   const thumbTargetRef = orientation === "vertical" ? ctx?.thumbYRef : ctx?.thumbXRef
   const mergedBarRef = useMergedRef(scrollbarBindRef ?? fallbackBarRef, ref)
 
-  useScrollAreaElementObserver(observedBarRef, ctx?.computeThumbPosition, true, mounted)
+  const onScrollbarResize = orientation === "vertical" ? ctx?.onScrollbarYResize : ctx?.onScrollbarXResize
+  useScrollAreaElementObserver(observedBarRef, onScrollbarResize, true, mounted)
 
   if (!mounted) {
     return null
