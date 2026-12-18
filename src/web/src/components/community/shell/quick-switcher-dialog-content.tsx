@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react"
-import { QueryClientContext } from "@tanstack/react-query"
+import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import {
@@ -559,14 +559,14 @@ function QuickSwitcherPaletteBody({
                     </div>
                   )
                 })}
-                {asyncStatus?.error && asyncStatus.onRetry && (
-                  <div role="alert" data-slot="quick-switcher-partial-error" className="mt-1 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    <span>Some channels, DMs, or threads couldn&apos;t load</span>
-                    <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="h-7 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive" onClick={asyncStatus.onRetry}>
-                      {asyncStatus.retrying ? "Retrying…" : "Retry"}
-                    </Button>
-                  </div>
-                )}
+              </div>
+            )}
+            {flatResults.length > 0 && asyncStatus?.error && asyncStatus.onRetry && (
+              <div role="alert" data-slot="quick-switcher-partial-error" className="mx-2.5 mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <span>Some channels, DMs, or threads couldn&apos;t load</span>
+                <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={asyncStatus.onRetry}>
+                  {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                </Button>
               </div>
             )}
           </ScrollAreaContent>
@@ -648,65 +648,43 @@ export function QuickSwitcherPalette({
   )
 }
 
-type QuickSwitcherDmsStatus = { loading: boolean; error: boolean; fetching: boolean; refetch?: () => void }
-const IDLE_DMS_STATUS: QuickSwitcherDmsStatus = { loading: false, error: false, fetching: false }
+type QuickSwitcherWorkThreadsStatus = { data: WorkThreadsListData | undefined; loading: boolean; error: boolean; fetching: boolean; onRetry?: () => void }
 
-type ConnectedQuickSwitcherBodyProps = {
-  workThreadsData: WorkThreadsListData | undefined
-  workThreadsLoading?: boolean
-  workThreadsError?: boolean
-  workThreadsFetching?: boolean
-  onRetryWorkThreads?: () => void
+function ConnectedQuickSwitcherBody({
+  workThreads, onSelectThreads, onSelectWorkThread, openInNewTab = false, onClose,
+}: {
+  workThreads: QuickSwitcherWorkThreadsStatus
   onSelectThreads?: () => void
   onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
   onClose: () => void
-}
-
-function ConnectedQuickSwitcherWithDms(props: ConnectedQuickSwitcherBodyProps) {
-  const registry = useOptionalCommunityDbRegistry()
-  const dmsQuery = useDms(true)
-  const retryDms = useCallback(() => { void dmsQuery.refetch({ cancelRefetch: false }) }, [dmsQuery])
-  const dmsStatus = useMemo<QuickSwitcherDmsStatus>(() => ({
-    loading: Boolean(registry) && !dmsQuery.isDisplayReady && !dmsQuery.isInitialError && dmsQuery.isPending,
-    error: Boolean(registry) && dmsQuery.isInitialError,
-    fetching: dmsQuery.isFetching,
-    refetch: retryDms,
-  }), [dmsQuery.isDisplayReady, dmsQuery.isFetching, dmsQuery.isInitialError, dmsQuery.isPending, registry, retryDms])
-  return <ConnectedQuickSwitcherInner {...props} dmsStatus={dmsStatus} />
-}
-
-function ConnectedQuickSwitcherBody(props: ConnectedQuickSwitcherBodyProps) {
-  return useContext(QueryClientContext)
-    ? <ConnectedQuickSwitcherWithDms {...props} />
-    : <ConnectedQuickSwitcherInner {...props} dmsStatus={IDLE_DMS_STATUS} />
-}
-
-function ConnectedQuickSwitcherInner({
-  workThreadsData, workThreadsLoading = false, workThreadsError = false, workThreadsFetching = false,
-  onRetryWorkThreads, dmsStatus, onSelectThreads, onSelectWorkThread, openInNewTab = false, onClose,
-}: ConnectedQuickSwitcherBodyProps & { dmsStatus: QuickSwitcherDmsStatus }) {
+}) {
   const router = useRouter()
   const desktopTabs = useOptionalDesktopTabActions()
   const queryClient = useContext(QueryClientContext)
   const servers = useCanonicalServersById()
-  const dms = useDmProjection({ includePresence: false })
   const registry = useOptionalCommunityDbRegistry()
+  const dmsQuery = useDms(true)
+  const dms = useDmProjection({ includePresence: false })
   const channelRefDirectory = useChannelRefDirectory(true)
-  const { directory } = channelRefDirectory
+  const { directory, refetch: refetchDirectory } = channelRefDirectory
+  const refetchDms = dmsQuery.refetch
   const directoryLoading = Boolean(channelRefDirectory.isLoading)
   const directoryError = Boolean(channelRefDirectory.isError)
+  const dmsLoading = Boolean(registry) && !dmsQuery.isDisplayReady && !dmsQuery.isInitialError && dmsQuery.isPending && dmsQuery.fetchStatus !== "idle"
+  const dmsError = Boolean(registry) && dmsQuery.isInitialError
   const onRetrySources = useCallback(() => {
-    if (directoryError) void channelRefDirectory.refetch?.({ cancelRefetch: false })
-    if (dmsStatus.error) dmsStatus.refetch?.()
-    if (workThreadsError) onRetryWorkThreads?.()
-  }, [channelRefDirectory, directoryError, dmsStatus, onRetryWorkThreads, workThreadsError])
+    if (directoryError) void refetchDirectory?.({ cancelRefetch: false })
+    if (dmsError) void refetchDms({ cancelRefetch: false })
+    if (workThreads.error) workThreads.onRetry?.()
+  }, [directoryError, dmsError, refetchDirectory, refetchDms, workThreads])
   const asyncStatus = useMemo<QuickSwitcherAsyncStatus>(() => ({
-    loading: directoryLoading || dmsStatus.loading || workThreadsLoading,
-    error: directoryError || dmsStatus.error || workThreadsError,
-    retrying: Boolean(dmsStatus.fetching || workThreadsFetching),
+    loading: directoryLoading || dmsLoading || workThreads.loading,
+    error: directoryError || dmsError || workThreads.error,
+    retrying: Boolean(channelRefDirectory.isFetching || dmsQuery.isFetching || workThreads.fetching),
     onRetry: onRetrySources,
-  }), [directoryError, directoryLoading, dmsStatus.error, dmsStatus.fetching, dmsStatus.loading, onRetrySources, workThreadsError, workThreadsFetching, workThreadsLoading])
+  }), [channelRefDirectory.isFetching, directoryError, directoryLoading, dmsError, dmsLoading, dmsQuery.isFetching, onRetrySources, workThreads.error, workThreads.fetching, workThreads.loading])
+  const workThreadsData = workThreads.data
   const accountId = registry?.accountId ?? null
   const recentSnapshot = useSyncExternalStore(
     subscribeNavigationMemory,
@@ -911,17 +889,22 @@ export function QuickSwitcherDialogContent({
   onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
 }) {
+  const existingQueryClient = useContext(QueryClientContext)
+  const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))
   const workThreadsQuery = useWorkThreads({ enabled: open })
-  const retryWorkThreads = useCallback(() => {
-    void workThreadsQuery.refetch?.({ cancelRefetch: false })
-  }, [workThreadsQuery])
-  const workThreadsBodyProps = {
-    workThreadsData: workThreadsQuery.data,
-    workThreadsLoading: open && Boolean(workThreadsQuery.isPending) && workThreadsQuery.data === undefined,
-    workThreadsError: open && Boolean(workThreadsQuery.isError) && workThreadsQuery.data === undefined,
-    workThreadsFetching: Boolean(workThreadsQuery.isFetching),
-    onRetryWorkThreads: retryWorkThreads,
-  }
+  const refetchWorkThreads = workThreadsQuery.refetch
+  const retryWorkThreads = useCallback(() => { void refetchWorkThreads?.({ cancelRefetch: false }) }, [refetchWorkThreads])
+  const workThreads = useMemo<QuickSwitcherWorkThreadsStatus>(() => ({
+    data: workThreadsQuery.data,
+    loading: open && Boolean(workThreadsQuery.isPending) && workThreadsQuery.data === undefined,
+    error: open && Boolean(workThreadsQuery.isError) && workThreadsQuery.data === undefined,
+    fetching: Boolean(workThreadsQuery.isFetching),
+    onRetry: retryWorkThreads,
+  }), [open, retryWorkThreads, workThreadsQuery.data, workThreadsQuery.isError, workThreadsQuery.isFetching, workThreadsQuery.isPending])
+  const body = (
+    <ConnectedQuickSwitcherBody workThreads={workThreads} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={openInNewTab} onClose={() => onOpenChange(false)} />
+  )
+  const wrappedBody = existingQueryClient ? body : <QueryClientProvider client={fallbackQueryClient!}>{body}</QueryClientProvider>
 
   return (
     <Dialog
@@ -956,12 +939,10 @@ export function QuickSwitcherDialogContent({
               <h2 className="text-2xl font-semibold tracking-tight text-foreground" style={{ fontFamily: "var(--font-brand)" }}>New tab</h2>
             </div>
             <div data-slot="new-tab-surface" className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl">
-              <ConnectedQuickSwitcherBody {...workThreadsBodyProps} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab onClose={() => onOpenChange(false)} />
+              {wrappedBody}
             </div>
           </>
-        ) : (
-          <ConnectedQuickSwitcherBody {...workThreadsBodyProps} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={false} onClose={() => onOpenChange(false)} />
-        ))}
+        ) : wrappedBody)}
       </DialogContent>
     </Dialog>
   )

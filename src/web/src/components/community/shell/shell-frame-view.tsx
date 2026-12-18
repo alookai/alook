@@ -421,6 +421,7 @@ export function ShellFrameView({
     <>
       {focused && (
         <FocusedTabSubscriptions
+          key={profile.currentUser.id}
           serverId={activeServerId}
           isThreadsRoute={isThreadsSidebar}
           routeCommitted={routeCommitted}

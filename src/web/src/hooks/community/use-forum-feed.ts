@@ -7,7 +7,7 @@ import { useInfiniteQuery, useIsMutating, useQueryClient, type InfiniteData, typ
 import { compareAsciiSqliteBinary, DEFAULT_MESSAGE_PAGE_SIZE, type CommunityThreadsRead } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { ConversationReadTimeoutError, conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
+import { ConversationReadTimeoutError, conversationReadRetryPolicy, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
 import { assessConversationScope } from "@/lib/community/navigation/conversation-entry"
 import { communityKeys } from "@/lib/query-keys"
@@ -282,7 +282,7 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
   const canRead = entry.canRead
   const queryKey = communityKeys.forumFeed(canRead ? channelId : "__none__", selectedTag)
   const query = useInfiniteQuery({ queryKey, queryFn: forumFeedPageQueryFn(channelId, selectedTag, queryClient), initialPageParam: null as string | null, getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
-    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: Infinity, refetchOnReconnect: true,
+    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey }).retry), networkMode: "always" })
   const displayCandidate = selectionReady && canRead && entry?.displayWindow !== undefined
   const channels = useChildChannelsByParentId(channelId, displayCandidate)

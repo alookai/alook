@@ -18,6 +18,7 @@ const canonicalChannelFixture = (fields: Parameters<typeof channelResourceFixtur
 
 const mocks = vi.hoisted(() => ({
   servers: [{ id: "s1", name: "One" }, { id: "s2", name: "Two" }],
+  serversQueryOverride: null as null | { isPending?: boolean; isError?: boolean; isFetching?: boolean; refetch?: ReturnType<typeof vi.fn> },
   folders: [] as Array<{ id: string; name: string; position: number; servers: Array<{ id: string }> }>,
   createServer: vi.fn(),
   leaveServer: vi.fn(),
@@ -45,6 +46,11 @@ vi.mock("@/hooks/community/use-servers", () => ({
   useServers: () => ({
     servers: mocks.servers,
     isLoading: false,
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+    ...mocks.serversQueryOverride,
   }),
 }))
 vi.mock("@/hooks/community/use-folders", () => ({ useFolders: () => ({ folders: mocks.folders }) }))
@@ -515,5 +521,27 @@ describe("useShellRailController", () => {
 
     await act(async () => hook.current.onOpenMachines())
     expect(nextPush).toHaveBeenCalledExactlyOnceWith("/c/me/machines")
+  })
+
+  it("keeps serversError mounted with retryingServers during in-flight Retry and forwards onRetryServers to refetch", async () => {
+    const prevServers = mocks.servers
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mocks.servers = []
+    mocks.serversQueryOverride = { isPending: false, isError: true, isFetching: false, refetch }
+    try {
+      const hook = await renderController({ view: "dm", activeServerId: undefined, projectedView: "dm", projectedActiveServerId: undefined })
+      expect(hook.current.railProps.serversError).toBe(true)
+      expect(hook.current.railProps.retryingServers).toBe(false)
+      hook.current.railProps.onRetryServers()
+      expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+
+      mocks.serversQueryOverride = { isPending: false, isError: true, isFetching: true, refetch }
+      await hook.rerender()
+      expect(hook.current.railProps.serversError).toBe(true)
+      expect(hook.current.railProps.retryingServers).toBe(true)
+    } finally {
+      mocks.servers = prevServers
+      mocks.serversQueryOverride = null
+    }
   })
 })

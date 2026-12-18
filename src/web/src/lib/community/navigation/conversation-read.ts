@@ -1,4 +1,5 @@
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { CommunityApiError, CommunityResourceError, isAbortError } from "@/lib/errors"
 
 export const CONVERSATION_READ_TIMEOUT_MS = 15_000
 
@@ -18,6 +19,21 @@ export function isConversationAccessError(error: unknown): boolean {
 export function isConversationAnchorMissingError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "status" in error && Number(error.status) === 404
     && "details" in error && Array.isArray(error.details) && error.details.includes(COMMUNITY_CONVERSATION_ANCHOR_MISSING)
+}
+
+export function isNonRetriableCommunityReadError(error: unknown): boolean {
+  if (isAbortError(error) || isConversationAccessError(error) || isConversationAnchorMissingError(error)) return true
+  if (error instanceof CommunityApiError && error.retryable === false) return true
+  if (error instanceof CommunityResourceError && error.status === undefined) return true
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const status = Number(error.status)
+    if (status >= 400 && status < 500) return true
+  }
+  return false
+}
+
+export function shouldRefetchCommunityQueryOnReconnect(query: { state: { status: string; error: Error | null } }): boolean {
+  return !(query.state.status === "error" && isNonRetriableCommunityReadError(query.state.error))
 }
 
 export function retryConversationRead(failureCount: number, error: Error): boolean {

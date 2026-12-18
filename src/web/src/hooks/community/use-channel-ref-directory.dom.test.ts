@@ -7,7 +7,7 @@ import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { communityKeys } from "@/lib/query-keys"
 import { channelSchema } from "@/lib/community-db/schema"
-import { channelRefDirectoryQueryFn, useChannelRefDirectory } from "./use-channel-ref-directory"
+import { channelRefDirectoryQueryFn, useChannelRefDirectory, useCrossServerChannelRefCandidates } from "./use-channel-ref-directory"
 
 const api = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: api }))
@@ -110,5 +110,21 @@ describe("native canonical channel directory", () => {
     await waitFor(() => expect(api).toHaveBeenCalledOnce()); const signal = api.mock.calls[0][1].signal as AbortSignal
     view.unmount(); qc.clear(); expect(signal.aborted).toBe(true)
     await act(async () => held.resolve(directoryResponse())); expect(qc.getQueryData(communityKeys.channelRefDirectory())).toBeUndefined()
+  })
+  it("transitions cross-server channel-ref candidates from error to loading during in-flight retry and then ready", async () => {
+    const held = deferred()
+    api.mockRejectedValueOnce(new Error("unavailable")).mockReturnValueOnce(held.promise)
+    const qc = client()
+    const view = renderHook(() => useCrossServerChannelRefCandidates(), {
+      wrapper: ({ children }) => createElement(CommunityTestProvider, { client: qc }, children),
+    })
+    act(() => { view.result.current.onChannelRefIntent() })
+    await waitFor(() => expect(view.result.current.channelRefCandidateSource).toMatchObject({ loading: false, failed: true }))
+    act(() => { view.result.current.channelRefCandidateSource.retry?.() })
+    await waitFor(() => expect(view.result.current.channelRefCandidateSource).toMatchObject({ loading: true, failed: false }))
+    await act(async () => held.resolve(directoryResponse()))
+    await waitFor(() => expect(view.result.current.channelRefCandidateSource).toMatchObject({ loading: false, failed: false }))
+    expect(view.result.current.channelRefCandidates).toHaveLength(1)
+    view.unmount()
   })
 })

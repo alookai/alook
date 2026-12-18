@@ -14,6 +14,7 @@ const mockChannelRefDirectory = {
   directory: [] as Array<{ id: string; name: string; discriminator: string; channels: Array<{ id: string; name: string; type: string }> }>,
   isLoading: false,
   isError: false,
+  isFetching: false,
   refetch: vi.fn(),
 }
 const mockUseWorkThreads = vi.fn<
@@ -680,13 +681,15 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     view.unmount()
   })
 
-  it("shows loading and retryable error states when QuickSwitcher directory sources fail instead of false No matches", async () => {
+  it("shows loading and retryable error states when QuickSwitcher directory sources fail, keeps partial-error alert outside listbox, and disables Retry while refetching", async () => {
     const prevLoading = mockChannelRefDirectory.isLoading
     const prevError = mockChannelRefDirectory.isError
+    const prevFetching = mockChannelRefDirectory.isFetching
     const refetch = vi.fn().mockResolvedValue(undefined)
     mockChannelRefDirectory.refetch = refetch
     mockChannelRefDirectory.isLoading = true
     mockChannelRefDirectory.isError = false
+    mockChannelRefDirectory.isFetching = true
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     try {
       const view = render(
@@ -701,6 +704,7 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
 
       mockChannelRefDirectory.isLoading = false
       mockChannelRefDirectory.isError = true
+      mockChannelRefDirectory.isFetching = false
       view.rerender(
         <QueryClientProvider client={queryClient}>
           <QuickSwitcherDialog open />
@@ -709,10 +713,27 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
       expect(screen.getByText("Couldn't load all results")).toBeVisible()
       fireEvent.click(screen.getByRole("button", { name: "Retry" }))
       expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+
+      mockChannelRefDirectory.isFetching = true
+      view.rerender(
+        <QueryClientProvider client={queryClient}>
+          <QuickSwitcherDialog open />
+        </QueryClientProvider>,
+      )
+      expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled()
+
+      fireEvent.change(input, { target: { value: "" } })
+      const partialAlert = document.querySelector('[data-slot="quick-switcher-partial-error"]')
+      const listbox = document.getElementById("quick-switcher-listbox")
+      expect(partialAlert).not.toBeNull()
+      expect(listbox).not.toBeNull()
+      expect(listbox!.contains(partialAlert)).toBe(false)
+      expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled()
       view.unmount()
     } finally {
       mockChannelRefDirectory.isLoading = prevLoading
       mockChannelRefDirectory.isError = prevError
+      mockChannelRefDirectory.isFetching = prevFetching
     }
   })
 })

@@ -35,6 +35,7 @@ export function useChannelRefDirectory(enabled = true): {
   isResolved: boolean
   isLoading: boolean
   isError: boolean
+  isFetching: boolean
   refetch: ReturnType<typeof useQuery<string[]>>["refetch"]
 } {
   const queryClient = useQueryClient()
@@ -75,13 +76,14 @@ export function useChannelRefDirectory(enabled = true): {
     // of briefly exposing a false empty state.
     isLoading: enabled && !isResolved && !query.isError,
     isError: enabled && !isResolved && query.isError,
+    isFetching: query.isFetching,
     refetch: query.refetch,
   }
 }
 
 export function useCrossServerChannelRefCandidates() {
   const [enabled, setEnabled] = useState(false)
-  const { directory, isResolved, isLoading, isError, refetch } = useChannelRefDirectory(enabled)
+  const { directory, isResolved, isLoading, isError, isFetching, refetch } = useChannelRefDirectory(enabled)
   const channelRefCandidates = useMemo(
     () => directory.flatMap((server) => server.channels.map((ch) => toChannelRefCandidate(server, ch))),
     [directory],
@@ -90,8 +92,8 @@ export function useCrossServerChannelRefCandidates() {
     void refetch({ cancelRefetch: false })
   }, [refetch])
   const channelRefCandidateSource = useMemo(
-    () => ({ loading: !isResolved && (!enabled || isLoading), failed: isError, retry }),
-    [enabled, isError, isLoading, isResolved, retry],
+    () => ({ loading: !isResolved && (!enabled || isLoading || isFetching), failed: isError && !isFetching, retry }),
+    [enabled, isError, isFetching, isLoading, isResolved, retry],
   )
   const onChannelRefIntent = useCallback(() => {
     if (!enabled) {

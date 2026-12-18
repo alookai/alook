@@ -19,7 +19,7 @@ import { communityWsReconnectPolicies } from "@/lib/community/ws/registry"
 import { userProfileQueryFn } from "@/hooks/community/use-user-profile"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 import { recoverActiveConversationEntries } from "@/lib/community/navigation/conversation-entry"
-import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
+import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/conversation-read"
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import {
@@ -498,13 +498,22 @@ async function reconcileFocusedFollowingBots(
 
 export async function recoverErroredActiveCommunityQueries(queryClient: QueryClient) {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return
   if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
-  const predicate = (query: Query) => Array.isArray(query.queryKey)
-    && query.queryKey[0] === "community" && query.queryKey[1] !== "db"
-    && query.state.status === "error" && query.state.fetchStatus === "idle"
-    && !isConversationAccessError(query.state.error) && !isConversationAnchorMissingError(query.state.error)
-  if (queryClient.getQueryCache().findAll({ type: "active", predicate }).length === 0) return
-  await queryClient.refetchQueries({ type: "active", predicate }, { cancelRefetch: false })
+  const reusable = findReusableForegroundRun(queryClient, "errored-active-queries", "all")
+  if (reusable) { await reusable.promise; return }
+  await recordForegroundRun(queryClient, "errored-active-queries", "all", async () => {
+    const predicate = (query: Query) => Array.isArray(query.queryKey)
+      && query.queryKey[0] === "community" && query.queryKey[1] !== "db"
+      && query.state.status === "error" && query.state.fetchStatus === "idle"
+      && !isNonRetriableCommunityReadError(query.state.error)
+    const errored = queryClient.getQueryCache().findAll({ type: "active", predicate })
+    for (let i = 0; i < errored.length; i += BACKGROUND_RECONCILE_CONCURRENCY) {
+      await Promise.allSettled(errored.slice(i, i + BACKGROUND_RECONCILE_CONCURRENCY).map((q) =>
+        queryClient.refetchQueries({ queryKey: q.queryKey, exact: true, type: "active" }, { cancelRefetch: false }),
+      ))
+    }
+  })
 }
 
 export async function reconcileCommunityForeground(
@@ -939,18 +948,12 @@ export async function reconcileCommunityWsReconnect(
     (policy) => !RESET_POLICIES.has(policy) && !FOCUSED_POLICIES.has(policy),
   )
 
-  const resetResults = await Promise.all(
-    resetPolicies.map((policy) => executePolicy(executors[policy])),
-  )
-  const focusedMessageResults = await Promise.all(
-    focusedMessagePolicies.map((policy) => executePolicy(executors[policy])),
-  )
-  const focusedRouteResults = await Promise.all(
-    focusedRoutePolicies.map((policy) => executePolicy(executors[policy])),
-  )
-  await recoverErroredActiveCommunityQueries(queryClient)
+  const resetResults = await Promise.all(resetPolicies.map((policy) => executePolicy(executors[policy])))
+  const focusedMessageResults = await Promise.all(focusedMessagePolicies.map((policy) => executePolicy(executors[policy])))
+  const focusedRouteResults = await Promise.all(focusedRoutePolicies.map((policy) => executePolicy(executors[policy])))
   const jitterDelayMs = options.jitterMs
     ?? (reconnectDurationMs > 0 ? Math.floor(Math.random() * DEFAULT_RECONNECT_BACKGROUND_JITTER_MAX_MS) : 0)
+  const runErroredRecovery = () => recoverErroredActiveCommunityQueries(queryClient).catch(() => undefined)
   let backgroundResults: boolean[]
   if (jitterDelayMs > 0 && backgroundPolicies.length > 0) {
     const visibleListPolicies = backgroundPolicies.filter((policy) => VISIBLE_LIST_POLICIES.has(policy))
@@ -958,30 +961,22 @@ export async function reconcileCommunityWsReconnect(
     const visiblePromise = visibleListPolicies.length > 0
       ? executePoliciesBounded(visibleListPolicies, executors, BACKGROUND_RECONCILE_CONCURRENCY)
       : Promise.resolve<boolean[]>([])
-    const deferredPromise = deferredBackgroundPolicies.length > 0
-      ? new Promise<void>((resolve) => setTimeout(resolve, jitterDelayMs)).then(() =>
-          executePoliciesBounded(
-            deferredBackgroundPolicies,
-            executors,
-            BACKGROUND_RECONCILE_CONCURRENCY,
-          ),
-        )
-      : Promise.resolve<boolean[]>([])
+    const deferredPromise = new Promise<void>((resolve) => setTimeout(resolve, jitterDelayMs)).then(async () => {
+      const deferred = deferredBackgroundPolicies.length > 0
+        ? await executePoliciesBounded(deferredBackgroundPolicies, executors, BACKGROUND_RECONCILE_CONCURRENCY)
+        : []
+      await runErroredRecovery()
+      return deferred
+    })
     const [visibleResults, deferredResults] = await Promise.all([visiblePromise, deferredPromise])
     backgroundResults = [...visibleResults, ...deferredResults]
   } else {
-    backgroundResults = await executePoliciesBounded(
-      backgroundPolicies,
-      executors,
-      BACKGROUND_RECONCILE_CONCURRENCY,
-    )
+    backgroundResults = await executePoliciesBounded(backgroundPolicies, executors, BACKGROUND_RECONCILE_CONCURRENCY)
+    await (jitterDelayMs > 0
+      ? new Promise<void>((resolve) => setTimeout(resolve, jitterDelayMs)).then(runErroredRecovery)
+      : runErroredRecovery())
   }
-  const results = [
-    ...resetResults,
-    ...focusedMessageResults,
-    ...focusedRouteResults,
-    ...backgroundResults,
-  ]
+  const results = [...resetResults, ...focusedMessageResults, ...focusedRouteResults, ...backgroundResults]
   const successCount = results.filter(Boolean).length
   const summary = {
     policyCount: results.length,

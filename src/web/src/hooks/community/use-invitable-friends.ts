@@ -12,6 +12,7 @@ import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurre
 import { useCanonicalProfilesProjection,useFriendshipProjection,useServerMemberProjection } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import type { InvitableFriendsWindow } from "@/lib/community/directory-window-persistence"
 
 type InvitableFriendsResponse = { friends: Friend[] }
@@ -56,7 +57,7 @@ type InvitableFriendsResult = Omit<UseQueryResult<InvitableFriendsWindow>, "data
 export function useInvitableFriends(serverId: string, enabled = true): InvitableFriendsResult {
   const client = useQueryClient()
   const active = enabled && !!serverId
-  const query = useQuery({ queryKey: communityKeys.invitableFriends(serverId), queryFn: (context) => invitableFriendsQueryFn(serverId, context), enabled: active, subscribed: active, refetchOnReconnect: true, retry: false })
+  const query = useQuery({ queryKey: communityKeys.invitableFriends(serverId), queryFn: (context) => invitableFriendsQueryFn(serverId, context), enabled: active, subscribed: active, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect, retry: false })
   const friendshipProjection = useFriendshipProjection(query.data?.friendIds ?? [])
   const rows = useMemo(() => friendshipProjection.data ?? [], [friendshipProjection.data])
   const rowUserIds = useMemo(() => rows.map((row) => row.userId), [rows])

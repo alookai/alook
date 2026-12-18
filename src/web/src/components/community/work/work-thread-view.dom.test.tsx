@@ -2905,6 +2905,10 @@ describe("WorkThreadView (Route B)", () => {
       expect(mocks.lastMentionCandidates).toMatchObject({ loading: false, failed: true })
       mocks.lastMentionCandidates?.retry?.()
       expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+
+      mocks.botsQueryOverride = { isPending: false, isError: true, isFetching: true, refetch }
+      view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+      expect(mocks.lastMentionCandidates).toMatchObject({ loading: true, failed: false })
       view.unmount()
     } finally {
       mocks.botsQueryOverride = null

@@ -59,12 +59,12 @@ export function useBotListController(): BotListController {
     else router.push(href)
   }
   const machinesQuery = useMachines()
-  const { machines, isPending: machinesLoading } = machinesQuery
-  const machinesError = machinesQuery.isError && machinesQuery.data === undefined && !machinesQuery.isFetching
+  const { machines, isPending: machinesLoading, refetch: refetchMachines } = machinesQuery
+  const machinesError = machinesQuery.isError && machinesQuery.data === undefined
   const machinesUnknown = machinesQuery.data?.observed === false || machinesError
   const retryMachines = useCallback(() => {
-    void machinesQuery.refetch({ cancelRefetch: false })
-  }, [machinesQuery])
+    void refetchMachines({ cancelRefetch: false })
+  }, [refetchMachines])
   const profilesByUserId = useCanonicalProfilesByUserId(bots.map((bot) => bot.id))
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))

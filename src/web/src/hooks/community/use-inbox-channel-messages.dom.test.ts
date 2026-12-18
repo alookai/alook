@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { onlineManager } from "@tanstack/react-query"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
@@ -235,6 +236,21 @@ describe("read-only Inbox channel messages", () => {
       expect(view.getByText("Body 3")).toBeVisible()
       expect(view.queryByRole("alert")).toBeNull()
     } finally { vi.useRealTimers() }
+  })
+
+  it("does not refetch a 403 preview error when onlineManager reconnects", async () => {
+    const owner = await setup()
+    mocks.api.mockRejectedValue(new ApiError("forbidden", 403))
+    const view = renderHook(() => useInboxChannelMessages("parent", 3), { wrapper: owner.wrapper })
+    await waitFor(() => expect(owner.client.getQueryState(communityKeys.channelMessages("parent"))?.errorUpdateCount).toBe(1))
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+      await Promise.resolve()
+    })
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+    view.unmount()
   })
 
   it.each(["after collapse", "after access changes", "on an access error"])("does not retry a failed preview %s", async reason => {

@@ -2,7 +2,7 @@ import { currentCommunityEventFixture, dmListRowFixture, messageResourceFixture,
 import { seedCanonicalFocusedChannel } from "../../../test/community-ws/test-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ingestMessages, ingestServerDetail } from "@/lib/community-db/sync"
-import { ApiError } from "@/lib/errors"
+import { ApiError, CommunityApiError, CommunityResourceError } from "@/lib/errors"
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -1220,24 +1220,41 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     }
   })
 
-  it("recovers errored active community queries on foreground resume without refetching healthy or 403 queries", async () => {
-    const { reconcileCommunityForeground, recoverErroredActiveCommunityQueries } = await import("./reconnect")
+  it("recovers errored active community queries on foreground resume without refetching healthy, 4xx/non-retryable, hidden, or 3s-deduped queries", async () => {
+    const { reconcileCommunityForeground, reconcileCommunityWsReconnect, recoverErroredActiveCommunityQueries } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
     const { client } = await createCommunityQueryOwner("recover-viewer")
     const erroredKey = communityKeys.channelMembers("ch_priv", "access")
     const forbiddenKey = communityKeys.channelMembers("ch_denied", "access")
+    const rateLimitedKey = communityKeys.channelMembers("ch_429", "access")
+    const badRequestKey = communityKeys.channelMembers("ch_400", "access")
+    const nonRetryableKey = communityKeys.channelMembers("ch_nonretry", "access")
+    const schemaErrKey = communityKeys.channelMembers("ch_schema", "access")
     const healthyKey = communityKeys.channelMembers("ch_ok", "access")
-    const erroredFn = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ members: ["u1"] })
+    const erroredFn = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValue({ members: ["u1"] })
     const forbiddenFn = vi.fn().mockRejectedValue(new ApiError("forbidden", 403))
+    const rateLimitedFn = vi.fn().mockRejectedValue(new ApiError("too many requests", 429))
+    const badRequestFn = vi.fn().mockRejectedValue(new ApiError("bad request", 400))
+    const nonRetryableFn = vi.fn().mockRejectedValue(new CommunityApiError({ code: "invalid", message: "invalid", retryable: false }, 500))
+    const schemaErrFn = vi.fn().mockRejectedValue(new CommunityResourceError(new Error("parse")))
     const healthyFn = vi.fn().mockResolvedValue({ members: ["u2"] })
     const subs = [
       new QueryObserver(client, { queryKey: erroredKey, queryFn: erroredFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
       new QueryObserver(client, { queryKey: forbiddenKey, queryFn: forbiddenFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: rateLimitedKey, queryFn: rateLimitedFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: badRequestKey, queryFn: badRequestFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: nonRetryableKey, queryFn: nonRetryableFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: schemaErrKey, queryFn: schemaErrFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
       new QueryObserver(client, { queryKey: healthyKey, queryFn: healthyFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
     ]
     try {
       await vi.waitFor(() => {
         expect(client.getQueryState(erroredKey)?.status).toBe("error")
         expect(client.getQueryState(forbiddenKey)?.status).toBe("error")
+        expect(client.getQueryState(rateLimitedKey)?.status).toBe("error")
+        expect(client.getQueryState(badRequestKey)?.status).toBe("error")
+        expect(client.getQueryState(nonRetryableKey)?.status).toBe("error")
+        expect(client.getQueryState(schemaErrKey)?.status).toBe("error")
         expect(client.getQueryState(healthyKey)?.status).toBe("success")
       })
       const originalOnLine = Object.getOwnPropertyDescriptor(navigator, "onLine")
@@ -1249,11 +1266,33 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
         if (originalOnLine) Object.defineProperty(navigator, "onLine", originalOnLine)
         else Object.defineProperty(navigator, "onLine", { configurable: true, value: true })
       }
+      const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+      try {
+        await recoverErroredActiveCommunityQueries(client)
+        expect(erroredFn).toHaveBeenCalledTimes(1)
+      } finally {
+        if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+        else Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      }
       await reconcileCommunityForeground(client)
       expect(erroredFn).toHaveBeenCalledTimes(2)
       expect(client.getQueryState(erroredKey)?.status).toBe("success")
       expect(forbiddenFn).toHaveBeenCalledTimes(1)
+      expect(rateLimitedFn).toHaveBeenCalledTimes(1)
+      expect(badRequestFn).toHaveBeenCalledTimes(1)
+      expect(nonRetryableFn).toHaveBeenCalledTimes(1)
+      expect(schemaErrFn).toHaveBeenCalledTimes(1)
       expect(healthyFn).toHaveBeenCalledTimes(1)
+
+      // Foreground -> WS reconnect within the 3s dedup window must not re-run errored recovery.
+      const erroredKey2 = communityKeys.channelMembers("ch_dedup", "access")
+      const erroredFn2 = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValue({ members: [] })
+      const sub2 = new QueryObserver(client, { queryKey: erroredKey2, queryFn: erroredFn2, retry: false, staleTime: Infinity }).subscribe(() => {})
+      subs.push(sub2)
+      await vi.waitFor(() => expect(client.getQueryState(erroredKey2)?.status).toBe("error"))
+      await reconcileCommunityWsReconnect(client, 0, { excludePolicies: [...communityWsReconnectPolicies] })
+      expect(erroredFn2).toHaveBeenCalledTimes(1)
     } finally {
       for (const unsub of subs) unsub()
       client.clear()

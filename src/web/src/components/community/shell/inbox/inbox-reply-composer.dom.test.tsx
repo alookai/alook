@@ -90,6 +90,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
         {...baseProps()}
         channelId="ch_pub"
         serverId="s1"
+        isPrivateChannel={false}
         viewerUserId="u_me"
         channelType="text"
         context="channel"
@@ -186,6 +187,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
         {...baseProps()}
         channelId="ch_pub"
         serverId="s1"
+        isPrivateChannel={false}
         viewerUserId="u_me"
         channelType="text"
         context="channel"
@@ -206,6 +208,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
         {...baseProps()}
         channelId="ch_pub"
         serverId="s1"
+        isPrivateChannel={false}
         viewerUserId="u_me"
         channelType="text"
         context="channel"
@@ -319,6 +322,35 @@ describe("InboxReplyComposer mention roster resolution", () => {
     expect(mocks.serverMembers).toHaveBeenLastCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenLastCalledWith("ch_unknown", true, "s1", "access")
     expect(mocks.composerProps?.members).toEqual([expect.objectContaining({ userId: "u_alli" })])
+    view.unmount()
+  })
+
+  it("fails closed without leaking server members when server categories do not contain accessChannelId", () => {
+    const serverRefetch = vi.fn().mockResolvedValue(undefined)
+    mocks.server.mockReturnValue({
+      server: { categories: [] },
+      isError: false,
+      isFetching: false,
+      refetch: serverRefetch,
+    })
+    const view = render(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_missing_from_snapshot"
+        serverId="s1"
+        isPrivateChannel={null}
+        viewerUserId="u_me"
+        channelType="text"
+        context="channel"
+      />,
+    )
+    expect(mocks.serverMembers).toHaveBeenCalledWith(null)
+    expect(mocks.channelMembers).toHaveBeenCalledWith("ch_missing_from_snapshot", false, "s1", "access")
+    expect(mocks.composerProps?.members).toEqual([])
+    const candidates = mocks.composerProps?.mentionCandidates as { loading: boolean; failed: boolean; retry?: () => void }
+    expect(candidates).toMatchObject({ loading: false, failed: true })
+    candidates.retry?.()
+    expect(serverRefetch).toHaveBeenCalledWith({ cancelRefetch: false })
     view.unmount()
   })
 })

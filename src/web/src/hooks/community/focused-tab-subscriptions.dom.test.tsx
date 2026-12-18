@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { act, render } from "@/test/react-dom-harness"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { getCommunityRuntime } from "@/stores/community/runtime"
 import { FocusedTabSubscriptions } from "./focused-tab-subscriptions"
 
 const mocks = vi.hoisted(() => ({
@@ -64,10 +65,11 @@ describe("FocusedTabSubscriptions", () => {
     view.unmount()
   })
 
-  it("keeps server presence and authoritative eject active for focused server tabs with zero DOM", () => {
+  it("keeps server presence and authoritative eject active, resets eject across account switches, and reacts to serverEject store updates", () => {
     window.history.replaceState(null, "", "/c/channels/srv_1/ch_1")
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const registry = createCommunityDbRegistry(client, "u_1")
+    mocks.runAuthoritativeServerEject.mockReturnValueOnce(true).mockReturnValue(false)
     const view = render(
       <QueryClientProvider client={client}>
         <CommunityDbProvider registry={registry}>
@@ -76,6 +78,7 @@ describe("FocusedTabSubscriptions", () => {
       </QueryClientProvider>,
     )
     expect(view.container.innerHTML).toBe("")
+    expect(mocks.useServer).toHaveBeenLastCalledWith("srv_1")
     expect(mocks.usePresence).toHaveBeenCalledWith("srv_1")
     expect(mocks.runAuthoritativeServerEject).toHaveBeenCalledWith(expect.objectContaining({
       serverId: "srv_1",
@@ -83,6 +86,30 @@ describe("FocusedTabSubscriptions", () => {
       isSuccess: true,
     }))
     expect(mocks.useDms).not.toHaveBeenCalled()
+
+    // Account switch onto the same serverId must reset eject tracking and evaluate eject for the new account.
+    mocks.runAuthoritativeServerEject.mockClear()
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CommunityDbProvider registry={registry}>
+          <FocusedTabSubscriptions serverId="srv_1" isThreadsRoute={false} routeCommitted accountId="u_2" />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+    expect(mocks.runAuthoritativeServerEject).toHaveBeenCalledWith(expect.objectContaining({
+      serverId: "srv_1",
+      accountId: "u_2",
+    }))
+
+    // Reactive owner-delete protection via serverEject store pauses useServer(serverId) immediately.
+    act(() => {
+      getCommunityRuntime(client).serverEject.setState((state) => {
+        const transactions = new Map(state.transactions)
+        transactions.set("srv_1", { serverId: "srv_1" } as Parameters<typeof transactions.set>[1])
+        return { ...state, transactions }
+      })
+    })
+    expect(mocks.useServer).toHaveBeenLastCalledWith(null)
     view.unmount()
   })
 

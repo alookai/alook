@@ -9,7 +9,7 @@ import { communityServerRetirementId, communityServerRetirementKey } from "@/lib
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { apiFetch } from "@/lib/api/client"
-import { isConversationAccessError, isConversationAnchorMissingError, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
+import { isConversationAccessError, isConversationAnchorMissingError, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { isAbortError } from "@/lib/errors"
 import { messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
@@ -43,7 +43,7 @@ export function useInboxChannelMessages(
     enabled,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
-    refetchOnReconnect: true,
+    refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     retryOnMount: false,
     getPreviousPageParam: (...args) => {
       const [page, pages] = args
@@ -185,7 +185,6 @@ export function useInboxChannelMessages(
     accessAllowed,
     loading,
     failed,
-    retrying: isFetching,
     retry,
     hasEarlierUnread: fetchEnabled && hasEarlierUnread,
     empty: !loading && !failed && (!fetchEnabled || !enabled || !windowIncomplete),

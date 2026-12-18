@@ -213,6 +213,7 @@ function ServerRailContent({
   activeServerId: activeServerIdProp,
   serversLoading,
   serversError = false,
+  retryingServers = false,
   onRetryServers,
   view,
   workbenchUnreadCount = 0,
@@ -240,6 +241,7 @@ function ServerRailContent({
   activeServerId?: string
   serversLoading?: boolean
   serversError?: boolean
+  retryingServers?: boolean
   onRetryServers?: () => void
   view: View
   workbenchUnreadCount?: number
@@ -712,11 +714,12 @@ function ServerRailContent({
   const rootEndDropTop = totalRailSize - (rootEndActive ? RAIL_END_DROP_ACTIVE_HEIGHT : 0)
   const items = serverListPending ? <ServerRailSkeleton /> : topEntries.length === 0 ? (
     serversError && onRetryServers ? (
-      <div className="flex w-full justify-center" data-slot="server-rail-error">
+      <div role="alert" className="flex w-full justify-center" data-slot="server-rail-error">
         <RailIcon
-          label={<RefreshCw className="size-5" />}
+          label={<RefreshCw aria-hidden="true" className={retryingServers ? "size-5 animate-spin motion-reduce:animate-none" : "size-5"} />}
           round
-          tooltip="Couldn’t load servers · Retry"
+          disabled={retryingServers}
+          tooltip={retryingServers ? "Retrying servers…" : "Couldn’t load servers · Retry"}
           onClick={onRetryServers}
         />
       </div>

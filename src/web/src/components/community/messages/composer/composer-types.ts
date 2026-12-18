@@ -40,6 +40,23 @@ export type MentionCandidateSource = {
   search?: (query: string) => void
 }
 
+export function toChannelMentionCandidateSource(
+  source: Pick<MentionCandidateSource, "loading" | "failed" | "hasMore" | "loadingMore" | "loadMore" | "searchQuery"> & {
+    isSearching?: boolean
+    searchMembers?: (query: string) => void
+  },
+  retry: () => void,
+): MentionCandidateSource {
+  return {
+    loading: source.loading,
+    failed: source.failed,
+    ...(source.failed || source.hasMore || source.isSearching ? { retry } : {}),
+    ...(source.hasMore ? { hasMore: true, loadMore: source.loadMore } : {}),
+    ...(source.loadingMore ? { loadingMore: true } : {}),
+    ...(source.hasMore || source.isSearching ? { search: source.searchMembers, searchQuery: source.searchQuery } : {}),
+  }
+}
+
 export type ChannelRefCandidateSource = {
   loading: boolean
   failed: boolean

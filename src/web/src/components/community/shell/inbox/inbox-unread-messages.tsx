@@ -165,21 +165,10 @@ export function InboxUnreadMessages({
             </SkeletonGroup>
     )}
     {query.failed && messages.length === 0 && (
-      <div
-        role="alert"
-        data-slot="inbox-unread-error"
-        className="flex items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive"
-      >
+      <div role="alert" data-slot="inbox-unread-error" className="flex items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
         <span>Couldn&apos;t load unread messages</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={query.retrying}
-          className="h-7 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive"
-          onClick={() => { void query.retry() }}
-        >
-          {query.retrying ? "Retrying…" : "Retry"}
+        <Button type="button" variant="ghost" size="sm" className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={() => { void query.retry() }}>
+          Retry
         </Button>
       </div>
     )}

@@ -15,7 +15,7 @@ import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 import { Composer, type ComposerHandle } from "../../messages/composer/composer"
-import type { MentionCandidateSource } from "../../messages/composer/composer-types"
+import { toChannelMentionCandidateSource, type MentionCandidateSource } from "../../messages/composer/composer-types"
 import { formatInlineReplyError, generateReplyNonce } from "./inbox-inline-reply"
 
 function EnsureQueryClient({ children }: { children: ReactNode }) {
@@ -58,7 +58,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       channelId,
       serverId,
       parentChannelId,
-      isPrivateChannel = false,
+      isPrivateChannel = null,
       viewerUserId,
       channelType,
       context,
@@ -89,7 +89,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       const category = serverQuery.server.categories.find((candidate) =>
         candidate.channels.some((candidateChannel) => candidateChannel.id === accessChannelId),
       )
-      return Boolean(category?.private)
+      return category ? Boolean(category.private) : null
     }, [accessChannelId, isPrivateChannel, serverQuery.server])
     const waitingForServerPrivacy = needsServerPrivacy && resolvedPrivateChannel === null
     const useServerRoster = resolveMembers && Boolean(serverId) && !isGroupDm && resolvedPrivateChannel === false
@@ -102,12 +102,14 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       isGroupDm ? undefined : (serverId ?? undefined),
       "access",
     )
+    const refetchServerPrivacy = serverQuery.refetch
     const retryServerPrivacy = useCallback(() => {
-      void serverQuery.refetch({ cancelRefetch: false })
-    }, [serverQuery])
+      void refetchServerPrivacy({ cancelRefetch: false })
+    }, [refetchServerPrivacy])
+    const refetchChannelMembers = channelMembers.refetch
     const retryChannelMembers = useCallback(() => {
-      void channelMembers.refetch({ cancelRefetch: false })
-    }, [channelMembers])
+      void refetchChannelMembers({ cancelRefetch: false })
+    }, [refetchChannelMembers])
 
     const resolvedMembers = useMemo<Member[]>(() => {
       if (members !== undefined) return members
@@ -140,26 +142,12 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const mentionCandidates = useMemo<MentionCandidateSource | undefined>(() => {
       if (members !== undefined || !resolveMembers) return undefined
       if (waitingForServerPrivacy) {
-        return serverQuery.isError && !serverQuery.isFetching
-          ? { loading: false, failed: true, retry: retryServerPrivacy }
-          : { loading: true, failed: false }
+        return serverQuery.isFetching || (!serverQuery.isError && !serverQuery.server)
+          ? { loading: true, failed: false }
+          : { loading: false, failed: true, retry: retryServerPrivacy }
       }
       if (useChannelRoster) {
-        return {
-          loading: channelMembers.loading,
-          failed: channelMembers.failed,
-          ...(channelMembers.failed || channelMembers.hasMore || channelMembers.isSearching
-            ? { retry: retryChannelMembers }
-            : {}),
-          ...(channelMembers.hasMore ? { hasMore: true, loadMore: channelMembers.loadMore } : {}),
-          ...(channelMembers.loadingMore ? { loadingMore: true } : {}),
-          ...(channelMembers.hasMore || channelMembers.isSearching
-            ? {
-                search: channelMembers.searchMembers,
-                searchQuery: channelMembers.searchQuery,
-              }
-            : {}),
-        }
+        return toChannelMentionCandidateSource(channelMembers, retryChannelMembers)
       }
       if (useServerRoster) {
         return {
@@ -176,14 +164,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       }
       return undefined
     }, [
-      channelMembers.failed,
-      channelMembers.hasMore,
-      channelMembers.isSearching,
-      channelMembers.loadMore,
-      channelMembers.loading,
-      channelMembers.loadingMore,
-      channelMembers.searchMembers,
-      channelMembers.searchQuery,
+      channelMembers,
       members,
       resolveMembers,
       retryChannelMembers,
@@ -199,6 +180,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       serverMembers.searchStatus,
       serverQuery.isError,
       serverQuery.isFetching,
+      serverQuery.server,
       useChannelRoster,
       useServerRoster,
       waitingForServerPrivacy,
