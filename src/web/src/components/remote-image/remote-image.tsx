@@ -230,7 +230,7 @@ function ContentImageAttempt({
         data-remote-image-state={status}
         {...sourceProps}
         alt={alt}
-        loading={hasRetainedUnderlay ? "eager" : loading}
+        loading={hasRetainedUnderlay || transition.immediate ? "eager" : loading}
         decoding={decoding}
         className={cn(
           "absolute inset-0 size-full",

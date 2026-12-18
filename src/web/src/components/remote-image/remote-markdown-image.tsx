@@ -46,9 +46,11 @@ function MarkdownImageAttempt({
   const byteBacked = sourceProps["data-share-byte-backed"] === "true"
   const unavailableFallback = sourceProps["data-share-image-fallback"] === "unavailable"
   void node
-  const [status, attempt, , imageRef, onLoad, onError, retry] = useRemoteImageAttempt({
+  const [status, attempt, , imageRef, onLoad, onError, retry, transition] = useRemoteImageAttempt({
     source: byteBacked || unavailableFallback ? undefined : sourceProps.src,
   })
+  const showPendingSkeleton = status === "pending" && !transition.immediate
+  const showActiveImage = status === "ready" || (status === "pending" && transition.immediate)
   const imageWidth = dimension(width)
   const imageHeight = dimension(height)
   const aspectRatio = imageWidth && imageHeight ? `${imageWidth}/${imageHeight}` : "4/3"
@@ -101,7 +103,7 @@ function MarkdownImageAttempt({
       className="group relative my-4 inline-block max-w-full overflow-hidden rounded-lg bg-muted/30"
       style={{ width: `min(100%, ${frameWidth}px)`, aspectRatio }}
     >
-      {status === "pending" && (
+      {showPendingSkeleton && (
         <Skeleton
           aria-hidden
           data-remote-image-placeholder=""
@@ -119,10 +121,10 @@ function MarkdownImageAttempt({
         alt={alt}
         width={imageWidth}
         height={imageHeight}
-        loading="lazy"
+        loading={transition.immediate ? "eager" : "lazy"}
         className={cn(
           "absolute inset-0 size-full rounded-lg object-contain",
-          status === "ready" ? "opacity-100" : "opacity-0",
+          showActiveImage ? "opacity-100" : "opacity-0",
           className,
         )}
         onLoad={onLoad}

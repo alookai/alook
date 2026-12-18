@@ -1410,4 +1410,177 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       raf.restore()
     }
   })
+
+  it("preserves unmounted measured row heights and keeps visible tail rows mounted across width-bucket resizes", () => {
+    const scopeKey = "test:width-resize-preserves-visible-rows"
+    const items = makeMessageItems("img", 100)
+    const measuredHeight = 180
+    for (const item of items) {
+      rowHeightByKey.set(item.key, measuredHeight)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, measuredHeight, 1200)
+    }
+    recordObservedScrollRect(scopeKey, 1200, 700)
+    scrollerSize = { width: 1200, height: 700 }
+    const scroller = createPreScrolledRoot(100 * measuredHeight - 700)
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, get: () => scrollerSize.width })
+    Object.defineProperty(scroller, "offsetWidth", { configurable: true, get: () => scrollerSize.width })
+
+    const virtualizerRef: { current: VirtualizerInstance | null } = { current: null }
+    const capture = (instance: VirtualizerInstance) => { virtualizerRef.current = instance }
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollElement={scroller}
+        scrollBridgeControl={createMockScrollBridgeControl()}
+        deferWarmScrollAttach={false}
+        onVirtualizer={capture}
+      />,
+      { container: scroller },
+    )
+    try {
+      const virtualizer = virtualizerRef.current!
+      const scrollerRo = findResizeObserver(scroller)
+      expect(scrollerRo).toBeDefined()
+
+      // Seed measured sizes in TanStack's itemSizeCache for unmounted prefix rows
+      // (simulating a user who scrolled down through a long image-rich channel).
+      for (let i = 0; i < 80; i += 1) {
+        virtualizer.itemSizeCache.set(items[i]!.key, measuredHeight)
+      }
+
+      const tailBefore = [96, 97, 98, 99].map((idx) => view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`))
+      expect(tailBefore.every((node) => node !== null && node.isConnected)).toBe(true)
+
+      // Resize across multiple 16px width buckets (1200 -> 1000 -> 800) with slight mounted-row wrap growth.
+      for (const [nextWidth, nextMountedHeight] of [[1000, 188], [800, 196]] as const) {
+        scrollerSize = { width: nextWidth, height: 700 }
+        for (let i = 85; i < items.length; i += 1) {
+          rowHeightByKey.set(items[i]!.key, nextMountedHeight)
+        }
+        act(() => {
+          triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: nextWidth, height: 700 } })
+        })
+
+        // Unmounted prefix rows must retain their measured sizes (not wiped by virtualizer.measure()).
+        expect(virtualizer.itemSizeCache.get(items[0]!.key)).toBe(measuredHeight)
+        expect(virtualizer.itemSizeCache.get(items[40]!.key)).toBe(measuredHeight)
+
+        // Visible tail rows must remain the exact same connected DOM nodes (zero unmount/remount).
+        tailBefore.forEach((originalNode, offset) => {
+          const idx = 96 + offset
+          const currentNode = view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`)
+          expect(currentNode).toBe(originalNode)
+          expect(currentNode?.isConnected).toBe(true)
+        })
+        expect(getCachedItemSize(scopeKey, resolveItemCacheKey(items[99]!)!, nextWidth)).toBe(nextMountedHeight)
+      }
+
+      // Returning to the previously measured 1200px width bucket immediately restores
+      // cached 1200px heights for unmounted prefix rows without unmounting visible tail rows.
+      virtualizer.itemSizeCache.set(items[0]!.key, 240)
+      virtualizer.itemSizeCache.set(items[1]!.key, 240)
+      scrollerSize = { width: 1200, height: 700 }
+      for (let i = 85; i < items.length; i += 1) {
+        rowHeightByKey.set(items[i]!.key, measuredHeight)
+      }
+      act(() => {
+        triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 1200, height: 700 } })
+      })
+      expect(virtualizer.itemSizeCache.get(items[0]!.key)).toBe(measuredHeight)
+      expect(virtualizer.itemSizeCache.get(items[1]!.key)).toBe(measuredHeight)
+      expect(virtualizer.measurementsCache[0]?.size).toBe(measuredHeight)
+      expect(virtualizer.measurementsCache[1]?.size).toBe(measuredHeight)
+      tailBefore.forEach((originalNode, offset) => {
+        const idx = 96 + offset
+        expect(view.container.querySelector<HTMLElement>(`[data-index="${idx}"]`)).toBe(originalNode)
+      })
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
+  })
+
+  it("keeps overscan rows mounted when resizing desktop width below 640px and preserves measured sizes on far-offscreen remount", () => {
+    const scopeKey = "test:desktop-to-mobile-width-overscan"
+    const items: FlatItem[] = [
+      { kind: "divider", key: "date:msg:0", messageId: "narrow-0", dateLabel: "Today" },
+      ...makeMessageItems("narrow", 20),
+    ]
+    rowHeightByKey.set("date:msg:0", 34)
+    for (let i = 1; i < items.length; i += 1) {
+      rowHeightByKey.set(items[i]!.key, 120)
+    }
+
+    const prevInnerWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 })
+    scrollerSize = { width: 760, height: 480 }
+    const scroller = createPreScrolledRoot(520)
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, get: () => scrollerSize.width })
+    Object.defineProperty(scroller, "offsetWidth", { configurable: true, get: () => scrollerSize.width })
+
+    const control = createMockScrollBridgeControl()
+    vi.mocked(control.getMode).mockReturnValue("detached")
+    const virtualizerRef: { current: VirtualizerInstance | null } = { current: null }
+    const capture = (instance: VirtualizerInstance) => { virtualizerRef.current = instance }
+
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollElement={scroller}
+        scrollBridgeControl={control}
+        deferWarmScrollAttach={false}
+        onVirtualizer={capture}
+      />,
+      { container: scroller },
+    )
+    try {
+      const virtualizer = virtualizerRef.current!
+      const scrollerRo = findResizeObserver(scroller)
+      expect(scrollerRo).toBeDefined()
+
+      const dividerBefore = view.container.querySelector<HTMLElement>('[data-index="0"]')
+      const row1Before = view.container.querySelector<HTMLElement>('[data-index="1"]')
+      expect(dividerBefore).not.toBeNull()
+      expect(row1Before).not.toBeNull()
+      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(34)
+
+      // Resizing desktop window below 640px must NOT regress warmSwitchOverscanReady to false
+      // or drop overscan to 0 and unmount offscreen rows.
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+      scrollerSize = { width: 356, height: 480 }
+      act(() => {
+        triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 356, height: 480 } })
+      })
+
+      expect(virtualizer.options.overscan).toBe(8)
+      expect(view.container.querySelector<HTMLElement>('[data-index="0"]')).toBe(dividerBefore)
+      expect(view.container.querySelector<HTMLElement>('[data-index="1"]')).toBe(row1Before)
+      expect(parsePx(row1Before!.style.top)).toBeGreaterThanOrEqual(34)
+
+      // Scroll far enough down to unmount index 0, then scroll back until index 0 remounts
+      // in far-offscreen overscan (while bucket 352 has no heightCache entry for date:msg:0).
+      act(() => {
+        scroller.scrollTop = 1800
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      expect(view.container.querySelector<HTMLElement>('[data-index="0"]')).toBeNull()
+      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(34)
+
+      act(() => {
+        scroller.scrollTop = 620
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      const dividerRemounted = view.container.querySelector<HTMLElement>('[data-index="0"]')
+      const row1After = view.container.querySelector<HTMLElement>('[data-index="1"]')
+      expect(dividerRemounted).not.toBeNull()
+      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(34)
+      expect(parsePx(row1After!.style.top)).toBeGreaterThanOrEqual(34)
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
+      view.unmount()
+      scroller.remove()
+    }
+  })
 })

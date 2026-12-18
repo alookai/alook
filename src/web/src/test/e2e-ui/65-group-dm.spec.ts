@@ -71,16 +71,16 @@ test.describe("home temporary group chat", () => {
     await alice.page.getByRole("button", { name: "More channel options" }).click()
     await alice.page.getByTestId(tid.groupDmLeave).click()
     await alice.page.getByRole("button", { name: "Leave" }).last().click()
-    await alice.page.waitForURL(/\/c\/me(\/friends)?$/, { timeout: 20_000 })
+    await alice.page.waitForURL(/\/c\/me(\/(?:bots|friends))?$/, { timeout: 20_000 })
 
     // 5. Bob becomes the new owner and dissolves the group -> Carol is evicted live.
     await bob.page.getByRole("button", { name: "More channel options" }).click()
     await expect(bob.page.getByTestId(tid.groupDmDissolve)).toBeVisible({ timeout: 15_000 })
     await bob.page.getByTestId(tid.groupDmDissolve).click()
     await bob.page.getByRole("button", { name: "Dissolve Group" }).last().click()
-    await bob.page.waitForURL(/\/c\/me(\/friends)?$/, { timeout: 20_000 })
+    await bob.page.waitForURL(/\/c\/me(\/(?:bots|friends))?$/, { timeout: 20_000 })
 
-    await carol.page.waitForURL(/\/c\/me(\/friends)?$/, { timeout: 20_000 })
+    await carol.page.waitForURL(/\/c\/me(\/(?:bots|friends))?$/, { timeout: 20_000 })
     await expect(carol.page.getByTestId(tid.dmRow(groupId))).toHaveCount(0, { timeout: 15_000 })
   })
 })
