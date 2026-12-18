@@ -15,7 +15,6 @@ import type {
   SpawnedProcess,
 } from "../../internal/adapter.js";
 import {
-  ACP_PROMPT_STOP_REASONS,
   AcpAuthenticationError,
   AcpIncompatibleError,
   AcpLaneBase,
@@ -257,13 +256,10 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
 
   protected override completePrompt(prompt: GrokPromptRequest, value: unknown): void {
     if (this.currentPromptRequestId !== prompt.requestId) return;
-    const result = asRecord(value);
-    if (!result || typeof result.stopReason !== "string" || !ACP_PROMPT_STOP_REASONS.has(result.stopReason)) {
-      this.failPrompt(prompt, new Error("Grok ACP prompt response did not contain a supported stopReason"), "grok.invalid_stop_reason");
-      return;
-    }
+    const parsed = this.parsePromptStopReason(prompt, value);
+    if (!parsed) return;
     const terminalOwner = this.terminalOwner ?? prompt.receipt;
-    const meta = asRecord(result._meta) ?? asRecord(result.meta);
+    const meta = asRecord(parsed.result._meta) ?? asRecord(parsed.result.meta);
     const responseUsage = projectGrokUsage(
       this.usageProjector,
       this.sessionId ?? "unknown",
@@ -280,34 +276,14 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     this.terminalOwner = null;
     this.finishOpenTools();
     if (usage) this.emitRuntimeEvent(usage);
-    this.emitRuntimeEvent({
-      kind: "turn_end",
-      sessionId: this.sessionId ?? undefined,
-      turnOwner: terminalOwner,
-      outcome: result.stopReason === "cancelled" ? "interrupted" : result.stopReason === "end_turn" ? "success" : "failed",
-      stopReason: result.stopReason,
-    });
+    this.emitPromptTurnEnd(terminalOwner, parsed.stopReason);
     void this.refreshBilling();
   }
 
   protected override failPrompt(prompt: GrokPromptRequest, error: unknown, code = "grok.prompt_failed"): void {
-    if (this.currentPromptRequestId !== prompt.requestId) return;
-    const terminalOwner = this.terminalOwner ?? prompt.receipt;
-    this.currentPromptRequestId = null;
-    this.terminalOwner = null;
-    this.finishOpenTools();
-    this.emitRuntimeEvent({
-      kind: "error",
-      code,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    this.emitRuntimeEvent({
-      kind: "turn_end",
-      sessionId: this.sessionId ?? undefined,
-      turnOwner: terminalOwner,
-      outcome: "failed",
-    });
-    void this.refreshBilling();
+    if (this.emitPromptFailure(prompt, error, code, () => this.finishOpenTools())) {
+      void this.refreshBilling();
+    }
   }
 
   protected override handleNotification(method: string, params: unknown): void {
@@ -342,21 +318,9 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     }
     const observedModel = acpModelObservation(update);
     if (observedModel) this.emitRuntimeEvent(observedModel);
+    if (this.emitCommonPromptChunkOrPlan(update)) return;
     const updateType = update?.sessionUpdate;
     switch (updateType) {
-      case "agent_message_chunk":
-      case "agent_thought_chunk": {
-        const content = asRecord(update.content);
-        if (content?.type === "text" && typeof content.text === "string") {
-          this.emitRuntimeEvent({
-            kind: updateType === "agent_message_chunk" ? "assistant_message_delta" : "assistant_reasoning_delta",
-            text: content.text,
-          });
-        }
-        return;
-      }
-      case "user_message_chunk":
-        return;
       case "tool_call": {
         if (typeof update.toolCallId !== "string" || typeof update.title !== "string") {
           this.diagnostic("warning", "Grok ACP emitted a malformed tool_call update");
@@ -389,9 +353,6 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
         }
         return;
       }
-      case "plan":
-        this.emitRuntimeEvent({ kind: "internal_progress", source: "grok.acp", itemType: "plan" });
-        return;
       case "current_model_update": {
         const modelId = typeof update.modelId === "string" ? update.modelId : update.model_id;
         if (typeof modelId === "string") this.currentModelId = modelId;

@@ -685,6 +685,73 @@ export abstract class AcpLaneBase<
     else pending.reject(value instanceof Error ? value : new Error(String(value)));
   }
 
+  protected emitCommonPromptChunkOrPlan(update: JsonRecord): boolean {
+    const updateType = update.sessionUpdate;
+    if (updateType === "agent_message_chunk" || updateType === "agent_thought_chunk") {
+      const content = asRecord(update.content);
+      if (content?.type === "text" && typeof content.text === "string") {
+        this.emitRuntimeEvent({
+          kind: updateType === "agent_message_chunk" ? "assistant_message_delta" : "assistant_reasoning_delta",
+          text: content.text,
+        });
+      }
+      return true;
+    }
+    if (updateType === "user_message_chunk") return true;
+    if (updateType === "plan") {
+      this.emitRuntimeEvent({
+        kind: "internal_progress",
+        source: this.config.source,
+        itemType: "plan",
+      });
+      return true;
+    }
+    return false;
+  }
+
+  protected parsePromptStopReason(prompt: TPrompt, value: unknown): { result: JsonRecord; stopReason: string } | null {
+    const result = asRecord(value);
+    if (!result || typeof result.stopReason !== "string" || !ACP_PROMPT_STOP_REASONS.has(result.stopReason)) {
+      this.failPrompt(
+        prompt,
+        new Error(`${this.config.label} prompt response did not contain a supported stopReason`),
+        `${this.config.errorPrefix}.invalid_stop_reason`,
+      );
+      return null;
+    }
+    return { result, stopReason: result.stopReason };
+  }
+
+  protected emitPromptTurnEnd(terminalOwner: string, stopReason: string): void {
+    this.emitRuntimeEvent({
+      kind: "turn_end",
+      sessionId: this.sessionId ?? undefined,
+      turnOwner: terminalOwner,
+      outcome: stopReason === "cancelled" ? "interrupted" : stopReason === "end_turn" ? "success" : "failed",
+      stopReason,
+    });
+  }
+
+  protected emitPromptFailure(prompt: TPrompt, error: unknown, code: string, cleanup: () => void): boolean {
+    if (this.currentPromptRequestId !== prompt.requestId) return false;
+    const terminalOwner = this.terminalOwner ?? prompt.receipt;
+    this.currentPromptRequestId = null;
+    this.terminalOwner = null;
+    cleanup();
+    this.emitRuntimeEvent({
+      kind: "error",
+      code,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    this.emitRuntimeEvent({
+      kind: "turn_end",
+      sessionId: this.sessionId ?? undefined,
+      turnOwner: terminalOwner,
+      outcome: "failed",
+    });
+    return true;
+  }
+
   private handleRequest(id: JsonRpcId, method: string, params: unknown): void {
     if (method !== "session/request_permission") {
       this.write({

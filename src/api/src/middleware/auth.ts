@@ -1,5 +1,5 @@
 import { COMMUNITY_BOT_ACTOR_HEADER, WORK_THREAD_HEADER } from "@alook/shared"
-import type { MiddlewareHandler } from "hono"
+import type { Context, MiddlewareHandler, Next } from "hono"
 import {
   resolveBotActor,
   resolveOwnedBotActor,
@@ -54,6 +54,27 @@ function appendCookiesToResponse(response: Response, cookies: readonly string[])
   return next
 }
 
+function accountMismatchResponse(): Response {
+  const response = Response.json(
+    { error: "Request account no longer matches session" },
+    {
+      status: 409,
+      headers: { [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
+    },
+  )
+  return varyPrivateResponseByCredentials(response)
+}
+
+async function runNextWithVary(c: Context<AppEnv>, next: Next, endAuthTiming?: (() => void) | null) {
+  endAuthTiming?.()
+  await next()
+  const varied = varyPrivateResponseByCredentials(c.res)
+  if (varied !== c.res) {
+    c.res = undefined
+    c.res = varied
+  }
+}
+
 async function authenticateHumanRequest(
   request: Request,
   env: { DB: D1Database; BETTER_AUTH_SECRET?: string },
@@ -102,14 +123,7 @@ async function authenticateHumanRequest(
     return { ok: false, response }
   }
   if (session.kind === "account-mismatch") {
-    const response = Response.json(
-      { error: "Request account no longer matches session" },
-      {
-        status: 409,
-        headers: { [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
-      },
-    )
-    return { ok: false, response: varyPrivateResponseByCredentials(response) }
+    return { ok: false, response: accountMismatchResponse() }
   }
 
   return {
@@ -145,13 +159,7 @@ export function requireHumanAuth(): MiddlewareHandler<AppEnv> {
       }
 
       c.set("humanAuth", result.auth)
-      endAuthTiming?.()
-      await next()
-      const varied = varyPrivateResponseByCredentials(c.res)
-      if (varied !== c.res) {
-        c.res = undefined
-        c.res = varied
-      }
+      await runNextWithVary(c, next, endAuthTiming)
     } finally {
       endAuthTiming?.()
     }
@@ -213,13 +221,7 @@ export function requireCommunityActor(
           machineId: resolved.actor.machineId,
           workThreadId: resolved.actor.workThreadId,
         })
-        endAuthTiming?.()
-        await next()
-        const varied = varyPrivateResponseByCredentials(c.res)
-        if (varied !== c.res) {
-          c.res = undefined
-          c.res = varied
-        }
+        await runNextWithVary(c, next, endAuthTiming)
         return
       }
 
@@ -253,13 +255,7 @@ export function requireCommunityActor(
           machineId: resolved.actor.machineId,
           isActive: resolved.actor.isActive,
         })
-        endAuthTiming?.()
-        await next()
-        const varied = varyPrivateResponseByCredentials(c.res)
-        if (varied !== c.res) {
-          c.res = undefined
-          c.res = varied
-        }
+        await runNextWithVary(c, next, endAuthTiming)
         return
       }
 
@@ -296,13 +292,7 @@ export function requireCommunityActor(
         })
       }
 
-      endAuthTiming?.()
-      await next()
-      const varied = varyPrivateResponseByCredentials(c.res)
-      if (varied !== c.res) {
-        c.res = undefined
-        c.res = varied
-      }
+      await runNextWithVary(c, next, endAuthTiming)
     } finally {
       endAuthTiming?.()
     }
@@ -352,14 +342,7 @@ export function requireCookieHumanAuth(): MiddlewareHandler<AppEnv> {
         )
       }
       if (session.kind === "account-mismatch") {
-        const response = Response.json(
-          { error: "Request account no longer matches session" },
-          {
-            status: 409,
-            headers: { [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
-          },
-        )
-        return varyPrivateResponseByCredentials(response)
+        return accountMismatchResponse()
       }
 
       c.set("humanAuth", {
@@ -367,13 +350,7 @@ export function requireCookieHumanAuth(): MiddlewareHandler<AppEnv> {
         email: session.user.email,
         user: { isBot: false },
       })
-      endAuthTiming?.()
-      await next()
-      const varied = varyPrivateResponseByCredentials(c.res)
-      if (varied !== c.res) {
-        c.res = undefined
-        c.res = varied
-      }
+      await runNextWithVary(c, next, endAuthTiming)
     } finally {
       endAuthTiming?.()
     }
@@ -404,14 +381,7 @@ export function optionalHumanAuth(): MiddlewareHandler<AppEnv> {
       })
 
       if (session.kind === "account-mismatch") {
-        const response = Response.json(
-          { error: "Request account no longer matches session" },
-          {
-            status: 409,
-            headers: { [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
-          },
-        )
-        return varyPrivateResponseByCredentials(response)
+        return accountMismatchResponse()
       }
 
       if (session.kind === "ok") {

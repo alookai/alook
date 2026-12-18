@@ -710,6 +710,32 @@ export async function readCommunityMessageWindow(
   }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 
+  const finalizeWindow = async (
+    items: Array<Parameters<typeof mapMessageForApi>[0] & { channelId: string }>,
+    pageMeta: Omit<ApiMessagePage, "messages" | "relatedMessages" | "profiles" | "refs" | "latestSeq" | "surfaceReceipt">,
+    resolvedAnchorId?: string,
+  ) => {
+    const {
+      openerReplyRows,
+      newBoundaryTarget,
+      hasBatchedNewBoundaryTarget,
+      ...enriched
+    } = await enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch)
+    const refs = includeRefs
+      ? await resolveMessagePageRefs(db, viewerId, [
+          ...enriched.messages,
+          ...(enriched.relatedMessages ?? []),
+        ])
+      : undefined
+    return {
+      ok: true as const,
+      page: { ...pageMeta, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt },
+      ...(resolvedAnchorId !== undefined ? { resolvedAnchorId } : {}),
+      ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
+      ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
+    }
+  }
+
   if (anchorId || anchorSeq !== undefined) {
     const anchor = input.hasPrefetchedAnchor
       ? input.prefetchedAnchor
@@ -734,25 +760,7 @@ export async function readCommunityMessageWindow(
       hasMoreOlder: around.hasMoreOlder,
       hasMoreNewer: around.hasMoreNewer,
     })
-    const {
-      openerReplyRows,
-      newBoundaryTarget,
-      hasBatchedNewBoundaryTarget,
-      ...enriched
-    } = await enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch)
-    const refs = includeRefs
-      ? await resolveMessagePageRefs(db, viewerId, [
-          ...enriched.messages,
-          ...(enriched.relatedMessages ?? []),
-        ])
-      : undefined
-    return {
-      ok: true,
-      page: { ...page, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt },
-      resolvedAnchorId: anchor.id,
-      ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
-      ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
-    }
+    return finalizeWindow(items, page, anchor.id)
   }
 
   if (since) {
@@ -763,24 +771,7 @@ export async function readCommunityMessageWindow(
       tag,
     })
     const { items, ...page } = buildSinceResponse(rows, pageSize)
-    const {
-      openerReplyRows,
-      newBoundaryTarget,
-      hasBatchedNewBoundaryTarget,
-      ...enriched
-    } = await enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch)
-    const refs = includeRefs
-      ? await resolveMessagePageRefs(db, viewerId, [
-          ...enriched.messages,
-          ...(enriched.relatedMessages ?? []),
-        ])
-      : undefined
-    return {
-      ok: true,
-      page: { ...page, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt },
-      ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
-      ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
-    }
+    return finalizeWindow(items, page)
   }
 
   const rows =
@@ -792,29 +783,5 @@ export async function readCommunityMessageWindow(
       tag,
     }))
   const { items, hasMore, cursor: nextCursor } = buildPaginatedResponse(rows, pageSize)
-  const {
-    openerReplyRows,
-    newBoundaryTarget,
-    hasBatchedNewBoundaryTarget,
-    ...enriched
-  } = await enrichMessages(
-    db,
-    viewerId,
-    scope,
-    items.slice().reverse(),
-    input.readProfiles,
-    input.entryBatch,
-  )
-  const refs = includeRefs
-    ? await resolveMessagePageRefs(db, viewerId, [
-        ...enriched.messages,
-        ...(enriched.relatedMessages ?? []),
-      ])
-    : undefined
-  return {
-    ok: true,
-    page: { ...enriched, ...(refs ? { refs } : {}), hasMore, cursor: nextCursor, surfaceReceipt },
-    ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
-    ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
-  }
+  return finalizeWindow(items.slice().reverse(), { hasMore, cursor: nextCursor })
 }

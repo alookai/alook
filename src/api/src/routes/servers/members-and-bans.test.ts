@@ -1,7 +1,10 @@
-import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -88,44 +91,24 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "servers-mb-secret"
-
-function makeCookie(token = "tok_mb"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    WS_DO_WORKER: {
-      fetch: vi.fn(async (input: string) =>
-        input.includes("/presence/users")
+const req = createRouteRequester(app, SECRET, {
+  token: "tok_mb",
+  makeEnv: () =>
+    makeApiEnv(SECRET, {
+      wsFetch: vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        return url.includes("/presence/users")
           ? Response.json({ online: ["u_1"], offline: [] })
-          : Response.json({ sent: 1 }),
-      ),
-    } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
-}
+          : Response.json({ sent: 1 })
+      }),
+    }),
+})
 
 describe("community/servers members and bans routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "human_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
     mockGetUserInternal.mockResolvedValue({
       id: "u_2",
       name: "Bob",
@@ -179,16 +162,7 @@ describe("community/servers members and bans routes", () => {
     })
     mockCountMembers.mockResolvedValueOnce(2)
 
-    const listRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/members",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const listRes = await req.human("GET", "/api/community/servers/srv_1/members")
     expect(listRes.status).toBe(200)
     const listBody = (await listRes.json()) as { members: Array<{ userId: string; isBot?: boolean }> }
     expect(listBody.members[0]?.isBot).toBe(true)
@@ -196,121 +170,39 @@ describe("community/servers members and bans routes", () => {
 
     mockSearchMembers.mockResolvedValueOnce({
       members: [
-        {
-          id: "mem_2",
-          userId: "u_2",
-          role: "member",
-          userName: "Bob",
-          userImage: null,
-          userAvatarVersion: 0,
-          discriminator: "0002",
-          statusEmoji: null,
-          statusText: null,
-        },
+        { id: "mem_2", userId: "u_2", role: "member", userName: "Bob", userImage: null, userAvatarVersion: 0, discriminator: "0002", statusEmoji: null, statusText: null },
       ],
       hasMore: false,
     })
-    const searchRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/members/search?q=bo",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(searchRes.status).toBe(200)
+    expect((await req.human("GET", "/api/community/servers/srv_1/members/search?q=bo")).status).toBe(200)
 
     mockGetUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
     mockResolveServerByNameForMember.mockResolvedValueOnce([{ id: "srv_1" }])
     mockListMembersPaginated.mockResolvedValueOnce({
-      members: [
-        {
-          id: "mem_1",
-          userId: "u_1",
-          role: "owner",
-          userName: "Alice",
-          discriminator: "0001",
-          statusEmoji: null,
-          statusText: null,
-        },
-      ],
+      members: [{ id: "mem_1", userId: "u_1", role: "owner", userName: "Alice", discriminator: "0001", statusEmoji: null, statusText: null }],
       hasMore: false,
     })
-    const botList = await app.request(
-      "https://alook.ai/api/community/servers/resolve/members?server=studio%230042",
-      { headers: { Authorization: "Bearer crk_bot" } },
-      makeEnv(),
-    )
+    const botList = await req.bot("GET", "/api/community/servers/resolve/members?server=studio%230042")
     expect(botList.status).toBe(200)
     await expect(botList.json()).resolves.toMatchObject({
       members: [{ handle: "Alice#0001", role: "owner", online: true }],
     })
 
-    mockGetBotOwnedBy.mockResolvedValueOnce({
-      id: "bot_own",
-      name: "MyBot",
-      discriminator: "0001",
-      image: null,
-      avatarVersion: 0,
-    })
+    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_own", name: "MyBot", discriminator: "0001", image: null, avatarVersion: 0 })
     mockFindBannedUserIdInServer.mockResolvedValueOnce(null)
-    mockAddMember.mockResolvedValueOnce({
-      id: "mem_new",
-      userId: "bot_own",
-      role: "member",
-      joinedAt: "2026-01-01T00:00:00.000Z",
-    })
+    mockAddMember.mockResolvedValueOnce({ id: "mem_new", userId: "bot_own", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" })
     mockIsBotOnline.mockResolvedValueOnce(true)
-    const addRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/members",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ userId: "bot_own" }),
-      },
-      makeEnv(),
-    )
-    expect(addRes.status).toBe(201)
+    expect((await req.human("POST", "/api/community/servers/srv_1/members", { body: { userId: "bot_own" } })).status).toBe(201)
   })
 
   it("handles member role update, member kick, and server ban lifecycle", async () => {
     mockGetMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
     mockUpdateRole.mockResolvedValueOnce({ id: "mem_2", role: "admin" })
-    const roleRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/members/mem_2",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ role: "admin" }),
-      },
-      makeEnv(),
-    )
-    expect(roleRes.status).toBe(200)
+    expect((await req.human("PATCH", "/api/community/servers/srv_1/members/mem_2", { body: { role: "admin" } })).status).toBe(200)
 
     mockGetMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
     mockRemoveMemberAndOwnerBots.mockResolvedValueOnce({ removedBotFollows: [] })
-    const kickRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/members/mem_2",
-      {
-        method: "DELETE",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(kickRes.status).toBe(204)
+    expect((await req.human("DELETE", "/api/community/servers/srv_1/members/mem_2")).status).toBe(204)
 
     mockListServerBans.mockResolvedValueOnce([
       {
@@ -326,17 +218,7 @@ describe("community/servers members and bans routes", () => {
         createdAt: "2026-01-01T00:00:00.000Z",
       },
     ])
-    const listBans = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/bans",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(listBans.status).toBe(200)
+    expect((await req.human("GET", "/api/community/servers/srv_1/bans")).status).toBe(200)
 
     mockGetMember
       .mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
@@ -344,40 +226,11 @@ describe("community/servers members and bans routes", () => {
     mockBanUserFromServer.mockResolvedValueOnce({
       wasMember: true,
       removedBotFollows: [],
-      ban: {
-        userId: "u_2",
-        reason: "spam",
-        bannedBy: "human_1",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      },
+      ban: { userId: "u_2", reason: "spam", bannedBy: "human_1", createdAt: "2026-01-01T00:00:00.000Z" },
     })
-    const banRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/bans",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ userId: "u_2", reason: "spam" }),
-      },
-      makeEnv(),
-    )
-    expect(banRes.status).toBe(201)
+    expect((await req.human("POST", "/api/community/servers/srv_1/bans", { body: { userId: "u_2", reason: "spam" } })).status).toBe(201)
 
     mockUnbanUserFromServer.mockResolvedValueOnce({ userId: "u_2" })
-    const unbanRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/bans/u_2",
-      {
-        method: "DELETE",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(unbanRes.status).toBe(204)
+    expect((await req.human("DELETE", "/api/community/servers/srv_1/bans/u_2")).status).toBe(204)
   })
 })

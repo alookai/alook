@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
@@ -8,6 +7,12 @@ import {
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -87,25 +92,34 @@ import { executeCreateBotWebhook, executeUpdateBotWebhook } from "../../services
 
 const SECRET = "bots-webhooks-test-secret"
 const ENCRYPTION_KEY = "bots-webhooks-enc-key-32-bytes-ok"
-
-function makeCookie(token = "tok_wh"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(
-  wsFetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = vi.fn(
-    async () => Response.json({ sent: 1 }),
-  ),
+const makeEnv = (
+  wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>,
   extra: Partial<ApiEnv> = {},
-): ApiEnv {
+) => makeApiEnv(SECRET, { wsFetch, overrides: { ENCRYPTION_KEY, ...extra } })
+const req = createRouteRequester(app, SECRET, { token: "tok_wh", makeEnv })
+
+function makeDeliveryRow(overrides: Partial<StoredBotPrivateInboxEvent> = {}): StoredBotPrivateInboxEvent {
   return {
-    DB: {} as D1Database,
-    WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-    ENCRYPTION_KEY,
-    ...extra,
-  } as ApiEnv
+    id: "whd_1",
+    sourceKind: "webhook",
+    sourceId: "wh-1",
+    sourceRefId: null,
+    ownerUserId: "owner-1",
+    botUserId: "bot-1",
+    direction: "inbound",
+    senderId: null,
+    senderLabel: null,
+    chatLabel: null,
+    dedupeKey: null,
+    eventType: "test",
+    summary: "Test notification",
+    promptText: "prompt",
+    status: "dispatched",
+    lastError: null,
+    createdAtMs: 1_700_000_000_000,
+    dispatchedAtMs: 1_700_000_001_000,
+    ...overrides,
+  }
 }
 
 function makeWebhookRow(overrides: Partial<StoredBotWebhook> = {}): StoredBotWebhook {
@@ -136,32 +150,14 @@ function makeWebhookRow(overrides: Partial<StoredBotWebhook> = {}): StoredBotWeb
 describe("community bots webhook and IM trigger routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess-1",
-      userId: "owner-1",
-      email: "owner@example.com",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      agentId: "bot-1",
-      userId: "owner-1",
-      machineId: "mach-1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "mach-1", isActive: true },
-    })
-    mockGetUserInternal.mockResolvedValue({
-      id: "bot-1",
-      isBot: true,
-      ownerUserId: "owner-1",
-      deletedAt: null,
-    })
-    mockGetBotBinding.mockResolvedValue({
-      botUserId: "bot-1",
-      machineId: "mach-1",
-      isActive: true,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
+    )
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+      makeRunnerKeyAuth({ agentId: "bot-1", userId: "owner-1", machineId: "mach-1" }),
+    )
+    mockGetUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
+    mockGetBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
     mockGetBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
     mockGetMachineByIdForUser.mockResolvedValue({
       id: "mach-1",
@@ -173,69 +169,32 @@ describe("community bots webhook and IM trigger routes", () => {
   })
 
   it("enforces bot :id === 'me' on GET /:id/webhooks and owner 404 before body parse on POST", async () => {
-    const wrongBot = await app.request(
-      "https://alook.ai/api/community/bots/bot-other/webhooks",
-      { headers: { Authorization: "Bearer crk_runner" } },
-      makeEnv(),
-    )
+    const wrongBot = await req.bot("GET", "/api/community/bots/bot-other/webhooks", { bearer: "crk_runner" })
     expect(wrongBot.status).toBe(403)
 
-    mockListBotWebhooks.mockResolvedValueOnce({
-      webhooks: [makeWebhookRow()],
-      lastDeliveryByWebhookId: {},
-    })
-    const ownBot = await app.request(
-      "https://alook.ai/api/community/bots/me/webhooks",
-      { headers: { Authorization: "Bearer crk_runner" } },
-      makeEnv(),
-    )
+    mockListBotWebhooks.mockResolvedValueOnce({ webhooks: [makeWebhookRow()], lastDeliveryByWebhookId: {} })
+    const ownBot = await req.bot("GET", "/api/community/bots/me/webhooks", { bearer: "crk_runner" })
     expect(ownBot.status).toBe(200)
     const ownBody = (await ownBot.json()) as { webhooks: Array<{ id: string }> }
     expect(ownBody.webhooks[0]?.id).toBe("wh-1")
 
     mockGetBotOwnedBy.mockResolvedValueOnce(null)
-    const unownedPost = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: "{bad-json",
-      },
-      makeEnv(),
-    )
+    const unownedPost = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad-json",
+    })
     expect(unownedPost.status).toBe(404)
   })
 
   it("creates, updates, allows sender, lists deliveries, runs test delivery, and deletes webhooks", async () => {
     mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
       ok: true,
-      webhook: makeWebhookRow({
-        name: input.name,
-        signingSecretEnc: input.signingSecretEnc,
-      }),
+      webhook: makeWebhookRow({ name: input.name, signingSecretEnc: input.signingSecretEnc }),
     }))
 
-    const created = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({
-          name: "GitHub PRs",
-          provider: "github",
-          instruction: "Summarize PRs",
-        }),
-      },
-      makeEnv(),
-    )
+    const created = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      body: { name: "GitHub PRs", provider: "github", instruction: "Summarize PRs" },
+    })
     expect(created.status).toBe(201)
     const createdJson = (await created.json()) as {
       webhook: { id: string }
@@ -247,19 +206,9 @@ describe("community bots webhook and IM trigger routes", () => {
 
     mockGetBotWebhookById.mockResolvedValue(makeWebhookRow())
     mockUpdateBotWebhook.mockResolvedValueOnce(makeWebhookRow({ enabled: false }))
-    const updated = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ enabled: false }),
-      },
-      makeEnv(),
-    )
+    const updated = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-1", {
+      body: { enabled: false },
+    })
     expect(updated.status).toBe(200)
 
     mockAllowBotImTriggerSender.mockResolvedValueOnce({
@@ -271,110 +220,38 @@ describe("community bots webhook and IM trigger routes", () => {
         config: { ...DEFAULT_BOT_IM_CONFIG, allowedSenders: ["U123"] },
       }),
     })
-    const allowed = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/allow-sender",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ senderId: "U123" }),
-      },
-      makeEnv(),
-    )
+    const allowed = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-1/allow-sender", {
+      body: { senderId: "U123" },
+    })
     expect(allowed.status).toBe(200)
     await expect(allowed.json()).resolves.toMatchObject({ added: true })
 
-    const deliveryRow: StoredBotPrivateInboxEvent = {
-      id: "whd_1",
-      sourceKind: "webhook",
-      sourceId: "wh-1",
-      sourceRefId: null,
-      ownerUserId: "owner-1",
-      botUserId: "bot-1",
-      direction: "inbound",
-      senderId: null,
-      senderLabel: null,
-      chatLabel: null,
-      dedupeKey: null,
-      eventType: "test",
-      summary: "Test notification",
-      promptText: "prompt",
-      status: "dispatched",
-      lastError: null,
-      createdAtMs: 1_700_000_000_000,
-      dispatchedAtMs: 1_700_000_001_000,
-    }
+    const deliveryRow = makeDeliveryRow()
     mockListBotWebhookDeliveries.mockResolvedValueOnce([deliveryRow])
-    const deliveries = await app.request(
-      "https://alook.ai/api/community/bots/me/webhooks/wh-1/deliveries?limit=999",
-      { headers: { Authorization: "Bearer crk_runner" } },
-      makeEnv(),
-    )
+    const deliveries = await req.bot("GET", "/api/community/bots/me/webhooks/wh-1/deliveries?limit=999", {
+      bearer: "crk_runner",
+    })
     expect(deliveries.status).toBe(200)
-    expect(mockListBotWebhookDeliveries).toHaveBeenCalledWith(
-      expect.anything(),
-      "owner-1",
-      "bot-1",
-      "wh-1",
-      50,
-    )
+    expect(mockListBotWebhookDeliveries).toHaveBeenCalledWith(expect.anything(), "owner-1", "bot-1", "wh-1", 50)
 
-    const botTestRes = await app.request(
-      "https://alook.ai/api/community/bots/me/webhooks/wh-1/test",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_runner" },
-      },
-      makeEnv(),
-    )
+    const botTestRes = await req.bot("POST", "/api/community/bots/me/webhooks/wh-1/test", {
+      bearer: "crk_runner",
+    })
     expect(botTestRes.status).toBe(400)
 
-    const botWithContractTestRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/test",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_runner",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const botWithContractTestRes = await req.bot("POST", "/api/community/bots/bot-1/webhooks/wh-1/test", {
+      bearer: "crk_runner",
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+    })
     expect(botWithContractTestRes.status).toBe(401)
 
     mockCreateBotWebhookDelivery.mockResolvedValueOnce({ delivery: deliveryRow })
-    mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({
-      outcome: "dispatched",
-      event: deliveryRow,
-    })
-    const testRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/test",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({ outcome: "dispatched", event: deliveryRow })
+    const testRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-1/test")
     expect(testRes.status).toBe(200)
 
     mockDeleteBotWebhook.mockResolvedValueOnce(true)
-    const deleted = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1",
-      {
-        method: "DELETE",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const deleted = await req.human("DELETE", "/api/community/bots/bot-1/webhooks/wh-1")
     expect(deleted.status).toBe(200)
     await expect(deleted.json()).resolves.toEqual({ deleted: true })
   })
@@ -394,73 +271,29 @@ describe("community bots webhook and IM trigger routes", () => {
       if (url.pathname.endsWith("/im")) {
         return Response.json({
           ok: true,
-          frame: {
-            status: "pending",
-            sessionId: "qr-sess-1",
-            qrUrl: "https://wx.example/qr/1",
-            expiresAt: "2099-01-01T00:00:00.000Z",
-          },
+          frame: { status: "pending", sessionId: "qr-sess-1", qrUrl: "https://wx.example/qr/1", expiresAt: "2099-01-01T00:00:00.000Z" },
         })
       }
       return Response.json({
-        state: {
-          qrStatus: "pending",
-          sessionId: "qr-sess-1",
-          qrUrl: "https://wx.example/qr/1",
-          expiresAt: "2099-01-01T00:00:00.000Z",
-          botAccountLabel: null,
-          error: null,
-        },
+        state: { qrStatus: "pending", sessionId: "qr-sess-1", qrUrl: "https://wx.example/qr/1", expiresAt: "2099-01-01T00:00:00.000Z", botAccountLabel: null, error: null },
       })
     })
+    const env = makeEnv(wsFetch)
 
-    const startRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-wx/im-qr",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(wsFetch),
-    )
+    const startRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-wx/im-qr", { env })
     expect(startRes.status).toBe(200)
-    await expect(startRes.json()).resolves.toMatchObject({
-      sessionId: "qr-sess-1",
-      status: "pending",
-    })
+    await expect(startRes.json()).resolves.toMatchObject({ sessionId: "qr-sess-1", status: "pending" })
 
-    const pollRes = await app.request(
-      "https://alook.ai/api/community/bots/me/webhooks/wh-wx/im-qr",
-      { headers: { Authorization: "Bearer crk_runner" } },
-      makeEnv(wsFetch),
-    )
+    const pollRes = await req.bot("GET", "/api/community/bots/me/webhooks/wh-wx/im-qr", { bearer: "crk_runner", env })
     expect(pollRes.status).toBe(200)
     await expect(pollRes.json()).resolves.toMatchObject({
-      triggerId: "wh-wx",
-      qrStatus: "pending",
-      sessionId: null,
-      qrUrl: null,
-      expiresAt: null,
+      triggerId: "wh-wx", qrStatus: "pending", sessionId: null, qrUrl: null, expiresAt: null,
     })
 
-    const ownerPollRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-wx/im-qr",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(wsFetch),
-    )
+    const ownerPollRes = await req.human("GET", "/api/community/bots/bot-1/webhooks/wh-wx/im-qr", { env })
     expect(ownerPollRes.status).toBe(200)
     await expect(ownerPollRes.json()).resolves.toMatchObject({
-      triggerId: "wh-wx",
-      qrStatus: "pending",
-      sessionId: "qr-sess-1",
-      qrUrl: "https://wx.example/qr/1",
+      triggerId: "wh-wx", qrStatus: "pending", sessionId: "qr-sess-1", qrUrl: "https://wx.example/qr/1",
     })
 
     // RedTeam #7: bot runner listing webhooks receives redacted pairingCode / pairingExpiresAt
@@ -478,25 +311,12 @@ describe("community bots webhook and IM trigger routes", () => {
       },
     })
     mockListBotWebhooks.mockResolvedValue({ webhooks: [tgRow], lastDeliveryByWebhookId: {} })
-    const botListRes = await app.request(
-      "https://alook.ai/api/community/bots/me/webhooks",
-      { headers: { Authorization: "Bearer crk_runner" } },
-      makeEnv(wsFetch),
-    )
+    const botListRes = await req.bot("GET", "/api/community/bots/me/webhooks", { bearer: "crk_runner", env })
     expect(botListRes.status).toBe(200)
     await expect(botListRes.json()).resolves.toMatchObject({
       webhooks: [{ id: "wh-tg", pairingCode: null, pairingExpiresAt: null }],
     })
-    const ownerListRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(wsFetch),
-    )
+    const ownerListRes = await req.human("GET", "/api/community/bots/bot-1/webhooks", { env })
     expect(ownerListRes.status).toBe(200)
     await expect(ownerListRes.json()).resolves.toMatchObject({
       webhooks: [{ id: "wh-tg", pairingCode: "654321" }],
@@ -519,28 +339,11 @@ describe("community bots webhook and IM trigger routes", () => {
         coalesce: input.coalesce ?? null,
       }),
     }))
-    const createRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({
-          name: "CI Failures",
-          provider: "github",
-          payloadFilter,
-          coalesce,
-        }),
-      },
-      makeEnv(),
-    )
-    expect(createRes.status).toBe(201)
-    await expect(createRes.json()).resolves.toMatchObject({
-      webhook: { payloadFilter, coalesce },
+    const createRes = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      body: { name: "CI Failures", provider: "github", payloadFilter, coalesce },
     })
+    expect(createRes.status).toBe(201)
+    await expect(createRes.json()).resolves.toMatchObject({ webhook: { payloadFilter, coalesce } })
 
     // 2. PATCH updating ONLY payloadFilter (clearing with null) preserves coalesce
     mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
@@ -550,191 +353,62 @@ describe("community bots webhook and IM trigger routes", () => {
         coalesce: patch.runtimeConfig?.coalesce ?? null,
       }),
     )
-    const clearFilterRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ payloadFilter: null }),
-      },
-      makeEnv(),
-    )
-    expect(clearFilterRes.status).toBe(200)
-    await expect(clearFilterRes.json()).resolves.toMatchObject({
-      webhook: { payloadFilter: null, coalesce },
+    const clearFilterRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-1", {
+      body: { payloadFilter: null },
     })
+    expect(clearFilterRes.status).toBe(200)
+    await expect(clearFilterRes.json()).resolves.toMatchObject({ webhook: { payloadFilter: null, coalesce } })
 
     // 3. Reject non-null payloadFilter or coalesce on IM triggers (POST & PATCH) with 400
-    const imCreateRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({
-          name: "TG Bot",
-          provider: "telegram",
-          botToken: "123456:ABC-DEF",
-          payloadFilter,
-        }),
-      },
-      makeEnv(),
-    )
+    const imCreateRes = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      body: { name: "TG Bot", provider: "telegram", botToken: "123456:ABC-DEF", payloadFilter },
+    })
     expect(imCreateRes.status).toBe(400)
 
-    mockGetBotWebhookById.mockResolvedValueOnce(
-      makeWebhookRow({ id: "wh-im", provider: "slack", category: "im" }),
-    )
-    const imPatchRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-im",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ coalesce }),
-      },
-      makeEnv(),
-    )
+    mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ id: "wh-im", provider: "slack", category: "im" }))
+    const imPatchRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-im", {
+      body: { coalesce },
+    })
     expect(imPatchRes.status).toBe(400)
 
     // 3b. Symmetrically reject IM access settings & allow-sender on webhook triggers (never wipe payloadFilter/coalesce)
-    const whImCreateRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({
-          name: "GH Bad IM Field",
-          provider: "github",
-          accessPolicy: "anyone",
-          payloadFilter,
-          coalesce,
-        }),
-      },
-      makeEnv(),
-    )
+    const whImCreateRes = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      body: { name: "GH Bad IM Field", provider: "github", accessPolicy: "anyone", payloadFilter, coalesce },
+    })
     expect(whImCreateRes.status).toBe(400)
 
     mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
-    const whImPatchRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ accessPolicy: "anyone", payloadFilter }),
-      },
-      makeEnv(),
-    )
+    const whImPatchRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-1", {
+      body: { accessPolicy: "anyone", payloadFilter },
+    })
     expect(whImPatchRes.status).toBe(400)
     expect(mockUpdateBotWebhook).toHaveBeenCalledTimes(1)
 
     mockAllowBotImTriggerSender.mockResolvedValueOnce({ ok: false, code: "not_im" })
-    const whAllowSenderRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/allow-sender",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ senderId: "U999" }),
-      },
-      makeEnv(),
-    )
+    const whAllowSenderRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-1/allow-sender", {
+      body: { senderId: "U999" },
+    })
     expect(whAllowSenderRes.status).toBe(400)
     await expect(whAllowSenderRes.json()).resolves.toMatchObject({
-      error: {
-        code: "invalid_input",
-        message: "Allow-sender is only supported on IM triggers",
-      },
+      error: { code: "invalid_input", message: "Allow-sender is only supported on IM triggers" },
     })
 
     // 4. POST /:id/webhooks/:webhookId/test bypasses payloadFilter and coalesce
     mockGetBotWebhookById.mockResolvedValueOnce(
       makeWebhookRow({
-        payloadFilter: {
-          match: "all",
-          rules: [{ path: "impossible.field", op: "eq", value: "never" }],
-        },
+        payloadFilter: { match: "all", rules: [{ path: "impossible.field", op: "eq", value: "never" }] },
         coalesce: { windowSec: 3600, keyPath: "id" },
       }),
     )
     mockCreateBotWebhookDelivery.mockResolvedValueOnce({
       inserted: true,
-      delivery: {
-        id: "whd_test_1",
-        sourceKind: "webhook",
-        sourceId: "wh-1",
-        sourceRefId: null,
-        ownerUserId: "owner-1",
-        botUserId: "bot-1",
-        direction: "inbound",
-        senderId: null,
-        senderLabel: null,
-        chatLabel: null,
-        dedupeKey: null,
-        eventType: "test",
-        summary: "Test notification",
-        promptText: "prompt",
-        status: "pending",
-        lastError: null,
-        createdAtMs: 1_700_000_000_000,
-        dispatchedAtMs: null,
-      },
+      delivery: makeDeliveryRow({ id: "whd_test_1", status: "pending", dispatchedAtMs: null }),
     })
     mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({
       outcome: "dispatched",
-      event: {
-        id: "whd_test_1",
-        sourceKind: "webhook",
-        sourceId: "wh-1",
-        sourceRefId: null,
-        ownerUserId: "owner-1",
-        botUserId: "bot-1",
-        direction: "inbound",
-        senderId: null,
-        senderLabel: null,
-        chatLabel: null,
-        dedupeKey: null,
-        eventType: "test",
-        summary: "Test notification",
-        promptText: "prompt",
-        status: "dispatched",
-        lastError: null,
-        createdAtMs: 1_700_000_000_000,
-        dispatchedAtMs: 1_700_000_001_000,
-      },
+      event: makeDeliveryRow({ id: "whd_test_1", status: "dispatched" }),
     })
-    const testRes = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/test",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const testRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-1/test")
     expect(testRes.status).toBe(200)
     await expect(testRes.json()).resolves.toMatchObject({
       delivery: { id: "whd_test_1", eventType: "test", status: "dispatched" },

@@ -104,20 +104,22 @@ function useChannelPermissionsQuery(channelId: string | null, enabled: boolean) 
   }
 }
 
+type ChannelPermissionMemberInput = {
+  name: string
+  discriminator: string
+  avatar: string
+  avatarVersion?: number
+  role: CommunityRole
+  kind?: "human" | "bot"
+}
+
 function applyOptimisticPermission(
   previous: ChannelPermissionsResponse,
   input: {
     userId: string
     permission: ChannelPermission | null
     resolvedPermission?: ChannelPermission
-    member?: {
-      name: string
-      discriminator: string
-      avatar: string
-      avatarVersion?: number
-      role: CommunityRole
-      kind?: "human" | "bot"
-    }
+    member?: ChannelPermissionMemberInput
   },
 ): ChannelPermissionsResponse {
   const nextOverrides = previous.overrides.filter((row) => row.userId !== input.userId)
@@ -158,91 +160,35 @@ function applyOptimisticPermission(
   }
 }
 
-function useSetChannelPermission(channelId: string | null) {
+function useChannelPermissionMutation(channelId: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (input: {
       userId: string
-      permission: ChannelPermission
-      member?: {
-        name: string
-        discriminator: string
-        avatar: string
-        avatarVersion?: number
-        role: CommunityRole
-        kind?: "human" | "bot"
-      }
+      permission: ChannelPermission | null
+      member?: ChannelPermissionMemberInput
     }) => {
       if (!channelId) throw new Error("missing channel id")
-      return apiFetch<{ ok: true; channelId: string; userId: string; permission: ChannelPermission }>(
-        `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`,
-        {
-          method: "PUT",
-          body: JSON.stringify({ permission: input.permission }),
-        },
-      )
-    },
-    onMutate: async (input) => {
-      if (!channelId) return { previous: undefined }
-      const key = communityKeys.channelPermissions(channelId)
-      await queryClient.cancelQueries({ queryKey: key, exact: true })
-      const previous = queryClient.getQueryData<ChannelPermissionsResponse>(key)
-      if (previous) {
-        queryClient.setQueryData<ChannelPermissionsResponse>(
-          key,
-          applyOptimisticPermission(previous, {
-            userId: input.userId,
-            permission: input.permission,
-            member: input.member,
-          }),
-        )
+      const path = `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`
+      if (input.permission === null) {
+        return apiFetch<{
+          ok: true
+          channelId: string
+          userId: string
+          permission: null
+          resultingPermission: ChannelPermission
+        }>(path, { method: "DELETE" })
       }
-      return { previous }
-    },
-    onError: (_err, _input, context) => {
-      if (channelId && context?.previous) {
-        queryClient.setQueryData(communityKeys.channelPermissions(channelId), context.previous)
-      }
-    },
-    onSettled: () => {
-      if (!channelId) return
-      void queryClient.invalidateQueries({
-        queryKey: communityKeys.channelPermissions(channelId),
-        exact: true,
-      })
-      void queryClient.invalidateQueries({
-        queryKey: communityKeys.channelPosters(channelId),
-        exact: true,
-      })
-    },
-  })
-}
-
-function useResetChannelPermission(channelId: string | null) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (input: {
-      userId: string
-      member?: {
-        name: string
-        discriminator: string
-        avatar: string
-        avatarVersion?: number
-        role: CommunityRole
-        kind?: "human" | "bot"
-      }
-    }) => {
-      if (!channelId) throw new Error("missing channel id")
       return apiFetch<{
         ok: true
         channelId: string
         userId: string
-        permission: null
-        resultingPermission: ChannelPermission
-      }>(
-        `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`,
-        { method: "DELETE" },
-      )
+        permission: ChannelPermission
+        resultingPermission?: ChannelPermission
+      }>(path, {
+        method: "PUT",
+        body: JSON.stringify({ permission: input.permission }),
+      })
     },
     onMutate: async (input) => {
       if (!channelId) return { previous: undefined }
@@ -252,17 +198,13 @@ function useResetChannelPermission(channelId: string | null) {
       if (previous) {
         queryClient.setQueryData<ChannelPermissionsResponse>(
           key,
-          applyOptimisticPermission(previous, {
-            userId: input.userId,
-            permission: null,
-            member: input.member,
-          }),
+          applyOptimisticPermission(previous, input),
         )
       }
       return { previous }
     },
     onSuccess: (data, input) => {
-      if (!channelId) return
+      if (!channelId || input.permission !== null) return
       const key = communityKeys.channelPermissions(channelId)
       const current = queryClient.getQueryData<ChannelPermissionsResponse>(key)
       if (current) {
@@ -366,8 +308,7 @@ export function useReadOnlyChannelPosters({
 }) {
   const isReadOnlyChannel = postingPolicy === "admins_only"
   const permissionsQuery = useChannelPermissionsQuery(anchorChannelId, enabled)
-  const setPermissionMut = useSetChannelPermission(anchorChannelId)
-  const resetPermissionMut = useResetChannelPermission(anchorChannelId)
+  const permissionMut = useChannelPermissionMutation(anchorChannelId)
   const [pendingUserIds, setPendingUserIds] = useState<ReadonlySet<string>>(() => new Set())
 
   const viewerOverride = permissionsQuery.overridesByUserId.get(viewerUserId)
@@ -447,26 +388,26 @@ export function useReadOnlyChannelPosters({
   const handleSetPermission = useCallback((member: Member, permission: ChannelPermission) => {
     if (isChildChannel) return
     markPending(member.userId)
-    setPermissionMut.mutate(
+    permissionMut.mutate(
       { userId: member.userId, permission, member: memberPayload(member) },
       {
         onError: (error) => toastApiError(error, "Failed to update channel permission"),
         onSettled: () => clearPending(member.userId),
       },
     )
-  }, [clearPending, isChildChannel, markPending, setPermissionMut])
+  }, [clearPending, isChildChannel, markPending, permissionMut])
 
   const handleResetPermission = useCallback((member: Member) => {
     if (isChildChannel) return
     markPending(member.userId)
-    resetPermissionMut.mutate(
-      { userId: member.userId, member: memberPayload(member) },
+    permissionMut.mutate(
+      { userId: member.userId, permission: null, member: memberPayload(member) },
       {
         onError: (error) => toastApiError(error, "Failed to reset channel permission"),
         onSettled: () => clearPending(member.userId),
       },
     )
-  }, [clearPending, isChildChannel, markPending, resetPermissionMut])
+  }, [clearPending, isChildChannel, markPending, permissionMut])
 
   const handleTogglePoster = useCallback((member: Member, allow: boolean) => {
     if (allow) {

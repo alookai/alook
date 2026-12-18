@@ -15,8 +15,10 @@ import { jsonTextSet } from "../json-set";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import { CHANNEL_COLUMNS, type listChildChannelsByParentMessageIds } from "./channel";
 import {
+  appendBaseMessageEnrichmentQueries,
   buildMessageAttachmentsQuery,
   buildMessagesByIdsInChannelsQuery,
+  decodeChannelEnrichmentResults,
   mapParsedMessages,
   type BatchedAttachmentRow,
   type BatchedMessageRow,
@@ -35,7 +37,7 @@ import {
   type SummarizedReaction,
 } from "./reaction";
 import { accountReadStateRevisionBuilder, type AccountReadState } from "./read-state";
-import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
+import { type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
   parseResourceProfileRows,
@@ -334,31 +336,18 @@ export async function batchEnrichEntryMessages(
   const uniqueProfileIds = [...new Set(input.initialProfileIds.filter((id) => id.length > 0))];
 
   const statements: BatchItem<"sqlite">[] = [];
-  let attIdx = -1;
-  let aggIdx = -1;
-  let sampleIdx = -1;
-  let replyIdx = -1;
+  const basePlan = appendBaseMessageEnrichmentQueries(db, statements, {
+    viewerId: input.viewerId,
+    uniqueMessageIds,
+    uniqueReplyIds,
+    replyChannelIds: [input.channelId],
+  });
+
   let childIdx = -1;
   let profileIdx = -1;
   let openerReplyIdx = -1;
   let newTargetIdx = -1;
-  let boundedSample = 10;
 
-  if (uniqueMessageIds.length > 0) {
-    attIdx = statements.length;
-    statements.push(buildMessageAttachmentsQuery(db, uniqueMessageIds));
-
-    const rx = buildSummarizeReactionQueries(db, uniqueMessageIds, input.viewerId);
-    boundedSample = rx.boundedSample;
-    aggIdx = statements.length;
-    statements.push(rx.aggQuery);
-    sampleIdx = statements.length;
-    statements.push(rx.sampleQuery);
-  }
-  if (uniqueReplyIds.length > 0) {
-    replyIdx = statements.length;
-    statements.push(buildMessagesByIdsInChannelsQuery(db, uniqueReplyIds, [input.channelId]));
-  }
   if (input.includeChildChannels && uniqueMessageIds.length > 0) {
     childIdx = statements.length;
     statements.push(
@@ -402,15 +391,16 @@ export async function batchEnrichEntryMessages(
 
   if (input.newBoundary) {
     newTargetIdx = statements.length;
+    const msgPosCols = {
+      id: communityMessage.id,
+      channelId: communityMessage.channelId,
+      seq: communityMessage.seq,
+      authorId: communityMessage.authorId,
+    };
     if (input.newBoundary.isWorkThread) {
       statements.push(
         db
-          .select({
-            id: communityMessage.id,
-            channelId: communityMessage.channelId,
-            seq: communityMessage.seq,
-            authorId: communityMessage.authorId,
-          })
+          .select(msgPosCols)
           .from(communityMessage)
           .leftJoin(
             communityMessageAttachment,
@@ -433,12 +423,7 @@ export async function batchEnrichEntryMessages(
     } else {
       statements.push(
         db
-          .select({
-            id: communityMessage.id,
-            channelId: communityMessage.channelId,
-            seq: communityMessage.seq,
-            authorId: communityMessage.authorId,
-          })
+          .select(msgPosCols)
           .from(communityMessage)
           .where(
             and(
@@ -456,34 +441,12 @@ export async function batchEnrichEntryMessages(
   }
 
   const results = await runBatchDynamic(db, statements);
-
-  const attachments = attIdx >= 0 ? (results[attIdx] as BatchedAttachmentRow[]) : [];
-  const reactionsByMessage = aggIdx >= 0 && sampleIdx >= 0
-    ? foldSummarizedReactions(
-        results[aggIdx] as ReactionAggRow[],
-        results[sampleIdx] as ReactionSampleRow[],
-        input.viewerId,
-        boundedSample,
-      )
-    : {};
-  const replyRows = replyIdx >= 0
-    ? mapParsedMessages(results[replyIdx] as RawBatchedMessageRow[])
-    : [];
-  const childChannels = childIdx >= 0
-    ? (results[childIdx] as Awaited<ReturnType<typeof listChildChannelsByParentMessageIds>>)
-    : [];
-  const latestSeqRows = results[latestSeqIdx] as Array<{ maxSeq: number | null }>;
-  const latestSeq = latestSeqRows[0]?.maxSeq ?? 0;
-  const rawProfileRows = profileIdx >= 0
-    ? (results[profileIdx] as JoinedResourceProfileRow[])
-    : [];
-  const initialProfiles = rawProfileRows.length === 0
-    ? []
-    : await resolveAndParseResourceProfiles(
-        db,
-        rawProfileRows,
-        input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
-      );
+  const base = await decodeChannelEnrichmentResults(
+    db,
+    results,
+    { ...basePlan, childIdx, latestSeqIdx, profileIdx },
+    input,
+  );
   const openerReplyRows = openerReplyIdx >= 0
     ? mapParsedMessages(results[openerReplyIdx] as RawBatchedMessageRow[])
     : [];
@@ -492,12 +455,7 @@ export async function batchEnrichEntryMessages(
     : null;
 
   return {
-    attachments,
-    reactionsByMessage,
-    replyRows,
-    childChannels,
-    latestSeq,
-    initialProfiles,
+    ...base,
     openerReplyRows,
     newBoundaryTarget,
   };

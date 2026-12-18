@@ -1,12 +1,14 @@
-import { createHmac } from "node:crypto"
 import {
-  BUSINESS_SCHEMA_VERSION,
-  COMMUNITY_CONTRACT_HEADER,
   DEFAULT_BOT_IM_CONFIG,
   WORK_THREAD_HEADER,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -124,50 +126,48 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "bots-requests-test-secret"
+const makeEnv = (wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>) =>
+  makeApiEnv(SECRET, { wsFetch, overrides: { ENCRYPTION_KEY: "requests-enc-key-secret" } })
+const req = createRouteRequester(app, SECRET, { token: "tok_req", makeEnv })
 
-function makeCookie(token = "tok_req"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(wsFetch = vi.fn(async () => Response.json({ sent: 1 }))): ApiEnv {
+function makeStoredWebhook(overrides: Record<string, unknown> = {}) {
   return {
-    DB: {} as D1Database,
-    WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-    ENCRYPTION_KEY: "requests-enc-key-secret",
-  } as ApiEnv
+    id: "wh-new",
+    ownerUserId: "owner-1",
+    botUserId: "bot-1",
+    name: "GH",
+    provider: "github",
+    category: "webhook",
+    transport: "cloud_webhook",
+    tokenHash: "hash",
+    signingSecretEnc: "v1:aa:bb",
+    outboundCredsEnc: null,
+    config: { ...DEFAULT_BOT_IM_CONFIG },
+    eventFilter: null,
+    payloadFilter: null,
+    coalesce: null,
+    instruction: "Watch PRs",
+    enabled: true,
+    lastTriggeredAtMs: null,
+    createdAtMs: 1_700_000_000_000,
+    updatedAtMs: 1_700_000_000_000,
+    ...overrides,
+  }
 }
+
+const ONLINE_MACHINE = { id: "mach-1", displayName: "Mac", hostname: "mac.local", status: "online" }
 
 describe("community bots creation-requests and trigger-requests routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess-1",
-      userId: "owner-1",
-      email: "owner@example.com",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      agentId: "bot-1",
-      userId: "owner-1",
-      machineId: "mach-1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "mach-1", isActive: true },
-    })
-    mockGetUserInternal.mockResolvedValue({
-      id: "bot-1",
-      isBot: true,
-      ownerUserId: "owner-1",
-      deletedAt: null,
-    })
-    mockGetBotBinding.mockResolvedValue({
-      botUserId: "bot-1",
-      machineId: "mach-1",
-      isActive: true,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
+    )
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+      makeRunnerKeyAuth({ agentId: "bot-1", userId: "owner-1", machineId: "mach-1" }),
+    )
+    mockGetUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
+    mockGetBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
     mockGetUserPublic.mockResolvedValue({ id: "owner-1", name: "Alice", discriminator: "0001" })
     mockGetBotWakeContext.mockResolvedValue({
       state: "ready",
@@ -182,67 +182,30 @@ describe("community bots creation-requests and trigger-requests routes", () => {
   })
 
   it("enforces actor 403 before body parse on creation-requests and handles submit + approve", async () => {
-    const humanPost = await app.request(
-      "https://alook.ai/api/community/bots/creation-requests",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: "{bad",
-      },
-      makeEnv(),
-    )
+    const humanPost = await req.human("POST", "/api/community/bots/creation-requests", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
     expect(humanPost.status).toBe(403)
 
-    const botPatch = await app.request(
-      "https://alook.ai/api/community/bots/creation-requests/cr-1",
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: "Bearer crk_runner",
-          "Content-Type": "application/json",
-        },
-        body: "{bad",
-      },
-      makeEnv(),
-    )
+    const botPatch = await req.bot("PATCH", "/api/community/bots/creation-requests/cr-1", {
+      bearer: "crk_runner",
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
     expect(botPatch.status).toBe(403)
 
     mockSubmitCreationRequest.mockResolvedValueOnce({
       isNew: true,
-      row: {
-        id: "cr-1",
-        status: "pending",
-        messageId: "msg-card-1",
-        bots: [{ name: "Helper" }],
+      row: { id: "cr-1", status: "pending", messageId: "msg-card-1", bots: [{ name: "Helper" }] },
+    })
+    const submitted = await req.bot("POST", "/api/community/bots/creation-requests", {
+      bearer: "crk_runner",
+      body: {
+        requestId: "req-cr-1",
+        bots: [{ name: "Reviewer", machineId: "mach-1", backendId: "claude", model: "claude-sonnet-4-6", reason: "Need a dedicated review bot" }],
       },
     })
-    const submitted = await app.request(
-      "https://alook.ai/api/community/bots/creation-requests",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_runner",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          requestId: "req-cr-1",
-          bots: [
-            {
-              name: "Reviewer",
-              machineId: "mach-1",
-              backendId: "claude",
-              model: "claude-sonnet-4-6",
-              reason: "Need a dedicated review bot",
-            },
-          ],
-        }),
-      },
-      makeEnv(),
-    )
     expect(submitted.status).toBe(201)
     expect(mockDispatchCommittedMessage).toHaveBeenCalledOnce()
 
@@ -253,31 +216,15 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         status: "approved",
         channelId: "dm-1",
         messageId: "msg-card-1",
-        bots: [
-          {
-            description: "Reviews PRs",
-            machineId: "mach-1",
-            createdBot: { id: "bot-2", name: "Reviewer", discriminator: "2222" },
-          },
-        ],
+        bots: [{ description: "Reviews PRs", machineId: "mach-1", createdBot: { id: "bot-2", name: "Reviewer", discriminator: "2222" } }],
       },
     })
     mockProjectCreationRequest.mockReturnValueOnce({ id: "cr-1", status: "approved" })
     mockCreateOrGetDM.mockResolvedValueOnce({ id: "dm-2" })
 
-    const approved = await app.request(
-      "https://alook.ai/api/community/bots/creation-requests/cr-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
+    const approved = await req.human("PATCH", "/api/community/bots/creation-requests/cr-1", {
+      body: { decision: "approve" },
+    })
     expect(approved.status).toBe(200)
     await expect(approved.json()).resolves.toEqual({
       botCreation: { id: "cr-1", status: "approved" },
@@ -285,168 +232,62 @@ describe("community bots creation-requests and trigger-requests routes", () => {
   })
 
   it("rejects forbidden secret fields on POST trigger-requests and releases claim if approval fails", async () => {
-    const humanPost = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: "{bad",
-      },
-      makeEnv(),
-    )
+    const humanPost = await req.human("POST", "/api/community/bots/trigger-requests", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
     expect(humanPost.status).toBe(403)
 
-    const forbidden = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_runner",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          action: "create",
-          provider: "telegram",
-          reason: "Connect telegram",
-          botToken: "12345:SECRET",
-        }),
-      },
-      makeEnv(),
-    )
+    const forbidden = await req.bot("POST", "/api/community/bots/trigger-requests", {
+      bearer: "crk_runner",
+      body: { action: "create", provider: "telegram", reason: "Connect telegram", botToken: "12345:SECRET" },
+    })
     expect(forbidden.status).toBe(400)
     await expect(forbidden.json()).resolves.toMatchObject({
       code: "SECRETS_ENTERED_BY_OWNER_ON_APPROVAL",
     })
 
-    const botPatch = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests/tr-1",
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: "Bearer crk_runner",
-          "Content-Type": "application/json",
-        },
-        body: "{bad",
-      },
-      makeEnv(),
-    )
+    const botPatch = await req.bot("PATCH", "/api/community/bots/trigger-requests/tr-1", {
+      bearer: "crk_runner",
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
     expect(botPatch.status).toBe(403)
 
-    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({
-      kind: "claimed",
-      decisionNonce: "nonce-1",
-      row: {
-        id: "tr-1",
-        requesterId: "bot-1",
-        channelId: "dm-1",
-        messageId: "msg-tr-1",
-        spec: {
-          action: "create",
-          provider: "github",
-          targetName: "GH",
-          create: { name: "GH", instruction: "Watch PRs" },
-        },
+    const ghCreateRow = {
+      id: "tr-1",
+      requesterId: "bot-1",
+      channelId: "dm-1",
+      messageId: "msg-tr-1",
+      spec: {
+        action: "create",
+        provider: "github",
+        targetName: "GH",
+        create: { name: "GH", instruction: "Watch PRs" },
       },
-    })
+    }
+    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({ kind: "claimed", decisionNonce: "nonce-1", row: ghCreateRow })
     mockGetBotOwnedBy.mockResolvedValueOnce(null)
 
-    const missingBot = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests/tr-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
+    const missingBot = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-1", {
+      body: { decision: "approve" },
+    })
     expect(missingBot.status).toBe(404)
-    expect(mockReleaseBotTriggerRequestClaim).toHaveBeenCalledWith(
-      expect.anything(),
-      "owner-1",
-      "tr-1",
-      "nonce-1",
-    )
+    expect(mockReleaseBotTriggerRequestClaim).toHaveBeenCalledWith(expect.anything(), "owner-1", "tr-1", "nonce-1")
 
-    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({
-      kind: "claimed",
-      decisionNonce: "nonce-2",
-      row: {
-        id: "tr-1",
-        requesterId: "bot-1",
-        channelId: "dm-1",
-        messageId: "msg-tr-1",
-        spec: {
-          action: "create",
-          provider: "github",
-          targetName: "GH",
-          create: { name: "GH", instruction: "Watch PRs" },
-        },
-      },
-    })
+    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({ kind: "claimed", decisionNonce: "nonce-2", row: ghCreateRow })
     mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
-    mockGetMachineByIdForUser.mockResolvedValueOnce({
-      id: "mach-1",
-      displayName: "Mac",
-      hostname: "mac.local",
-      status: "online",
-    })
-    mockCreateBotWebhook.mockResolvedValueOnce({
-      ok: true,
-      webhook: {
-        id: "wh-new",
-        ownerUserId: "owner-1",
-        botUserId: "bot-1",
-        name: "GH",
-        provider: "github",
-        category: "webhook",
-        transport: "cloud_webhook",
-        tokenHash: "hash",
-        signingSecretEnc: "v1:aa:bb",
-        outboundCredsEnc: null,
-        config: { ...DEFAULT_BOT_IM_CONFIG },
-        eventFilter: null,
-        payloadFilter: null,
-        coalesce: null,
-        instruction: "Watch PRs",
-        enabled: true,
-        lastTriggeredAtMs: null,
-        createdAtMs: 1_700_000_000_000,
-        updatedAtMs: 1_700_000_000_000,
-      },
-    })
+    mockGetMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    mockCreateBotWebhook.mockResolvedValueOnce({ ok: true, webhook: makeStoredWebhook() })
     mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
       changed: true,
-      row: {
-        id: "tr-1",
-        requesterId: "bot-1",
-        channelId: "dm-1",
-        messageId: "msg-tr-1",
-        spec: { action: "create", provider: "github", targetName: "GH" },
-      },
+      row: { id: "tr-1", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-1", spec: { action: "create", provider: "github", targetName: "GH" } },
     })
     mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-1", status: "approved" })
 
-    const approved = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests/tr-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
+    const approved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-1", {
+      body: { decision: "approve" },
+    })
     expect(approved.status).toBe(200)
     await expect(approved.json()).resolves.toMatchObject({
       botTrigger: { id: "tr-1", status: "approved" },
@@ -455,49 +296,21 @@ describe("community bots creation-requests and trigger-requests routes", () => {
   })
 
   it("allows work-thread machine actors on POST /api/community/bots/creation-requests with work-thread targeting", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({
-      userId: "owner-1",
-      machineId: "mach-1",
-    })
-    mockGetWorkThreadByChannelId.mockResolvedValue({
-      channelId: "wt-99",
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-    })
+    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
+    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-99", ownerUserId: "owner-1", machineId: "mach-1" })
     mockSubmitCreationRequest.mockResolvedValueOnce({
       isNew: true,
-      row: {
-        id: "cr-wt-1",
-        status: "pending",
-        bots: [{ name: "Helper" }],
-        messageId: "msg-cr-wt-1",
-      },
+      row: { id: "cr-wt-1", status: "pending", bots: [{ name: "Helper" }], messageId: "msg-cr-wt-1" },
     })
 
-    const res = await app.request(
-      "https://alook.ai/api/community/bots/creation-requests",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt-99",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          requestId: "req-cr-wt-1",
-          bots: [
-            {
-              name: "Helper",
-              machineId: "mach-1",
-              backendId: "claude",
-              model: "claude-sonnet-4-6",
-              reason: "Need a dedicated bot for nightly checks",
-            },
-          ],
-        }),
+    const res = await req.bot("POST", "/api/community/bots/creation-requests", {
+      bearer: "cmk_valid",
+      headers: { [WORK_THREAD_HEADER]: "wt-99" },
+      body: {
+        requestId: "req-cr-wt-1",
+        bots: [{ name: "Helper", machineId: "mach-1", backendId: "claude", model: "claude-sonnet-4-6", reason: "Need a dedicated bot for nightly checks" }],
       },
-      makeEnv(),
-    )
+    })
 
     expect(res.status).toBe(201)
     expect(mockSubmitCreationRequest).toHaveBeenCalledWith(
@@ -538,72 +351,32 @@ describe("community bots creation-requests and trigger-requests routes", () => {
           action: "create",
           provider: "github",
           targetName: "GH Filtered",
-          create: {
-            name: "GH Filtered",
-            eventFilter: ["workflow_run.completed"],
-            payloadFilter,
-            coalesce,
-            instruction: "Watch CI",
-          },
+          create: { name: "GH Filtered", eventFilter: ["workflow_run.completed"], payloadFilter, coalesce, instruction: "Watch CI" },
         },
       },
     })
     mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
-    mockGetMachineByIdForUser.mockResolvedValueOnce({
-      id: "mach-1",
-      displayName: "Mac",
-      hostname: "mac.local",
-      status: "online",
-    })
+    mockGetMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
     mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
       ok: true,
-      webhook: {
+      webhook: makeStoredWebhook({
         id: "wh-pf-new",
-        ownerUserId: "owner-1",
-        botUserId: "bot-1",
         name: input.name,
-        provider: "github",
-        category: "webhook",
-        transport: "cloud_webhook",
-        tokenHash: "hash",
-        signingSecretEnc: "v1:aa:bb",
-        outboundCredsEnc: null,
-        config: { ...DEFAULT_BOT_IM_CONFIG },
         eventFilter: input.eventFilter,
         payloadFilter: input.payloadFilter ?? null,
         coalesce: input.coalesce ?? null,
         instruction: input.instruction,
-        enabled: true,
-        lastTriggeredAtMs: null,
-        createdAtMs: 1_700_000_000_000,
-        updatedAtMs: 1_700_000_000_000,
-      },
+      }),
     }))
     mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
       changed: true,
-      row: {
-        id: "tr-pf-1",
-        requesterId: "bot-1",
-        channelId: "dm-1",
-        messageId: "msg-tr-pf-1",
-        spec: { action: "create", provider: "github", targetName: "GH Filtered" },
-      },
+      row: { id: "tr-pf-1", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-pf-1", spec: { action: "create", provider: "github", targetName: "GH Filtered" } },
     })
     mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-1", status: "approved" })
 
-    const createApproved = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests/tr-pf-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
+    const createApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-pf-1", {
+      body: { decision: "approve" },
+    })
     expect(createApproved.status).toBe(200)
     await expect(createApproved.json()).resolves.toMatchObject({
       webhook: { id: "wh-pf-new", payloadFilter, coalesce },
@@ -629,79 +402,30 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
     mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
     mockGetLatestDeliveryForWebhook.mockResolvedValueOnce(null)
-    mockGetMachineByIdForUser.mockResolvedValueOnce({
-      id: "mach-1",
-      displayName: "Mac",
-      hostname: "mac.local",
-      status: "online",
-    })
-    mockGetBotWebhookById.mockResolvedValueOnce({
+    mockGetMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    const filteredWebhook = makeStoredWebhook({
       id: "wh-pf-new",
-      ownerUserId: "owner-1",
-      botUserId: "bot-1",
       name: "GH Filtered",
-      provider: "github",
-      category: "webhook",
-      transport: "cloud_webhook",
-      tokenHash: "hash",
-      signingSecretEnc: "v1:aa:bb",
-      outboundCredsEnc: null,
-      config: { ...DEFAULT_BOT_IM_CONFIG },
       eventFilter: ["workflow_run.completed"],
       payloadFilter,
       coalesce,
       instruction: "Watch CI",
-      enabled: true,
-      lastTriggeredAtMs: null,
-      createdAtMs: 1_700_000_000_000,
-      updatedAtMs: 1_700_000_000_000,
     })
+    mockGetBotWebhookById.mockResolvedValueOnce(filteredWebhook)
     mockUpdateBotWebhook.mockImplementationOnce(async (_db, _o, _b, _id, patch) => ({
-      id: "wh-pf-new",
-      ownerUserId: "owner-1",
-      botUserId: "bot-1",
-      name: "GH Filtered",
-      provider: "github",
-      category: "webhook",
-      transport: "cloud_webhook",
-      tokenHash: "hash",
-      signingSecretEnc: "v1:aa:bb",
-      outboundCredsEnc: null,
-      config: { ...DEFAULT_BOT_IM_CONFIG },
-      eventFilter: ["workflow_run.completed"],
+      ...filteredWebhook,
       payloadFilter: patch.runtimeConfig?.payloadFilter ?? null,
       coalesce: patch.runtimeConfig?.coalesce ?? null,
-      instruction: "Watch CI",
-      enabled: true,
-      lastTriggeredAtMs: null,
-      createdAtMs: 1_700_000_000_000,
-      updatedAtMs: 1_700_000_000_000,
     }))
     mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
       changed: true,
-      row: {
-        id: "tr-pf-2",
-        requesterId: "bot-1",
-        channelId: "dm-1",
-        messageId: "msg-tr-pf-2",
-        spec: { action: "update", provider: "github", targetName: "GH Filtered" },
-      },
+      row: { id: "tr-pf-2", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-pf-2", spec: { action: "update", provider: "github", targetName: "GH Filtered" } },
     })
     mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-2", status: "approved" })
 
-    const updateApproved = await app.request(
-      "https://alook.ai/api/community/bots/trigger-requests/tr-pf-2",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
+    const updateApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-pf-2", {
+      body: { decision: "approve" },
+    })
     expect(updateApproved.status).toBe(200)
     await expect(updateApproved.json()).resolves.toMatchObject({
       webhook: { id: "wh-pf-new", payloadFilter: null, coalesce: null },

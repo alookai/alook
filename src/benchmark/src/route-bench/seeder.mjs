@@ -17,23 +17,27 @@ const DELETE_CHANNELS_PER_STATEMENT = 5
 export const TEARDOWN_CHANNEL_DISCOVERY_SQL =
   `SELECT "id" FROM "community_channel" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' ORDER BY ("parent_channel_id" IS NULL) ASC, "id" ASC;`
 
-export const TEARDOWN_VERIFY_TABLES = Object.freeze([
-  { table: 'user', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'session', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "userId" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_server', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_server_member', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "server_id" GLOB '${SCALE_GLOB_PATTERN}' OR "user_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_category', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "server_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_channel', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "server_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_channel_member', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}' OR "user_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_friendship', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "requester_id" GLOB '${SCALE_GLOB_PATTERN}' OR "addressee_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_message', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}' OR "author_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_message_seq', predicate: `"channel_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_read_state', predicate: `"id" GLOB '${SCALE_GLOB_PATTERN}' OR "user_id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_read_state_revision', predicate: `"user_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-  { table: 'community_forum_post_count', predicate: `"server_id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}'` },
-])
+export function buildCommonTeardownVerifyTables(globPattern) {
+  return [
+    { table: 'user', predicate: `"id" GLOB '${globPattern}'` },
+    { table: 'session', predicate: `"id" GLOB '${globPattern}' OR "userId" GLOB '${globPattern}'` },
+    { table: 'community_server', predicate: `"id" GLOB '${globPattern}'` },
+    { table: 'community_server_member', predicate: `"id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}'` },
+    { table: 'community_category', predicate: `"id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}'` },
+    { table: 'community_channel', predicate: `"id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}'` },
+    { table: 'community_channel_member', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}'` },
+    { table: 'community_friendship', predicate: `"id" GLOB '${globPattern}' OR "requester_id" GLOB '${globPattern}' OR "addressee_id" GLOB '${globPattern}'` },
+    { table: 'community_message', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}'` },
+    { table: 'community_message_seq', predicate: `"channel_id" GLOB '${globPattern}'` },
+    { table: 'community_read_state', predicate: `"id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
+    { table: 'community_read_state_revision', predicate: `"user_id" GLOB '${globPattern}'` },
+    { table: 'community_forum_post_count', predicate: `"server_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
+  ]
+}
 
-function sqlLit(value) {
+export const TEARDOWN_VERIFY_TABLES = Object.freeze(buildCommonTeardownVerifyTables(SCALE_GLOB_PATTERN))
+
+export function sqlLit(value) {
   if (value === null || value === undefined) return 'NULL'
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error(`Invalid SQL numeric value: ${value}`)
@@ -42,7 +46,7 @@ function sqlLit(value) {
   return `'${String(value).replaceAll("'", "''")}'`
 }
 
-function pad(n, width = 4) {
+export function pad(n, width = 4) {
   return String(n).padStart(width, '0')
 }
 
@@ -54,7 +58,7 @@ export function assertBoundedSqlStatement(sql, maxBytes = MAX_SQL_STATEMENT_BYTE
   return bytes
 }
 
-function buildInsertStatements(prefixSql, rows, suffixSql, { maxRows = MAX_ROWS_PER_INSERT, maxBytes = MAX_SQL_STATEMENT_BYTES } = {}) {
+export function buildInsertStatements(prefixSql, rows, suffixSql, { maxRows = MAX_ROWS_PER_INSERT, maxBytes = MAX_SQL_STATEMENT_BYTES } = {}) {
   const statements = []
   let batch = []
   let currentBytes = Buffer.byteLength(prefixSql, 'utf8') + Buffer.byteLength(suffixSql, 'utf8') + 8
@@ -345,76 +349,59 @@ export function buildRouteBenchSeedChunks({
   return packSqlChunks(statements)
 }
 
-export function buildRouteBenchTeardownChunks({ channelIds = [] } = {}) {
-  const statements = []
-  const validatedChannelIds = [...new Set(channelIds)].map(id => assertScalePrefixId(id, 'channelId'))
+export function buildCommonTeardownChunks({
+  globPattern,
+  channelIds = [],
+  assertChannelId,
+  leadingStatements = [],
+}) {
+  const statements = [...leadingStatements]
+  const validatedChannelIds = [...new Set(channelIds)].map(id => assertChannelId(id, 'channelId'))
 
-  // 1. Delete messages in small channel batches so FTS5 delete trigger stays within D1 CPU limits.
   for (let i = 0; i < validatedChannelIds.length; i += DELETE_CHANNELS_PER_STATEMENT) {
     const slice = validatedChannelIds.slice(i, i + DELETE_CHANNELS_PER_STATEMENT)
     const inList = slice.map(id => sqlLit(id)).join(', ')
     statements.push(
-      `DELETE FROM "community_message" WHERE "channel_id" IN (${inList}) AND ("id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}');`,
+      `DELETE FROM "community_message" WHERE "channel_id" IN (${inList}) AND ("id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}');`,
     )
   }
 
-  // Final sweep for any remaining messages owned by/in lt_scale_* scopes (strictly GLOB).
   statements.push(
-    `DELETE FROM "community_message" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}' OR "author_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-
-  // 2. Dependent channel/user metadata tables (strictly GLOB 'lt_scale_*').
-  statements.push(
-    `DELETE FROM "community_read_state" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "user_id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_channel_member" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "channel_id" GLOB '${SCALE_GLOB_PATTERN}' OR "user_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_message_seq" WHERE "channel_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-
-  // 3. Channels: child threads first, then top-level server channels + DM channels (server_id IS NULL).
-  statements.push(
-    `DELETE FROM "community_channel" WHERE "parent_channel_id" IS NOT NULL AND ("id" GLOB '${SCALE_GLOB_PATTERN}' OR "parent_channel_id" GLOB '${SCALE_GLOB_PATTERN}');`,
-  )
-  statements.push(
-    `DELETE FROM "community_channel" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "server_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-
-  // 4. Categories, server members, and servers BEFORE user delete (community_server.owner_id ON DELETE RESTRICT).
-  statements.push(
-    `DELETE FROM "community_category" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "server_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_server_member" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "server_id" GLOB '${SCALE_GLOB_PATTERN}' OR "user_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_server" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "owner_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-
-  // 5. Friendships, read-state revisions, sessions, and users.
-  statements.push(
-    `DELETE FROM "community_friendship" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "requester_id" GLOB '${SCALE_GLOB_PATTERN}' OR "addressee_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_read_state_revision" WHERE "user_id" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "session" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}' OR "userId" GLOB '${SCALE_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "user" WHERE "id" GLOB '${SCALE_GLOB_PATTERN}';`,
+    `DELETE FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_read_state" WHERE "id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_channel_member" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_message_seq" WHERE "channel_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_channel" WHERE "parent_channel_id" IS NOT NULL AND ("id" GLOB '${globPattern}' OR "parent_channel_id" GLOB '${globPattern}');`,
+    `DELETE FROM "community_channel" WHERE "id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_category" WHERE "id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_server_member" WHERE "id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_server" WHERE "id" GLOB '${globPattern}' OR "owner_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_friendship" WHERE "id" GLOB '${globPattern}' OR "requester_id" GLOB '${globPattern}' OR "addressee_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_read_state_revision" WHERE "user_id" GLOB '${globPattern}';`,
+    `DELETE FROM "session" WHERE "id" GLOB '${globPattern}' OR "userId" GLOB '${globPattern}';`,
+    `DELETE FROM "user" WHERE "id" GLOB '${globPattern}';`,
   )
 
   return packSqlChunks(statements)
 }
 
-export function buildTeardownVerifySql() {
-  const columns = TEARDOWN_VERIFY_TABLES.map(({ table, predicate }) =>
+export function buildRouteBenchTeardownChunks({ channelIds = [] } = {}) {
+  return buildCommonTeardownChunks({
+    globPattern: SCALE_GLOB_PATTERN,
+    channelIds,
+    assertChannelId: assertScalePrefixId,
+  })
+}
+
+export function buildTeardownVerifySqlFor(tables) {
+  const columns = tables.map(({ table, predicate }) =>
     `(SELECT COUNT(*) FROM "${table}" WHERE ${predicate}) AS "${table}"`,
   )
   return `SELECT ${columns.join(', ')};`
+}
+
+export function buildTeardownVerifySql() {
+  return buildTeardownVerifySqlFor(TEARDOWN_VERIFY_TABLES)
 }
 
 export function parseWranglerJsonRows(stdout) {
@@ -430,8 +417,30 @@ export function parseWranglerJsonRows(stdout) {
   return []
 }
 
-async function executeChunks(guard, chunks, { prefix, wranglerBin, timeoutMs, executeWrangler }) {
-  const tmpDir = await mkdtemp(join(os.tmpdir(), `alook-route-bench-${prefix}-`))
+export function resolveD1TargetGuard(rawOptions) {
+  return assertSafeD1Target({
+    target: rawOptions.target,
+    d1DatabaseName: rawOptions.d1DatabaseName,
+    d1DatabaseId: rawOptions.d1DatabaseId,
+    persistTo: rawOptions.persistTo,
+    remote: rawOptions.remote,
+    wranglerConfig: rawOptions.wranglerConfig,
+    repoRoot: rawOptions.repoRoot,
+  })
+}
+
+export function resolveBenchSeedAuth(rawOptions, guard) {
+  const baseUrlForSigning = guard.target === 'staging'
+    ? 'https://staging.alook.ai'
+    : (rawOptions.baseUrl ?? 'http://localhost:3000')
+  const authCfg = rawOptions.dryRun && !rawOptions.sessionSeed && !process.env.LOADTEST_SESSION_SEED
+    ? { sessionSeed: 'dry-run-placeholder-seed', betterAuthSecret: 'dry-run-placeholder-secret' }
+    : resolveRouteBenchAuthConfig(rawOptions, process.env, { target: guard.target, baseUrl: baseUrlForSigning })
+  return { baseUrlForSigning, authCfg }
+}
+
+export async function executeSqlChunks(guard, chunks, { tmpPrefix = 'alook-route-bench', prefix, wranglerBin, timeoutMs, executeWrangler }) {
+  const tmpDir = await mkdtemp(join(os.tmpdir(), `${tmpPrefix}-${prefix}-`))
   try {
     for (let idx = 0; idx < chunks.length; idx++) {
       const sqlFile = join(tmpDir, `${prefix}-${String(idx + 1).padStart(4, '0')}.sql`)
@@ -448,24 +457,33 @@ async function executeChunks(guard, chunks, { prefix, wranglerBin, timeoutMs, ex
   }
 }
 
-export async function seedRouteBench(rawOptions = {}) {
-  const guard = assertSafeD1Target({
-    target: rawOptions.target,
-    d1DatabaseName: rawOptions.d1DatabaseName,
-    d1DatabaseId: rawOptions.d1DatabaseId,
-    persistTo: rawOptions.persistTo,
-    remote: rawOptions.remote,
-    wranglerConfig: rawOptions.wranglerConfig,
-    repoRoot: rawOptions.repoRoot,
+export async function verifyTeardownZeroRows(guard, { verifySql, tables, label, wranglerBin, timeoutMs, executeWrangler }) {
+  const verifyResult = await runWranglerD1(guard, {
+    command: verifySql,
+    json: true,
+    wranglerBin,
+    timeoutMs,
+    executeWrangler,
   })
+  const countsRow = parseWranglerJsonRows(verifyResult?.stdout)[0] ?? {}
+  const remainingByTable = {}
+  let totalRemaining = 0
+  for (const { table } of tables) {
+    const count = Number(countsRow[table] ?? 0)
+    remainingByTable[table] = count
+    totalRemaining += count
+  }
+  if (totalRemaining > 0) {
+    throw new Error(`Teardown verification failed: ${totalRemaining} ${label} rows remain (${JSON.stringify(remainingByTable)})`)
+  }
+  return { remainingByTable, totalRemaining }
+}
+
+export async function seedRouteBench(rawOptions = {}) {
+  const guard = resolveD1TargetGuard(rawOptions)
   const scale = rawOptions.scale ?? 'full'
   const topology = buildScaleTopology(scale)
-  const baseUrlForSigning = guard.target === 'staging'
-    ? 'https://staging.alook.ai'
-    : (rawOptions.baseUrl ?? 'http://localhost:3000')
-  const authCfg = rawOptions.dryRun && !rawOptions.sessionSeed && !process.env.LOADTEST_SESSION_SEED
-    ? { sessionSeed: 'dry-run-placeholder-seed', betterAuthSecret: 'dry-run-placeholder-secret' }
-    : resolveRouteBenchAuthConfig(rawOptions, process.env, { target: guard.target, baseUrl: baseUrlForSigning })
+  const { baseUrlForSigning, authCfg } = resolveBenchSeedAuth(rawOptions, guard)
 
   const accounts = buildRouteBenchAccounts({
     baseUrl: baseUrlForSigning,
@@ -476,7 +494,8 @@ export async function seedRouteBench(rawOptions = {}) {
 
   const packed = buildRouteBenchSeedChunks({ topology, accounts })
   if (!rawOptions.dryRun) {
-    await executeChunks(guard, packed.chunks, {
+    await executeSqlChunks(guard, packed.chunks, {
+      tmpPrefix: 'alook-route-bench',
       prefix: `seed-${scale}`,
       wranglerBin: rawOptions.wranglerBin,
       timeoutMs: rawOptions.timeoutMs ?? 120000,
@@ -501,15 +520,8 @@ export async function seedRouteBench(rawOptions = {}) {
 }
 
 export async function teardownRouteBench(rawOptions = {}) {
-  const guard = assertSafeD1Target({
-    target: rawOptions.target,
-    d1DatabaseName: rawOptions.d1DatabaseName,
-    d1DatabaseId: rawOptions.d1DatabaseId,
-    persistTo: rawOptions.persistTo,
-    remote: rawOptions.remote,
-    wranglerConfig: rawOptions.wranglerConfig,
-    repoRoot: rawOptions.repoRoot,
-  })
+  const guard = resolveD1TargetGuard(rawOptions)
+  const timeoutMs = rawOptions.timeoutMs ?? 120000
 
   let channelIds = []
   if (!rawOptions.dryRun) {
@@ -517,11 +529,12 @@ export async function teardownRouteBench(rawOptions = {}) {
       command: TEARDOWN_CHANNEL_DISCOVERY_SQL,
       json: true,
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
-    const rows = parseWranglerJsonRows(queryResult?.stdout)
-    channelIds = rows.map(row => row?.id).filter(id => typeof id === 'string')
+    channelIds = parseWranglerJsonRows(queryResult?.stdout)
+      .map(row => row?.id)
+      .filter(id => typeof id === 'string')
   }
 
   const packed = buildRouteBenchTeardownChunks({ channelIds })
@@ -529,32 +542,21 @@ export async function teardownRouteBench(rawOptions = {}) {
   let verification = null
 
   if (!rawOptions.dryRun) {
-    await executeChunks(guard, packed.chunks, {
+    await executeSqlChunks(guard, packed.chunks, {
+      tmpPrefix: 'alook-route-bench',
       prefix: 'teardown',
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
-    const verifyResult = await runWranglerD1(guard, {
-      command: verifySql,
-      json: true,
+    verification = await verifyTeardownZeroRows(guard, {
+      verifySql,
+      tables: TEARDOWN_VERIFY_TABLES,
+      label: 'lt_scale_*',
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
-    const verifyRows = parseWranglerJsonRows(verifyResult?.stdout)
-    const countsRow = verifyRows[0] ?? {}
-    const remainingByTable = {}
-    let totalRemaining = 0
-    for (const { table } of TEARDOWN_VERIFY_TABLES) {
-      const count = Number(countsRow[table] ?? 0)
-      remainingByTable[table] = count
-      totalRemaining += count
-    }
-    verification = { remainingByTable, totalRemaining }
-    if (totalRemaining > 0) {
-      throw new Error(`Teardown verification failed: ${totalRemaining} lt_scale_* rows remain (${JSON.stringify(remainingByTable)})`)
-    }
   }
 
   return {

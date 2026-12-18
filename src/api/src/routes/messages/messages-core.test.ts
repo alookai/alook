@@ -1,7 +1,13 @@
-import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeChannelSurfaceContext,
+  makeExecutionCtx,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -135,98 +141,33 @@ import { app } from "../../app"
 
 const SECRET = "messages-core-test-secret"
 
-function makeCookie(token = "tok_msg"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+function makeEnv(options: {
+  r2Delete?: ReturnType<typeof vi.fn>
+  wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+} = {}) {
+  return makeApiEnv(SECRET, {
+    wsFetch:
+      options.wsFetch ??
+      vi.fn(async () => Response.json({ ok: true, sent: 1, allowed: true, retryAfterSec: 0 })),
+    overrides: options.r2Delete
+      ? { COMMUNITY_MEDIA: { delete: options.r2Delete } as unknown as R2Bucket }
+      : undefined,
+  })
 }
 
-function humanHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    Cookie: makeCookie(),
-    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-    ...extra,
-  }
-}
-
-function makeSurfaceContext(overrides: Record<string, unknown> = {}) {
-  return {
-    channel: {
-      id: "ch_1",
-      serverId: "srv_1",
-      name: "general",
-      type: "text",
-      topic: "",
-      position: 0,
-      categoryId: null,
-      creatorId: "human_1",
-      parentChannelId: null,
-      parentMessageId: null,
-      archived: false,
-      lastMessageAt: null,
-      messageCount: 0,
-      botDefaultPermission: "write",
-      postingPolicy: "everyone",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    },
-    hasAnchorAccess: true,
-    anchorCategoryPrivate: false,
-    parentExists: false,
-    parentServerId: null,
-    parentCreatorId: null,
-    parentPostingPolicy: null,
-    parentBotDefaultPermission: null,
-    serverMemberId: "human_1",
-    serverMemberRole: "member",
-    isBot: false,
-    permissionOverride: null,
-    isAllowedPoster: false,
-    dmOtherUserId: null,
-    dmBlocked: false,
-    dmAreFriends: false,
-    ...overrides,
-  }
-}
-
-function makeEnv(r2Delete = vi.fn(async () => undefined)): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    COMMUNITY_MEDIA: { delete: r2Delete } as unknown as R2Bucket,
-    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true, sent: 1, allowed: true, retryAfterSec: 0 })) } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
-}
+const req = createRouteRequester(app, SECRET, { token: "tok_msg", makeEnv: () => makeEnv() })
 
 describe("community/messages core, channel messages, batch, and forward routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "owner_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
 
   it("rejects bot on DELETE /api/community/messages/:id with 401 human session required", async () => {
-    const res = await app.request(
-      "https://alook.ai/api/community/messages/msg_1",
-      {
-        method: "DELETE",
-        headers: { Authorization: "Bearer crk_bot_tok" },
-      },
-      makeEnv(),
-    )
+    const res = await req.bot("DELETE", "/api/community/messages/msg_1")
     expect(res.status).toBe(401)
     await expect(res.json()).resolves.toEqual({ error: "human session required" })
   })
@@ -242,7 +183,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
       deletedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     mockSoftDeleteMessageResult.mockResolvedValue({
       deleted: true,
       orphanedR2Keys: ["att/msg_1/file.png"],
@@ -251,22 +192,12 @@ describe("community/messages core, channel messages, batch, and forward routes",
     })
 
     const r2Delete = vi.fn(async () => undefined)
-    const waitUntilPromises: Array<Promise<unknown>> = []
-    const res = await app.request(
-      "https://alook.ai/api/community/messages/msg_1",
-      {
-        method: "DELETE",
-        headers: humanHeaders(),
-      },
-      makeEnv(r2Delete),
-      {
-        waitUntil: (p: Promise<unknown>) => {
-          waitUntilPromises.push(p)
-        },
-        passThroughOnException: () => undefined,
-      } as unknown as ExecutionContext,
-    )
-    await Promise.all(waitUntilPromises)
+    const exec = makeExecutionCtx()
+    const res = await req.human("DELETE", "/api/community/messages/msg_1", {
+      env: makeEnv({ r2Delete }),
+      execCtx: exec.ctx,
+    })
+    await exec.flush()
     expect(res.status).toBe(204)
     expect(mockSoftDeleteMessageResult).toHaveBeenCalledOnce()
     expect(r2Delete).toHaveBeenCalledWith(["att/msg_1/file.png"])
@@ -283,7 +214,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
       deletedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     mockSoftDeleteMessageResult.mockResolvedValue({
       deleted: true,
       deletedAt: "2026-01-01T00:05:00.000Z",
@@ -297,7 +228,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
     const releaseBroadcasts: Array<() => void> = []
     const broadcastPayloads: Array<{ url: string; body: string }> = []
     const wsFetch = vi.fn(
-      (input: RequestInfo | URL, init?: RequestInit) =>
+      (input: string | URL | Request, init?: RequestInit) =>
         new Promise<Response>((resolve) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
           const body = typeof init?.body === "string" ? init.body : ""
@@ -306,30 +237,21 @@ describe("community/messages core, channel messages, batch, and forward routes",
         }),
     )
     const waitUntilPromises: Array<Promise<unknown>> = []
-    const env = {
-      ...makeEnv(),
-      WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
-    } as ApiEnv
+    const env = makeEnv({ wsFetch })
+    const execCtx = {
+      waitUntil: (p: Promise<unknown>) => {
+        waitUntilPromises.push(p)
+      },
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext
 
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const settled = await Promise.race([
-        Promise.resolve(
-          app.request(
-            "https://alook.ai/api/community/messages/msg_root",
-            {
-              method: "DELETE",
-              headers: humanHeaders(),
-            },
-            env,
-            {
-              waitUntil: (p: Promise<unknown>) => {
-                waitUntilPromises.push(p)
-              },
-              passThroughOnException: () => undefined,
-            } as unknown as ExecutionContext,
-          ),
-        ).then((res) => ({ kind: "response" as const, res })),
+        Promise.resolve(req.human("DELETE", "/api/community/messages/msg_root", { env, execCtx })).then((res) => ({
+          kind: "response" as const,
+          res,
+        })),
         new Promise<{ kind: "timeout" }>((resolve) => {
           timer = setTimeout(() => resolve({ kind: "timeout" }), 100)
         }),
@@ -359,60 +281,22 @@ describe("community/messages core, channel messages, batch, and forward routes",
     mockHandleHumanSend.mockResolvedValue(Response.json({ ok: true, kind: "human" }, { status: 201 }))
     mockHandleBotSend.mockResolvedValue(Response.json({ state: "sent", kind: "bot" }, { status: 200 }))
 
-    const humanRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_1/messages",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ content: "hi" }),
-      },
-      makeEnv(),
-    )
+    const humanRes = await req.human("POST", "/api/community/channels/ch_1/messages", { body: { content: "hi" } })
     expect(humanRes.status).toBe(201)
     expect(mockHandleHumanSend).toHaveBeenCalledOnce()
 
-    const botRes = await app.request(
-      "https://alook.ai/api/community/channels/resolve/messages",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ channel: "/srv#0001/general", content: { text: "hello" } }),
-      },
-      makeEnv(),
-    )
+    const botRes = await req.bot("POST", "/api/community/channels/resolve/messages", {
+      body: { channel: "/srv#0001/general", content: { text: "hello" } },
+    })
     expect(botRes.status).toBe(200)
     expect(mockHandleBotSend).toHaveBeenCalledOnce()
   })
 
   it("serves GET /api/community/channels/:id/messages/tags for forum channels", async () => {
+    const forum = { ...makeChannelSurfaceContext().channel, id: "forum_1", name: "ideas", type: "forum" }
     mockResolveChannelAccessContext.mockResolvedValue({
-      channel: {
-        id: "forum_1",
-        serverId: "srv_1",
-        name: "ideas",
-        type: "forum",
-        categoryId: null,
-        creatorId: "human_1",
-        parentChannelId: null,
-        parentMessageId: null,
-        botDefaultPermission: "write",
-        postingPolicy: "everyone",
-      },
-      anchor: {
-        id: "forum_1",
-        serverId: "srv_1",
-        name: "ideas",
-        type: "forum",
-        categoryId: null,
-        creatorId: "human_1",
-        parentChannelId: null,
-        parentMessageId: null,
-        botDefaultPermission: "write",
-        postingPolicy: "everyone",
-      },
+      channel: forum,
+      anchor: forum,
       role: "member",
       isCreator: false,
       isPrivate: false,
@@ -420,67 +304,43 @@ describe("community/messages core, channel messages, batch, and forward routes",
     })
     mockListDistinctTagsForChannel.mockResolvedValue(["bug"])
 
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/forum_1/messages/tags",
-      { headers: humanHeaders() },
-      makeEnv(),
-    )
+    const res = await req.human("GET", "/api/community/channels/forum_1/messages/tags")
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ tags: ["bug"] })
   })
 
   it("rejects unauthenticated bot Bearer request on human-only POST /api/community/messages/forward before JSON parse", async () => {
-    const res = await app.request(
-      "https://alook.ai/api/community/messages/forward",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: "{malformed",
+    const res = await req.bot("POST", "/api/community/messages/forward", {
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        "Content-Type": "application/json",
       },
-      makeEnv(),
-    )
+      rawBody: "{malformed",
+    })
     expect(res.status).toBe(401)
   })
 
   it("validates pure-read POST /api/community/messages/batch and /messages/tags/batch", async () => {
-    const badBatch = await app.request(
-      "https://alook.ai/api/community/messages/batch",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ids: ["m1"] }),
-      },
-      makeEnv(),
-    )
+    const badBatch = await req.human("POST", "/api/community/messages/batch", { body: { ids: ["m1"] } })
     expect(badBatch.status).toBe(400)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     mockGetMessagesByIdsInScope.mockResolvedValue([{ id: "m1" }])
     mockListTagsForMessages.mockResolvedValue({ m1: ["bug"] })
 
-    const okTags = await app.request(
-      "https://alook.ai/api/community/messages/tags/batch",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ channelId: "ch_1", messageIds: ["m1"] }),
-      },
-      makeEnv(),
-    )
+    const okTags = await req.human("POST", "/api/community/messages/tags/batch", {
+      body: { channelId: "ch_1", messageIds: ["m1"] },
+    })
     expect(okTags.status).toBe(200)
     await expect(okTags.json()).resolves.toEqual({ tags: { m1: ["bug"] } })
   })
 
   it("forwards attachments and live Alook Pages with excerpts, preserves nested excerpts on re-forward, caps bound pages, and maps page-binding conflicts to 400", async () => {
-    const targetSurface = makeSurfaceContext({
-      channel: { ...makeSurfaceContext().channel, id: "ch_2", name: "digest" },
+    const targetSurface = makeChannelSurfaceContext({
+      channel: { ...makeChannelSurfaceContext().channel, id: "ch_2", name: "digest" },
     })
     mockGetMessageSurfaceAccessContext
-      .mockResolvedValueOnce(makeSurfaceContext())
+      .mockResolvedValueOnce(makeChannelSurfaceContext())
       .mockResolvedValueOnce(targetSurface)
     mockIsChannelPrivate.mockResolvedValue(false)
     mockGetServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
@@ -532,14 +392,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
       },
     ])
     mockListAttachmentsByMessageIds.mockResolvedValue([
-      {
-        id: "att_1",
-        messageId: "m_doc",
-        filename: "report.pdf",
-        contentType: "application/pdf",
-        size: 2048,
-        piiFilters: null,
-      },
+      { id: "att_1", messageId: "m_doc", filename: "report.pdf", contentType: "application/pdf", size: 2048, piiFilters: null },
     ])
     mockListPagesByMessageIds.mockResolvedValue([
       { id: "pg_doc", messageId: "m_doc", type: "docs", title: "Spec" },
@@ -550,7 +403,6 @@ describe("community/messages core, channel messages, batch, and forward routes",
     }))
     mockCreateMessage.mockImplementation(async (_db: unknown, data: Record<string, unknown>) => {
       const extraFactory = data.extraStatementsForMessage as ((id: string) => unknown[]) | undefined
-      const statements = extraFactory ? extraFactory("msg_fwd_1") : []
       return {
         id: "msg_fwd_1",
         channelId: data.channelId,
@@ -566,15 +418,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
         deletedAt: null,
         pinned: false,
         attachments: [
-          {
-            id: "att_1",
-            messageId: "msg_fwd_1",
-            filename: "report.pdf",
-            contentType: "application/pdf",
-            size: 2048,
-            r2Key: "attachments/att_1",
-            piiFilters: null,
-          },
+          { id: "att_1", messageId: "msg_fwd_1", filename: "report.pdf", contentType: "application/pdf", size: 2048, r2Key: "attachments/att_1", piiFilters: null },
         ],
         authorProfile: {
           name: "Human",
@@ -583,30 +427,16 @@ describe("community/messages core, channel messages, batch, and forward routes",
           isBot: false,
           resourceProfile: { id: "human_1", name: "Human", discriminator: "0001", avatar: "H", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
         },
-        extraBoundStatements: statements,
+        extraBoundStatements: extraFactory ? extraFactory("msg_fwd_1") : [],
       }
     })
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/messages/forward",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          sourceChannelId: "ch_1",
-          targetChannelId: "ch_2",
-          messageIds: ["m_doc", "m_refwd"],
-          nonce: "nonce_fwd_1",
-        }),
-      },
-      makeEnv(),
-    )
+    const okRes = await req.human("POST", "/api/community/messages/forward", {
+      body: { sourceChannelId: "ch_1", targetChannelId: "ch_2", messageIds: ["m_doc", "m_refwd"], nonce: "nonce_fwd_1" },
+    })
     expect(okRes.status).toBe(201)
     expect(mockCreateMessage).toHaveBeenCalledTimes(1)
-    const createCall = mockCreateMessage.mock.calls[0]?.[1] as {
-      attachmentIds?: string[]
-      embeds?: string
-    }
+    const createCall = mockCreateMessage.mock.calls[0]?.[1] as { attachmentIds?: string[]; embeds?: string }
     expect(createCall.attachmentIds).toEqual(["att_1"])
     const parsedEmbeds = JSON.parse(createCall.embeds ?? "[]") as Array<{
       items: Array<{ pages?: Array<{ id: string; excerpt?: string }> }>
@@ -617,37 +447,28 @@ describe("community/messages core, channel messages, batch, and forward routes",
     expect(parsedEmbeds[0]?.items[1]?.pages).toEqual([
       { kind: "alook_page", id: "pg_slides", type: "slides", title: "Q4 Deck", excerpt: "Nested excerpt" },
     ])
-    expect(mockPageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
-      id: "pg_doc",
-      messageId: expect.any(String),
-      authorId: "human_1",
-    })
-    expect(mockPageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
-      id: "pg_slides",
-      messageId: expect.any(String),
-      authorId: "human_1",
-    })
+    for (const id of ["pg_doc", "pg_slides"]) {
+      expect(mockPageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
+        id,
+        messageId: expect.any(String),
+        authorId: "human_1",
+      })
+    }
 
     mockGetMessageSurfaceAccessContext
-      .mockResolvedValueOnce(makeSurfaceContext())
+      .mockResolvedValueOnce(makeChannelSurfaceContext())
       .mockResolvedValueOnce(targetSurface)
     mockCreateMessage.mockRejectedValueOnce(
       new Error("D1_ERROR: NOT NULL constraint failed: community_message_page.page_id"),
     )
-    const conflictRes = await app.request(
-      "https://alook.ai/api/community/messages/forward",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          sourceChannelId: "ch_1",
-          targetChannelId: "ch_2",
-          messageIds: ["m_doc", "m_refwd"],
-          nonce: "nonce_fwd_conflict",
-        }),
+    const conflictRes = await req.human("POST", "/api/community/messages/forward", {
+      body: {
+        sourceChannelId: "ch_1",
+        targetChannelId: "ch_2",
+        messageIds: ["m_doc", "m_refwd"],
+        nonce: "nonce_fwd_conflict",
       },
-      makeEnv(),
-    )
+    })
     expect(conflictRes.status).toBe(400)
     await expect(conflictRes.json()).resolves.toMatchObject({
       error: { message: "page not found or not attachable to this target" },

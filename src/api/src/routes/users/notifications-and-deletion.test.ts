@@ -1,11 +1,16 @@
-import { createHmac, generateKeyPairSync } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { generateKeyPairSync } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   generateAppleClientSecret,
   resolveAppleAuthConfig,
 } from "../../services/account-deletion-providers"
 import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -129,36 +134,38 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "notif-deletion-secret"
-const CONTRACT = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
-
-function makeCookie(token = "tok_nd"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
 
 function makeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
+  const emptyR2 = () => ({
+    list: vi.fn(async () => ({ objects: [], truncated: false })),
+    delete: vi.fn(async () => undefined),
+  }) as unknown as R2Bucket
+  return makeApiEnv(SECRET, {
+    overrides: {
+      EMAIL_BUCKET: {} as R2Bucket,
+      COMMUNITY_MEDIA: emptyR2(),
+      BUG_REPORTS: emptyR2(),
+      EMAIL_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true })) } as unknown as Fetcher,
+      TASK_QUEUE: { send: vi.fn() } as unknown as Queue,
+      CACHE_KV: {} as KVNamespace,
+      ...overrides,
+    },
+  })
+}
+
+const req = createRouteRequester(app, SECRET, { token: "tok_nd", makeEnv: () => makeEnv() })
+
+function makeDeletionSnapshot(overrides: Record<string, unknown> = {}) {
   return {
-    DB: {} as D1Database,
-    EMAIL_BUCKET: {} as R2Bucket,
-    COMMUNITY_MEDIA: {
-      list: vi.fn(async () => ({ objects: [], truncated: false })),
-      delete: vi.fn(async () => undefined),
-    } as unknown as R2Bucket,
-    BUG_REPORTS: {
-      list: vi.fn(async () => ({ objects: [], truncated: false })),
-      delete: vi.fn(async () => undefined),
-    } as unknown as R2Bucket,
-    WS_DO_WORKER: {
-      fetch: vi.fn(async (url: string) =>
-        url.includes("/rate-limit/check")
-          ? Response.json({ allowed: true })
-          : Response.json({ ok: true }),
-      ),
-    } as unknown as Fetcher,
-    EMAIL_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true })) } as unknown as Fetcher,
-    TASK_QUEUE: { send: vi.fn() } as unknown as Queue,
-    CACHE_KV: {} as KVNamespace,
-    BETTER_AUTH_SECRET: SECRET,
+    identity: { id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null },
+    identities: [{ id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null }],
+    providers: [],
+    machineDoNames: [],
+    machineCredentials: [],
+    botBindings: [],
+    ownedServers: [],
+    readStateUserIds: [],
+    media: { communityExactKeys: [], communityPrefixes: [], bugReportExactKeys: [], bugReportPrefixes: [] },
     ...overrides,
   }
 }
@@ -166,23 +173,14 @@ function makeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
 describe("community/users notifications & account deletion routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "u_alice",
-      email: "alice@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "u_alice", email: "alice@example.test" }),
+    )
     mockListOwnedMemeMediaKeysForAccount.mockResolvedValue([])
     mockFindReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "u_owner",
-      machineId: "m_1",
-      agentId: "b_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+      makeRunnerKeyAuth({ userId: "u_owner", agentId: "b_1" }),
+    )
     mockGetUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
@@ -195,78 +193,37 @@ describe("community/users notifications & account deletion routes", () => {
     const env = makeEnv()
 
     mockGetSettings.mockResolvedValue({ servers: [], channels: [] })
-    const humanGet = await app.request(
-      "https://alook.ai/api/community/users/me/notifications",
-      { headers: { Cookie: makeCookie(), ...CONTRACT } },
-      env,
-    )
-    expect(humanGet.status).toBe(200)
-
-    const botNoRef = await app.request(
-      "https://alook.ai/api/community/users/me/notifications",
-      { headers: { Authorization: "Bearer crk_valid" } },
-      env,
-    )
-    expect(botNoRef.status).toBe(403)
-
-    const botWrongChannelId = await app.request(
-      "https://alook.ai/api/community/users/me/notifications/channel/ch_1",
-      {
-        method: "PUT",
-        headers: { Authorization: "Bearer crk_valid", "Content-Type": "application/json" },
-        body: "not-json",
-      },
-      env,
-    )
-    expect(botWrongChannelId.status).toBe(403)
+    expect((await req.human("GET", "/api/community/users/me/notifications", { env })).status).toBe(200)
+    expect((await req.bot("GET", "/api/community/users/me/notifications", { bearer: "crk_valid", env })).status).toBe(403)
+    expect(
+      (
+        await req.bot("PUT", "/api/community/users/me/notifications/channel/ch_1", {
+          bearer: "crk_valid",
+          headers: { "Content-Type": "application/json" },
+          rawBody: "not-json",
+          env,
+        })
+      ).status,
+    ).toBe(403)
 
     mockGetChannel.mockResolvedValue({ id: "ch_1", type: "text", serverId: "s_1", parentChannelId: null })
     mockGetChannelForMember.mockResolvedValue({ id: "ch_1", type: "text", serverId: "s_1", parentChannelId: null })
-    mockSetChannelLevel.mockResolvedValue({
-      setting: { channelId: "ch_1", level: "mentions" },
-      readStateRevision: 5,
-    })
-    const putChan = await app.request(
-      "https://alook.ai/api/community/users/me/notifications/channel/ch_1",
-      {
-        method: "PUT",
-        headers: { Cookie: makeCookie(), "Content-Type": "application/json", ...CONTRACT },
-        body: JSON.stringify({ level: "mentions" }),
-      },
-      env,
-    )
-    expect(putChan.status).toBe(200)
+    mockSetChannelLevel.mockResolvedValue({ setting: { channelId: "ch_1", level: "mentions" }, readStateRevision: 5 })
+    expect(
+      (await req.human("PUT", "/api/community/users/me/notifications/channel/ch_1", { body: { level: "mentions" }, env })).status,
+    ).toBe(200)
 
     mockRemoveChannelOverride.mockResolvedValue({ setting: { id: "ov1" }, readStateRevision: 6 })
-    const delChan = await app.request(
-      "https://alook.ai/api/community/users/me/notifications/channel/ch_1",
-      { method: "DELETE", headers: { Cookie: makeCookie(), ...CONTRACT } },
-      env,
-    )
-    expect(delChan.status).toBe(204)
+    expect((await req.human("DELETE", "/api/community/users/me/notifications/channel/ch_1", { env })).status).toBe(204)
 
     mockGetMember.mockResolvedValue({ id: "mem_1", role: "member" })
-    mockSetServerLevel.mockResolvedValue({
-      setting: { serverId: "s_1", level: "nothing" },
-      readStateRevision: 7,
-    })
-    const putServer = await app.request(
-      "https://alook.ai/api/community/users/me/notifications/server/s_1",
-      {
-        method: "PUT",
-        headers: { Cookie: makeCookie(), "Content-Type": "application/json", ...CONTRACT },
-        body: JSON.stringify({ level: "nothing" }),
-      },
-      env,
-    )
-    expect(putServer.status).toBe(200)
+    mockSetServerLevel.mockResolvedValue({ setting: { serverId: "s_1", level: "nothing" }, readStateRevision: 7 })
+    expect(
+      (await req.human("PUT", "/api/community/users/me/notifications/server/s_1", { body: { level: "nothing" }, env })).status,
+    ).toBe(200)
 
     mockRemoveServerOverride.mockResolvedValue({ setting: { id: "ov2" }, readStateRevision: 8 })
-    const delServer = await app.request(
-      "https://alook.ai/api/community/users/me/notifications/server/s_1",
-      { method: "DELETE", headers: { Cookie: makeCookie(), ...CONTRACT } },
-      env,
-    )
+    const delServer = await req.human("DELETE", "/api/community/users/me/notifications/server/s_1", { env })
     expect(delServer.status).toBe(200)
     await expect(delServer.json()).resolves.toEqual({ ok: true, deleted: true })
 
@@ -276,14 +233,10 @@ describe("community/users notifications & account deletion routes", () => {
       byChannelId: new Map(),
       serverDefaultByServerId: new Map([["s_1", "all"]]),
     })
-    const botPutServer = await app.request(
-      "https://alook.ai/api/community/users/me/notifications/server/resolve?server=Studio%230042",
-      {
-        method: "PUT",
-        headers: { Authorization: "Bearer crk_valid", "Content-Type": "application/json" },
-        body: JSON.stringify({ level: "mentions" }),
-      },
-      env,
+    const botPutServer = await req.bot(
+      "PUT",
+      "/api/community/users/me/notifications/server/resolve?server=Studio%230042",
+      { bearer: "crk_valid", body: { level: "mentions" }, env },
     )
     expect(botPutServer.status).toBe(200)
     await expect(botPutServer.json()).resolves.toMatchObject({
@@ -294,48 +247,29 @@ describe("community/users notifications & account deletion routes", () => {
   })
 
   it("handles POST /me/account-deletion/code rate-limit, send success, and rollback on email failure", async () => {
-    const env = makeEnv()
     mockUpsertDeletionChallenge.mockImplementation(async (_db, input) => input)
+    const postCode = (env: ApiEnv) =>
+      req.human("POST", "/api/community/users/me/account-deletion/code", {
+        headers: { Origin: "https://alook.ai" },
+        env,
+      })
 
-    const sentRes = await app.request(
-      "https://alook.ai/api/community/users/me/account-deletion/code",
-      {
-        method: "POST",
-        headers: { Origin: "https://alook.ai", Cookie: makeCookie(), ...CONTRACT },
-      },
-      env,
-    )
+    const sentRes = await postCode(makeEnv())
     expect(sentRes.status).toBe(200)
     await expect(sentRes.json()).resolves.toMatchObject({ ok: true, expires_in: 300 })
 
-    const limitedEnv = makeEnv({
-      WS_DO_WORKER: {
-        fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 45 })),
-      } as unknown as Fetcher,
-    })
-    const limitedRes = await app.request(
-      "https://alook.ai/api/community/users/me/account-deletion/code",
-      {
-        method: "POST",
-        headers: { Origin: "https://alook.ai", Cookie: makeCookie(), ...CONTRACT },
-      },
-      limitedEnv,
+    const limitedRes = await postCode(
+      makeEnv({
+        WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 45 })) } as unknown as Fetcher,
+      }),
     )
     expect(limitedRes.status).toBe(429)
     expect(limitedRes.headers.get("Retry-After")).toBe("45")
 
-    const failEmailEnv = makeEnv({
-      EMAIL_WORKER: {
-        fetch: vi.fn(async () => new Response("smtp down", { status: 500 })),
-      } as unknown as Fetcher,
-    })
-    const failRes = await app.request(
-      "https://alook.ai/api/community/users/me/account-deletion/code",
-      {
-        method: "POST",
-        headers: { Origin: "https://alook.ai", Cookie: makeCookie(), ...CONTRACT },
-      },
-      failEmailEnv,
+    const failRes = await postCode(
+      makeEnv({
+        EMAIL_WORKER: { fetch: vi.fn(async () => new Response("smtp down", { status: 500 })) } as unknown as Fetcher,
+      }),
     )
     expect(failRes.status).toBe(503)
     expect(mockDeleteDeletionChallengeIfMatches).toHaveBeenCalledOnce()
@@ -352,8 +286,7 @@ describe("community/users notifications & account deletion routes", () => {
     })
     expect(appleState.enabled).toBe(true)
     if (appleState.enabled) {
-      const jwt = await generateAppleClientSecret(appleState.config, 1_700_000_000)
-      expect(jwt.split(".")).toHaveLength(3)
+      expect((await generateAppleClientSecret(appleState.config, 1_700_000_000)).split(".")).toHaveLength(3)
     }
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -362,32 +295,14 @@ describe("community/users notifications & account deletion routes", () => {
         return Response.json({ id: "cs_open", status: "expired", livemode: false })
       }
       if (url.includes("/checkout/sessions/cs_open")) {
-        return Response.json({
-          id: "cs_open",
-          status: "open",
-          livemode: false,
-          customer: "cus_1",
-          metadata: { alook_attempt_id: "att_1" },
-        })
+        return Response.json({ id: "cs_open", status: "open", livemode: false, customer: "cus_1", metadata: { alook_attempt_id: "att_1" } })
       }
       if (url.includes("/customers/cus_1")) {
-        return Response.json({
-          id: "cus_1",
-          livemode: false,
-          metadata: { alook_user_id: "u_alice" },
-        })
+        return Response.json({ id: "cus_1", livemode: false, metadata: { alook_user_id: "u_alice" } })
       }
       if (url.includes("/subscriptions?")) {
         return Response.json({
-          data: [
-            {
-              id: "sub_1",
-              status: "active",
-              livemode: false,
-              customer: "cus_1",
-              metadata: { alook_user_id: "u_alice" },
-            },
-          ],
+          data: [{ id: "sub_1", status: "active", livemode: false, customer: "cus_1", metadata: { alook_user_id: "u_alice" } }],
           has_more: false,
         })
       }
@@ -413,20 +328,11 @@ describe("community/users notifications & account deletion routes", () => {
       APPLE_PRIVATE_KEY: pem,
     })
 
-    const badBody = await app.request(
-      "https://alook.ai/api/community/users/me/account-deletion",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          ...CONTRACT,
-        },
-        body: JSON.stringify({ otp: "abc" }),
-      },
+    const badBody = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai" },
+      body: { otp: "abc" },
       env,
-    )
+    })
     expect(badBody.status).toBe(400)
 
     mockTakeDeletionChallenge.mockResolvedValue({
@@ -443,87 +349,44 @@ describe("community/users notifications & account deletion routes", () => {
       subscriptionId: "sub_1",
       checkoutAttempt: { id: "att_1", sessionId: "cs_open", startedAt: Math.floor(Date.now() / 1000) },
     })
-    mockGetAccountDeletionSnapshot.mockResolvedValue({
-      identity: { id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null },
-      identities: [{ id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null }],
-      providers: [{ accountId: "a1", providerId: "apple", accessToken: "tok", refreshToken: "ref" }],
-      machineDoNames: ["do_1", "do_2"],
-      machineCredentials: [
-        { doName: "do_1", machineId: "cm_1" },
-        { doName: "do_2", machineId: "cm_2" },
-      ],
-      botBindings: [
-        { botId: "bot_a", machineId: "cm_1" },
-        { botId: "bot_b", machineId: "cm_1" },
-      ],
-      ownedServers: [],
-      readStateUserIds: [],
-      media: {
-        communityExactKeys: [],
-        communityPrefixes: [],
-        bugReportExactKeys: [],
-        bugReportPrefixes: [],
-      },
-    })
+    mockGetAccountDeletionSnapshot.mockResolvedValue(
+      makeDeletionSnapshot({
+        providers: [{ accountId: "a1", providerId: "apple", accessToken: "tok", refreshToken: "ref" }],
+        machineDoNames: ["do_1", "do_2"],
+        machineCredentials: [{ doName: "do_1", machineId: "cm_1" }, { doName: "do_2", machineId: "cm_2" }],
+        botBindings: [{ botId: "bot_a", machineId: "cm_1" }, { botId: "bot_b", machineId: "cm_1" }],
+      }),
+    )
     mockDeleteAccountRows.mockResolvedValue({ deleted: true, readStateRevisions: [] })
     mockDisablePushDevice.mockResolvedValue(undefined)
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/users/me/account-deletion",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          "X-Alook-Push-Installation-Id": "install-12345678",
-          ...CONTRACT,
-        },
-        body: JSON.stringify({ otp: "123456" }),
-      },
+    const okRes = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai", "X-Alook-Push-Installation-Id": "install-12345678" },
+      body: { otp: "123456" },
       env,
-    )
+    })
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toEqual({ ok: true })
     expect(mockDisablePushDevice).toHaveBeenCalledOnce()
     expect(okRes.headers.getSetCookie().length).toBeGreaterThanOrEqual(4)
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("appleid.apple.com/auth/revoke"),
-      expect.anything(),
-    )
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("appleid.apple.com/auth/revoke"), expect.anything())
     const wsFetchCalls = (env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mock.calls
     const forceCloseRequests = await Promise.all(
       wsFetchCalls
         .map(([input, init]) => (input instanceof Request ? input : new Request(String(input), init)))
-        .filter((req) => req.url.includes("/force-close"))
-        .map(async (req) => ({
-          url: req.url,
-          body: JSON.parse(await req.clone().text()) as Record<string, unknown>,
-        })),
+        .filter((r) => r.url.includes("/force-close"))
+        .map(async (r) => ({ url: r.url, body: JSON.parse(await r.clone().text()) as Record<string, unknown> })),
     )
     expect(forceCloseRequests).toEqual(expect.arrayContaining([
-      {
-        url: expect.stringContaining("/community-machine/do_1/force-close"),
-        body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] },
-      },
-      {
-        url: expect.stringContaining("/community-machine/do_2/force-close"),
-        body: { reason: "machine_deleted" },
-      },
+      { url: expect.stringContaining("/community-machine/do_1/force-close"), body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] } },
+      { url: expect.stringContaining("/community-machine/do_2/force-close"), body: { reason: "machine_deleted" } },
     ]))
   })
 
   it("cleans up orphaned meme R2 keys when deleteAccountRows throws ambiguously after committing deletion", async () => {
     const deleteMock = vi.fn(async () => undefined)
     const env = makeEnv({
-      COMMUNITY_MEDIA: {
-        delete: deleteMock,
-        list: vi.fn(async () => ({ objects: [], truncated: false })),
-      } as unknown as R2Bucket,
-      BUG_REPORTS: {
-        delete: vi.fn(async () => undefined),
-        list: vi.fn(async () => ({ objects: [], truncated: false })),
-      } as unknown as R2Bucket,
+      COMMUNITY_MEDIA: { delete: deleteMock, list: vi.fn(async () => ({ objects: [], truncated: false })) } as unknown as R2Bucket,
     })
 
     mockTakeDeletionChallenge.mockResolvedValue({
@@ -535,22 +398,7 @@ describe("community/users notifications & account deletion routes", () => {
       updatedAt: "2026-01-01T00:00:00.000Z",
     })
     mockGetBilling.mockResolvedValue(null)
-    mockGetAccountDeletionSnapshot.mockResolvedValue({
-      identity: { id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null },
-      identities: [{ id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null }],
-      providers: [],
-      machineDoNames: [],
-      machineCredentials: [],
-      botBindings: [],
-      ownedServers: [],
-      readStateUserIds: [],
-      media: {
-        communityExactKeys: [],
-        communityPrefixes: [],
-        bugReportExactKeys: [],
-        bugReportPrefixes: [],
-      },
-    })
+    mockGetAccountDeletionSnapshot.mockResolvedValue(makeDeletionSnapshot())
     mockListOwnedMemeMediaKeysForAccount.mockResolvedValueOnce([
       "memes/u_alice/k1",
       "meme-thumbnails/u_alice/k1",
@@ -562,20 +410,11 @@ describe("community/users notifications & account deletion routes", () => {
       new Set(["memes/u_alice/forwarded_still_referenced"]),
     )
 
-    const res = await app.request(
-      "https://alook.ai/api/community/users/me/account-deletion",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          ...CONTRACT,
-        },
-        body: JSON.stringify({ otp: "654321" }),
-      },
+    const res = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai" },
+      body: { otp: "654321" },
       env,
-    )
+    })
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ ok: true })
     expect(deleteMock).toHaveBeenCalledWith(["memes/u_alice/k1", "meme-thumbnails/u_alice/k1"])

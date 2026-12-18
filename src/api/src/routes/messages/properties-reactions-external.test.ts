@@ -1,7 +1,11 @@
-import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeChannelSurfaceContext,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -103,19 +107,6 @@ import { app } from "../../app"
 
 const SECRET = "msg-props-test-secret"
 
-function makeCookie(token = "tok_props"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function humanHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    Cookie: makeCookie(),
-    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-    ...extra,
-  }
-}
-
 async function encryptCredsForTest(secret: string, payload: unknown): Promise<string> {
   const keyBytes = await crypto.subtle.digest(
     "SHA-256",
@@ -135,56 +126,26 @@ async function encryptCredsForTest(secret: string, payload: unknown): Promise<st
   return `v1:${toHex(iv)}:${toHex(ciphertext)}`
 }
 
-function makeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    COMMUNITY_MEDIA: { delete: vi.fn(async () => undefined) } as unknown as R2Bucket,
-    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true, sent: 1 })) } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-    ENCRYPTION_KEY: "test-encryption-key-material",
-    ...overrides,
-  } as ApiEnv
-}
+const req = createRouteRequester(app, SECRET, {
+  token: "tok_props",
+  makeEnv: () => makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: "test-encryption-key-material" } }),
+})
 
 describe("community/messages marks, reactions, properties, and external-send routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "owner_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
 
   it("enforces bot 401 on GET /reactions and opaque 404 on DELETE /reactions/:emoji", async () => {
-    const getRes = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/reactions",
-      { headers: { Authorization: "Bearer crk_bot_tok" } },
-      makeEnv(),
-    )
+    const getRes = await req.bot("GET", "/api/community/messages/msg_1/reactions")
     expect(getRes.status).toBe(401)
     await expect(getRes.json()).resolves.toEqual({ error: "human session required" })
 
-    const delRes = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/reactions/%F0%9F%91%8D",
-      {
-        method: "DELETE",
-        headers: { Authorization: "Bearer crk_bot_tok" },
-      },
-      makeEnv(),
-    )
+    const delRes = await req.bot("DELETE", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D")
     expect(delRes.status).toBe(404)
     await expect(delRes.json()).resolves.toEqual({ error: "not found" })
   })
@@ -192,41 +153,7 @@ describe("community/messages marks, reactions, properties, and external-send rou
   it("single-decodes %25 without throwing 500 and rejects malformed percent sequences with 400 on PUT and DELETE /reactions/:emoji", async () => {
     mockGetMessage.mockResolvedValue({ id: "msg_1", channelId: "ch_1", deletedAt: null })
     mockGetChannelType.mockResolvedValue("text")
-    mockGetMessageSurfaceAccessContext.mockResolvedValue({
-      channel: {
-        id: "ch_1",
-        serverId: "srv_1",
-        name: "general",
-        type: "text",
-        topic: "",
-        position: 0,
-        categoryId: null,
-        creatorId: "human_1",
-        parentChannelId: null,
-        parentMessageId: null,
-        archived: false,
-        lastMessageAt: null,
-        messageCount: 0,
-        botDefaultPermission: "write",
-        postingPolicy: "everyone",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      },
-      hasAnchorAccess: true,
-      anchorCategoryPrivate: false,
-      parentExists: false,
-      parentServerId: null,
-      parentCreatorId: null,
-      parentPostingPolicy: null,
-      parentBotDefaultPermission: null,
-      serverMemberId: "human_1",
-      serverMemberRole: "member",
-      isBot: false,
-      permissionOverride: null,
-      isAllowedPoster: false,
-      dmOtherUserId: null,
-      dmBlocked: false,
-      dmAreFriends: false,
-    })
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     mockAddReaction.mockImplementation(async (_db: unknown, args: { emoji: string }) => ({
       messageId: "msg_1",
       userId: "human_1",
@@ -234,11 +161,7 @@ describe("community/messages marks, reactions, properties, and external-send rou
     }))
     mockRemoveReaction.mockResolvedValue(true)
 
-    const putPercent = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/reactions/%25",
-      { method: "PUT", headers: humanHeaders() },
-      makeEnv(),
-    )
+    const putPercent = await req.human("PUT", "/api/community/messages/msg_1/reactions/%25")
     expect(putPercent.status).toBe(200)
     expect(mockAddReaction).toHaveBeenCalledWith(expect.anything(), {
       messageId: "msg_1",
@@ -246,11 +169,7 @@ describe("community/messages marks, reactions, properties, and external-send rou
       emoji: "%",
     })
 
-    const delPercent = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/reactions/%25",
-      { method: "DELETE", headers: humanHeaders() },
-      makeEnv(),
-    )
+    const delPercent = await req.human("DELETE", "/api/community/messages/msg_1/reactions/%25")
     expect(delPercent.status).toBe(204)
     expect(mockRemoveReaction).toHaveBeenCalledWith(expect.anything(), {
       messageId: "msg_1",
@@ -258,10 +177,9 @@ describe("community/messages marks, reactions, properties, and external-send rou
       emoji: "%",
     })
 
-    const putDoubleEncoded = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/reactions/%25F0%259F%2591%258D",
-      { method: "PUT", headers: humanHeaders() },
-      makeEnv(),
+    const putDoubleEncoded = await req.human(
+      "PUT",
+      "/api/community/messages/msg_1/reactions/%25F0%259F%2591%258D",
     )
     expect(putDoubleEncoded.status).toBe(200)
     expect(mockAddReaction).toHaveBeenLastCalledWith(expect.anything(), {
@@ -271,56 +189,30 @@ describe("community/messages marks, reactions, properties, and external-send rou
     })
 
     for (const malformed of ["%E0%A4%A", "%"]) {
-      const badPut = await app.request(
-        `https://alook.ai/api/community/messages/msg_1/reactions/${malformed}`,
-        { method: "PUT", headers: humanHeaders() },
-        makeEnv(),
-      )
-      expect(badPut.status).toBe(400)
-      await expect(badPut.json()).resolves.toMatchObject({
-        error: { code: "invalid_input", message: "invalid emoji", retryable: false },
-      })
-
-      const badDel = await app.request(
-        `https://alook.ai/api/community/messages/msg_1/reactions/${malformed}`,
-        { method: "DELETE", headers: humanHeaders() },
-        makeEnv(),
-      )
-      expect(badDel.status).toBe(400)
-      await expect(badDel.json()).resolves.toMatchObject({
-        error: { code: "invalid_input", message: "invalid emoji", retryable: false },
-      })
+      for (const method of ["PUT", "DELETE"] as const) {
+        const badRes = await req.human(method, `/api/community/messages/msg_1/reactions/${malformed}`)
+        expect(badRes.status).toBe(400)
+        await expect(badRes.json()).resolves.toMatchObject({
+          error: { code: "invalid_input", message: "invalid emoji", retryable: false },
+        })
+      }
     }
   })
 
   it("rejects human with 403 before JSON parse on bot-only /properties and /external-send", async () => {
-    const propPut = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/properties",
-      {
-        method: "PUT",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: "{bad-json",
-      },
-      makeEnv(),
-    )
+    const propPut = await req.human("PUT", "/api/community/messages/msg_1/properties", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad-json",
+    })
     expect(propPut.status).toBe(403)
 
-    const propGet = await app.request(
-      "https://alook.ai/api/community/messages/msg_1/properties",
-      { headers: humanHeaders() },
-      makeEnv(),
-    )
+    const propGet = await req.human("GET", "/api/community/messages/msg_1/properties")
     expect(propGet.status).toBe(403)
 
-    const extSend = await app.request(
-      "https://alook.ai/api/community/messages/external-send",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: "{bad-json",
-      },
-      makeEnv(),
-    )
+    const extSend = await req.human("POST", "/api/community/messages/external-send", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad-json",
+    })
     expect(extSend.status).toBe(403)
   })
 
@@ -338,32 +230,16 @@ describe("community/messages marks, reactions, properties, and external-send rou
       targetJson: JSON.stringify({ platform: "telegram", chatId: "999", messageId: "42" }),
       expiresAtMs: Date.now() + 60_000,
     })
-    mockGetBotWebhookById.mockResolvedValue({
-      id: "trig_1",
-      enabled: true,
-      outboundCredsEnc: enc,
-    })
+    mockGetBotWebhookById.mockResolvedValue({ id: "trig_1", enabled: true, outboundCredsEnc: enc })
     mockRecordBotWebhookDelivery.mockResolvedValue(undefined)
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       Response.json({ ok: true, result: { message_id: 77 } }),
     )
     try {
-      const res = await app.request(
-        "https://alook.ai/api/community/messages/external-send",
-        {
-          method: "POST",
-          headers: {
-            Authorization: "Bearer crk_bot_tok",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            externalRef: "ext_tg_ref_1",
-            text: "Hello Telegram",
-          }),
-        },
-        makeEnv(),
-      )
+      const res = await req.bot("POST", "/api/community/messages/external-send", {
+        body: { externalRef: "ext_tg_ref_1", text: "Hello Telegram" },
+      })
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toMatchObject({ state: "sent", platform: "telegram" })
       expect(fetchSpy).toHaveBeenCalledOnce()
@@ -383,18 +259,9 @@ describe("community/messages marks, reactions, properties, and external-send rou
       targetJson: "{}",
       expiresAtMs: Date.now() - 1000,
     })
-    const expiredRes = await app.request(
-      "https://alook.ai/api/community/messages/external-send",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ externalRef: "ext_tg_ref_old", text: "hi" }),
-      },
-      makeEnv(),
-    )
+    const expiredRes = await req.bot("POST", "/api/community/messages/external-send", {
+      body: { externalRef: "ext_tg_ref_old", text: "hi" },
+    })
     expect(expiredRes.status).toBe(410)
 
     mockGetBotImReplyRef.mockResolvedValueOnce({
@@ -406,23 +273,10 @@ describe("community/messages marks, reactions, properties, and external-send rou
       targetJson: "{}",
       expiresAtMs: Date.now() + 60_000,
     })
-    mockGetBotWebhookById.mockResolvedValueOnce({
-      id: "trig_1",
-      enabled: false,
-      outboundCredsEnc: null,
+    mockGetBotWebhookById.mockResolvedValueOnce({ id: "trig_1", enabled: false, outboundCredsEnc: null })
+    const pausedRes = await req.bot("POST", "/api/community/messages/external-send", {
+      body: { externalRef: "ext_tg_ref_paused", text: "hi" },
     })
-    const pausedRes = await app.request(
-      "https://alook.ai/api/community/messages/external-send",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ externalRef: "ext_tg_ref_paused", text: "hi" }),
-      },
-      makeEnv(),
-    )
     expect(pausedRes.status).toBe(409)
   })
 })

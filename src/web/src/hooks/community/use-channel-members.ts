@@ -79,45 +79,50 @@ export function findServerChannelMemberQueries(client: QueryClient, serverId: st
   )
 }
 
+function patchMemberWindow(
+  client: QueryClient,
+  query: Query,
+  shouldRemove: (member: { id: string; userId: string }, removedUserIds: Set<string>) => boolean,
+  opts: { initialRemovedUserIds?: string[]; invalidateIfChangedOrPaged?: boolean },
+) {
+  const isRoster = isChannelMembersQuery(query)
+  if (!isRoster && !isChannelAddableMembersQuery(query)) return
+  const current = query.state.data as (ChannelRosterWindow | AddableMembersWindow) | undefined
+  if (!current) {
+    if (opts.invalidateIfChangedOrPaged && query.state.fetchStatus === "fetching") {
+      cancelAndInvalidateChannelQuery(client, query)
+    }
+    return
+  }
+  const removedUserIds = new Set<string>(opts.initialRemovedUserIds ?? [])
+  if (isRoster) {
+    for (const member of current.members) {
+      if (shouldRemove(member, removedUserIds)) removedUserIds.add(member.userId)
+    }
+  }
+  const nextMembers = current.members.filter((member) => !shouldRemove(member, removedUserIds))
+  const nextCreators = isRoster
+    ? (current as ChannelRosterWindow).creatorIds.filter((id) => !removedUserIds.has(id))
+    : undefined
+  const changed = nextMembers.length !== current.members.length
+    || (nextCreators !== undefined && nextCreators.length !== (current as ChannelRosterWindow).creatorIds.length)
+  if (changed) {
+    client.setQueryData(query.queryKey, isRoster
+      ? { ...current, members: nextMembers, creatorIds: nextCreators }
+      : { ...current, members: nextMembers })
+  }
+  const searchKeyIdx = isRoster ? 5 : 4
+  if (opts.invalidateIfChangedOrPaged && (changed || current.hasMore || query.queryKey[searchKeyIdx] === "search")) {
+    void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" }, { cancelRefetch: false })
+  }
+}
+
 export function patchChannelMemberWindowsOnServerLeave(client: QueryClient, serverId: string, userId: string) {
   for (const query of findServerChannelMemberQueries(client, serverId)) {
-    if (isChannelMembersQuery(query)) {
-      const current = query.state.data as ChannelRosterWindow | undefined
-      if (!current) {
-        if (query.state.fetchStatus === "fetching") cancelAndInvalidateChannelQuery(client, query)
-        continue
-      }
-      const nextMembers = current.members.filter((member) => member.userId !== userId)
-      const nextCreators = current.creatorIds.filter((id) => id !== userId)
-      const changed = nextMembers.length !== current.members.length || nextCreators.length !== current.creatorIds.length
-      if (changed) {
-        client.setQueryData<ChannelRosterWindow>(query.queryKey, {
-          ...current,
-          members: nextMembers,
-          creatorIds: nextCreators,
-        })
-      }
-      if (changed || current.hasMore || query.queryKey[5] === "search") {
-        void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" }, { cancelRefetch: false })
-      }
-    } else if (isChannelAddableMembersQuery(query)) {
-      const current = query.state.data as AddableMembersWindow | undefined
-      if (!current) {
-        if (query.state.fetchStatus === "fetching") cancelAndInvalidateChannelQuery(client, query)
-        continue
-      }
-      const nextMembers = current.members.filter((member) => member.userId !== userId)
-      const changed = nextMembers.length !== current.members.length
-      if (changed) {
-        client.setQueryData<AddableMembersWindow>(query.queryKey, {
-          ...current,
-          members: nextMembers,
-        })
-      }
-      if (changed || current.hasMore || query.queryKey[4] === "search") {
-        void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" }, { cancelRefetch: false })
-      }
-    }
+    patchMemberWindow(client, query, (member) => member.userId === userId, {
+      initialRemovedUserIds: [userId],
+      invalidateIfChangedOrPaged: true,
+    })
   }
 }
 
@@ -129,33 +134,12 @@ export function patchChannelMemberKickWindows(
 ) {
   for (const query of resources) {
     if (client.getQueryCache().find({ queryKey: query.queryKey, exact: true }) !== query) continue
-    if (isChannelMembersQuery(query)) {
-      const current = query.state.data as ChannelRosterWindow | undefined
-      if (!current) continue
-      const removedUserIds = new Set<string>(userId ? [userId] : [])
-      for (const member of current.members) {
-        if (member.id === memberId) removedUserIds.add(member.userId)
-      }
-      const nextMembers = current.members.filter((member) => member.id !== memberId && !removedUserIds.has(member.userId))
-      const nextCreators = current.creatorIds.filter((id) => !removedUserIds.has(id))
-      if (nextMembers.length !== current.members.length || nextCreators.length !== current.creatorIds.length) {
-        client.setQueryData<ChannelRosterWindow>(query.queryKey, {
-          ...current,
-          members: nextMembers,
-          creatorIds: nextCreators,
-        })
-      }
-    } else if (isChannelAddableMembersQuery(query)) {
-      const current = query.state.data as AddableMembersWindow | undefined
-      if (!current) continue
-      const nextMembers = current.members.filter((member) => member.id !== memberId && (!userId || member.userId !== userId))
-      if (nextMembers.length !== current.members.length) {
-        client.setQueryData<AddableMembersWindow>(query.queryKey, {
-          ...current,
-          members: nextMembers,
-        })
-      }
-    }
+    patchMemberWindow(
+      client,
+      query,
+      (member, removed) => member.id === memberId || removed.has(member.userId),
+      { initialRemovedUserIds: userId ? [userId] : [] },
+    )
   }
 }
 

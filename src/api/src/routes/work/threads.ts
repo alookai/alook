@@ -337,12 +337,12 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         200,
       )
     }
-    if (!thread.machineId) {
+    const stopOfflineAndRespond = async (error: string) => {
       const failed = await queries.communityWorkThread.failWorkTurn(db, {
         channelId,
         ownerUserId: userId,
-        turnId: thread.activeTurnId,
-        error: "Stopped",
+        turnId: thread.activeTurnId!,
+        error,
       })
       if (failed) {
         const fanoutDeps = makeFanoutDeps(c, db)
@@ -367,6 +367,9 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         200,
       )
     }
+    if (!thread.machineId) {
+      return stopOfflineAndRespond("Stopped")
+    }
 
     const dispatched = await dispatchWorkCommand(c.env, thread.machineId, {
       type: "work:stop",
@@ -374,34 +377,7 @@ export const workThreadsRoutes = new Hono<AppEnv>()
       turnId: thread.activeTurnId,
     })
     if (!dispatched.ok || dispatched.data.sent === 0) {
-      const failed = await queries.communityWorkThread.failWorkTurn(db, {
-        channelId,
-        ownerUserId: userId,
-        turnId: thread.activeTurnId,
-        error: "Stopped while machine offline",
-      })
-      if (failed) {
-        const fanoutDeps = makeFanoutDeps(c, db)
-        await broadcastToUserSafe(fanoutDeps, userId, {
-          type: WS_EVENTS.WORK_THREAD_UPDATED,
-          channelId,
-          thread: queries.communityWorkThread.toWorkThreadSummary(failed),
-        })
-        if (thread.status === "waiting_input") {
-          await broadcastToUserSafe(fanoutDeps, userId, {
-            type: WS_EVENTS.UNREAD_BUMP,
-            userId,
-            channelId,
-          })
-        }
-      }
-      return c.json(
-        {
-          stopped: true,
-          thread: failed ? queries.communityWorkThread.toWorkThreadSummary(failed) : null,
-        },
-        200,
-      )
+      return stopOfflineAndRespond("Stopped while machine offline")
     }
     return c.json(
       { stopped: true, thread: queries.communityWorkThread.toWorkThreadSummary(thread) },

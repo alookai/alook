@@ -205,6 +205,33 @@ export async function listMembers(
   return query;
 }
 
+function detailedMemberColumns(ownerMember: ReturnType<typeof alias<typeof communityServerMember, string>>) {
+  return {
+    id: communityServerMember.id,
+    serverId: communityServerMember.serverId,
+    userId: communityServerMember.userId,
+    role: communityServerMember.role,
+    joinedAt: communityServerMember.joinedAt,
+    userName: user.name,
+    userEmail: user.email,
+    userImage: user.image,
+    userAvatarVersion: user.avatarVersion,
+    userIsBot: user.isBot,
+    userOwnerUserId: user.ownerUserId,
+    ownerHideMyBots: ownerMember.hideMyBots,
+    discriminator: user.discriminator,
+    statusEmoji: communityUserProfile.statusEmoji,
+    statusText: communityUserProfile.statusText,
+  };
+}
+
+function detailedMemberOwnerJoin(ownerMember: ReturnType<typeof alias<typeof communityServerMember, string>>) {
+  return and(
+    eq(ownerMember.serverId, communityServerMember.serverId),
+    eq(ownerMember.userId, user.ownerUserId),
+  );
+}
+
 export async function getMembersByUserIds(
   db: Database,
   serverId: string,
@@ -217,41 +244,19 @@ export async function getMembersByUserIds(
     await Promise.all(
       chunk(uniqueUserIds, maxInParams(1)).map((ids) =>
         db
-          .select({
-            id: communityServerMember.id,
-            serverId: communityServerMember.serverId,
-            userId: communityServerMember.userId,
-            role: communityServerMember.role,
-            joinedAt: communityServerMember.joinedAt,
-            userName: user.name,
-            userEmail: user.email,
-            userImage: user.image,
-            userAvatarVersion: user.avatarVersion,
-            userIsBot: user.isBot,
-            userOwnerUserId: user.ownerUserId,
-            ownerHideMyBots: ownerMember.hideMyBots,
-            discriminator: user.discriminator,
-            statusEmoji: communityUserProfile.statusEmoji,
-            statusText: communityUserProfile.statusText,
-          })
+          .select(detailedMemberColumns(ownerMember))
           .from(communityServerMember)
           .innerJoin(user, eq(communityServerMember.userId, user.id))
           .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-          .leftJoin(
-            ownerMember,
-            and(
-              eq(ownerMember.serverId, communityServerMember.serverId),
-              eq(ownerMember.userId, user.ownerUserId),
-            ),
-          )
+          .leftJoin(ownerMember, detailedMemberOwnerJoin(ownerMember))
           .where(
             and(
               eq(communityServerMember.serverId, serverId),
               inArray(communityServerMember.userId, ids),
-              isNull(user.deletedAt)
-            )
-          )
-      )
+              isNull(user.deletedAt),
+            ),
+          ),
+      ),
     )
   ).flat();
 }
@@ -356,33 +361,11 @@ export async function listMembersPaginated(
   conditions.push(isNull(user.deletedAt) as any);
   const ownerMember = alias(communityServerMember, "member_page_bot_owner");
   const rows = await db
-    .select({
-      id: communityServerMember.id,
-      serverId: communityServerMember.serverId,
-      userId: communityServerMember.userId,
-      role: communityServerMember.role,
-      joinedAt: communityServerMember.joinedAt,
-      userName: user.name,
-      userEmail: user.email,
-      userImage: user.image,
-      userAvatarVersion: user.avatarVersion,
-      userIsBot: user.isBot,
-      userOwnerUserId: user.ownerUserId,
-      ownerHideMyBots: ownerMember.hideMyBots,
-      discriminator: user.discriminator,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
+    .select(detailedMemberColumns(ownerMember))
     .from(communityServerMember)
     .innerJoin(user, eq(communityServerMember.userId, user.id))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
+    .leftJoin(ownerMember, detailedMemberOwnerJoin(ownerMember))
     .where(and(...conditions))
     .orderBy(asc(communityServerMember.joinedAt), asc(communityServerMember.id))
     .limit(limit + 1);
@@ -442,33 +425,11 @@ export async function searchMembers(
 
   const ownerMember = alias(communityServerMember, "member_search_bot_owner");
   const rows = await db
-    .select({
-      id: communityServerMember.id,
-      serverId: communityServerMember.serverId,
-      userId: communityServerMember.userId,
-      role: communityServerMember.role,
-      joinedAt: communityServerMember.joinedAt,
-      userName: user.name,
-      userEmail: user.email,
-      userImage: user.image,
-      userAvatarVersion: user.avatarVersion,
-      userIsBot: user.isBot,
-      userOwnerUserId: user.ownerUserId,
-      ownerHideMyBots: ownerMember.hideMyBots,
-      discriminator: user.discriminator,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
+    .select(detailedMemberColumns(ownerMember))
     .from(communityServerMember)
     .innerJoin(user, eq(communityServerMember.userId, user.id))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
+    .leftJoin(ownerMember, detailedMemberOwnerJoin(ownerMember))
     .where(and(...conditions))
     .orderBy(asc(user.name), asc(communityServerMember.id))
     .limit(limit + 1);

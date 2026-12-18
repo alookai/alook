@@ -1,11 +1,11 @@
-import { createHmac } from "node:crypto"
-import {
-  BUSINESS_SCHEMA_VERSION,
-  COMMUNITY_CONTRACT_HEADER,
-  WORK_THREAD_HEADER,
-} from "@alook/shared"
+import { WORK_THREAD_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -106,38 +106,13 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "servers-ps-secret"
-
-function makeCookie(token = "tok_ps"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(wsFetch = vi.fn(async () => Response.json({ sent: 1 }))): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
-}
+const req = createRouteRequester(app, SECRET, { token: "tok_ps" })
 
 describe("community/servers preferences, onboard, and setup-requests routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "human_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
     mockGetMember.mockResolvedValue({
@@ -152,16 +127,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
   it("reads and updates server my-preferences", async () => {
     mockListOwnedBotIdsInServer.mockResolvedValueOnce(["bot_1"])
 
-    const getRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/my-preferences",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const getRes = await req.human("GET", "/api/community/servers/srv_1/my-preferences")
     expect(getRes.status).toBe(200)
     await expect(getRes.json()).resolves.toEqual({
       serverId: "srv_1",
@@ -175,19 +141,9 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       allowBotInPrivateWithoutOwner: true,
       joinedChannels: [],
     })
-    const patchRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/my-preferences",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ allowBotInPrivateWithoutOwner: true }),
-      },
-      makeEnv(),
-    )
+    const patchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { allowBotInPrivateWithoutOwner: true },
+    })
     expect(patchRes.status).toBe(200)
     await expect(patchRes.json()).resolves.toEqual({
       serverId: "srv_1",
@@ -199,13 +155,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
 
   it("wakes an onboarding bot and reports 409 when its machine is offline", async () => {
     mockGetServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
-    mockGetBotOwnedBy.mockResolvedValue({
-      id: "bot_1",
-      name: "Helper",
-      discriminator: "0001",
-      image: null,
-      avatarVersion: 0,
-    })
+    mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Helper", discriminator: "0001", image: null, avatarVersion: 0 })
     mockGetBotWakeContext.mockResolvedValue({
       state: "ready",
       machineId: "m_1",
@@ -227,53 +177,22 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       bots: [{ id: "bot_1", wakePrompt: "Welcome to the team" }],
       action: { type: "wake", botId: "bot_1" },
     }
-    const onlineRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/onboard",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      },
-      makeEnv(vi.fn(async () => Response.json({ sent: 1 }))),
-    )
+    const onlineRes = await req.human("POST", "/api/community/servers/srv_1/onboard", {
+      body: payload,
+      env: makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json({ sent: 1 })) }),
+    })
     expect(onlineRes.status).toBe(200)
     await expect(onlineRes.json()).resolves.toEqual({ onboarded: 1, finalized: false })
 
-    const offlineRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/onboard",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      },
-      makeEnv(vi.fn(async () => Response.json({ sent: 0 }))),
-    )
+    const offlineRes = await req.human("POST", "/api/community/servers/srv_1/onboard", {
+      body: payload,
+      env: makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json({ sent: 0 })) }),
+    })
     expect(offlineRes.status).toBe(409)
   })
 
   it("handles bot server setup-requests submission and human owner approval decision", async () => {
-    const humanDenied = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({}),
-      },
-      makeEnv(),
-    )
-    expect(humanDenied.status).toBe(403)
+    expect((await req.human("POST", "/api/community/servers/setup-requests", { body: {} })).status).toBe(403)
 
     mockSubmitServerSetupRequest.mockResolvedValueOnce({
       isNew: true,
@@ -290,21 +209,15 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     })
     mockGetUserPublic.mockResolvedValueOnce({ id: "human_1", name: "Alice", discriminator: "0001" })
 
-    const submitRes = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_bot", "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestId: "req_1",
-          name: "ops",
-          reason: "Create a workspace for ops automation",
-          categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
-          bots: [],
-        }),
+    const submitRes = await req.bot("POST", "/api/community/servers/setup-requests", {
+      body: {
+        requestId: "req_1",
+        name: "ops",
+        reason: "Create a workspace for ops automation",
+        categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
+        bots: [],
       },
-      makeEnv(),
-    )
+    })
     expect(submitRes.status).toBe(201)
     await expect(submitRes.json()).resolves.toMatchObject({
       kind: "server_setup_request",
@@ -312,47 +225,15 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       dmRef: "/.dm/Alice#0001",
     })
 
-    const botDecideDenied = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests/req_1",
-      {
-        method: "PATCH",
-        headers: { Authorization: "Bearer crk_bot", "Content-Type": "application/json" },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
-    expect(botDecideDenied.status).toBe(403)
-    await expect(botDecideDenied.json()).resolves.toEqual({
-      error: "Only the human owner can decide",
-    })
-
-    const botMalformedDenied = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests/req_1",
-      {
-        method: "PATCH",
-        headers: { Authorization: "Bearer crk_bot", "Content-Type": "application/json" },
-        body: "{not-json",
-      },
-      makeEnv(),
-    )
-    expect(botMalformedDenied.status).toBe(403)
-    await expect(botMalformedDenied.json()).resolves.toEqual({
-      error: "Only the human owner can decide",
-    })
-
-    const botEmptyBodyDenied = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests/req_1",
-      {
-        method: "PATCH",
-        headers: { Authorization: "Bearer crk_bot", "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      },
-      makeEnv(),
-    )
-    expect(botEmptyBodyDenied.status).toBe(403)
-    await expect(botEmptyBodyDenied.json()).resolves.toEqual({
-      error: "Only the human owner can decide",
-    })
+    for (const opts of [
+      { body: { decision: "approve" } },
+      { headers: { "Content-Type": "application/json" }, rawBody: "{not-json" },
+      { body: {} },
+    ]) {
+      const denied = await req.bot("PATCH", "/api/community/servers/setup-requests/req_1", opts)
+      expect(denied.status).toBe(403)
+      await expect(denied.json()).resolves.toEqual({ error: "Only the human owner can decide" })
+    }
 
     mockDecideServerSetupRequest.mockResolvedValueOnce({
       changed: true,
@@ -373,35 +254,16 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     mockProjectServerSetupRequest.mockReturnValueOnce({ id: "req_1", status: "approved" })
     mockGetBotWakeContext.mockResolvedValueOnce({ state: "offline" })
 
-    const approveRes = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests/req_1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
-    expect(approveRes.status).toBe(200)
-    await expect(approveRes.json()).resolves.toEqual({
-      serverSetup: { id: "req_1", status: "approved" },
+    const approveRes = await req.human("PATCH", "/api/community/servers/setup-requests/req_1", {
+      body: { decision: "approve" },
     })
+    expect(approveRes.status).toBe(200)
+    await expect(approveRes.json()).resolves.toEqual({ serverSetup: { id: "req_1", status: "approved" } })
   })
 
   it("allows work-thread machine actors on POST /setup-requests and fails closed on GET /servers", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({
-      userId: "human_1",
-      machineId: "mach_1",
-    })
-    mockGetWorkThreadByChannelId.mockResolvedValue({
-      channelId: "wt_srv_1",
-      ownerUserId: "human_1",
-      machineId: "mach_1",
-    })
+    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
+    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_srv_1", ownerUserId: "human_1", machineId: "mach_1" })
     mockSubmitServerSetupRequest.mockResolvedValueOnce({
       isNew: true,
       row: {
@@ -416,25 +278,16 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       },
     })
 
-    const setupRes = await app.request(
-      "https://alook.ai/api/community/servers/setup-requests",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_srv_1",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          requestId: "req_wt_1",
-          reason: "Create an ops workspace",
-          name: "Ops Space",
-          categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
-          bots: [],
-        }),
+    const setupRes = await req.raw("POST", "/api/community/servers/setup-requests", {
+      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_srv_1" },
+      body: {
+        requestId: "req_wt_1",
+        reason: "Create an ops workspace",
+        name: "Ops Space",
+        categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
+        bots: [],
       },
-      makeEnv(),
-    )
+    })
     expect(setupRes.status).toBe(201)
     expect(mockSubmitServerSetupRequest).toHaveBeenCalledWith(
       expect.anything(),
@@ -456,20 +309,10 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       hint: "Your owner must approve this request in the work thread before the server is created.",
     })
 
-    const serversWriteBlocked = await app.request(
-      "https://alook.ai/api/community/servers",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmk_invalid_probe",
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ name: "Unauthorized" }),
-      },
-      makeEnv(),
-    )
+    const serversWriteBlocked = await req.human("POST", "/api/community/servers", {
+      headers: { Authorization: "Bearer cmk_invalid_probe" },
+      body: { name: "Unauthorized" },
+    })
     expect(serversWriteBlocked.status).toBe(403)
     expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
   })

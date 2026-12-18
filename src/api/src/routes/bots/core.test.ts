@@ -1,12 +1,15 @@
-import { createHmac } from "node:crypto"
 import {
-  BUSINESS_SCHEMA_VERSION,
-  COMMUNITY_CONTRACT_HEADER,
   WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeExecutionCtx,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -129,69 +132,21 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "bots-core-test-secret"
-
-function makeCookie(token = "tok_core"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(
-  wsFetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = vi.fn(
-    async () => Response.json({ sent: 1 }),
-  ),
-): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    COMMUNITY_MEDIA: { delete: vi.fn(async () => undefined) } as unknown as R2Bucket,
-    WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
-}
-
-function makeExecutionCtx() {
-  const pending: Promise<unknown>[] = []
-  return {
-    ctx: {
-      waitUntil: (promise: Promise<unknown>) => {
-        pending.push(promise)
-      },
-      passThroughOnException: () => undefined,
-    } as unknown as ExecutionContext,
-    flush: async () => {
-      await Promise.all(pending)
-    },
-  }
-}
+const makeEnv = (wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>) =>
+  makeApiEnv(SECRET, { wsFetch })
+const req = createRouteRequester(app, SECRET, { token: "tok_core", makeEnv })
 
 describe("community bots core routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess-1",
-      userId: "owner-1",
-      email: "owner@example.com",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      agentId: "bot-1",
-      userId: "owner-1",
-      machineId: "mach-1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "mach-1", isActive: true },
-    })
-    mockGetUserInternal.mockResolvedValue({
-      id: "bot-1",
-      isBot: true,
-      ownerUserId: "owner-1",
-      deletedAt: null,
-    })
-    mockGetBotBinding.mockResolvedValue({
-      botUserId: "bot-1",
-      machineId: "mach-1",
-      isActive: true,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
+    )
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+      makeRunnerKeyAuth({ agentId: "bot-1", userId: "owner-1", machineId: "mach-1" }),
+    )
+    mockGetUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
+    mockGetBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
     mockGetCoMemberUserIds.mockResolvedValue(["peer-1"])
     mockGetFriendUserIds.mockResolvedValue([])
     mockListDmPeerUserIds.mockResolvedValue([])
@@ -226,16 +181,7 @@ describe("community bots core routes", () => {
       value: 3,
     })
 
-    const humanRes = await app.request(
-      "https://alook.ai/api/community/bots",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const humanRes = await req.human("GET", "/api/community/bots")
     expect(humanRes.status).toBe(200)
     const humanBody = (await humanRes.json()) as {
       bots: Array<{ id: string; image: string; tokenUsageTimeZone?: string }>
@@ -249,13 +195,7 @@ describe("community bots core routes", () => {
     expect(humanBody.bots[0]?.image).toBe("/api/community/users/bot-1/avatar?v=2")
     expect(humanBody.bots[0]?.tokenUsageTimeZone).toBeUndefined()
 
-    const botRes = await app.request(
-      "https://alook.ai/api/community/bots",
-      {
-        headers: { Authorization: "Bearer crk_test_runner" },
-      },
-      makeEnv(),
-    )
+    const botRes = await req.bot("GET", "/api/community/bots", { bearer: "crk_test_runner" })
     expect(botRes.status).toBe(200)
     const botBody = (await botRes.json()) as {
       bots: Array<{ handle: string; backendId: string; status: string; parallelCount: number }>
@@ -281,18 +221,17 @@ describe("community bots core routes", () => {
       { ...base, id: "bot-idle", name: "IdleBot", presence: "online", statusEmoji: "💤", statusText: "Idle" },
       { ...base, id: "bot-offline", name: "OfflineBot", isActive: false, presence: "offline", statusEmoji: "⚡", statusText: "Working" },
     ])
-    const fetchBots = async (fetchFn: (req: string | Request) => Promise<Response>) => {
-      const res = await app.request(
-        "https://alook.ai/api/community/bots",
-        { headers: { Authorization: "Bearer crk_test_runner" } },
-        { ...makeEnv(), WS_DO_WORKER: { fetch: vi.fn(fetchFn) } as unknown as Fetcher },
-      )
+    const fetchBots = async (fetchFn: (input: string | URL | Request) => Promise<Response>) => {
+      const res = await req.bot("GET", "/api/community/bots", {
+        bearer: "crk_test_runner",
+        env: makeEnv(vi.fn(fetchFn)),
+      })
       expect(res.status).toBe(200)
       return ((await res.json()) as { bots: Array<{ id: string; presence: string; status: string; parallelCount: number }> }).bots
     }
 
-    const liveBots = await fetchBots(async (req) =>
-      new URL(typeof req === "string" ? req : req.url).pathname === "/presence/owned-bot-runtime"
+    const liveBots = await fetchBots(async (input) =>
+      new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname === "/presence/owned-bot-runtime"
         ? Response.json({
             bots: {
               "bot-main-clones": { activityState: "running", workingClones: 2, totalClones: 3 },
@@ -328,16 +267,7 @@ describe("community bots core routes", () => {
     ])
     mockGetBotDailyTokenUsageForOwner.mockResolvedValue(new Map())
 
-    const res = await app.request(
-      "https://alook.ai/api/community/bots/usage",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const res = await req.human("GET", "/api/community/bots/usage")
     expect(res.status).toBe(200)
     const body = (await res.json()) as { usageByBotId: Record<string, { days: unknown[] }> }
     expect(body.usageByBotId["bot-1"]?.days).toHaveLength(30)
@@ -351,24 +281,9 @@ describe("community bots core routes", () => {
       activeCount: 1,
     })
 
-    const capped = await app.request(
-      "https://alook.ai/api/community/bots",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({
-          name: "Beta",
-          machineId: "mach-1",
-          runtime: "claude",
-          model: "claude-sonnet-4-6",
-        }),
-      },
-      makeEnv(),
-    )
+    const capped = await req.human("POST", "/api/community/bots", {
+      body: { name: "Beta", machineId: "mach-1", runtime: "claude", model: "claude-sonnet-4-6" },
+    })
     expect(capped.status).toBe(409)
 
     mockGetBotCapacitySummary.mockResolvedValueOnce({
@@ -405,25 +320,16 @@ describe("community bots core routes", () => {
     })
 
     const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
-    const created = await app.request(
-      "https://alook.ai/api/community/bots",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({
-          name: "Beta",
-          description: "New helper",
-          machineId: "mach-1",
-          runtime: "claude",
-          model: "claude-sonnet-4-6",
-        }),
+    const created = await req.human("POST", "/api/community/bots", {
+      body: {
+        name: "Beta",
+        description: "New helper",
+        machineId: "mach-1",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
       },
-      makeEnv(wsFetch),
-    )
+      env: makeEnv(wsFetch),
+    })
     expect(created.status).toBe(201)
     const body = (await created.json()) as { bot: { id: string }; dmId: string }
     expect(body.bot.id).toBe("bot-new")
@@ -450,19 +356,9 @@ describe("community bots core routes", () => {
     })
 
     // Without ExecutionContext, avatar clear must fail closed 500 before updateBot.
-    const failClosed = await app.request(
-      "https://alook.ai/api/community/bots/bot-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ image: null }),
-      },
-      makeEnv(),
-    )
+    const failClosed = await req.human("PATCH", "/api/community/bots/bot-1", {
+      body: { image: null },
+    })
     expect(failClosed.status).toBe(500)
     expect(mockUpdateBot).not.toHaveBeenCalled()
 
@@ -488,20 +384,11 @@ describe("community bots core routes", () => {
 
     const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
     const { ctx, flush } = makeExecutionCtx()
-    const switched = await app.request(
-      "https://alook.ai/api/community/bots/bot-1",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ model: "claude-opus-4-6" }),
-      },
-      makeEnv(wsFetch),
-      ctx,
-    )
+    const switched = await req.human("PATCH", "/api/community/bots/bot-1", {
+      body: { model: "claude-opus-4-6" },
+      env: makeEnv(wsFetch),
+      execCtx: ctx,
+    })
     await flush()
     expect(switched.status).toBe(200)
     const switchBody = (await switched.json()) as {
@@ -528,17 +415,7 @@ describe("community bots core routes", () => {
     ])
     mockSoftDeleteBot.mockResolvedValue(true)
 
-    const noCtx = await app.request(
-      "https://alook.ai/api/community/bots/bot-1",
-      {
-        method: "DELETE",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const noCtx = await req.human("DELETE", "/api/community/bots/bot-1")
     expect(noCtx.status).toBe(500)
     expect(mockSoftDeleteBot).not.toHaveBeenCalled()
 
@@ -547,18 +424,7 @@ describe("community bots core routes", () => {
     )
     const env = makeEnv(wsFetch)
     const { ctx, flush } = makeExecutionCtx()
-    const deleted = await app.request(
-      "https://alook.ai/api/community/bots/bot-1",
-      {
-        method: "DELETE",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      env,
-      ctx,
-    )
+    const deleted = await req.human("DELETE", "/api/community/bots/bot-1", { env, execCtx: ctx })
     await flush()
     expect(deleted.status).toBe(204)
     expect(env.COMMUNITY_MEDIA.delete).toHaveBeenCalledWith([
@@ -593,19 +459,9 @@ describe("community bots core routes", () => {
         activeCount: 1,
       },
     })
-    const capped = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/active",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ active: true }),
-      },
-      makeEnv(),
-    )
+    const capped = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: true },
+    })
     expect(capped.status).toBe(409)
 
     mockSetBotActive.mockResolvedValueOnce({
@@ -620,19 +476,10 @@ describe("community bots core routes", () => {
     const wsFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       Response.json({ sent: 1 }),
     )
-    const deactivated = await app.request(
-      "https://alook.ai/api/community/bots/bot-1/active",
-      {
-        method: "PATCH",
-        headers: {
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ active: false }),
-      },
-      makeEnv(wsFetch),
-    )
+    const deactivated = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: false },
+      env: makeEnv(wsFetch),
+    })
     expect(deactivated.status).toBe(200)
     await expect(deactivated.json()).resolves.toEqual({
       bot: { id: "bot-1", isActive: false },
@@ -680,16 +527,10 @@ describe("community bots core routes", () => {
       },
     ])
 
-    const listRes = await app.request(
-      "https://alook.ai/api/community/bots",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt-1",
-        },
-      },
-      makeEnv(),
-    )
+    const listRes = await req.bot("GET", "/api/community/bots", {
+      bearer: "cmk_valid",
+      headers: { [WORK_THREAD_HEADER]: "wt-1" },
+    })
     expect(listRes.status).toBe(200)
     await expect(listRes.json()).resolves.toEqual({
       bots: [
@@ -709,20 +550,10 @@ describe("community bots core routes", () => {
       ],
     })
 
-    const createBlocked = await app.request(
-      "https://alook.ai/api/community/bots",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          Cookie: makeCookie(),
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: JSON.stringify({ name: "Nope" }),
-      },
-      makeEnv(),
-    )
+    const createBlocked = await req.human("POST", "/api/community/bots", {
+      headers: { Authorization: "Bearer cmk_valid" },
+      body: { name: "Nope" },
+    })
     expect(createBlocked.status).toBe(403)
   })
 
@@ -739,11 +570,11 @@ describe("community bots core routes", () => {
         "bot-went-offline": { online: false, activityState: "idle", workingClones: 0, totalClones: 0 },
       },
     }))
-    const res = await app.request(
-      "https://alook.ai/api/community/bots",
-      { headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt-1" } },
-      makeEnv(wsFetch),
-    )
+    const res = await req.bot("GET", "/api/community/bots", {
+      bearer: "cmk_valid",
+      headers: { [WORK_THREAD_HEADER]: "wt-1" },
+      env: makeEnv(wsFetch),
+    })
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toMatchObject({
       bots: [
