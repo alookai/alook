@@ -1,7 +1,11 @@
-import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeChannelSurfaceContext,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -153,96 +157,50 @@ import { app } from "../../app"
 
 const SECRET = "channels-core-test-secret"
 
-function makeCookie(token = "tok_ch_core"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function humanHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    Cookie: makeCookie(),
-    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-    ...extra,
-  }
-}
-
-function makeSurfaceContext(overrides: Record<string, unknown> = {}) {
-  return {
-    channel: {
-      id: "ch_1",
-      serverId: "srv_1",
-      name: "general",
-      type: "text",
-      topic: "",
-      position: 0,
-      categoryId: null,
-      creatorId: "human_1",
-      parentChannelId: null,
-      parentMessageId: null,
-      archived: false,
-      lastMessageAt: null,
-      messageCount: 0,
-      botDefaultPermission: "write",
-      postingPolicy: "everyone",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    },
-    hasAnchorAccess: true,
-    anchorCategoryPrivate: false,
-    parentExists: false,
-    parentServerId: null,
-    parentCreatorId: null,
-    parentPostingPolicy: null,
-    parentBotDefaultPermission: null,
-    serverMemberId: "human_1",
-    serverMemberRole: "member",
-    isBot: false,
-    permissionOverride: null,
-    isAllowedPoster: false,
-    dmOtherUserId: null,
-    dmBlocked: false,
-    dmAreFriends: false,
-    ...overrides,
-  }
-}
-
-function makeEnv(wsFetch?: ReturnType<typeof vi.fn>): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    COMMUNITY_MEDIA: { delete: vi.fn(async () => undefined) } as unknown as R2Bucket,
-    WS_DO_WORKER: {
-      fetch: wsFetch ?? vi.fn(async (req: string | Request) => {
-        const url = new URL(typeof req === "string" ? req : req.url)
-        if (url.pathname === "/presence/server") {
-          return Response.json({ online: ["human_1", "human_2"] })
-        }
-        if (url.pathname === "/presence/users") {
-          return Response.json({ online: ["human_1"], offline: ["human_2"] })
-        }
+function makeEnv(wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>) {
+  return makeApiEnv(SECRET, {
+    wsFetch:
+      wsFetch ??
+      vi.fn(async (req: string | URL | Request) => {
+        const url = new URL(typeof req === "string" ? req : req instanceof URL ? req.href : req.url)
+        if (url.pathname === "/presence/server") return Response.json({ online: ["human_1", "human_2"] })
+        if (url.pathname === "/presence/users") return Response.json({ online: ["human_1"], offline: ["human_2"] })
         return Response.json({ ok: true, sent: 1 })
       }),
-    } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
+  })
+}
+
+const req = createRouteRequester(app, SECRET, { token: "tok_ch_core", makeEnv: () => makeEnv() })
+
+function makeWorkThreadSurface(creatorId: string, extra: Record<string, unknown> = {}) {
+  return makeChannelSurfaceContext({
+    ...extra,
+    channel: { ...makeChannelSurfaceContext().channel, id: "wt_1", serverId: null, type: "work_thread", creatorId },
+  })
+}
+
+function makeAccessCtx(
+  channel: Record<string, unknown>,
+  anchor: Record<string, unknown> = channel,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    channel,
+    anchor,
+    role: "member",
+    isCreator: false,
+    isPrivate: false,
+    isChannelMember: false,
+    permission: "write",
+    ...extra,
+  }
 }
 
 describe("community/channels core & presence routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "owner_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
     mockClaimIdempotencyKey.mockResolvedValue({ state: "claimed" })
@@ -253,58 +211,27 @@ describe("community/channels core & presence routes", () => {
   })
 
   it("rejects bot on POST /api/community/channels with 403 before JSON parsing", async () => {
-    const res = await app.request(
-      "https://alook.ai/api/community/channels",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          "Content-Type": "application/json",
-        },
-        body: "{not-valid-json",
-      },
-      makeEnv(),
-    )
+    const res = await req.bot("POST", "/api/community/channels", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{not-valid-json",
+    })
     expect(res.status).toBe(403)
   })
 
   it("creates a server channel on POST /api/community/channels with 201", async () => {
-    mockGetServer.mockResolvedValue({
-      id: "srv_1",
-      name: "Lab",
-      ownerId: "human_1",
-      policy: {},
-    })
+    mockGetServer.mockResolvedValue({ id: "srv_1", name: "Lab", ownerId: "human_1", policy: {} })
     mockGetMember.mockResolvedValue({ userId: "human_1", role: "owner", serverId: "srv_1" })
     mockCreateChannel.mockResolvedValue({
+      ...makeChannelSurfaceContext().channel,
       id: "ch_new",
-      serverId: "srv_1",
       name: "announcements",
-      type: "text",
-      topic: "",
       position: 1,
-      categoryId: null,
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: "human_1",
-      archived: false,
-      lastMessageAt: null,
-      messageCount: 0,
-      botDefaultPermission: "write",
-      postingPolicy: "everyone",
-      createdAt: "2026-01-01T00:00:00.000Z",
     })
     mockListMemberUserIds.mockResolvedValue(["human_1"])
 
-    const res = await app.request(
-      "https://alook.ai/api/community/channels",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ type: "text", serverId: "srv_1", name: "Announcements" }),
-      },
-      makeEnv(),
-    )
+    const res = await req.human("POST", "/api/community/channels", {
+      body: { type: "text", serverId: "srv_1", name: "Announcements" },
+    })
     expect(res.status).toBe(201)
     const body = (await res.json()) as { channel: { id: string; name: string } }
     expect(body.channel.id).toBe("ch_new")
@@ -314,84 +241,34 @@ describe("community/channels core & presence routes", () => {
     mockGetMessageSurfaceAccessContext.mockResolvedValue(null)
     mockGetMessage.mockResolvedValue(null)
 
-    const notFoundRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_missing/read",
-      {
-        method: "PUT",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ wrongField: 123 }),
-      },
-      makeEnv(),
-    )
+    const notFoundRes = await req.human("PUT", "/api/community/channels/ch_missing/read", {
+      body: { wrongField: 123 },
+    })
     expect(notFoundRes.status).toBe(404)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
-    const invalidBodyRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_1/read",
-      {
-        method: "PUT",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ extra: true }),
-      },
-      makeEnv(),
-    )
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    const invalidBodyRes = await req.human("PUT", "/api/community/channels/ch_1/read", { body: { extra: true } })
     expect(invalidBodyRes.status).toBe(400)
 
     mockGetMessage.mockResolvedValue(null)
-    const missingMsgRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_1/read",
-      {
-        method: "PUT",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ lastReadMessageId: "msg_missing" }),
-      },
-      makeEnv(),
-    )
+    const missingMsgRes = await req.human("PUT", "/api/community/channels/ch_1/read", {
+      body: { lastReadMessageId: "msg_missing" },
+    })
     expect(missingMsgRes.status).toBe(404)
 
     // work_thread non-owner gets opaque 404 before body validation
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
-      ...makeSurfaceContext(),
-      channel: {
-        ...makeSurfaceContext().channel,
-        id: "wt_1",
-        serverId: null,
-        type: "work_thread",
-        creatorId: "other_owner",
-      },
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("other_owner"))
+    const nonOwnerWorkRead = await req.human("PUT", "/api/community/channels/wt_1/read", {
+      body: { lastReadMessageId: "msg_wt_1" },
     })
-    const nonOwnerWorkRead = await app.request(
-      "https://alook.ai/api/community/channels/wt_1/read",
-      {
-        method: "PUT",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ lastReadMessageId: "msg_wt_1" }),
-      },
-      makeEnv(),
-    )
     expect(nonOwnerWorkRead.status).toBe(404)
 
     // work_thread owner passes access check (reaches message lookup / 404 when message missing, not blocked by owner check)
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
-      ...makeSurfaceContext(),
-      channel: {
-        ...makeSurfaceContext().channel,
-        id: "wt_1",
-        serverId: null,
-        type: "work_thread",
-        creatorId: "human_1",
-      },
-    })
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
     mockGetMessage.mockResolvedValueOnce(null)
-    const ownerWorkReadMissingMsg = await app.request(
-      "https://alook.ai/api/community/channels/wt_1/read",
-      {
-        method: "PUT",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ lastReadMessageId: "msg_missing_wt" }),
-      },
-      makeEnv(),
-    )
+    const ownerWorkReadMissingMsg = await req.human("PUT", "/api/community/channels/wt_1/read", {
+      body: { lastReadMessageId: "msg_missing_wt" },
+    })
     expect(ownerWorkReadMissingMsg.status).toBe(404)
     await expect(ownerWorkReadMissingMsg.json()).resolves.toMatchObject({
       error: { message: "message not found" },
@@ -399,10 +276,10 @@ describe("community/channels core & presence routes", () => {
   })
 
   it("serves GET /api/community/servers/:id/presence via single-DO /presence/server and returns 503 with Retry-After on D1 failure", async () => {
-    const wsFetch = vi.fn(async (req: string | Request, init?: RequestInit) => {
-      const url = new URL(typeof req === "string" ? req : req.url)
+    const wsFetch = vi.fn(async (reqInput: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof reqInput === "string" ? reqInput : reqInput instanceof URL ? reqInput.href : reqInput.url)
       expect(url.pathname).toBe("/presence/server")
-      const rawBody = typeof req === "string" ? String(init?.body ?? "") : await req.text()
+      const rawBody = typeof reqInput === "string" || reqInput instanceof URL ? String(init?.body ?? "") : await reqInput.text()
       expect(JSON.parse(rawBody)).toEqual({ serverId: "srv_1" })
       return Response.json({ onlineUserIds: ["human_1"] })
     })
@@ -413,11 +290,7 @@ describe("community/channels core & presence routes", () => {
       truncated: false,
     })
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/presence",
-      { headers: humanHeaders() },
-      makeEnv(wsFetch),
-    )
+    const okRes = await req.human("GET", "/api/community/servers/srv_1/presence", { env: makeEnv(wsFetch) })
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toMatchObject({
       online: ["bot_online", "human_1"],
@@ -426,228 +299,112 @@ describe("community/channels core & presence routes", () => {
     })
 
     mockGetServerPresenceRoster.mockRejectedValueOnce(new Error("D1_OVERLOADED"))
-    const errRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/presence",
-      { headers: humanHeaders() },
-      makeEnv(wsFetch),
-    )
+    const errRes = await req.human("GET", "/api/community/servers/srv_1/presence", { env: makeEnv(wsFetch) })
     expect(errRes.status).toBe(503)
     expect(errRes.headers.get("Retry-After")).toBe("1")
   })
 
   it("serves GET /api/community/channels/:id/presence and blocks DM presence when blocked", async () => {
-    mockResolveChannelAccessContext.mockResolvedValue({
-      channel: { id: "dm_1", serverId: null, name: null, type: "dm" },
-      anchor: { id: "dm_1", serverId: null, name: null, type: "dm" },
-      role: "member",
-      isCreator: false,
-      isPrivate: true,
-      isChannelMember: true,
-    })
+    mockResolveChannelAccessContext.mockResolvedValue(
+      makeAccessCtx(
+        { id: "dm_1", serverId: null, name: null, type: "dm" },
+        undefined,
+        { isPrivate: true, isChannelMember: true },
+      ),
+    )
     mockGetDMPeer.mockResolvedValue({ otherUserId: "human_2" })
     mockIsBlocked.mockResolvedValue(true)
 
-    const blockedRes = await app.request(
-      "https://alook.ai/api/community/channels/dm_1/presence",
-      { headers: humanHeaders() },
-      makeEnv(),
-    )
+    const blockedRes = await req.human("GET", "/api/community/channels/dm_1/presence")
     expect(blockedRes.status).toBe(403)
 
-    mockResolveChannelAccessContext.mockResolvedValue({
-      channel: { id: "ch_1", serverId: "srv_1", name: "general", type: "text" },
-      anchor: { id: "ch_1", serverId: "srv_1", name: "general", type: "text" },
-      role: "member",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: true,
-    })
+    mockResolveChannelAccessContext.mockResolvedValue(
+      makeAccessCtx(
+        { id: "ch_1", serverId: "srv_1", name: "general", type: "text" },
+        undefined,
+        { isChannelMember: true },
+      ),
+    )
     mockResolveChannelContentRecipientUserIds.mockResolvedValue(["human_1", "human_2"])
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_1/presence",
-      { headers: humanHeaders() },
-      makeEnv(),
-    )
+    const okRes = await req.human("GET", "/api/community/channels/ch_1/presence")
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toMatchObject({ online: ["human_1"], offline: ["human_2"] })
   })
 
   it("serves POST /api/community/channels/participants/batch as a pure read and validates payload", async () => {
-    const badRes = await app.request(
-      "https://alook.ai/api/community/channels/participants/batch",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ channelIds: ["thr_1"] }),
-      },
-      makeEnv(),
-    )
+    const badRes = await req.human("POST", "/api/community/channels/participants/batch", {
+      body: { channelIds: ["thr_1"] },
+    })
     expect(badRes.status).toBe(400)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     mockGetDirectChildThreadsByIds.mockResolvedValue([{ id: "thr_1", parentChannelId: "ch_1" }])
-    mockListParticipantsForChannels.mockResolvedValue([
-      {
-        channelId: "thr_1",
-        userId: "human_1",
-        userName: "Alice",
-        userImage: null,
-        userAvatarVersion: 0,
-        discriminator: "0001",
-        addedAt: "2026-01-01T00:00:00.000Z",
-      },
-    ])
+    const participant = {
+      channelId: "thr_1",
+      userId: "human_1",
+      userName: "Alice",
+      userImage: null,
+      userAvatarVersion: 0,
+      discriminator: "0001",
+      addedAt: "2026-01-01T00:00:00.000Z",
+    }
+    mockListParticipantsForChannels.mockResolvedValue([participant])
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/channels/participants/batch",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ parentChannelId: "ch_1", channelIds: ["thr_1"] }),
-      },
-      makeEnv(),
-    )
-    expect(okRes.status).toBe(200)
-    await expect(okRes.json()).resolves.toEqual({
-      participants: [
-        {
-          channelId: "thr_1",
-          userId: "human_1",
-          userName: "Alice",
-          userImage: null,
-          userAvatarVersion: 0,
-          discriminator: "0001",
-          addedAt: "2026-01-01T00:00:00.000Z",
-        },
-      ],
+    const okRes = await req.human("POST", "/api/community/channels/participants/batch", {
+      body: { parentChannelId: "ch_1", channelIds: ["thr_1"] },
     })
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({ participants: [participant] })
   })
 
   it("blocks direct message send, forward, and generic PATCH on work_thread channels and enforces owner-only access", async () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
-      ...makeSurfaceContext(),
-      hasAnchorAccess: false,
-      channel: {
-        ...makeSurfaceContext().channel,
-        id: "wt_1",
-        serverId: null,
-        type: "work_thread",
-        creatorId: "other_user",
-      },
-    })
-    const nonOwnerSend = await app.request(
-      "https://alook.ai/api/community/channels/wt_1/messages",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ content: "sneak" }),
-      },
-      makeEnv(),
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeWorkThreadSurface("other_user", { hasAnchorAccess: false }),
     )
+    const nonOwnerSend = await req.human("POST", "/api/community/channels/wt_1/messages", {
+      body: { content: "sneak" },
+    })
     expect(nonOwnerSend.status).toBe(404)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
-      ...makeSurfaceContext(),
-      channel: {
-        ...makeSurfaceContext().channel,
-        id: "wt_1",
-        serverId: null,
-        type: "work_thread",
-        creatorId: "human_1",
-      },
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
+    const directSend = await req.human("POST", "/api/community/channels/wt_1/messages", {
+      body: { content: "hello" },
     })
-    const directSend = await app.request(
-      "https://alook.ai/api/community/channels/wt_1/messages",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ content: "hello" }),
-      },
-      makeEnv(),
-    )
     expect(directSend.status).toBe(400)
     await expect(directSend.json()).resolves.toMatchObject({
       error: { message: "use /api/work/threads/[id]/send for work threads" },
     })
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeSurfaceContext())
-    const reservedNonce = await app.request(
-      "https://alook.ai/api/community/channels/ch_1/messages",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ content: "hello", nonce: "srv:fake" }),
-      },
-      makeEnv(),
-    )
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    const reservedNonce = await req.human("POST", "/api/community/channels/ch_1/messages", {
+      body: { content: "hello", nonce: "srv:fake" },
+    })
     expect(reservedNonce.status).toBe(400)
     await expect(reservedNonce.json()).resolves.toMatchObject({
       error: { message: "invalid clientNonce" },
     })
 
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: {
-        id: "wt_1",
-        serverId: null,
-        name: "My thread",
-        type: "work_thread",
-        creatorId: "human_1",
-        parentChannelId: null,
-      },
-      anchor: {
-        id: "wt_1",
-        serverId: null,
-        name: "My thread",
-        type: "work_thread",
-        creatorId: "human_1",
-        categoryId: null,
-      },
-      role: "owner",
-      isCreator: true,
-      isPrivate: true,
-      isChannelMember: true,
-    })
-    const patchWorkThread = await app.request(
-      "https://alook.ai/api/community/channels/wt_1",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ name: "Renamed" }),
-      },
-      makeEnv(),
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "wt_1", serverId: null, name: "My thread", type: "work_thread", creatorId: "human_1", parentChannelId: null },
+        { id: "wt_1", serverId: null, name: "My thread", type: "work_thread", creatorId: "human_1", categoryId: null },
+        { role: "owner", isCreator: true, isPrivate: true, isChannelMember: true },
+      ),
     )
+    const patchWorkThread = await req.human("PATCH", "/api/community/channels/wt_1", { body: { name: "Renamed" } })
     expect(patchWorkThread.status).toBe(400)
     await expect(patchWorkThread.json()).resolves.toMatchObject({
       error: { message: "use /api/work/threads/[id] to update a work thread" },
     })
 
     mockGetMessageSurfaceAccessContext
-      .mockResolvedValueOnce(makeSurfaceContext())
-      .mockResolvedValueOnce({
-        ...makeSurfaceContext(),
-        channel: {
-          ...makeSurfaceContext().channel,
-          id: "wt_1",
-          serverId: null,
-          type: "work_thread",
-          creatorId: "human_1",
-        },
-      })
-    const forwardToWork = await app.request(
-      "https://alook.ai/api/community/messages/forward",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          sourceChannelId: "ch_1",
-          targetChannelId: "wt_1",
-          messageIds: ["msg_1"],
-        }),
-      },
-      makeEnv(),
-    )
+      .mockResolvedValueOnce(makeChannelSurfaceContext())
+      .mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
+    const forwardToWork = await req.human("POST", "/api/community/messages/forward", {
+      body: { sourceChannelId: "ch_1", targetChannelId: "wt_1", messageIds: ["msg_1"] },
+    })
     expect(forwardToWork.status).toBe(400)
     await expect(forwardToWork.json()).resolves.toMatchObject({
       error: {
@@ -660,32 +417,12 @@ describe("community/channels core & presence routes", () => {
   it("allows bots to rename text and group_dm side threads with natural titles and broadcasts CHILD_CHANNEL_UPDATE", async () => {
     const wsFetch = vi.fn(async () => Response.json({ ok: true, sent: 1 }))
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_1" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: {
-        id: "thr_1",
-        serverId: "srv_1",
-        name: "Initial excerpt",
-        type: "thread",
-        parentChannelId: "ch_text",
-        parentMessageId: "msg_10",
-        creatorId: "bot_1",
-        archived: 0,
-      },
-      anchor: {
-        id: "ch_text",
-        serverId: "srv_1",
-        name: "general",
-        type: "text",
-        categoryId: null,
-        creatorId: "human_1",
-        archived: 0,
-      },
-      role: "member",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "write",
-    })
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_1", serverId: "srv_1", name: "Initial excerpt", type: "thread", parentChannelId: "ch_text", parentMessageId: "msg_10", creatorId: "bot_1", archived: 0 },
+        { id: "ch_text", serverId: "srv_1", name: "general", type: "text", categoryId: null, creatorId: "human_1", archived: 0 },
+      ),
+    )
     mockUpdateChannel.mockResolvedValueOnce({
       id: "thr_1",
       serverId: "srv_1",
@@ -695,56 +432,24 @@ describe("community/channels core & presence routes", () => {
     })
     mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1", "bot_1"])
 
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%2310",
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ name: "  Auth timeout investigation  " }),
-      },
-      makeEnv(wsFetch),
-    )
+    const res = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%2310", {
+      body: { name: "  Auth timeout investigation  " },
+      env: makeEnv(wsFetch),
+    })
     expect(res.status).toBe(200)
-    await expect(res.json()).resolves.toMatchObject({
-      id: "thr_1",
-      name: "Auth timeout investigation",
-    })
-    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "thr_1", {
-      name: "Auth timeout investigation",
-    })
+    await expect(res.json()).resolves.toMatchObject({ id: "thr_1", name: "Auth timeout investigation" })
+    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "thr_1", { name: "Auth timeout investigation" })
     expect(wsFetch).toHaveBeenCalledTimes(1)
 
     // Group DM side thread
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_grp" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: {
-        id: "thr_grp",
-        serverId: null,
-        name: "Old group thread",
-        type: "thread",
-        parentChannelId: "grp_12345678",
-        parentMessageId: "msg_5",
-        creatorId: "human_1",
-        archived: 0,
-      },
-      anchor: {
-        id: "grp_12345678",
-        serverId: null,
-        name: "Team chat",
-        type: "group_dm",
-        categoryId: null,
-        creatorId: "human_1",
-        archived: 0,
-      },
-      role: "member",
-      isCreator: false,
-      isPrivate: true,
-      isChannelMember: true,
-      permission: "write",
-    })
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_grp", serverId: null, name: "Old group thread", type: "thread", parentChannelId: "grp_12345678", parentMessageId: "msg_5", creatorId: "human_1", archived: 0 },
+        { id: "grp_12345678", serverId: null, name: "Team chat", type: "group_dm", categoryId: null, creatorId: "human_1", archived: 0 },
+        { isPrivate: true, isChannelMember: true },
+      ),
+    )
     mockUpdateChannel.mockResolvedValueOnce({
       id: "thr_grp",
       serverId: null,
@@ -754,34 +459,20 @@ describe("community/channels core & presence routes", () => {
     })
     mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1", "bot_1"])
 
-    const grpRes = await app.request(
-      "https://alook.ai/api/community/channels/resolve?ref=%2F.group%2F12345678%2F%235",
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: "Bearer crk_bot_tok",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ name: "Release checklist" }),
-      },
-      makeEnv(),
-    )
+    const grpRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2F.group%2F12345678%2F%235", {
+      body: { name: "Release checklist" },
+    })
     expect(grpRes.status).toBe(200)
     await expect(grpRes.json()).resolves.toMatchObject({ name: "Release checklist" })
   })
 
   it("rejects forum posts, non-threads, read-only bots, archived threads, and extra fields on PATCH /api/community/channels/:id", async () => {
-    const botHeaders = {
-      Authorization: "Bearer crk_bot_tok",
-      "Content-Type": "application/json",
-    }
+    const textAnchor = { id: "ch_text", serverId: "srv_1", name: "general", type: "text", archived: 0 }
+    const forumChannel = { id: "post_1", serverId: "srv_1", name: "Original post title", type: "thread", parentChannelId: "ch_forum", parentMessageId: "msg_1", archived: 0 }
+    const forumAnchor = { id: "ch_forum", serverId: "srv_1", name: "ideas", type: "forum", archived: 0 }
 
     // Direct channel ID (not `resolve`) is rejected for bots
-    const directIdRes = await app.request(
-      "https://alook.ai/api/community/channels/thr_1",
-      { method: "PATCH", headers: botHeaders, body: JSON.stringify({ name: "Topic" }) },
-      makeEnv(),
-    )
+    const directIdRes = await req.bot("PATCH", "/api/community/channels/thr_1", { body: { name: "Topic" } })
     expect(directIdRes.status).toBe(403)
 
     // Top-level channel, group root, DM, and message refs rejected before DB lookup
@@ -792,205 +483,118 @@ describe("community/channels core & presence routes", () => {
       "/demo#1234/general/#10#2",
       "not-a-ref",
     ]) {
-      const badRes = await app.request(
-        `https://alook.ai/api/community/channels/resolve?ref=${encodeURIComponent(badRef)}`,
-        { method: "PATCH", headers: botHeaders, body: JSON.stringify({ name: "Topic" }) },
-        makeEnv(),
-      )
+      const badRes = await req.bot("PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent(badRef)}`, {
+        body: { name: "Topic" },
+      })
       expect(badRes.status, badRef).toBe(400)
     }
 
     // Forum post rejected for bot
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "post_1" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: {
-        id: "post_1",
-        serverId: "srv_1",
-        name: "Original post title",
-        type: "thread",
-        parentChannelId: "ch_forum",
-        parentMessageId: "msg_1",
-        archived: 0,
-      },
-      anchor: {
-        id: "ch_forum",
-        serverId: "srv_1",
-        name: "ideas",
-        type: "forum",
-        archived: 0,
-      },
-      role: "member",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "write",
+    mockResolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(forumChannel, forumAnchor))
+    const forumBotRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fideas%2F%231", {
+      body: { name: "New title" },
     })
-    const forumBotRes = await app.request(
-      "https://alook.ai/api/community/channels/resolve?ref=%2Fdemo%231234%2Fideas%2F%231",
-      { method: "PATCH", headers: botHeaders, body: JSON.stringify({ name: "New title" }) },
-      makeEnv(),
-    )
     expect(forumBotRes.status).toBe(400)
     await expect(forumBotRes.json()).resolves.toMatchObject({ error: "forum posts cannot be renamed" })
 
     // Forum post rename also rejected for human admin
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: {
-        id: "post_1",
-        serverId: "srv_1",
-        name: "Original post title",
-        type: "thread",
-        parentChannelId: "ch_forum",
-        parentMessageId: "msg_1",
-        archived: 0,
-      },
-      anchor: {
-        id: "ch_forum",
-        serverId: "srv_1",
-        name: "ideas",
-        type: "forum",
-        archived: 0,
-      },
-      role: "admin",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "write",
-    })
-    const forumHumanRes = await app.request(
-      "https://alook.ai/api/community/channels/post_1",
-      { method: "PATCH", headers: humanHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ name: "New title" }) },
-      makeEnv(),
-    )
+    mockResolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(forumChannel, forumAnchor, { role: "admin" }))
+    const forumHumanRes = await req.human("PATCH", "/api/community/channels/post_1", { body: { name: "New title" } })
     expect(forumHumanRes.status).toBe(400)
 
     // Read-only bot rejected with 403
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_ro" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: { id: "thr_ro", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
-      anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", archived: 0 },
-      role: "member",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "read",
-    })
-    const readOnlyRes = await app.request(
-      "https://alook.ai/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%232",
-      { method: "PATCH", headers: botHeaders, body: JSON.stringify({ name: "Topic" }) },
-      makeEnv(),
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_ro", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
+        textAnchor,
+        { permission: "read" },
+      ),
     )
+    const readOnlyRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%232", {
+      body: { name: "Topic" },
+    })
     expect(readOnlyRes.status).toBe(403)
 
     // Archived thread rejected with 403
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_arch" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: { id: "thr_arch", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 1 },
-      anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", archived: 0 },
-      role: "member",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "write",
-    })
-    const archivedRes = await app.request(
-      "https://alook.ai/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%233",
-      { method: "PATCH", headers: botHeaders, body: JSON.stringify({ name: "Topic" }) },
-      makeEnv(),
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_arch", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 1 },
+        textAnchor,
+      ),
     )
+    const archivedRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%233", {
+      body: { name: "Topic" },
+    })
     expect(archivedRes.status).toBe(403)
 
     // Extra body fields rejected for bots
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_1" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
-      anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", archived: 0 },
-      role: "member",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "write",
-    })
-    const extraFieldRes = await app.request(
-      "https://alook.ai/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%2310",
-      { method: "PATCH", headers: botHeaders, body: JSON.stringify({ name: "Topic", topic: "sneak" }) },
-      makeEnv(),
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
+        textAnchor,
+      ),
     )
+    const extraFieldRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%2310", {
+      body: { name: "Topic", topic: "sneak" },
+    })
     expect(extraFieldRes.status).toBe(403)
 
     // Top-level server channel rename by human admin still slugifies
-    mockResolveChannelAccessContext.mockResolvedValueOnce({
-      channel: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", parentChannelId: null, archived: 0 },
-      anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", parentChannelId: null, archived: 0 },
-      role: "admin",
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
-      permission: "write",
-    })
+    const topLevel = { ...textAnchor, parentChannelId: null }
+    mockResolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(topLevel, topLevel, { role: "admin" }))
     mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "Release-Notes", type: "text" })
     mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
-    const topLevelHumanRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      { method: "PATCH", headers: humanHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ name: "Release Notes" }) },
-      makeEnv(),
-    )
+    const topLevelHumanRes = await req.human("PATCH", "/api/community/channels/ch_text", {
+      body: { name: "Release Notes" },
+    })
     expect(topLevelHumanRes.status).toBe(200)
     expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { name: "Release-Notes" })
   })
 
   it("PATCH /api/community/channels/:id validates, persists, advances read-state revisions, and broadcasts defaultNotificationLevel", async () => {
     const wsFetch = vi.fn(async () => Response.json({ ok: true, sent: 1 }))
+    const env = makeEnv(wsFetch)
+    const patchChannel = (id: string, body: unknown) => req.human("PATCH", `/api/community/channels/${id}`, { body, env })
     const topLevelCtx = (
       role: "admin" | "member" = "admin",
       defaultNotificationLevel: string | null = null,
       opts?: { isPrivate?: boolean; creatorId?: string | null; isCreator?: boolean; isChannelMember?: boolean },
-    ) => ({
-      channel: {
-        id: "ch_text",
-        serverId: "srv_1",
-        name: "general",
-        type: "text",
-        parentChannelId: null,
-        archived: 0,
-        postingPolicy: "everyone",
-        botDefaultPermission: "write",
-        defaultNotificationLevel,
-        creatorId: opts?.creatorId ?? null,
-      },
-      anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", parentChannelId: null, archived: 0 },
-      role,
-      isCreator: opts?.isCreator ?? false,
-      isPrivate: opts?.isPrivate ?? false,
-      isChannelMember: opts?.isChannelMember ?? false,
-      permission: "write",
-    })
+    ) =>
+      makeAccessCtx(
+        {
+          id: "ch_text",
+          serverId: "srv_1",
+          name: "general",
+          type: "text",
+          parentChannelId: null,
+          archived: 0,
+          postingPolicy: "everyone",
+          botDefaultPermission: "write",
+          defaultNotificationLevel,
+          creatorId: opts?.creatorId ?? null,
+        },
+        { id: "ch_text", serverId: "srv_1", name: "general", type: "text", parentChannelId: null, archived: 0 },
+        {
+          role,
+          isCreator: opts?.isCreator ?? false,
+          isPrivate: opts?.isPrivate ?? false,
+          isChannelMember: opts?.isChannelMember ?? false,
+        },
+      )
 
     // 1. Admin sets defaultNotificationLevel -> 200, updates channel, advances revisions, broadcasts READ_STATE_ADVANCED + CHANNEL_UPDATE
     mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
-    mockUpdateChannel.mockResolvedValueOnce({
-      id: "ch_text",
-      serverId: "srv_1",
-      name: "general",
-      type: "text",
-      defaultNotificationLevel: "mentions",
-    })
+    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: "mentions" })
     mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "human_2", revision: 9 }])
     mockListMemberUserIds.mockResolvedValueOnce(["human_1", "human_2"])
 
-    const setRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ defaultNotificationLevel: "mentions" }),
-      },
-      makeEnv(wsFetch),
-    )
+    const setRes = await patchChannel("ch_text", { defaultNotificationLevel: "mentions" })
     expect(setRes.status).toBe(200)
-    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", {
-      defaultNotificationLevel: "mentions",
-    })
+    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { defaultNotificationLevel: "mentions" })
     expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
       isPrivate: false,
       creatorId: null,
@@ -1002,23 +606,9 @@ describe("community/channels core & presence routes", () => {
     mockResolveChannelAccessContext.mockResolvedValueOnce(
       topLevelCtx("admin", null, { isPrivate: true, creatorId: "creator_1", isChannelMember: true }),
     )
-    mockUpdateChannel.mockResolvedValueOnce({
-      id: "ch_text",
-      serverId: "srv_1",
-      name: "general",
-      type: "text",
-      defaultNotificationLevel: "nothing",
-    })
+    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: "nothing" })
     mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "creator_1", revision: 10 }])
-    const privRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ defaultNotificationLevel: "nothing" }),
-      },
-      makeEnv(wsFetch),
-    )
+    const privRes = await patchChannel("ch_text", { defaultNotificationLevel: "nothing" })
     expect(privRes.status).toBe(200)
     expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
       isPrivate: true,
@@ -1027,78 +617,30 @@ describe("community/channels core & presence routes", () => {
 
     // 2. Admin clears back to null (inherit server default) -> 200
     mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", "mentions"))
-    mockUpdateChannel.mockResolvedValueOnce({
-      id: "ch_text",
-      serverId: "srv_1",
-      name: "general",
-      type: "text",
-      defaultNotificationLevel: null,
-    })
+    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: null })
     mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([])
     mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
 
-    const clearRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ defaultNotificationLevel: null }),
-      },
-      makeEnv(wsFetch),
-    )
+    const clearRes = await patchChannel("ch_text", { defaultNotificationLevel: null })
     expect(clearRes.status).toBe(200)
-    expect(mockUpdateChannel).toHaveBeenLastCalledWith(expect.anything(), "ch_text", {
-      defaultNotificationLevel: null,
-    })
+    expect(mockUpdateChannel).toHaveBeenLastCalledWith(expect.anything(), "ch_text", { defaultNotificationLevel: null })
 
     // 3. No-op update (null -> null) does NOT advance read-state revisions
     mockAdvanceChannelDefaultNotif.mockClear()
     mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
-    mockUpdateChannel.mockResolvedValueOnce({
-      id: "ch_text",
-      serverId: "srv_1",
-      name: "general",
-      type: "text",
-      defaultNotificationLevel: null,
-    })
+    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: null })
     mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
-    const noopRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ defaultNotificationLevel: null }),
-      },
-      makeEnv(wsFetch),
-    )
+    const noopRes = await patchChannel("ch_text", { defaultNotificationLevel: null })
     expect(noopRes.status).toBe(200)
     expect(mockAdvanceChannelDefaultNotif).not.toHaveBeenCalled()
 
     // 4. Non-admin member -> 403
     mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("member", null))
-    const forbiddenRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ defaultNotificationLevel: "nothing" }),
-      },
-      makeEnv(wsFetch),
-    )
-    expect(forbiddenRes.status).toBe(403)
+    expect((await patchChannel("ch_text", { defaultNotificationLevel: "nothing" })).status).toBe(403)
 
     // 5. Invalid level -> 400
     mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
-    const badValueRes = await app.request(
-      "https://alook.ai/api/community/channels/ch_text",
-      {
-        method: "PATCH",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ defaultNotificationLevel: "default" }),
-      },
-      makeEnv(wsFetch),
-    )
-    expect(badValueRes.status).toBe(400)
+    expect((await patchChannel("ch_text", { defaultNotificationLevel: "default" })).status).toBe(400)
 
     // 6. Thread / group_dm / dm / work_thread -> 400
     for (const unsupported of [
@@ -1107,73 +649,30 @@ describe("community/channels core & presence routes", () => {
       { id: "dm_1", serverId: null, name: null, type: "dm", parentChannelId: null, archived: 0 },
       { id: "wt_1", serverId: null, name: "Work", type: "work_thread", parentChannelId: null, archived: 0 },
     ]) {
-      mockResolveChannelAccessContext.mockResolvedValueOnce({
-        channel: unsupported,
-        anchor: unsupported,
-        role: "admin",
-        isCreator: true,
-        isPrivate: false,
-        isChannelMember: true,
-        permission: "write",
-      })
-      const unsupportedRes = await app.request(
-        `https://alook.ai/api/community/channels/${unsupported.id}`,
-        {
-          method: "PATCH",
-          headers: humanHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ defaultNotificationLevel: "mentions" }),
-        },
-        makeEnv(wsFetch),
+      mockResolveChannelAccessContext.mockResolvedValueOnce(
+        makeAccessCtx(unsupported, unsupported, { role: "admin", isCreator: true, isChannelMember: true }),
       )
-      expect(unsupportedRes.status).toBe(400)
+      expect((await patchChannel(unsupported.id, { defaultNotificationLevel: "mentions" })).status).toBe(400)
     }
   })
 
   it("POST /api/community/channels accepts optional defaultNotificationLevel for admins and rejects invalid/non-admin values", async () => {
-    mockGetServer.mockResolvedValue({
-      id: "srv_1",
-      name: "Lab",
-      ownerId: "human_1",
-      policy: {},
-    })
+    mockGetServer.mockResolvedValue({ id: "srv_1", name: "Lab", ownerId: "human_1", policy: {} })
 
     // Admin creating with defaultNotificationLevel: "mentions" -> 201
     mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
     mockCreateChannel.mockResolvedValueOnce({
+      ...makeChannelSurfaceContext().channel,
       id: "ch_alerts",
-      serverId: "srv_1",
       name: "alerts",
-      type: "text",
-      topic: "",
       position: 1,
-      categoryId: null,
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: "human_1",
-      archived: false,
-      lastMessageAt: null,
-      messageCount: 0,
-      botDefaultPermission: "write",
-      postingPolicy: "everyone",
       defaultNotificationLevel: "mentions",
-      createdAt: "2026-01-01T00:00:00.000Z",
     })
     mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/channels",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          type: "text",
-          serverId: "srv_1",
-          name: "alerts",
-          defaultNotificationLevel: "mentions",
-        }),
-      },
-      makeEnv(),
-    )
+    const okRes = await req.human("POST", "/api/community/channels", {
+      body: { type: "text", serverId: "srv_1", name: "alerts", defaultNotificationLevel: "mentions" },
+    })
     expect(okRes.status).toBe(201)
     expect(mockCreateChannel).toHaveBeenCalledWith(
       expect.anything(),
@@ -1184,38 +683,16 @@ describe("community/channels core & presence routes", () => {
 
     // Non-admin member setting non-null defaultNotificationLevel -> 403
     mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "member", serverId: "srv_1" })
-    const memberRes = await app.request(
-      "https://alook.ai/api/community/channels",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          type: "text",
-          serverId: "srv_1",
-          name: "alerts-2",
-          defaultNotificationLevel: "nothing",
-        }),
-      },
-      makeEnv(),
-    )
+    const memberRes = await req.human("POST", "/api/community/channels", {
+      body: { type: "text", serverId: "srv_1", name: "alerts-2", defaultNotificationLevel: "nothing" },
+    })
     expect(memberRes.status).toBe(403)
 
     // Invalid defaultNotificationLevel -> 400
     mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
-    const invalidRes = await app.request(
-      "https://alook.ai/api/community/channels",
-      {
-        method: "POST",
-        headers: humanHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          type: "text",
-          serverId: "srv_1",
-          name: "alerts-3",
-          defaultNotificationLevel: "bogus",
-        }),
-      },
-      makeEnv(),
-    )
+    const invalidRes = await req.human("POST", "/api/community/channels", {
+      body: { type: "text", serverId: "srv_1", name: "alerts-3", defaultNotificationLevel: "bogus" },
+    })
     expect(invalidRes.status).toBe(400)
   })
 })

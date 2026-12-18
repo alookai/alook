@@ -24,10 +24,9 @@ const HEIGHT_CACHE = {
   recordObservedScrollRect,
 }
 
-type MockRoInstance = {
-  callback: ResizeObserverCallback
-  targets: Set<Element>
-}
+type VirtualizerInstance = ReturnType<typeof useMessageListVirtualizer>["virtualizer"]
+type HeightCacheAdapter = Parameters<typeof useMessageListVirtualizer>[0]["heightCache"]
+type MockRoInstance = { callback: ResizeObserverCallback; targets: Set<Element> }
 
 const roInstances: MockRoInstance[] = []
 
@@ -78,6 +77,10 @@ function makeMessageItem(id: string, seq: number, hasThread = false): FlatItem {
   }
 }
 
+function makeMessageItems(prefix: string, count: number, fixedSeq?: number): FlatItem[] {
+  return Array.from({ length: count }, (_, i) => makeMessageItem(`${prefix}-${i}`, fixedSeq ?? i + 1, false))
+}
+
 function makeInitialItems(row2HasThread = false): FlatItem[] {
   return [
     { kind: "leading", key: "leading", hidden: false },
@@ -89,6 +92,11 @@ function makeInitialItems(row2HasThread = false): FlatItem[] {
 
 const rowHeightByKey = new Map<string, number>()
 let scrollerSize = { width: 446, height: 700 }
+
+function setFixedClientSize(el: HTMLElement, width: number, height: number): void {
+  Object.defineProperty(el, "clientWidth", { configurable: true, get: () => width })
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => height })
+}
 
 function installScrollerMetrics(el: HTMLElement): void {
   Object.defineProperty(el, "clientWidth", { configurable: true, get: () => scrollerSize.width })
@@ -109,52 +117,201 @@ function installScrollerMetrics(el: HTMLElement): void {
     }) as DOMRect
 }
 
+function createPreScrolledRoot(scrollTop: number, scrollHeight = 20000): HTMLDivElement {
+  const scroller = document.createElement("div")
+  installScrollerMetrics(scroller)
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => scrollHeight })
+  scroller.scrollTop = scrollTop
+  document.body.appendChild(scroller)
+  return scroller
+}
+
+function seedWarmScope(scopeKey: string, items: FlatItem[], width: number, height: number, itemHeight: number, trackRowHeight = true): void {
+  for (const item of items) {
+    if (trackRowHeight) rowHeightByKey.set(item.key, itemHeight)
+    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, itemHeight, width)
+  }
+  recordObservedScrollRect(scopeKey, width, height)
+}
+
+function mockRowOffsetHeight(getter: (el: HTMLElement, key: string | null, prev: () => number) => number): () => void {
+  const prevDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      const prev = () => (prevDesc?.get ? Number(prevDesc.get.call(this)) : 0)
+      return getter(this, this.getAttribute("data-row-key"), prev)
+    },
+  })
+  return () => {
+    if (prevDesc) Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevDesc)
+  }
+}
+
+function installMockRaf() {
+  const callbacks = new Map<number, FrameRequestCallback>()
+  let nextId = 1
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    const id = nextId++
+    callbacks.set(id, cb)
+    return id
+  })
+  const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    callbacks.delete(id)
+  })
+  return {
+    rafSpy,
+    cancelSpy,
+    flushBatch(time = performance.now()) {
+      act(() => {
+        const queued = [...callbacks.values()]
+        callbacks.clear()
+        for (const cb of queued) cb(time)
+      })
+    },
+    flushNext(time = performance.now()) {
+      act(() => {
+        const first = callbacks.entries().next()
+        if (!first.done) {
+          callbacks.delete(first.value[0])
+          first.value[1](time)
+        }
+      })
+    },
+    drainAll(time = performance.now()) {
+      act(() => {
+        while (callbacks.size > 0) {
+          const first = callbacks.entries().next()
+          if (first.done) break
+          callbacks.delete(first.value[0])
+          first.value[1](time)
+        }
+      })
+    },
+    restore() {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    },
+  }
+}
+
+type VirtualListHarnessProps = {
+  items: FlatItem[]
+  scrollBridgeControl: ScrollBridgeControl
+  scopeKey?: string
+  tailPaddingEnd?: number
+  heightCache?: HeightCacheAdapter
+  hasInitialPositionTarget?: boolean
+  bridgeProxy?: ReturnType<typeof createVirtualizerBridgeProxy>
+  deferWarmScrollAttach?: boolean
+  pinnedMessageIds?: readonly string[]
+  compactOverscan?: boolean
+  scrollElement?: HTMLDivElement | null
+  scrollerStyle?: React.CSSProperties
+  setupScroller?: (node: HTMLDivElement) => void
+  onVirtualizer?: (instance: VirtualizerInstance) => void
+  onMountLayout?: (scroller: HTMLElement | null) => void
+  onRowsLayout?: (rows: number[], totalSize: number) => void
+  onRowRef?: (node: HTMLElement | null, measureRowElement: (node: HTMLElement | null) => void) => void
+  renderRows?: boolean
+}
+
 function VirtualListHarness({
   items,
   scrollBridgeControl,
-}: {
-  items: FlatItem[]
-  scrollBridgeControl: ScrollBridgeControl
-}) {
+  scopeKey = "test:demo-general",
+  tailPaddingEnd = 0,
+  heightCache = HEIGHT_CACHE,
+  hasInitialPositionTarget,
+  bridgeProxy,
+  deferWarmScrollAttach,
+  pinnedMessageIds,
+  compactOverscan,
+  scrollElement,
+  scrollerStyle,
+  setupScroller = installScrollerMetrics,
+  onVirtualizer,
+  onMountLayout,
+  onRowsLayout,
+  onRowRef,
+  renderRows = true,
+}: VirtualListHarnessProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const bindScroller = useCallback((node: HTMLDivElement | null) => {
-    if (node) installScrollerMetrics(node)
+    if (node) setupScroller(node)
     scrollRef.current = node
-  }, [])
-  const getScrollElement = useCallback(() => scrollRef.current, [])
+  }, [setupScroller])
+  const getScrollElement = useCallback(() => scrollElement ?? scrollRef.current, [scrollElement])
   const { virtualizer, measureRowElement } = useMessageListVirtualizer({
     getScrollElement,
     items,
-    scopeKey: "test:demo-general",
-    tailPaddingEnd: 0,
-    heightCache: HEIGHT_CACHE,
+    scopeKey,
+    tailPaddingEnd,
+    heightCache,
     scrollBridgeControl,
+    hasInitialPositionTarget,
+    bridgeProxy,
+    deferWarmScrollAttach,
+    pinnedMessageIds,
+    compactOverscan,
   })
 
   const bindContainer = useCallback((node: HTMLDivElement | null) => {
     virtualizer.containerRef(node)
   }, [virtualizer])
 
+  const bindRow = useCallback((node: HTMLElement | null) => {
+    if (onRowRef) {
+      onRowRef(node, measureRowElement)
+    } else {
+      measureRowElement(node)
+    }
+  }, [measureRowElement, onRowRef])
+
   const rows = virtualizer.getVirtualItems()
+  const rowIndexes = rows.map((row) => row.index)
+  const totalSize = virtualizer.getTotalSize()
+
+  const didMountLayoutRef = useRef(false)
+
+  useLayoutEffect(() => {
+    onVirtualizer?.(virtualizer)
+  }, [onVirtualizer, virtualizer])
+
+  useLayoutEffect(() => {
+    if (didMountLayoutRef.current) return
+    didMountLayoutRef.current = true
+    onMountLayout?.(scrollElement ?? scrollRef.current)
+  }, [onMountLayout, scrollElement])
+
+  useLayoutEffect(() => {
+    onRowsLayout?.(rowIndexes, totalSize)
+  }, [onRowsLayout, rowIndexes, totalSize])
+
+  const rowsContent = renderRows ? (
+    <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+      {rows.map((virtualRow) => {
+        const item = items[virtualRow.index]
+        if (!item) return null
+        return (
+          <div
+            key={virtualRow.key}
+            data-index={virtualRow.index}
+            data-row-key={item.key}
+            ref={bindRow}
+            className="absolute left-0 w-full"
+          >
+            {item.kind === "leading" && item.hidden ? null : item.kind === "message" ? item.m.content : item.key}
+          </div>
+        )
+      })}
+    </div>
+  ) : null
+
+  if (scrollElement) return rowsContent
   return (
-    <div ref={bindScroller} data-testid="scroller">
-      <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-        {rows.map((virtualRow) => {
-          const item = items[virtualRow.index]
-          if (!item) return null
-          return (
-            <div
-              key={virtualRow.key}
-              data-index={virtualRow.index}
-              data-row-key={item.key}
-              ref={measureRowElement}
-              className="absolute left-0 w-full"
-            >
-              {item.kind === "message" ? item.m.content : item.key}
-            </div>
-          )
-        })}
-      </div>
+    <div ref={bindScroller} data-testid="scroller" style={scrollerStyle}>
+      {rowsContent}
     </div>
   )
 }
@@ -176,11 +333,40 @@ function parsePx(value: string): number {
   return Number.parseFloat(value || "0")
 }
 
+function findResizeObserver(target: Element): MockRoInstance | undefined {
+  return roInstances.find((inst) => inst.targets.has(target))
+}
+
 function triggerScrollerResize(scroller: HTMLElement): void {
   for (const instance of roInstances) {
     if (instance.targets.has(scroller)) {
       instance.callback([], {} as ResizeObserver)
     }
+  }
+}
+
+function triggerResizeEntry(observer: MockRoInstance, entry: Record<string, unknown>): void {
+  act(() => {
+    observer.callback([entry as unknown as ResizeObserverEntry], {} as ResizeObserver)
+  })
+}
+
+function makePerIndexOffsetHeightRef(
+  readsByIndex: Map<number, number>,
+  heightForIndex: (idx: number) => number,
+) {
+  return (node: HTMLElement | null, measureRowElement: (el: HTMLElement | null) => void) => {
+    if (node) {
+      const idx = Number(node.getAttribute("data-index"))
+      Object.defineProperty(node, "offsetHeight", {
+        configurable: true,
+        get() {
+          readsByIndex.set(idx, (readsByIndex.get(idx) ?? 0) + 1)
+          return heightForIndex(idx)
+        },
+      })
+    }
+    measureRowElement(node)
   }
 }
 
@@ -294,65 +480,25 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
   })
 
   it("preserves non-zero scrollTop when mounting onto an already-scrolled container and keeps scrollOffset synced on scroll", () => {
-    const scroller = document.createElement("div")
-    installScrollerMetrics(scroller)
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 20000 })
-    scroller.scrollTop = 2400
-    document.body.appendChild(scroller)
-
-    const manyItems: FlatItem[] = Array.from({ length: 200 }, (_, i) => makeMessageItem(`row-${i}`, i + 1, false))
+    const scroller = createPreScrolledRoot(2400)
+    const manyItems = makeMessageItems("row", 200)
     const control = createMockScrollBridgeControl()
     vi.mocked(control.writeFencedScrollTop).mockImplementation((top) => {
       scroller.scrollTop = top
     })
 
-    const virtualizerRef: { current: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null } = { current: null }
-    function MountedOnScrolledRoot({
-      onVirtualizer,
-    }: {
-      onVirtualizer: (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => void
-    }) {
-      const getScrollElement = useCallback(() => scroller, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items: manyItems,
-        scopeKey: "test:pre-scrolled",
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-      })
-      useLayoutEffect(() => {
-        onVirtualizer(virtualizer)
-      }, [onVirtualizer, virtualizer])
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-          {rows.map((virtualRow) => {
-            const item = manyItems[virtualRow.index]
-            if (!item) return null
-            return (
-              <div
-                key={virtualRow.key}
-                data-index={virtualRow.index}
-                data-row-key={item.key}
-                ref={measureRowElement}
-                className="absolute left-0 w-full"
-              >
-                {item.key}
-              </div>
-            )
-          })}
-        </div>
-      )
-    }
-
-    const captureVirtualizer = (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => {
-      virtualizerRef.current = instance
-    }
-    const view = render(<MountedOnScrolledRoot onVirtualizer={captureVirtualizer} />, { container: scroller })
+    const virtualizerRef: { current: VirtualizerInstance | null } = { current: null }
+    const capture = (instance: VirtualizerInstance) => { virtualizerRef.current = instance }
+    const view = render(
+      <VirtualListHarness
+        items={manyItems}
+        scopeKey="test:pre-scrolled"
+        scrollElement={scroller}
+        scrollBridgeControl={control}
+        onVirtualizer={capture}
+      />,
+      { container: scroller },
+    )
     try {
       expect(scroller.scrollTop).toBe(2400)
       expect(control.writeFencedScrollTop).not.toHaveBeenCalledWith(0, expect.anything())
@@ -370,12 +516,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
   })
 
   it("anchors relative scroll adjustments to live root.scrollTop and resyncs stale virtualizer scrollOffset", () => {
-    const scroller = document.createElement("div")
-    installScrollerMetrics(scroller)
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 20000 })
-    scroller.scrollTop = 1000
-    document.body.appendChild(scroller)
-
+    const scroller = createPreScrolledRoot(1000)
     const items = makeInitialItems(false)
     const control = createMockScrollBridgeControl()
     vi.mocked(control.shouldAdjustScrollPositionOnItemSizeChange).mockReturnValue(false)
@@ -383,55 +524,18 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       scroller.scrollTop = top
     })
 
-    const virtualizerRef: { current: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null } = { current: null }
-    function Harness({
-      currentItems,
-      onVirtualizer,
-    }: {
-      currentItems: FlatItem[]
-      onVirtualizer: (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => void
-    }) {
-      const getScrollElement = useCallback(() => scroller, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items: currentItems,
-        scopeKey: "test:live-adjustment",
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-      })
-      useLayoutEffect(() => {
-        onVirtualizer(virtualizer)
-      }, [onVirtualizer, virtualizer])
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-          {rows.map((virtualRow) => {
-            const item = currentItems[virtualRow.index]
-            if (!item) return null
-            return (
-              <div
-                key={virtualRow.key}
-                data-index={virtualRow.index}
-                data-row-key={item.key}
-                ref={measureRowElement}
-                className="absolute left-0 w-full"
-              >
-                {item.key}
-              </div>
-            )
-          })}
-        </div>
-      )
-    }
-
-    const captureVirtualizer = (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => {
-      virtualizerRef.current = instance
-    }
-    const view = render(<Harness currentItems={items} onVirtualizer={captureVirtualizer} />, { container: scroller })
+    const virtualizerRef: { current: VirtualizerInstance | null } = { current: null }
+    const capture = (instance: VirtualizerInstance) => { virtualizerRef.current = instance }
+    const renderHarness = (currentItems: FlatItem[]) => (
+      <VirtualListHarness
+        items={currentItems}
+        scopeKey="test:live-adjustment"
+        scrollElement={scroller}
+        scrollBridgeControl={control}
+        onVirtualizer={capture}
+      />
+    )
+    const view = render(renderHarness(items), { container: scroller })
     try {
       expect(virtualizerRef.current?.scrollOffset).toBe(1000)
 
@@ -440,7 +544,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       vi.mocked(control.writeFencedScrollTop).mockClear()
 
       rowHeightByKey.set("msg:general-0", 157)
-      view.rerender(<Harness currentItems={makeInitialItems(true)} onVirtualizer={captureVirtualizer} />)
+      view.rerender(renderHarness(makeInitialItems(true)))
 
       expect(control.writeFencedScrollTop).toHaveBeenCalledWith(3540, undefined)
       expect(scroller.scrollTop).toBe(3540)
@@ -452,7 +556,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
   })
 
   it("batches commit size notification and skips layout reads for unchanged items", () => {
-    const items: FlatItem[] = Array.from({ length: 40 }, (_, idx) => makeMessageItem(`m-${idx}`, idx + 1, false))
+    const items = makeMessageItems("m", 40)
     scrollerSize = { width: 1120, height: 700 }
     for (const item of items) {
       rowHeightByKey.set(item.key, 90)
@@ -460,49 +564,43 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
 
     let rowOffsetHeightReads = 0
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        const key = this.getAttribute("data-row-key")
-        if (key) {
-          rowOffsetHeightReads += 1
-          return rowHeightByKey.get(key) ?? 90
-        }
-        return originalOffsetHeight?.get ? Number(originalOffsetHeight.get.call(this)) : 0
-      },
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key, prev) => {
+      if (key) {
+        rowOffsetHeightReads += 1
+        return rowHeightByKey.get(key) ?? 90
+      }
+      return prev()
     })
 
-    const control = createMockScrollBridgeControl()
-    const view = render(<VirtualListHarness items={items} scrollBridgeControl={control} />)
+    try {
+      const control = createMockScrollBridgeControl()
+      const view = render(<VirtualListHarness items={items} scrollBridgeControl={control} />)
 
-    expect(control.notifyTotalSizeChanged).toHaveBeenCalledTimes(1)
+      expect(control.notifyTotalSizeChanged).toHaveBeenCalledTimes(1)
 
-    // Rerendering with a fresh array containing identical item objects skips DOM offsetHeight reads.
-    const readsAfterMount = rowOffsetHeightReads
-    view.rerender(<VirtualListHarness items={[...items]} scrollBridgeControl={control} />)
-    expect(rowOffsetHeightReads).toBe(readsAfterMount)
+      // Rerendering with a fresh array containing identical item objects skips DOM offsetHeight reads.
+      const readsAfterMount = rowOffsetHeightReads
+      view.rerender(<VirtualListHarness items={[...items]} scrollBridgeControl={control} />)
+      expect(rowOffsetHeightReads).toBe(readsAfterMount)
+    } finally {
+      restoreOffsetHeight()
+    }
   })
 
   it("reads every row offsetHeight at most once per batch before any style.top write on mount and width resize", () => {
-    const items: FlatItem[] = Array.from({ length: 12 }, (_, idx) => makeMessageItem(`r-${idx}`, idx + 1, false))
+    const items = makeMessageItems("r", 12)
     scrollerSize = { width: 960, height: 700 }
-    for (const item of items) {
-      rowHeightByKey.set(item.key, 84)
-    }
+    for (const item of items) rowHeightByKey.set(item.key, 84)
 
     const opLog: Array<"read" | "write"> = []
     let rowReads = 0
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        const key = this.getAttribute("data-row-key")
-        if (key) {
-          rowReads += 1
-          opLog.push("read")
-          return rowHeightByKey.get(key) ?? 84
-        }
-        return originalOffsetHeight?.get ? Number(originalOffsetHeight.get.call(this)) : 0
-      },
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key, prev) => {
+      if (key) {
+        rowReads += 1
+        opLog.push("read")
+        return rowHeightByKey.get(key) ?? 84
+      }
+      return prev()
     })
 
     const originalTopDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "top")
@@ -534,9 +632,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       opLog.length = 0
       rowReads = 0
       scrollerSize = { width: 520, height: 700 }
-      for (const item of items) {
-        rowHeightByKey.set(item.key, 108)
-      }
+      for (const item of items) rowHeightByKey.set(item.key, 108)
       act(() => {
         triggerScrollerResize(scroller)
       })
@@ -549,6 +645,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const row2 = view.container.querySelector<HTMLElement>('[data-index="2"]')!
       expect(parsePx(row2.style.top)).toBe(216)
     } finally {
+      restoreOffsetHeight()
       if (originalTopDesc) {
         Object.defineProperty(CSSStyleDeclaration.prototype, "top", originalTopDesc)
       }
@@ -557,134 +654,75 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
   it("mounts warm cached scopes directly at the tail unless an initial position target is requested", () => {
     const scopeKey = "test:warm-tail"
-    const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`warm-${i}`, i + 1, false))
-    for (const item of manyItems) {
-      rowHeightByKey.set(item.key, 100)
-      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 100, 446)
-    }
-    recordObservedScrollRect(scopeKey, 446, 700)
+    const manyItems = makeMessageItems("warm", 40)
+    seedWarmScope(scopeKey, manyItems, 446, 700, 100)
 
     const control = createMockScrollBridgeControl()
-    function WarmHarness({ hasInitialPositionTarget }: { hasInitialPositionTarget: boolean }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items: manyItems,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        hasInitialPositionTarget,
-      })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 446 }}>
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = manyItems[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
-    }
+    const style = { overflow: "auto", height: 700, width: 446 } as const
 
-    const warmView = render(<WarmHarness hasInitialPositionTarget={false} />)
+    const warmView = render(
+      <VirtualListHarness
+        items={manyItems}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        hasInitialPositionTarget={false}
+        scrollerStyle={style}
+      />,
+    )
     expect(warmView.container.querySelector('[data-index="39"]')).not.toBeNull()
     expect(warmView.container.querySelector('[data-index="0"]')).toBeNull()
     warmView.unmount()
 
     let warmRowOffsetHeightReads = 0
-    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        if (this.getAttribute("data-row-key")) warmRowOffsetHeightReads += 1
-        return prevOffsetDesc?.get ? Number(prevOffsetDesc.get.call(this)) : 0
-      },
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key, prev) => {
+      if (key) warmRowOffsetHeightReads += 1
+      return prev()
     })
     try {
-      const zeroReadWarmView = render(<WarmHarness hasInitialPositionTarget={false} />)
+      const zeroReadWarmView = render(
+        <VirtualListHarness
+          items={manyItems}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          hasInitialPositionTarget={false}
+          scrollerStyle={style}
+        />,
+      )
       expect(warmRowOffsetHeightReads).toBe(0)
       zeroReadWarmView.unmount()
 
       // Even when items start empty on Render 1, a warm scope's first row batch
       // (including hidden 0px leading) skips offsetHeight reads.
-      function DelayedBatchHarness({ delayedItems }: { delayedItems: FlatItem[] }) {
-        const scrollerRef = useRef<HTMLDivElement | null>(null)
-        const bindScroller = useCallback((node: HTMLDivElement | null) => {
-          if (node) installScrollerMetrics(node)
-          scrollerRef.current = node
-        }, [])
-        const getScrollElement = useCallback(() => scrollerRef.current, [])
-        const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-          getScrollElement,
-          items: delayedItems,
-          scopeKey,
-          tailPaddingEnd: 0,
-          heightCache: HEIGHT_CACHE,
-          scrollBridgeControl: control,
-        })
-        const bindContainer = useCallback((node: HTMLDivElement | null) => {
-          virtualizer.containerRef(node)
-        }, [virtualizer])
-        const rows = virtualizer.getVirtualItems()
-        return (
-          <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 446 }}>
-            <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-              {rows.map((virtualRow) => {
-                const item = delayedItems[virtualRow.index]
-                if (!item) return null
-                return (
-                  <div
-                    key={virtualRow.key}
-                    data-index={virtualRow.index}
-                    data-row-key={item.key}
-                    ref={measureRowElement}
-                    className="absolute left-0 w-full"
-                  >
-                    {item.key}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )
-      }
       const delayedItemsWithHiddenLeading: FlatItem[] = [
         { kind: "leading", key: "rail:leading", hidden: true },
         ...manyItems,
       ]
-      const delayedView = render(<DelayedBatchHarness delayedItems={[]} />)
-      delayedView.rerender(<DelayedBatchHarness delayedItems={delayedItemsWithHiddenLeading} />)
+      const delayedView = render(
+        <VirtualListHarness items={[]} scopeKey={scopeKey} scrollBridgeControl={control} scrollerStyle={style} />,
+      )
+      delayedView.rerender(
+        <VirtualListHarness
+          items={delayedItemsWithHiddenLeading}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          scrollerStyle={style}
+        />,
+      )
       expect(warmRowOffsetHeightReads).toBe(0)
       delayedView.unmount()
     } finally {
-      if (prevOffsetDesc) {
-        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
-      }
+      restoreOffsetHeight()
     }
 
-    const targetedView = render(<WarmHarness hasInitialPositionTarget={true} />)
+    const targetedView = render(
+      <VirtualListHarness
+        items={manyItems}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        hasInitialPositionTarget
+        scrollerStyle={style}
+      />,
+    )
     expect(targetedView.container.querySelector('[data-index="0"]')).not.toBeNull()
     expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
     targetedView.unmount()
@@ -699,120 +737,58 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const control = createMockScrollBridgeControl()
     let scrollerClientWidthReads = 0
 
-    function CountingWarmHarness() {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) {
-          Object.defineProperty(node, "clientWidth", {
-            configurable: true,
-            get: () => {
-              scrollerClientWidthReads += 1
-              return scrollerSize.width
-            },
-          })
-          Object.defineProperty(node, "clientHeight", {
-            configurable: true,
-            get: () => scrollerSize.height,
-          })
-        }
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items: stableItems,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
+    const setupCountingScroller = (node: HTMLDivElement) => {
+      Object.defineProperty(node, "clientWidth", {
+        configurable: true,
+        get: () => {
+          scrollerClientWidthReads += 1
+          return scrollerSize.width
+        },
       })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller">
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = stableItems[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
+      Object.defineProperty(node, "clientHeight", {
+        configurable: true,
+        get: () => scrollerSize.height,
+      })
     }
 
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 1
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextRafId++
-      rafCallbacks.set(id, cb)
-      return id
-    })
-    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id)
-    })
-
+    const raf = installMockRaf()
     try {
-      const view = render(<CountingWarmHarness />)
+      const renderHarness = () => (
+        <VirtualListHarness
+          items={stableItems}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          setupScroller={setupCountingScroller}
+        />
+      )
+      const view = render(renderHarness())
       expect(scrollerClientWidthReads).toBe(0)
 
       const scroller = view.getByTestId("scroller")
       // On Frame 1, warm virtualizer defers attaching scrollElement until rAF
       // so `_willUpdate()` skips synchronous scrollTop / scrollHeight reads.
-      expect(roInstances.find((inst) => inst.targets.has(scroller))).toBeUndefined()
+      expect(findResizeObserver(scroller)).toBeUndefined()
 
-      act(() => {
-        const queued = [...rafCallbacks.values()]
-        rafCallbacks.clear()
-        for (const cb of queued) cb(performance.now())
-      })
+      raf.flushBatch()
       expect(scrollerClientWidthReads).toBe(0)
 
-      const observerRecord = roInstances.find((inst) => inst.targets.has(scroller))
+      const observerRecord = findResizeObserver(scroller)
       expect(observerRecord).toBeDefined()
 
-      act(() => {
-        observerRecord!.callback(
-          [{ target: scroller, contentRect: { width: 446, height: 700 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
+      triggerResizeEntry(observerRecord!, { target: scroller, contentRect: { width: 446, height: 700 } as DOMRectReadOnly })
       expect(scrollerClientWidthReads).toBe(0)
 
-      act(() => {
-        observerRecord!.callback(
-          [{ target: scroller, contentRect: { width: 0, height: 0 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
-      act(() => {
-        observerRecord!.callback(
-          [{ target: scroller, contentRect: { width: 640, height: 720 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
+      triggerResizeEntry(observerRecord!, { target: scroller, contentRect: { width: 0, height: 0 } as DOMRectReadOnly })
+      triggerResizeEntry(observerRecord!, { target: scroller, contentRect: { width: 640, height: 720 } as DOMRectReadOnly })
       expect(getInitialObservedScrollRect(scopeKey)).toMatchObject({ width: 640, height: 720 })
       view.unmount()
 
       // Unmounting before the deferred rAF fires cancels the pending frame cleanly.
-      const cancelledView = render(<CountingWarmHarness />)
+      const cancelledView = render(renderHarness())
       cancelledView.unmount()
-      expect(cancelRafSpy).toHaveBeenCalled()
+      expect(raf.cancelSpy).toHaveBeenCalled()
     } finally {
-      rafSpy.mockRestore()
-      cancelRafSpy.mockRestore()
+      raf.restore()
     }
   })
 
@@ -820,76 +796,32 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     recordObservedScrollRect("test:other-mobile-channel", 390, 700)
     const coldScopeKey = "test:cold-mobile-channel"
     const warmScopeKey = "test:warm-mobile-channel"
-    const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`m-${i}`, i + 1))
-    recordObservedScrollRect(warmScopeKey, 390, 700)
-    for (const item of manyItems) {
-      recordMeasuredItemSize(warmScopeKey, resolveItemCacheKey(item)!, 64, 390)
-    }
+    const manyItems = makeMessageItems("m", 40)
+    seedWarmScope(warmScopeKey, manyItems, 390, 700, 64, false)
     const control = createMockScrollBridgeControl()
     let prePositionedDuringRef = 0
     let preLayoutTops: string[] = []
 
-    function PrepositionHarness({
-      scopeKey,
-      hasInitialPositionTarget,
-    }: {
-      scopeKey: string
-      hasInitialPositionTarget: boolean
-    }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items: manyItems,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        hasInitialPositionTarget,
-      })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const bindRow = useCallback((node: HTMLElement | null) => {
-        measureRowElement(node)
-        if (node && node.style.top !== "") {
-          prePositionedDuringRef += 1
-        }
-      }, [measureRowElement])
-      useLayoutEffect(() => {
-        preLayoutTops = Array.from(
-          scrollerRef.current?.querySelectorAll<HTMLElement>("[data-index]") ?? [],
-        ).map((el) => el.style.top)
-      }, [])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 390 }}>
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = manyItems[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={bindRow}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
+    const onRowRef = (node: HTMLElement | null, measureRowElement: (el: HTMLElement | null) => void) => {
+      measureRowElement(node)
+      if (node && node.style.top !== "") prePositionedDuringRef += 1
     }
+    const onMountLayout = (scroller: HTMLElement | null) => {
+      preLayoutTops = Array.from(scroller?.querySelectorAll<HTMLElement>("[data-index]") ?? []).map((el) => el.style.top)
+    }
+    const style = { overflow: "auto", height: 700, width: 390 } as const
 
-    const coldView = render(<PrepositionHarness scopeKey={coldScopeKey} hasInitialPositionTarget={false} />)
+    const coldView = render(
+      <VirtualListHarness
+        items={manyItems}
+        scopeKey={coldScopeKey}
+        scrollBridgeControl={control}
+        hasInitialPositionTarget={false}
+        scrollerStyle={style}
+        onRowRef={onRowRef}
+        onMountLayout={onMountLayout}
+      />,
+    )
     expect(coldView.container.querySelector('[data-index="0"]')).not.toBeNull()
     expect(coldView.container.querySelector('[data-index="39"]')).toBeNull()
     expect(prePositionedDuringRef).toBeGreaterThan(0)
@@ -899,7 +831,17 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
     prePositionedDuringRef = 0
     preLayoutTops = []
-    const warmView = render(<PrepositionHarness scopeKey={warmScopeKey} hasInitialPositionTarget={false} />)
+    const warmView = render(
+      <VirtualListHarness
+        items={manyItems}
+        scopeKey={warmScopeKey}
+        scrollBridgeControl={control}
+        hasInitialPositionTarget={false}
+        scrollerStyle={style}
+        onRowRef={onRowRef}
+        onMountLayout={onMountLayout}
+      />,
+    )
     expect(warmView.container.querySelector('[data-index="39"]')).not.toBeNull()
     expect(warmView.container.querySelector('[data-index="0"]')).toBeNull()
     expect(prePositionedDuringRef).toBeGreaterThan(0)
@@ -907,7 +849,17 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(preLayoutTops.every((top) => top.endsWith("px"))).toBe(true)
     warmView.unmount()
 
-    const targetedView = render(<PrepositionHarness scopeKey={warmScopeKey} hasInitialPositionTarget={true} />)
+    const targetedView = render(
+      <VirtualListHarness
+        items={manyItems}
+        scopeKey={warmScopeKey}
+        scrollBridgeControl={control}
+        hasInitialPositionTarget
+        scrollerStyle={style}
+        onRowRef={onRowRef}
+        onMountLayout={onMountLayout}
+      />,
+    )
     expect(targetedView.container.querySelector('[data-index="0"]')).not.toBeNull()
     expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
     targetedView.unmount()
@@ -915,62 +867,20 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
   it("reuses cached warm-mount row heights without offsetHeight reads while measuring uncached rows accurately", () => {
     const scopeKey = "test:warm-mixed-cached-uncached"
-    const items: FlatItem[] = [
-      makeMessageItem("m-cached", 1),
-      makeMessageItem("m-uncached", 2),
-    ]
+    const items: FlatItem[] = [makeMessageItem("m-cached", 1), makeMessageItem("m-uncached", 2)]
     recordObservedScrollRect(scopeKey, 480, 640)
     recordMeasuredItemSize(scopeKey, resolveItemCacheKey(items[0]!)!, 92, 480)
 
     const offsetHeightReadsByIndex = new Map<number, number>()
-    const control = createMockScrollBridgeControl()
-
-    function MixedWarmHarness() {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-      })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const bindRow = useCallback((node: HTMLElement | null) => {
-        if (node) {
-          const idx = Number(node.getAttribute("data-index"))
-          Object.defineProperty(node, "offsetHeight", {
-            configurable: true,
-            get() {
-              offsetHeightReadsByIndex.set(idx, (offsetHeightReadsByIndex.get(idx) ?? 0) + 1)
-              return idx === 0 ? 92 : 118
-            },
-          })
-        }
-        measureRowElement(node)
-      }, [measureRowElement])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 640, width: 480 }}>
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((row) => (
-              <div key={row.key} data-index={row.index} ref={bindRow}>
-                {items[row.index]?.key}
-              </div>
-            ))}
-          </div>
-        </div>
-      )
-    }
-
-    const view = render(<MixedWarmHarness />)
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={createMockScrollBridgeControl()}
+        scrollerStyle={{ overflow: "auto", height: 640, width: 480 }}
+        onRowRef={makePerIndexOffsetHeightRef(offsetHeightReadsByIndex, (idx) => (idx === 0 ? 92 : 118))}
+      />,
+    )
     expect(offsetHeightReadsByIndex.get(0) ?? 0).toBe(0)
     expect(offsetHeightReadsByIndex.get(1) ?? 0).toBeGreaterThan(0)
     expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, items[1]!.key, 480)).toBe(118)
@@ -979,83 +889,30 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
   it("does not drop warm tail rows on deferred scroll attach while initial tail entry is still pending", () => {
     const scopeKey = "test:warm-tail-pending-guard"
-    const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`guard-${i}`, i + 1, false))
-    for (const item of manyItems) {
-      rowHeightByKey.set(item.key, 100)
-      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 100, 446)
-    }
-    recordObservedScrollRect(scopeKey, 446, 700)
+    const manyItems = makeMessageItems("guard", 40)
+    seedWarmScope(scopeKey, manyItems, 446, 700, 100)
 
     let pendingTail = true
     const control: ScrollBridgeControl = {
       ...createMockScrollBridgeControl(),
       isInitialTailPending: vi.fn(() => pendingTail),
     }
-
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 1
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextRafId++
-      rafCallbacks.set(id, cb)
-      return id
-    })
-    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id)
-    })
-
-    function GuardHarness() {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items: manyItems,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-      })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 446 }}>
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = manyItems[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
-    }
+    const raf = installMockRaf()
 
     try {
-      const view = render(<GuardHarness />)
+      const view = render(
+        <VirtualListHarness
+          items={manyItems}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          scrollerStyle={{ overflow: "auto", height: 700, width: 446 }}
+        />,
+      )
       expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
       expect(view.container.querySelector('[data-index="0"]')).toBeNull()
 
       // Flush deferred rAF while scroller.scrollTop is still 0 and initial tail entry is pending.
-      act(() => {
-        const queued = [...rafCallbacks.values()]
-        rafCallbacks.clear()
-        for (const cb of queued) cb(performance.now())
-      })
+      raf.flushBatch()
 
       // Tail rows must stay mounted instead of flashing back to index 0.
       expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
@@ -1071,8 +928,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(view.container.querySelector('[data-index="0"]')).not.toBeNull()
       view.unmount()
     } finally {
-      rafSpy.mockRestore()
-      cancelRafSpy.mockRestore()
+      raf.restore()
     }
   })
 
@@ -1081,87 +937,37 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const fallbackScope = "test:fallback-unseen-scope"
     const items = makeInitialItems(false)
     const control = createMockScrollBridgeControl()
-
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 1
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextRafId++
-      rafCallbacks.set(id, cb)
-      return id
-    })
-    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id)
-    })
-
+    const raf = installMockRaf()
     const bridgeProxy = createVirtualizerBridgeProxy()
-    function ScopeHarness({ scopeKey }: { scopeKey: string }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        bridgeProxy,
-      })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller">
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = items[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
-    }
 
     try {
       // Non-exact fallback rect attaches scrollElement immediately on Frame 1 (ResizeObserver present before rAF).
-      const fallbackView = render(<ScopeHarness scopeKey={fallbackScope} />)
+      const fallbackView = render(
+        <VirtualListHarness items={items} scopeKey={fallbackScope} scrollBridgeControl={control} bridgeProxy={bridgeProxy} />,
+      )
       const fallbackScroller = fallbackView.getByTestId("scroller")
-      expect(roInstances.find((inst) => inst.targets.has(fallbackScroller))).toBeDefined()
+      expect(findResizeObserver(fallbackScroller)).toBeDefined()
       fallbackView.unmount()
 
       // Exact warm scope defers attach on Frame 1, and syncObservedRect switches width bucket & attaches immediately.
       const warmScope = "test:exact-warm-sync-rect"
       recordObservedScrollRect(warmScope, 446, 700)
       recordMeasuredItemSize(warmScope, resolveItemCacheKey(items[items.length - 1]!)!, 93, 446)
-      const warmView = render(<ScopeHarness scopeKey={warmScope} />)
+      const warmView = render(
+        <VirtualListHarness items={items} scopeKey={warmScope} scrollBridgeControl={control} bridgeProxy={bridgeProxy} />,
+      )
       const warmScroller = warmView.getByTestId("scroller")
-      expect(roInstances.find((inst) => inst.targets.has(warmScroller))).toBeUndefined()
+      expect(findResizeObserver(warmScroller)).toBeUndefined()
 
       scrollerSize = { width: 920, height: 700 }
       act(() => {
         bridgeProxy.syncObservedRect?.(920, 700)
       })
-      expect(roInstances.find((inst) => inst.targets.has(warmScroller))).toBeDefined()
+      expect(findResizeObserver(warmScroller)).toBeDefined()
       expect(getInitialObservedScrollRect(warmScope)).toMatchObject({ width: 920, height: 700, exact: true })
       warmView.unmount()
     } finally {
-      rafSpy.mockRestore()
-      cancelRafSpy.mockRestore()
+      raf.restore()
     }
   })
 
@@ -1176,86 +982,42 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
     recordObservedScrollRect(scopeKey, 446, 700)
     scrollerSize = { width: 446, height: 700 }
-    const control = createMockScrollBridgeControl()
 
     let scrollerClientWidthReads = 0
-    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        const key = this.getAttribute("data-row-key")
-        if (key) return scrollerSize.width === 920 ? 120 : 96
-        return prevOffsetDesc?.get ? Number(prevOffsetDesc.get.call(this)) : 0
-      },
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key, prev) => {
+      if (key) return scrollerSize.width === 920 ? 120 : 96
+      return prev()
     })
 
-    function Harness() {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) {
-          installScrollerMetrics(node)
-          Object.defineProperty(node, "clientWidth", {
-            configurable: true,
-            get: () => {
-              scrollerClientWidthReads += 1
-              return scrollerSize.width
-            },
-          })
-        }
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        deferWarmScrollAttach: false,
+    const setupScroller = (node: HTMLDivElement) => {
+      installScrollerMetrics(node)
+      Object.defineProperty(node, "clientWidth", {
+        configurable: true,
+        get: () => {
+          scrollerClientWidthReads += 1
+          return scrollerSize.width
+        },
       })
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller">
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = items[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
     }
 
-    const view = render(<Harness />)
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={createMockScrollBridgeControl()}
+        deferWarmScrollAttach={false}
+        setupScroller={setupScroller}
+      />,
+    )
     try {
       const scroller = view.getByTestId("scroller")
-      const scrollerRo = roInstances.find((inst) => inst.targets.has(scroller))
+      const scrollerRo = findResizeObserver(scroller)
       expect(scrollerRo).toBeDefined()
 
       // Toggle width 446 -> 920: skips redundant scroller clientWidth read and uses live 120px height (not stale 48px cache).
       scrollerClientWidthReads = 0
       scrollerSize = { width: 920, height: 700 }
-      act(() => {
-        scrollerRo!.callback(
-          [{ target: scroller, contentRect: { width: 920, height: 700 } } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
+      triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 920, height: 700 } })
       expect(scrollerClientWidthReads).toBe(0)
       const firstRow = view.container.querySelector<HTMLElement>("[data-row-key]")!
       const secondRow = view.container.querySelectorAll<HTMLElement>("[data-row-key]")[1]!
@@ -1263,132 +1025,74 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(Number.parseFloat(secondRow.style.top)).toBeGreaterThanOrEqual(120)
 
       scrollerSize = { width: 446, height: 700 }
-      act(() => {
-        scrollerRo!.callback(
-          [{ target: scroller, contentRect: { width: 446, height: 700 } } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
+      triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 446, height: 700 } })
       expect(scrollerClientWidthReads).toBe(0)
 
       // ResizeObserver row measurements matching the existing size still populate
       // the height cache immediately even when TanStack Virtual skips onChange.
       const rowNode = view.container.querySelector<HTMLElement>("[data-row-key]")!
       const rowKey = rowNode.getAttribute("data-row-key")!
-      const rowRo = roInstances.find((inst) => inst.targets.has(rowNode))
+      const rowRo = findResizeObserver(rowNode)
       expect(rowRo).toBeDefined()
       clearMessageListHeightCache()
       expect(getCachedItemSize(scopeKey, rowKey, 446)).toBeUndefined()
-      act(() => {
-        rowRo!.callback(
-          [{ target: rowNode, borderBoxSize: [{ blockSize: 96, inlineSize: 446 }] } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
+      triggerResizeEntry(rowRo!, { target: rowNode, borderBoxSize: [{ blockSize: 96, inlineSize: 446 }] })
       expect(getCachedItemSize(scopeKey, rowKey, 446)).toBe(96)
     } finally {
       view.unmount()
-      if (prevOffsetDesc) {
-        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
-      }
+      restoreOffsetHeight()
     }
   })
 
   it("re-measures rail:leading across hidden (0px), loading (56px), hero (150px), and back to hidden (0px) without stale cache bleed", () => {
     const scopeKey = "test:leading-transitions"
     let leadingLiveHeight = 0
-    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get() {
-        const el = this as HTMLElement
-        const key = el.getAttribute("data-row-key")
-        if (key === "rail:leading") return leadingLiveHeight
-        if (key) return 60
-        return 700
-      },
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key) => {
+      if (key === "rail:leading") return leadingLiveHeight
+      if (key) return 60
+      return 700
     })
 
     const control = createMockScrollBridgeControl()
-    let latestVirtualizer: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null = null
-
-    function LeadingHarness({ items }: { items: FlatItem[] }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) {
-          Object.defineProperty(node, "clientWidth", { configurable: true, get: () => 640 })
-          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 700 })
-        }
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        deferWarmScrollAttach: false,
-      })
-      useLayoutEffect(() => {
-        latestVirtualizer = virtualizer
-      }, [virtualizer])
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller">
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = items[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.kind === "leading" && item.hidden ? null : item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
-    }
+    let latestVirtualizer: VirtualizerInstance | null = null
+    const capture = (instance: VirtualizerInstance) => { latestVirtualizer = instance }
+    const setupScroller = (node: HTMLDivElement) => setFixedClientSize(node, 640, 700)
 
     const baseMessages = makeInitialItems(false).filter((item) => item.kind !== "leading")
-    const makeList = (leading: Extract<FlatItem, { kind: "leading" }>): FlatItem[] => [leading, ...baseMessages]
+    const renderLeading = (leading: Extract<FlatItem, { kind: "leading" }>) => (
+      <VirtualListHarness
+        items={[leading, ...baseMessages]}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        deferWarmScrollAttach={false}
+        setupScroller={setupScroller}
+        onVirtualizer={capture}
+      />
+    )
 
-    const view = render(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" })} />)
+    const view = render(renderLeading({ kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" }))
     try {
       expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(0)
       expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBeUndefined()
 
       leadingLiveHeight = 56
-      view.rerender(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", leadingState: "loading" })} />)
+      view.rerender(renderLeading({ kind: "leading", key: "rail:leading", leadingState: "loading" }))
       expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(56)
       expect(getCachedItemSize(scopeKey, "rail:leading:loading", 640)).toBe(56)
       expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBeUndefined()
 
       leadingLiveHeight = 150
-      view.rerender(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", leadingState: "hero" })} />)
+      view.rerender(renderLeading({ kind: "leading", key: "rail:leading", leadingState: "hero" }))
       expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(150)
       expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBe(150)
       expect(getCachedItemSize(scopeKey, "rail:leading:loading", 640)).toBe(56)
 
       leadingLiveHeight = 0
-      view.rerender(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" })} />)
+      view.rerender(renderLeading({ kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" }))
       expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(0)
     } finally {
       view.unmount()
-      if (prevOffsetDesc) {
-        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
-      }
+      restoreOffsetHeight()
     }
   })
 
@@ -1413,174 +1117,75 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     recordMeasuredItemSize(scopeKey, plainTailCacheKey, 64, 390)
 
     let liveTailHeight = 96
-    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get() {
-        const el = this as HTMLElement
-        const key = el.getAttribute("data-row-key")
-        if (key === tailKey) return liveTailHeight
-        if (key) return 64
-        return 700
-      },
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key) => {
+      if (key === tailKey) return liveTailHeight
+      if (key) return 64
+      return 700
     })
 
     const control = createMockScrollBridgeControl()
-    let latestVirtualizer: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null = null
-
-    function WarmMutationHarness({ items }: { items: FlatItem[] }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) {
-          Object.defineProperty(node, "clientWidth", { configurable: true, get: () => 390 })
-          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 700 })
-        }
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 32,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        deferWarmScrollAttach: false,
-      })
-      useLayoutEffect(() => {
-        latestVirtualizer = virtualizer
-      }, [virtualizer])
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller">
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((virtualRow) => {
-              const item = items[virtualRow.index]
-              if (!item) return null
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  data-row-key={item.key}
-                  ref={measureRowElement}
-                  className="absolute left-0 w-full"
-                >
-                  {item.key}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
-    }
+    let latestVirtualizer: VirtualizerInstance | null = null
+    const capture = (instance: VirtualizerInstance) => { latestVirtualizer = instance }
+    const setupScroller = (node: HTMLDivElement) => setFixedClientSize(node, 390, 700)
+    const mutatedMsg = (patch: Partial<Extract<FlatItem, { kind: "message" }>["m"]>, extra?: { paddingTop?: number }): FlatItem => ({
+      kind: "message",
+      key: tailKey,
+      ...extra,
+      m: { ...plainTailItem.m, ...patch },
+    })
 
     const mutations: Array<{ label: string; item: FlatItem; liveHeight: number }> = [
       {
         label: "thread added",
         liveHeight: 96,
-        item: {
-          kind: "message",
-          key: tailKey,
-          m: {
-            ...plainTailItem.m,
-            thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
-          },
-        },
+        item: mutatedMsg({ thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" } }),
       },
       {
         label: "reactions added",
         liveHeight: 128,
-        item: {
-          kind: "message",
-          key: tailKey,
-          m: {
-            ...plainTailItem.m,
-            reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["u1"] }],
-          },
-        },
+        item: mutatedMsg({ reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["u1"] }] }),
       },
       {
         label: "content edited",
         liveHeight: 142,
-        item: {
-          kind: "message",
-          key: tailKey,
-          m: {
-            ...plainTailItem.m,
-            content: "Expanded edited content\nLine 2\nLine 3",
-          },
-        },
+        item: mutatedMsg({ content: "Expanded edited content\nLine 2\nLine 3" }),
       },
       {
         label: "soft-deleted tombstone",
         liveHeight: 74,
-        item: {
-          kind: "message",
-          key: tailKey,
-          m: {
-            ...plainTailItem.m,
-            deletedAt: "2026-01-02T00:00:00Z",
-            thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
-          },
-        },
+        item: mutatedMsg({
+          deletedAt: "2026-01-02T00:00:00Z",
+          thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+        }),
       },
       {
         label: "grouped toggled",
         liveHeight: 52,
-        item: {
-          kind: "message",
-          key: tailKey,
-          paddingTop: 4,
-          m: {
-            ...plainTailItem.m,
-            grouped: true,
-          },
-        },
+        item: mutatedMsg({ grouped: true }, { paddingTop: 4 }),
       },
       {
         label: "embed unfurled",
         liveHeight: 224,
-        item: {
-          kind: "message",
-          key: tailKey,
-          m: {
-            ...plainTailItem.m,
-            embeds: [{ title: "Release Notes", image: { url: "https://example.com/release.png" } }],
-          },
-        },
+        item: mutatedMsg({ embeds: [{ title: "Release Notes", image: { url: "https://example.com/release.png" } }] }),
       },
       {
         label: "decision card answered",
         liveHeight: 164,
-        item: {
-          kind: "message",
-          key: tailKey,
-          m: {
-            ...plainTailItem.m,
-            type: "question",
-            decisionCard: {
-              kind: "decision_card",
-              version: 1,
-              assignees: [],
-              questions: [{ id: "q1", question: "Ship?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
-              respondedUserIds: ["u1"],
-            },
+        item: mutatedMsg({
+          type: "question",
+          decisionCard: {
+            kind: "decision_card",
+            version: 1,
+            assignees: [],
+            questions: [{ id: "q1", question: "Ship?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+            respondedUserIds: ["u1"],
           },
-        },
+        }),
       },
       {
         label: "fold expanded",
         liveHeight: 38,
-        item: {
-          kind: "private_event_fold",
-          key: tailKey,
-          groupId: "g1",
-          count: 4,
-          expanded: true,
-        },
+        item: { kind: "private_event_fold", key: tailKey, groupId: "g1", count: 4, expanded: true },
       },
     ]
 
@@ -1588,7 +1193,17 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       let prevKey = plainTailCacheKey
       for (const { label, item, liveHeight } of mutations) {
         liveTailHeight = liveHeight
-        const view = render(<WarmMutationHarness items={[item]} />)
+        const view = render(
+          <VirtualListHarness
+            items={[item]}
+            scopeKey={scopeKey}
+            tailPaddingEnd={32}
+            scrollBridgeControl={control}
+            deferWarmScrollAttach={false}
+            setupScroller={setupScroller}
+            onVirtualizer={capture}
+          />,
+        )
         try {
           expect(latestVirtualizer!.measurementsCache[0]?.size, label).toBe(liveHeight)
           const currentKey = resolveItemCacheKey(item)!
@@ -1602,134 +1217,61 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         }
       }
     } finally {
-      if (prevOffsetDesc) {
-        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
-      }
+      restoreOffsetHeight()
     }
   })
 
   it("seeds live multi-line tall tail arrivals without synchronous offsetHeight reads and settles to exact height via ResizeObserver", () => {
     const scopeKey = "test:live-tall-tail-arrival"
-    const initialItems: FlatItem[] = [
-      makeMessageItem("m-1", 1),
-      makeMessageItem("m-2", 2),
-    ]
+    const initialItems: FlatItem[] = [makeMessageItem("m-1", 1), makeMessageItem("m-2", 2)]
     const tallTailItem = makeMessageItem("m-tall-3", 3)
-    recordObservedScrollRect(scopeKey, 480, 640)
-    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(initialItems[0]!)!, 92, 480)
-    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(initialItems[1]!)!, 92, 480)
+    seedWarmScope(scopeKey, initialItems, 480, 640, 92, false)
 
     const offsetHeightReadsByIndex = new Map<number, number>()
-    const observedRows = new Map<HTMLElement, ResizeObserverCallback>()
-    const PrevRO = globalThis.ResizeObserver
-    class CapturingResizeObserver implements ResizeObserver {
-      private readonly cb: ResizeObserverCallback
-      constructor(cb: ResizeObserverCallback) { this.cb = cb }
-      observe(target: Element) { observedRows.set(target as HTMLElement, this.cb) }
-      unobserve(target: Element) { observedRows.delete(target as HTMLElement) }
-      disconnect() { observedRows.clear() }
-    }
-    globalThis.ResizeObserver = CapturingResizeObserver
-
     const control = createMockScrollBridgeControl()
-    const virtualizerBox: { current: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null } = { current: null }
+    let virtualizer: VirtualizerInstance | null = null
+    const capture = (instance: VirtualizerInstance) => { virtualizer = instance }
+    const onRowRef = makePerIndexOffsetHeightRef(offsetHeightReadsByIndex, (idx) => (idx === 2 ? 220 : 92))
+    const renderTail = (items: FlatItem[]) => (
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        deferWarmScrollAttach={false}
+        scrollerStyle={{ overflow: "auto", height: 640, width: 480 }}
+        onVirtualizer={capture}
+        onRowRef={onRowRef}
+      />
+    )
 
-    function LiveTailHarness({
-      items,
-      onVirtualizer,
-    }: {
-      items: FlatItem[]
-      onVirtualizer: (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => void
-    }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        deferWarmScrollAttach: false,
-      })
-      useLayoutEffect(() => {
-        onVirtualizer(virtualizer)
-      }, [onVirtualizer, virtualizer])
-      const bindContainer = useCallback((node: HTMLDivElement | null) => {
-        virtualizer.containerRef(node)
-      }, [virtualizer])
-      const bindRow = useCallback((node: HTMLElement | null) => {
-        if (node) {
-          const idx = Number(node.getAttribute("data-index"))
-          Object.defineProperty(node, "offsetHeight", {
-            configurable: true,
-            get() {
-              offsetHeightReadsByIndex.set(idx, (offsetHeightReadsByIndex.get(idx) ?? 0) + 1)
-              return idx === 2 ? 220 : 92
-            },
-          })
-        }
-        measureRowElement(node)
-      }, [measureRowElement])
-      const rows = virtualizer.getVirtualItems()
-      return (
-        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 640, width: 480 }}>
-          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
-            {rows.map((row) => (
-              <div key={row.key} data-index={row.index} ref={bindRow}>
-                {items[row.index]?.key}
-              </div>
-            ))}
-          </div>
-        </div>
-      )
-    }
+    const view = render(renderTail(initialItems))
+    offsetHeightReadsByIndex.clear()
+    vi.mocked(control.writeFencedScrollTop).mockClear()
 
-    const captureVirtualizer = (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => {
-      virtualizerBox.current = instance
-    }
+    view.rerender(renderTail([...initialItems, tallTailItem]))
+    // Zero synchronous offsetHeight forced layout read on newly appended tail row!
+    expect(offsetHeightReadsByIndex.get(2) ?? 0).toBe(0)
+    // Estimate must NOT pollute the height cache before ResizeObserver fires.
+    expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, resolveItemCacheKey(tallTailItem)!, 480)).toBeUndefined()
 
-    try {
-      const view = render(<LiveTailHarness items={initialItems} onVirtualizer={captureVirtualizer} />)
-      offsetHeightReadsByIndex.clear()
-      vi.mocked(control.writeFencedScrollTop).mockClear()
+    const tailNode = view.container.querySelector<HTMLElement>('[data-index="2"]')!
+    expect(tailNode).not.toBeNull()
+    const rowRo = findResizeObserver(tailNode)
+    expect(rowRo).toBeDefined()
 
-      view.rerender(<LiveTailHarness items={[...initialItems, tallTailItem]} onVirtualizer={captureVirtualizer} />)
-      // Zero synchronous offsetHeight forced layout read on newly appended tail row!
-      expect(offsetHeightReadsByIndex.get(2) ?? 0).toBe(0)
-      // Estimate must NOT pollute the height cache before ResizeObserver fires.
-      expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, resolveItemCacheKey(tallTailItem)!, 480)).toBeUndefined()
+    triggerResizeEntry(rowRo!, { target: tailNode, borderBoxSize: [{ blockSize: 220, inlineSize: 480 }] })
 
-      const tailNode = view.container.querySelector<HTMLElement>('[data-index="2"]')!
-      expect(tailNode).not.toBeNull()
-      const rowCb = observedRows.get(tailNode)
-      expect(rowCb).toBeDefined()
-
-      act(() => {
-        rowCb!(
-          [{ target: tailNode, borderBoxSize: [{ blockSize: 220, inlineSize: 480 }] } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        )
-      })
-
-      expect(virtualizerBox.current!.measurementsCache[2]?.size).toBe(220)
-      expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, resolveItemCacheKey(tallTailItem)!, 480)).toBe(220)
-      expect(control.writeFencedScrollTop).not.toHaveBeenCalled()
-      view.unmount()
-    } finally {
-      globalThis.ResizeObserver = PrevRO
-    }
+    expect(virtualizer!.measurementsCache[2]?.size).toBe(220)
+    expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, resolveItemCacheKey(tallTailItem)!, 480)).toBe(220)
+    expect(control.writeFencedScrollTop).not.toHaveBeenCalled()
+    view.unmount()
   })
 
   it("skips pin index map scans when no pins are active while still pinning requested message ids", () => {
     const scopeKey = JSON.stringify([null, "chan-pin-map-skip", null])
     const control = createMockScrollBridgeControl()
     let offscreenMessageIdReads = 0
-    const makeTrackedItems = (count: number): FlatItem[] => Array.from({ length: count }, (_, idx) => {
+    const initialItems: FlatItem[] = Array.from({ length: 40 }, (_, idx) => {
       const base = makeMessageItem(`m${idx}`, idx + 1)
       if (base.kind === "message" && idx >= 20 && idx < 38) {
         const originalId = base.m.id
@@ -1745,44 +1287,32 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       return base
     })
 
-    const initialItems = makeTrackedItems(40)
     let latestRows: number[] = []
+    const onRowsLayout = (rows: number[]) => { latestRows = rows }
+    const renderPins = (items: FlatItem[], pinnedMessageIds?: readonly string[]) => (
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        pinnedMessageIds={pinnedMessageIds}
+        scrollBridgeControl={control}
+        deferWarmScrollAttach={false}
+        scrollerStyle={{ overflow: "auto", height: 300, width: 480 }}
+        renderRows={false}
+        onRowsLayout={onRowsLayout}
+      />
+    )
 
-    function PinHarness({ items, pinnedMessageIds }: { items: FlatItem[]; pinnedMessageIds?: readonly string[] }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        pinnedMessageIds,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        deferWarmScrollAttach: false,
-      })
-      const rows = virtualizer.getVirtualItems().map((row) => row.index)
-      useLayoutEffect(() => {
-        latestRows = rows
-      }, [rows])
-      return <div ref={bindScroller} style={{ overflow: "auto", height: 300, width: 480 }} />
-    }
-
-    const view = render(<PinHarness items={initialItems} />)
+    const view = render(renderPins(initialItems))
     expect(latestRows).not.toContain(35)
 
     // With no active pins, appending a tail item performs 0 reads of off-screen message ids for pin maps.
     const nextItems = [...initialItems, makeMessageItem("m-tail-40", 41)]
     offscreenMessageIdReads = 0
-    view.rerender(<PinHarness items={nextItems} />)
+    view.rerender(renderPins(nextItems))
     expect(offscreenMessageIdReads).toBe(0)
 
     // Providing a far-away pinned message id builds the pin lookup and pins that index into virtual rows.
-    view.rerender(<PinHarness items={nextItems} pinnedMessageIds={["m35"]} />)
+    view.rerender(renderPins(nextItems, ["m35"]))
     expect(offscreenMessageIdReads).toBeGreaterThan(0)
     expect(latestRows).toContain(35)
     view.unmount()
@@ -1790,131 +1320,94 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
   it("progressively expands compactOverscan across initial animation frames without changing total height", () => {
     const scopeKey = "test:compact-initial-window"
-    const items: FlatItem[] = Array.from({ length: 30 }, (_, i) => makeMessageItem(`cmp-${i}`, i + 1))
-    for (const item of items) {
-      rowHeightByKey.set(item.key, 60)
-      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 60, 480)
-    }
-    recordObservedScrollRect(scopeKey, 480, 600)
+    const items = makeMessageItems("cmp", 30)
+    seedWarmScope(scopeKey, items, 480, 600, 60)
 
-    const rafCallbacks: FrameRequestCallback[] = []
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    })
-    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
-    const control = createMockScrollBridgeControl()
+    const raf = installMockRaf()
     let latestRows: number[] = []
     let latestTotalSize = 0
 
-    function CompactHarness() {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) installScrollerMetrics(node)
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: HEIGHT_CACHE,
-        scrollBridgeControl: control,
-        compactOverscan: true,
-        deferWarmScrollAttach: false,
-      })
-      const rows = virtualizer.getVirtualItems().map((row) => row.index)
-      const totalSize = virtualizer.getTotalSize()
-      useLayoutEffect(() => {
-        latestRows = rows
-        latestTotalSize = totalSize
-      }, [rows, totalSize])
-      return <div ref={bindScroller} style={{ overflow: "auto", height: 600, width: 480 }} />
-    }
-
     try {
-      const view = render(<CompactHarness />)
+      const view = render(
+        <VirtualListHarness
+          items={items}
+          scopeKey={scopeKey}
+          scrollBridgeControl={createMockScrollBridgeControl()}
+          compactOverscan
+          deferWarmScrollAttach={false}
+          scrollerStyle={{ overflow: "auto", height: 600, width: 480 }}
+          renderRows={false}
+          onRowsLayout={(rows, totalSize) => {
+            latestRows = rows
+            latestTotalSize = totalSize
+          }}
+        />,
+      )
       // Frame 0: total height stays exact (30 * 60 = 1800) while materialized rows stay bounded to 2 tail rows.
       expect(latestTotalSize).toBe(1800)
       expect(latestRows.length).toBeLessThanOrEqual(2)
       expect(latestRows).toContain(29)
 
       // Frame 1 steps upward (up to 6 rows) without changing totalSize.
-      act(() => {
-        rafCallbacks.shift()?.(16)
-      })
+      raf.flushNext(16)
       expect(latestTotalSize).toBe(1800)
       expect(latestRows.length).toBeGreaterThan(2)
       expect(latestRows.length).toBeLessThanOrEqual(6)
 
       // Frame 2 expands to full viewport + compact overscan without changing totalSize.
-      act(() => {
-        while (rafCallbacks.length > 0) {
-          rafCallbacks.shift()?.(32)
-        }
-      })
+      raf.drainAll(32)
       expect(latestTotalSize).toBe(1800)
       expect(latestRows.length).toBeGreaterThan(6)
       expect(latestRows).toContain(29)
       view.unmount()
     } finally {
-      rafSpy.mockRestore()
-      cancelSpy.mockRestore()
+      raf.restore()
     }
   })
 
   it("recomputes warm-tail eligibility per scopeKey and does not truncate jump-target channel B to 5 rows on frame 0", () => {
     const scopeA = "test:warm-switch-a"
     const scopeB = "test:warm-switch-b-jump"
-    const itemsA: FlatItem[] = Array.from({ length: 20 }, (_, i) => makeMessageItem(`a-${i}`, 60))
-    const itemsB: FlatItem[] = Array.from({ length: 20 }, (_, i) => makeMessageItem(`b-${i}`, 60))
-    const adapter: Parameters<typeof useMessageListVirtualizer>[0]["heightCache"] = {
+    const itemsA = makeMessageItems("a", 20, 60)
+    const itemsB = makeMessageItems("b", 20, 60)
+    const adapter: HeightCacheAdapter = {
       normalizeViewportWidthBucket: () => 640,
       recordMeasuredItemSize: () => {},
       resolveItemSize: () => 60,
       getCachedItemSize: () => 60,
       getInitialObservedScrollRect: () => ({ width: 640, height: 600, exact: true }),
     }
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
-    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    const raf = installMockRaf()
+    const control = createMockScrollBridgeControl()
     let latestRows: number[] = []
-    function SwitchHarness({ scopeKey, items, hasTarget }: { scopeKey: string; items: FlatItem[]; hasTarget: boolean }) {
-      const scrollerRef = useRef<HTMLDivElement | null>(null)
-      const bindScroller = useCallback((node: HTMLDivElement | null) => {
-        if (node) {
-          Object.defineProperty(node, "clientWidth", { configurable: true, get: () => 640 })
-          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 600 })
-        }
-        scrollerRef.current = node
-      }, [])
-      const getScrollElement = useCallback(() => scrollerRef.current, [])
-      const { virtualizer } = useMessageListVirtualizer({
-        getScrollElement,
-        items,
-        scopeKey,
-        tailPaddingEnd: 0,
-        heightCache: adapter,
-        scrollBridgeControl: createMockScrollBridgeControl(),
-        hasInitialPositionTarget: hasTarget,
-        deferWarmScrollAttach: false,
-      })
-      const rows = virtualizer.getVirtualItems().map((row) => row.index)
-      useLayoutEffect(() => { latestRows = rows }, [rows])
-      return <div ref={bindScroller} style={{ overflow: "auto", height: 600, width: 640 }} />
-    }
+    const setupScroller = (node: HTMLDivElement) => setFixedClientSize(node, 640, 600)
+    const onRowsLayout = (rows: number[]) => { latestRows = rows }
+    const renderSwitch = (scopeKey: string, items: FlatItem[], hasTarget: boolean) => (
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        heightCache={adapter}
+        scrollBridgeControl={control}
+        hasInitialPositionTarget={hasTarget}
+        deferWarmScrollAttach={false}
+        setupScroller={setupScroller}
+        scrollerStyle={{ overflow: "auto", height: 600, width: 640 }}
+        renderRows={false}
+        onRowsLayout={onRowsLayout}
+      />
+    )
+
     try {
-      const view = render(<SwitchHarness scopeKey={scopeA} items={itemsA} hasTarget={false} />)
+      const view = render(renderSwitch(scopeA, itemsA, false))
       // Frame 0 on warm tail channel A caps to 5 rows.
       expect(latestRows.length).toBeLessThanOrEqual(5)
 
       // Switching to jump-target channel B must NOT truncate frame 0 to 5 rows.
-      view.rerender(<SwitchHarness scopeKey={scopeB} items={itemsB} hasTarget />)
+      view.rerender(renderSwitch(scopeB, itemsB, true))
       expect(latestRows.length).toBeGreaterThan(5)
       view.unmount()
     } finally {
-      rafSpy.mockRestore()
-      cancelSpy.mockRestore()
+      raf.restore()
     }
   })
 })

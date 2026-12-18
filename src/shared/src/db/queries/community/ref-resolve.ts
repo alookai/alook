@@ -80,29 +80,24 @@ export async function resolveServerRefTargetForMember(
       }
     | undefined;
 
-  if (lookupThreadSeq !== null) {
-    const rootMsg = alias(communityMessage, "ref_root_msg");
-    const threadCh = aliasedTable(communityChannel, "ref_thread_ch");
-    [row] = await db
-      .select({
-        serverId: communityServer.id,
-        serverName: communityServer.name,
-        serverDiscriminator: communityServer.discriminator,
-        memberRole: communityServerMember.role,
-        userFoundId: selfUser.id,
-        userIsBot: selfUser.isBot,
-        ownerHideMyBots: botOwnerMember.hideMyBots,
-        channelId: communityChannel.id,
-        channelName: communityChannel.name,
-        channelParentId: communityChannel.parentChannelId,
-        botDefaultPermission: communityChannel.botDefaultPermission,
-        permNoneId: permNone.id,
-        permPosterId: permPoster.id,
-        permReadId: permRead.id,
-        rootMessageId: rootMsg.id,
-        threadChannelId: threadCh.id,
-      })
-      .from(communityServer)
+  const baseSelect = {
+    serverId: communityServer.id,
+    serverName: communityServer.name,
+    serverDiscriminator: communityServer.discriminator,
+    memberRole: communityServerMember.role,
+    userFoundId: selfUser.id,
+    userIsBot: selfUser.isBot,
+    ownerHideMyBots: botOwnerMember.hideMyBots,
+    channelId: communityChannel.id,
+    channelName: communityChannel.name,
+    channelParentId: communityChannel.parentChannelId,
+    botDefaultPermission: communityChannel.botDefaultPermission,
+    permNoneId: permNone.id,
+    permPosterId: permPoster.id,
+    permReadId: permRead.id,
+  };
+  const applyBaseJoins = <T extends { innerJoin: any; leftJoin: any }>(q: T): T =>
+    q
       .innerJoin(
         communityServerMember,
         and(
@@ -149,7 +144,25 @@ export async function resolveServerRefTargetForMember(
           eq(permRead.userId, userId),
           eq(permRead.relation, "perm_read"),
         ),
-      )
+      );
+  const serverWhere = and(
+    sql`${communityServer.name} COLLATE NOCASE = ${handle.name}`,
+    eq(communityServer.discriminator, handle.discriminator),
+  );
+
+  if (lookupThreadSeq !== null) {
+    const rootMsg = alias(communityMessage, "ref_root_msg");
+    const threadCh = aliasedTable(communityChannel, "ref_thread_ch");
+    [row] = await applyBaseJoins(
+      db
+        .select({
+          ...baseSelect,
+          rootMessageId: rootMsg.id,
+          threadChannelId: threadCh.id,
+        })
+        .from(communityServer)
+        .$dynamic(),
+    )
       .leftJoin(
         rootMsg,
         and(
@@ -164,85 +177,13 @@ export async function resolveServerRefTargetForMember(
           eq(threadCh.parentMessageId, rootMsg.id),
         ),
       )
-      .where(
-        and(
-          sql`${communityServer.name} COLLATE NOCASE = ${handle.name}`,
-          eq(communityServer.discriminator, handle.discriminator),
-        ),
-      )
+      .where(serverWhere)
       .limit(1);
   } else {
-    const [baseRow] = await db
-      .select({
-        serverId: communityServer.id,
-        serverName: communityServer.name,
-        serverDiscriminator: communityServer.discriminator,
-        memberRole: communityServerMember.role,
-        userFoundId: selfUser.id,
-        userIsBot: selfUser.isBot,
-        ownerHideMyBots: botOwnerMember.hideMyBots,
-        channelId: communityChannel.id,
-        channelName: communityChannel.name,
-        channelParentId: communityChannel.parentChannelId,
-        botDefaultPermission: communityChannel.botDefaultPermission,
-        permNoneId: permNone.id,
-        permPosterId: permPoster.id,
-        permReadId: permRead.id,
-      })
-      .from(communityServer)
-      .innerJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityServer.id),
-          eq(communityServerMember.userId, userId),
-        ),
-      )
-      .leftJoin(selfUser, eq(selfUser.id, userId))
-      .leftJoin(
-        botOwnerMember,
-        and(
-          eq(botOwnerMember.serverId, communityServer.id),
-          eq(botOwnerMember.userId, selfUser.ownerUserId),
-        ),
-      )
-      .leftJoin(
-        communityChannel,
-        and(
-          eq(communityChannel.serverId, communityServer.id),
-          eq(communityChannel.name, input.channelName),
-          isNull(communityChannel.parentChannelId),
-        ),
-      )
-      .leftJoin(
-        permNone,
-        and(
-          eq(permNone.channelId, communityChannel.id),
-          eq(permNone.userId, userId),
-          eq(permNone.relation, "perm_none"),
-        ),
-      )
-      .leftJoin(
-        permPoster,
-        and(
-          eq(permPoster.channelId, communityChannel.id),
-          eq(permPoster.userId, userId),
-          eq(permPoster.relation, "poster"),
-        ),
-      )
-      .leftJoin(
-        permRead,
-        and(
-          eq(permRead.channelId, communityChannel.id),
-          eq(permRead.userId, userId),
-          eq(permRead.relation, "perm_read"),
-        ),
-      )
-      .where(
-        and(
-          sql`${communityServer.name} COLLATE NOCASE = ${handle.name}`,
-          eq(communityServer.discriminator, handle.discriminator),
-        ),
-      )
+    const [baseRow] = await applyBaseJoins(
+      db.select(baseSelect).from(communityServer).$dynamic(),
+    )
+      .where(serverWhere)
       .limit(1);
     row = baseRow
       ? { ...baseRow, rootMessageId: null, threadChannelId: null }

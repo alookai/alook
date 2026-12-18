@@ -98,6 +98,63 @@ function summarizeImMessage(text: string, mediaNames: readonly string[]): string
   return `${base.slice(0, BOT_WEBHOOK_SUMMARY_MAX_LENGTH - 1)}…`
 }
 
+async function decryptMatchingImCreds(env: ApiEnv, webhook: StoredBotWebhook, platform: string) {
+  const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
+  const credsMatch =
+    creds !== null &&
+    (creds.platform === platform ||
+      (creds.platform === "feishu" && isFeishuFamilyProvider(platform)))
+  return credsMatch ? creds : null
+}
+
+function recordWebhookDelivery(
+  db: Database,
+  webhook: StoredBotWebhook,
+  fields: Omit<
+    Parameters<typeof queries.communityBotWebhook.createBotWebhookDelivery>[1],
+    "webhookId" | "ownerUserId" | "botUserId"
+  >,
+) {
+  return queries.communityBotWebhook.createBotWebhookDelivery(db, {
+    webhookId: webhook.id,
+    ownerUserId: webhook.ownerUserId,
+    botUserId: webhook.botUserId,
+    ...fields,
+  })
+}
+
+async function handleImUrlVerification(
+  db: Database,
+  webhook: StoredBotWebhook,
+  verifiedField: "feishuVerifiedAtMs" | "slackVerifiedAtMs",
+  brandLabel: string,
+  challenge: string,
+): Promise<Response> {
+  const nowMs = Date.now()
+  await queries.communityBotWebhook.updateBotWebhook(
+    db,
+    webhook.ownerUserId,
+    webhook.botUserId,
+    webhook.id,
+    {
+      config: { ...webhook.config, [verifiedField]: nowMs },
+      hasConfig: true,
+      nowMs,
+    },
+  )
+  await recordWebhookDelivery(db, webhook, {
+    externalDeliveryId: null,
+    direction: "inbound",
+    eventType: "url_verification",
+    summary: `${brandLabel} URL verification connected`,
+    promptText: "",
+    status: "dispatched",
+    lastError: null,
+    nowMs,
+  })
+  return jsonResponse({ challenge })
+}
+
 async function ingestCloudImAttachments(
   db: Database,
   env: ApiEnv,
@@ -105,31 +162,22 @@ async function ingestCloudImAttachments(
   msg: ApiParsedInboundImMessage,
 ): Promise<BotImAttachmentRef[]> {
   if (msg.media.length === 0 || !env.COMMUNITY_MEDIA) return []
-  const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
-  const credsMatch =
-    creds !== null &&
-    (creds.platform === msg.platform ||
-      (creds.platform === "feishu" && isFeishuFamilyProvider(msg.platform)))
-  if (!credsMatch) return []
+  const creds = await decryptMatchingImCreds(env, webhook, msg.platform)
+  if (!creds) return []
 
   const stored: BotImAttachmentRef[] = []
   for (const item of msg.media.slice(0, BOT_IM_MAX_ATTACHMENTS)) {
     if (item.size !== null && item.size > MAX_ATTACHMENT_SIZE_BYTES) continue
     try {
-      let bytes: Uint8Array | null = null
       let filename = item.filename
       let contentType = item.contentType
+      let dl: { ok: true; bytes: Uint8Array; filename?: string | null; contentType?: string | null } | { ok: false } | null = null
 
       if (item.platform === "telegram" && creds.platform === "telegram") {
-        const dl = await downloadTelegramMedia(creds.botToken, item.fileId, MAX_ATTACHMENT_SIZE_BYTES)
-        if (!dl.ok) continue
-        bytes = dl.bytes
-        if (dl.filename && filename === "photo.jpg") filename = dl.filename
-        if (dl.contentType && contentType === "application/octet-stream") {
-          contentType = dl.contentType.split(";")[0]?.trim() || contentType
-        }
+        dl = await downloadTelegramMedia(creds.botToken, item.fileId, MAX_ATTACHMENT_SIZE_BYTES)
+        if (dl.ok && dl.filename && filename === "photo.jpg") filename = dl.filename
       } else if (item.platform === "feishu" && creds.platform === "feishu") {
-        const dl = await downloadFeishuMedia(
+        dl = await downloadFeishuMedia(
           env,
           webhook.id,
           resolveFeishuRegion(webhook.provider, webhook.config.region),
@@ -140,24 +188,17 @@ async function ingestCloudImAttachments(
           item.resourceType,
           MAX_ATTACHMENT_SIZE_BYTES,
         )
-        if (!dl.ok) continue
-        bytes = dl.bytes
-        if (dl.contentType && contentType === "application/octet-stream") {
-          contentType = dl.contentType.split(";")[0]?.trim() || contentType
-        }
       } else if (item.platform === "slack" && creds.platform === "slack") {
-        const dl = await downloadSlackMedia(creds.botToken, item.downloadUrl, MAX_ATTACHMENT_SIZE_BYTES)
-        if (!dl.ok) continue
-        bytes = dl.bytes
-        if (dl.contentType && contentType === "application/octet-stream") {
-          contentType = dl.contentType.split(";")[0]?.trim() || contentType
-        }
+        dl = await downloadSlackMedia(creds.botToken, item.downloadUrl, MAX_ATTACHMENT_SIZE_BYTES)
       }
 
-      if (!bytes) continue
+      if (!dl?.ok) continue
+      if (dl.contentType && contentType === "application/octet-stream") {
+        contentType = dl.contentType.split(";")[0]?.trim() || contentType
+      }
       const saved = await storeBotInboundAttachment(db, env, {
         uploaderId: webhook.botUserId,
-        bytes,
+        bytes: dl.bytes,
         filename,
         contentType,
       })
@@ -181,12 +222,8 @@ async function sendImPairingConfirmation(
   webhook: StoredBotWebhook,
   msg: ApiParsedInboundImMessage,
 ): Promise<void> {
-  const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
-  const credsMatch =
-    creds !== null &&
-    (creds.platform === msg.platform ||
-      (creds.platform === "feishu" && isFeishuFamilyProvider(msg.platform)))
-  if (!credsMatch) return
+  const creds = await decryptMatchingImCreds(env, webhook, msg.platform)
+  if (!creds) return
   const replyText = "Connected to Alook! You're verified and can chat with this bot now."
   if (creds.platform === "telegram" && msg.replyTarget.platform === "telegram") {
     await sendTelegramMessage(creds.botToken, msg.replyTarget, replyText)
@@ -252,16 +289,17 @@ async function handleCloudImInbound(
     msg.media.slice(0, BOT_IM_MAX_ATTACHMENTS).map((m) => m.filename),
   )
 
+  const imDeliveryBase = {
+    direction: "inbound" as const,
+    senderId: msg.senderId,
+    senderLabel: msg.senderLabel,
+    chatLabel,
+  }
+
   if (msg.chatType === "group" && webhook.config.requireMentionInGroups && !msg.mentioned) {
-    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-      webhookId: webhook.id,
-      ownerUserId: webhook.ownerUserId,
-      botUserId: webhook.botUserId,
+    await recordWebhookDelivery(db, webhook, {
+      ...imDeliveryBase,
       externalDeliveryId: null,
-      direction: "inbound",
-      senderId: msg.senderId,
-      senderLabel: msg.senderLabel,
-      chatLabel,
       eventType: "im.message",
       summary,
       promptText: "",
@@ -299,15 +337,9 @@ async function handleCloudImInbound(
           nowMs,
         },
       )
-      await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-        webhookId: webhook.id,
-        ownerUserId: webhook.ownerUserId,
-        botUserId: webhook.botUserId,
+      await recordWebhookDelivery(db, webhook, {
+        ...imDeliveryBase,
         externalDeliveryId: msg.externalDeliveryId,
-        direction: "inbound",
-        senderId: msg.senderId,
-        senderLabel: msg.senderLabel,
-        chatLabel,
         eventType: "im.paired",
         summary: `Paired ${msg.senderLabel}`,
         promptText: "",
@@ -323,15 +355,9 @@ async function handleCloudImInbound(
       return jsonResponse({ ok: true, paired: true, senderId: msg.senderId })
     }
 
-    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-      webhookId: webhook.id,
-      ownerUserId: webhook.ownerUserId,
-      botUserId: webhook.botUserId,
+    await recordWebhookDelivery(db, webhook, {
+      ...imDeliveryBase,
       externalDeliveryId: msg.externalDeliveryId,
-      direction: "inbound",
-      senderId: msg.senderId,
-      senderLabel: msg.senderLabel,
-      chatLabel,
       eventType: "im.message",
       summary,
       promptText: "",
@@ -343,15 +369,9 @@ async function handleCloudImInbound(
   }
 
   if (!isImSenderAllowed(webhook.config, msg.senderId, msg.senderUsername)) {
-    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-      webhookId: webhook.id,
-      ownerUserId: webhook.ownerUserId,
-      botUserId: webhook.botUserId,
+    await recordWebhookDelivery(db, webhook, {
+      ...imDeliveryBase,
       externalDeliveryId: msg.externalDeliveryId,
-      direction: "inbound",
-      senderId: msg.senderId,
-      senderLabel: msg.senderLabel,
-      chatLabel,
       eventType: "im.message",
       summary,
       promptText: "",
@@ -379,16 +399,10 @@ async function handleCloudImInbound(
   })
 
   const deliveryId = `whd_${nanoid(16)}`
-  const { inserted, delivery } = await queries.communityBotWebhook.createBotWebhookDelivery(db, {
+  const { inserted, delivery } = await recordWebhookDelivery(db, webhook, {
+    ...imDeliveryBase,
     id: deliveryId,
-    webhookId: webhook.id,
-    ownerUserId: webhook.ownerUserId,
-    botUserId: webhook.botUserId,
     externalDeliveryId: msg.externalDeliveryId,
-    direction: "inbound",
-    senderId: msg.senderId,
-    senderLabel: msg.senderLabel,
-    chatLabel,
     eventType: "im.message",
     summary,
     promptText,
@@ -543,32 +557,7 @@ export async function ingestBotWebhook(
       )
     }
     if (inbound.kind === "url_verification") {
-      const nowMs = Date.now()
-      await queries.communityBotWebhook.updateBotWebhook(
-        db,
-        webhook.ownerUserId,
-        webhook.botUserId,
-        webhook.id,
-        {
-          config: { ...webhook.config, feishuVerifiedAtMs: nowMs },
-          hasConfig: true,
-          nowMs,
-        },
-      )
-      await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-        webhookId: webhook.id,
-        ownerUserId: webhook.ownerUserId,
-        botUserId: webhook.botUserId,
-        externalDeliveryId: null,
-        direction: "inbound",
-        eventType: "url_verification",
-        summary: `${brandLabel} URL verification connected`,
-        promptText: "",
-        status: "dispatched",
-        lastError: null,
-        nowMs,
-      })
-      return jsonResponse({ challenge: inbound.challenge })
+      return handleImUrlVerification(db, webhook, "feishuVerifiedAtMs", brandLabel, inbound.challenge)
     }
     if (inbound.kind === "ignore") {
       return jsonResponse({ ok: true, ignored: inbound.reason })
@@ -604,32 +593,7 @@ export async function ingestBotWebhook(
 
     const inbound = parseSlackInboundImEvent(parsed.value)
     if (inbound.kind === "url_verification") {
-      const nowMs = Date.now()
-      await queries.communityBotWebhook.updateBotWebhook(
-        db,
-        webhook.ownerUserId,
-        webhook.botUserId,
-        webhook.id,
-        {
-          config: { ...webhook.config, slackVerifiedAtMs: nowMs },
-          hasConfig: true,
-          nowMs,
-        },
-      )
-      await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-        webhookId: webhook.id,
-        ownerUserId: webhook.ownerUserId,
-        botUserId: webhook.botUserId,
-        externalDeliveryId: null,
-        direction: "inbound",
-        eventType: "url_verification",
-        summary: "Slack URL verification connected",
-        promptText: "",
-        status: "dispatched",
-        lastError: null,
-        nowMs,
-      })
-      return jsonResponse({ challenge: inbound.challenge })
+      return handleImUrlVerification(db, webhook, "slackVerifiedAtMs", "Slack", inbound.challenge)
     }
     if (inbound.kind === "ignore") {
       return jsonResponse({ ok: true, ignored: inbound.reason })
@@ -641,16 +605,23 @@ export async function ingestBotWebhook(
   let externalDeliveryId: string | null = null
   let parsedPayload: unknown = undefined
 
+  const parseSignedJson = async (
+    verify: (secret: string) => boolean | Promise<boolean>,
+    invalidError = "invalid webhook signature",
+  ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> => {
+    if (!signingSecret) return { ok: false, response: errorResponse("webhook secret unavailable", 503) }
+    if (!(await verify(signingSecret))) return { ok: false, response: errorResponse(invalidError, 401) }
+    const parsed = parseJsonBody(bodyResult.text)
+    if (!parsed.ok) return { ok: false, response: errorResponse("invalid JSON payload", 400) }
+    return parsed
+  }
+
   switch (meta.protocol) {
     case "github": {
       if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
-      const valid = await verifyGitHubWebhookSignature(
-        bodyResult.bytes,
-        req.headers.get("x-hub-signature-256"),
-        signingSecret,
-      )
-      if (!valid) return errorResponse("invalid webhook signature", 401)
-
+      if (!(await verifyGitHubWebhookSignature(bodyResult.bytes, req.headers.get("x-hub-signature-256"), signingSecret))) {
+        return errorResponse("invalid webhook signature", 401)
+      }
       const ghEvent = (req.headers.get("x-github-event") ?? "").trim().toLowerCase()
       if (!ghEvent) return errorResponse("missing X-GitHub-Event header", 400)
       externalDeliveryId = req.headers.get("x-github-delivery")?.trim() || null
@@ -665,10 +636,7 @@ export async function ingestBotWebhook(
 
       formatted = formatGitHubWebhookEvent(ghEvent, parsed.value)
       if (ghEvent === "ping") {
-        await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-          webhookId: webhook.id,
-          ownerUserId: webhook.ownerUserId,
-          botUserId: webhook.botUserId,
+        await recordWebhookDelivery(db, webhook, {
           externalDeliveryId,
           eventType: "ping",
           summary: formatted.summary,
@@ -682,16 +650,10 @@ export async function ingestBotWebhook(
     }
 
     case "linear": {
-      if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
-      const valid = await verifyLinearWebhookSignature(
-        bodyResult.bytes,
-        req.headers.get("linear-signature"),
-        signingSecret,
+      const parsed = await parseSignedJson((s) =>
+        verifyLinearWebhookSignature(bodyResult.bytes, req.headers.get("linear-signature"), s),
       )
-      if (!valid) return errorResponse("invalid webhook signature", 401)
-
-      const parsed = parseJsonBody(bodyResult.text)
-      if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
       externalDeliveryId = req.headers.get("linear-delivery")?.trim() || null
       formatted = formatLinearWebhookEvent(req.headers.get("linear-event"), parsed.value)
@@ -699,16 +661,10 @@ export async function ingestBotWebhook(
     }
 
     case "sentry": {
-      if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
-      const valid = await verifySentryWebhookSignature(
-        bodyResult.bytes,
-        req.headers.get("sentry-hook-signature"),
-        signingSecret,
+      const parsed = await parseSignedJson((s) =>
+        verifySentryWebhookSignature(bodyResult.bytes, req.headers.get("sentry-hook-signature"), s),
       )
-      if (!valid) return errorResponse("invalid webhook signature", 401)
-
-      const parsed = parseJsonBody(bodyResult.text)
-      if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
       externalDeliveryId = req.headers.get("request-id")?.trim() || null
       formatted = formatSentryWebhookEvent(req.headers.get("sentry-hook-resource"), parsed.value)
@@ -716,16 +672,10 @@ export async function ingestBotWebhook(
     }
 
     case "stripe": {
-      if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
-      const valid = await verifyStripeWebhookSignature(
-        bodyResult.text,
-        req.headers.get("stripe-signature"),
-        signingSecret,
+      const parsed = await parseSignedJson((s) =>
+        verifyStripeWebhookSignature(bodyResult.text, req.headers.get("stripe-signature"), s),
       )
-      if (!valid) return errorResponse("invalid webhook signature", 401)
-
-      const parsed = parseJsonBody(bodyResult.text)
-      if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
       externalDeliveryId = getStringField(parsed.value, "id")
       formatted = formatStripeWebhookEvent(parsed.value)
@@ -733,16 +683,10 @@ export async function ingestBotWebhook(
     }
 
     case "vercel": {
-      if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
-      const valid = await verifyVercelWebhookSignature(
-        bodyResult.bytes,
-        req.headers.get("x-vercel-signature"),
-        signingSecret,
+      const parsed = await parseSignedJson((s) =>
+        verifyVercelWebhookSignature(bodyResult.bytes, req.headers.get("x-vercel-signature"), s),
       )
-      if (!valid) return errorResponse("invalid webhook signature", 401)
-
-      const parsed = parseJsonBody(bodyResult.text)
-      if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
       externalDeliveryId = getStringField(parsed.value, "id")
       formatted = formatVercelWebhookEvent(parsed.value)
@@ -750,12 +694,11 @@ export async function ingestBotWebhook(
     }
 
     case "gitlab": {
-      if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
-      const valid = verifyGitLabWebhookToken(req.headers.get("x-gitlab-token"), signingSecret)
-      if (!valid) return errorResponse("invalid webhook token", 401)
-
-      const parsed = parseJsonBody(bodyResult.text)
-      if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      const parsed = await parseSignedJson(
+        (s) => verifyGitLabWebhookToken(req.headers.get("x-gitlab-token"), s),
+        "invalid webhook token",
+      )
+      if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
       externalDeliveryId =
         req.headers.get("x-gitlab-event-uuid")?.trim() ||
@@ -766,15 +709,13 @@ export async function ingestBotWebhook(
     }
 
     case "standard_webhooks": {
-      if (!signingSecret) return errorResponse("webhook secret unavailable", 503)
       const msgId = req.headers.get("webhook-id") ?? req.headers.get("svix-id")
       const ts = req.headers.get("webhook-timestamp") ?? req.headers.get("svix-timestamp")
       const sig = req.headers.get("webhook-signature") ?? req.headers.get("svix-signature")
-      const valid = await verifyStandardWebhookSignature(bodyResult.text, msgId, ts, sig, signingSecret)
-      if (!valid) return errorResponse("invalid webhook signature", 401)
-
-      const parsed = parseJsonBody(bodyResult.text)
-      if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
+      const parsed = await parseSignedJson((s) =>
+        verifyStandardWebhookSignature(bodyResult.text, msgId, ts, sig, s),
+      )
+      if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
       externalDeliveryId = msgId?.trim() || null
       formatted = formatStandardWebhookEvent(meta.label, parsed.value)
@@ -812,34 +753,21 @@ export async function ingestBotWebhook(
       return errorResponse("unsupported webhook provider", 400)
   }
 
-  if (!matchesWebhookEventFilter(formatted.eventType, webhook.eventFilter)) {
-    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-      webhookId: webhook.id,
-      ownerUserId: webhook.ownerUserId,
-      botUserId: webhook.botUserId,
+  const filterReason = !matchesWebhookEventFilter(formatted.eventType, webhook.eventFilter)
+    ? "event_filtered"
+    : !matchesWebhookPayloadFilter(parsedPayload, webhook.payloadFilter)
+      ? "payload_filtered"
+      : null
+  if (filterReason) {
+    await recordWebhookDelivery(db, webhook, {
       externalDeliveryId,
       eventType: formatted.eventType,
       summary: formatted.summary,
       promptText: "",
       status: "ignored",
-      lastError: "event_filtered",
+      lastError: filterReason,
     })
-    return jsonResponse({ ok: true, ignored: "event_filtered" })
-  }
-
-  if (!matchesWebhookPayloadFilter(parsedPayload, webhook.payloadFilter)) {
-    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
-      webhookId: webhook.id,
-      ownerUserId: webhook.ownerUserId,
-      botUserId: webhook.botUserId,
-      externalDeliveryId,
-      eventType: formatted.eventType,
-      summary: formatted.summary,
-      promptText: "",
-      status: "ignored",
-      lastError: "payload_filtered",
-    })
-    return jsonResponse({ ok: true, ignored: "payload_filtered" })
+    return jsonResponse({ ok: true, ignored: filterReason })
   }
 
   if (webhook.coalesce) {
@@ -875,11 +803,8 @@ export async function ingestBotWebhook(
     payloadText: formatted.payloadText,
   })
 
-  const { inserted, delivery } = await queries.communityBotWebhook.createBotWebhookDelivery(db, {
+  const { inserted, delivery } = await recordWebhookDelivery(db, webhook, {
     id: deliveryId,
-    webhookId: webhook.id,
-    ownerUserId: webhook.ownerUserId,
-    botUserId: webhook.botUserId,
     externalDeliveryId,
     eventType: formatted.eventType,
     summary: formatted.summary,

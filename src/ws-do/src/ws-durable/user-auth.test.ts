@@ -1,41 +1,108 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { makeD1Error } from "@alook/shared/db/resilience-testing"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  decodeCommunityBrowserEventBatch,
   deriveCommunityDeliveryOperationId,
   prepareCommunityDeliveryEvents,
-  decodeCommunityBrowserEventBatch,
   utf8ByteLength,
 } from "@alook/shared"
-import { createMockWebSocket } from "../__mocks__/cf"
-import { handleUpgrade } from "../routes/upgrade"
-import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createMockWebSocket, type MockWebSocket } from "../__mocks__/cf"
 import type { CommunityDeliveryReceipt } from "../community-delivery-receipt"
-import { COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES, MAX_OWNED_BOT_RUNTIME_ENTRIES } from "./internal"
+import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import {
   CFResponse,
   WebSocketDurableObject,
   cleanupHarness,
+  createAuthUserSocket,
   createDO,
+  createUserSocket,
   flushAsyncWork,
   mockCreateDb,
   mockEncodeCommunityBrowserEventBatchForContract,
   mockGetChannelForMember,
-  mockListReadableChannelsForUser,
-  mockListRunningWorkThreadsForOwner,
   mockGetCoMemberUserIds,
   mockGetFriendUserIds,
   mockGetValidSession,
-  mockGetValidSessionWithIdentity,
   mockGetValidSessionByIdForUser,
+  mockGetValidSessionWithIdentity,
+  mockListReadableChannelsForUser,
+  mockListRunningWorkThreadsForOwner,
   mockLogWarn,
   mockStubFetch,
   mockUpdateProfile,
   mockWithD1Retry,
+  postCommunityBroadcast,
+  readSentFrames,
   resetHarness,
-  createUserSocket,
+  sendWsJson,
 } from "./test-harness"
+import { handleUpgrade } from "../routes/upgrade"
+import { COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES, MAX_OWNED_BOT_RUNTIME_ENTRIES } from "./internal"
 import { BOT_RUNTIME_RESYNC_COOLDOWN_MS, OWNED_BOT_RUNTIME_KEY } from "./owned-bot-runtime"
+
+type Durable = InstanceType<typeof WebSocketDurableObject>
+
+const ANA_IDENTITY = { userId: "user-42", name: "Ana", discriminator: "0012" }
+const OWNER_IDENTITY = { userId: "u_owner", name: "gus", discriminator: "1813" }
+const ATTACKER_IDENTITY = { userId: "attacker", name: "Attacker", discriminator: "0066" }
+
+function setupAuthUserDO(userId = "user-42", count = 1, overrides: Record<string, unknown> = {}) {
+  const result = createDO()
+  const sockets = Array.from({ length: count }, () => createAuthUserSocket(userId, overrides))
+  result.getWebSockets.mockReturnValue(sockets)
+  return { ...result, ws: sockets[0]!, sockets }
+}
+
+function createUnauthSocket(targetUserId?: string) {
+  return createUserSocket({
+    userId: "",
+    authenticated: false,
+    ...(targetUserId !== undefined ? { targetUserId } : {}),
+  })
+}
+
+function sendAuth(durable: Durable, ws: MockWebSocket, extra: Record<string, unknown> = {}) {
+  return sendWsJson(durable, ws, {
+    type: "auth",
+    token: "valid-token",
+    communityContract: BUSINESS_SCHEMA_VERSION,
+    ...extra,
+  })
+}
+
+function postOwnedBotRuntime(
+  durable: Durable,
+  body?: Record<string, unknown>,
+  targetUserId: string | null = "u_owner",
+) {
+  const headers: Record<string, string> = targetUserId
+    ? { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: targetUserId }
+    : {}
+  return durable.fetch(new Request("http://internal/owned-bot-runtime", {
+    method: "POST",
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  }))
+}
+
+async function enableRealD1Retry() {
+  const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
+    withD1Retry(fn, { baseDelayMs: 0 }))
+}
+
+function makeNonMatchingSocket(kind: "none" | "unauthenticated" | "other-user" | "daemon") {
+  const ws = createMockWebSocket()
+  ws.serializeAttachment({
+    communityContract: kind === "daemon" ? undefined : BUSINESS_SCHEMA_VERSION,
+    type: kind === "daemon" ? "daemon" : "user",
+    userId: kind === "other-user" ? "other" : "user-42",
+    authenticated: kind !== "unauthenticated",
+  })
+  return ws
+}
 
 describe("WebSocketDurableObject", () => {
   beforeEach(() => resetHarness())
@@ -43,16 +110,20 @@ describe("WebSocketDurableObject", () => {
 
   it("delivers preview output to current owner sockets without DO storage or replay progress", async () => {
     const { durable, getWebSockets, storage, store } = createDO()
-    const owner = createMockWebSocket()
-    const other = createMockWebSocket()
-    const ownerState = { communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "owner", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 }
-    owner.serializeAttachment(ownerState)
-    other.serializeAttachment({ ...ownerState, userId: "other" })
+    const owner = createAuthUserSocket("owner")
+    const other = createAuthUserSocket("other")
+    const ownerState = owner.deserializeAttachment()
     getWebSockets.mockReturnValue([owner, other])
-    const event = { type: "community:bot.pii", machineId: "machine", botId: "bot", requestId: "preview", result: { status: "complete", snapshot: { revision: 1, plugins: [] }, output: "private-output-fixture" } }
-    const response = await durable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "owner" }, body: JSON.stringify({ ...event, schemaVersion: BUSINESS_SCHEMA_VERSION }),
-    }))
+
+    const event = {
+      type: "community:bot.pii",
+      machineId: "machine",
+      botId: "bot",
+      requestId: "preview",
+      result: { status: "complete", snapshot: { revision: 1, plugins: [] }, output: "private-output-fixture" },
+    }
+    const response = await postCommunityBroadcast(durable, "owner", event)
+
     expect(await response.json()).toEqual({ sent: 1 })
     expect(owner.send).toHaveBeenCalledWith(JSON.stringify({ ...event, schemaVersion: BUSINESS_SCHEMA_VERSION }))
     expect(other.send).not.toHaveBeenCalled()
@@ -70,16 +141,9 @@ describe("WebSocketDurableObject", () => {
     }
 
     it("delivers a validated self-event to the authenticated target socket", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO()
 
-      const res = await durable.fetch(new Request("http://internal/community-broadcast", {
-        method: "POST",
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent("user-42") },
-        body: JSON.stringify({ ...event, schemaVersion: BUSINESS_SCHEMA_VERSION }),
-      }))
+      const res = await postCommunityBroadcast(durable, "user-42", event)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 1 })
@@ -87,74 +151,53 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("rejects removed-version, invalid, and oversized frames before socket delivery", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
-      const request = (body: string) => new Request("http://internal/community-broadcast", {
-        method: "POST",
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-        body,
-      })
+      const { durable, ws } = setupAuthUserDO()
 
-      expect((await durable.fetch(request(JSON.stringify({
-        ...event,
-        contractVersion: 1,
-      })))).status).toBe(400)
-      expect((await durable.fetch(request(JSON.stringify({
-        ...event,
-        extra: true,
-      })))).status).toBe(400)
-      expect((await durable.fetch(request("x".repeat(65_537)))).status).toBe(400)
+      expect((await postCommunityBroadcast(durable, "user-42", JSON.stringify({ ...event, contractVersion: 1 }))).status).toBe(400)
+      expect((await postCommunityBroadcast(durable, "user-42", JSON.stringify({ ...event, extra: true }))).status).toBe(400)
+      expect((await postCommunityBroadcast(durable, "user-42", "x".repeat(65_537))).status).toBe(400)
       expect(ws.send).not.toHaveBeenCalled()
     })
   })
 
   it("gates single content, preserves removal controls, and reports transient D1 failure", async () => {
-    const { durable, ctx } = createDO()
-    const socket = createMockWebSocket()
-    socket.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-    ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([socket])
-    const send = (event: unknown) => durable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST",
-      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-      body: JSON.stringify({ ...event, schemaVersion: BUSINESS_SCHEMA_VERSION }),
-    }))
+    const { durable, ws: socket } = setupAuthUserDO()
     const typing = { type: "community:typing.start", channelId: "private", userId: "author" }
+
     mockListReadableChannelsForUser.mockResolvedValueOnce([])
-    await expect((await send(typing)).json()).resolves.toEqual({ sent: 0 })
+    await expect((await postCommunityBroadcast(durable, "user-42", typing)).json()).resolves.toEqual({ sent: 0 })
     expect(socket.send).not.toHaveBeenCalled()
+
     const cause = new Error("D1_ERROR: Failed to get session commit token")
     const error = new Error("Failed query", { cause })
     mockListReadableChannelsForUser.mockRejectedValueOnce(error)
-    expect((await send(typing)).status).toBe(503)
+    expect((await postCommunityBroadcast(durable, "user-42", typing)).status).toBe(503)
     expect(mockLogWarn).toHaveBeenCalledWith("community_content_access_failed", {
       targetUserId: "user-42", error: String(error), cause: cause.message,
     })
     expect(socket.send).not.toHaveBeenCalled()
+
     const control = { type: "community:channel.membership.change", channelId: "private", serverId: "server", userId: "user-42", relation: "access", present: false }
-    expect((await send(control)).status).toBe(200)
+    expect((await postCommunityBroadcast(durable, "user-42", control)).status).toBe(200)
     expect(socket.send).toHaveBeenCalledOnce()
   })
 
-  it.each(["none", "unauthenticated", "other-user", "daemon"])("skips single-content D1 checks for %s sockets after strict validation", async (kind) => {
-    const { durable, ctx } = createDO()
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({ communityContract: kind === "daemon" ? undefined : BUSINESS_SCHEMA_VERSION, type: kind === "daemon" ? "daemon" : "user", userId: kind === "other-user" ? "other" : "user-42", authenticated: kind !== "unauthenticated" })
-    ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue(kind === "none" ? [] : [ws])
-    const send = (event: unknown) => durable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST",
-      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-      body: JSON.stringify({ ...event, schemaVersion: BUSINESS_SCHEMA_VERSION }),
-    }))
-    const event = { type: "community:typing.start", channelId: "private", userId: "author" }
-    mockListReadableChannelsForUser.mockRejectedValue(new Error("offline D1 must not run"))
-    expect((await send({ ...event, extra: true })).status).toBe(400)
-    await expect((await send(event)).json()).resolves.toEqual({ sent: 0 })
-    expect(mockCreateDb).not.toHaveBeenCalled()
-    expect(mockListReadableChannelsForUser).not.toHaveBeenCalled()
-    expect(ws.send).not.toHaveBeenCalled()
-  })
+  it.each(["none", "unauthenticated", "other-user", "daemon"] as const)(
+    "skips single-content D1 checks for %s sockets after strict validation",
+    async (kind) => {
+      const { durable, getWebSockets } = createDO()
+      const ws = makeNonMatchingSocket(kind)
+      getWebSockets.mockReturnValue(kind === "none" ? [] : [ws])
+      const event = { type: "community:typing.start", channelId: "private", userId: "author" }
+      mockListReadableChannelsForUser.mockRejectedValue(new Error("offline D1 must not run"))
+
+      expect((await postCommunityBroadcast(durable, "user-42", { ...event, extra: true })).status).toBe(400)
+      await expect((await postCommunityBroadcast(durable, "user-42", event)).json()).resolves.toEqual({ sent: 0 })
+      expect(mockCreateDb).not.toHaveBeenCalled()
+      expect(mockListReadableChannelsForUser).not.toHaveBeenCalled()
+      expect(ws.send).not.toHaveBeenCalled()
+    },
+  )
 
   describe("fetch — strict community ordered bundle", () => {
     const events = [
@@ -163,7 +206,11 @@ describe("WebSocketDurableObject", () => {
         profiles: [{ id: "author", name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0 }],
         channelId: "ch-1",
         message: {
-          id: "m-1", channelId: "ch-1", replyToId: null, clientNonce: null, attachments: [],
+          id: "m-1",
+          channelId: "ch-1",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
           seq: 1,
           authorId: "author",
           authorName: "Alice",
@@ -173,34 +220,28 @@ describe("WebSocketDurableObject", () => {
           createdAt: "2026-08-18T00:00:00.000Z",
         },
       },
-      {
-        type: "community:unread.bump",
-        userId: "user-42",
-        channelId: "ch-1",
-        isMention: false,
-      },
-      {
-        type: "community:mention.create",
-        userId: "user-42",
-        messageId: "m-1",
-        channelId: "ch-1",
-        authorName: "Alice",
-      },
+      { type: "community:unread.bump", userId: "user-42", channelId: "ch-1", isMention: false },
+      { type: "community:mention.create", userId: "user-42", messageId: "m-1", channelId: "ch-1", authorName: "Alice" },
     ]
 
     async function requestFor(
       inputEvents: readonly unknown[] = events,
       overrides: { operationId?: string; operationDigest?: string; contract?: number } = {},
     ): Promise<Request> {
-      const prepared = await prepareCommunityDeliveryEvents(inputEvents, overrides.contract ?? BUSINESS_SCHEMA_VERSION)
+      const contract = overrides.contract ?? BUSINESS_SCHEMA_VERSION
+      const prepared = await prepareCommunityDeliveryEvents(inputEvents, contract)
       if (!prepared.ok) throw new Error(`invalid fixture: ${prepared.reason}`)
       return new Request("http://internal/community-broadcast-bundle", {
         method: "POST",
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent("user-42") },
-        body: JSON.stringify({ operationId: overrides.operationId ?? await deriveCommunityDeliveryOperationId("m-1"),
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent("user-42"),
+        },
+        body: JSON.stringify({
+          operationId: overrides.operationId ?? await deriveCommunityDeliveryOperationId("m-1"),
           operationDigest: overrides.operationDigest ?? prepared.prepared.digest,
           events: prepared.prepared.envelopes,
-          communityContract: overrides.contract ?? BUSINESS_SCHEMA_VERSION,
+          communityContract: contract,
         }),
       })
     }
@@ -212,14 +253,9 @@ describe("WebSocketDurableObject", () => {
       ["permanent", 1, 503, 0],
       ["healthy", 1, 200, 1],
     ] as const)("uses real D1 retries for %s access checks on both routes", async (mode, calls, status, sent) => {
-      const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-      mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
-        withD1Retry(fn, { baseDelayMs: 0 }))
+      await enableRealD1Retry()
       for (const bundle of [false, true]) {
-        const { durable, ctx } = createDO()
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-        ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+        const { durable, ws } = setupAuthUserDO()
         mockListReadableChannelsForUser.mockReset()
         const failure = makeD1Error(mode === "permanent" ? "sqlite_constraint" : "internal_error")
         if (mode !== "permanent" && failure.cause instanceof Error) {
@@ -231,12 +267,9 @@ describe("WebSocketDurableObject", () => {
           mockListReadableChannelsForUser.mockResolvedValue(mode === "revoked" ? [] : [{ id: "ch-1" }])
           if (mode !== "healthy") mockListReadableChannelsForUser.mockRejectedValueOnce(failure)
         }
-        const request = bundle ? await requestFor([events[0]]) : new Request("http://internal/community-broadcast", {
-          method: "POST",
-          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-          body: JSON.stringify({ ...events[0], schemaVersion: BUSINESS_SCHEMA_VERSION }),
-        })
-        const response = await durable.fetch(request)
+        const response = bundle
+          ? await durable.fetch(await requestFor([events[0]]))
+          : await postCommunityBroadcast(durable, "user-42", events[0]!)
         expect(response.status).toBe(status)
         expect(mockListReadableChannelsForUser).toHaveBeenCalledTimes(calls)
         expect(ws.send).toHaveBeenCalledTimes(sent)
@@ -247,18 +280,24 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("cancels revoked content without changing progress, and retries transient failures", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO()
       const request = await requestFor()
       const original = ws.deserializeAttachment()
       const body = await request.clone().json() as { operationId: string; operationDigest: string; events: unknown[] }
+
       mockListReadableChannelsForUser.mockResolvedValueOnce([])
       const denied = await durable.fetch(request.clone())
-      expect(await denied.json()).toEqual({ status: "cancelled", reason: "access-revoked", targetUserId: "user-42", operationId: body.operationId, operationDigest: body.operationDigest, eventCount: body.events.length })
+      expect(await denied.json()).toEqual({
+        status: "cancelled",
+        reason: "access-revoked",
+        targetUserId: "user-42",
+        operationId: body.operationId,
+        operationDigest: body.operationDigest,
+        eventCount: body.events.length,
+      })
       expect(ws.send).not.toHaveBeenCalled()
       expect(ws.deserializeAttachment()).toEqual(original)
+
       const cause = new Error("D1_ERROR: Failed to get session commit token")
       const error = new Error("Failed query", { cause })
       mockListReadableChannelsForUser.mockRejectedValueOnce(error)
@@ -267,21 +306,18 @@ describe("WebSocketDurableObject", () => {
         targetUserId: "user-42", error: String(error), cause: cause.message,
       })
       expect(ws.send).not.toHaveBeenCalled()
+
       expect((await durable.fetch(request.clone())).status).toBe(200)
       expect(ws.send).toHaveBeenCalledTimes(1)
-      await durable.fetch(new Request("http://internal/community-broadcast", {
-        method: "POST",
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-        body: JSON.stringify({
-          type: "community:channel.membership.change",
-          serverId: null,
-          channelId: "ch-1",
-          userId: "user-42",
-          relation: "access",
-          present: false,
-          schemaVersion: BUSINESS_SCHEMA_VERSION,
-        }),
-      }))
+
+      await postCommunityBroadcast(durable, "user-42", {
+        type: "community:channel.membership.change",
+        serverId: null,
+        channelId: "ch-1",
+        userId: "user-42",
+        relation: "access",
+        present: false,
+      })
       mockListReadableChannelsForUser.mockResolvedValueOnce([])
       expect((await (await durable.fetch(request.clone())).json()).status).toBe("cancelled")
       expect((await durable.fetch(request.clone())).status).toBe(200)
@@ -289,25 +325,23 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("reads current sockets and progress only after concurrent authorization awaits", async () => {
-      const { durable, ctx } = createDO()
-      const old = createMockWebSocket()
-      old.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      const sockets = ctx.getWebSockets as ReturnType<typeof vi.fn>
-      sockets.mockReturnValue([old])
+      const { durable, getWebSockets, ws: old } = setupAuthUserDO()
       const releases: Array<(rows: Array<{ id: string }>) => void> = []
       mockListReadableChannelsForUser.mockImplementation(() => new Promise((resolve) => releases.push(resolve)))
+
       const request = await requestFor()
       const first = durable.fetch(request.clone())
       await vi.waitFor(() => expect(releases).toHaveLength(1))
       const second = durable.fetch(request.clone())
       await vi.waitFor(() => expect(releases).toHaveLength(2))
-      const current = createMockWebSocket()
-      current.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      sockets.mockReturnValue([current])
+
+      const current = createAuthUserSocket()
+      getWebSockets.mockReturnValue([current])
       releases[1]!([{ id: "ch-1" }])
       await second
       releases[0]!([{ id: "ch-1" }])
       await first
+
       expect(old.send).not.toHaveBeenCalled()
       expect(current.send).toHaveBeenCalledTimes(1)
     })
@@ -328,98 +362,91 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("sends one batch frame to every authenticated tab", async () => {
-      const { durable, ctx } = createDO()
-      const first = createMockWebSocket()
-      const second = createMockWebSocket()
-      first.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
-      second.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([first, second])
+      const { durable, sockets: [first, second] } = setupAuthUserDO("user-42", 2)
 
       const response = await durable.fetch(await requestFor())
 
       expect(response.status).toBe(200)
       const receipt = await response.json() as CommunityDeliveryReceipt
-      expect(receipt).toMatchObject({
-        status: "complete",
-        eventCount: 3,
-        matched: 2,
-        attempted: 2,
-        enqueued: 2,
-      })
-      expect(first.send).toHaveBeenCalledTimes(1)
-      expect(JSON.parse(first.send.mock.calls[0][0] as string)).toMatchObject({
-        type: `community:events.batch.v${BUSINESS_SCHEMA_VERSION}`,
-        events: expect.any(Array),
-      })
-      expect(second.send).toHaveBeenCalledTimes(1)
-      expect(JSON.parse(second.send.mock.calls[0][0] as string)).toMatchObject({
-        type: `community:events.batch.v${BUSINESS_SCHEMA_VERSION}`,
-        events: expect.any(Array),
-      })
-      expect(first.deserializeAttachment()).toMatchObject({
-        communityDeliveryProgress: [[expect.any(String), expect.any(String), 1, 1]],
-      })
-      expect(second.deserializeAttachment()).toMatchObject({
-        communityDeliveryProgress: [[expect.any(String), expect.any(String), 1, 1]],
-      })
+      expect(receipt).toMatchObject({ status: "complete", eventCount: 3, matched: 2, attempted: 2, enqueued: 2 })
+      for (const tab of [first!, second!]) {
+        expect(tab.send).toHaveBeenCalledTimes(1)
+        expect(readSentFrames(tab)[0]).toMatchObject({
+          type: `community:events.batch.v${BUSINESS_SCHEMA_VERSION}`,
+          events: expect.any(Array),
+        })
+        expect(tab.deserializeAttachment()).toMatchObject({
+          communityDeliveryProgress: [[expect.any(String), expect.any(String), 1, 1]],
+        })
+      }
     })
 
     it("retires old authenticated business sockets and delivers only the current tab", async () => {
-      const { durable, ctx } = createDO()
-      const old = [undefined, 1, 2, 3, BUSINESS_SCHEMA_VERSION - 1].map(version => {
+      const { durable, getWebSockets } = createDO()
+      const old = [undefined, 1, 2, 3, BUSINESS_SCHEMA_VERSION - 1].map((version) => {
         const ws = createMockWebSocket()
-        ws.serializeAttachment({ type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, ...(version === undefined ? {} : { communityContract: version }) })
+        ws.serializeAttachment({
+          type: "user",
+          userId: "user-42",
+          authenticated: true,
+          sessionId: "test-session",
+          sessionValidUntil: Date.now() + 60_000,
+          ...(version === undefined ? {} : { communityContract: version }),
+        })
         return ws
       })
-      const current = createMockWebSocket()
-      current.serializeAttachment({ type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, communityContract: BUSINESS_SCHEMA_VERSION })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([...old, current])
+      const current = createAuthUserSocket()
+      getWebSockets.mockReturnValue([...old, current])
+
       const change = { type: "community:channel.membership.change", channelId: "thread", serverId: "server", userId: "user-42", relation: "notify", present: true }
       const request = await requestFor([change])
       const source = await request.clone().json() as { operationDigest: string }
+
       expect((await durable.fetch(request.clone())).status).toBe(200)
       for (const ws of old) {
-        expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
+        expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+          type: "auth.error",
+          error: "Unsupported community contract",
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        }))
         expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
         expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false })
         expect(ws.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
       }
-      const frame = JSON.parse(current.send.mock.calls[0]![0] as string)
+      const frame = readSentFrames(current)[0]!
       expect(frame.type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
       expect(await decodeCommunityBrowserEventBatch(frame)).toMatchObject({ ok: true, events: [change] })
       expect((current.deserializeAttachment() as { communityDeliveryProgress: string[][] }).communityDeliveryProgress[0]![1]).toBe(source.operationDigest)
+
       expect((await durable.fetch(request)).status).toBe(200)
       expect(current.send).toHaveBeenCalledOnce()
       for (const ws of old) expect(ws.send).toHaveBeenCalledOnce()
     })
 
     const resourceEvents = [
-      { ...events[0], message: {
-        ...events[0]!.message,
-        channelId: "ch-1", authorAvatar: null, replyToId: null, clientNonce: null,
-        attachments: [
-          { id: "att-b", name: "é 😀.bin", url: "/b", thumbnailUrl: null, contentType: null, sizeBytes: null, width: null, height: null },
-          { id: "att-a", name: "photo.png", url: "/a", thumbnailUrl: "/thumb", contentType: "image/png", sizeBytes: 1024, width: 640, height: 480 },
-        ],
-        embeds: [null, { unknown: "raw" }, { title: "é 😀", fields: [{ name: "key", value: "value", inline: true }] }],
-      } },
+      {
+        ...events[0],
+        message: {
+          ...events[0]!.message,
+          channelId: "ch-1",
+          authorAvatar: null,
+          replyToId: null,
+          clientNonce: null,
+          attachments: [
+            { id: "att-b", name: "é 😀.bin", url: "/b", thumbnailUrl: null, contentType: null, sizeBytes: null, width: null, height: null },
+            { id: "att-a", name: "photo.png", url: "/a", thumbnailUrl: "/thumb", contentType: "image/png", sizeBytes: 1024, width: 640, height: 480 },
+          ],
+          embeds: [null, { unknown: "raw" }, { title: "é 😀", fields: [{ name: "key", value: "value", inline: true }] }],
+        },
+      },
       ...events.slice(1),
     ]
 
     it("delivers exact current resources to three tabs and restores their progress after reconstruction", async () => {
-      const { durable, ctx, env } = createDO()
-      const sockets = Array.from({ length: 3 }, () => {
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({ type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, communityContract: BUSINESS_SCHEMA_VERSION })
-        return ws
-      })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue(sockets)
+      const { durable, ctx, env, sockets } = setupAuthUserDO("user-42", 3)
       const request = await requestFor(resourceEvents)
       const source = await request.clone().json() as { operationId: string; operationDigest: string; events: unknown[] }
+
       expect((await durable.fetch(request.clone())).status).toBe(200)
       for (const ws of sockets) {
         const frame = ws.send.mock.calls[0]![0] as string
@@ -427,10 +454,12 @@ describe("WebSocketDurableObject", () => {
         expect(utf8ByteLength(frame)).toBe(new TextEncoder().encode(frame).byteLength)
         expect(JSON.parse(frame).events).toEqual(source.events)
         expect(JSON.parse(frame).type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
-        expect(ws.deserializeAttachment()).toMatchObject({ communityDeliveryProgress: [[source.operationId, source.operationDigest, 1, 1]] })
+        expect(ws.deserializeAttachment()).toMatchObject({
+          communityDeliveryProgress: [[source.operationId, source.operationDigest, 1, 1]],
+        })
         ws.send.mockClear()
       }
-      const { WebSocketDurableObject } = await import("../ws-durable")
+
       const restored = new WebSocketDurableObject(ctx, env)
       const retry = await restored.fetch(request)
       expect(retry.status).toBe(200)
@@ -439,69 +468,77 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("retries exact current bytes after reconstruction and rejects changed bytes before progress or sends", async () => {
-      const { durable, ctx, env } = createDO()
-      const completed = createMockWebSocket(), retrying = createMockWebSocket()
-      for (const ws of [completed, retrying]) ws.serializeAttachment({ type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, communityContract: BUSINESS_SCHEMA_VERSION })
-      retrying.send.mockImplementationOnce(() => { throw new Error("transient send") })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([completed, retrying])
+      const { durable, ctx, env, getWebSockets, sockets: [completed, retrying] } = setupAuthUserDO("user-42", 2)
+      retrying!.send.mockImplementationOnce(() => { throw new Error("transient send") })
+
       const original = await requestFor()
       const originalBody = await original.clone().text()
       expect(Object.keys(JSON.parse(originalBody)).sort()).toEqual(["communityContract", "events", "operationDigest", "operationId"])
       expect((await durable.fetch(original.clone())).status).toBe(503)
-      const saved = [completed, retrying].map(ws => ws.deserializeAttachment())
-      completed.send.mockClear(); retrying.send.mockClear()
-      const unstarted = createMockWebSocket()
-      unstarted.serializeAttachment({ type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, communityContract: BUSINESS_SCHEMA_VERSION })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([completed, retrying, unstarted])
-      const { WebSocketDurableObject } = await import("../ws-durable")
+
+      const saved = [completed!, retrying!].map((ws) => ws.deserializeAttachment())
+      completed!.send.mockClear()
+      retrying!.send.mockClear()
+
+      const unstarted = createAuthUserSocket()
+      getWebSockets.mockReturnValue([completed!, retrying!, unstarted])
       const restored = new WebSocketDurableObject(ctx, env)
       expect((await restored.fetch(await requestFor(resourceEvents))).status).toBe(409)
-      expect([completed, retrying].map(ws => ws.deserializeAttachment())).toEqual(saved)
+      expect([completed!, retrying!].map((ws) => ws.deserializeAttachment())).toEqual(saved)
       expect(unstarted.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
-      for (const ws of [completed, retrying, unstarted]) expect(ws.send).not.toHaveBeenCalled()
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([completed, retrying])
+      for (const ws of [completed!, retrying!, unstarted]) expect(ws.send).not.toHaveBeenCalled()
+
+      getWebSockets.mockReturnValue([completed!, retrying!])
       const retry = await restored.fetch(original.clone())
       expect(await original.text()).toBe(originalBody)
       expect(retry.status).toBe(200)
       await expect(retry.json()).resolves.toMatchObject({ enqueued: 1, alreadyEnqueued: 1, attempted: 1 })
-      expect(completed.send).not.toHaveBeenCalled(); expect(retrying.send).toHaveBeenCalledOnce()
+      expect(completed!.send).not.toHaveBeenCalled()
+      expect(retrying!.send).toHaveBeenCalledOnce()
     })
 
     it("rejects missing, old and future internal contracts and weak current resource bytes before delivery", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, communityContract: BUSINESS_SCHEMA_VERSION })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO()
       const request = await requestFor()
       const body = await request.clone().json() as { communityContract?: number; events: Array<{ message?: Record<string, unknown> }> }
+
       for (const version of [undefined, 1, 2, 3, BUSINESS_SCHEMA_VERSION - 1, BUSINESS_SCHEMA_VERSION + 1]) {
         const candidate = { ...body, communityContract: version }
         expect((await durable.fetch(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(candidate) }))).status).toBe(400)
       }
       for (const version of [null, String(BUSINESS_SCHEMA_VERSION - 1)]) {
         const headers = new Headers(request.headers)
-        if (version === null) headers.delete(COMMUNITY_CONTRACT_HEADER); else headers.set(COMMUNITY_CONTRACT_HEADER, version)
+        if (version === null) headers.delete(COMMUNITY_CONTRACT_HEADER)
+        else headers.set(COMMUNITY_CONTRACT_HEADER, version)
         expect((await durable.fetch(new Request(request.url, { method: "POST", headers, body: JSON.stringify(body) }))).status).toBe(400)
       }
       const weak = structuredClone(body)
       delete weak.events[0]!.message!.channelId
       expect((await durable.fetch(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(weak) }))).status).toBe(400)
-      expect(ws.send).not.toHaveBeenCalled(); expect(ws.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
+      expect(ws.send).not.toHaveBeenCalled()
+      expect(ws.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
+
       expect((await durable.fetch(request)).status).toBe(200)
       expect(ws.send).toHaveBeenCalledOnce()
     })
 
     it("sends zero frames when any event is invalid", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO()
       const prepared = await prepareCommunityDeliveryEvents(events)
       if (!prepared.ok) throw new Error("fixture must prepare")
+
       const response = await durable.fetch(new Request("http://internal/community-broadcast-bundle", {
         method: "POST",
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent("user-42") },
-        body: JSON.stringify({ operationId: await deriveCommunityDeliveryOperationId("m-1"), operationDigest: prepared.prepared.digest, events: [...prepared.prepared.envelopes, { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:unknown" }], communityContract: BUSINESS_SCHEMA_VERSION }),
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent("user-42"),
+        },
+        body: JSON.stringify({
+          operationId: await deriveCommunityDeliveryOperationId("m-1"),
+          operationDigest: prepared.prepared.digest,
+          events: [...prepared.prepared.envelopes, { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:unknown" }],
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        }),
       }))
 
       expect(response.status).toBe(400)
@@ -509,24 +546,14 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("suppresses a completed same-digest retry and rejects same-ID/different-digest before sends", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO()
 
       expect((await durable.fetch(await requestFor())).status).toBe(200)
       expect(ws.send).toHaveBeenCalledTimes(1)
+
       const retry = await durable.fetch(await requestFor())
       expect(retry.status).toBe(200)
-      await expect(retry.json()).resolves.toMatchObject({
-        enqueued: 0,
-        alreadyEnqueued: 1,
-        attempted: 0,
-      })
+      await expect(retry.json()).resolves.toMatchObject({ enqueued: 0, alreadyEnqueued: 1, attempted: 0 })
       expect(ws.send).toHaveBeenCalledTimes(1)
 
       const conflict = await durable.fetch(await requestFor(events.slice(0, 2)))
@@ -535,13 +562,8 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("records a successful tab, reports a sibling batch send failure, and retries only the sibling", async () => {
-      const { durable, ctx } = createDO()
-      const first = createMockWebSocket()
-      first.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      const second = createMockWebSocket()
-      second.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      second.send.mockImplementationOnce(() => { throw new Error("send failed") })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([first, second])
+      const { durable, sockets: [first, second] } = setupAuthUserDO("user-42", 2)
+      second!.send.mockImplementationOnce(() => { throw new Error("send failed") })
 
       const response = await durable.fetch(await requestFor())
       expect(response.status).toBe(503)
@@ -556,32 +578,23 @@ describe("WebSocketDurableObject", () => {
         ],
       })
 
-      first.send.mockClear()
-      second.send.mockReset()
+      first!.send.mockClear()
+      second!.send.mockReset()
       const retry = await durable.fetch(await requestFor())
       expect(retry.status).toBe(200)
       await expect(retry.json()).resolves.toMatchObject({ attempted: 1, enqueued: 1, alreadyEnqueued: 1 })
-      expect(first.send).not.toHaveBeenCalled()
-      expect(second.send).toHaveBeenCalledTimes(1)
-      expect(JSON.parse(second.send.mock.calls[0][0] as string).type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
+      expect(first!.send).not.toHaveBeenCalled()
+      expect(second!.send).toHaveBeenCalledTimes(1)
+      expect(readSentFrames(second!)[0]!.type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
     })
 
     it("aborts phase A for every socket when one attachment preflight fails", async () => {
-      const { durable, ctx } = createDO()
-      const ready = createMockWebSocket()
-      ready.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
-      const malformed = createMockWebSocket()
-      malformed.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
+      const { durable, getWebSockets } = createDO()
+      const ready = createAuthUserSocket()
+      const malformed = createAuthUserSocket("user-42", {
         communityDeliveryProgress: [["not-an-operation-id", "a".repeat(64), 0, 1]],
       })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ready, malformed])
+      getWebSockets.mockReturnValue([ready, malformed])
 
       const response = await durable.fetch(await requestFor())
       expect(response.status).toBe(503)
@@ -603,18 +616,12 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("fails phase A when stored frame metadata conflicts with the fixed batch frame", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
       const operationId = await deriveCommunityDeliveryOperationId("m-1")
       const prepared = await prepareCommunityDeliveryEvents(events)
       if (!prepared.ok) throw new Error("fixture must prepare")
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
+      const { durable, ws } = setupAuthUserDO("user-42", 1, {
         communityDeliveryProgress: [[operationId, prepared.prepared.digest, 0, 3]],
       })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
 
       const response = await durable.fetch(await requestFor())
 
@@ -627,11 +634,14 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("fails phase A when progress state becomes malformed during candidate construction", async () => {
-      const { durable, ctx } = createDO()
+      const { durable, getWebSockets } = createDO()
       const ws = createMockWebSocket()
       let progressReads = 0
       const state = {
-        type: "user" as const, communityContract: BUSINESS_SCHEMA_VERSION, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
+        type: "user" as const,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        sessionId: "test-session",
+        sessionValidUntil: Date.now() + 60_000,
         userId: "user-42",
         authenticated: true,
         get communityDeliveryProgress() {
@@ -640,7 +650,7 @@ describe("WebSocketDurableObject", () => {
         },
       }
       ws.deserializeAttachment.mockReturnValue(state)
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      getWebSockets.mockReturnValue([ws])
 
       const response = await durable.fetch(await requestFor())
 
@@ -650,15 +660,9 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("fails phase A when the next persisted cursor would exceed the attachment budget", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
+      const { durable, ws } = setupAuthUserDO("user-42", 1, {
         name: "x".repeat(COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES),
       })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
 
       const response = await durable.fetch(await requestFor())
 
@@ -668,16 +672,7 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("treats a batch encoder invariant fault as all-socket zero-send", async () => {
-      const { durable, ctx } = createDO()
-      const first = createMockWebSocket()
-      first.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
-      const second = createMockWebSocket()
-      second.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([first, second])
+      const { durable, sockets: [first, second] } = setupAuthUserDO("user-42", 2)
       mockEncodeCommunityBrowserEventBatchForContract.mockReturnValueOnce({
         ok: false,
         reason: "batch-invariant-oversized",
@@ -695,94 +690,94 @@ describe("WebSocketDurableObject", () => {
           { socketIndex: 1, outcome: "preflightFailed", frameCount: 1 },
         ],
       })
-      expect(first.send).not.toHaveBeenCalled()
-      expect(second.send).not.toHaveBeenCalled()
+      expect(first!.send).not.toHaveBeenCalled()
+      expect(second!.send).not.toHaveBeenCalled()
     })
 
-    it.each(["none", "unauthenticated", "other-user", "daemon"])("returns an exact zero-matched receipt without D1 for %s sockets", async (kind) => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: kind === "daemon" ? undefined : BUSINESS_SCHEMA_VERSION, type: kind === "daemon" ? "daemon" : "user", userId: kind === "other-user" ? "other" : "user-42", authenticated: kind !== "unauthenticated" })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue(kind === "none" ? [] : [ws])
-      mockListReadableChannelsForUser.mockRejectedValue(new Error("offline D1 must not run"))
+    it.each(["none", "unauthenticated", "other-user", "daemon"] as const)(
+      "returns an exact zero-matched receipt without D1 for %s sockets",
+      async (kind) => {
+        const { durable, getWebSockets } = createDO()
+        const ws = makeNonMatchingSocket(kind)
+        getWebSockets.mockReturnValue(kind === "none" ? [] : [ws])
+        mockListReadableChannelsForUser.mockRejectedValue(new Error("offline D1 must not run"))
 
-      const request = await requestFor()
-      const body = await request.clone().json() as { operationId: string; operationDigest: string; events: unknown[] }
-      const invalid = await requestFor(events, { operationDigest: "0".repeat(64) })
-      expect((await durable.fetch(invalid)).status).toBe(400)
-      const response = await durable.fetch(request)
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toMatchObject({
-        status: "complete",
-        validated: true,
-        operationId: body.operationId,
-        operationDigest: body.operationDigest,
-        eventCount: body.events.length,
-        matched: 0,
-        attempted: 0,
-        enqueued: 0,
-        alreadyEnqueued: 0,
-        preflightFailed: 0,
-        notAttempted: 0,
-        partial: 0,
-        failed: 0,
-        ambiguousClosed: 0,
-        results: [],
-      })
-      expect(mockCreateDb).not.toHaveBeenCalled()
-      expect(mockListReadableChannelsForUser).not.toHaveBeenCalled()
-      expect(mockEncodeCommunityBrowserEventBatchForContract).not.toHaveBeenCalled()
-      expect(ws.send).not.toHaveBeenCalled()
-    })
+        const request = await requestFor()
+        const body = await request.clone().json() as { operationId: string; operationDigest: string; events: unknown[] }
+        const invalid = await requestFor(events, { operationDigest: "0".repeat(64) })
+        expect((await durable.fetch(invalid)).status).toBe(400)
+
+        const response = await durable.fetch(request)
+        expect(response.status).toBe(200)
+        await expect(response.json()).resolves.toMatchObject({
+          status: "complete",
+          validated: true,
+          operationId: body.operationId,
+          operationDigest: body.operationDigest,
+          eventCount: body.events.length,
+          matched: 0,
+          attempted: 0,
+          enqueued: 0,
+          alreadyEnqueued: 0,
+          preflightFailed: 0,
+          notAttempted: 0,
+          partial: 0,
+          failed: 0,
+          ambiguousClosed: 0,
+          results: [],
+        })
+        expect(mockCreateDb).not.toHaveBeenCalled()
+        expect(mockListReadableChannelsForUser).not.toHaveBeenCalled()
+        expect(mockEncodeCommunityBrowserEventBatchForContract).not.toHaveBeenCalled()
+        expect(ws.send).not.toHaveBeenCalled()
+      },
+    )
 
     it("checks current access when a target connects after zero-match completion", async () => {
-      const { durable, ctx } = createDO()
-      const sockets = ctx.getWebSockets as ReturnType<typeof vi.fn>
-      sockets.mockReturnValue([])
+      const { durable, getWebSockets } = createDO()
+      getWebSockets.mockReturnValue([])
       const request = await requestFor()
+
       await expect((await durable.fetch(request.clone())).json()).resolves.toMatchObject({ matched: 0, enqueued: 0 })
       expect(mockCreateDb).not.toHaveBeenCalled()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      sockets.mockReturnValue([ws])
+
+      const ws = createAuthUserSocket()
+      getWebSockets.mockReturnValue([ws])
       mockListReadableChannelsForUser.mockResolvedValueOnce([])
       await expect((await durable.fetch(request.clone())).json()).resolves.toMatchObject({ status: "cancelled", targetUserId: "user-42" })
       expect(ws.send).not.toHaveBeenCalled()
+
       await expect((await durable.fetch(request.clone())).json()).resolves.toMatchObject({ matched: 1, enqueued: 1 })
       expect(mockListReadableChannelsForUser).toHaveBeenCalledTimes(2)
       expect(ws.send).toHaveBeenCalledOnce()
     })
 
     it("returns zero matches when the last target closes during its access query", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      const sockets = ctx.getWebSockets as ReturnType<typeof vi.fn>
-      sockets.mockReturnValue([ws])
+      const { durable, getWebSockets, ws } = setupAuthUserDO()
       let release!: (rows: Array<{ id: string }>) => void
       mockListReadableChannelsForUser.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+
       const pending = durable.fetch(await requestFor())
       await vi.waitFor(() => expect(mockListReadableChannelsForUser).toHaveBeenCalledOnce())
-      sockets.mockReturnValue([])
+      getWebSockets.mockReturnValue([])
       release([{ id: "ch-1" }])
+
       await expect((await pending).json()).resolves.toMatchObject({ matched: 0, enqueued: 0 })
       expect(mockEncodeCommunityBrowserEventBatchForContract).not.toHaveBeenCalled()
       expect(ws.send).not.toHaveBeenCalled()
-      expect(ws.deserializeAttachment()).toMatchObject({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: expect.any(Number) })
+      expect(ws.deserializeAttachment()).toMatchObject({
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user",
+        userId: "user-42",
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: expect.any(Number),
+      })
     })
 
     it("closes a socket and reports ambiguity when attachment persistence fails after send", async () => {
-      const { durable, ctx } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
-      ws.serializeAttachment.mockImplementationOnce(() => {
-        throw new Error("attachment failed")
-      })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO()
+      ws.serializeAttachment.mockImplementationOnce(() => { throw new Error("attachment failed") })
 
       const response = await durable.fetch(await requestFor())
       expect(response.status).toBe(503)
@@ -797,15 +792,10 @@ describe("WebSocketDurableObject", () => {
     })
   })
 
-
   describe("fetch — WebSocket upgrade", () => {
     it("returns 101 for valid WebSocket upgrade", async () => {
       const { durable } = createDO()
-      const req = new Request("http://internal/?userId=u1", {
-        headers: { Upgrade: "websocket" },
-      })
-
-      const res = await durable.fetch(req)
+      const res = await durable.fetch(new Request("http://internal/?userId=u1", { headers: { Upgrade: "websocket" } }))
 
       expect(res.status).toBe(101)
       expect((res as unknown as CFResponse).webSocket).toBeDefined()
@@ -813,23 +803,16 @@ describe("WebSocketDurableObject", () => {
 
     it("returns 426 for non-WebSocket request", async () => {
       const { durable } = createDO()
-      const req = new Request("http://internal/")
-
-      const res = await durable.fetch(req)
+      const res = await durable.fetch(new Request("http://internal/"))
 
       expect(res.status).toBe(426)
     })
 
     it("attaches an unauthenticated ConnectionState on upgrade", async () => {
       const { durable, ctx } = createDO()
-      const req = new Request("http://internal/?userId=u1", {
-        headers: { Upgrade: "websocket" },
-      })
+      await durable.fetch(new Request("http://internal/?userId=u1", { headers: { Upgrade: "websocket" } }))
 
-      await durable.fetch(req)
-
-      const acceptCall = (ctx.acceptWebSocket as ReturnType<typeof vi.fn>).mock.calls[0]
-      const serverWs = acceptCall[0]
+      const serverWs = (ctx.acceptWebSocket as ReturnType<typeof vi.fn>).mock.calls[0][0]
       expect(serverWs.deserializeAttachment()).toMatchObject({
         type: "user",
         userId: "",
@@ -839,39 +822,23 @@ describe("WebSocketDurableObject", () => {
     })
   })
 
-
   describe("webSocketMessage — auth flow", () => {
     it("echoes an exact connection nonce only for an authenticated user", async () => {
       const { durable } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        targetUserId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
+      const ws = createAuthUserSocket("user-42", { targetUserId: "user-42" })
 
-      await durable.webSocketMessage(
-        ws as any,
-        JSON.stringify({ type: "connection.ping", nonce: "resume_123" }),
-      )
+      await sendWsJson(durable, ws, { type: "connection.ping", nonce: "resume_123" })
 
       expect(ws.send).toHaveBeenCalledOnce()
-      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
-        type: "connection.pong",
-        nonce: "resume_123",
-      }))
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "connection.pong", nonce: "resume_123" }))
       expect(ws.close).not.toHaveBeenCalled()
     })
 
     it("closes a pre-authenticated connection validation request", async () => {
       const { durable } = createDO()
-      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
+      const ws = createUnauthSocket("user-42")
 
-      await durable.webSocketMessage(
-        ws as any,
-        JSON.stringify({ type: "connection.ping", nonce: "resume_123" }),
-      )
+      await sendWsJson(durable, ws, { type: "connection.ping", nonce: "resume_123" })
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Not authenticated")
       expect(ws.send).not.toHaveBeenCalled()
@@ -884,32 +851,20 @@ describe("WebSocketDurableObject", () => {
       { type: "connection.pong", nonce: "resume_123" },
     ])("consumes invalid or client-response control frame %#", async (frame) => {
       const { durable } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        targetUserId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
+      const ws = createAuthUserSocket("user-42", { targetUserId: "user-42" })
 
-      await durable.webSocketMessage(ws as any, JSON.stringify(frame))
+      await sendWsJson(durable, ws, frame)
 
       expect(ws.send).not.toHaveBeenCalled()
       expect(ws.close).not.toHaveBeenCalled()
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
     })
 
-    it.each([[], {}, { type: 4 }, null, "text", 4])("ignores malformed control frames %j", async frame => {
+    it.each([[], {}, { type: 4 }, null, "text", 4])("ignores malformed control frames %j", async (frame) => {
       const { durable } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        targetUserId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
+      const ws = createAuthUserSocket("user-42", { targetUserId: "user-42" })
 
-      await durable.webSocketMessage(ws as any, JSON.stringify(frame))
+      await sendWsJson(durable, ws, frame)
 
       expect(ws.send).not.toHaveBeenCalled()
       expect(ws.close).not.toHaveBeenCalled()
@@ -919,17 +874,9 @@ describe("WebSocketDurableObject", () => {
     it("consumes connection validation frames from authenticated non-user sockets", async () => {
       const { durable } = createDO()
       const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "daemon",
-        daemonId: "daemon-1",
-        userId: "user-42",
-        authenticated: true,
-      })
+      ws.serializeAttachment({ type: "daemon", daemonId: "daemon-1", userId: "user-42", authenticated: true })
 
-      await durable.webSocketMessage(
-        ws as any,
-        JSON.stringify({ type: "connection.ping", nonce: "resume_123" }),
-      )
+      await sendWsJson(durable, ws, { type: "connection.ping", nonce: "resume_123" })
 
       expect(ws.send).not.toHaveBeenCalled()
       expect(ws.close).not.toHaveBeenCalled()
@@ -937,11 +884,10 @@ describe("WebSocketDurableObject", () => {
 
     it("authenticates with valid token and sends auth.ok", async () => {
       const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
+      const ws = createUnauthSocket("user-42")
 
-      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws)
 
       expect(mockGetValidSessionWithIdentity).toHaveBeenCalledWith({}, "valid-token")
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION }))
@@ -949,7 +895,9 @@ describe("WebSocketDurableObject", () => {
         type: "user",
         userId: "user-42",
         targetUserId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: expect.any(Number),
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: expect.any(Number),
         communityContract: BUSINESS_SCHEMA_VERSION,
         name: "Ana",
         discriminator: "0012",
@@ -958,56 +906,70 @@ describe("WebSocketDurableObject", () => {
 
     it("preserves delivery progress when an existing user socket reauthenticates", async () => {
       const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
       const operationId = await deriveCommunityDeliveryOperationId("message-reauth")
       const progress = [[operationId, "a".repeat(64), 1, 1]]
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
+      const ws = createAuthUserSocket("user-42", { targetUserId: "user-42", communityDeliveryProgress: progress })
+
+      await sendAuth(durable, ws)
+
+      expect(ws.deserializeAttachment()).toMatchObject({
+        communityContract: BUSINESS_SCHEMA_VERSION,
         type: "user",
         userId: "user-42",
-        targetUserId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-        communityDeliveryProgress: progress,
-      })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
-
-      expect(ws.deserializeAttachment()).toMatchObject({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: expect.any(Number),
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: expect.any(Number),
         communityDeliveryProgress: progress,
       })
     })
 
-    it.each([1, 2, 3, BUSINESS_SCHEMA_VERSION - 1])("refuses reauthentication from an obsolete business socket %s", async version => {
+    it.each([1, 2, 3, BUSINESS_SCHEMA_VERSION - 1])("refuses reauthentication from an obsolete business socket %s", async (version) => {
       const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "user-42", targetUserId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000, communityContract: version })
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
+      const ws = createAuthUserSocket("user-42", { targetUserId: "user-42", communityContract: version })
+
+      await sendAuth(durable, ws)
+
       expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
-      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
-      expect(ws.send.mock.calls.every(([frame]) => JSON.parse(frame).type !== "auth.ok")).toBe(true)
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+        type: "auth.error",
+        error: "Unsupported community contract",
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }))
+      expect(readSentFrames(ws).every((frame) => frame.type !== "auth.ok")).toBe(true)
     })
 
-    it.each([undefined, 1, 2, 3, BUSINESS_SCHEMA_VERSION - 1, BUSINESS_SCHEMA_VERSION + 1])("rejects requested contract %s before storing current authentication", async version => {
-      const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", targetUserId: "user-42", authenticated: false })
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", ...(version === undefined ? {} : { communityContract: version }) }))
-      expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false })
-      expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
-      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
-    })
+    it.each([undefined, 1, 2, 3, BUSINESS_SCHEMA_VERSION - 1, BUSINESS_SCHEMA_VERSION + 1])(
+      "rejects requested contract %s before storing current authentication",
+      async (version) => {
+        const { durable } = createDO()
+        mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
+        const ws = createUnauthSocket("user-42")
+
+        await sendWsJson(durable, ws, {
+          type: "auth",
+          token: "valid-token",
+          ...(version === undefined ? {} : { communityContract: version }),
+        })
+
+        expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false })
+        expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
+        expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+          type: "auth.error",
+          error: "Unsupported community contract",
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        }))
+      },
+    )
 
     it("confirms the explicit current contract on first authentication", async () => {
       const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", targetUserId: "user-42", authenticated: false })
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
+      const ws = createUnauthSocket("user-42")
+
+      await sendAuth(durable, ws)
+
       expect(ws.deserializeAttachment()).toMatchObject({ authenticated: true, communityContract: BUSINESS_SCHEMA_VERSION })
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION }))
     })
@@ -1016,21 +978,15 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       mockGetValidSessionWithIdentity
         .mockRejectedValueOnce(new Error("SQLITE_BUSY"))
-        .mockResolvedValueOnce({ userId: "user-42", name: "Ana", discriminator: "0012" })
+        .mockResolvedValueOnce(ANA_IDENTITY)
       mockWithD1Retry.mockImplementation(async (fn) => {
-        try {
-          return await fn()
-        } catch {
-          return fn()
-        }
+        try { return await fn() } catch { return fn() }
       })
-      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
+      const ws = createUnauthSocket("user-42")
 
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws)
 
-      expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), {
-        route: "ws-do:user-auth-session",
-      })
+      expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), { route: "ws-do:user-auth-session" })
       expect(mockGetValidSessionWithIdentity).toHaveBeenCalledTimes(2)
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION }))
       expect(ws.close).not.toHaveBeenCalled()
@@ -1038,18 +994,18 @@ describe("WebSocketDurableObject", () => {
 
     it("first authenticated user connection broadcasts online presence and starts a snapshot", async () => {
       const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
       mockGetFriendUserIds.mockResolvedValue(["friend-1"])
       mockStubFetch.mockImplementation(async (request: Request) =>
-        new (globalThis.Response as any)(
+        new CFResponse(
           request.url.includes("/check-user-online")
             ? JSON.stringify({ online: false })
             : JSON.stringify({ sent: 1 }),
         ),
       )
-      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
+      const ws = createUnauthSocket("user-42")
 
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws)
       await flushAsyncWork()
 
       const requests = mockStubFetch.mock.calls.map(([request]) => request as Request)
@@ -1058,16 +1014,13 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("second authenticated user connection does not duplicate the online presence transition", async () => {
-      const { durable, ctx } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
+      const { durable } = setupAuthUserDO()
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
       mockGetFriendUserIds.mockResolvedValue(["friend-1"])
-      mockStubFetch.mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ online: false })))
-      const existing = createMockWebSocket()
-      existing.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([existing])
-      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
+      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ online: false })))
+      const ws = createUnauthSocket("user-42")
 
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws)
       await flushAsyncWork()
 
       const requests = mockStubFetch.mock.calls.map(([request]) => request as Request)
@@ -1077,17 +1030,11 @@ describe("WebSocketDurableObject", () => {
 
     it("closes an attacker token before auth.ok across router and victim-target DO", async () => {
       const { durable, ctx, env } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({
-        userId: "attacker",
-        name: "Attacker",
-        discriminator: "0066",
-      })
+      mockGetValidSessionWithIdentity.mockResolvedValue(ATTACKER_IDENTITY)
       ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockReturnValue({
         fetch: (request: Request) => durable.fetch(request),
       })
-      const request = new Request("http://localhost/?userId=victim", {
-        headers: { Upgrade: "websocket" },
-      })
+      const request = new Request("http://localhost/?userId=victim", { headers: { Upgrade: "websocket" } })
       const requestLog = { info: vi.fn() }
 
       await handleUpgrade({
@@ -1099,10 +1046,7 @@ describe("WebSocketDurableObject", () => {
       })
       const accepted = (ctx.acceptWebSocket as ReturnType<typeof vi.fn>).mock.calls[0][0]
 
-      await durable.webSocketMessage(
-        accepted,
-        JSON.stringify({ type: "auth", token: "attacker-session-token", communityContract: BUSINESS_SCHEMA_VERSION }),
-      )
+      await sendAuth(durable, accepted, { token: "attacker-session-token" })
       await flushAsyncWork()
 
       expect(accepted.close).toHaveBeenCalledWith(1008, "Unauthorized")
@@ -1119,26 +1063,12 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("invalidates a historical authenticated mismatch before re-auth close", async () => {
-      const { durable, ctx } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({
-        userId: "attacker",
-        name: "Attacker",
-        discriminator: "0066",
-      })
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "attacker", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+      const { durable, ws } = setupAuthUserDO("attacker")
+      mockGetValidSessionWithIdentity.mockResolvedValue(ATTACKER_IDENTITY)
 
-      await durable.webSocketMessage(
-        ws as any,
-        JSON.stringify({ type: "auth", token: "attacker-session-token", communityContract: BUSINESS_SCHEMA_VERSION }),
-      )
+      await sendAuth(durable, ws, { token: "attacker-session-token" })
 
-      expect(ws.deserializeAttachment()).toMatchObject({
-        type: "user",
-        userId: "attacker",
-        authenticated: false,
-      })
+      expect(ws.deserializeAttachment()).toMatchObject({ type: "user", userId: "attacker", authenticated: false })
       expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
 
       await durable.webSocketClose(ws as any, 1000, "test complete", true)
@@ -1149,42 +1079,29 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("keeps a correctly bound socket authenticated until mismatch close handling", async () => {
-      const { durable, ctx } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue({
-        userId: "attacker",
-        name: "Attacker",
-        discriminator: "0066",
-      })
+      const { durable, ws } = setupAuthUserDO("victim", 1, { targetUserId: "victim" })
+      mockGetValidSessionWithIdentity.mockResolvedValue(ATTACKER_IDENTITY)
       mockGetFriendUserIds.mockResolvedValue(["friend-1"])
-      mockStubFetch.mockResolvedValue(
-        new (globalThis.Response as any)(JSON.stringify({ sent: 1 })),
-      )
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION,
+      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ sent: 1 })))
+
+      await sendAuth(durable, ws, { token: "attacker-session-token" })
+
+      expect(ws.deserializeAttachment()).toMatchObject({
+        communityContract: BUSINESS_SCHEMA_VERSION,
         type: "user",
         userId: "victim",
         targetUserId: "victim",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000,
-      })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
-
-      await durable.webSocketMessage(
-        ws as any,
-        JSON.stringify({ type: "auth", token: "attacker-session-token", communityContract: BUSINESS_SCHEMA_VERSION }),
-      )
-
-      expect(ws.deserializeAttachment()).toMatchObject({ communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "victim",
-        targetUserId: "victim",
-        authenticated: true, sessionId: "test-session", sessionValidUntil: expect.any(Number),
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: expect.any(Number),
       })
 
       await durable.webSocketClose(ws as any, 1000, "test complete", true)
       await flushAsyncWork()
 
       const [request] = mockStubFetch.mock.calls[0] as [Request]
-      expect(await request.clone().json()).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION,
+      expect(await request.clone().json()).toEqual({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
         type: "community:presence.update",
         userId: "victim",
         online: false,
@@ -1194,11 +1111,9 @@ describe("WebSocketDurableObject", () => {
     it("closes with 1008 on invalid token", async () => {
       const { durable } = createDO()
       mockGetValidSessionWithIdentity.mockResolvedValue(null)
+      const ws = createUnauthSocket()
 
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", authenticated: false })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "bad", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws, { token: "bad" })
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
       expect(ws.send).not.toHaveBeenCalled()
@@ -1207,11 +1122,9 @@ describe("WebSocketDurableObject", () => {
 
     it("closes with 1008 when auth message has no token", async () => {
       const { durable } = createDO()
+      const ws = createUnauthSocket()
 
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", authenticated: false })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendWsJson(durable, ws, { type: "auth", communityContract: BUSINESS_SCHEMA_VERSION })
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
       expect(ws.send).not.toHaveBeenCalled()
@@ -1220,11 +1133,9 @@ describe("WebSocketDurableObject", () => {
 
     it("closes with 1008 when auth message has empty string token", async () => {
       const { durable } = createDO()
+      const ws = createUnauthSocket()
 
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", authenticated: false })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws, { token: "" })
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
       expect(ws.send).not.toHaveBeenCalled()
@@ -1233,11 +1144,9 @@ describe("WebSocketDurableObject", () => {
 
     it("closes unauthenticated connection sending non-auth message", async () => {
       const { durable } = createDO()
+      const ws = createUnauthSocket()
 
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", authenticated: false })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "some-event" }))
+      await sendWsJson(durable, ws, { type: "some-event" })
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Not authenticated")
     })
@@ -1245,11 +1154,9 @@ describe("WebSocketDurableObject", () => {
     it("closes with 1008 when session token is expired (getValidSession returns null)", async () => {
       const { durable } = createDO()
       mockGetValidSessionWithIdentity.mockResolvedValue(null)
+      const ws = createUnauthSocket()
 
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({ type: "user", userId: "", authenticated: false })
-
-      await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "expired-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+      await sendAuth(durable, ws, { token: "expired-token" })
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
       expect(ws.send).not.toHaveBeenCalled()
@@ -1258,7 +1165,6 @@ describe("WebSocketDurableObject", () => {
 
     it("closes on invalid JSON", async () => {
       const { durable } = createDO()
-
       const ws = createMockWebSocket()
 
       await durable.webSocketMessage(ws as any, "not-json")
@@ -1268,7 +1174,6 @@ describe("WebSocketDurableObject", () => {
 
     it("ignores binary messages", async () => {
       const { durable } = createDO()
-
       const ws = createMockWebSocket()
 
       await durable.webSocketMessage(ws as any, new ArrayBuffer(4))
@@ -1278,12 +1183,13 @@ describe("WebSocketDurableObject", () => {
     })
   })
 
-
   it("refuses the retired machine-token handshake without querying credentials", async () => {
     const { durable } = createDO()
     const ws = createMockWebSocket()
     ws.serializeAttachment({ type: "user", targetUserId: "user-1", authenticated: false })
-    await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", machineToken: "al_retired", daemonId: "old-daemon" }))
+
+    await sendWsJson(durable, ws, { type: "auth", machineToken: "al_retired", daemonId: "old-daemon" })
+
     expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
     expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
   })
@@ -1291,7 +1197,6 @@ describe("WebSocketDurableObject", () => {
   describe("webSocketError", () => {
     it("closes with 1011", async () => {
       const { durable } = createDO()
-
       const ws = createMockWebSocket()
 
       await durable.webSocketError(ws as any, new Error("boom"))
@@ -1300,15 +1205,9 @@ describe("WebSocketDurableObject", () => {
     })
   })
 
-
   describe("webSocketClose — user characterization", () => {
     it("keeps user presence online while another authenticated tab remains", async () => {
-      const { durable, ctx } = createDO()
-      const closing = createMockWebSocket()
-      closing.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-1", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      const other = createMockWebSocket()
-      other.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-1", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([closing, other])
+      const { durable, sockets: [closing] } = setupAuthUserDO("user-1", 2)
 
       await durable.webSocketClose(closing as any, 1000, "test complete", true)
       await flushAsyncWork()
@@ -1318,12 +1217,10 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("keeps user presence online when auto-reply already removed the closing tab", async () => {
-      const { durable, ctx } = createDO()
-      const closing = createMockWebSocket()
-      closing.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-1", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      const other = createMockWebSocket()
-      other.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-1", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([other])
+      const { durable, getWebSockets } = createDO()
+      const closing = createAuthUserSocket("user-1")
+      const other = createAuthUserSocket("user-1")
+      getWebSockets.mockReturnValue([other])
 
       await durable.webSocketClose(closing as any, 1000, "test complete", true)
       await flushAsyncWork()
@@ -1333,65 +1230,65 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("broadcasts offline presence when the last authenticated user tab closes", async () => {
-      const { durable, ctx } = createDO()
+      const { durable, ws: closing } = setupAuthUserDO("user-1")
       mockGetFriendUserIds.mockResolvedValue(["friend-1"])
-      mockStubFetch.mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ sent: 1 })))
-      const closing = createMockWebSocket()
-      closing.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-1", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([closing])
+      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ sent: 1 })))
 
       await durable.webSocketClose(closing as any, 1000, "test complete", true)
       await flushAsyncWork()
 
       const [request] = mockStubFetch.mock.calls[0] as [Request]
-      expect(await request.clone().json()).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION,
+      expect(await request.clone().json()).toEqual({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
         type: "community:presence.update",
         userId: "user-1",
         online: false,
       })
     })
-
-
   })
 })
 
 describe("persisted user session lease", () => {
   beforeEach(() => resetHarness())
   afterEach(() => cleanupHarness())
-  it.each(["revoked", "historical"])("does not deliver private events to a %s session", async (mode) => {
-    const { durable, ctx } = createDO()
+
+  const statusUpdate = (statusText: string) => ({
+    type: "community:status.update",
+    userId: "user-42",
+    statusEmoji: null,
+    statusText,
+  })
+
+  it.each(["revoked", "historical"] as const)("does not deliver private events to a %s session", async (mode) => {
+    const { durable, getWebSockets } = createDO()
     const ws = createMockWebSocket()
-    ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true,
+    ws.serializeAttachment({
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      type: "user",
+      userId: "user-42",
+      authenticated: true,
       ...(mode === "historical" ? {} : { sessionId: "old-session", sessionValidUntil: 0 }),
     })
-    ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+    getWebSockets.mockReturnValue([ws])
     mockGetValidSessionByIdForUser.mockResolvedValue(null)
-    await durable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-      body: JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "user-42", statusEmoji: null, statusText: "private" }),
-    }))
+
+    await postCommunityBroadcast(durable, "user-42", statusUpdate("private"))
+
     expect(ws.send).not.toHaveBeenCalled()
     expect(ws.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
     expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false })
   })
 
   it("retries transient D1 errors on session refresh and recovers without disconnecting", async () => {
-    const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-    mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
-      withD1Retry(fn, { baseDelayMs: 0 }))
-    const { durable, ctx } = createDO()
-    const ws = createMockWebSocket()
+    await enableRealD1Retry()
     const expiresAt = new Date(Date.now() + 120_000).toISOString()
-    ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "live-session", sessionValidUntil: 0 })
-    ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+    const { durable, ws } = setupAuthUserDO("user-42", 1, { sessionId: "live-session", sessionValidUntil: 0 })
     mockGetValidSessionByIdForUser
       .mockRejectedValueOnce(makeD1Error("internal_error"))
       .mockResolvedValueOnce({ expiresAt })
 
-    const res = await durable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-      body: JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "user-42", statusEmoji: null, statusText: "recovered" }),
-    }))
+    const res = await postCommunityBroadcast(durable, "user-42", statusUpdate("recovered"))
+
     expect(res.status).toBe(200)
     expect(mockGetValidSessionByIdForUser).toHaveBeenCalledTimes(2)
     expect(ws.close).not.toHaveBeenCalled()
@@ -1399,33 +1296,28 @@ describe("persisted user session lease", () => {
   })
 
   it("keeps the socket open on sustained D1 session refresh failure while refusing private delivery", async () => {
-    const { durable, ctx } = createDO()
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "live-session", sessionValidUntil: 0 })
-    ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+    const { durable, ws } = setupAuthUserDO("user-42", 1, { sessionId: "live-session", sessionValidUntil: 0 })
     mockGetValidSessionByIdForUser.mockRejectedValue(new Error("D1 unavailable"))
 
-    const res = await durable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "user-42" },
-      body: JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "user-42", statusEmoji: null, statusText: "private" }),
-    }))
+    const res = await postCommunityBroadcast(durable, "user-42", statusUpdate("private"))
     expect(res.status).toBe(503)
     expect(ws.send).not.toHaveBeenCalled()
     expect(ws.close).not.toHaveBeenCalled()
     expect(ws.deserializeAttachment()).toMatchObject({ authenticated: true, sessionValidUntil: 0 })
 
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "connection.ping", nonce: "stay-alive" }))
+    await sendWsJson(durable, ws, { type: "connection.ping", nonce: "stay-alive" })
     expect(ws.close).not.toHaveBeenCalled()
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "connection.pong", nonce: "stay-alive" }))
   })
 
   it("refreshes a hibernated valid session and caps its lease at session expiry", async () => {
     const { durable } = createDO()
-    const ws = createMockWebSocket()
     const expiresAt = new Date(Date.now() + 10_000).toISOString()
-    ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "session", sessionValidUntil: 0 })
+    const ws = createAuthUserSocket("user-42", { sessionId: "session", sessionValidUntil: 0 })
     mockGetValidSessionByIdForUser.mockResolvedValue({ expiresAt })
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "connection.ping", nonce: "ping" }))
+
+    await sendWsJson(durable, ws, { type: "connection.ping", nonce: "ping" })
+
     expect(mockGetValidSessionByIdForUser).toHaveBeenCalledWith({}, "session", "user-42")
     expect(ws.deserializeAttachment()).toMatchObject({ sessionValidUntil: Date.parse(expiresAt) })
     expect(ws.close).not.toHaveBeenCalled()
@@ -1435,46 +1327,63 @@ describe("persisted user session lease", () => {
 describe("current socket frame version admission", () => {
   beforeEach(() => resetHarness())
   afterEach(() => cleanupHarness())
-  it.each([undefined, BUSINESS_SCHEMA_VERSION - 1, BUSINESS_SCHEMA_VERSION + 1])("closes a current authenticated socket for community frame version %s before side effects", async version => {
-    const { durable } = createDO()
-    const ws = createMockWebSocket()
-    const state = { communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "session", sessionValidUntil: Date.now() + 60_000 }
-    ws.serializeAttachment(state)
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "community:status.update", schemaVersion: version, userId: "user-42", statusEmoji: null, statusText: "Must not publish" }))
-    expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
-    expect(mockUpdateProfile).not.toHaveBeenCalled()
-    expect(ws.send).not.toHaveBeenCalled()
-    expect(ws.deserializeAttachment()).toEqual(state)
-  })
+
+  it.each([undefined, BUSINESS_SCHEMA_VERSION - 1, BUSINESS_SCHEMA_VERSION + 1])(
+    "closes a current authenticated socket for community frame version %s before side effects",
+    async (version) => {
+      const { durable } = createDO()
+      const ws = createAuthUserSocket("user-42", { sessionId: "session" })
+      const state = ws.deserializeAttachment()
+
+      await sendWsJson(durable, ws, {
+        type: "community:status.update",
+        schemaVersion: version,
+        userId: "user-42",
+        statusEmoji: null,
+        statusText: "Must not publish",
+      })
+
+      expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
+      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(ws.send).not.toHaveBeenCalled()
+      expect(ws.deserializeAttachment()).toEqual(state)
+    },
+  )
 
   it("sends one atomic BOT_RUNTIME_SNAPSHOT (bots + runningWorkThreads) on auth & bot.runtime_resync and replaces per-machine state atomically", async () => {
     const { durable, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])
-    const postRuntime = (body: Record<string, unknown>) => durable.fetch(new Request("http://internal/owned-bot-runtime", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-      body: JSON.stringify(body),
-    }))
-    const cloneA = { id: "c_0123456789abcdef", purpose: "Hydrate on refresh", status: "working" as const, createdAt: "2026-12-13T10:00:00.000Z", workingSince: "2026-12-13T10:01:00.000Z", model: "gpt-5.4" }
-    const thread1 = { channelId: "wt_1", title: "Fix WS sync", projectId: "proj_1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: "2026-12-18T01:00:00.000Z" }
+    const cloneA = {
+      id: "c_0123456789abcdef",
+      purpose: "Hydrate on refresh",
+      status: "working" as const,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      workingSince: "2026-12-13T10:01:00.000Z",
+      model: "gpt-5.4",
+    }
+    const thread1 = {
+      channelId: "wt_1",
+      title: "Fix WS sync",
+      projectId: "proj_1",
+      projectName: "alook",
+      updatedAt: "2026-12-18T01:00:00.000Z",
+      lastMessageAt: "2026-12-18T01:00:00.000Z",
+    }
 
     // Seed two bots on m_1, one on m_2; legacy omitted-clones upsert preserves bot_1 clones
-    expect((await postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneA] })).status).toBe(200)
-    expect((await postRuntime({ op: "upsert_bot", botId: "bot_ghost", machineId: "m_1", online: true, state: "working", clones: [cloneA] })).status).toBe(200)
-    expect((await postRuntime({ op: "upsert_bot", botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] })).status).toBe(200)
-    expect((await postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working" })).status).toBe(200)
+    expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneA] })).status).toBe(200)
+    expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_ghost", machineId: "m_1", online: true, state: "working", clones: [cloneA] })).status).toBe(200)
+    expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] })).status).toBe(200)
+    expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working" })).status).toBe(200)
 
     mockListRunningWorkThreadsForOwner.mockResolvedValue([thread1])
-    mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "u_owner", name: "gus", discriminator: "1813" })
-    const ws1 = createMockWebSocket()
-    ws1.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
+    const ws1 = createUnauthSocket("u_owner")
     getWebSockets.mockReturnValue([ws1])
-    await durable.webSocketMessage(ws1 as unknown as WebSocket, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+    await sendAuth(durable, ws1)
     await flushAsyncWork()
 
-    const frames = () => (ws1.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
-    const snapshots = frames().filter((f) => f.type === "community:bot.runtime_snapshot")
-    expect(snapshots).toEqual([{
+    expect(readSentFrames(ws1).filter((f) => f.type === "community:bot.runtime_snapshot")).toEqual([{
       type: "community:bot.runtime_snapshot",
       bots: [
         { botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneA] },
@@ -1487,9 +1396,9 @@ describe("current socket frame version admission", () => {
     }])
 
     // replace_machine clears bot_1 ghost clones & purges deleted bot_ghost without touching m_2
-    ;(ws1.send as ReturnType<typeof vi.fn>).mockClear()
-    expect((await postRuntime({ op: "replace_machine", machineId: "m_1", bots: [{ botId: "bot_1", online: true, state: "idle" }] })).status).toBe(200)
-    expect(frames()).toEqual([{
+    ws1.send.mockClear()
+    expect((await postOwnedBotRuntime(durable, { op: "replace_machine", machineId: "m_1", bots: [{ botId: "bot_1", online: true, state: "idle" }] })).status).toBe(200)
+    expect(readSentFrames(ws1)).toEqual([{
       type: "community:bot.runtime_update",
       bots: [{ botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] }],
       removedBotIds: ["bot_ghost"],
@@ -1497,18 +1406,19 @@ describe("current socket frame version admission", () => {
     }])
 
     // offline_machine marks m_1 offline without touching m_2; bot.runtime_resync replies with atomic snapshot
-    ;(ws1.send as ReturnType<typeof vi.fn>).mockClear()
-    expect((await postRuntime({ op: "offline_machine", machineId: "m_1" })).status).toBe(200)
-    expect(frames()).toEqual([{
+    ws1.send.mockClear()
+    expect((await postOwnedBotRuntime(durable, { op: "offline_machine", machineId: "m_1" })).status).toBe(200)
+    expect(readSentFrames(ws1)).toEqual([{
       type: "community:bot.runtime_update",
       bots: [{ botId: "bot_1", machineId: "m_1", online: false, state: "offline", clones: [] }],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
-    ;(ws1.send as ReturnType<typeof vi.fn>).mockClear()
+
+    ws1.send.mockClear()
     mockListRunningWorkThreadsForOwner.mockResolvedValue([])
-    await durable.webSocketMessage(ws1 as unknown as WebSocket, JSON.stringify({ type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+    await sendWsJson(durable, ws1, { type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION })
     await flushAsyncWork()
-    expect(frames()).toEqual([{
+    expect(readSentFrames(ws1)).toEqual([{
       type: "community:bot.runtime_snapshot",
       bots: [
         { botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] },
@@ -1521,44 +1431,50 @@ describe("current socket frame version admission", () => {
   })
 
   it("skips duplicate owned-bot-runtime updates when unchanged and clears clones only on explicit clones: []", async () => {
-    const { durable, getWebSockets } = createDO()
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "u_owner", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
-    getWebSockets.mockReturnValue([ws])
-    const postRuntime = (body: Record<string, unknown>) => durable.fetch(new Request("http://internal/owned-bot-runtime", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-      body: JSON.stringify(body),
-    })).then((r) => r.json())
-    const snapshot = [{ id: "c_0123456789abcdef", purpose: "Dedupe test", status: "working" as const, createdAt: "2026-12-13T10:00:00.000Z", workingSince: "2026-12-13T10:01:00.000Z", model: "gpt-5.4" }]
+    const { durable, ws } = setupAuthUserDO("u_owner")
+    const postJson = (body: Record<string, unknown>) => postOwnedBotRuntime(durable, body).then((r) => r.json())
+    const snapshot = [{
+      id: "c_0123456789abcdef",
+      purpose: "Dedupe test",
+      status: "working" as const,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      workingSince: "2026-12-13T10:01:00.000Z",
+      model: "gpt-5.4",
+    }]
 
-    await expect(postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: snapshot })).resolves.toEqual({ sent: 1, changed: true })
-    await expect(postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: snapshot })).resolves.toEqual({ sent: 0, changed: false })
-    await expect(postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working" })).resolves.toEqual({ sent: 0, changed: false })
-    await expect(postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 1, changed: true })
-    await expect(postRuntime({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 0, changed: false })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: snapshot })).resolves.toEqual({ sent: 1, changed: true })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: snapshot })).resolves.toEqual({ sent: 0, changed: false })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working" })).resolves.toEqual({ sent: 0, changed: false })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 1, changed: true })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 0, changed: false })
     expect(ws.send).toHaveBeenCalledTimes(2)
   })
 
   it("bounds ownedBotRuntime to MAX_OWNED_BOT_RUNTIME_ENTRIES by evicting oldest bots on overflow", async () => {
     const { durable, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])
-    const overflow = 5, total = MAX_OWNED_BOT_RUNTIME_ENTRIES + overflow
+    const overflow = 5
+    const total = MAX_OWNED_BOT_RUNTIME_ENTRIES + overflow
     for (let i = 0; i < total; i += 1) {
-      const res = await durable.fetch(new Request("http://internal/owned-bot-runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-        body: JSON.stringify({ op: "upsert_bot", botId: `bot_${i}`, machineId: "m_1", online: true, state: "working", clones: [{ id: `c_${String(i).padStart(16, "0")}`, purpose: `Task ${i}`, status: "working", createdAt: "2026-12-13T10:00:00.000Z" }] }),
-      }))
+      const res = await postOwnedBotRuntime(durable, {
+        op: "upsert_bot",
+        botId: `bot_${i}`,
+        machineId: "m_1",
+        online: true,
+        state: "working",
+        clones: [{ id: `c_${String(i).padStart(16, "0")}`, purpose: `Task ${i}`, status: "working", createdAt: "2026-12-13T10:00:00.000Z" }],
+      })
       expect(res.status).toBe(200)
     }
-    mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "u_owner", name: "gus", discriminator: "1813" })
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+
+    mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
+    const ws = createUnauthSocket("u_owner")
     getWebSockets.mockReturnValue([ws])
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+    await sendAuth(durable, ws)
     await flushAsyncWork()
-    const snap = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)) as { type?: string; bots?: Array<{ botId: string }> }).find((f) => f.type === "community:bot.runtime_snapshot")
+
+    const snap = readSentFrames<{ type?: string; bots?: Array<{ botId: string }> }>(ws)
+      .find((f) => f.type === "community:bot.runtime_snapshot")
     const hydratedBotIds = (snap?.bots ?? []).map((b) => b.botId)
     expect(hydratedBotIds).toHaveLength(MAX_OWNED_BOT_RUNTIME_ENTRIES)
     for (let i = 0; i < overflow; i += 1) expect(hydratedBotIds).not.toContain(`bot_${i}`)
@@ -1569,28 +1485,40 @@ describe("current socket frame version admission", () => {
   it("persists ownedBotRuntime across User DO hibernation, replays atomically on auth, and deletes storage when removed", async () => {
     const { durable, ctx, env, getWebSockets, storage, store } = createDO()
     getWebSockets.mockReturnValue([])
-    expect((await durable.fetch(new Request("http://internal/owned-bot-runtime", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-      body: JSON.stringify({ op: "upsert_bot", botId: "bot_hibernated", machineId: "m_1", online: true, state: "working", clones: [{ id: "c_fedcba9876543210", purpose: "Survive DO hibernation", status: "working", createdAt: "2026-12-15T01:00:00.000Z", workingSince: "2026-12-15T01:02:00.000Z", model: "gpt-5.4" }] }),
-    }))).status).toBe(200)
+    expect((await postOwnedBotRuntime(durable, {
+      op: "upsert_bot",
+      botId: "bot_hibernated",
+      machineId: "m_1",
+      online: true,
+      state: "working",
+      clones: [{
+        id: "c_fedcba9876543210",
+        purpose: "Survive DO hibernation",
+        status: "working",
+        createdAt: "2026-12-15T01:00:00.000Z",
+        workingSince: "2026-12-15T01:02:00.000Z",
+        model: "gpt-5.4",
+      }],
+    })).status).toBe(200)
     expect(store.has(OWNED_BOT_RUNTIME_KEY)).toBe(true)
 
     const wokenDurable = new WebSocketDurableObject(ctx, env)
-    mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "u_owner", name: "gus", discriminator: "1813" })
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
+    const ws = createUnauthSocket("u_owner")
     getWebSockets.mockReturnValue([ws])
-    await wokenDurable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
+    await sendAuth(wokenDurable, ws)
     await flushAsyncWork()
-    const sentFrames = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
-    expect(sentFrames).toContainEqual(expect.objectContaining({ type: "community:bot.runtime_snapshot", bots: [expect.objectContaining({ botId: "bot_hibernated", state: "working" })] }))
 
-    const removeRes = await wokenDurable.fetch(new Request("http://internal/community-broadcast", {
-      method: "POST",
-      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION), [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-      body: JSON.stringify({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["bot_hibernated"], schemaVersion: BUSINESS_SCHEMA_VERSION }),
+    expect(readSentFrames(ws)).toContainEqual(expect.objectContaining({
+      type: "community:bot.runtime_snapshot",
+      bots: [expect.objectContaining({ botId: "bot_hibernated", state: "working" })],
     }))
+
+    const removeRes = await postCommunityBroadcast(wokenDurable, "u_owner", {
+      type: "community:bot.runtime_update",
+      bots: [],
+      removedBotIds: ["bot_hibernated"],
+    })
     expect(removeRes.status).toBe(200)
     expect(storage.delete).toHaveBeenCalledWith(OWNED_BOT_RUNTIME_KEY)
     expect(store.has(OWNED_BOT_RUNTIME_KEY)).toBe(false)
@@ -1599,16 +1527,9 @@ describe("current socket frame version admission", () => {
   it("summarizes owned bot runtime from single store across hibernation for GET /bots", async () => {
     const { durable, ctx, env, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])
-    const mutate = (target: WebSocketDurableObject, body: Record<string, unknown>) =>
-      target.fetch(new Request("http://internal/owned-bot-runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-        body: JSON.stringify(body),
-      }))
-    const readSummary = (target: WebSocketDurableObject) =>
-      target.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" })).then((r) => r.json())
+    const readSummary = (target: Durable) => postOwnedBotRuntime(target, undefined, null).then((r) => r.json())
 
-    expect((await mutate(durable, {
+    expect((await postOwnedBotRuntime(durable, {
       op: "upsert_bot",
       botId: "bot_live",
       machineId: "m_1",
@@ -1626,92 +1547,79 @@ describe("current socket frame version admission", () => {
     })
 
     // Clone-to-zero clears clones while keeping main-bot working
-    expect((await mutate(woken, { op: "upsert_bot", botId: "bot_live", machineId: "m_1", online: true, state: "working", clones: [] })).status).toBe(200)
+    expect((await postOwnedBotRuntime(woken, { op: "upsert_bot", botId: "bot_live", machineId: "m_1", online: true, state: "working", clones: [] })).status).toBe(200)
     await expect(readSummary(woken)).resolves.toEqual({
       bots: { bot_live: { online: true, activityState: "running", workingClones: 0, totalClones: 0 } },
     })
 
     // Offline transition resets online/activityState/clones cleanly; remove_bot deletes entry
-    expect((await mutate(woken, { op: "offline_machine", machineId: "m_1" })).status).toBe(200)
+    expect((await postOwnedBotRuntime(woken, { op: "offline_machine", machineId: "m_1" })).status).toBe(200)
     await expect(readSummary(woken)).resolves.toEqual({
       bots: { bot_live: { online: false, activityState: "idle", workingClones: 0, totalClones: 0 } },
     })
-    expect((await mutate(woken, { op: "remove_bot", botId: "bot_live" })).status).toBe(200)
+    expect((await postOwnedBotRuntime(woken, { op: "remove_bot", botId: "bot_live" })).status).toBe(200)
     await expect(readSummary(woken)).resolves.toEqual({ bots: {} })
   })
 
   it("cleans legacy owned-bot-clones/activity keys on cold wake, isolates users, validates /owned-bot-runtime payloads, and throttles/orders resync snapshots", async () => {
     vi.useFakeTimers()
-    try {
-      // 1. Cold-DO legacy key cleanup (only when owned-bot-runtime is absent)
-      const { durable, getWebSockets, storage, store } = createDO()
-      store.set("owned-bot-clones", { bot_legacy: [{ id: "c_old", purpose: "Ghost", status: "working", createdAt: "2026-12-10T00:00:00.000Z" }] })
-      store.set("owned-bot-activity", { bot_legacy: "running" })
-      getWebSockets.mockReturnValue([])
-      await expect((await durable.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))).json()).resolves.toEqual({ bots: {} })
-      expect(store.has("owned-bot-clones")).toBe(false)
-      expect(store.has("owned-bot-activity")).toBe(false)
-      expect(storage.delete).toHaveBeenCalledWith("owned-bot-clones")
-      expect(storage.delete).toHaveBeenCalledWith("owned-bot-activity")
+    // 1. Cold-DO legacy key cleanup (only when owned-bot-runtime is absent)
+    const { durable, getWebSockets, storage, store } = createDO()
+    store.set("owned-bot-clones", { bot_legacy: [{ id: "c_old", purpose: "Ghost", status: "working", createdAt: "2026-12-10T00:00:00.000Z" }] })
+    store.set("owned-bot-activity", { bot_legacy: "running" })
+    getWebSockets.mockReturnValue([])
+    await expect((await postOwnedBotRuntime(durable, undefined, null)).json()).resolves.toEqual({ bots: {} })
+    expect(store.has("owned-bot-clones")).toBe(false)
+    expect(store.has("owned-bot-activity")).toBe(false)
+    expect(storage.delete).toHaveBeenCalledWith("owned-bot-clones")
+    expect(storage.delete).toHaveBeenCalledWith("owned-bot-activity")
 
-      // 2. Validation (400 on missing/invalid target header, unknown op, or missing required fields)
-      for (const req of [
-        new Request("http://internal/owned-bot-runtime", { method: "POST", body: JSON.stringify({ op: "remove_bot", botId: "b1" }) }),
-        new Request("http://internal/owned-bot-runtime", { method: "POST", headers: { [INTERNAL_USER_TARGET_HEADER]: "u_owner" }, body: JSON.stringify({ op: "unknown_op" }) }),
-        new Request("http://internal/owned-bot-runtime", { method: "POST", headers: { [INTERNAL_USER_TARGET_HEADER]: "u_owner" }, body: JSON.stringify({ op: "upsert_bot", botId: "b1" }) }),
-      ]) {
-        expect((await durable.fetch(req)).status).toBe(400)
-      }
+    // 2. Validation (400 on missing/invalid target header, unknown op, or missing required fields)
+    expect((await postOwnedBotRuntime(durable, { op: "remove_bot", botId: "b1" }, null)).status).toBe(400)
+    expect((await postOwnedBotRuntime(durable, { op: "unknown_op" })).status).toBe(400)
+    expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "b1" })).status).toBe(400)
 
-      // 3. Cross-user isolation: u_stranger never receives u_owner's BOT_RUNTIME_UPDATE
-      const ownerWs = createMockWebSocket()
-      ownerWs.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "u_owner", authenticated: true, sessionId: "s1", sessionValidUntil: Date.now() + 60_000 })
-      const strangerWs = createMockWebSocket()
-      strangerWs.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "u_stranger", authenticated: true, sessionId: "s2", sessionValidUntil: Date.now() + 60_000 })
-      getWebSockets.mockReturnValue([ownerWs, strangerWs])
-      expect((await durable.fetch(new Request("http://internal/owned-bot-runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
-        body: JSON.stringify({ op: "upsert_bot", botId: "bot_priv", machineId: "m_1", online: true, state: "working", clones: [] }),
-      }))).status).toBe(200)
-      expect(ownerWs.send).toHaveBeenCalledTimes(1)
-      expect(strangerWs.send).not.toHaveBeenCalled()
+    // 3. Cross-user isolation: u_stranger never receives u_owner's BOT_RUNTIME_UPDATE
+    const ownerWs = createAuthUserSocket("u_owner", { sessionId: "s1" })
+    const strangerWs = createAuthUserSocket("u_stranger", { sessionId: "s2" })
+    getWebSockets.mockReturnValue([ownerWs, strangerWs])
+    expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_priv", machineId: "m_1", online: true, state: "working", clones: [] })).status).toBe(200)
+    expect(ownerWs.send).toHaveBeenCalledTimes(1)
+    expect(strangerWs.send).not.toHaveBeenCalled()
 
-      // 4. Per-socket resync throttle/coalescing + monotonic seq drop + auth.ok exempt from cooldown
-      ;(ownerWs.send as ReturnType<typeof vi.fn>).mockClear()
-      let resolveSlowResync!: (rows: unknown[]) => void
-      mockListRunningWorkThreadsForOwner.mockReturnValueOnce(new Promise((r) => { resolveSlowResync = r }))
-      const resyncFrame = JSON.stringify({ type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION })
-      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
-      // Burst while in-flight is coalesced (still only 1 D1 query)
-      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
-      expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(1)
+    // 4. Per-socket resync throttle/coalescing + monotonic seq drop + auth.ok exempt from cooldown
+    ownerWs.send.mockClear()
+    let resolveSlowResync!: (rows: unknown[]) => void
+    mockListRunningWorkThreadsForOwner.mockReturnValueOnce(new Promise((r) => { resolveSlowResync = r }))
+    const resyncFrame = { type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION }
+    await sendWsJson(durable, ownerWs, resyncFrame)
+    // Burst while in-flight is coalesced (still only 1 D1 query)
+    await sendWsJson(durable, ownerWs, resyncFrame)
+    expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(1)
 
-      // Newer auth.ok on same socket (e.g. re-auth handshake) is exempt from cooldown and supersedes slow resync via monotonic seq
-      ownerWs.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
-      mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "u_owner", name: "gus", discriminator: "1813" })
-      mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
-      await durable.webSocketMessage(ownerWs as unknown as WebSocket, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
-      for (let i = 0; i < 6; i += 1) await Promise.resolve()
-      const snapsAfterAuth = (ownerWs.send as ReturnType<typeof vi.fn>).mock.calls.map(([r]) => JSON.parse(String(r))).filter((f) => f.type === "community:bot.runtime_snapshot")
-      expect(snapsAfterAuth).toHaveLength(1)
-      expect(snapsAfterAuth[0].runningWorkThreads).toEqual([])
+    // Newer auth.ok on same socket (e.g. re-auth handshake) is exempt from cooldown and supersedes slow resync via monotonic seq
+    ownerWs.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
+    mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
+    await sendAuth(durable, ownerWs)
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
+    const snapsAfterAuth = readSentFrames<{ type?: string; runningWorkThreads?: unknown[] }>(ownerWs)
+      .filter((f) => f.type === "community:bot.runtime_snapshot")
+    expect(snapsAfterAuth).toHaveLength(1)
+    expect(snapsAfterAuth[0]!.runningWorkThreads).toEqual([])
 
-      // Slow older resync finishes AFTER auth -> dropped by monotonic seq guard (never overwrites!)
-      resolveSlowResync([{ channelId: "wt_stale", title: "Stale", projectId: null, projectName: null, updatedAt: "2026-12-18T00:00:00.000Z", lastMessageAt: null }])
-      for (let i = 0; i < 6; i += 1) await Promise.resolve()
-      const snapsAfterLate = (ownerWs.send as ReturnType<typeof vi.fn>).mock.calls.map(([r]) => JSON.parse(String(r))).filter((f) => f.type === "community:bot.runtime_snapshot")
-      expect(snapsAfterLate).toHaveLength(1)
+    // Slow older resync finishes AFTER auth -> dropped by monotonic seq guard (never overwrites!)
+    resolveSlowResync([{ channelId: "wt_stale", title: "Stale", projectId: null, projectName: null, updatedAt: "2026-12-18T00:00:00.000Z", lastMessageAt: null }])
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
+    const snapsAfterLate = readSentFrames(ownerWs).filter((f) => f.type === "community:bot.runtime_snapshot")
+    expect(snapsAfterLate).toHaveLength(1)
 
-      // Within cooldown, resync is throttled; after cooldown elapses, resync executes again
-      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
-      expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(2)
-      vi.advanceTimersByTime(BOT_RUNTIME_RESYNC_COOLDOWN_MS + 1)
-      mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
-      await durable.webSocketMessage(ownerWs as unknown as WebSocket, resyncFrame)
-      expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(3)
-    } finally {
-      vi.useRealTimers()
-    }
+    // Within cooldown, resync is throttled; after cooldown elapses, resync executes again
+    await sendWsJson(durable, ownerWs, resyncFrame)
+    expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(BOT_RUNTIME_RESYNC_COOLDOWN_MS + 1)
+    mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
+    await sendWsJson(durable, ownerWs, resyncFrame)
+    expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(3)
   })
 })

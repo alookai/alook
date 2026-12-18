@@ -1,6 +1,6 @@
 import { canManageServer, CommunityResourceWsEventSchema, evaluateChannelCapability, isChannelPermission, isGroupDm, isHiddenServerBotRow, isThread, isUniqueConstraintError, normalizeChannelPostingPolicy, resolveChannelPermission, WS_EVENTS } from "@alook/shared"
-import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import { queries, type Database } from "@alook/shared/db"
+import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import {
@@ -30,6 +30,115 @@ function parsePinEmbeds(raw: unknown): unknown {
   } catch {
     return undefined
   }
+}
+
+async function requireTopLevelPolicyManager(
+  c: Context<AppEnv>,
+  db: Database,
+  channelId: string,
+  userId: string,
+  unsupportedLabel: "permissions" | "posters",
+) {
+  const access = await requireChannelAccess(db, channelId, userId)
+  if (!access.ok) return { ok: false as const, response: c.json({ error: access.error }, access.status) }
+  const channel = access.value.channel
+  if (!channel.serverId || channel.parentChannelId || isGroupDm(channel.type) || isThread(channel.type)) {
+    return {
+      ok: false as const,
+      response: c.json({ error: `${unsupportedLabel} are only supported on top-level server channels` }, 400),
+    }
+  }
+  const canManage = evaluateChannelCapability(
+    { userId, role: access.value.member.role },
+    "channel.manage_posting_policy",
+    {
+      isPrivate: access.value.isPrivate,
+      isCreator: access.value.isCreator,
+      isChannelMember: true,
+      postingPolicy: channel.postingPolicy,
+    },
+  )
+  if (!canManage) return { ok: false as const, response: c.json({ error: "admin permission required" }, 403) }
+  return { ok: true as const, access: access.value, channel: channel as typeof channel & { serverId: string } }
+}
+
+async function requirePinnableChannelAdmin(c: Context<AppEnv>, db: Database, channelId: string, userId: string) {
+  const [channel, access] = await Promise.all([
+    queries.communityChannel.getChannel(db, channelId),
+    requireChannelAccess(db, channelId, userId),
+  ])
+  if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
+    return { ok: false as const, response: c.json({ error: "channel not found" }, 404) }
+  }
+  if (!access.ok) return { ok: false as const, response: c.json({ error: access.error }, access.status) }
+  const pinnable = requirePinnableSurface(channel.type)
+  if (!pinnable.ok) return { ok: false as const, response: c.json({ error: pinnable.error }, pinnable.status) }
+  if (!canManageServer(access.value.member.role)) {
+    return { ok: false as const, response: c.json({ error: "admin permission required" }, 403) }
+  }
+  return { ok: true as const, channel, access: access.value }
+}
+
+type ScopedFanoutEvent = Parameters<typeof fanOutToChannel>[2]
+
+async function fanOutScopedChannelEvents(
+  fanoutDeps: ReturnType<typeof makeFanoutDeps>,
+  scope: { isPrivate: boolean; channelId: string; serverId: string },
+  items: ReadonlyArray<{ event: ScopedFanoutEvent; extraTargetUserId?: string }>,
+) {
+  for (const { event, extraTargetUserId } of items) {
+    if (scope.isPrivate) {
+      await fanOutToChannel(fanoutDeps, scope.channelId, event)
+      if (extraTargetUserId) await fanOutToUsers(fanoutDeps, [extraTargetUserId], event)
+    } else {
+      await fanOutToServerMembers(fanoutDeps, scope.serverId, event)
+    }
+  }
+}
+
+async function resolveMemberDefaultPermissionAfterClear(
+  db: Database,
+  channel: { serverId: string; postingPolicy: string | null; botDefaultPermission: string | null },
+  targetUserId: string,
+) {
+  const [targetMember] = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
+  const targetIsBot = Boolean(targetMember?.userIsBot)
+  const hideImplicitDefault = Boolean(targetMember && isHiddenServerBotRow(targetMember))
+  const effectiveIsBot = targetIsBot && !hideImplicitDefault
+  const resultingPermission = targetMember
+    ? resolveChannelPermission(
+        { postingPolicy: channel.postingPolicy, botDefaultPermission: channel.botDefaultPermission },
+        { userId: targetUserId, role: targetMember.role, isBot: effectiveIsBot },
+        null,
+      )
+    : "none"
+  return { hideImplicitDefault, effectiveIsBot, resultingPermission }
+}
+
+async function validateTargetMemberForGrant(
+  c: Context<AppEnv>,
+  db: Database,
+  channel: { id: string; serverId: string; creatorId: string | null },
+  isPrivate: boolean,
+  targetUserId: string,
+  adminError: string,
+) {
+  const [targetMember] = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
+  if (!targetMember) return { ok: false as const, response: c.json({ error: "user is not a member of this server" }, 404) }
+  const targetIsBot = Boolean(targetMember.userIsBot)
+  const targetIsVisibleBot = targetIsBot && !isHiddenServerBotRow(targetMember)
+  if (!targetIsVisibleBot && canManageServer(targetMember.role)) {
+    return { ok: false as const, response: c.json({ error: adminError }, 400) }
+  }
+  if (isPrivate) {
+    const hasAccess =
+      channel.creatorId === targetUserId
+      || (await queries.communityChannel.isChannelMember(db, channel.id, targetUserId, "access"))
+    if (!hasAccess) {
+      return { ok: false as const, response: c.json({ error: "user does not have access to this private channel" }, 400) }
+    }
+  }
+  return { ok: true as const, targetIsBot }
 }
 
 export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
@@ -81,30 +190,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const channel = access.value.channel
-    if (
-      !channel.serverId
-      || channel.parentChannelId
-      || isGroupDm(channel.type)
-      || isThread(channel.type)
-    ) {
-      return c.json({ error: "permissions are only supported on top-level server channels" }, 400)
-    }
-
-    const canManage = evaluateChannelCapability(
-      { userId, role: access.value.member.role },
-      "channel.manage_posting_policy",
-      {
-        isPrivate: access.value.isPrivate,
-        isCreator: access.value.isCreator,
-        isChannelMember: true,
-        postingPolicy: channel.postingPolicy,
-      },
-    )
-    if (!canManage) return c.json({ error: "admin permission required" }, 403)
+    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "permissions")
+    if (!guard.ok) return guard.response
+    const { access, channel } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ permission?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -112,33 +200,18 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       return c.json({ error: "permission must be 'write', 'read', or 'none'" }, 400)
     }
 
-    const targetMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [
-      targetUserId,
-    ])
-    const targetMember = targetMembers[0]
-    if (!targetMember) return c.json({ error: "user is not a member of this server" }, 404)
-
-    const targetIsBot = Boolean(targetMember.userIsBot)
-    const targetIsVisibleBot = targetIsBot && !isHiddenServerBotRow(targetMember)
-    if (!targetIsVisibleBot && canManageServer(targetMember.role)) {
-      return c.json({ error: "admins and owners always have full write permission" }, 400)
-    }
-
-    if (access.value.isPrivate) {
-      const hasAccess =
-        channel.creatorId === targetUserId
-        || (await queries.communityChannel.isChannelMember(db, channel.id, targetUserId, "access"))
-      if (!hasAccess) {
-        return c.json({ error: "user does not have access to this private channel" }, 400)
-      }
-    }
+    const target = await validateTargetMemberForGrant(
+      c, db, channel, access.isPrivate, targetUserId,
+      "admins and owners always have full write permission",
+    )
+    if (!target.ok) return target.response
 
     const result = await queries.communityChannel.setChannelPermissionOverride(db, {
       channelId: channel.id,
       userId: targetUserId,
       permission: body.permission,
       addedBy: userId,
-      targetIsBot,
+      targetIsBot: target.targetIsBot,
     })
 
     const permEvent = CommunityResourceWsEventSchema.parse({
@@ -148,30 +221,25 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: body.permission,
     })
-    if (access.value.isPrivate) {
-      await fanOutToChannel(fanoutDeps, channel.id, permEvent)
-      if (body.permission === "none") {
-        await fanOutToUsers(fanoutDeps, [targetUserId], permEvent)
-      }
-    } else {
-      await fanOutToServerMembers(fanoutDeps, channel.serverId, permEvent)
-    }
-
-    const posterChanged = (result.previousPermission === "write") !== (body.permission === "write")
-    if (posterChanged) {
-      const posterEvent = CommunityResourceWsEventSchema.parse({
-        type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-        serverId: channel.serverId,
-        channelId: channel.id,
-        userId: targetUserId,
-        present: body.permission === "write",
+    const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> = [
+      { event: permEvent, extraTargetUserId: body.permission === "none" ? targetUserId : undefined },
+    ]
+    if ((result.previousPermission === "write") !== (body.permission === "write")) {
+      events.push({
+        event: CommunityResourceWsEventSchema.parse({
+          type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+          serverId: channel.serverId,
+          channelId: channel.id,
+          userId: targetUserId,
+          present: body.permission === "write",
+        }),
       })
-      if (access.value.isPrivate) {
-        await fanOutToChannel(fanoutDeps, channel.id, posterEvent)
-      } else {
-        await fanOutToServerMembers(fanoutDeps, channel.serverId, posterEvent)
-      }
     }
+    await fanOutScopedChannelEvents(
+      fanoutDeps,
+      { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
+      events,
+    )
 
     if (result.removedFollows.length > 0) {
       void fanOutBotFollowUnfollowed(fanoutDeps, result.removedFollows, new Date().toISOString())
@@ -193,48 +261,12 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
+    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "permissions")
+    if (!guard.ok) return guard.response
+    const { access, channel } = guard
 
-    const channel = access.value.channel
-    if (
-      !channel.serverId
-      || channel.parentChannelId
-      || isGroupDm(channel.type)
-      || isThread(channel.type)
-    ) {
-      return c.json({ error: "permissions are only supported on top-level server channels" }, 400)
-    }
-
-    const canManage = evaluateChannelCapability(
-      { userId, role: access.value.member.role },
-      "channel.manage_posting_policy",
-      {
-        isPrivate: access.value.isPrivate,
-        isCreator: access.value.isCreator,
-        isChannelMember: true,
-        postingPolicy: channel.postingPolicy,
-      },
-    )
-    if (!canManage) return c.json({ error: "admin permission required" }, 403)
-
-    const targetMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [
-      targetUserId,
-    ])
-    const targetMember = targetMembers[0]
-    const targetIsBot = Boolean(targetMember?.userIsBot)
-    const hideImplicitDefault = Boolean(targetMember && isHiddenServerBotRow(targetMember))
-    const effectiveIsBot = targetIsBot && !hideImplicitDefault
-    const resultingPermission = targetMember
-      ? resolveChannelPermission(
-          {
-            postingPolicy: channel.postingPolicy,
-            botDefaultPermission: channel.botDefaultPermission,
-          },
-          { userId: targetUserId, role: targetMember.role, isBot: effectiveIsBot },
-          null,
-        )
-      : "none"
+    const { hideImplicitDefault, effectiveIsBot, resultingPermission } =
+      await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
 
     const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
       channelId: channel.id,
@@ -251,29 +283,25 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: !hideImplicitDefault && resultingPermission === "none" ? "none" : null,
     })
-    if (access.value.isPrivate) {
-      await fanOutToChannel(fanoutDeps, channel.id, permEvent)
-      if (resultingPermission === "none") {
-        await fanOutToUsers(fanoutDeps, [targetUserId], permEvent)
-      }
-    } else {
-      await fanOutToServerMembers(fanoutDeps, channel.serverId, permEvent)
-    }
-
+    const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> = [
+      { event: permEvent, extraTargetUserId: resultingPermission === "none" ? targetUserId : undefined },
+    ]
     if (cleared.previousPermission === "write") {
-      const posterEvent = CommunityResourceWsEventSchema.parse({
-        type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-        serverId: channel.serverId,
-        channelId: channel.id,
-        userId: targetUserId,
-        present: false,
+      events.push({
+        event: CommunityResourceWsEventSchema.parse({
+          type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+          serverId: channel.serverId,
+          channelId: channel.id,
+          userId: targetUserId,
+          present: false,
+        }),
       })
-      if (access.value.isPrivate) {
-        await fanOutToChannel(fanoutDeps, channel.id, posterEvent)
-      } else {
-        await fanOutToServerMembers(fanoutDeps, channel.serverId, posterEvent)
-      }
     }
+    await fanOutScopedChannelEvents(
+      fanoutDeps,
+      { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
+      events,
+    )
 
     if (cleared.removedFollows.length > 0) {
       void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
@@ -359,22 +387,8 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const [channel, access] = await Promise.all([
-      queries.communityChannel.getChannel(db, channelId),
-      requireChannelAccess(db, channelId, userId),
-    ])
-    if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
-      return c.json({ error: "channel not found" }, 404)
-    }
-
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const pinnable = requirePinnableSurface(channel.type)
-    if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
-
-    if (!canManageServer(access.value.member.role)) {
-      return c.json({ error: "admin permission required" }, 403)
-    }
+    const guard = await requirePinnableChannelAdmin(c, db, channelId, userId)
+    if (!guard.ok) return guard.response
 
     const [body, bodyErr] = await parseJsonBody<{ messageId?: string }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -413,22 +427,8 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const [channel, access] = await Promise.all([
-      queries.communityChannel.getChannel(db, channelId),
-      requireChannelAccess(db, channelId, userId),
-    ])
-    if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
-      return c.json({ error: "channel not found" }, 404)
-    }
-
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const pinnable = requirePinnableSurface(channel.type)
-    if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
-
-    if (!canManageServer(access.value.member.role)) {
-      return c.json({ error: "admin permission required" }, 403)
-    }
+    const guard = await requirePinnableChannelAdmin(c, db, channelId, userId)
+    if (!guard.ok) return guard.response
 
     await queries.communityPin.unpinMessage(db, { channelId, messageId })
 
@@ -469,30 +469,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const channel = access.value.channel
-    if (
-      !channel.serverId
-      || channel.parentChannelId
-      || isGroupDm(channel.type)
-      || isThread(channel.type)
-    ) {
-      return c.json({ error: "posters are only supported on top-level server channels" }, 400)
-    }
-
-    const canManage = evaluateChannelCapability(
-      { userId, role: access.value.member.role },
-      "channel.manage_posting_policy",
-      {
-        isPrivate: access.value.isPrivate,
-        isCreator: access.value.isCreator,
-        isChannelMember: true,
-        postingPolicy: channel.postingPolicy,
-      },
-    )
-    if (!canManage) return c.json({ error: "admin permission required" }, 403)
+    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "posters")
+    if (!guard.ok) return guard.response
+    const { access, channel } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ userId?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -500,26 +479,11 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const targetUserId = typeof body.userId === "string" ? body.userId.trim() : ""
     if (!targetUserId) return c.json({ error: "userId is required" }, 400)
 
-    const targetMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [
-      targetUserId,
-    ])
-    const targetMember = targetMembers[0]
-    if (!targetMember) return c.json({ error: "user is not a member of this server" }, 404)
-
-    const targetIsVisibleBot =
-      Boolean(targetMember.userIsBot) && !isHiddenServerBotRow(targetMember)
-    if (!targetIsVisibleBot && canManageServer(targetMember.role)) {
-      return c.json({ error: "admins and owners can already post" }, 400)
-    }
-
-    if (access.value.isPrivate) {
-      const hasAccess =
-        channel.creatorId === targetUserId
-        || (await queries.communityChannel.isChannelMember(db, channel.id, targetUserId, "access"))
-      if (!hasAccess) {
-        return c.json({ error: "user does not have access to this private channel" }, 400)
-      }
-    }
+    const target = await validateTargetMemberForGrant(
+      c, db, channel, access.isPrivate, targetUserId,
+      "admins and owners can already post",
+    )
+    if (!target.ok) return target.response
 
     await queries.communityChannel.addChannelPoster(db, {
       channelId: channel.id,
@@ -527,27 +491,30 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       addedBy: userId,
     })
 
-    const event = CommunityResourceWsEventSchema.parse({
-      type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-      serverId: channel.serverId,
-      channelId: channel.id,
-      userId: targetUserId,
-      present: true,
-    })
-    const permEvent = CommunityResourceWsEventSchema.parse({
-      type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
-      serverId: channel.serverId,
-      channelId: channel.id,
-      userId: targetUserId,
-      permission: "write",
-    })
-    if (access.value.isPrivate) {
-      await fanOutToChannel(fanoutDeps, channel.id, event)
-      await fanOutToChannel(fanoutDeps, channel.id, permEvent)
-    } else {
-      await fanOutToServerMembers(fanoutDeps, channel.serverId, event)
-      await fanOutToServerMembers(fanoutDeps, channel.serverId, permEvent)
-    }
+    await fanOutScopedChannelEvents(
+      fanoutDeps,
+      { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
+      [
+        {
+          event: CommunityResourceWsEventSchema.parse({
+            type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+            serverId: channel.serverId,
+            channelId: channel.id,
+            userId: targetUserId,
+            present: true,
+          }),
+        },
+        {
+          event: CommunityResourceWsEventSchema.parse({
+            type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+            serverId: channel.serverId,
+            channelId: channel.id,
+            userId: targetUserId,
+            permission: "write",
+          }),
+        },
+      ],
+    )
 
     return c.json({ ok: true, channelId: channel.id, userId: targetUserId }, 201)
   })
@@ -560,48 +527,12 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
+    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "posters")
+    if (!guard.ok) return guard.response
+    const { access, channel } = guard
 
-    const channel = access.value.channel
-    if (
-      !channel.serverId
-      || channel.parentChannelId
-      || isGroupDm(channel.type)
-      || isThread(channel.type)
-    ) {
-      return c.json({ error: "posters are only supported on top-level server channels" }, 400)
-    }
-
-    const canManage = evaluateChannelCapability(
-      { userId, role: access.value.member.role },
-      "channel.manage_posting_policy",
-      {
-        isPrivate: access.value.isPrivate,
-        isCreator: access.value.isCreator,
-        isChannelMember: true,
-        postingPolicy: channel.postingPolicy,
-      },
-    )
-    if (!canManage) return c.json({ error: "admin permission required" }, 403)
-
-    const targetMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [
-      targetUserId,
-    ])
-    const targetMember = targetMembers[0]
-    const targetIsBot = Boolean(targetMember?.userIsBot)
-    const hideImplicitDefault = Boolean(targetMember && isHiddenServerBotRow(targetMember))
-    const effectiveIsBot = targetIsBot && !hideImplicitDefault
-    const resultingPermission = targetMember
-      ? resolveChannelPermission(
-          {
-            postingPolicy: channel.postingPolicy,
-            botDefaultPermission: channel.botDefaultPermission,
-          },
-          { userId: targetUserId, role: targetMember.role, isBot: effectiveIsBot },
-          null,
-        )
-      : "none"
+    const { effectiveIsBot, resultingPermission } =
+      await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
 
     const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
       channelId: channel.id,
@@ -626,16 +557,14 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: null,
     })
-    if (access.value.isPrivate) {
-      await fanOutToChannel(fanoutDeps, channel.id, event)
-      await fanOutToChannel(fanoutDeps, channel.id, permEvent)
-      if (resultingPermission === "none") {
-        await fanOutToUsers(fanoutDeps, [targetUserId], permEvent)
-      }
-    } else {
-      await fanOutToServerMembers(fanoutDeps, channel.serverId, event)
-      await fanOutToServerMembers(fanoutDeps, channel.serverId, permEvent)
-    }
+    await fanOutScopedChannelEvents(
+      fanoutDeps,
+      { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
+      [
+        { event },
+        { event: permEvent, extraTargetUserId: resultingPermission === "none" ? targetUserId : undefined },
+      ],
+    )
 
     if (cleared.removedFollows.length > 0) {
       void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())

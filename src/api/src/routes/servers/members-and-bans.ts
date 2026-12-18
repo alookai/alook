@@ -1,6 +1,6 @@
 import { ASSIGNABLE_ROLES, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, isAssignableRole, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -88,6 +88,70 @@ async function resolveExcludeChannelFilter(
   return { ok: true, excludeChannel, privateAccessChannel }
 }
 
+async function respondWithMemberSearch(
+  c: Context<AppEnv>,
+  db: Database,
+  opts: {
+    serverId: string
+    viewerId: string
+    q: string
+    limit: number
+    cursor: { name: string; id: string } | undefined
+    excludeFilter: {
+      excludeChannel?: {
+        channelId: string
+        relation: "access" | "notify"
+        excludeUserId?: string | null
+      }
+      privateAccessChannel: { channelId: string; creatorId: string | null } | null
+    }
+    route: string
+  },
+) {
+  const { serverId, viewerId, q, limit, cursor, excludeFilter, route } = opts
+
+  const page = await withD1Retry(
+    () =>
+      queries.communityMember.searchMembers(db, serverId, q, {
+        limit,
+        cursor,
+        ...(excludeFilter.excludeChannel ? { excludeChannel: excludeFilter.excludeChannel } : {}),
+      }),
+    { route },
+  )
+  const egress = getActorEgress(c, db, viewerId)
+  const members = await annotateRestrictedPrivateChannelMembers(db, {
+    serverId,
+    privateAccessChannel: excludeFilter.privateAccessChannel,
+    members: page.members.map((r) => egress.projectServerMember(r)),
+  })
+  const nextCursor = page.cursor
+    ? encodeMemberSearchCursor({
+        serverId,
+        query: q,
+        name: page.cursor.name,
+        id: page.cursor.id,
+      })
+    : undefined
+
+  return c.json(
+    parseCommunityServerMembersRead(
+      {
+        viewerId,
+        serverId,
+        members,
+        limit,
+        hasMore: page.hasMore,
+        cursor: nextCursor,
+      },
+      serverId,
+      viewerId,
+      true,
+    ),
+    200,
+  )
+}
+
 export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   .get("/:id/members/search", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
@@ -112,46 +176,15 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     const excludeFilter = await resolveExcludeChannelFilter(db, serverId, authUser.userId, url)
     if (!excludeFilter.ok) return c.json({ error: excludeFilter.error }, excludeFilter.status)
 
-    const page = await withD1Retry(
-      () =>
-        queries.communityMember.searchMembers(db, serverId, q, {
-          limit,
-          cursor,
-          ...(excludeFilter.excludeChannel ? { excludeChannel: excludeFilter.excludeChannel } : {}),
-        }),
-      { route: "community/servers/members:search" },
-    )
-    const egress = getActorEgress(c, db, authUser.userId)
-    const members = await annotateRestrictedPrivateChannelMembers(db, {
+    return respondWithMemberSearch(c, db, {
       serverId,
-      privateAccessChannel: excludeFilter.privateAccessChannel,
-      members: page.members.map((r) => egress.projectServerMember(r)),
+      viewerId: authUser.userId,
+      q,
+      limit,
+      cursor,
+      excludeFilter,
+      route: "community/servers/members:search",
     })
-    const nextCursor = page.cursor
-      ? encodeMemberSearchCursor({
-          serverId,
-          query: q,
-          name: page.cursor.name,
-          id: page.cursor.id,
-        })
-      : undefined
-
-    return c.json(
-      parseCommunityServerMembersRead(
-        {
-          viewerId: authUser.userId,
-          serverId,
-          members,
-          limit,
-          hasMore: page.hasMore,
-          cursor: nextCursor,
-        },
-        serverId,
-        authUser.userId,
-        true,
-      ),
-      200,
-    )
   })
   .get("/:id/members", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
@@ -212,47 +245,15 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
         query: q,
       })
       if (searchCursor === null) return c.json({ error: "invalid cursor" }, 400)
-      const page = await withD1Retry(
-        () =>
-          queries.communityMember.searchMembers(db, serverId, q, {
-            limit,
-            cursor: searchCursor,
-            ...(excludeFilter.excludeChannel
-              ? { excludeChannel: excludeFilter.excludeChannel }
-              : {}),
-          }),
-        { route: "community/servers/members:list-search" },
-      )
-      const egress = getActorEgress(c, db, actor.userId)
-      const members = await annotateRestrictedPrivateChannelMembers(db, {
+      return respondWithMemberSearch(c, db, {
         serverId,
-        privateAccessChannel: excludeFilter.privateAccessChannel,
-        members: page.members.map((r) => egress.projectServerMember(r)),
+        viewerId: actor.userId,
+        q,
+        limit,
+        cursor: searchCursor,
+        excludeFilter,
+        route: "community/servers/members:list-search",
       })
-      const nextCursor = page.cursor
-        ? encodeMemberSearchCursor({
-            serverId,
-            query: q,
-            name: page.cursor.name,
-            id: page.cursor.id,
-          })
-        : undefined
-      return c.json(
-        parseCommunityServerMembersRead(
-          {
-            viewerId: actor.userId,
-            serverId,
-            members,
-            limit,
-            hasMore: page.hasMore,
-            cursor: nextCursor,
-          },
-          serverId,
-          actor.userId,
-          true,
-        ),
-        200,
-      )
     }
 
     const cursor = parseMemberCursor(url.searchParams.get("cursor"))

@@ -1059,18 +1059,26 @@ export async function updateBot(
   let rows: Array<{ id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }>;
   let previousImage: string | null = null;
   let previousAvatarObjectKey: string | null = null;
+  const botUpdateReturning = {
+    id: user.id,
+    name: user.name,
+    discriminator: user.discriminator,
+    image: user.image,
+    avatarVersion: user.avatarVersion,
+  };
+  const ownerBotWhere = and(
+    eq(user.id, botId),
+    eq(user.ownerUserId, ownerId),
+    eq(user.isBot, true),
+    isNull(user.deletedAt),
+  )!;
+  const extractBeforeAvatar = (row: { image: string | null; avatarObjectKey: string | null } | undefined) => {
+    previousImage = row?.image ?? null;
+    previousAvatarObjectKey = row?.avatarObjectKey ?? null;
+  };
+
   if (data.description !== undefined) {
-    const ownerScopedIds = db
-      .select({ id: user.id })
-      .from(user)
-      .where(
-        and(
-          eq(user.id, botId),
-          eq(user.ownerUserId, ownerId),
-          eq(user.isBot, true),
-          isNull(user.deletedAt)
-        )
-      );
+    const ownerScopedIds = db.select({ id: user.id }).from(user).where(ownerBotWhere);
     const ownerScopedBindingIds = db
       .select({ id: communityBotBinding.userId })
       .from(communityBotBinding)
@@ -1078,22 +1086,8 @@ export async function updateBot(
     const s1 = db
       .update(user)
       .set(set)
-      .where(
-        and(
-          eq(user.id, botId),
-          eq(user.ownerUserId, ownerId),
-          eq(user.isBot, true),
-          isNull(user.deletedAt),
-          inArray(user.id, ownerScopedBindingIds)
-        )
-      )
-      .returning({
-        id: user.id,
-        name: user.name,
-        discriminator: user.discriminator,
-        image: user.image,
-        avatarVersion: user.avatarVersion,
-      });
+      .where(and(ownerBotWhere, inArray(user.id, ownerScopedBindingIds)))
+      .returning(botUpdateReturning);
     const profileUpsertSource = db
       .select({
         userId: communityBotBinding.userId,
@@ -1114,57 +1108,17 @@ export async function updateBot(
     const statements = beforeAvatarQuery ? [beforeAvatarQuery, s1, s2] : [s1, s2];
     const results = (await db.batch(statements as any)) as any[];
     const offset = beforeAvatarQuery ? 1 : 0;
-    const beforeRow = beforeAvatarQuery && Array.isArray(results?.[0])
-      ? (results[0][0] as { image: string | null; avatarObjectKey: string | null } | undefined)
-      : undefined;
-    previousImage = beforeRow?.image ?? null;
-    previousAvatarObjectKey = beforeRow?.avatarObjectKey ?? null;
+    if (beforeAvatarQuery && Array.isArray(results?.[0])) {
+      extractBeforeAvatar(results[0][0]);
+    }
     rows = Array.isArray(results?.[offset]) ? results[offset] : [];
   } else if (beforeAvatarQuery) {
-    const updateUser = db
-      .update(user)
-      .set(set)
-      .where(
-        and(
-          eq(user.id, botId),
-          eq(user.ownerUserId, ownerId),
-          eq(user.isBot, true),
-          isNull(user.deletedAt)
-        )
-      )
-      .returning({
-        id: user.id,
-        name: user.name,
-        discriminator: user.discriminator,
-        image: user.image,
-        avatarVersion: user.avatarVersion,
-      });
+    const updateUser = db.update(user).set(set).where(ownerBotWhere).returning(botUpdateReturning);
     const results = (await db.batch([beforeAvatarQuery, updateUser] as any)) as any[];
-    const beforeRow = Array.isArray(results?.[0])
-      ? (results[0][0] as { image: string | null; avatarObjectKey: string | null } | undefined)
-      : undefined;
-    previousImage = beforeRow?.image ?? null;
-    previousAvatarObjectKey = beforeRow?.avatarObjectKey ?? null;
+    if (Array.isArray(results?.[0])) extractBeforeAvatar(results[0][0]);
     rows = Array.isArray(results?.[1]) ? results[1] : [];
   } else {
-    rows = await db
-      .update(user)
-      .set(set)
-      .where(
-        and(
-          eq(user.id, botId),
-          eq(user.ownerUserId, ownerId),
-          eq(user.isBot, true),
-          isNull(user.deletedAt)
-        )
-      )
-      .returning({
-        id: user.id,
-        name: user.name,
-        discriminator: user.discriminator,
-        image: user.image,
-        avatarVersion: user.avatarVersion,
-      });
+    rows = await db.update(user).set(set).where(ownerBotWhere).returning(botUpdateReturning);
   }
 
   if (rows.length === 0) return null;

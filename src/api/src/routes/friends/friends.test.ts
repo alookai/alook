@@ -1,7 +1,11 @@
-import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
@@ -113,89 +117,39 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "friends-routes-secret"
-
-function makeCookie(token = "tok_fr"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    WS_DO_WORKER: {
-      fetch: vi.fn(async (input: string) =>
-        input.includes("/presence/users")
+const req = createRouteRequester(app, SECRET, {
+  token: "tok_fr",
+  makeEnv: () =>
+    makeApiEnv(SECRET, {
+      wsFetch: vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        return url.includes("/presence/users")
           ? Response.json({ online: ["u_peer"], offline: [] })
-          : Response.json({ sent: 1 }),
-      ),
-    } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
-}
+          : Response.json({ sent: 1 })
+      }),
+    }),
+})
 
 describe("community/friends routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "human_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
-    mockGetUserInternal.mockResolvedValue({
-      id: "u_peer",
-      isBot: false,
-      ownerUserId: null,
-      deletedAt: null,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
+    mockGetUserInternal.mockResolvedValue({ id: "u_peer", isBot: false, ownerUserId: null, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
     mockListReadableMessageChannelsForUser.mockResolvedValue([])
     mockGetMessagesByIdsInChannels.mockResolvedValue([])
     mockListChannelMembershipsForUserInChannels.mockResolvedValue([])
     mockGetResourceProfiles.mockResolvedValue([
-      {
-        id: "human_1",
-        name: "Alice",
-        discriminator: "0001",
-        avatar: null,
-        avatarVersion: 0,
-        statusEmoji: null,
-        statusText: null,
-      },
-      {
-        id: "u_peer",
-        name: "Bob",
-        discriminator: "0002",
-        avatar: null,
-        avatarVersion: 0,
-        statusEmoji: null,
-        statusText: null,
-      },
+      { id: "human_1", name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0, statusEmoji: null, statusText: null },
+      { id: "u_peer", name: "Bob", discriminator: "0002", avatar: null, avatarVersion: 0, statusEmoji: null, statusText: null },
     ])
     mockIsBlocked.mockResolvedValue(false)
   })
 
   it("serves accepted, blocked (denying bots before query), pending, and presence reads", async () => {
     mockListFriends.mockResolvedValueOnce([{ id: "f_1", friendUserId: "u_peer" }])
-    const acceptedRes = await app.request(
-      "https://alook.ai/api/community/friends/accepted",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const acceptedRes = await req.human("GET", "/api/community/friends/accepted")
     expect(acceptedRes.status).toBe(200)
     await expect(acceptedRes.json()).resolves.toMatchObject({
       contractVersion: BUSINESS_SCHEMA_VERSION,
@@ -203,112 +157,38 @@ describe("community/friends routes", () => {
     })
 
     mockGetUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
-    const botBlocked = await app.request(
-      "https://alook.ai/api/community/friends/blocked",
-      { headers: { Authorization: "Bearer crk_bot" } },
-      makeEnv(),
-    )
-    expect(botBlocked.status).toBe(403)
+    expect((await req.bot("GET", "/api/community/friends/blocked")).status).toBe(403)
     expect(mockListBlocked).not.toHaveBeenCalled()
 
     mockListBlocked.mockResolvedValueOnce([{ id: "b_1", blockedUserId: "u_peer" }])
-    const blockedRes = await app.request(
-      "https://alook.ai/api/community/friends/blocked",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(blockedRes.status).toBe(200)
+    expect((await req.human("GET", "/api/community/friends/blocked")).status).toBe(200)
 
-    mockListPending.mockResolvedValueOnce([
-      { id: "p_1", userId: "u_peer", kind: "incoming", needsOwnerApproval: null },
-    ])
-    const pendingRes = await app.request(
-      "https://alook.ai/api/community/friends/pending",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(pendingRes.status).toBe(200)
+    mockListPending.mockResolvedValueOnce([{ id: "p_1", userId: "u_peer", kind: "incoming", needsOwnerApproval: null }])
+    expect((await req.human("GET", "/api/community/friends/pending")).status).toBe(200)
 
     mockGetFriendUserIds.mockResolvedValueOnce(["u_peer"])
     mockListDmPeerUserIds.mockResolvedValueOnce([])
-    const presenceRes = await app.request(
-      "https://alook.ai/api/community/friends/presence",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const presenceRes = await req.human("GET", "/api/community/friends/presence")
     expect(presenceRes.status).toBe(200)
     await expect(presenceRes.json()).resolves.toEqual({ online: ["u_peer"], offline: [] })
   })
 
   it("handles human and bot friend requests, remove/cancel, accept/reject guardrails, and owner decisions", async () => {
     mockClaimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
-    mockSendRequest.mockResolvedValueOnce({
-      kind: "pending",
-      friendship: { id: "f_1", status: "pending" },
-      broadcasts: [],
+    mockSendRequest.mockResolvedValueOnce({ kind: "pending", friendship: { id: "f_1", status: "pending" }, broadcasts: [] })
+    const reqRes = await req.human("POST", "/api/community/friends/request", {
+      headers: { "Idempotency-Key": "fr-k1" },
+      body: { userId: "u_peer" },
     })
-    const reqRes = await app.request(
-      "https://alook.ai/api/community/friends/request",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-          "Idempotency-Key": "fr-k1",
-        },
-        body: JSON.stringify({ userId: "u_peer" }),
-      },
-      makeEnv(),
-    )
     expect(reqRes.status).toBe(201)
     expect(mockCompleteIdempotencyKey).toHaveBeenCalledOnce()
 
-    mockGetUserInternal.mockResolvedValueOnce({
-      id: "bot_sib",
-      isBot: true,
-      ownerUserId: "human_1",
-      deletedAt: null,
-    })
-    mockGetUserByNameAndDiscriminator.mockResolvedValueOnce({
-      id: "bot_sib",
-      name: "Sibling",
-      discriminator: "0003",
-    })
-    mockEnsureSiblingBotFriendship.mockResolvedValueOnce({
-      blocked: false,
-      friendshipId: "f_sib",
-    })
-    const botReq = await app.request(
-      "https://alook.ai/api/community/friends/request",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_bot", "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "Sibling#0003" }),
-      },
-      makeEnv(),
-    )
+    mockGetUserInternal.mockResolvedValueOnce({ id: "bot_sib", isBot: true, ownerUserId: "human_1", deletedAt: null })
+    mockGetUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "bot_sib", name: "Sibling", discriminator: "0003" })
+    mockEnsureSiblingBotFriendship.mockResolvedValueOnce({ blocked: false, friendshipId: "f_sib" })
+    const botReq = await req.bot("POST", "/api/community/friends/request", { body: { username: "Sibling#0003" } })
     expect(botReq.status).toBe(200)
-    await expect(botReq.json()).resolves.toEqual({
-      friendshipId: "f_sib",
-      status: "accepted",
-      hint: null,
-    })
+    await expect(botReq.json()).resolves.toEqual({ friendshipId: "f_sib", status: "accepted", hint: null })
 
     mockGetFriendship.mockResolvedValueOnce({
       id: "f_gated",
@@ -317,18 +197,7 @@ describe("community/friends routes", () => {
       status: "pending",
       needsOwnerApproval: "owner_2",
     })
-    const gatedAccept = await app.request(
-      "https://alook.ai/api/community/friends/f_gated/accept",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(gatedAccept.status).toBe(403)
+    expect((await req.human("POST", "/api/community/friends/f_gated/accept")).status).toBe(403)
 
     mockGetFriendship.mockResolvedValueOnce({
       id: "f_open",
@@ -337,23 +206,8 @@ describe("community/friends routes", () => {
       status: "pending",
       needsOwnerApproval: null,
     })
-    mockAcceptRequest.mockResolvedValueOnce({
-      ok: true,
-      friendship: { id: "f_open", status: "accepted" },
-      broadcasts: [],
-    })
-    const okAccept = await app.request(
-      "https://alook.ai/api/community/friends/f_open/accept",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(okAccept.status).toBe(200)
+    mockAcceptRequest.mockResolvedValueOnce({ ok: true, friendship: { id: "f_open", status: "accepted" }, broadcasts: [] })
+    expect((await req.human("POST", "/api/community/friends/f_open/accept")).status).toBe(200)
 
     mockGetFriendship.mockResolvedValueOnce({
       id: "f_rej",
@@ -363,42 +217,14 @@ describe("community/friends routes", () => {
       needsOwnerApproval: null,
     })
     mockRejectRequest.mockResolvedValueOnce({ row: { id: "f_rej" }, broadcasts: [] })
-    const okReject = await app.request(
-      "https://alook.ai/api/community/friends/f_rej/reject",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(okReject.status).toBe(200)
+    expect((await req.human("POST", "/api/community/friends/f_rej/reject")).status).toBe(200)
 
-    mockOwnerDecideOnRow.mockResolvedValueOnce({
-      ok: true,
-      friendship: { id: "f_gated", status: "pending" },
-      broadcasts: [],
+    mockOwnerDecideOnRow.mockResolvedValueOnce({ ok: true, friendship: { id: "f_gated", status: "pending" }, broadcasts: [] })
+    const ownerDecision = await req.human("POST", "/api/community/friends/f_gated/owner-decision", {
+      body: { decision: "approve" },
     })
-    const ownerDecision = await app.request(
-      "https://alook.ai/api/community/friends/f_gated/owner-decision",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ decision: "approve" }),
-      },
-      makeEnv(),
-    )
     expect(ownerDecision.status).toBe(200)
-    await expect(ownerDecision.json()).resolves.toEqual({
-      status: "pending",
-      friendshipId: "f_gated",
-    })
+    await expect(ownerDecision.json()).resolves.toEqual({ status: "pending", friendshipId: "f_gated" })
 
     mockGetFriendship.mockResolvedValueOnce({
       id: "f_del",
@@ -408,17 +234,6 @@ describe("community/friends routes", () => {
       needsOwnerApproval: null,
     })
     mockRemoveFriend.mockResolvedValueOnce(undefined)
-    const delRes = await app.request(
-      "https://alook.ai/api/community/friends/f_del",
-      {
-        method: "DELETE",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(delRes.status).toBe(204)
+    expect((await req.human("DELETE", "/api/community/friends/f_del")).status).toBe(204)
   })
 })

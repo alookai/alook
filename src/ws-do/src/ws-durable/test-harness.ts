@@ -1,5 +1,5 @@
 import { vi } from "vitest"
-import { createMockCtx, createMockWebSocket, createUserSocket } from "../__mocks__/cf"
+import { createMockCtx, createMockWebSocket, createUserSocket, type MockWebSocket } from "../__mocks__/cf"
 export { createUserSocket }
 
 const loggerMocks = vi.hoisted(() => ({
@@ -410,6 +410,8 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 // Import after mocks
+const { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } = await import("@alook/shared")
+const { INTERNAL_USER_TARGET_HEADER } = await import("../internal-user-broadcast")
 export const { WebSocketDurableObject } = await import("../ws-durable")
 
 export const mockStubFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ sent: 1 })))
@@ -529,16 +531,39 @@ export function resetHarness() {
 
 }
 
+export function createAuthUserSocket(
+  userId = "user-42",
+  overrides: Record<string, unknown> = {},
+  readyState = WebSocket.OPEN,
+) {
+  const ws = createMockWebSocket(readyState)
+  ws.serializeAttachment({
+    communityContract: BUSINESS_SCHEMA_VERSION,
+    type: "user",
+    userId,
+    authenticated: true,
+    sessionId: "test-session",
+    sessionValidUntil: Date.now() + 60_000,
+    ...overrides,
+  })
+  return ws
+}
+
 export function createMachineDO(
   overrides: Partial<{ userId: string; machineId: string; credentialHash: string }> = {},
+  opts: { handle?: boolean } = {},
 ) {
   const result = createDO()
-  result.store.set("community-machine-identity", {
+  const identity = {
     userId: "u_1",
     machineId: "cm_1",
     credentialHash: "0".repeat(64),
     ...overrides,
-  })
+  }
+  result.store.set("community-machine-identity", identity)
+  if (opts.handle) {
+    result.store.set("community-machine-handle", { userId: identity.userId, machineId: identity.machineId })
+  }
   return result
 }
 
@@ -552,6 +577,116 @@ export function createMachineSocket(overrides: Record<string, unknown> = {}) {
     ...overrides,
   })
   return ws
+}
+
+export function createConnectedMachineDO(
+  identityOverrides: Partial<{ userId: string; machineId: string; credentialHash: string }> = {},
+  socketOverrides: Record<string, unknown> = {},
+  opts: { handle?: boolean } = {},
+) {
+  const result = createMachineDO(identityOverrides, opts)
+  const ws = createMachineSocket({
+    userId: identityOverrides.userId ?? "u_1",
+    machineId: identityOverrides.machineId ?? "cm_1",
+    ...socketOverrides,
+  })
+  result.getWebSockets.mockReturnValue([ws])
+  return { ...result, ws }
+}
+
+export function sendWsJson(
+  durable: InstanceType<typeof WebSocketDurableObject>,
+  ws: MockWebSocket,
+  frame: unknown,
+) {
+  return durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(frame))
+}
+
+export function postCommunityBroadcast(
+  durable: InstanceType<typeof WebSocketDurableObject>,
+  targetUserId: string,
+  payload: Record<string, unknown> | string,
+) {
+  const body = typeof payload === "string"
+    ? payload
+    : JSON.stringify("schemaVersion" in payload ? payload : { ...payload, schemaVersion: BUSINESS_SCHEMA_VERSION })
+  return durable.fetch(new Request("http://internal/community-broadcast", {
+    method: "POST",
+    headers: {
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+    },
+    body,
+  }))
+}
+
+export async function readStubFetchCalls<T = Record<string, unknown>>(urlSuffix?: string) {
+  const requests = mockStubFetch.mock.calls
+    .map(([req]) => req as Request)
+    .filter((req) => !urlSuffix || req.url.endsWith(urlSuffix))
+  return Promise.all(
+    requests.map(async (request) => {
+      const rawBody = await request.clone().text()
+      let body: T
+      try {
+        body = JSON.parse(rawBody) as T
+      } catch {
+        body = null as T
+      }
+      return {
+        url: request.url,
+        method: request.method,
+        targetUserId: request.headers.get(INTERNAL_USER_TARGET_HEADER),
+        rawBody,
+        body,
+      }
+    }),
+  )
+}
+
+export async function readStubFetchBodies<T = Record<string, unknown>>(urlSuffix?: string): Promise<T[]> {
+  return (await readStubFetchCalls<T>(urlSuffix)).map((call) => call.body)
+}
+
+export function readSentFrames<T = Record<string, unknown>>(ws: MockWebSocket): T[] {
+  return ws.send.mock.calls.map(([raw]) => JSON.parse(String(raw)) as T)
+}
+
+export function makeMachineTransition(
+  overrides: {
+    machine?: Record<string, unknown>
+    priorLastSeenAt?: string | null
+    priorAvailableRuntimes?: unknown[]
+    priorDaemonVersion?: string
+    priorStatus?: "online" | "offline"
+  } = {},
+) {
+  const { machine, ...rest } = overrides
+  return {
+    machine: {
+      id: "cm_1",
+      hostname: "host",
+      availableRuntimes: [],
+      status: "online",
+      lastSeenAt: "2026-08-08T00:00:00.000Z",
+      ...machine,
+    },
+    priorLastSeenAt: "2026-08-07T00:00:00.000Z",
+    priorAvailableRuntimes: [],
+    priorDaemonVersion: "0.1.0",
+    priorStatus: "online" as const,
+    ...rest,
+  }
+}
+
+export function makeReadyFrame(overrides: Record<string, unknown> = {}) {
+  return {
+    type: "ready",
+    runtimeReport: [],
+    capabilities: ["control-heartbeat-v1"],
+    runningAgents: [],
+    ...overrides,
+  }
 }
 
 export function cleanupHarness() {

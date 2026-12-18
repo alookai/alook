@@ -1,16 +1,17 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import os from 'node:os'
-import { join } from 'node:path'
+import { runWranglerD1 } from '../route-bench/d1-guard.mjs'
 import {
-  MAX_ROWS_PER_INSERT,
-  MAX_SQL_STATEMENT_BYTES,
-} from '../route-bench/constants.mjs'
-import { resolveRouteBenchAuthConfig } from '../route-bench/auth.mjs'
-import { assertSafeD1Target, runWranglerD1 } from '../route-bench/d1-guard.mjs'
-import {
-  assertBoundedSqlStatement,
+  buildCommonTeardownChunks,
+  buildCommonTeardownVerifyTables,
+  buildInsertStatements,
+  buildTeardownVerifySqlFor,
+  executeSqlChunks,
   packSqlChunks,
+  pad,
   parseWranglerJsonRows,
+  resolveBenchSeedAuth,
+  resolveD1TargetGuard,
+  sqlLit,
+  verifyTeardownZeroRows,
 } from '../route-bench/seeder.mjs'
 import {
   SCROLL_BENCH_ACCOUNT_COUNT,
@@ -35,7 +36,6 @@ import {
   scrollBenchUserId,
 } from './constants.mjs'
 
-const DELETE_CHANNELS_PER_STATEMENT = 5
 const REACTION_EMOJIS = Object.freeze(['👍', '🔥', '👀'])
 const THREAD_PARENT_SEQS = Object.freeze([189, 209, 229, 249, 269, 289, 309, 329])
 
@@ -45,62 +45,13 @@ export const SCROLL_TEARDOWN_CHANNEL_DISCOVERY_SQL =
 export const SCROLL_EXTRA_MESSAGES_DISCOVERY_SQL =
   `SELECT "id" FROM "community_message" WHERE "channel_id" = '${SCROLL_BENCH_CHANNEL_ID}' AND NOT ("id" GLOB '${SCROLL_BENCH_MESSAGE_ID_PREFIX}*') ORDER BY "seq" ASC;`
 
+const commonScrollVerifyTables = buildCommonTeardownVerifyTables(SCROLL_GLOB_PATTERN)
 export const SCROLL_TEARDOWN_VERIFY_TABLES = Object.freeze([
-  { table: 'user', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'session', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "userId" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_server', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_server_member', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "server_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_category', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "server_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_channel', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "server_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_channel_member', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_friendship', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "requester_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "addressee_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
+  ...commonScrollVerifyTables.slice(0, 8),
   { table: 'community_reaction', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "message_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
   { table: 'community_mention', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "message_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_message', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "author_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_message_seq', predicate: `"channel_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_read_state', predicate: `"id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_read_state_revision', predicate: `"user_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
-  { table: 'community_forum_post_count', predicate: `"server_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}'` },
+  ...commonScrollVerifyTables.slice(8),
 ])
-
-function sqlLit(value) {
-  if (value === null || value === undefined) return 'NULL'
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error(`Invalid SQL numeric value: ${value}`)
-    return String(value)
-  }
-  return `'${String(value).replaceAll("'", "''")}'`
-}
-
-function pad(n, width = 4) {
-  return String(n).padStart(width, '0')
-}
-
-function buildInsertStatements(prefixSql, rows, suffixSql, { maxRows = MAX_ROWS_PER_INSERT, maxBytes = MAX_SQL_STATEMENT_BYTES } = {}) {
-  const statements = []
-  let batch = []
-  let currentBytes = Buffer.byteLength(prefixSql, 'utf8') + Buffer.byteLength(suffixSql, 'utf8') + 8
-
-  const flush = () => {
-    if (batch.length === 0) return
-    const stmt = `${prefixSql}\n  ${batch.join(',\n  ')}\n${suffixSql}`
-    assertBoundedSqlStatement(stmt, maxBytes)
-    statements.push(stmt)
-    batch = []
-    currentBytes = Buffer.byteLength(prefixSql, 'utf8') + Buffer.byteLength(suffixSql, 'utf8') + 8
-  }
-
-  for (const rowSql of rows) {
-    const rowBytes = Buffer.byteLength(rowSql, 'utf8') + 4
-    if (batch.length > 0 && (batch.length >= maxRows || currentBytes + rowBytes > maxBytes)) {
-      flush()
-    }
-    batch.push(rowSql)
-    currentBytes += rowBytes
-  }
-  flush()
-  return statements
-}
 
 function buildRichMessageSpec(seq, users) {
   const archetype = (seq - 1) % 10
@@ -543,121 +494,27 @@ export function buildScrollBenchSeedChunks({
 }
 
 export function buildScrollBenchTeardownChunks({ channelIds = [], extraMessageIds = [] } = {}) {
-  const statements = []
-  const validatedChannelIds = [...new Set(channelIds)].map(id => assertScrollPrefixId(id, 'channelId'))
-
-  // 1. Reactions and mentions referencing lt_scroll_* messages/channels/users
-  statements.push(
-    `DELETE FROM "community_reaction" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "message_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_mention" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "message_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-
-  // 2. Delete live-arrival extra messages in FTS5-safe <=200 batches first
-  statements.push(...buildScrollBenchResetDeleteStatements(extraMessageIds))
-
-  // 3. Delete seeded messages in small channel batches for D1 FTS5 safety
-  for (let i = 0; i < validatedChannelIds.length; i += DELETE_CHANNELS_PER_STATEMENT) {
-    const slice = validatedChannelIds.slice(i, i + DELETE_CHANNELS_PER_STATEMENT)
-    const inList = slice.map(id => sqlLit(id)).join(', ')
-    statements.push(
-      `DELETE FROM "community_message" WHERE "channel_id" IN (${inList}) AND ("id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}');`,
-    )
-  }
-  statements.push(
-    `DELETE FROM "community_message" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "author_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-
-  // 4. Dependent channel/user metadata tables
-  statements.push(
-    `DELETE FROM "community_read_state" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_channel_member" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_message_seq" WHERE "channel_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-
-  // 5. Channels: child threads first, then top-level channel
-  statements.push(
-    `DELETE FROM "community_channel" WHERE "parent_channel_id" IS NOT NULL AND ("id" GLOB '${SCROLL_GLOB_PATTERN}' OR "parent_channel_id" GLOB '${SCROLL_GLOB_PATTERN}');`,
-  )
-  statements.push(
-    `DELETE FROM "community_channel" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "server_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-
-  // 6. Category, server members, server BEFORE user delete (owner_id ON DELETE RESTRICT)
-  statements.push(
-    `DELETE FROM "community_category" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "server_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_server_member" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "server_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_server" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "owner_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-
-  // 7. Friendships, read-state revisions, sessions, users
-  statements.push(
-    `DELETE FROM "community_friendship" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "requester_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "addressee_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "community_read_state_revision" WHERE "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "session" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "userId" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-  statements.push(
-    `DELETE FROM "user" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}';`,
-  )
-
-  return packSqlChunks(statements)
+  return buildCommonTeardownChunks({
+    globPattern: SCROLL_GLOB_PATTERN,
+    channelIds,
+    assertChannelId: assertScrollPrefixId,
+    leadingStatements: [
+      `DELETE FROM "community_reaction" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "message_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
+      `DELETE FROM "community_mention" WHERE "id" GLOB '${SCROLL_GLOB_PATTERN}' OR "message_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "channel_id" GLOB '${SCROLL_GLOB_PATTERN}' OR "user_id" GLOB '${SCROLL_GLOB_PATTERN}';`,
+      ...buildScrollBenchResetDeleteStatements(extraMessageIds),
+    ],
+  })
 }
 
 export function buildScrollTeardownVerifySql() {
-  const columns = SCROLL_TEARDOWN_VERIFY_TABLES.map(({ table, predicate }) =>
-    `(SELECT COUNT(*) FROM "${table}" WHERE ${predicate}) AS "${table}"`,
-  )
-  return `SELECT ${columns.join(', ')};`
-}
-
-async function executeChunks(guard, chunks, { prefix, wranglerBin, timeoutMs, executeWrangler }) {
-  const tmpDir = await mkdtemp(join(os.tmpdir(), `alook-scroll-bench-${prefix}-`))
-  try {
-    for (let idx = 0; idx < chunks.length; idx++) {
-      const sqlFile = join(tmpDir, `${prefix}-${String(idx + 1).padStart(4, '0')}.sql`)
-      await writeFile(sqlFile, chunks[idx], { mode: 0o600 })
-      await runWranglerD1(guard, {
-        sqlFile,
-        wranglerBin,
-        timeoutMs,
-        executeWrangler,
-      })
-    }
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true })
-  }
+  return buildTeardownVerifySqlFor(SCROLL_TEARDOWN_VERIFY_TABLES)
 }
 
 export async function seedScrollBench(rawOptions = {}) {
-  const guard = assertSafeD1Target({
-    target: rawOptions.target,
-    d1DatabaseName: rawOptions.d1DatabaseName,
-    d1DatabaseId: rawOptions.d1DatabaseId,
-    persistTo: rawOptions.persistTo,
-    remote: rawOptions.remote,
-    wranglerConfig: rawOptions.wranglerConfig,
-    repoRoot: rawOptions.repoRoot,
-  })
+  const guard = resolveD1TargetGuard(rawOptions)
   const topology = buildScrollBenchTopology()
-  const baseUrlForSigning = guard.target === 'staging'
-    ? 'https://staging.alook.ai'
-    : (rawOptions.baseUrl ?? 'http://localhost:3000')
-  const authCfg = rawOptions.dryRun && !rawOptions.sessionSeed && !process.env.LOADTEST_SESSION_SEED
-    ? { sessionSeed: 'dry-run-placeholder-seed', betterAuthSecret: 'dry-run-placeholder-secret' }
-    : resolveRouteBenchAuthConfig(rawOptions, process.env, { target: guard.target, baseUrl: baseUrlForSigning })
+  const { baseUrlForSigning, authCfg } = resolveBenchSeedAuth(rawOptions, guard)
+  const timeoutMs = rawOptions.timeoutMs ?? 120000
 
   const accounts = buildScrollBenchAccounts({
     baseUrl: baseUrlForSigning,
@@ -672,7 +529,7 @@ export async function seedScrollBench(rawOptions = {}) {
       command: SCROLL_EXTRA_MESSAGES_DISCOVERY_SQL,
       json: true,
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
     extraMessageIds = parseWranglerJsonRows(queryResult?.stdout)
@@ -682,10 +539,11 @@ export async function seedScrollBench(rawOptions = {}) {
 
   const packed = buildScrollBenchSeedChunks({ topology, accounts, extraMessageIds })
   if (!rawOptions.dryRun) {
-    await executeChunks(guard, packed.chunks, {
+    await executeSqlChunks(guard, packed.chunks, {
+      tmpPrefix: 'alook-scroll-bench',
       prefix: 'seed',
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
   }
@@ -708,15 +566,8 @@ export async function seedScrollBench(rawOptions = {}) {
 }
 
 export async function teardownScrollBench(rawOptions = {}) {
-  const guard = assertSafeD1Target({
-    target: rawOptions.target,
-    d1DatabaseName: rawOptions.d1DatabaseName,
-    d1DatabaseId: rawOptions.d1DatabaseId,
-    persistTo: rawOptions.persistTo,
-    remote: rawOptions.remote,
-    wranglerConfig: rawOptions.wranglerConfig,
-    repoRoot: rawOptions.repoRoot,
-  })
+  const guard = resolveD1TargetGuard(rawOptions)
+  const timeoutMs = rawOptions.timeoutMs ?? 120000
 
   let channelIds = []
   let extraMessageIds = []
@@ -726,14 +577,14 @@ export async function teardownScrollBench(rawOptions = {}) {
         command: SCROLL_TEARDOWN_CHANNEL_DISCOVERY_SQL,
         json: true,
         wranglerBin: rawOptions.wranglerBin,
-        timeoutMs: rawOptions.timeoutMs ?? 120000,
+        timeoutMs,
         executeWrangler: rawOptions.executeWrangler,
       }),
       runWranglerD1(guard, {
         command: SCROLL_EXTRA_MESSAGES_DISCOVERY_SQL,
         json: true,
         wranglerBin: rawOptions.wranglerBin,
-        timeoutMs: rawOptions.timeoutMs ?? 120000,
+        timeoutMs,
         executeWrangler: rawOptions.executeWrangler,
       }),
     ])
@@ -750,31 +601,21 @@ export async function teardownScrollBench(rawOptions = {}) {
   let verification = null
 
   if (!rawOptions.dryRun) {
-    await executeChunks(guard, packed.chunks, {
+    await executeSqlChunks(guard, packed.chunks, {
+      tmpPrefix: 'alook-scroll-bench',
       prefix: 'teardown',
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
-    const verifyResult = await runWranglerD1(guard, {
-      command: verifySql,
-      json: true,
+    verification = await verifyTeardownZeroRows(guard, {
+      verifySql,
+      tables: SCROLL_TEARDOWN_VERIFY_TABLES,
+      label: SCROLL_GLOB_PATTERN,
       wranglerBin: rawOptions.wranglerBin,
-      timeoutMs: rawOptions.timeoutMs ?? 120000,
+      timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
-    const countsRow = parseWranglerJsonRows(verifyResult?.stdout)[0] ?? {}
-    const remainingByTable = {}
-    let totalRemaining = 0
-    for (const { table } of SCROLL_TEARDOWN_VERIFY_TABLES) {
-      const count = Number(countsRow[table] ?? 0)
-      remainingByTable[table] = count
-      totalRemaining += count
-    }
-    verification = { remainingByTable, totalRemaining }
-    if (totalRemaining > 0) {
-      throw new Error(`Teardown verification failed: ${totalRemaining} ${SCROLL_GLOB_PATTERN} rows remain (${JSON.stringify(remainingByTable)})`)
-    }
   }
 
   return {

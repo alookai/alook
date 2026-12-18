@@ -6,7 +6,6 @@ import type {
   SpawnedProcess,
 } from "../../internal/adapter.js";
 import {
-  ACP_PROMPT_STOP_REASONS,
   AcpIncompatibleError,
   AcpLaneBase,
   AcpTransientStartError,
@@ -179,45 +178,17 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
 
   protected override completePrompt(prompt: AcpBasePromptRequest, value: unknown): void {
     if (this.currentPromptRequestId !== prompt.requestId) return;
-    const result = asRecord(value);
-    if (!result || typeof result.stopReason !== "string" || !ACP_PROMPT_STOP_REASONS.has(result.stopReason)) {
-      this.failPrompt(
-        prompt,
-        new Error("Cursor ACP prompt response did not contain a supported stopReason"),
-        "cursor.invalid_stop_reason",
-      );
-      return;
-    }
+    const parsed = this.parsePromptStopReason(prompt, value);
+    if (!parsed) return;
     const terminalOwner = this.terminalOwner ?? prompt.receipt;
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
     this.toolCalls.clear();
-    this.emitRuntimeEvent({
-      kind: "turn_end",
-      sessionId: this.sessionId ?? undefined,
-      turnOwner: terminalOwner,
-      outcome: result.stopReason === "cancelled" ? "interrupted" : result.stopReason === "end_turn" ? "success" : "failed",
-      stopReason: result.stopReason,
-    });
+    this.emitPromptTurnEnd(terminalOwner, parsed.stopReason);
   }
 
   protected override failPrompt(prompt: AcpBasePromptRequest, error: unknown, code = "cursor.prompt_failed"): void {
-    if (this.currentPromptRequestId !== prompt.requestId) return;
-    const terminalOwner = this.terminalOwner ?? prompt.receipt;
-    this.currentPromptRequestId = null;
-    this.terminalOwner = null;
-    this.toolCalls.clear();
-    this.emitRuntimeEvent({
-      kind: "error",
-      code,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    this.emitRuntimeEvent({
-      kind: "turn_end",
-      sessionId: this.sessionId ?? undefined,
-      turnOwner: terminalOwner,
-      outcome: "failed",
-    });
+    this.emitPromptFailure(prompt, error, code, () => this.toolCalls.clear());
   }
 
   protected override handleNotification(method: string, params: unknown): void {
@@ -241,21 +212,9 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
       return;
     }
     const update = asRecord(payload.update) ?? {};
+    if (this.emitCommonPromptChunkOrPlan(update)) return;
     const updateType = update?.sessionUpdate;
     switch (updateType) {
-      case "agent_message_chunk":
-      case "agent_thought_chunk": {
-        const content = asRecord(update.content);
-        if (content?.type === "text" && typeof content.text === "string") {
-          this.emitRuntimeEvent({
-            kind: updateType === "agent_message_chunk" ? "assistant_message_delta" : "assistant_reasoning_delta",
-            text: content.text,
-          });
-        }
-        return;
-      }
-      case "user_message_chunk":
-        return;
       case "tool_call": {
         if (typeof update.toolCallId !== "string" || typeof update.title !== "string") {
           this.diagnostic("warning", "Cursor ACP emitted a malformed tool_call update");
@@ -293,13 +252,6 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
         }
         return;
       }
-      case "plan":
-        this.emitRuntimeEvent({
-          kind: "internal_progress",
-          source: "cursor.acp",
-          itemType: "plan",
-        });
-        return;
       default:
         this.diagnostic("warning", `Unsupported Cursor ACP session update: ${this.safeLabel(updateType)}`);
     }

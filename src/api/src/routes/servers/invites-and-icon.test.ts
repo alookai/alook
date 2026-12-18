@@ -1,7 +1,13 @@
-import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeExecutionCtx,
+  makeHumanSession,
+  makeSignedSessionCookie,
+} from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockGetMember = vi.fn()
@@ -81,36 +87,29 @@ import { app } from "../../app"
 
 const SECRET = "servers-ii-secret"
 
-function makeCookie(token = "tok_ii"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+function makeEnv(overrides: Partial<ApiEnv> = {}) {
+  return makeApiEnv(SECRET, {
+    overrides: {
+      COMMUNITY_MEDIA: {
+        get: vi.fn(),
+        put: vi.fn(async () => ({ httpEtag: '"etag-1"' })),
+        delete: vi.fn(async () => undefined),
+      } as unknown as R2Bucket,
+      ...overrides,
+    },
+  })
 }
 
-function makeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    COMMUNITY_MEDIA: {
-      get: vi.fn(),
-      put: vi.fn(async () => ({ httpEtag: '"etag-1"' })),
-      delete: vi.fn(async () => undefined),
-    } as unknown as R2Bucket,
-    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ sent: 1 })) } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-    ...overrides,
-  } as ApiEnv
-}
+const req = createRouteRequester(app, SECRET, { token: "tok_ii", makeEnv: () => makeEnv() })
+const cookieHeader = (extra: Record<string, string> = {}) => ({
+  Cookie: makeSignedSessionCookie(SECRET, "tok_ii"),
+  ...extra,
+})
 
 describe("community/servers invites and icon routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "human_1",
-      email: "human@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
     mockGetMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
     mockListMemberUserIds.mockResolvedValue(["human_1"])
     mockListServerManagerUserIds.mockResolvedValue(["human_1"])
@@ -146,11 +145,9 @@ describe("community/servers invites and icon routes", () => {
 
   it("handles icon 307 redirect, conditional 304, HEAD body cancel, and CAS POST upload with cleanup", async () => {
     mockGetServer.mockResolvedValue({ id: "srv_1", icon: "server-icon/srv_1/old-key" })
-    const redirectRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/icon?v=stale",
-      { headers: { Cookie: makeCookie() } },
-      makeEnv(),
-    )
+    const redirectRes = await req.raw("GET", "/api/community/servers/srv_1/icon?v=stale", {
+      headers: cookieHeader(),
+    })
     expect(redirectRes.status).toBe(307)
     expect(redirectRes.headers.get("Location")).toBe(
       "/api/community/servers/srv_1/icon?v=server-icon%2Fsrv_1%2Fold-key",
@@ -161,11 +158,7 @@ describe("community/servers invites and icon routes", () => {
       if (opts?.onlyIf?.get("if-none-match") === '"etag-old"') {
         return { httpEtag: '"etag-old"', httpMetadata: { contentType: "image/png" } }
       }
-      return {
-        httpEtag: '"etag-old"',
-        httpMetadata: { contentType: "image/png" },
-        body: { cancel },
-      }
+      return { httpEtag: '"etag-old"', httpMetadata: { contentType: "image/png" }, body: { cancel } }
     })
     const mediaEnv = makeEnv({
       COMMUNITY_MEDIA: {
@@ -175,19 +168,19 @@ describe("community/servers invites and icon routes", () => {
       } as unknown as R2Bucket,
     })
 
-    const notModified = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/icon?v=server-icon%2Fsrv_1%2Fold-key",
-      { headers: { Cookie: makeCookie(), "If-None-Match": '"etag-old"' } },
-      mediaEnv,
+    const notModified = await req.raw(
+      "GET",
+      "/api/community/servers/srv_1/icon?v=server-icon%2Fsrv_1%2Fold-key",
+      { headers: cookieHeader({ "If-None-Match": '"etag-old"' }), env: mediaEnv },
     )
     expect(notModified.status).toBe(304)
     expect(notModified.headers.get("Vary")).toBe("Authorization, X-Alook-Bot-Id")
     expect(notModified.headers.get("Set-Cookie")).toBeNull()
 
-    const headRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/icon?v=server-icon%2Fsrv_1%2Fold-key",
-      { method: "HEAD", headers: { Cookie: makeCookie() } },
-      mediaEnv,
+    const headRes = await req.raw(
+      "HEAD",
+      "/api/community/servers/srv_1/icon?v=server-icon%2Fsrv_1%2Fold-key",
+      { headers: cookieHeader(), env: mediaEnv },
     )
     expect(headRes.status).toBe(200)
     expect(cancel).toHaveBeenCalledOnce()
@@ -196,19 +189,11 @@ describe("community/servers invites and icon routes", () => {
     form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "icon.png", { type: "image/png" }))
     const waitUntil = vi.fn()
     mockUpdateServerIconIfCurrent.mockResolvedValueOnce({ id: "srv_1" })
-    const uploadRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/icon",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: form,
-      },
-      mediaEnv,
-      { waitUntil, passThroughOnException: () => undefined } as unknown as ExecutionContext,
-    )
+    const uploadRes = await req.human("POST", "/api/community/servers/srv_1/icon", {
+      rawBody: form,
+      env: mediaEnv,
+      execCtx: { waitUntil, passThroughOnException: () => undefined } as unknown as ExecutionContext,
+    })
     expect(uploadRes.status).toBe(200)
     await expect(uploadRes.json()).resolves.toMatchObject({
       url: expect.stringContaining("/api/community/servers/srv_1/icon?v="),
@@ -218,26 +203,9 @@ describe("community/servers invites and icon routes", () => {
 
   it("lists invites with contract bundle and creates invites with idempotency and cap 409", async () => {
     mockListServerInvites.mockResolvedValueOnce([
-      {
-        id: "inv_1",
-        token: "tok123",
-        maxUses: 5,
-        uses: 0,
-        expiresAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        creatorId: "human_1",
-      },
+      { id: "inv_1", token: "tok123", maxUses: 5, uses: 0, expiresAt: null, createdAt: "2026-01-01T00:00:00.000Z", creatorId: "human_1" },
     ])
-    const listRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/invites",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const listRes = await req.human("GET", "/api/community/servers/srv_1/invites")
     expect(listRes.status).toBe(200)
     await expect(listRes.json()).resolves.toMatchObject({
       contractVersion: BUSINESS_SCHEMA_VERSION,
@@ -254,49 +222,25 @@ describe("community/servers invites and icon routes", () => {
       expiresAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    const createRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/invites",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-          "Idempotency-Key": "inv-k1",
-        },
-        body: JSON.stringify({ maxUses: 10 }),
-      },
-      makeEnv(),
-    )
+    const createRes = await req.human("POST", "/api/community/servers/srv_1/invites", {
+      headers: { "Idempotency-Key": "inv-k1" },
+      body: { maxUses: 10 },
+    })
     expect(createRes.status).toBe(201)
     expect(mockCompleteIdempotencyKey).toHaveBeenCalledOnce()
 
     mockCreateInvite.mockResolvedValueOnce(null)
-    const capRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/invites",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({}),
-      },
-      makeEnv(),
-    )
-    expect(capRes.status).toBe(409)
+    expect((await req.human("POST", "/api/community/servers/srv_1/invites", { body: {} })).status).toBe(409)
   })
 
   it("blocks non-member GET /:id/icon with 403 before 307 or R2 read (RedTeam #3)", async () => {
     mockGetMember.mockResolvedValueOnce(null)
     mockGetServer.mockResolvedValueOnce({ id: "srv_1", icon: "server-icon/srv_1/secret-key" })
     const env = makeEnv()
-    const res = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/icon?v=stale",
-      { headers: { Cookie: makeCookie() } },
+    const res = await req.raw("GET", "/api/community/servers/srv_1/icon?v=stale", {
+      headers: cookieHeader(),
       env,
-    )
+    })
     expect(res.status).toBe(403)
     expect(res.headers.get("Location")).toBeNull()
     expect(env.COMMUNITY_MEDIA.get).not.toHaveBeenCalled()
@@ -311,32 +255,13 @@ describe("community/servers invites and icon routes", () => {
     // Non-admin under admins_only -> 403
     mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
     mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "admins_only" })
-    const deniedList = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/invites",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
-    expect(deniedList.status).toBe(403)
+    expect((await req.human("GET", "/api/community/servers/srv_1/invites")).status).toBe(403)
 
     // Non-admin under everyone -> only sees own invite, not admin's token
     mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
     mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
     mockListServerInvites.mockResolvedValueOnce(allInvites)
-    const filteredList = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/invites",
-      {
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      makeEnv(),
-    )
+    const filteredList = await req.human("GET", "/api/community/servers/srv_1/invites")
     expect(filteredList.status).toBe(200)
     await expect(filteredList.json()).resolves.toMatchObject({
       invites: [{ id: "inv_self", token: "tok_self" }],
@@ -362,26 +287,14 @@ describe("community/servers invites and icon routes", () => {
       expiresAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    const waitUntilPromises: Promise<unknown>[] = []
-    const createRes = await app.request(
-      "https://alook.ai/api/community/servers/srv_1/invites",
-      {
-        method: "POST",
-        headers: {
-          Cookie: makeCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({}),
-      },
-      makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher }),
-      {
-        waitUntil: (p: Promise<unknown>) => { waitUntilPromises.push(p) },
-        passThroughOnException: () => undefined,
-      } as unknown as ExecutionContext,
-    )
+    const exec = makeExecutionCtx()
+    const createRes = await req.human("POST", "/api/community/servers/srv_1/invites", {
+      body: {},
+      env: makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher }),
+      execCtx: exec.ctx,
+    })
     expect(createRes.status).toBe(201)
-    await Promise.all(waitUntilPromises)
+    await exec.flush()
     expect(mockListMemberUserIds).not.toHaveBeenCalled()
     expect(deliveredUsers.sort()).toEqual(["admin_1", "human_1", "owner_1"])
     expect(deliveredUsers).not.toContain("bystander_1")

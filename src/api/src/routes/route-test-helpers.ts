@@ -1,0 +1,200 @@
+import { createHmac } from "node:crypto"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { vi } from "vitest"
+import type { ApiEnv } from "../types"
+
+export function makeSignedSessionCookie(secret: string, token = "tok_test"): string {
+  const sig = createHmac("sha256", secret).update(token).digest("base64")
+  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+}
+
+function makeHumanHeaders(
+  secret: string,
+  token = "tok_test",
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  return {
+    Cookie: makeSignedSessionCookie(secret, token),
+    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    ...extra,
+  }
+}
+
+export function makeApiEnv(
+  secret: string,
+  options: {
+    wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+    overrides?: Partial<ApiEnv>
+  } = {},
+): ApiEnv {
+  return {
+    DB: {} as D1Database,
+    COMMUNITY_MEDIA: { delete: vi.fn(async () => undefined) } as unknown as R2Bucket,
+    WS_DO_WORKER: {
+      fetch:
+        options.wsFetch
+        ?? vi.fn(async (input: string | URL | Request) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          return url.includes("/rate-limit/check")
+            ? Response.json({ allowed: true })
+            : Response.json({ sent: 1 })
+        }),
+    } as unknown as Fetcher,
+    BETTER_AUTH_SECRET: secret,
+    ...options.overrides,
+  } as ApiEnv
+}
+
+export function makeExecutionCtx() {
+  const pending: Promise<unknown>[] = []
+  return {
+    ctx: {
+      waitUntil: (promise: Promise<unknown>) => {
+        pending.push(promise)
+      },
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext,
+    flush: async () => {
+      await Promise.all(pending)
+    },
+  }
+}
+
+export function makeHumanSession(overrides: Record<string, unknown> = {}) {
+  return {
+    sessionId: "sess_1",
+    userId: "human_1",
+    email: "human@example.test",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    isBot: false,
+    deletedAt: null,
+    ...overrides,
+  }
+}
+
+export function makeRunnerKeyAuth(overrides: Record<string, unknown> = {}) {
+  const machineId = typeof overrides.machineId === "string" ? overrides.machineId : "m_1"
+  return {
+    userId: "owner_1",
+    machineId,
+    agentId: "bot_1",
+    botUser: { isBot: true, deletedAt: null },
+    binding: { machineId, isActive: true },
+    ...overrides,
+  }
+}
+
+export function makeChannelSurfaceContext(overrides: Record<string, unknown> = {}) {
+  return {
+    channel: {
+      id: "ch_1",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      topic: "",
+      position: 0,
+      categoryId: null,
+      creatorId: "human_1",
+      parentChannelId: null,
+      parentMessageId: null,
+      archived: false,
+      lastMessageAt: null,
+      messageCount: 0,
+      botDefaultPermission: "write",
+      postingPolicy: "everyone",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    hasAnchorAccess: true,
+    anchorCategoryPrivate: false,
+    parentExists: false,
+    parentServerId: null,
+    parentCreatorId: null,
+    parentPostingPolicy: null,
+    parentBotDefaultPermission: null,
+    serverMemberId: "human_1",
+    serverMemberRole: "member",
+    isBot: false,
+    permissionOverride: null,
+    isAllowedPoster: false,
+    dmOtherUserId: null,
+    dmBlocked: false,
+    dmAreFriends: false,
+    ...overrides,
+  }
+}
+
+type AppLike = {
+  request: (
+    input: string | URL | Request,
+    requestInit?: RequestInit,
+    Env?: ApiEnv,
+    executionCtx?: ExecutionContext,
+  ) => Response | Promise<Response>
+}
+
+export function createRouteRequester(
+  app: AppLike,
+  secret: string,
+  opts: { token?: string; makeEnv?: () => ApiEnv } = {},
+) {
+  const defaultToken = opts.token ?? "tok_test"
+  const buildEnv = opts.makeEnv ?? (() => makeApiEnv(secret))
+  const toUrl = (path: string) => (path.startsWith("http") ? path : `https://alook.ai${path}`)
+
+  const send = (
+    method: string,
+    path: string,
+    options: {
+      headers?: Record<string, string>
+      body?: unknown
+      rawBody?: BodyInit
+      env?: ApiEnv
+      execCtx?: ExecutionContext
+    } = {},
+  ) => {
+    const headers: Record<string, string> = { ...options.headers }
+    let body = options.rawBody
+    if (options.body !== undefined) {
+      headers["Content-Type"] ??= "application/json"
+      body = JSON.stringify(options.body)
+    }
+    const init: RequestInit = { method, headers, ...(body !== undefined ? { body } : {}) }
+    return app.request(toUrl(path), init, options.env ?? buildEnv(), options.execCtx)
+  }
+
+  return {
+    human: (
+      method: string,
+      path: string,
+      options: {
+        body?: unknown
+        rawBody?: BodyInit
+        headers?: Record<string, string>
+        token?: string
+        env?: ApiEnv
+        execCtx?: ExecutionContext
+      } = {},
+    ) =>
+      send(method, path, {
+        ...options,
+        headers: makeHumanHeaders(secret, options.token ?? defaultToken, options.headers),
+      }),
+    bot: (
+      method: string,
+      path: string,
+      options: {
+        body?: unknown
+        rawBody?: BodyInit
+        headers?: Record<string, string>
+        bearer?: string
+        env?: ApiEnv
+        execCtx?: ExecutionContext
+      } = {},
+    ) =>
+      send(method, path, {
+        ...options,
+        headers: { Authorization: `Bearer ${options.bearer ?? "crk_bot"}`, ...options.headers },
+      }),
+    raw: send,
+  }
+}
