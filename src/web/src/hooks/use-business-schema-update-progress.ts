@@ -5,25 +5,32 @@ import { useEffect, useState } from "react"
 export const BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS = 30_000
 export const BUSINESS_SCHEMA_PROGRESS_INITIAL = 6
 export const BUSINESS_SCHEMA_PROGRESS_CAP = 90
+export const BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR = 86
 const BUSINESS_SCHEMA_PROGRESS_TAU_MS = 45_000
 const PROGRESS_TICK_INTERVAL_MS = 250
 
-export function computeBusinessSchemaUpdateProgress(elapsedMs: number, ready: boolean): number {
+export function computeBusinessSchemaUpdateProgress(
+  elapsedMs: number,
+  ready: boolean,
+  edgeReady = false,
+): number {
   if (ready) return 100
   const clamped = Math.max(0, elapsedMs)
-  return (
+  const base =
     BUSINESS_SCHEMA_PROGRESS_INITIAL +
     (BUSINESS_SCHEMA_PROGRESS_CAP - BUSINESS_SCHEMA_PROGRESS_INITIAL) *
       (1 - Math.exp(-clamped / BUSINESS_SCHEMA_PROGRESS_TAU_MS))
-  )
+  return edgeReady ? Math.max(base, BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR) : base
 }
 
 export function useBusinessSchemaUpdateProgress({
   ready = false,
+  edgeReady = false,
   paused = false,
   initialElapsedMs = 0,
 }: {
   ready?: boolean
+  edgeReady?: boolean
   paused?: boolean
   initialElapsedMs?: number
 }): {
@@ -82,7 +89,7 @@ export function useBusinessSchemaUpdateProgress({
   }, [paused, ready])
 
   const elapsedMs = Math.max(0, initialElapsedMs) + liveElapsedMs
-  const progress = computeBusinessSchemaUpdateProgress(elapsedMs, ready)
+  const progress = computeBusinessSchemaUpdateProgress(elapsedMs, ready, edgeReady)
   const showRolloutHint = !ready && elapsedMs >= BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS
 
   return { elapsedMs, progress, showRolloutHint }

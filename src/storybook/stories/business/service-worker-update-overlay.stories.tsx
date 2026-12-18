@@ -16,7 +16,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Fullscreen service worker update and recovery overlay using the unified 192px AlookLoading visual, asymptotic progress bar, >30s rollout hint, and failed auto-recovery prompt.",
+          "Fullscreen service worker update and recovery overlay aligned with DesktopOnboardingDialog: AlookLoading visual, Caveat brand title, recessed Technostalgia progress bar, rollout reassurance, probe-gated Reload now action, and failed auto-recovery prompt.",
       },
     },
   },
@@ -40,10 +40,19 @@ export const Updating: Story = {
   },
 }
 
-export const UpdatingOver30s: Story = {
+export const UpdatingRollout: Story = {
   args: {
     phase: "updating",
     paused: true,
+    initialElapsedMs: 45_000,
+  },
+}
+
+export const UpdatingEdgeReady: Story = {
+  args: {
+    phase: "updating",
+    paused: true,
+    edgeReady: true,
     initialElapsedMs: 45_000,
   },
 }

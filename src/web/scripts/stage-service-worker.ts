@@ -1,8 +1,9 @@
 import { createSerwistRoute } from "@serwist/turbopack"
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { isMainAppPublicAssetPath, isNextBuildManifestPath } from "../src/lib/service-worker/public-cache"
 import { communityShellDirectory, communityShellHash } from "../src/lib/service-worker/community-shell"
 import { extractCommunityAuthenticatedEntryAssets } from "./community-entry-assets"
@@ -80,6 +81,15 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
     || response.headers.get("Service-Worker-Allowed") !== "/") throw new Error("Generated public service worker metadata is invalid")
   const bytes = Buffer.from(await response.arrayBuffer())
   if (!bytes.length || !bytes.includes(shellUrl)) throw new Error("Generated service worker is missing the current community shell")
+  const versionPayload = `${JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId })}\n`
+  const versionPath = resolve(webRoot, "out/version.json")
+  const versionTmp = `${versionPath}.${process.pid}.tmp`
+  writeFileSync(versionTmp, versionPayload, "utf8")
+  renameSync(versionTmp, versionPath)
+  const stagedVersion = JSON.parse(readFileSync(versionPath, "utf8")) as { schemaVersion?: unknown; buildId?: unknown }
+  if (stagedVersion.schemaVersion !== BUSINESS_SCHEMA_VERSION || stagedVersion.buildId !== buildId) {
+    throw new Error("Generated version.json metadata does not match the completed Web build")
+  }
   writeFileSync(resolve(webRoot, "out/sw.js"), bytes)
 }
 

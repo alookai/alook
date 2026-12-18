@@ -2,10 +2,15 @@
 
 import type { RefObject } from "react"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
+import { RefreshCwIcon as RefreshCw } from "@/components/icons/animateicons/refresh-cw"
 import { Button } from "@/components/ui/button"
 import { useBusinessSchemaUpdateProgress } from "@/hooks/use-business-schema-update-progress"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+
+const TITLE_CLASS = "font-brand text-3xl leading-tight font-bold tracking-tight text-primary"
+const REASSURANCE_CLASS =
+  "flex min-h-11 max-w-[32ch] items-start justify-center pt-1 text-center text-xs leading-relaxed text-muted-foreground text-balance"
 
 export type BusinessSchemaUpdateOverlayProps = {
   phase: "updating" | "failed"
@@ -14,59 +19,105 @@ export type BusinessSchemaUpdateOverlayProps = {
   overlayRef?: RefObject<HTMLDivElement | null>
   paused?: boolean
   ready?: boolean
+  edgeReady?: boolean
   initialElapsedMs?: number
+}
+
+function OverlayActionButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button type="button" size="lg" className="h-11 min-w-40 px-6 sm:h-10" onClick={onClick}>
+      <RefreshCw className="size-4" aria-hidden="true" />
+      {label}
+    </Button>
+  )
 }
 
 function BusinessSchemaUpdateProgress({
   ready,
+  edgeReady,
   paused,
   initialElapsedMs,
   onReload,
 }: {
   ready: boolean
+  edgeReady: boolean
   paused: boolean
   initialElapsedMs: number
   onReload?: () => void
 }) {
   const { progress, showRolloutHint } = useBusinessSchemaUpdateProgress({
     ready,
+    edgeReady,
     paused,
     initialElapsedMs,
   })
-  const rounded = Math.round(progress)
+  const showReloadAction = !ready && edgeReady && Boolean(onReload)
+  const statusCopy = ready
+    ? "Refreshing…"
+    : edgeReady
+      ? "The new version is ready — refresh now or wait a moment."
+      : showRolloutHint
+        ? "A new version is rolling out — this page will refresh automatically."
+        : ""
 
   return (
-    <div className="flex w-full max-w-72 flex-col items-center gap-2 text-center">
-      <p className="text-sm font-medium tracking-tight text-foreground">Updating…</p>
+    <>
+      <p className={TITLE_CLASS}>Updating…</p>
       <div
         role="progressbar"
         aria-label="Update progress"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={rounded}
-        className="h-1.5 w-48 max-w-full overflow-hidden rounded-full bg-muted ring-1 ring-border/50 ring-inset"
+        aria-valuenow={Math.round(progress)}
+        data-slot="business-schema-update-progress"
+        className="mt-1 h-2 w-full max-w-60 overflow-hidden rounded-full border border-border/60"
+        style={{
+          background: "var(--surface-recessed)",
+          boxShadow: "var(--surface-recessed-shadow)",
+        }}
       >
         <div
+          data-slot="business-schema-update-progress-fill"
           className={cn(
-            "h-full w-full origin-left rounded-full bg-primary transition-transform ease-out motion-reduce:transition-none",
-            ready ? "duration-200" : "duration-300",
+            "h-full w-full origin-left rounded-full bg-primary will-change-transform transition-transform ease-out motion-reduce:transition-none",
+            ready ? "duration-300" : "duration-500",
           )}
           style={{ transform: `scaleX(${progress / 100})` }}
         />
       </div>
-      <div className="flex min-h-10 w-full flex-col items-center justify-start gap-3">
-        {showRolloutHint ? (
-          <>
-            <p className="animate-in fade-in text-xs leading-5 text-muted-foreground duration-200 ease-out motion-reduce:animate-none">
-              Still rolling out a new version — this page will refresh automatically.
-            </p>
-            {onReload ? (
-              <Button variant="outline" size="sm" onClick={onReload}>Reload now</Button>
-            ) : null}
-          </>
-        ) : null}
+      <p
+        aria-live="polite"
+        data-slot="business-schema-update-reassurance"
+        className={REASSURANCE_CLASS}
+      >
+        <span
+          className={cn(
+            "transition-opacity duration-200 ease-out motion-reduce:transition-none",
+            statusCopy ? "opacity-100" : "opacity-0",
+          )}
+        >
+          {statusCopy}
+        </span>
+      </p>
+      <div
+        aria-hidden={!showReloadAction || undefined}
+        className={cn(
+          "flex h-12 w-full items-center justify-center transition-transform duration-300 ease-out motion-reduce:transition-none",
+          showReloadAction ? "translate-y-0" : "pointer-events-none translate-y-2",
+        )}
+      >
+        <span
+          className={cn(
+            "inline-flex transition-opacity duration-300 ease-out motion-reduce:transition-none",
+            showReloadAction ? "opacity-100" : "opacity-0",
+          )}
+        >
+          {showReloadAction && onReload ? (
+            <OverlayActionButton label="Reload now" onClick={onReload} />
+          ) : null}
+        </span>
       </div>
-    </div>
+    </>
   )
 }
 
@@ -76,32 +127,42 @@ export function BusinessSchemaUpdateOverlayContent({
   onReload,
   paused = phase === "failed",
   ready = false,
+  edgeReady = false,
   initialElapsedMs = 0,
 }: Omit<BusinessSchemaUpdateOverlayProps, "overlayRef">) {
   return (
-    <>
-      <div aria-hidden="true" className="flex h-36 w-44 items-center justify-center sm:h-40 sm:w-48">
-        <AlookLoading size={192} paused={paused} className="scale-90 sm:scale-100" />
+    <div className="flex w-full max-w-80 flex-col items-center gap-2 text-center">
+      <div
+        aria-hidden="true"
+        className="flex h-32 w-40 items-center justify-center sm:h-36 sm:w-44"
+      >
+        <AlookLoading
+          size={160}
+          paused={paused}
+          label={phase === "failed" ? "Update paused" : "Updating"}
+          className="scale-90 sm:scale-100"
+        />
       </div>
       {phase === "updating" ? (
         <BusinessSchemaUpdateProgress
           ready={ready}
+          edgeReady={edgeReady}
           paused={paused}
           initialElapsedMs={initialElapsedMs}
           onReload={onReload}
         />
       ) : (
-        <div className="flex w-full max-w-72 flex-col items-center gap-4 text-center">
-          <div className="flex flex-col items-center gap-2">
-            <p className="text-sm font-medium tracking-tight text-foreground">Couldn&apos;t update this page.</p>
-            <p className="text-xs leading-5 text-muted-foreground">
-              Checking for the new version in the background.
-            </p>
+        <>
+          <p className={TITLE_CLASS}>Couldn&apos;t finish updating</p>
+          <p className={REASSURANCE_CLASS}>
+            We&apos;ll keep checking in the background, or you can try again.
+          </p>
+          <div className="flex h-12 w-full items-center justify-center">
+            <OverlayActionButton label="Try again" onClick={onRetry} />
           </div>
-          <Button variant="outline" onClick={onRetry}>Retry</Button>
-        </div>
+        </>
       )}
-    </>
+    </div>
   )
 }
 
@@ -112,12 +173,13 @@ export function BusinessSchemaUpdateOverlay({
   overlayRef,
   paused = phase === "failed",
   ready = false,
+  edgeReady = false,
   initialElapsedMs = 0,
 }: BusinessSchemaUpdateOverlayProps) {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background p-8 text-foreground"
+      className="fixed inset-0 z-100 flex flex-col items-center justify-center bg-background px-6 py-8 text-foreground"
       data-testid={tid.businessSchemaUpdate}
       role={phase === "failed" ? "alert" : "status"}
       aria-busy={phase === "updating"}
@@ -128,6 +190,7 @@ export function BusinessSchemaUpdateOverlay({
         onReload={onReload}
         paused={paused}
         ready={ready}
+        edgeReady={edgeReady}
         initialElapsedMs={initialElapsedMs}
       />
     </div>

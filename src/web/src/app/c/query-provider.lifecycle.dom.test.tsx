@@ -16,7 +16,6 @@ import { conversationEntryFixture, conversationEntryTarget } from "@/test/conver
 import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } from "@/lib/community-db/sync"
 import { businessSchemaLifecycle, maybeAutoUpdateHiddenDocument, noteAvailableDocumentBuild, registerBusinessSchemaOwner, requestBusinessSchemaUpdate, requestDocumentBuildUpdate } from "@/lib/business-schema-lifecycle"
-import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useApplicationOwner, type ApplicationOwner } from "@/lib/application-owner"
 import { FileDownloadButton } from "@/components/runtime/file-download-button"
@@ -164,7 +163,14 @@ describe("actual native community account provider", () => {
       await act(async () => {
         if (retirement === "account") { identity.id = "B"; mounted.rerender(<App id="B" />) }
         if (retirement === "permission") await writer.retireChannels(["c1"])
-        if (retirement === "schema") requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+        if (retirement === "schema") {
+          vi.stubGlobal("fetch", vi.fn((input: string) => (
+            String(input).endsWith("/version.json")
+              ? Promise.resolve(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "schema-next" }), { status: 200, headers: { "Content-Type": "application/json" } }))
+              : new Promise<Response>((resolve) => { complete = resolve })
+          )))
+          requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+        }
         release()
       })
       await waitFor(() => expect(replace).toHaveBeenCalledOnce())
@@ -200,6 +206,7 @@ describe("actual native community account provider", () => {
       return key === "location" ? { href: "https://alook.test/c/channels/s1/c1", origin: "https://alook.test", replace, reload, assign } : Reflect.get(target, key, target)
     } }))
     vi.stubGlobal("navigator", {})
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "schema-next" }), { status: 200, headers: { "Content-Type": "application/json" } })))
     sessionStorage.clear()
     await act(async () => { requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1) })
     await waitFor(() => expect(replace).toHaveBeenCalledOnce())
@@ -284,7 +291,7 @@ describe("actual native community account provider", () => {
     await act(async () => { await expect(logout()).rejects.toThrow("Cannot log out") }); expect(registry.runtime.lifecycle.get().active).toBe(true); expect(registry.queryClient.getQueryData(["private"])).toEqual({ private: "A" })
     expectAccountLocalStoragePreserved("A")
   })
-  it.each(["negative-reply", "timeout", "visibility-change"] as const)("keeps real QueryProvider mounted and retryable after passive hidden same-schema %s", async scenario => {
+  it.each(["replace-throws", "stall-watchdog", "visibility-change"] as const)("keeps real QueryProvider mounted and retryable after passive hidden same-schema %s", async scenario => {
     const mounted = render(<App />)
     await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true))
     await waitFor(() => expect(restoring).toBe(false))
@@ -295,49 +302,18 @@ describe("actual native community account provider", () => {
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
     let visibility: DocumentVisibilityState = "hidden"
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
-    class FakeChannel {
-      port1 = { onmessage: null as ((event: { data: unknown }) => void) | null, close: vi.fn() }
-      port2 = { postMessage: (data: unknown) => this.port1.onmessage?.({ data }), close: vi.fn() }
-    }
-    vi.stubGlobal("MessageChannel", FakeChannel)
     const base = window
-    const replace = vi.fn()
+    let failReplace = scenario === "replace-throws"
+    const replace = vi.fn(() => { if (failReplace) throw new Error("Navigation blocked") })
     vi.stubGlobal("window", new Proxy(base, { get(target, key) {
       return key === "location" ? { href: "https://alook.test/c/channels/s1/c1", origin: "https://alook.test", replace, reload, assign } : Reflect.get(target, key, target)
     } }))
-    let replyMode: "negative" | "timeout" | "hold-probe" | "succeed" =
-      scenario === "negative-reply" ? "negative" : scenario === "timeout" ? "timeout" : "hold-probe"
-    let releaseProbe: (() => void) | undefined
-    let navCalls = 0
-    const worker = {
-      postMessage: (message: { type: string }, ports?: Array<{ postMessage(data: unknown): void }>) => {
-        if (message.type === WORKER_VERSION_PROBE) {
-          if (replyMode === "hold-probe") {
-            releaseProbe = () => ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
-            return
-          }
-          ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
-          return
-        }
-        if (message.type === CURRENT_DOCUMENT_REQUEST) {
-          navCalls += 1
-          if (replyMode === "negative") ports?.[0]?.postMessage({ navigating: false })
-          else if (replyMode === "succeed") ports?.[0]?.postMessage({ navigating: true })
-        }
-      },
-    }
-    const registration = Object.assign(new EventTarget(), {
-      active: worker,
-      waiting: null,
-      installing: null,
-      update: vi.fn(async () => undefined),
-      unregister: vi.fn(async () => true),
-    })
+    let releaseUnregister: (() => void) | undefined
+    const unregister = vi.fn(() => scenario === "visibility-change"
+      ? new Promise<boolean>(resolve => { releaseUnregister = () => resolve(true) })
+      : Promise.resolve(true))
     vi.stubGlobal("navigator", {
-      serviceWorker: Object.assign(new EventTarget(), {
-        controller: worker,
-        getRegistration: vi.fn(async () => registration),
-      }),
+      serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })) },
     })
     try {
       await act(async () => {
@@ -345,13 +321,13 @@ describe("actual native community account provider", () => {
         expect(maybeAutoUpdateHiddenDocument()).toBe(true)
         await vi.advanceTimersByTimeAsync(0)
       })
-      if (scenario === "timeout") {
-        await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      if (scenario === "stall-watchdog") {
+        await act(async () => { await vi.advanceTimersByTimeAsync(4_500) })
       } else if (scenario === "visibility-change") {
         visibility = "visible"
         await act(async () => {
           document.dispatchEvent(new Event("visibilitychange"))
-          releaseProbe?.()
+          releaseUnregister?.()
           await vi.advanceTimersByTimeAsync(0)
         })
       }
@@ -359,17 +335,17 @@ describe("actual native community account provider", () => {
       expect(registry.runtime.lifecycle.get().active).toBe(true)
       expect(mounted.container.textContent).toContain("A")
       expect(sessionStorage.getItem("alook:business-schema-update-attempt")).toBeNull()
-      expect(registration.unregister).not.toHaveBeenCalled()
 
       // A later hidden+clean attempt for the same build succeeds and retires only on pagehide.
-      replyMode = "succeed"
+      failReplace = false
+      unregister.mockImplementation(async () => true)
       visibility = "hidden"
-      const callsBefore = navCalls
+      const callsBefore = replace.mock.calls.length
       await act(async () => {
         expect(maybeAutoUpdateHiddenDocument()).toBe(true)
         await vi.advanceTimersByTimeAsync(0)
       })
-      expect(navCalls).toBe(callsBefore + 1)
+      expect(replace.mock.calls.length).toBe(callsBefore + 1)
       expect(registry.runtime.lifecycle.get().active).toBe(true)
       await act(async () => { window.dispatchEvent(new Event("pagehide")) })
       expect(registry.runtime.lifecycle.get().active).toBe(false)

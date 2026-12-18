@@ -34,6 +34,7 @@
     "db:reset": "rm -rf src/web/.wrangler/state && pnpm run db:migrate",
     "test:all": "vitest run",
     "deploy:web": "pnpm db:migrate:remote && pnpm --filter @alook/web build && pnpm --filter @alook/web exec wrangler deploy",
+    "deploy:web:only": "pnpm --filter @alook/web exec wrangler deploy",
     "deploy:api": "cd src/api && npx wrangler deploy",
     "deploy:ws-do": "cd src/ws-do && npx wrangler deploy",
     "deploy:email": "cd src/email-worker && npx wrangler deploy",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   BUSINESS_SCHEMA_PROGRESS_CAP,
+  BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR,
   BUSINESS_SCHEMA_PROGRESS_INITIAL,
   BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS,
   computeBusinessSchemaUpdateProgress,
@@ -29,9 +30,15 @@ describe("computeBusinessSchemaUpdateProgress", () => {
     expect(atExtreme).toBeLessThanOrEqual(BUSINESS_SCHEMA_PROGRESS_CAP)
   })
 
-  it("fills immediately to 100% when ready regardless of elapsed time", () => {
+  it("raises progress to at least the edgeReady floor once CF edge confirms the new build while staying below 100%", () => {
+    expect(computeBusinessSchemaUpdateProgress(30_000, false, true)).toBe(BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR)
+    expect(computeBusinessSchemaUpdateProgress(300_000, false, true)).toBeGreaterThan(BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR)
+    expect(computeBusinessSchemaUpdateProgress(300_000, false, true)).toBeLessThan(100)
+  })
+
+  it("fills immediately to 100% when ready regardless of elapsed time or edgeReady", () => {
     expect(computeBusinessSchemaUpdateProgress(0, true)).toBe(100)
-    expect(computeBusinessSchemaUpdateProgress(15_000, true)).toBe(100)
+    expect(computeBusinessSchemaUpdateProgress(15_000, true, true)).toBe(100)
     expect(computeBusinessSchemaUpdateProgress(300_000, true)).toBe(100)
   })
 })

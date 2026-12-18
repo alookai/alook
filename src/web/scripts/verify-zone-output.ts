@@ -127,6 +127,12 @@ export function verifyZoneOutput(webRoot: string): void {
   assert(existsSync(join(mainOut, "c.html")), "Main static export is missing c.html")
   assert(existsSync(join(mainOut, "c/invite-shell.html")), "Main static export is missing c/invite-shell.html")
   assert(existsSync(join(mainOut, "sw.js")), "Main static export is missing sw.js")
+  assert(existsSync(join(mainOut, "version.json")), "Main static export is missing version.json")
+  const stagedVersion = readJson<{ schemaVersion?: unknown; buildId?: unknown }>(join(mainOut, "version.json"))
+  assert(
+    Number.isSafeInteger(stagedVersion.schemaVersion) && Number(stagedVersion.schemaVersion) > 0 && typeof stagedVersion.buildId === "string" && stagedVersion.buildId.length > 0,
+    "Main static export version.json is malformed",
+  )
   assert(existsSync(join(mainOut, "community-shell")), "Main static export is missing community-shell")
   assert(existsSync(join(blogOpenNext, "assets/_next/static")), "Blog static chunks are missing")
   assert(existsSync(join(blogOpenNext, "assets/blog-static/_next/static")), "Blog prefixed static chunks are missing")

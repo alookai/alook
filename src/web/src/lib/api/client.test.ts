@@ -209,3 +209,41 @@ describe("registerCommunityReadDecoder", () => {
     }
   })
 })
+
+describe("HTTP community contract direction", () => {
+  it("triggers schema update only when server version is greater, and throws retryable CommunityResourceError when server lags behind", async () => {
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
+    const { apiFetch } = await import("./client")
+    const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate").mockImplementation(
+      (version = COMMUNITY_CONTRACT_VERSION) => new schemaLifecycle.BusinessSchemaMismatch(version),
+    )
+    const stubCommunityJson = (body: unknown, status: number, headerVersion: number) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+        Response.json(body, { status, headers: { [COMMUNITY_CONTRACT_HEADER]: String(headerVersion) } }),
+      ))
+    }
+    try {
+      const lower = COMMUNITY_CONTRACT_VERSION - 1
+      const cases: Array<[unknown, number, number, string, number | null]> = [
+        [{ ok: true }, 200, lower, "CommunityResourceError", null],
+        [{ contractVersion: lower, error: { code: "internal", message: "lagging", retryable: true } }, 503, COMMUNITY_CONTRACT_VERSION, "CommunityResourceError", null],
+        [{ ok: true }, 200, COMMUNITY_CONTRACT_VERSION + 1, "BusinessSchemaMismatch", COMMUNITY_CONTRACT_VERSION + 1],
+        [{ contractVersion: COMMUNITY_CONTRACT_VERSION + 2, error: { code: "upgrade_required", message: "upgrade", retryable: false } }, 426, COMMUNITY_CONTRACT_VERSION, "BusinessSchemaMismatch", COMMUNITY_CONTRACT_VERSION + 2],
+      ]
+      for (const [body, status, headerVersion, errorName, expectedUpgrade] of cases) {
+        upgrade.mockClear()
+        stubCommunityJson(body, status, headerVersion)
+        await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({
+          name: errorName,
+          ...(expectedUpgrade !== null ? { expectedVersion: expectedUpgrade } : {}),
+        })
+        if (expectedUpgrade === null) expect(upgrade).not.toHaveBeenCalled()
+        else expect(upgrade).toHaveBeenCalledWith(expectedUpgrade)
+      }
+    } finally {
+      upgrade.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+})

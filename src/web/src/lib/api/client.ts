@@ -158,6 +158,13 @@ async function readEligibleResponseText(response: Response, qualify: () => void)
   }
 }
 
+export function assertCommunityContractHeader(response: Response): void {
+  if (response.headers.get(COMMUNITY_CONTRACT_HEADER) === String(COMMUNITY_CONTRACT_VERSION)) return;
+  const version = Number(response.headers.get(COMMUNITY_CONTRACT_HEADER));
+  if (Number.isSafeInteger(version) && version > COMMUNITY_CONTRACT_VERSION) throw requestBusinessSchemaUpdate(version);
+  throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), response.status);
+}
+
 async function apiFetchResponse(path: string, options?: ApiRequestOptions): Promise<Response> {
   return fetchQualifiedResponse(path, options);
 }
@@ -214,11 +221,8 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
   }
 
   const contentType = res.headers.get("Content-Type") ?? "";
-  if (path.startsWith("/api/community/") && (contentType.includes("json") || res.status === 204)
-    && res.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(COMMUNITY_CONTRACT_VERSION)) {
-    const version = Number(res.headers.get(COMMUNITY_CONTRACT_HEADER));
-    if (Number.isSafeInteger(version) && version > 0 && version !== COMMUNITY_CONTRACT_VERSION) throw requestBusinessSchemaUpdate(version);
-    throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), res.status);
+  if (path.startsWith("/api/community/") && (contentType.includes("json") || res.status === 204)) {
+    assertCommunityContractHeader(res);
   }
 
   if (!res.ok) {
@@ -238,7 +242,7 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
       assertEligible();
       if (currentCommunityError) {
         if (typeof body === "object" && body !== null && "contractVersion" in body
-          && Number.isSafeInteger(body.contractVersion) && Number(body.contractVersion) > 0 && body.contractVersion !== COMMUNITY_CONTRACT_VERSION) {
+          && Number.isSafeInteger(body.contractVersion) && Number(body.contractVersion) > COMMUNITY_CONTRACT_VERSION) {
           throw new BusinessSchemaMismatch(Number(body.contractVersion));
         }
         const parsedError = parseCommunityReadError(body, COMMUNITY_CONTRACT_VERSION);

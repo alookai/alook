@@ -96,11 +96,19 @@ describe("actual public invite join caller", () => {
     await act(async () => { release(bad()); await pending })
     expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.toast).not.toHaveBeenCalled(); expect(mocks.push).not.toHaveBeenCalled()
   })
-  it("rejects a lower confirmation without consuming its target", async () => {
+  it("treats a lower confirmation as a retryable local error without triggering schema update or consuming its target", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockResolvedValueOnce(Response.json({ serverId: "old" }, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1) } })))
     render(<InviteAcceptClient token="invite" />)
     await join()
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION - 1))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("Couldn't load this content. Try again."))
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+  it("triggers schema update on a higher confirmation without consuming its target", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockResolvedValueOnce(Response.json({ serverId: "future" }, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION + 1) } })))
+    render(<InviteAcceptClient token="invite" />)
+    await join()
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION + 1))
     expect(mocks.push).not.toHaveBeenCalled()
   })
 })

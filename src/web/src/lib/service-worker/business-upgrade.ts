@@ -1,29 +1,50 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { resolveCommunityModulePlan } from "../community/navigation/community-route"
 import { isCommunityApplicationPath } from "../community/navigation/application-route"
-import { WEB_BUILD_ID } from "../web-build"
 
 export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"
-export const DOCUMENT_VERSION_PROBE = "alook:document-version"
 export const WORKER_VERSION_PROBE = "alook:worker-version"
 export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
-export const DOCUMENT_UPDATE_AVAILABLE = "alook:document-update-available"
 export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
+
+export type LiveWebVersion = { schemaVersion: number; buildId: string }
 export type BusinessDocumentIdentity = { schemaVersion: number; buildId?: string }
 
-export const businessDocumentVersionBootstrapScript = `
-try {
-  if ("serviceWorker" in navigator) {
-    const container = navigator.serviceWorker;
-    container.addEventListener("message", (event) => {
-      if (event.data?.type === ${JSON.stringify(DOCUMENT_VERSION_PROBE)}) {
-        event.ports[0]?.postMessage({ schemaVersion: ${BUSINESS_SCHEMA_VERSION}, buildId: ${JSON.stringify(WEB_BUILD_ID)} });
-      }
-    });
-    container.startMessages();
-  }
-} catch {}
-`
+const WEB_BUILD_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
+const CHUNK_LOAD_ERROR_PATTERN =
+  /\bChunkLoadError\b|Loading (?:CSS )?chunk\b|Failed to load chunk\b|Failed to fetch dynamically imported module\b|Importing a module script failed\b|error loading dynamically imported module\b|Unable to preload CSS\b/i
+
+export function isValidWebBuildId(value: unknown): value is string {
+  return typeof value === "string" && WEB_BUILD_ID_PATTERN.test(value)
+}
+
+export function isChunkLoadError(error: unknown, depth = 0): boolean {
+  if (depth > 3 || !error || typeof error !== "object") return false
+  const record = error as { name?: unknown; message?: unknown; cause?: unknown }
+  if (record.name === "ChunkLoadError") return true
+  if (typeof record.message === "string" && CHUNK_LOAD_ERROR_PATTERN.test(record.message)) return true
+  if (record.cause !== undefined && record.cause !== error) return isChunkLoadError(record.cause, depth + 1)
+  return false
+}
+
+export function isBusinessDocumentPath(pathname: string): boolean {
+  return isCommunityApplicationPath(pathname) || resolveCommunityModulePlan(pathname).route === "public-invite"
+}
+
+export function isCurrentBusinessDocument(): boolean {
+  try { return typeof window !== "undefined" && isBusinessDocumentPath(new URL(window.location.href).pathname) } catch { return false }
+}
+
+export function businessUpdateMarker(version: number, buildId?: string): string {
+  return buildId ? `${version}:${buildId}` : String(version)
+}
+
+export function businessUpdateUrl(href: string, version: number, buildId?: string): string | null {
+  const url = new URL(href)
+  const marker = businessUpdateMarker(version, buildId)
+  if (!isBusinessDocumentPath(url.pathname) || url.searchParams.get(BUSINESS_UPDATE_MARKER) === marker) return null
+  url.searchParams.set(BUSINESS_UPDATE_MARKER, marker)
+  return url.href
+}
 
 type WorkerPostMessageTarget = { postMessage(message: unknown, transfer: Transferable[]): void }
 
@@ -41,65 +62,58 @@ export function probeBusinessIdentity(target: WorkerPostMessageTarget, type: str
       const data = event.data
       finish(Number.isSafeInteger(data?.schemaVersion) && data.schemaVersion > 0 ? {
         schemaVersion: data.schemaVersion,
-        ...(typeof data.buildId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(data.buildId) ? { buildId: data.buildId } : {}),
+        ...(isValidWebBuildId(data.buildId) ? { buildId: data.buildId } : {}),
       } : null)
     }
     try { target.postMessage({ type }, [channel.port2]) } catch { finish(null) }
   })
 }
 
-export async function probeBusinessVersion(target: WorkerPostMessageTarget, type: string, timeout = 1500): Promise<number | null> {
-  return (await probeBusinessIdentity(target, type, timeout))?.schemaVersion ?? null
-}
-
-export function isBusinessDocumentPath(pathname: string) {
-  return isCommunityApplicationPath(pathname) || resolveCommunityModulePlan(pathname).route === "public-invite"
-}
-
-export function isCurrentBusinessDocument() {
-  try { return typeof window !== "undefined" && isBusinessDocumentPath(new URL(window.location.href).pathname) } catch { return false }
-}
-
-export function businessUpdateMarker(version: number, buildId?: string): string {
-  return buildId ? `${version}:${buildId}` : String(version)
-}
-
-export function businessUpdateUrl(href: string, version: number, buildId?: string): string | null {
-  const url = new URL(href)
-  const marker = businessUpdateMarker(version, buildId)
-  if (!isBusinessDocumentPath(url.pathname) || url.searchParams.get(BUSINESS_UPDATE_MARKER) === marker) return null
-  url.searchParams.set(BUSINESS_UPDATE_MARKER, marker)
-  return url.href
-}
-
-export async function upgradeBusinessWindow(client: WorkerPostMessageTarget & { url: string; navigate(url: string): Promise<unknown> }, origin: string, force = false, explicitRetry = false, completion: "navigation" | "request" = "navigation"): Promise<boolean> {
-  const url = new URL(client.url)
-  if (url.origin !== origin || !isBusinessDocumentPath(url.pathname)) return false
-  if (!force) {
-    const identity = await probeBusinessIdentity(client, DOCUMENT_VERSION_PROBE)
-    if (identity === null) return false
-    if (identity.schemaVersion === BUSINESS_SCHEMA_VERSION && identity.buildId === WEB_BUILD_ID) return false
-    if (identity.buildId) {
-      client.postMessage({ type: DOCUMENT_UPDATE_AVAILABLE }, [])
-      return false
+export async function fetchLiveVersion(
+  origin: string,
+  timeoutMs = 5_000,
+  signal?: AbortSignal,
+): Promise<LiveWebVersion | null> {
+  if (typeof fetch !== "function" || signal?.aborted) return null
+  let targetUrl: string
+  try { targetUrl = new URL("/version.json", origin).href } catch { return null }
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort = () => controller?.abort()
+  const cancelPromise = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      controller?.abort()
+      reject(new Error("Version check aborted"))
     }
-  }
-  if (explicitRetry) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
-  const next = businessUpdateUrl(url.href, BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
-  if (!next) return false
-  let navigation: Promise<unknown>
+    timer = setTimeout(() => {
+      controller?.abort()
+      reject(new Error("Version check timed out"))
+    }, timeoutMs)
+  })
+  signal?.addEventListener("abort", onAbort, { once: true })
   try {
-    navigation = Promise.resolve(client.navigate(next))
+    const response = await Promise.race([
+      fetch(targetUrl, {
+        cache: "no-store",
+        redirect: "error",
+        mode: "same-origin",
+        credentials: "omit",
+        ...(controller ? { signal: controller.signal } : {}),
+      }),
+      cancelPromise,
+    ])
+    if (!response.ok || response.status !== 200 || response.redirected) return null
+    const mediaType = (response.headers?.get("content-type") ?? "").split(";", 1)[0]?.trim().toLowerCase()
+    if (mediaType !== "application/json") return null
+    const data: unknown = await Promise.race([response.json(), cancelPromise])
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null
+    const { schemaVersion, buildId } = data as { schemaVersion?: unknown; buildId?: unknown }
+    if (!Number.isSafeInteger(schemaVersion) || Number(schemaVersion) <= 0 || !isValidWebBuildId(buildId)) return null
+    return { schemaVersion: Number(schemaVersion), buildId }
   } catch {
-    return false
-  }
-  if (completion === "request") {
-    void navigation.catch(() => undefined)
-    return true
-  }
-  try {
-    return Boolean(await navigation)
-  } catch {
-    return false
+    return null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    signal?.removeEventListener("abort", onAbort)
   }
 }

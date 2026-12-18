@@ -130,4 +130,12 @@ describe("current HTTP confirmation", () => {
     const old = { message: { id: "old" } }
     expect(() => decodeCommunityReadResponse("/api/community/channels/thread/messages", "POST", response(null), old, 2)).toThrow("confirmation mismatch")
   })
+  it("throws BusinessSchemaMismatch only when body contractVersion is greater than current, not when backend lags behind", () => {
+    const captureError = (contractVersion: number) => {
+      try { decodeCommunityReadResponse("/api/community/channels/thread/messages", "POST", response(String(BUSINESS_SCHEMA_VERSION)), { ...body, contractVersion }, BUSINESS_SCHEMA_VERSION) } catch (error) { return error }
+      return null
+    }
+    expect(captureError(BUSINESS_SCHEMA_VERSION - 1)).toMatchObject({ name: "Error" })
+    expect(captureError(BUSINESS_SCHEMA_VERSION + 1)).toMatchObject({ name: "BusinessSchemaMismatch", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+  })
 })

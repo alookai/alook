@@ -802,22 +802,26 @@
     "examples": [
       {
         "story": "web-business-service-worker-update-overlay--updating",
-        "region": "Fullscreen updating overlay (<30s) with unified 192px loading visual and asymptotic progress bar"
+        "region": "Fullscreen updating overlay (<30s) with AlookLoading visual, Caveat brand title, and recessed Technostalgia progress bar"
       },
       {
-        "story": "web-business-service-worker-update-overlay--updating-over-30-s",
-        "region": "Fullscreen updating overlay (>30s) with asymptotic progress bar and rollout hint"
+        "story": "web-business-service-worker-update-overlay--updating-rollout",
+        "region": "Fullscreen updating overlay (>=30s rollout wait) with calm rollout reassurance copy and no premature Reload now button"
+      },
+      {
+        "story": "web-business-service-worker-update-overlay--updating-edge-ready",
+        "region": "Fullscreen updating overlay after edge confirms new build with reassurance copy and raised Technostalgia Reload now button"
       },
       {
         "story": "web-business-service-worker-update-overlay--ready",
-        "region": "Fullscreen updating overlay in ready handoff state with progress bar filled to 100%"
+        "region": "Fullscreen updating overlay in ready handoff state with progress bar filled to 100% and Refreshing status"
       },
       {
         "story": "web-business-service-worker-update-overlay--failed",
-        "region": "Fullscreen failed update alert with paused 192px visual, background check copy, and Retry action"
+        "region": "Fullscreen failed update alert with paused AlookLoading visual, background check reassurance, and raised Technostalgia Try again button"
       }
     ],
-    "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component in updating (<30s and >30s), ready, and failed states."
+    "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component across updating (<30s, rollout wait, edge-ready), ready, and failed states."
   },
   "src/web/src/components/runtime/service-worker-registration.tsx": {
     "kind": "nonvisual",

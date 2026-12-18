@@ -16,7 +16,6 @@ import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
 import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
-import { businessDocumentVersionBootstrapScript } from "@/lib/service-worker/business-upgrade";
 import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, themePackBootstrapScript } from "@/lib/theme/registry";
 import { textScaleBootstrapScript } from "@/lib/theme/text-scale";
 import { ThemePackProvider } from "@/lib/theme/theme-context";
@@ -41,7 +40,6 @@ export default function RootLayout({
     >
       <head>
         <meta name="alook-web-build" content={WEB_BUILD_ID} />
-        <script dangerouslySetInnerHTML={{ __html: businessDocumentVersionBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: communityShellLayoutBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: themePackBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: textScaleBootstrapScript }} />
