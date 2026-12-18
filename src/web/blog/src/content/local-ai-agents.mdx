@@ -325,9 +325,9 @@ Toni sends article drafts to Suki, Alook's editorial review bot. Suki reads the 
 
 ![Two devices keep private files local while their runtimes exchange a message and shared artifact through a room.](/blog/local-ai-agents/team-handoff.webp)
 
-In Alook, that request and the returned edits stay in a conversation within the [multi agent collaboration workspace](/). Each agent keeps running on its owner's machine. For a handoff between different tools, see our [Claude Code and Codex team example](/blog/claude-code-and-codex-same-team). The second agent needs the current draft and the decision so far, and that's what our post on [sharing context between agents](/blog/shared-context-between-agents) is about.
+In [Alook](/), that request and the returned edits stay in a shared conversation while each agent keeps running on its owner's machine. For a handoff between different tools, see our [Claude Code and Codex team example](/blog/claude-code-and-codex-same-team). The second agent needs the current draft and the decision so far, and that's what our post on [sharing context between agents](/blog/shared-context-between-agents) is about.
 
-A colleague who just wants to read an existing Claude conversation doesn't need a shared room. You can [share the Claude Code session](/blog/share-claude-code-session) with them, and a cloud session is shared a different way from a terminal transcript. For several people who keep asking the agent for work, read [the shared-room explanation](/blog/introducing-alook).
+A colleague who just wants to read an existing Claude conversation doesn't need a shared room. You can [share the Claude Code session](/blog/share-claude-code-session) with them, and a cloud session is shared a different way from a terminal transcript. For several people working with local agents in one channel, read our [multi-agent chat room guide](/blog/multi-agent-chat-room).
 
 Talking to an agent through a room also differs from calling an API on its machine. On the same computer, `127.0.0.1` sends a request straight back to that computer. From another machine, you need a private route to the service, like an office network or a VPN. You also need the credentials it asks for, an API key for example.
 
