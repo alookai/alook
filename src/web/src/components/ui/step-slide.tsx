@@ -31,8 +31,8 @@ export class StepSlide extends Component<Props> {
     const style = getComputedStyle(viewport)
     const height = content.getBoundingClientRect().height + [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].reduce((total, value) => total + (parseFloat(value) || 0), 0)
     if (height === this.targetHeight) return
-    const from = viewport.getBoundingClientRect().height
     const initialized = this.targetHeight !== undefined
+    const from = initialized ? viewport.getBoundingClientRect().height : height
     this.targetHeight = height
     this.stopResize()
     viewport.style.height = `${height}px`
@@ -57,10 +57,11 @@ export class StepSlide extends Component<Props> {
   componentDidMount() {
     this.motion = window.matchMedia("(prefers-reduced-motion: reduce)")
     this.motion.addEventListener("change", this.reduceMotion)
-    this.resize()
     if (typeof ResizeObserver !== "undefined") {
       this.observer = new ResizeObserver(this.resize)
       this.observer.observe(this.content.current!)
+    } else {
+      this.resize()
     }
   }
 

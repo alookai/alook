@@ -34,6 +34,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      dir="ltr"
       data-alook-theme={DEFAULT_THEME_PACK_ID}
       className={`${dmSans.variable} ${dmMono.variable} ${instrumentSerif.variable} ${caveat.variable} ${vt323.variable} ${literata.variable} h-full antialiased`}
       suppressHydrationWarning

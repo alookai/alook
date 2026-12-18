@@ -214,11 +214,11 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                   <tbody>
                     {page.rows.map((row) => (
                       <tr key={row.factor}>
-                        <td className={styles.factorCell}>{row.factor}</td>
-                        <td className={styles.alookCol} data-label="Alook">
+                        <td className={cn(styles.factorCell, "wrap-break-word")}>{row.factor}</td>
+                        <td className={cn(styles.alookCol, "wrap-break-word")} data-label="Alook">
                           {row.alook}
                         </td>
-                        <td className={styles.competitorCell} data-label={page.competitorName}>
+                        <td className={cn(styles.competitorCell, "wrap-break-word")} data-label={page.competitorName}>
                           {row.competitor}
                         </td>
                       </tr>

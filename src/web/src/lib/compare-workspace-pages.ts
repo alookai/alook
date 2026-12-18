@@ -175,7 +175,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Invite unlimited teammates and external clients into invite-only servers, channels, and forum threads at $0 per seat — teammates' own bots never count against your quota.",
         "Mix Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build across teammates' computers in the same thread, steering any bot mid-task from desktop or phone.",
         "Reuse your existing local coding subscriptions with zero token markup (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines; Apache 2.0 self-hostable).",
-        "Add lightweight automation only when needed: reach your Alook agents from Slack, Telegram, Feishu, or WeChat, set up GitHub/Linear/Stripe/Sentry/Vercel alerts, and run scheduled check-ins.",
+        "Add lightweight automation only when needed: reach your Alook agents from Slack, Telegram, Feishu, or WeChat, set up GitHub, Linear, Stripe, Sentry, and Vercel alerts, and run scheduled check-ins.",
       ],
     },
     chooseCompetitor: {
@@ -485,7 +485,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Invite unlimited human teammates and external clients at $0 per seat in any browser or phone app; teammates' own bots never count against your quota.",
         "Control local agents running on your home or office computer remotely from your phone while keeping source repos, local files, and CLI subscriptions on your disk with zero token markup.",
         "Start on Alook Free ($0/month for 3 active bots on 1 machine), expand on Studio ($20/month for 10 bots and 5 machines) or House ($40/month for 40 bots and 10 machines), or self-host free under Apache 2.0.",
-        "Reach your Alook agents from Slack, Telegram, Feishu, or WeChat, plus GitHub/Linear/Stripe/Sentry/Vercel alerts and scheduled check-ins whenever a room workflow becomes repeatable.",
+        "Reach your Alook agents from Slack, Telegram, Feishu, or WeChat, plus GitHub, Linear, Stripe, Sentry, and Vercel alerts and scheduled check-ins whenever a room workflow becomes repeatable.",
       ],
     },
     chooseCompetitor: {
@@ -524,11 +524,11 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       {
         factor: "Execution & 24/7 hosting",
         alook: "Runs locally on macOS, Windows, or Linux via the Alook desktop app or local connector; laptop bots queue mentions while asleep, or move onto an office desktop, Mac mini, or Linux server for 24/7 uptime.",
-        competitor: "Runs locally, on a $4 to $25/month VPS, across Docker/SSH/Modal/Daytona/MicroVM backends, or 24/7 in managed Hermes Cloud containers via Nous Portal.",
+        competitor: "Runs locally, on a $4 to $25/month VPS, across Docker, SSH, Modal, Daytona, and MicroVM backends, or 24/7 in managed Hermes Cloud containers via Nous Portal.",
       },
       {
         factor: "Remote access, chat apps & alerts",
-        alook: "Native desktop, web, and phone access to agents on your local machines, plus reaching your Alook agents from Slack, Telegram, Feishu, or WeChat, GitHub/Linear/Stripe/Sentry/Vercel alerts, and scheduled check-ins.",
+        alook: "Native desktop, web, and phone access to agents on your local machines, plus reaching your Alook agents from Slack, Telegram, Feishu, or WeChat, GitHub, Linear, Stripe, Sentry, and Vercel alerts, and scheduled check-ins.",
         competitor: "Omnichannel gateway covering 20+ messaging surfaces alongside cron-style scheduled automation and terminal control.",
       },
       {
@@ -676,7 +676,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Remote access, chat apps & schedules",
-        alook: "Message your local agents from phone or browser out of the box, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and set up GitHub/Linear/Stripe/Sentry/Vercel alerts and scheduled check-ins.",
+        alook: "Message your local agents from phone or browser out of the box, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and set up GitHub, Linear, Stripe, Sentry, and Vercel alerts and scheduled check-ins.",
         competitor: "Supports browser pairing via opencode pair --remote; does not include built-in multi-channel IM bridges, SaaS webhook triggers, or multiplayer room schedules.",
       },
       {
@@ -787,7 +787,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Invite unlimited human teammates and external clients at $0 per seat in any browser or phone app; only the person hosting a local bot installs the connector, and teammates' bots stay free.",
         "Keep repositories, documents, and CLI credentials on your own macOS, Windows, or Linux computer with no automatic disk sync, local PII privacy filters, and approval cards.",
         "Reuse your existing local coding plans with zero token markup (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines; Apache 2.0 self-hostable).",
-        "Message your local agents remotely from your phone, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and automate repeatable work with GitHub/Linear/Stripe/Sentry/Vercel alerts and scheduled check-ins.",
+        "Message your local agents remotely from your phone, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and automate repeatable work with GitHub, Linear, Stripe, Sentry, and Vercel alerts and scheduled check-ins.",
       ],
     },
     chooseCompetitor: {
@@ -830,7 +830,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Alerts, schedules & chat apps",
-        alook: "Reach your Alook agents from Slack, Telegram, Feishu, or WeChat, plus GitHub/Linear/Stripe/Sentry/Resend/Clerk/Vercel alerts and scheduled check-ins alongside native rooms.",
+        alook: "Reach your Alook agents from Slack, Telegram, Feishu, or WeChat, plus GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel alerts and scheduled check-ins alongside native rooms.",
         competitor: "Supports scheduled tasks and cloud connectors (Google Drive, Microsoft 365, MCP) inside Anthropic's ecosystem; no multi-platform IM bridges for local third-party CLIs.",
       },
       {

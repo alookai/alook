@@ -152,7 +152,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Remote access & chat apps",
-        alook: "Message local agents on your computer from any phone or browser, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and run GitHub/Linear/Stripe alerts and scheduled check-ins.",
+        alook: "Message local agents on your computer from any phone or browser, reach your Alook agents from Slack, Telegram, Feishu, or WeChat, and run GitHub, Linear, and Stripe alerts and scheduled check-ins.",
         competitor: "Cloud workspace reachable over Web, Telegram, WhatsApp, or Slack without needing a home computer online.",
       },
       {
