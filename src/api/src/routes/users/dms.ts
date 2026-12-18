@@ -222,17 +222,15 @@ export const usersDmsRoutes = new Hono<AppEnv>()
       db,
       created.id,
     )
-    const lastMessageAt = sysMsg?.createdAt ?? created.lastMessageAt
     const conversation = await getActorEgress(c, db, creatorId).projectGroupDmConversation({
       id: created.id,
       channel: {
         ...created,
-        lastMessageAt,
         messageCount: sysMsg ? (created.messageCount ?? 0) + 1 : created.messageCount,
       },
       memberCount: membersWithMeta.length,
       memberPreviews: membersWithMeta.slice(0, 4),
-      lastMessageAt,
+      lastMessageAt: created.lastMessageAt,
       createdAt: created.createdAt,
       preview: sysMsg?.content ?? "",
     })

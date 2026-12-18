@@ -198,6 +198,7 @@ async function deleteForumPostAttempt(
         FROM community_message AS surviving_message
         WHERE surviving_message.channel_id = ${input.forumChannelId}
           AND surviving_message.id != ${input.openerId}
+          AND COALESCE(surviving_message.type, 'default') != 'system'
       )`,
     })
     .where(and(

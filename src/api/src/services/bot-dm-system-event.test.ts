@@ -6,6 +6,7 @@ import { communityBotBinding, communityMachine } from "../../../shared/src/db/co
 import { user } from "../../../shared/src/db/schema"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import { createCommunityMessage, postChannelSystemMessage } from "./message-create"
+import { postGroupDmSystemMessage } from "./group-dm"
 import { buildLocalMachineWakeCommands, type ApiDispatchDeps } from "./message-dispatcher"
 
 describe("bot third-party DM owner system events", () => {
@@ -497,5 +498,82 @@ describe("bot third-party DM owner system events", () => {
       realMentionRes.ok ? realMentionRes.row.id : "",
     ])
     expect(ownerWithMentions.scopes.find((s) => s.channelId === "ch_general")?.attentionCount).toBe(1)
+  })
+
+  it("does not overwrite lastMessageAt or bump DM/group/channel ordering on bot DM, group, or channel system events", async () => {
+    const deps = makeDeps()
+    const t0 = "2026-01-01T00:00:00.000Z"
+    const t1 = "2026-01-02T00:00:00.000Z"
+    const t2 = "2026-01-03T00:00:00.000Z"
+
+    const ownerBotADm = await queries.communityDm.createOrGetDM(database.db, { userId1: "u_owner", userId2: "u_bot_a" })
+    const ownerBotBDm = await queries.communityDm.createOrGetDM(database.db, { userId1: "u_owner", userId2: "u_bot_b" })
+    const ownerAliceDm = await queries.communityDm.createOrGetDM(database.db, { userId1: "u_owner", userId2: "u_alice" })
+    database.sqlite.prepare("UPDATE community_channel SET last_message_at = ?, created_at = ?, message_count = 1 WHERE id = ?").run(t1, t0, ownerBotADm.id)
+    database.sqlite.prepare("UPDATE community_channel SET last_message_at = NULL, created_at = ?, message_count = 0 WHERE id = ?").run(t0, ownerBotBDm.id)
+    database.sqlite.prepare("UPDATE community_channel SET last_message_at = ?, created_at = ?, message_count = 1 WHERE id = ?").run(t2, t0, ownerAliceDm.id)
+
+    const aliceBotADm = await queries.communityDm.createOrGetDM(database.db, { userId1: "u_alice", userId2: "u_bot_a" })
+    const aliceBotBDm = await queries.communityDm.createOrGetDM(database.db, { userId1: "u_alice", userId2: "u_bot_b" })
+
+    await createCommunityMessage(deps, {
+      authorId: "u_alice", authorKind: "human", source: "web",
+      target: { kind: "dm", channelId: aliceBotADm.id, otherUserId: "u_bot_a" },
+      body: { content: "Hi Bot A" },
+    })
+    await createCommunityMessage(deps, {
+      authorId: "u_alice", authorKind: "human", source: "web",
+      target: { kind: "dm", channelId: aliceBotBDm.id, otherUserId: "u_bot_b" },
+      body: { content: "Hi Bot B" },
+    })
+    await flushWaitUntil()
+
+    const readChan = (id: string) =>
+      database.sqlite.prepare("SELECT message_count AS messageCount, last_message_at AS lastMessageAt FROM community_channel WHERE id = ?").get(id) as {
+        messageCount: number
+        lastMessageAt: string | null
+      }
+
+    expect(readChan(ownerBotADm.id)).toEqual({ messageCount: 2, lastMessageAt: t1 })
+    expect(readChan(ownerBotBDm.id)).toEqual({ messageCount: 1, lastMessageAt: null })
+    expect((await queries.communityDm.listDMs(database.db, "u_owner")).map((d) => d.id)).toEqual([
+      ownerAliceDm.id,
+      ownerBotADm.id,
+      ownerBotBDm.id,
+    ])
+
+    const groupDm = await queries.communityGroupDm.createGroupDM(database.db, {
+      creatorId: "u_owner", memberIds: ["u_alice"], name: "Crew",
+    })
+    database.sqlite.prepare("UPDATE community_channel SET last_message_at = ?, created_at = ?, message_count = 1 WHERE id = ?").run(t1, t0, groupDm.id)
+    await postGroupDmSystemMessage(deps, { channelId: groupDm.id, authorId: "u_owner", content: "Renamed the group" })
+    expect(readChan(groupDm.id)).toEqual({ messageCount: 2, lastMessageAt: t1 })
+
+    await database.db.insert(communityServer).values({ id: "srv_ord", name: "Order", discriminator: "0001", ownerId: "u_owner" }).run()
+    await database.db.insert(communityServerMember).values([
+      { id: "sm_o", serverId: "srv_ord", userId: "u_owner", role: "owner", joinedAt: t0 },
+    ]).run()
+    await database.db.insert(communityChannel).values({
+      id: "ch_ord", serverId: "srv_ord", name: "general", type: "text", messageCount: 1, lastMessageAt: t1, createdAt: t0,
+    }).run()
+    await postChannelSystemMessage(deps, { channelId: "ch_ord", serverId: "srv_ord", authorId: "u_owner", content: "Pinned a message" })
+    expect(readChan("ch_ord")).toEqual({ messageCount: 2, lastMessageAt: t1 })
+
+    const realMsg = await createCommunityMessage(deps, {
+      authorId: "u_bot_a", authorKind: "bot", source: "cli",
+      target: { kind: "dm", channelId: ownerBotADm.id, otherUserId: "u_owner" },
+      body: { content: "Direct status for owner" },
+    })
+    expect(realMsg.ok).toBe(true)
+    await flushWaitUntil()
+    expect(readChan(ownerBotADm.id)).toEqual({
+      messageCount: 3,
+      lastMessageAt: realMsg.ok ? realMsg.row.createdAt : "",
+    })
+    expect((await queries.communityDm.listDMs(database.db, "u_owner")).map((d) => d.id)).toEqual([
+      ownerBotADm.id,
+      ownerAliceDm.id,
+      ownerBotBDm.id,
+    ])
   })
 })

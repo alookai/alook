@@ -410,6 +410,7 @@ async function softDeleteMessageAttempt(
         WHERE surviving.channel_id = ${input.channelId}
           AND surviving.id != ${input.messageId}
           AND surviving.deleted_at IS NULL
+          AND COALESCE(surviving.type, 'default') != 'system'
         ORDER BY surviving.created_at DESC
         LIMIT 1
       )`,

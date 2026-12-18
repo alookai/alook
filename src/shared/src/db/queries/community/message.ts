@@ -227,7 +227,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   const scopeUpdateBase = db
     .update(communityChannel)
     .set({
-      lastMessageAt: now,
+      ...((data.type ?? "default") === "system" ? {} : { lastMessageAt: now }),
       messageCount: sql`${communityChannel.messageCount} + 1`,
     })
     .where(eq(communityChannel.id, data.channelId));
