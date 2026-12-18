@@ -18,5 +18,5 @@ export {
 
 export const PublicQueryProvider = createPublicQueryProvider({
   createPersister: (accountId) => createIdbPersister(accountId, "application"),
-  shouldDehydrateQuery: shouldDehydrateApplicationQuery,
+  shouldDehydrateQuery: (query) => shouldDehydrateApplicationQuery(query),
 })

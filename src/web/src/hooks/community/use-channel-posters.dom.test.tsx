@@ -3,9 +3,10 @@ import { useQueryClient } from "@tanstack/react-query"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { renderCommunityHook } from "@/test/community-owner-harness"
 import { communityKeys } from "@/lib/query-keys"
-import { apiFetch } from "@/lib/api/client"
+import { apiFetch, toastApiError } from "@/lib/api/client"
 import { fenceChannelPermissions } from "@/lib/community/ws/invalidation-projections"
 import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
+import type { Member } from "@/lib/community/models/people"
 import { useReadOnlyChannelPosters } from "./use-channel-posters"
 
 vi.mock("@/lib/api/client", () => ({
@@ -392,5 +393,145 @@ describe("useReadOnlyChannelPosters permission management gating", () => {
     })
     expect(adminsOnlyPoster.result.current.posters.canPost).toBe(true)
     adminsOnlyPoster.unmount()
+  })
+
+  it("clears pendingUserIds and surfaces errors independently for overlapping concurrent set and reset permission mutations", async () => {
+    const apiMock = vi.mocked(apiFetch)
+    const toastMock = vi.mocked(toastApiError)
+    apiMock.mockReset()
+    toastMock.mockReset()
+
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void
+      let reject!: (reason: unknown) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    const userA: Member = {
+      id: "mem_a",
+      userId: "user_a",
+      name: "Alice",
+      discriminator: "0001",
+      avatar: "",
+      avatarVersion: 0,
+      status: "online",
+      sub: "",
+      role: "member",
+      kind: "human",
+    }
+    const userB: Member = {
+      id: "mem_b",
+      userId: "user_b",
+      name: "Bob",
+      discriminator: "0002",
+      avatar: "",
+      avatarVersion: 0,
+      status: "online",
+      sub: "",
+      role: "member",
+      kind: "human",
+    }
+
+    const hook = await renderCommunityHook(() =>
+      useReadOnlyChannelPosters({
+        anchorChannelId: "ch_concurrent",
+        postingPolicy: "admins_only",
+        botDefaultPermission: "write",
+        isChildChannel: false,
+        isPrivate: false,
+        viewerUserId: "u_admin",
+        viewerRole: "admin",
+        enabled: false,
+      }),
+    )
+
+    // Scenario 1: Set(user_a) starts first and fails while overlapping Reset(user_b) succeeds.
+    const reqSetA = deferred<unknown>()
+    const reqResetB = deferred<unknown>()
+    apiMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path.endsWith("/permissions/user_a") && init?.method === "PUT") return reqSetA.promise
+      if (path.endsWith("/permissions/user_b") && init?.method === "DELETE") return reqResetB.promise
+      return Promise.resolve({
+        channelId: "ch_concurrent",
+        postingPolicy: "admins_only",
+        botDefaultPermission: "write",
+        overrides: [],
+        readOnlyUserIds: [],
+        noAccessUserIds: [],
+      })
+    })
+
+    act(() => {
+      hook.result.current.readOnlyPosters?.onSetPermission?.(userA, "write")
+      hook.result.current.readOnlyPosters?.onResetPermission?.(userB)
+    })
+    expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_a")).toBe(true)
+    expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_b")).toBe(true)
+
+    const setErr = new Error("put failed")
+    await act(async () => {
+      reqSetA.reject(setErr)
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_a")).toBe(false)
+      expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_b")).toBe(true)
+    })
+    expect(toastMock).toHaveBeenCalledWith(setErr, "Failed to update channel permission")
+
+    await act(async () => {
+      reqResetB.resolve({
+        ok: true,
+        channelId: "ch_concurrent",
+        userId: "user_b",
+        permission: null,
+        resultingPermission: "read",
+      })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(hook.result.current.readOnlyPosters?.pendingUserIds?.size).toBe(0)
+    })
+
+    // Scenario 2: Reset(user_b) starts first and fails while overlapping Set(user_a) succeeds.
+    toastMock.mockReset()
+    const reqResetB2 = deferred<unknown>()
+    const reqSetA2 = deferred<unknown>()
+    apiMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path.endsWith("/permissions/user_b") && init?.method === "DELETE") return reqResetB2.promise
+      if (path.endsWith("/permissions/user_a") && init?.method === "PUT") return reqSetA2.promise
+      return Promise.resolve({
+        channelId: "ch_concurrent",
+        postingPolicy: "admins_only",
+        botDefaultPermission: "write",
+        overrides: [],
+        readOnlyUserIds: [],
+        noAccessUserIds: [],
+      })
+    })
+
+    act(() => {
+      hook.result.current.readOnlyPosters?.onResetPermission?.(userB)
+      hook.result.current.readOnlyPosters?.onSetPermission?.(userA, "read")
+    })
+    expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_a")).toBe(true)
+    expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_b")).toBe(true)
+
+    const resetErr = new Error("delete failed")
+    await act(async () => {
+      reqSetA2.resolve({ ok: true, channelId: "ch_concurrent", userId: "user_a", permission: "read" })
+      reqResetB2.reject(resetErr)
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(hook.result.current.readOnlyPosters?.pendingUserIds?.size).toBe(0)
+    })
+    expect(toastMock).toHaveBeenCalledWith(resetErr, "Failed to reset channel permission")
+
+    hook.unmount()
   })
 })

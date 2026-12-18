@@ -608,11 +608,10 @@ export async function ingestBotWebhook(
   const parseSignedJson = async (
     verify: (secret: string) => boolean | Promise<boolean>,
     invalidError = "invalid webhook signature",
-    jsonSource = bodyResult.text,
   ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> => {
     if (!signingSecret) return { ok: false, response: errorResponse("webhook secret unavailable", 503) }
     if (!(await verify(signingSecret))) return { ok: false, response: errorResponse(invalidError, 401) }
-    const parsed = parseJsonBody(jsonSource)
+    const parsed = parseJsonBody(bodyResult.text)
     if (!parsed.ok) return { ok: false, response: errorResponse("invalid JSON payload", 400) }
     return parsed
   }

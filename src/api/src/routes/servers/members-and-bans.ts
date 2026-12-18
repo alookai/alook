@@ -96,7 +96,7 @@ async function respondWithMemberSearch(
     viewerId: string
     q: string
     limit: number
-    rawCursor: string | null
+    cursor: { name: string; id: string } | undefined
     excludeFilter: {
       excludeChannel?: {
         channelId: string
@@ -108,9 +108,7 @@ async function respondWithMemberSearch(
     route: string
   },
 ) {
-  const { serverId, viewerId, q, limit, rawCursor, excludeFilter, route } = opts
-  const cursor = parseMemberSearchCursor(rawCursor, { serverId, query: q })
-  if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
+  const { serverId, viewerId, q, limit, cursor, excludeFilter, route } = opts
 
   const page = await withD1Retry(
     () =>
@@ -172,6 +170,9 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       MAX_MEMBERS_PAGE_SIZE,
       MAX_MEMBERS_PAGE_SIZE,
     )
+    const cursor = parseMemberSearchCursor(url.searchParams.get("cursor"), { serverId, query: q })
+    if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
+
     const excludeFilter = await resolveExcludeChannelFilter(db, serverId, authUser.userId, url)
     if (!excludeFilter.ok) return c.json({ error: excludeFilter.error }, excludeFilter.status)
 
@@ -180,7 +181,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       viewerId: authUser.userId,
       q,
       limit,
-      rawCursor: url.searchParams.get("cursor"),
+      cursor,
       excludeFilter,
       route: "community/servers/members:search",
     })
@@ -239,12 +240,17 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
 
     const q = url.searchParams.get("q")?.trim() ?? ""
     if (q.length > 0) {
+      const searchCursor = parseMemberSearchCursor(url.searchParams.get("cursor"), {
+        serverId,
+        query: q,
+      })
+      if (searchCursor === null) return c.json({ error: "invalid cursor" }, 400)
       return respondWithMemberSearch(c, db, {
         serverId,
         viewerId: actor.userId,
         q,
         limit,
-        rawCursor: url.searchParams.get("cursor"),
+        cursor: searchCursor,
         excludeFilter,
         route: "community/servers/members:list-search",
       })

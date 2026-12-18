@@ -176,6 +176,6 @@ export function createPublicQueryProvider(config: {
 }
 
 export const ApplicationPublicQueryProvider = createPublicQueryProvider({
-  createPersister: createApplicationIdbPersister,
-  shouldDehydrateQuery: shouldDehydrateApplicationDisplayQuery,
+  createPersister: (accountId) => createApplicationIdbPersister(accountId),
+  shouldDehydrateQuery: (query) => shouldDehydrateApplicationDisplayQuery(query),
 })

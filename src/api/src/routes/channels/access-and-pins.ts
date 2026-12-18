@@ -84,15 +84,15 @@ type ScopedFanoutEvent = Parameters<typeof fanOutToChannel>[2]
 async function fanOutScopedChannelEvents(
   fanoutDeps: ReturnType<typeof makeFanoutDeps>,
   scope: { isPrivate: boolean; channelId: string; serverId: string },
-  events: readonly ScopedFanoutEvent[],
-  extraTargetUser?: { userId: string; event: ScopedFanoutEvent },
+  items: ReadonlyArray<{ event: ScopedFanoutEvent; extraTargetUserId?: string }>,
 ) {
-  for (const event of events) {
-    if (scope.isPrivate) await fanOutToChannel(fanoutDeps, scope.channelId, event)
-    else await fanOutToServerMembers(fanoutDeps, scope.serverId, event)
-  }
-  if (scope.isPrivate && extraTargetUser) {
-    await fanOutToUsers(fanoutDeps, [extraTargetUser.userId], extraTargetUser.event)
+  for (const { event, extraTargetUserId } of items) {
+    if (scope.isPrivate) {
+      await fanOutToChannel(fanoutDeps, scope.channelId, event)
+      if (extraTargetUserId) await fanOutToUsers(fanoutDeps, [extraTargetUserId], event)
+    } else {
+      await fanOutToServerMembers(fanoutDeps, scope.serverId, event)
+    }
   }
 }
 
@@ -221,21 +221,24 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: body.permission,
     })
-    const events: ScopedFanoutEvent[] = [permEvent]
+    const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> = [
+      { event: permEvent, extraTargetUserId: body.permission === "none" ? targetUserId : undefined },
+    ]
     if ((result.previousPermission === "write") !== (body.permission === "write")) {
-      events.push(CommunityResourceWsEventSchema.parse({
-        type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-        serverId: channel.serverId,
-        channelId: channel.id,
-        userId: targetUserId,
-        present: body.permission === "write",
-      }))
+      events.push({
+        event: CommunityResourceWsEventSchema.parse({
+          type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+          serverId: channel.serverId,
+          channelId: channel.id,
+          userId: targetUserId,
+          present: body.permission === "write",
+        }),
+      })
     }
     await fanOutScopedChannelEvents(
       fanoutDeps,
       { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
       events,
-      body.permission === "none" ? { userId: targetUserId, event: permEvent } : undefined,
     )
 
     if (result.removedFollows.length > 0) {
@@ -280,21 +283,24 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: !hideImplicitDefault && resultingPermission === "none" ? "none" : null,
     })
-    const events: ScopedFanoutEvent[] = [permEvent]
+    const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> = [
+      { event: permEvent, extraTargetUserId: resultingPermission === "none" ? targetUserId : undefined },
+    ]
     if (cleared.previousPermission === "write") {
-      events.push(CommunityResourceWsEventSchema.parse({
-        type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-        serverId: channel.serverId,
-        channelId: channel.id,
-        userId: targetUserId,
-        present: false,
-      }))
+      events.push({
+        event: CommunityResourceWsEventSchema.parse({
+          type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+          serverId: channel.serverId,
+          channelId: channel.id,
+          userId: targetUserId,
+          present: false,
+        }),
+      })
     }
     await fanOutScopedChannelEvents(
       fanoutDeps,
       { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
       events,
-      resultingPermission === "none" ? { userId: targetUserId, event: permEvent } : undefined,
     )
 
     if (cleared.removedFollows.length > 0) {
@@ -489,20 +495,24 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       fanoutDeps,
       { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
       [
-        CommunityResourceWsEventSchema.parse({
-          type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-          serverId: channel.serverId,
-          channelId: channel.id,
-          userId: targetUserId,
-          present: true,
-        }),
-        CommunityResourceWsEventSchema.parse({
-          type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
-          serverId: channel.serverId,
-          channelId: channel.id,
-          userId: targetUserId,
-          permission: "write",
-        }),
+        {
+          event: CommunityResourceWsEventSchema.parse({
+            type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+            serverId: channel.serverId,
+            channelId: channel.id,
+            userId: targetUserId,
+            present: true,
+          }),
+        },
+        {
+          event: CommunityResourceWsEventSchema.parse({
+            type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+            serverId: channel.serverId,
+            channelId: channel.id,
+            userId: targetUserId,
+            permission: "write",
+          }),
+        },
       ],
     )
 
@@ -550,8 +560,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     await fanOutScopedChannelEvents(
       fanoutDeps,
       { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
-      [event, permEvent],
-      resultingPermission === "none" ? { userId: targetUserId, event: permEvent } : undefined,
+      [
+        { event },
+        { event: permEvent, extraTargetUserId: resultingPermission === "none" ? targetUserId : undefined },
+      ],
     )
 
     if (cleared.removedFollows.length > 0) {
