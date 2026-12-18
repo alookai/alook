@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { withLocalCheckSlot } from "./local-resource-guard.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
@@ -96,7 +97,16 @@ export function stripPlanGroupArgs(extraArgs) {
   return turboArgs
 }
 
-export function runCli(argv = process.argv.slice(2)) {
+export function shouldGuardTurboArgs(args = []) {
+  if (args.some((arg) => arg === "--dry" || arg.startsWith("--dry="))) return false
+  if (args[0] !== "run") return true
+  const end = args.indexOf("--")
+  const slice = args.slice(1, end === -1 ? undefined : end)
+  const tasks = slice.filter((arg, i) => !arg.startsWith("-") && !["--filter", "--concurrency", "--output-logs"].includes(slice[i - 1]))
+  return !(tasks.length > 0 && tasks.every((task) => task === "dev" || task.endsWith("#dev")))
+}
+
+export async function runCli(argv = process.argv.slice(2)) {
   let args = argv
   if (args[0] === "--plan-group") {
     const group = args[1]
@@ -108,10 +118,18 @@ export function runCli(argv = process.argv.slice(2)) {
     if (!selectedTasks.length) return
     args = ["run", ...selectedTasks, ...stripPlanGroupArgs(extraArgs)]
   }
-  const result = executeTurbo(args)
+  const run = () => executeTurbo(args)
+  const result = shouldGuardTurboArgs(args)
+    ? await withLocalCheckSlot(run, { root: ROOT, label: "run-turbo" })
+    : run()
   if (result.error) throw result.error
   if (result.signal) process.kill(process.pid, result.signal)
   else process.exitCode = result.status ?? 1
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) runCli()
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  runCli().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+  })
+}
