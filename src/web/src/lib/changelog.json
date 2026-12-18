@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.103",
+    "date": "2026-12-19",
+    "summary": "Desktop Home, Focused Tabs, Workbench & Media Continuity, and Faster Landing",
+    "highlights": [
+      "Added Desktop Home, focused tabs, and a collapsible docked multi-tab side panel for Docs, Slides, HTML previews, code, Mermaid diagrams, tables, and message context—with persistent cross-channel viewing and direct fullscreen video.",
+      "Overhauled Workbench and Inbox UX with resilient agent/model persistence, smart default-agent selection from active bots, zero-jump Turn 1 headers with frameless inline title editing, chronological failed-turn handling, 15-day auto-cleanup for archived threads, aligned Inbox card skeletons, system events excluded from unread counts and last-activity ordering, and Home defaulting straight to My Bots with one-click setup actions.",
+      "Eliminated message-row and image-preview unmounts when resizing the window across desktop and mobile widths, unified outside-click dismissal across all popovers without accidental click-through, added gentle bottom-left primary quota alerts below 5% remaining usage, and upgraded active-session rail ignition effects.",
+      "Replaced the legacy service-worker update flow with a streamlined /version.json rollout lifecycle and Technostalgia update screen, added 45-second timeout recovery and npm propagation retries for daemon self-updates, and bounded local daemon storage with full deleted-state cleanup.",
+      "Eliminated initial landing-page hydration reflows while shrinking homepage CSS, added the 30-day Recently Shipped keycap heatmap and live Automation, Schedules, and Slack & Telegram feature previews, and tightened public page typography across the site and blog."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.103"
+  },
+  {
     "version": "v0.1.102",
     "date": "2026-12-18",
     "summary": "Desktop release (macOS, Windows, Linux) + hardened onboarding, security isolation, runtime speedups, and redesigned public pages",
