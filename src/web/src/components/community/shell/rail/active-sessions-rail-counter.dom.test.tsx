@@ -15,6 +15,7 @@ import {
   formatActiveSessionsCount,
   isCountableWorkThread,
   resolveActiveSessionsAscent,
+  resolveActiveSessionsComboBand,
   resolveActiveSessionsHeatTier,
   type ActiveSessionsSnapshot,
 } from "@/lib/community/rail/active-sessions-model"
@@ -217,20 +218,34 @@ function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSe
 }
 
 describe("active-sessions-model", () => {
-  it("classifies 4 cosmic ascent heat tiers, continuous 10-20+ ascent, and formats 99+ cap", () => {
+  it("classifies heat tiers, 9-20 combo bands, continuous 9-20+ ascent, and formats 99+ cap", () => {
     expect(resolveActiveSessionsHeatTier(1)).toBe("warm")
     expect(resolveActiveSessionsHeatTier(3)).toBe("warm")
     expect(resolveActiveSessionsHeatTier(4)).toBe("charged")
-    expect(resolveActiveSessionsHeatTier(9)).toBe("charged")
-    expect(resolveActiveSessionsHeatTier(10)).toBe("astral")
+    expect(resolveActiveSessionsHeatTier(8)).toBe("charged")
+    expect(resolveActiveSessionsHeatTier(9)).toBe("astral")
     expect(resolveActiveSessionsHeatTier(19)).toBe("astral")
     expect(resolveActiveSessionsHeatTier(20)).toBe("liftoff")
     expect(resolveActiveSessionsHeatTier(104)).toBe("liftoff")
 
+    expect(resolveActiveSessionsComboBand(2)).toBe("calm")
+    expect(resolveActiveSessionsComboBand(4)).toBe("charged")
+    expect(resolveActiveSessionsComboBand(8)).toBe("charged")
+    expect(resolveActiveSessionsComboBand(9)).toBe("ignition")
+    expect(resolveActiveSessionsComboBand(11)).toBe("ignition")
+    expect(resolveActiveSessionsComboBand(12)).toBe("solar")
+    expect(resolveActiveSessionsComboBand(14)).toBe("solar")
+    expect(resolveActiveSessionsComboBand(15)).toBe("surge")
+    expect(resolveActiveSessionsComboBand(17)).toBe("surge")
+    expect(resolveActiveSessionsComboBand(18)).toBe("supercharge")
+    expect(resolveActiveSessionsComboBand(19)).toBe("supercharge")
+    expect(resolveActiveSessionsComboBand(20)).toBe("liftoff")
+    expect(resolveActiveSessionsComboBand(104)).toBe("liftoff")
+
+    expect(resolveActiveSessionsAscent(8)).toBe(0)
     expect(resolveActiveSessionsAscent(9)).toBe(0)
-    expect(resolveActiveSessionsAscent(10)).toBe(0)
-    expect(resolveActiveSessionsAscent(15)).toBe(0.5)
-    expect(resolveActiveSessionsAscent(19)).toBe(0.9)
+    expect(resolveActiveSessionsAscent(15)).toBeCloseTo(6 / 11, 5)
+    expect(resolveActiveSessionsAscent(19)).toBeCloseTo(10 / 11, 5)
     expect(resolveActiveSessionsAscent(20)).toBe(1)
     expect(resolveActiveSessionsAscent(104)).toBe(1)
 
@@ -345,7 +360,7 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
   })
 
-  it("renders 5x7 dot-matrix counter across 1-3 warm, 4-5 blue, 6-9 energized loosening, 10-19 continuous ascent, and 20+/99+ orbital cap", () => {
+  it("renders 5x7 dot-matrix counter with progressive bottom-up ignition bands (9-20), clean rail interior, and generous spark escalation (0 -> 14)", () => {
     const { getByTestId, rerender } = render(
       <ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 2 })} />,
     )
@@ -359,45 +374,62 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(trigger().textContent).toBe("")
     expect(trigger()).toHaveAttribute("aria-label", "2 running")
     expect(trigger()).toHaveAttribute("data-heat-tier", "warm")
+    expect(trigger()).toHaveAttribute("data-combo-band", "calm")
     expect(valueEl().className).toContain("text-foreground/75")
     expect(matrix()).not.toHaveAttribute("data-energized")
     expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(0)
 
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 5 })} />)
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 4 })} />)
     expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
+    expect(trigger()).toHaveAttribute("data-combo-band", "charged")
     expect(valueEl().className).toContain("text-primary")
     expect(matrix()).not.toHaveAttribute("data-energized")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(0)
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(1)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 6 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
+    expect(matrix()).toHaveAttribute("data-energized", "true")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(2)
 
     rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 8 })} />)
     expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
     expect(matrix()).toHaveAttribute("data-energized", "true")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(1)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 10 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
-    expect(matrix()).not.toHaveAttribute("data-energized")
-    expect(matrix()).toHaveAttribute("data-ascent", "0.0")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(1)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 13 })} />)
-    expect(matrix()).toHaveAttribute("data-ascent", "0.3")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(2)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 16 })} />)
-    expect(matrix()).toHaveAttribute("data-ascent", "0.6")
     expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(3)
 
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 19 })} />)
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 9 })} />)
     expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
-    expect(matrix()).toHaveAttribute("data-ascent", "0.9")
+    expect(trigger()).toHaveAttribute("data-combo-band", "ignition")
+    expect(matrix()).not.toHaveAttribute("data-energized")
+    expect(matrix()).toHaveAttribute("data-ascent", "0.00")
     expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(4)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 12 })} />)
+    expect(trigger()).toHaveAttribute("data-combo-band", "solar")
+    expect(matrix()).toHaveAttribute("data-ascent", "0.27")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(6)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 15 })} />)
+    expect(trigger()).toHaveAttribute("data-combo-band", "surge")
+    expect(matrix()).toHaveAttribute("data-ascent", "0.55")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(8)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 18 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
+    expect(trigger()).toHaveAttribute("data-combo-band", "supercharge")
+    expect(matrix()).toHaveAttribute("data-ascent", "0.82")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(11)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 20 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "liftoff")
+    expect(trigger()).toHaveAttribute("data-combo-band", "liftoff")
+    expect(matrix()).toHaveAttribute("data-ascent", "1.00")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(14)
 
     rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 105 })} />)
     expect(trigger()).toHaveAttribute("data-heat-tier", "liftoff")
     expect(trigger()).toHaveAttribute("aria-label", "99+ running")
-    expect(matrix()).toHaveAttribute("data-ascent", "1.0")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(4)
+    expect(matrix()).toHaveAttribute("data-ascent", "1.00")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(14)
   })
 
   it("opens on desktop hover, mirrors DM & Workbench collapsible groups without a header, omits clone wording, and has zero links", async () => {

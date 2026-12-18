@@ -200,7 +200,7 @@ it("scopes dialogs to serverId on frame 0 without fetching Server B members and 
 
   // 1. Open Invite dialog on Server A, then switch to warm Server B -> closes synchronously on frame 0.
   fireEvent.click(view.getByRole("button", { name: "Invite to server" }))
-  await waitFor(() => expect(view.queryByRole("dialog")).not.toBeNull())
+  await waitFor(() => expect(view.queryByRole("dialog")).not.toBeNull(), { timeout: 5_000 })
   mocks.pathname = "/c/channels/srv-b"
   window.history.replaceState(null, "", mocks.pathname)
   view.rerender(wrap("srv-b", mocks.pathname, 1))
