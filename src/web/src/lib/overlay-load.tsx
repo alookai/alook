@@ -8,7 +8,7 @@ export function LoadingOverlay({ dismiss, children }: { dismiss: () => void; chi
   return (
     <Dialog open onOpenChange={open => { if (!open) dismiss() }}>
       <DialogContent showCloseButton={false} className="p-1">
-        <DialogTitle className="sr-only">Opening</DialogTitle>
+        <DialogTitle className="sr-only">{"Couldn't load"}</DialogTitle>
         {children}
       </DialogContent>
     </Dialog>

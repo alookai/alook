@@ -316,7 +316,8 @@ describe("foreground loading deadlines", () => {
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
 
     await act(async () => pending.reject(new Error("chunk failed")))
-    expect(screen.getByRole("dialog")).toBeVisible()
+    expect(screen.getByRole("dialog", { name: "Couldn't load" })).toBeVisible()
+    expect(screen.queryByText("Opening")).toBeNull()
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load")
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
 

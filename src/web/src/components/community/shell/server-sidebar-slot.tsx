@@ -17,6 +17,7 @@ import { toastApiError } from "@/lib/api/client"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { useCommunityRouteFrame } from "./community-route-context"
 import {
@@ -37,6 +38,8 @@ const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
 
 const ServerSettings = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.ServerSettings),
+  undefined,
+  { label: "settings" },
 ).Component
 const ImageCropDialog = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.ImageCropDialog),
@@ -760,7 +763,16 @@ function ServerSettingsHost({
       <Dialog open={settingsAdmitted} onOpenChange={settingsCloseGuard.onOpenChange}>
         <DialogContent data-alook="settings-dialog" className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl" showCloseButton={false}>
           <ServerSettings
-            loadControl={{ active: settingsAdmitted, dismiss: () => settingsCloseGuard.requestClose() }}
+            loadControl={{
+              active: settingsAdmitted,
+              dismiss: () => settingsCloseGuard.requestClose(),
+              fallback: (
+                <SettingsDialogSkeleton
+                  onClose={() => settingsCloseGuard.requestClose()}
+                  label="Server settings"
+                />
+              ),
+            }}
             isAdmin={isAdmin}
             isOwner={isOwner}
             myRole={role}

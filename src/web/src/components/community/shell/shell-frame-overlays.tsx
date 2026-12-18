@@ -7,6 +7,7 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
 import { DesktopOnboardingPrompt } from "./desktop-onboarding-dialog"
 import { WebDesktopDownloadPrompt } from "./web-desktop-download-dialog"
@@ -20,6 +21,8 @@ const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
 
 const UserSettings = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.UserSettings),
+  undefined,
+  { label: "settings" },
 ).Component
 const imageLightboxLazy = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.ImageLightbox),
@@ -140,7 +143,21 @@ export function ShellFrameOverlays({
           showCloseButton={false}
           aria-labelledby={settingsTitleId}
         >
-          <UserSettings loadControl={{ active: controller.editingProfile, dismiss: () => controller.onUserSettingsOpenChange(false) }} {...controller.userSettingsProps} titleId={settingsTitleId} />
+          <UserSettings
+            loadControl={{
+              active: controller.editingProfile,
+              dismiss: () => controller.onUserSettingsOpenChange(false),
+              fallback: (
+                <SettingsDialogSkeleton
+                  onClose={() => controller.onUserSettingsOpenChange(false)}
+                  titleId={settingsTitleId}
+                  label="User settings"
+                />
+              ),
+            }}
+            {...controller.userSettingsProps}
+            titleId={settingsTitleId}
+          />
         </DialogContent>
       </Dialog>
       {controller.userSettingsDiscardDialog && (

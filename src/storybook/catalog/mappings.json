@@ -1724,6 +1724,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/settings/settings-dialog-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--user-and-server-settings",
+        "region": "Cold-open SettingsDialogSkeleton fallback mounted inside UserSettings and ServerSettings dialogs while shell-overlays-bundle loads."
+      }
+    ],
+    "reason": "Provides the closable cold-open Skeleton fallback matching SettingsShell geometry for UserSettings and ServerSettings dialogs."
+  },
   "src/web/src/components/community/settings/settings-shell.tsx": {
     "kind": "composition",
     "examples": [

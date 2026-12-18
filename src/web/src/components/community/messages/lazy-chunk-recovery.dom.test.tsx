@@ -1,7 +1,11 @@
 import { useCallback, useState, type ReactNode } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
+import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
+import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
 import type { ImagePreview } from "@/lib/community/models/message"
+import { tid } from "@/lib/community/testids"
 import { useChannelTree } from "../channels/sidebar/use-channel-tree"
 
 afterEach(() => {
@@ -12,6 +16,13 @@ afterEach(() => {
   vi.doUnmock("../shell/quick-switcher-dialog")
   vi.doUnmock("./emoji-picker-interactive")
   vi.doUnmock("../social/profile-card")
+  vi.doUnmock("../shell/rail/active-sessions-popover-content")
+  vi.doUnmock("./composer/memes-popover-content")
+  vi.doUnmock("next/navigation")
+  vi.doUnmock("@/hooks/community/use-server-members")
+  vi.doUnmock("@/hooks/community/use-server-panels")
+  vi.doUnmock("@/components/community/channels/sidebar/channel-sidebar-tree-owner")
+  vi.doUnmock("@/lib/api/client")
   vi.doUnmock("sonner")
   vi.doUnmock("../shell/community-me-routes-bundle")
   vi.resetModules()
@@ -392,5 +403,219 @@ describe("Community lazy chunk transient rejection recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
     expect(closeEmoji).toHaveBeenCalledWith(false)
     emojiView.unmount()
+  })
+
+  async function expectColdSkeletonOnly(findSkeleton: () => Element | null) {
+    expect(findSkeleton()).toBeInTheDocument()
+    expect(screen.queryByText("Loading…")).toBeNull()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(findSkeleton()).toBeInTheDocument()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+  }
+
+  async function expectFailureDismiss(reject: (err: Error) => void, message: string) {
+    await act(async () => {
+      reject(new Error("chunk failed"))
+      await Promise.resolve()
+    })
+    expect(screen.getByRole("alert")).toHaveTextContent(message)
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  }
+
+  it("renders closable cold-open Skeleton fallback with error recovery for UserSettings", async () => {
+    vi.useFakeTimers()
+    const pending = Promise.withResolvers<{ UserSettings: () => ReactNode }>()
+    vi.doMock("../shell/quick-switcher-dialog", () => ({ QuickSwitcherDialog: () => null }))
+    vi.doMock("../shell/shell-overlays-bundle", () => pending.promise)
+
+    const { ShellFrameOverlays } = await import("../shell/shell-frame-overlays")
+    function UserSettingsHost() {
+      const [editingProfile, setEditingProfile] = useState(true)
+      const controller = {
+        currentUser: { id: "self" },
+        editingProfile,
+        onUserSettingsOpenChange: setEditingProfile,
+        userSettingsProps: { onClose: () => setEditingProfile(false), userId: "self", userName: "Self" },
+      }
+      return (
+        <>
+          <button type="button" onClick={() => setEditingProfile(true)}>Open user settings</button>
+          <ShellFrameOverlays controller={controller as never} breakpoint="desktop" />
+        </>
+      )
+    }
+
+    const userView = render(<UserSettingsHost />)
+    const findSkeleton = () => screen.getByRole("dialog", { name: "User settings" }).querySelector('[data-slot="skeleton"]')
+    await expectColdSkeletonOnly(findSkeleton)
+
+    fireEvent.click(screen.getByTestId(tid.settingsClose))
+    expect(screen.queryByRole("dialog", { name: "User settings" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open user settings" }))
+    expect(findSkeleton()).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(screen.queryByRole("dialog", { name: "User settings" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open user settings" }))
+    await expectFailureDismiss(pending.reject, "Couldn't load settings.")
+    expect(screen.queryByRole("dialog", { name: "User settings" })).toBeNull()
+    userView.unmount()
+  })
+
+  it("renders closable cold-open Skeleton fallback with error recovery for ServerSettings", async () => {
+    const pending = Promise.withResolvers<{ ServerSettings: () => ReactNode }>()
+    vi.doMock("../shell/shell-overlays-bundle", () => pending.promise)
+    vi.doMock("next/navigation", () => ({
+      useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }),
+      usePathname: () => "/c/channels/target",
+      useSearchParams: () => new URLSearchParams(),
+    }))
+    vi.doMock("@/hooks/community/use-server-members", () => ({ useServerMembers: () => ({ members: [] }) }))
+    vi.doMock("@/hooks/community/use-server-panels", () => ({ usePresence: vi.fn() }))
+    vi.doMock("@/components/community/channels/sidebar/channel-sidebar-tree-owner", () => ({
+      ChannelSidebarRevealBoundary: ({ onOpenSettings }: { onOpenSettings?: () => void }) => (
+        <button type="button" onClick={onOpenSettings}>Open server settings</button>
+      ),
+    }))
+    const apiFetch = vi.fn().mockImplementation(() => new Promise(() => {}))
+    vi.doMock("@/lib/api/client", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@/lib/api/client")>()),
+      apiFetch,
+    }))
+
+    const [
+      { IsRestoringProvider },
+      { CurrentUserProvider },
+      { CommunityRouteContext },
+      { CommunityTestProvider },
+      { createCommunityQueryOwner },
+      { serverDirectoryFixture, serverRailResponseFixture },
+      { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot },
+      { createOwnerServerDeleteRouteToken },
+      { normalizeCommunityHref },
+      { communityKeys },
+      { serversProjectedQueryFn },
+      { ServerSidebarSlot },
+    ] = await Promise.all([
+      import("@tanstack/react-query"),
+      import("@/contexts/community/current-user"),
+      import("@/contexts/community/route-frame"),
+      import("@/test/community-owner-fixture"),
+      import("@/test/community-query-owner"),
+      import("@/test/community-resource-fixtures"),
+      import("@/lib/community-db/sync"),
+      import("@/lib/community/channels/eject-server"),
+      import("@/lib/community/navigation/community-route"),
+      import("@/lib/query-keys"),
+      import("@/hooks/community/use-servers"),
+      import("../shell/server-sidebar-slot"),
+    ])
+
+    const { client, registry } = await createCommunityQueryOwner()
+    const server = { id: "target", name: "Target server", discriminator: "0001", description: "", icon: null, ownerId: "viewer" }
+    apiFetch.mockResolvedValueOnce(serverRailResponseFixture({ servers: [{ ...server, role: "owner", isOwner: true, memberId: "membership" }] }, "viewer"))
+    await client.query({ queryKey: communityKeys.servers(), queryFn: serversProjectedQueryFn(client), staleTime: 0 })
+    await publishCommunityLiveSnapshot(client, {
+      snapshot: { kind: "server-detail", data: serverDirectoryFixture({ ...server, categories: [] }) },
+      proof: { kind: "structural" as const, token: captureCommunityLiveSnapshotToken(client), signal: undefined },
+    })
+    const token = createOwnerServerDeleteRouteToken(client)
+
+    vi.useFakeTimers()
+    const serverView = render(
+      <CommunityTestProvider client={client} registry={registry}>
+        <CurrentUserProvider initialUser={{ id: "viewer", name: "Viewer", avatar: "V", email: "viewer@example.test" }}>
+          <IsRestoringProvider value>
+            <CommunityRouteContext value={{
+              frame: { ...normalizeCommunityHref("/c/channels/target"), revision: 1 },
+              navigation: { captureIntent: () => () => true, navigationPending: false, pendingHref: null, cancelPendingNavigation: vi.fn() },
+              ownerDeleteRouteScope: { serverId: server.id, token },
+            } as never}>
+              <ServerSidebarSlot serverId={server.id} />
+            </CommunityRouteContext>
+          </IsRestoringProvider>
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+
+    const findSkeleton = () => document.querySelector('[data-alook="settings-dialog"] [data-slot="skeleton"]')
+    fireEvent.click(screen.getByRole("button", { name: "Open server settings" }))
+    await expectColdSkeletonOnly(findSkeleton)
+
+    fireEvent.click(screen.getByTestId(tid.settingsClose))
+    expect(document.querySelector('[data-alook="settings-dialog"]')).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open server settings" }))
+    expect(findSkeleton()).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(document.querySelector('[data-alook="settings-dialog"]')).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open server settings" }))
+    await expectFailureDismiss(pending.reject, "Couldn't load settings.")
+    expect(document.querySelector('[data-alook="settings-dialog"]')).toBeNull()
+    serverView.unmount()
+  })
+
+  it("renders closable cold-open Skeleton fallbacks with error recovery for ActiveSessions and MemesPopover", async () => {
+    vi.useFakeTimers()
+    const sessionsPending = Promise.withResolvers<{ ActiveSessionsPopoverBody: () => ReactNode }>()
+    const memesPending = Promise.withResolvers<{ MemesPopoverContent: () => ReactNode }>()
+    vi.doMock("../shell/rail/active-sessions-popover-content", () => sessionsPending.promise)
+    vi.doMock("./composer/memes-popover-content", () => memesPending.promise)
+
+    const { ActiveSessionsRailCounterView } = await import("../shell/rail/active-sessions-rail-counter")
+    const { ComposerView } = await import("./composer/composer-view")
+
+    const sessionsView = render(
+      <ActiveSessionsRailCounterView
+        snapshot={{
+          total: 1,
+          tier: "warm",
+          botGroups: [{ botId: "b1", name: "Bot", avatar: "B", isWorking: true, statusEmoji: null, statusText: "Working", tasks: [] }],
+          workbenchGroups: [],
+        }}
+      />,
+    )
+    fireEvent.click(screen.getByTestId(tid.serverRailActiveSessions))
+    await expectColdSkeletonOnly(() => screen.getByTestId(tid.serverRailActiveSessionsPopover).querySelector('[data-slot="skeleton"]'))
+
+    fireEvent.click(screen.getByTestId(tid.serverRailActiveSessions))
+    expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    fireEvent.click(screen.getByTestId(tid.serverRailActiveSessions))
+    await expectFailureDismiss(sessionsPending.reject, "Couldn't load active sessions.")
+    expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    sessionsView.unmount()
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const composerView = render(
+      <QueryClientProvider client={queryClient}>
+        <ComposerView
+          isForumThreadBody={false} dragging={false}
+          onDragEnter={vi.fn()} onDragLeave={vi.fn()} onDragOver={vi.fn()} onDrop={vi.fn()}
+          mentionPopup={EMPTY_MENTION_STATE} mentionPresentation={{ status: "ready" }}
+          channelRefPopup={EMPTY_CHANNEL_REF_STATE} pendingFiles={[]} removePendingFile={vi.fn()}
+          fileInputRef={{ current: null }} onFileSelect={vi.fn()} editor={null}
+          hideAttach={false} showSend sendDisabled memesTriggerVisible
+          onSend={vi.fn()} onUploadFile={vi.fn()} onSelectMeme={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByTestId(tid.composerMemesTrigger))
+    await expectColdSkeletonOnly(() => document.querySelector('[data-alook-memes-popover] [data-slot="skeleton"]'))
+
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(document.querySelector('[data-alook-memes-popover]')).toBeNull()
+
+    fireEvent.click(screen.getByTestId(tid.composerMemesTrigger))
+    await expectFailureDismiss(memesPending.reject, "Couldn't load memes.")
+    expect(document.querySelector('[data-alook-memes-popover]')).toBeNull()
+    composerView.unmount()
+    queryClient.clear()
   })
 })

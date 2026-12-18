@@ -19,17 +19,14 @@ export type LoadControl = {
 
 type FeedbackProps = {
   control: LoadControl
-  fallback?: ReactNode
-  phase: "loading" | "slow" | "failed" | "render"
+  phase: "failed" | "render"
   retry: () => void
   view?: typeof ViewRecovery
   label?: string
 }
 
-export function LazyFeedback({ control, fallback, phase, retry, view: Recovery, label = "this view" }: FeedbackProps) {
+export function LazyFeedback({ control, phase, retry, view: Recovery, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  const failed = phase === "failed" || phase === "render"
-  if (!failed) return fallback ?? null
   if (Recovery) return <Recovery chunk={phase === "failed"} retry={retry} />
   const message = phase === "render" ? "Couldn’t display this content." : "Couldn't load " + label + "."
   if (control.reload) {
