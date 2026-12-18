@@ -120,11 +120,9 @@ export default function ChangelogPage() {
           <Link href="/download" className={styles.inlineLink}>
             Download
           </Link>
-          <span aria-hidden="true">·</span>
           <Link href="/security" className={styles.inlineLink}>
             Security &amp; Self-Hosting
           </Link>
-          <span aria-hidden="true">·</span>
           <Link href="/pricing" className={styles.inlineLink}>
             Pricing
           </Link>

@@ -495,7 +495,7 @@ describe("Tailwind v4 @source coverage contract", () => {
       "scroll-fade-6",
       "w-max",
       "max-w-5xl",
-      "sm:grid-cols-2",
+      "lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]",
     ]) {
       expect(blogCompiled.candidates.has(candidate), `blog-utilities.css missing ${candidate}`).toBe(true)
     }

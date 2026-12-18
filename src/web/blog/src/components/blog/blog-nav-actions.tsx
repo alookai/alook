@@ -50,7 +50,7 @@ export function BlogNavRight() {
           data-testid="blog-nav-start-free"
           className={cn(buttonVariants({ size: "sm" }), "h-8 px-3.5 text-xs sm:text-sm whitespace-nowrap")}
         >
-          Start Free
+          Start free
         </BlogCtaLink>
       </div>
     </div>

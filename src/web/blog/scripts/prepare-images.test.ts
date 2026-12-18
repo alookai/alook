@@ -171,7 +171,7 @@ describe("Blog image preparation", () => {
       await readFile(join(blogRoot, "src/lib/blog/image-assets.json"), "utf8"),
     ) as Record<string, { width: number; height: number; srcSet?: string }>;
     const contentFiles = (await readdir(join(blogRoot, "src/content"))).filter((f) => f.endsWith(".mdx"));
-    const coverSources = new Set<string>(["/blog/multiplayer-ai/alook-demo.png"]);
+    const coverSources = new Set<string>();
     for (const file of contentFiles) {
       const mdx = await readFile(join(blogRoot, "src/content", file), "utf8");
       const match = mdx.match(/\bimage:\s*["'](\/blog\/[^"']+)["']/);

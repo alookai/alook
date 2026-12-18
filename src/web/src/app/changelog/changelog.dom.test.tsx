@@ -53,5 +53,9 @@ describe("ChangelogPage", () => {
       "https://github.com/alookai/alook/releases",
     );
     expect(screen.getByRole("link", { name: /Download latest/i })).toHaveAttribute("href", "/download");
+
+    const footerStrip = container.querySelector(".footerStrip");
+    expect(footerStrip).not.toBeNull();
+    expect(footerStrip?.textContent).not.toContain("·");
   });
 });
