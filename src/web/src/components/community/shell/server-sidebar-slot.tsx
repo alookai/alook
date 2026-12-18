@@ -280,17 +280,6 @@ function ServerSidebar({
   }, [forumSidebar.threads])
 
   const serversList = useServers()
-  const serverDestination = useCallback(async (id: string) => {
-    const lastChannel = getLastChannel(id)
-    const read = () => communityDb ? Array.from(communityDb.collections.channels.values()).filter((channel) => channel.serverId === id && channel.type !== "thread" && !channel.pending).map((channel) => channel.id) : []
-    if (!getServerDirectoryWindow(communityDb, id) && !lastChannel && read().length === 0) {
-      try {
-        await queryClient.query({ queryKey: communityKeys.server(id), queryFn: ({ signal }) => serverProjectedQueryFn(queryClient, id, signal)(), staleTime: Infinity, select: undefined })
-      } catch {}
-    }
-    const channelIds = read()
-    return pickServerLandingHref(id, channelIds, lastChannel)
-  }, [communityDb, queryClient])
 
   const createChannelMut = useCreateChannel()
   const renameChannelMut = useRenameChannel()
@@ -315,14 +304,17 @@ function ServerSidebar({
   // true after a first 5xx, while a failed background refetch may retain
   // last-good data; treating either as authoritative ejects valid URLs on a
   // transient read failure. The ref prevents a re-fire during navigation.
-  const ejectedRef = useRef(false)
+  const ejectedServerIdRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!routeCommitted || ejectedRef.current) return
+    if (ejectedServerIdRef.current !== null && ejectedServerIdRef.current !== serverId) {
+      ejectedServerIdRef.current = null
+    }
+    if (!routeCommitted || ejectedServerIdRef.current === serverId) return
     if (navigation.navigationPending
       && communityServerId(navigation.pendingHref ?? "") !== serverId) return
     if (typeof window !== "undefined"
       && communityServerId(window.location.pathname) !== serverId) return
-    ejectedRef.current = runAuthoritativeServerEject({
+    if (runAuthoritativeServerEject({
       serverId,
       servers: serversList.servers,
       // A target-specific 403/404 is already definitive even if revoking the
@@ -343,39 +335,42 @@ function ServerSidebar({
         cancelPendingNavigation()
         router.replace(destination)
       },
-    })
+    })) {
+      ejectedServerIdRef.current = serverId
+    }
   }, [routeCommitted, cancelPendingNavigation, currentUser.id, navigation.navigationPending, navigation.pendingHref, pathname, serverAccessRevoked, serverId, serversList.isLiveAuthoritative, serversList.isSuccess, serversList.isFetching, serversList.servers, router, searchParams, queryClient])
-  // Reset the guard when the URL changes to a NEW server id — otherwise
-  // navigating server → dangling-server → server would leave the ref
-  // latched and skip the eject.
-  useEffect(() => {
-    ejectedRef.current = false
-  }, [serverId])
 
   const hasServerRole = routeCommitted && (role !== undefined || isAdmin)
-  const [serverSettingsOpen, setServerSettingsOpen] = useAtom(useCreateAtom(false))
+  const [settingsDialog, setSettingsDialog] = useAtom(
+    useCreateAtom<{ serverId: string; open: boolean; section: SettingsSection }>({
+      serverId,
+      open: false,
+      section: "overview",
+    }),
+  )
+  const [inviteDialogServerId, setInviteDialogServerId] = useAtom(useCreateAtom<string | null>(null))
+  const serverSettingsOpen = settingsDialog.serverId === serverId && settingsDialog.open
+  const settingsSection: SettingsSection = settingsDialog.serverId === serverId ? settingsDialog.section : "overview"
+  const invitePopoverOpen = inviteDialogServerId === serverId
   const settingsAdmitted = !!currentServer && !sidebarHintOnly && hasServerRole && serverSettingsOpen
-  const [settingsSection, setSettingsSection] = useAtom(useCreateAtom<SettingsSection>("overview"))
-  const [invitePopoverOpen, setInvitePopoverOpen] = useAtom(useCreateAtom(false))
 
   const admittedDialogs = useRef({ serverId, settings: false, invite: false })
   useEffect(() => {
     const sameServer = admittedDialogs.current.serverId === serverId
-    const settings = settingsAdmitted
     const invite = !sidebarHintOnly && !!currentServer && invitePopoverOpen
-    if (sameServer && admittedDialogs.current.settings && !settings) setServerSettingsOpen(false)
-    if (sameServer && admittedDialogs.current.invite && !invite) setInvitePopoverOpen(false)
-    admittedDialogs.current = { serverId, settings, invite }
-  }, [serverId, sidebarHintOnly, currentServer, settingsAdmitted, invitePopoverOpen, setServerSettingsOpen, setInvitePopoverOpen])
-
-  // Close server-scoped dialogs when the user navigates to another server —
-  // without this, settings for server A would remain open after switching
-  // to server B, mixing A's draft with B's loaded metadata.
-  useEffect(() => {
-    setServerSettingsOpen(false)
-    setSettingsSection("overview")
-    setInvitePopoverOpen(false)
-  }, [serverId, setInvitePopoverOpen, setServerSettingsOpen, setSettingsSection])
+    if (!sameServer) {
+      setSettingsDialog((current) => (current.serverId !== serverId && current.open ? { serverId, open: false, section: "overview" } : current))
+      setInviteDialogServerId((current) => (current !== null && current !== serverId ? null : current))
+    } else {
+      if (admittedDialogs.current.settings && !settingsAdmitted) {
+        setSettingsDialog((current) => (current.serverId === serverId ? { ...current, open: false } : current))
+      }
+      if (admittedDialogs.current.invite && !invite) {
+        setInviteDialogServerId((current) => (current === serverId ? null : current))
+      }
+    }
+    admittedDialogs.current = { serverId, settings: settingsAdmitted, invite }
+  }, [serverId, sidebarHintOnly, currentServer, settingsAdmitted, invitePopoverOpen, setSettingsDialog, setInviteDialogServerId])
 
   // Open the dialog the instant we see the flag — this only touches local
   // state, so it can't race with the sibling default-channel page's own
@@ -386,14 +381,12 @@ function ServerSidebar({
   useEffect(() => {
     if (!routeCommitted || communityServerId(pathname) !== serverId) return
     if (searchParams.get("notifications") === "1") {
-      setSettingsSection("notifications")
-      setServerSettingsOpen(true)
+      setSettingsDialog({ serverId, open: true, section: "notifications" })
     } else if (searchParams.get("settings") === "1") {
-      setSettingsSection("overview")
-      setServerSettingsOpen(true)
+      setSettingsDialog({ serverId, open: true, section: "overview" })
     }
-    if (searchParams.get("invite") === "1") setInvitePopoverOpen(true)
-  }, [routeCommitted, pathname, serverId, searchParams, setInvitePopoverOpen, setServerSettingsOpen, setSettingsSection])
+    if (searchParams.get("invite") === "1") setInviteDialogServerId(serverId)
+  }, [routeCommitted, pathname, serverId, searchParams, setInviteDialogServerId, setSettingsDialog])
 
   useEffect(() => {
     // These flags land on the bare `/c/channels/:serverId` URL
@@ -461,14 +454,24 @@ function ServerSidebar({
   }, [cancelPendingNavigation, queryClient, serverId])
 
   const onSidebarOpenSettings = useCallback((section?: SettingsSection) => {
-    setSettingsSection(section ?? (isAdmin ? "overview" : "notifications"))
-    setServerSettingsOpen(true)
-  }, [isAdmin, setServerSettingsOpen, setSettingsSection])
+    setSettingsDialog({ serverId, open: true, section: section ?? (isAdmin ? "overview" : "notifications") })
+  }, [isAdmin, serverId, setSettingsDialog])
 
   const onSidebarOpenNotifications = useCallback(() => {
-    setSettingsSection("notifications")
-    setServerSettingsOpen(true)
-  }, [setServerSettingsOpen, setSettingsSection])
+    setSettingsDialog({ serverId, open: true, section: "notifications" })
+  }, [serverId, setSettingsDialog])
+
+  const setInvitePopoverOpen = useCallback((open: boolean) => {
+    setInviteDialogServerId(open ? serverId : null)
+  }, [serverId, setInviteDialogServerId])
+
+  const setSettingsSection = useCallback((section: SettingsSection) => {
+    setSettingsDialog((current) => ({
+      serverId,
+      open: current.serverId === serverId ? current.open : false,
+      section,
+    }))
+  }, [serverId, setSettingsDialog])
 
   const onSidebarLeaveServer = useServerLeaveAction({
     serverId,
@@ -583,14 +586,9 @@ function ServerSidebar({
     onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
   }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, onLeaveThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, notifs.server, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
-  const openProfile = useCallback((name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.openProfile?.(name, e, discriminator, userId)
-  }, [queryClient])
-
   const onCloseSettings = useCallback(() => {
-    setServerSettingsOpen(false)
-    setSettingsSection("overview")
-  }, [setServerSettingsOpen, setSettingsSection])
+    setSettingsDialog({ serverId, open: false, section: "overview" })
+  }, [serverId, setSettingsDialog])
 
   const sidebar = useCallback((opts: { noHeader?: boolean } = {}) => (
     <ForumPostCountsProvider serverId={serverId} enabled={sidebarDataReady && forumSidebar.projectionReady}>
@@ -616,7 +614,6 @@ function ServerSidebar({
     sidebarDataReady,
   ])
 
-  const membersHook = useServerMembers(settingsAdmitted && isAdmin ? serverId : null)
   const [settingsMountedServerId, setSettingsMountedServerId] = useState<string | null>(null)
   if (settingsAdmitted && settingsMountedServerId !== serverId) {
     setSettingsMountedServerId(serverId)
@@ -636,67 +633,63 @@ function ServerSidebar({
     <ServerSettingsHost
       key={serverId}
       serverId={serverId}
-      currentServer={currentServer}
-      currentUserId={currentUser.id}
-      isAdmin={isAdmin}
-      isOwner={isOwner}
-      role={role}
-      notifLevel={notifLevel}
-      hasServerNotificationOverride={Boolean(notifs.server[serverId])}
       settingsAdmitted={settingsAdmitted}
       settingsSection={settingsSection}
       setSettingsSection={setSettingsSection}
       onCloseSettings={onCloseSettings}
       ownerDeleteRouteToken={ownerDeleteRouteToken}
-      serverDestination={serverDestination}
       cancelPendingNavigation={cancelPendingNavigation}
-      membersHook={membersHook}
-      openProfile={openProfile}
     />
   ) : null}</>
 }
 
 function ServerSettingsHost({
   serverId,
-  currentServer,
-  currentUserId,
-  isAdmin,
-  isOwner,
-  role,
-  notifLevel,
-  hasServerNotificationOverride,
   settingsAdmitted,
   settingsSection,
   setSettingsSection,
   onCloseSettings,
   ownerDeleteRouteToken,
-  serverDestination,
   cancelPendingNavigation,
-  membersHook,
-  openProfile,
 }: {
   serverId: string
-  currentServer: ReturnType<typeof useServer>["server"]
-  currentUserId: string
-  isAdmin: boolean
-  isOwner: boolean
-  role: ReturnType<typeof useViewerServerRole>
-  notifLevel: ReturnType<typeof resolveServerNotificationDisplayLevel>
-  hasServerNotificationOverride: boolean
   settingsAdmitted: boolean
   settingsSection: SettingsSection
   setSettingsSection: (section: SettingsSection) => void
   onCloseSettings: () => void
   ownerDeleteRouteToken: NonNullable<ReturnType<typeof useCommunityRouteFrame>["ownerDeleteRouteScope"]>["token"] | undefined
-  serverDestination: (id: string) => Promise<string>
   cancelPendingNavigation: () => void
-  membersHook: ReturnType<typeof useServerMembers>
-  openProfile: (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => void
 }) {
   const { navigation } = useCommunityRouteFrame()
   const queryClient = useQueryClient()
   const communityDb = useOptionalCommunityDbRegistry()
   const router = useRouter()
+  const currentUser = useCurrentUser()
+  const currentUserId = currentUser.id
+  const { server: currentServer } = useServer(serverId)
+  const role = useViewerServerRole(serverId, currentUserId)
+  const isAdmin = canManageServer(role)
+  const isOwner = isServerOwner(role)
+  const notifs = useNotificationSettings(false)
+  const notifLevel = resolveServerNotificationDisplayLevel(
+    notifs.server[serverId],
+    currentServer?.defaultNotificationLevel,
+  )
+  const hasServerNotificationOverride = Boolean(notifs.server[serverId])
+  const membersHook = useServerMembers(settingsAdmitted && isAdmin ? serverId : null)
+  const openProfile = useCallback((name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
+    getCommunityRuntime(queryClient).ui.get().uiHandlers.openProfile?.(name, e, discriminator, userId)
+  }, [queryClient])
+  const serverDestination = useCallback(async (id: string) => {
+    const lastChannel = getLastChannel(id)
+    const read = () => communityDb ? Array.from(communityDb.collections.channels.values()).filter((channel) => channel.serverId === id && channel.type !== "thread" && !channel.pending).map((channel) => channel.id) : []
+    if (!getServerDirectoryWindow(communityDb, id) && !lastChannel && read().length === 0) {
+      try {
+        await queryClient.query({ queryKey: communityKeys.server(id), queryFn: ({ signal }) => serverProjectedQueryFn(queryClient, id, signal)(), staleTime: Infinity, select: undefined })
+      } catch {}
+    }
+    return pickServerLandingHref(id, read(), lastChannel)
+  }, [communityDb, queryClient])
   const deleteServerMut = useDeleteServer({
     routeToken: ownerDeleteRouteToken,
     onSuccess: ({ serverId: deletedServerId, isUiCurrent }, { needsNavigation }) => {

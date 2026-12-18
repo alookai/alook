@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { flushSync } from "react-dom"
-import { InboxDeckStaggerContext, useStaggeredMountStage } from "@/hooks/use-deferred-mount"
+import { InboxDeckStaggerContext, useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import {
   hasHorizontalScrollableAncestor,
   isSystemSwipeStart,
@@ -608,7 +608,7 @@ export function InboxUnreadCardDeck<T>({
   }, [animateToStep, flushPendingSettle, items.length])
 
   const staggerMount = useContext(InboxDeckStaggerContext)
-  const mountStage = useStaggeredMountStage(staggerMount, 2)
+  const { stage: mountStage } = useAnimationFrameStage("inbox-deck", 2, staggerMount)
   const [mountedKeys, setMountedKeys] = useState<string[]>([])
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
   if (mountStage >= 2) {

@@ -43,7 +43,7 @@ const alookDocEditorLazy = createPreloadableLazy(
 const LazyAlookDocEditor = alookDocEditorLazy.Component
 
 export function AlookDocSheetSurface({
-  openNonce,
+  openNonce: _openNonce,
   page,
   sourceMessageId,
   open,
@@ -77,7 +77,7 @@ export function AlookDocSheetSurface({
   const getMarkdownRef = useRef<(() => string) | null>(null)
 
   const owner = useApplicationOwner()
-  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, openNonce)
+  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open)
 
   const doc = savedDoc ?? docQuery.data ?? null
   const displayTitle = editing ? (draftTitle || doc?.title || page?.title || "Untitled doc") : (doc?.title ?? page?.title ?? "Doc")

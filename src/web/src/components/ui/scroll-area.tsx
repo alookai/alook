@@ -114,8 +114,7 @@ function ScrollAreaContent({
 }: ScrollAreaContentProps) {
   const ctx = useScrollAreaContext()
   const contentRef = React.useRef<HTMLDivElement | null>(null)
-  const contentWithCtxRef = useMergedRef(contentRef, ctx?.bindContentRef)
-  const mergedRef = useMergedRef(contentWithCtxRef, ref)
+  const mergedRef = useMergedRef(contentRef, ref)
 
   useScrollAreaElementObserver(contentRef, ctx?.onContentResize, false)
 
@@ -160,8 +159,11 @@ function ScrollBar({
   const thumbTargetRef = orientation === "vertical" ? ctx?.thumbYRef : ctx?.thumbXRef
   const mergedBarRef = useMergedRef(scrollbarBindRef ?? fallbackBarRef, ref)
 
-  const onScrollbarResize = orientation === "vertical" ? ctx?.onScrollbarYResize : ctx?.onScrollbarXResize
-  useScrollAreaElementObserver(observedBarRef, onScrollbarResize, true, mounted)
+  const onScrollbarResize = React.useCallback(
+    (entries?: readonly ResizeObserverEntry[]) => ctx?.onScrollbarResize(orientation === "vertical" ? "y" : "x", entries),
+    [ctx, orientation],
+  )
+  useScrollAreaElementObserver(observedBarRef, ctx ? onScrollbarResize : undefined, true, mounted)
 
   if (!mounted) {
     return null

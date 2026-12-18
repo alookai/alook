@@ -1564,4 +1564,17 @@ describe("useComposerController", () => {
     expect(restorePendingFiles).not.toHaveBeenCalled()
     view.unmount()
   })
+
+  it("enables editability immediately on mobile channel entry without any setTimeout delay", () => {
+    const origInnerWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+    editor.options = { editable: false }
+    try {
+      const view = render(createElement(Harness, acceptedProps(vi.fn(() => true))))
+      expect(editor.setEditable).toHaveBeenCalledWith(true, false)
+      view.unmount()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origInnerWidth })
+    }
+  })
 })

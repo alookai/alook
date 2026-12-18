@@ -21,11 +21,8 @@ export function useThreadSplitMode({ breakpoint, enabled, forceFullscreen }: {
   const measureEnabled = enabled && breakpoint === "desktop" && !forceFullscreen
   useLayoutEffect(() => {
     const container = marker?.parentElement
-    if (!marker || !container) {
+    if (!marker || !container || !measureEnabled) {
       setCssMode("pending")
-      return
-    }
-    if (!measureEnabled) {
       return
     }
     let active = true

@@ -252,7 +252,6 @@ export function useAlookDocQuery(
   pageId: string | null,
   sourceMessageId: string | undefined,
   open: boolean,
-  _openNonce: number,
 ) {
   const owner = useApplicationOwner()
   const { initialData, consumeInFlightPrefetch } = useConsumePrefetchedDoc(pageId, sourceMessageId, open)
@@ -265,7 +264,7 @@ export function useAlookDocQuery(
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchOnMount: true,
+    refetchOnMount: "always",
     queryFn: async ({ signal }) => {
       const token = captureApplicationOwner(owner)
       assertApplicationOwner(token, signal)

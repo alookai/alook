@@ -25,7 +25,7 @@ import {
   MessageMarkdownPluginsProvider,
 } from "./message-markdown-blocks"
 import { localFileLinkPlugin } from "./local-file-link"
-import { CachedStaticMarkdownBlock, cachedParseMarkdownIntoBlocks } from "./static-markdown-cache"
+import { CachedStaticMarkdownBlock } from "./static-markdown-cache"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -207,7 +207,7 @@ export function MessageBodyView({
             isAnimating={Boolean(streaming)}
             animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
             BlockComponent={useStaticHastCache ? CachedStaticMarkdownBlock : undefined}
-            parseMarkdownIntoBlocksFn={useStaticHastCache ? SINGLE_STATIC_BLOCK : streaming ? undefined : cachedParseMarkdownIntoBlocks}
+            parseMarkdownIntoBlocksFn={streaming ? undefined : SINGLE_STATIC_BLOCK}
             plugins={plugins}
             remarkPlugins={remarkPlugins}
             remarkRehypeOptions={REMARK_REHYPE_OPTIONS}

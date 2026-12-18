@@ -885,12 +885,14 @@ export function getMemberReadState(
   return { loading, failed: failed || missingProfile }
 }
 
+const EMPTY_SERVER_MEMBERSHIPS: never[] = []
+
 export function useServerMemberProjection(serverId: string | null, userIds: readonly string[]) {
   const stableIds = useStableIds(userIds) ?? []
   const active = !!serverId && stableIds.length > 0
   const projection = useCollectionQuery("serverMemberships", ({ row }) => and(eq(row.serverId, serverId), inArray(row.userId, [...stableIds])), active, ["by-server-users", serverId ?? "", stableIds.join("\0")])
   if (active) return projection
-  return { ...projection, isReady: true, isError: false, isEnabled: Boolean(serverId), data: undefined }
+  return { ...projection, isReady: true, isError: false, isEnabled: Boolean(serverId), data: EMPTY_SERVER_MEMBERSHIPS }
 }
 
 export function useServerMemberRows(serverId: string | null, userIds: readonly string[]) {

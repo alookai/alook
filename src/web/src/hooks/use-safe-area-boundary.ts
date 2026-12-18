@@ -72,6 +72,24 @@ function measureAndUpdate(notify: boolean): DOMRect | undefined {
   return cachedRect
 }
 
+const WINDOW_BOUNDARY_EVENTS = [
+  "resize",
+  "alook:geometry-ready",
+  "alook:geometry-change",
+  "alook:keyboard-change",
+] as const
+
+function toggleBoundaryEvents(
+  action: "addEventListener" | "removeEventListener",
+  handler: () => void,
+  options?: AddEventListenerOptions,
+) {
+  for (const eventName of WINDOW_BOUNDARY_EVENTS) {
+    window[action](eventName, handler, options)
+  }
+  window.visualViewport?.[action]("resize", handler, options)
+}
+
 function handleBoundaryChange() {
   measureAndUpdate(true)
 }
@@ -79,11 +97,7 @@ function handleBoundaryChange() {
 function detachPassiveInvalidation() {
   if (!invalidationAttached || typeof window === "undefined") return
   invalidationAttached = false
-  window.removeEventListener("resize", invalidateCachedRect)
-  window.visualViewport?.removeEventListener("resize", invalidateCachedRect)
-  window.removeEventListener("alook:geometry-ready", invalidateCachedRect)
-  window.removeEventListener("alook:geometry-change", invalidateCachedRect)
-  window.removeEventListener("alook:keyboard-change", invalidateCachedRect)
+  toggleBoundaryEvents("removeEventListener", invalidateCachedRect)
 }
 
 function invalidateCachedRect() {
@@ -94,11 +108,7 @@ function invalidateCachedRect() {
 function attachPassiveInvalidation() {
   if (invalidationAttached || attached || cachedRect === undefined || typeof window === "undefined") return
   invalidationAttached = true
-  window.addEventListener("resize", invalidateCachedRect, { passive: true })
-  window.visualViewport?.addEventListener("resize", invalidateCachedRect, { passive: true })
-  window.addEventListener("alook:geometry-ready", invalidateCachedRect, { passive: true })
-  window.addEventListener("alook:geometry-change", invalidateCachedRect, { passive: true })
-  window.addEventListener("alook:keyboard-change", invalidateCachedRect, { passive: true })
+  toggleBoundaryEvents("addEventListener", invalidateCachedRect, { passive: true })
 }
 
 function attachListeners() {
@@ -109,11 +119,7 @@ function attachListeners() {
   if (element) {
     ensureResizeObserver()?.observe(element)
   }
-  window.addEventListener("resize", handleBoundaryChange)
-  window.visualViewport?.addEventListener("resize", handleBoundaryChange)
-  window.addEventListener("alook:geometry-ready", handleBoundaryChange)
-  window.addEventListener("alook:geometry-change", handleBoundaryChange)
-  window.addEventListener("alook:keyboard-change", handleBoundaryChange)
+  toggleBoundaryEvents("addEventListener", handleBoundaryChange)
   if (!element || !element.isConnected || cachedRect === undefined || !viewportMatchesCache()) {
     measureAndUpdate(false)
   }
@@ -124,11 +130,7 @@ function detachListeners() {
   attached = false
   resizeObserver?.disconnect()
   resizeObserver = null
-  window.removeEventListener("resize", handleBoundaryChange)
-  window.visualViewport?.removeEventListener("resize", handleBoundaryChange)
-  window.removeEventListener("alook:geometry-ready", handleBoundaryChange)
-  window.removeEventListener("alook:geometry-change", handleBoundaryChange)
-  window.removeEventListener("alook:keyboard-change", handleBoundaryChange)
+  toggleBoundaryEvents("removeEventListener", handleBoundaryChange)
   if (cachedElement && !cachedElement.isConnected) {
     cachedElement = null
     cachedRect = undefined

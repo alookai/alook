@@ -4,7 +4,7 @@ import { Fragment, useCallback, useMemo, useState } from "react"
 import { Check, Copy } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
-import { INITIAL_DOC_BLOCK_BATCH, useProgressiveDocReveal } from "@/hooks/community/use-progressive-doc-reveal"
+import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import {
   extractDocHeadings,
   extractPlainText,
@@ -16,6 +16,8 @@ import {
 } from "@alook/shared/doc-markdown-ast"
 import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
+
+const INITIAL_DOC_BLOCK_BATCH = 28
 
 function CodeBlockView({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -273,7 +275,12 @@ export function AlookDocReader({
   }, [externalDoc, markdown, externalHeadings])
 
   const totalBlocks = parsed.doc.content?.length ?? 0
-  const { fullyRendered, revealNow } = useProgressiveDocReveal(parsed.doc, totalBlocks)
+  const { stage: revealStage, settleNow: revealNow } = useAnimationFrameStage(
+    parsed.doc,
+    1,
+    totalBlocks > INITIAL_DOC_BLOCK_BATCH,
+  )
+  const fullyRendered = revealStage >= 1
 
   const visibleNodes = useMemo(() => {
     const nodes = parsed.doc.content

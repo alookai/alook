@@ -16,6 +16,7 @@ import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { schedulePostFrame } from "@/lib/post-frame"
 import { tid } from "@/lib/community/testids"
 import { emitThemeInteraction } from "@/lib/theme/pack-registry-runtime"
 import {
@@ -437,34 +438,29 @@ export function useComposerController(
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable
     if (!editor || currentEditable === active) return
-    // On real viewports, defer ProseMirror's `setEditable` past transition paint
-    // frames so its `DOMObserver.stopped()` / `Selection.from()` read never
-    // forces a synchronous UpdateLayoutTree against a mutated shell.
-    const isMobileViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 640
-    if (
-      isMobileViewport
-      || (!active && editor.view?.dom?.closest?.("[hidden], [data-mobile-page-active='false']") != null)
-    ) {
-      let secondFrameId: number | null = null
-      let postFrameTimer: ReturnType<typeof setTimeout> | null = null
-      const firstFrameId = window.requestAnimationFrame(() => {
-        secondFrameId = window.requestAnimationFrame(() => {
-          secondFrameId = null
-          postFrameTimer = setTimeout(() => {
-            postFrameTimer = null
-            if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== active) {
-              editor.setEditable(active, false)
-            }
-          }, isMobileViewport ? (active ? 60 : 250) : 0)
+    if (active) {
+      editor.setEditable(true, false)
+      return
+    }
+    const dom = editor.view?.dom
+    if (dom?.ownerDocument?.activeElement === dom) {
+      dom.blur?.()
+    }
+    if (typeof requestAnimationFrame === "function" && dom?.closest?.("[hidden], [data-mobile-page-active='false']") != null) {
+      let cancelPostFrame: (() => void) | null = null
+      const frameId = requestAnimationFrame(() => {
+        cancelPostFrame = schedulePostFrame(() => {
+          if (!editor.isDestroyed && (editor.options?.editable ?? editor.isEditable) !== false) {
+            editor.setEditable(false, false)
+          }
         })
       })
       return () => {
-        window.cancelAnimationFrame(firstFrameId)
-        if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
-        if (postFrameTimer !== null) clearTimeout(postFrameTimer)
+        cancelAnimationFrame(frameId)
+        cancelPostFrame?.()
       }
     }
-    editor.setEditable(active, false)
+    editor.setEditable(false, false)
   }, [active, editor])
   useLayoutEffect(() => {
     editorRef.current = editor

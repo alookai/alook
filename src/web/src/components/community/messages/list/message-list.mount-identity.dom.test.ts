@@ -286,23 +286,19 @@ describe("peer arrival after upward takeover", () => {
     expect(root.querySelector('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
   })
 
+  const makeSwitchMessages = (prefix: string, authorId: string, authorName: string, baseMs: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}${i}`,
+      seq: i + 1,
+      authorId,
+      authorName,
+      content: `Channel ${prefix.toUpperCase()} msg ${i}`,
+      createdAt: new Date(baseMs + i * 1000).toISOString(),
+    }))
+
   it("preserves the outer scroller DOM node across warm channel switches while showing the new channel messages", () => {
-    const msgsA = Array.from({ length: 6 }, (_, i) => ({
-      id: `a${i}`,
-      seq: i + 1,
-      authorId: "u1",
-      authorName: "Alice",
-      content: `Channel A msg ${i}`,
-      createdAt: new Date(1_700_000_000_000 + i * 1000).toISOString(),
-    }))
-    const msgsB = Array.from({ length: 6 }, (_, i) => ({
-      id: `b${i}`,
-      seq: i + 1,
-      authorId: "u2",
-      authorName: "Bob",
-      content: `Channel B msg ${i}`,
-      createdAt: new Date(1_700_000_100_000 + i * 1000).toISOString(),
-    }))
+    const msgsA = makeSwitchMessages("a", "u1", "Alice", 1_700_000_000_000, 6)
+    const msgsB = makeSwitchMessages("b", "u2", "Bob", 1_700_000_100_000, 6)
     const view = render(React.createElement(MessageList, {
       channelId: "ch-a",
       channel: "Alpha",
@@ -333,22 +329,8 @@ describe("peer arrival after upward takeover", () => {
   })
 
   it("resets scroll geometry, detached scroll input, and pending jump timers on warm channel switch", () => {
-    const msgsA = Array.from({ length: 40 }, (_, i) => ({
-      id: `a${i}`,
-      seq: i + 1,
-      authorId: "u1",
-      authorName: "Alice",
-      content: `Channel A msg ${i}`,
-      createdAt: new Date(1_700_000_000_000 + i * 1000).toISOString(),
-    }))
-    const msgsB = Array.from({ length: 40 }, (_, i) => ({
-      id: `b${i}`,
-      seq: i + 1,
-      authorId: "u2",
-      authorName: "Bob",
-      content: `Channel B msg ${i}`,
-      createdAt: new Date(1_700_000_100_000 + i * 1000).toISOString(),
-    }))
+    const msgsA = makeSwitchMessages("a", "u1", "Alice", 1_700_000_000_000, 40)
+    const msgsB = makeSwitchMessages("b", "u2", "Bob", 1_700_000_100_000, 40)
     const view = render(React.createElement(MessageList, {
       channelId: "ch-a",
       channel: "Alpha",

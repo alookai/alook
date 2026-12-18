@@ -1,47 +1,10 @@
 "use client"
 
 import { useConversationActivity } from "@/contexts/view-activity"
-import { useLayoutEffect, useMemo } from "react"
+import { useMemo } from "react"
 import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
+import { LazyAbortViewState, useLazyAbortViewLifecycle } from "../use-application-view-source"
 import { isAbortError } from "@/lib/errors"
-
-class LazyViewSourceState {
-  active: boolean
-  generation = 0
-  private controller: AbortController | null = null
-  private aborted = false
-
-  constructor(active: boolean) {
-    this.active = active
-  }
-
-  ensureSignal(): AbortSignal {
-    if (!this.controller) {
-      const controller = new AbortController()
-      if (this.aborted) controller.abort()
-      this.controller = controller
-    }
-    return this.controller.signal
-  }
-
-  restore(active: boolean): void {
-    if (!this.aborted) return
-    this.active = active
-    this.aborted = false
-    this.controller = null
-  }
-
-  retire(): void {
-    this.active = false
-    this.generation += 1
-    this.aborted = true
-    this.controller?.abort()
-  }
-
-  isCurrent(generation: number): boolean {
-    return this.active && this.generation === generation
-  }
-}
 
 export function useCommunityViewSource(identity: string, enabled = true) {
   enabled = useConversationActivity() && enabled
@@ -51,15 +14,11 @@ export function useCommunityViewSource(identity: string, enabled = true) {
   const state = useMemo(() => {
     void origin.registry
     void identity
-    return new LazyViewSourceState(active)
+    return new LazyAbortViewState(active)
   }, [origin.registry, identity, active])
-  useLayoutEffect(() => {
-    state.restore(active)
-    return () => {
-      state.retire()
-    }
-  }, [state, active])
+  const revision = useLazyAbortViewLifecycle(state, active)
   return useMemo(() => {
+    void revision
     const capture = () => {
       const token = origin.begin().token
       const generation = state.generation
@@ -92,5 +51,5 @@ export function useCommunityViewSource(identity: string, enabled = true) {
       },
       retire,
     }
-  }, [onlineAccount, origin, state])
+  }, [onlineAccount, origin, revision, state])
 }

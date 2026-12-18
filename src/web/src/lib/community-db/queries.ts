@@ -5,6 +5,7 @@ import type { CommunityCollectionName } from "./schema"
 export type CollectionWhere<N extends CommunityCollectionName> = WhereCallback<ContextFromSource<{ row: CommunityDbRegistry["collections"][N] }>>
 
 const MAX_CACHED_LIVE_QUERIES = 64
+const LIVE_QUERY_GC_TIME_MS = 45_000
 
 type CachedLiveQuery = {
   status: string
@@ -12,58 +13,40 @@ type CachedLiveQuery = {
   cleanup: () => Promise<void>
 }
 
-type RegistryLiveQueryCache = {
-  entries: Map<string, CachedLiveQuery>
-  unsubscribe: () => void
-}
-
 const registryIds = new WeakMap<CommunityDbRegistry, number>()
-const registryLiveQueryCaches = new WeakMap<CommunityDbRegistry, RegistryLiveQueryCache>()
+const registryLiveQueryCaches = new WeakMap<CommunityDbRegistry, Map<string, CachedLiveQuery>>()
 let nextRegistryId = 1
 
 function getRegistryKeyId(registry: CommunityDbRegistry | null): number {
   if (!registry) return 0
   let id = registryIds.get(registry)
   if (id === undefined) {
-    id = nextRegistryId
-    nextRegistryId += 1
+    id = nextRegistryId++
     registryIds.set(registry, id)
   }
   return id
 }
 
-function getRegistryLiveQueryCache(registry: CommunityDbRegistry): RegistryLiveQueryCache {
+function getRegistryLiveQueryCache(registry: CommunityDbRegistry): Map<string, CachedLiveQuery> {
   const existing = registryLiveQueryCaches.get(registry)
   if (existing) return existing
   const entries = new Map<string, CachedLiveQuery>()
-  const cleanupAll = () => {
-    for (const collection of entries.values()) {
-      void collection.cleanup().catch(() => undefined)
-    }
-    entries.clear()
-  }
   const sub = registry.runtime.lifecycle.subscribe(() => {
-    if (!registry.runtime.lifecycle.get().active) {
-      cleanupAll()
-      sub.unsubscribe()
-      registryLiveQueryCaches.delete(registry)
-    }
+    if (registry.runtime.lifecycle.get().active) return
+    for (const collection of entries.values()) void collection.cleanup().catch(() => undefined)
+    entries.clear()
+    sub.unsubscribe()
+    registryLiveQueryCaches.delete(registry)
   })
-  const created: RegistryLiveQueryCache = {
-    entries,
-    unsubscribe: () => sub.unsubscribe(),
-  }
-  registryLiveQueryCaches.set(registry, created)
-  return created
+  registryLiveQueryCaches.set(registry, entries)
+  return entries
 }
 
 function serializeFilterKey(name: string, filterKey?: readonly unknown[]): string {
-  if (filterKey === undefined) return `${name}\0__all__`
-  let key = name
-  for (let i = 0; i < filterKey.length; i += 1) {
-    key += `\0${String(filterKey[i])}`
-  }
-  return key
+  const normalized = filterKey === undefined
+    ? null
+    : filterKey.map((item) => (item === undefined ? { $u: 1 } : item))
+  return JSON.stringify([name, normalized])
 }
 
 const DISABLED_COMMUNITY_COLLECTION_QUERY = {
@@ -84,12 +67,12 @@ export function communityCollectionQuery<N extends CommunityCollectionName>(
     && (filterKey !== undefined || where === undefined)
     && registry.runtime.lifecycle.get().active
   ) {
-    const cache = getRegistryLiveQueryCache(registry)
+    const entries = getRegistryLiveQueryCache(registry)
     const cacheKey = serializeFilterKey(name, filterKey)
-    const cached = cache.entries.get(cacheKey)
+    const cached = entries.get(cacheKey)
     if (cached && cached.status !== "cleaned-up") {
-      cache.entries.delete(cacheKey)
-      cache.entries.set(cacheKey, cached)
+      entries.delete(cacheKey)
+      entries.set(cacheKey, cached)
       return cached as never
     }
     const created = createLiveQueryCollection({
@@ -98,16 +81,16 @@ export function communityCollectionQuery<N extends CommunityCollectionName>(
         return where ? query.where(where) : query
       },
       startSync: true,
-      gcTime: 0,
+      gcTime: LIVE_QUERY_GC_TIME_MS,
     })
-    cache.entries.set(cacheKey, created as unknown as CachedLiveQuery)
-    if (cache.entries.size > MAX_CACHED_LIVE_QUERIES) {
-      for (const [evictKey, candidate] of cache.entries) {
+    entries.set(cacheKey, created as unknown as CachedLiveQuery)
+    if (entries.size > MAX_CACHED_LIVE_QUERIES) {
+      for (const [evictKey, candidate] of entries) {
         if (evictKey === cacheKey) continue
-        if (candidate.subscriberCount === 0) {
-          cache.entries.delete(evictKey)
-          void candidate.cleanup().catch(() => undefined)
-          if (cache.entries.size <= MAX_CACHED_LIVE_QUERIES) break
+        if (candidate.status === "cleaned-up" || candidate.subscriberCount === 0) {
+          entries.delete(evictKey)
+          if (candidate.status !== "cleaned-up") void candidate.cleanup().catch(() => undefined)
+          if (entries.size <= MAX_CACHED_LIVE_QUERIES) break
         }
       }
     }

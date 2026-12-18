@@ -17,9 +17,6 @@ export function useDeferredMount(defer: boolean) {
     const firstFrameId = window.requestAnimationFrame(() => {
       secondFrameId = window.requestAnimationFrame(() => {
         secondFrameId = null
-        // Yield out of rAF into a post-frame macrotask so mounting heavy
-        // editors (ProseMirror DOMObserver/Selection reads) runs after
-        // Chromium finishes painting the frame with 0 dirty styles.
         postFrameTimer = setTimeout(() => {
           postFrameTimer = null
           setMounted(true)
@@ -57,9 +54,7 @@ export function useDeferredHandleReplay<THandle>(
     const handle = handleRef.current
     if (!handle || pendingRef.current.length === 0) return
     const queued = pendingRef.current.splice(0)
-    for (const action of queued) {
-      action(handle)
-    }
+    for (const action of queued) action(handle)
   }, [handleRef, pendingRef, ready, readyRef])
 
   useEffect(() => () => {
@@ -67,71 +62,46 @@ export function useDeferredHandleReplay<THandle>(
   }, [readyRef])
 }
 
-// Stagger mobile background panel `inert` toggles across animation frames so
-// list <-> detail navigation never invalidates rail, sidebar, userBar, and
-// main in one single frame (>50% style recalc blast radius). Starts already
-// settled on cold mount so deep-linked mobile detail routes are inert on frame 0.
-export function useStaggeredMobileInert(isMobileDetail: boolean): {
-  railInert: boolean
-  sidebarInert: boolean
-} {
-  const [state, setState] = useState<{ target: boolean; stage: 0 | 1 | 2 | 3 | 4 }>({
-    target: isMobileDetail,
-    stage: 4,
-  })
-  // Returning to list hides `main` immediately (~0 recalc), so rail+userBar
-  // clear `inert` on frame 0 (stage 3) and sidebar clears on frame 1 (stage 4).
-  // Entering detail on a real mobile viewport (< 640px) starts at stage 0 so
-  // frame 0 paints `main`, frame 1 attaches the virtualizer scroller, and
-  // frame 2 expands rows before rail (frame 3) and sidebar (frame 4) toggle
-  // `inert`; non-mobile viewports settle immediately.
-  if (state.target !== isMobileDetail) {
-    const isNarrowViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 640
-    setState({ target: isMobileDetail, stage: isMobileDetail ? (isNarrowViewport ? 0 : 4) : 3 })
-  }
+// Shared animation-frame stage stepper (0 -> 1 -> ... -> maxStage per scopeKey)
+// used for warm-switch overscan deferral, compact thread-panel ramp-up, inbox
+// deck hydration, and progressive 50KB document block reveal.
+export function useAnimationFrameStage(
+  scopeKey: unknown,
+  maxStage: number,
+  enabled = true,
+  initialSettled = false,
+): { stage: number; settleNow: () => void } {
+  const [state, setState] = useState<{ scopeKey: unknown; stage: number }>(() => ({
+    scopeKey,
+    stage: !enabled || maxStage <= 0 || initialSettled ? maxStage : 0,
+  }))
+  const stage = !enabled || maxStage <= 0
+    ? maxStage
+    : state.scopeKey === scopeKey
+      ? Math.min(state.stage, maxStage)
+      : 0
+
   useEffect(() => {
-    if (state.stage >= 4) return
+    if (stage >= maxStage) return
+    const next = stage + 1
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      queueMicrotask(() => setState({ scopeKey, stage: next }))
+      return
+    }
     const frameId = window.requestAnimationFrame(() => {
-      setState((current) =>
-        current.stage >= 4
-          ? current
-          : { ...current, stage: (current.stage + 1) as 1 | 2 | 3 | 4 },
-      )
+      setState({ scopeKey, stage: next })
     })
     return () => window.cancelAnimationFrame(frameId)
-  }, [state.stage, state.target])
-  return {
-    railInert: state.stage >= 3 ? state.target : !state.target,
-    sidebarInert: state.stage >= 4 ? state.target : !state.target,
-  }
+  }, [maxStage, scopeKey, stage])
+
+  const settleNow = useCallback(() => {
+    setState({ scopeKey, stage: maxStage })
+  }, [maxStage, scopeKey])
+
+  return { stage, settleNow }
 }
 
-// Defer offscreen overscan rows by one animation frame after a warm scope
-// switch (or warm mobile remount when `deferInitial` is true), keeping 100% of
-// visible viewport rows painted on frame 0 and full overscan from frame 1 onward.
-export function useWarmSwitchDeferredOverscan(scopeKey: string, deferFrames: 0 | 1 | 2 = 0): boolean {
-  const [settledScope, setSettledScope] = useState<string | null>(() => (deferFrames > 0 ? null : scopeKey))
-  const overscanReady = settledScope === scopeKey
-  useEffect(() => {
-    if (overscanReady) return
-    let secondFrameId: number | null = null
-    const firstFrameId = window.requestAnimationFrame(() => {
-      if (deferFrames < 2) { setSettledScope(scopeKey); return }
-      secondFrameId = window.requestAnimationFrame(() => {
-        secondFrameId = null
-        setSettledScope(scopeKey)
-      })
-    })
-    return () => {
-      window.cancelAnimationFrame(firstFrameId)
-      if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
-    }
-  }, [deferFrames, overscanReady, scopeKey])
-  return overscanReady
-}
-
-// Progressively hydrate below-the-fold list rows in small animation-frame
-// chunks so Spotlight open and fuzzy-filter keystrokes stay under 25% recalc.
+// Progressively hydrate below-the-fold Spotlight rows across animation frames.
 export function useProgressiveRenderLimit(
   query: string,
   totalCount: number,
@@ -150,8 +120,7 @@ export function useProgressiveRenderLimit(
     const frameId = window.requestAnimationFrame(() => {
       setState((current) => {
         const currentLimit = current.query === query ? current.limit : initialLimit
-        if (currentLimit >= target) return current
-        return { query, limit: Math.min(target, currentLimit + step) }
+        return currentLimit >= target ? current : { query, limit: Math.min(target, currentLimit + step) }
       })
     })
     return () => window.cancelAnimationFrame(frameId)
@@ -164,14 +133,10 @@ export function useProgressiveRenderLimit(
   return { effectiveLimit, expandBy }
 }
 
-// Invoke a cleanup/reset callback whenever a stable scope key changes while
-// keeping the component tree mounted across warm channel switches.
 export function useOnScopeChange(scopeKey: string, onReset: () => void) {
   const prevScopeRef = useRef(scopeKey)
   const onResetRef = useRef(onReset)
-  useLayoutEffect(() => {
-    onResetRef.current = onReset
-  }, [onReset])
+  useLayoutEffect(() => { onResetRef.current = onReset }, [onReset])
   useLayoutEffect(() => {
     if (prevScopeRef.current === scopeKey) return
     prevScopeRef.current = scopeKey
@@ -179,36 +144,7 @@ export function useOnScopeChange(scopeKey: string, onReset: () => void) {
   }, [scopeKey])
 }
 
-// Keep compact virtualizers (such as side thread panels) bounded to a small
-// anchor window on frame 0 and step upward across two animation frames (2 -> 6
-// -> full viewport + overscan) so neither frame 0 nor frame 1 spikes recalc.
-const COMPACT_INITIAL_STEPS = [2, 6] as const
-
-export function useCompactInitialWindow(enabled: boolean, scopeKey: string): number | null {
-  const [state, setState] = useState<{ scopeKey: string; step: number }>({
-    scopeKey,
-    step: enabled ? 0 : COMPACT_INITIAL_STEPS.length,
-  })
-  const step = !enabled ? COMPACT_INITIAL_STEPS.length : state.scopeKey === scopeKey ? state.step : 0
-  const limit = step < COMPACT_INITIAL_STEPS.length ? COMPACT_INITIAL_STEPS[step]! : null
-  useEffect(() => {
-    if (limit === null) return
-    const frameId = window.requestAnimationFrame(() => {
-      setState((current) => ({
-        scopeKey,
-        step: current.scopeKey === scopeKey ? current.step + 1 : 1,
-      }))
-    })
-    return () => window.cancelAnimationFrame(frameId)
-  }, [limit, scopeKey])
-  return limit
-}
-
-// Scroll a progressively materialized option into view on the next frame when
-// keyboard navigation wraps past the initially rendered window.
-export function useDeferredOptionScroll(
-  optionNodesRef: RefObject<Map<string, HTMLElement>>,
-) {
+export function useDeferredOptionScroll(optionNodesRef: RefObject<Map<string, HTMLElement>>) {
   const frameRef = useRef<number | null>(null)
   useEffect(() => () => {
     if (frameRef.current !== null) {
@@ -235,18 +171,29 @@ export function useDeferredOptionScroll(
 
 export const InboxDeckStaggerContext = createContext(false)
 
-// Advance a mount stage 0 -> 1 -> ... -> maxStage across animation frames so
-// floating popovers can position on frame 0 with a minimal shell before
-// hydrating heavy message lists and background deck cards.
-export function useStaggeredMountStage(enabled: boolean, maxStage: number): number {
-  const [stage, setStage] = useState(enabled ? 0 : maxStage)
-  const effectiveStage = enabled ? stage : maxStage
+// Stagger mobile background rail/sidebar `inert` + `aria-hidden` in lockstep
+// across frames on narrow viewports so list <-> detail never invalidates rail,
+// sidebar, and main in one frame, while avoiding rapid-toggle flicker.
+export function useStaggeredMobileBackground(isMobileDetail: boolean): {
+  railHidden: boolean
+  sidebarHidden: boolean
+} {
+  const [state, setState] = useState({ rail: isMobileDetail, sidebar: isMobileDetail })
+  const isNarrow = typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(max-width: 639px)").matches
   useEffect(() => {
-    if (!enabled || stage >= maxStage) return
+    if (!isNarrow || (state.rail === isMobileDetail && state.sidebar === isMobileDetail)) return
     const frameId = window.requestAnimationFrame(() => {
-      setStage((current) => (current >= maxStage ? current : current + 1))
+      setState((cur) => {
+        if (cur.rail !== isMobileDetail) return { ...cur, rail: isMobileDetail }
+        if (cur.sidebar !== isMobileDetail) return { ...cur, sidebar: isMobileDetail }
+        return cur
+      })
     })
     return () => window.cancelAnimationFrame(frameId)
-  }, [enabled, maxStage, stage])
-  return effectiveStage
+  }, [isMobileDetail, isNarrow, state.rail, state.sidebar])
+  return isNarrow
+    ? { railHidden: state.rail, sidebarHidden: state.sidebar }
+    : { railHidden: isMobileDetail, sidebarHidden: isMobileDetail }
 }

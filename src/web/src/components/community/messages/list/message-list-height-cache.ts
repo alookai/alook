@@ -214,74 +214,46 @@ export function recordMeasuredItemSize(
 
 function estimateTextHeight(content: string, textColumnWidth: number, fontScale: number): number {
   if (!content) return 0
-  const scaledLineHeight = LINE_HEIGHT_PX * fontScale
-  const scaledCodeLineHeight = CODE_LINE_HEIGHT_PX * fontScale
-  const scaledQuoteLineHeight = BLOCKQUOTE_LINE_HEIGHT_PX * fontScale
-  const charsPerLine = Math.max(20, Math.floor(textColumnWidth / (7.5 * fontScale)))
-  const listCharsPerLine = Math.max(18, Math.floor(Math.max(160, textColumnWidth - 24) / (7.5 * fontScale)))
-  const quoteCharsPerLine = Math.max(20, Math.floor(Math.max(160, textColumnWidth - 24) / (6.8 * fontScale)))
-  const lines = content.split("\n")
+  const scaledLine = LINE_HEIGHT_PX * fontScale
+  const scaledCode = CODE_LINE_HEIGHT_PX * fontScale
+  const scaledQuote = BLOCKQUOTE_LINE_HEIGHT_PX * fontScale
+  const chars = Math.max(20, Math.floor(textColumnWidth / (7.5 * fontScale)))
+  const listChars = Math.max(18, Math.floor(Math.max(160, textColumnWidth - 24) / (7.5 * fontScale)))
+  const quoteChars = Math.max(20, Math.floor(Math.max(160, textColumnWidth - 24) / (6.8 * fontScale)))
   let height = 0
-  let inCodeBlock = false
-  let inList = false
-  let inBlockquote = false
-  let listItemsInRun = 0
+  let mode: "text" | "code" | "list" | "quote" = "text"
   let hasPriorBlock = false
-  for (const line of lines) {
+  for (const line of content.split("\n")) {
     const trimmed = line.trimStart()
     if (trimmed.startsWith("```")) {
-      if (!inCodeBlock) {
-        inList = false
-        inBlockquote = false
+      if (mode !== "code") {
         height += CODE_BLOCK_OVERHEAD_PX
         hasPriorBlock = true
+        mode = "code"
+      } else {
+        mode = "text"
       }
-      inCodeBlock = !inCodeBlock
       continue
     }
-    if (inCodeBlock) {
-      // Streamdown code blocks scroll horizontally (`overflow-x: auto; width: max-content`).
-      height += scaledCodeLineHeight
-      continue
-    }
-    if (line.length === 0) {
-      inList = false
-      inBlockquote = false
-      height += BLOCK_GAP_PX
-      continue
-    }
+    if (mode === "code") { height += scaledCode; continue }
+    if (line.length === 0) { mode = "text"; height += BLOCK_GAP_PX; continue }
     const listMatch = /^(?:[-*+]|\d+\.)\s+(.*)$/.exec(trimmed)
     if (listMatch) {
-      inBlockquote = false
-      if (!inList) {
-        if (hasPriorBlock) height += BLOCK_GAP_PX
-        height += LIST_OVERHEAD_PX
-        inList = true
-        listItemsInRun = 0
-      } else if (listItemsInRun > 0) {
-        height += LIST_ITEM_GAP_PX
-      }
-      listItemsInRun += 1
-      const itemText = listMatch[1] ?? ""
-      height += Math.max(1, Math.ceil(itemText.length / listCharsPerLine)) * scaledLineHeight
+      height += mode === "list" ? LIST_ITEM_GAP_PX : (hasPriorBlock ? BLOCK_GAP_PX : 0) + LIST_OVERHEAD_PX
+      mode = "list"
+      height += Math.max(1, Math.ceil((listMatch[1]?.length ?? 0) / listChars)) * scaledLine
       hasPriorBlock = true
       continue
     }
     if (trimmed.startsWith(">")) {
-      inList = false
-      if (!inBlockquote) {
-        if (hasPriorBlock) height += BLOCK_GAP_PX
-        height += BLOCKQUOTE_OVERHEAD_PX
-        inBlockquote = true
-      }
-      const quoteText = trimmed.slice(1).trimStart()
-      height += Math.max(1, Math.ceil(quoteText.length / quoteCharsPerLine)) * scaledQuoteLineHeight
+      if (mode !== "quote") height += (hasPriorBlock ? BLOCK_GAP_PX : 0) + BLOCKQUOTE_OVERHEAD_PX
+      mode = "quote"
+      height += Math.max(1, Math.ceil(trimmed.slice(1).trimStart().length / quoteChars)) * scaledQuote
       hasPriorBlock = true
       continue
     }
-    inList = false
-    inBlockquote = false
-    height += Math.max(1, Math.ceil(line.length / charsPerLine)) * scaledLineHeight
+    mode = "text"
+    height += Math.max(1, Math.ceil(line.length / chars)) * scaledLine
     hasPriorBlock = true
   }
   return height

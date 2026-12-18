@@ -42,14 +42,28 @@ describe("actual application view intent", () => {
     expect(() => original.assert()).toThrow(expect.objectContaining({ name: "AbortError" }))
   })
 
-  it("Strict replay replaces its aborted controller and leaves only the current capture usable", () => {
-    const view = render(<React.StrictMode><App /></React.StrictMode>)
+  it("Strict replay replaces its aborted controller and publishes a fresh render-time source.signal", () => {
+    const renderedSignals: AbortSignal[] = []
+    function RenderSignalProbe() {
+      const current = useApplicationViewSource("strict-signal")
+      renderedSignals.push(current.signal)
+      useLayoutEffect(() => { source = current; captures.push(current.capture()) }, [current])
+      return null
+    }
+    const view = render(
+      <React.StrictMode>
+        <ApplicationOwnerProvider owner={owner}><RenderSignalProbe /></ApplicationOwnerProvider>
+      </React.StrictMode>,
+    )
     expect(captures.length).toBeGreaterThanOrEqual(2)
     const first = captures[0]!
     const current = source.capture()
+    const latestRenderSignal = renderedSignals.at(-1)!
     expect(first.signal.aborted).toBe(true)
     expect(() => first.assert()).toThrow(expect.objectContaining({ name: "AbortError" }))
-    expect(current.signal.aborted).toBe(false)
+    expect(latestRenderSignal.aborted).toBe(false)
+    expect(latestRenderSignal).toBe(source.signal)
+    expect(source.signal).toBe(current.signal)
     expect(() => current.assert()).not.toThrow()
     view.unmount()
     expect(current.signal.aborted).toBe(true)

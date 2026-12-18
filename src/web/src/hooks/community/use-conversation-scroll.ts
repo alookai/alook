@@ -19,27 +19,15 @@ import {
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
   isInteractiveScrollTarget, measureMessageRow, resolveAnchorBounds, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
-  type NewDividerVisibility, type PositionOutcome, type ReadingAnchor, type ReconcileTrigger,
+  type ConversationScrollInput, type NewDividerVisibility, type PositionOutcome, type ReadingAnchor, type ReconcileTrigger,
+  type ResolvedConversationScrollProps, type ScrollBridgeControl,
   type ScrollGeometrySnapshot, type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
-  type SyncedLayoutSnapshot, type VirtualizerItemBounds, type VirtualizerScrollBridge,
+  type SyncedLayoutSnapshot, type VirtualizerScrollBridge,
 } from "./use-conversation-scroll-geometry"
 
 export {
   findMessageIndex, findMountScrollTargetIndex, measureMessageRow,
-  type NewDividerVisibility, type ScrollIndicatorState, type ScrollIndicatorStore, type VirtualizerScrollBridge,
-}
-
-export type ScrollBridgeControl = {
-  writeFencedScrollTop: (top: number, behavior?: ScrollBehavior) => void
-  getMode: () => ScrollState["mode"]
-  getAnchorKey: () => string | null
-  getAnchorId: () => string | null
-  getJumpTargetKey: () => string | null
-  notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
-  shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
-  getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
-  isInitialTailPending?: () => boolean
-  onBeforeVirtualizerScroll?: () => void
+  type NewDividerVisibility, type ScrollBridgeControl, type ScrollIndicatorState, type ScrollIndicatorStore, type VirtualizerScrollBridge,
 }
 
 function leadingStateOf(items: FlatItem[]): "hidden" | "loading" | "hero" | null {
@@ -55,60 +43,7 @@ const SMOOTH_HARD_DEADLINE_MS = 1500
 const PROGRAMMATIC_FENCE_TOLERANCE_PX = 2
 const MAX_JUMP_PASSES = 6
 
-type ConversationScrollInput = {
-  items: FlatItem[]
-  messageRows?: object
-  scopeKey?: string
-  newDividerBefore?: string
-  newDividerSeq?: number
-  initialScrollReady: boolean
-  preserveInitialPresentation?: boolean
-  positionDataState?: MessagePositionState
-  targetPositionDataState?: MessagePositionState
-  messageWindow?: object
-  active?: boolean
-  positioningActive?: boolean
-  scrollToMessageId?: string | null
-  initialPositionMessageId?: string | null
-  positionEntry?: object | null
-  positionScope?: ConversationListScope
-  onScrollTargetPositioned?: (id: string) => void
-  onScrollTargetCancelled?: (id: string) => void
-  hasMoreOlder?: boolean
-  hasMoreNewer?: boolean
-  isFetchingOlder?: boolean
-  isFetchingNewer?: boolean
-  presentVersion?: number
-  presentRequest?: MessageRequest | null
-  presentPending?: boolean
-  onJumpToPresent?: () => MessageRequest | void
-  localSubmitVersion?: number
-  tailPaddingEnd?: number
-  viewportInsetEnd?: number
-  onInitialPositionSettled?: (outcome: PositionOutcome) => void
-  onUserTakeover?: () => void
-  newBoundaryOwner?: object
-  onNewBoundaryReached?: (boundary: { id: string; entry: object | null | undefined; owner: object | undefined; epoch: number }) => void
-  onReadingMessage?: (messageId: string) => void
-  onReadingRange?: (topMessageId: string, bottomMessageId?: string) => void
-  virtualizerBridge?: VirtualizerScrollBridge
-}
-
-type ResolvedProps = ConversationScrollInput & {
-  messageRows: object
-  dataState: MessagePositionState
-  targetDataState: MessagePositionState
-  preserveInitialPresentation: boolean
-  active: boolean
-  visible: boolean
-  entryChanged: boolean
-  hasMoreNewer: boolean
-  isFetchingOlder: boolean
-  isFetchingNewer: boolean
-  presentPending: boolean
-  tailPaddingEnd: number
-  viewportInsetEnd: number
-}
+type ResolvedProps = ResolvedConversationScrollProps
 
 type ActiveDrag = { startY: number; interactive: boolean; draggedUp: boolean; draggedDown: boolean }
 type GeometrySnapshot = ScrollGeometrySnapshot
@@ -517,12 +452,19 @@ function createScrollEngine(
         if (useSmooth) {
           const resized = trigger === "viewport-resize" || trigger === "footer-resize"
           if (!writeFence?.smooth || resized || Math.abs(writeFence.top - top) > 1) {
-            state.deadlineAt = performance.now() + SMOOTH_HARD_DEADLINE_MS; writeScrollTop(top, true); armSmoothSnap(epoch, state.deadlineAt)
+            state.deadlineAt = performance.now() + SMOOTH_HARD_DEADLINE_MS
+            writeScrollTop(top, true)
+            armSmoothSnap(epoch, state.deadlineAt)
           }
-        } else writeScrollTop(top, false)
+        } else {
+          writeScrollTop(top, false)
+        }
       }
       if (Math.abs(root.scrollTop - top) > 1) {
-        if (useSmooth && smoothSnapTimer === null) { state.deadlineAt ??= performance.now() + SMOOTH_HARD_DEADLINE_MS; armSmoothSnap(epoch, state.deadlineAt) }
+        if (useSmooth && smoothSnapTimer === null) {
+          state.deadlineAt ??= performance.now() + SMOOTH_HARD_DEADLINE_MS
+          armSmoothSnap(epoch, state.deadlineAt)
+        }
         return false
       }
       if (estimated || snappedFromSmooth) {
@@ -530,7 +472,10 @@ function createScrollEngine(
         else props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
         if (snappedFromSmooth) state = { ...state, behavior: "auto" }
         jumpPassCount += 1
-        if (jumpPassCount < MAX_JUMP_PASSES) { scheduleFrame(); return false }
+        if (jumpPassCount < MAX_JUMP_PASSES) {
+          scheduleFrame()
+          return false
+        }
       }
       if (writeFence?.smooth || Math.abs(root.scrollTop - top) > 0.5) writeScrollTop(top, false)
       clearSmoothSnapTimer()
@@ -740,7 +685,11 @@ function createScrollEngine(
       if (!root) return
       const geo = readGeometry(root)
       if (geo.clientHeight <= 0 || geo.clientWidth <= 0) return
-      if (isUpwardScrollAwayFromTail(root, lastGeometry, geo)) { detach(true, "user"); snapshotGeometry(root, geo); return }
+      if (isUpwardScrollAwayFromTail(root, lastGeometry, geo)) {
+        detach(true, "user")
+        snapshotGeometry(root, geo)
+        return
+      }
       const target = Math.max(0, Math.max(0, geo.scrollHeight - geo.clientHeight) - state.tailOffsetPx)
       if (Math.abs(geo.scrollTop - target) > 0.5) writeScrollTopToRoot(root, target, false, true, geo)
       else snapshotGeometry(root, geo)
@@ -1129,7 +1078,10 @@ function createScrollEngine(
       }
       let scrollHandledInPrePass = false
       const onScroll = () => {
-        if (scrollHandledInPrePass) { scrollHandledInPrePass = false; return }
+        if (scrollHandledInPrePass) {
+          scrollHandledInPrePass = false
+          return
+        }
         readingAnchorRetryCount = 0
         if (!props.visible) return
         const geo = readGeometry(root)
@@ -1256,7 +1208,9 @@ function createScrollEngine(
 
       activePreScroll = () => {
         if (!alive || !root.isConnected || state.mode !== "detached") return
-        scrollHandledInPrePass = false; onScroll(); scrollHandledInPrePass = true
+        scrollHandledInPrePass = false
+        onScroll()
+        scrollHandledInPrePass = true
         queueMicrotask(() => { scrollHandledInPrePass = false })
       }
       const ac = new AbortController()
@@ -1291,10 +1245,24 @@ function createScrollEngine(
         }
       }
       const queueFooter = () => { if (footerQueued) return; footerQueued = true; queueMicrotask(() => { footerQueued = false; syncFooter() }) }
-      const footerMo = footer && typeof MutationObserver !== "undefined" ? new MutationObserver((records) => { if (!attachFooter() && (records.some((r) => r.type === "attributes") || footer.contains(root.ownerDocument.activeElement))) queueFooter() }) : null
+      const footerMo = footer && typeof MutationObserver !== "undefined"
+        ? new MutationObserver((records) => {
+            if (attachFooter()) return
+            const shouldQueue = records.some((record) =>
+              record.type === "attributes"
+              || !(record.target instanceof HTMLElement && record.target.isContentEditable),
+            ) || footer.contains(root.ownerDocument.activeElement)
+            if (shouldQueue) queueFooter()
+          })
+        : null
       const attachFooter = () => {
         if (!footer || !footerMo) return false
-        const obs = (node: Element | null | undefined, opt: MutationObserverInit) => { if (!node || observedFooter.has(node)) return false; observedFooter.add(node); footerMo.observe(node, opt); return true }
+        const obs = (node: Element | null | undefined, opt: MutationObserverInit) => {
+          if (!node || observedFooter.has(node)) return false
+          observedFooter.add(node)
+          footerMo.observe(node, opt)
+          return true
+        }
         obs(footer, { attributes: true, attributeFilter: [FOOTER_SELECTION_ACTIVE_ATTR], childList: true, subtree: false })
         for (const child of footer.children) {
           const slot = child.getAttribute("data-slot")
@@ -1357,7 +1325,9 @@ function createScrollEngine(
       if (pendingReadReady) scheduleFrame()
 
       return () => {
-        alive = false; activePreScroll = null; scrollHandledInPrePass = false
+        alive = false
+        activePreScroll = null
+        scrollHandledInPrePass = false
         ac.abort()
         ro.disconnect(); mo.disconnect(); footerMo?.disconnect()
         activeTouch = null; activePointers.clear(); clearSmoothSnapTimer(); cancelScrollBookkeeping()

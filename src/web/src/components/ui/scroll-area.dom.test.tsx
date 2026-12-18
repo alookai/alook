@@ -613,4 +613,92 @@ describe("ScrollArea", () => {
       globalThis.cancelAnimationFrame = origCancelRaf
     }
   })
+
+  it("reveals horizontal scrollbar on overflowing children, honors padded viewports, and tracks programmatic scrollTop updates", async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: [] }
+        observers.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      disconnect() {}
+      unobserve() {}
+    })
+
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-50">
+        <ScrollAreaViewport data-testid="geom-viewport" className="py-4">
+          <ScrollAreaContent data-testid="geom-content">
+            <pre>Wide overflowing table / code block</pre>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar orientation="vertical" />
+        <ScrollBar orientation="horizontal" />
+      </ScrollAreaRoot>,
+    )
+
+    const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+    const viewport = view.getByTestId("geom-viewport")
+    const content = view.getByTestId("geom-content")
+    let scrollHeight = 600
+    let scrollTop = 0
+    // Padded viewport: clientHeight (232) > contentRect.height (200).
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 232 })
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: () => scrollHeight })
+    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
+    // Child overflows horizontally (scrollWidth=500) even though ScrollAreaContent borderBoxSize === 200.
+    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 500 })
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v },
+    })
+
+    const vpObs = observers.find((e) => e.targets.includes(viewport))!
+    const contentObs = observers.find((e) => e.targets.includes(content))!
+    const flush = async () => {
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+
+    // Deliver realistic ResizeObserver entries with padded contentRect and content borderBox === viewport width.
+    vpObs.callback([{ contentRect: { width: 200, height: 200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    contentObs.callback([{
+      contentRect: { width: 200, height: 600 },
+      borderBoxSize: [{ inlineSize: 200, blockSize: 600 }],
+    } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    await flush()
+
+    // (a) Horizontal scrollbar + overflow edge must mount despite content borderBoxSize === clientWidth.
+    const hBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]')
+    const vBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]')
+    expect(hBar).not.toBeNull()
+    expect(vBar).not.toBeNull()
+    expect(root).toHaveAttribute("data-overflow-x-end")
+    expect(root).toHaveAttribute("data-overflow-y-end")
+
+    // (b) Vertical thumb height must use padded clientHeight (232 / 600 * 232 = 90px), NOT contentRect (200).
+    Object.defineProperty(vBar!, "offsetHeight", { configurable: true, value: 232 })
+    const vThumb = vBar!.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+    const vBarObs = observers.find((e) => e.targets.includes(vBar!))!
+    vBarObs.callback([], {} as ResizeObserver)
+    await flush()
+    expect(vThumb.style.height).toBe("90px")
+
+    // (c) Programmatic scrollTop jump + content shrink without a scroll event updates thumb & edges.
+    scrollTop = 168
+    scrollHeight = 400
+    contentObs.callback([{
+      contentRect: { width: 200, height: 400 },
+      borderBoxSize: [{ inlineSize: 200, blockSize: 400 }],
+    } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    await flush()
+    expect(root).toHaveAttribute("data-overflow-y-start")
+    expect(root).not.toHaveAttribute("data-overflow-y-end")
+    expect(vThumb.style.transform).not.toBe("translate3d(0,0px,0)")
+  })
 })

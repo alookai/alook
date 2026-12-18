@@ -103,16 +103,19 @@ type ChannelRouteProps = {
 export function ChannelRoute(props: ChannelRouteProps) {
   const { breakpoint } = useCommunityRouteFrame()
   const [mobileInitialId, setMobileInitialId] = useState<string | null>(() => (breakpoint === "mobile" ? props.channelId : null))
-  if (breakpoint === "mobile" && mobileInitialId === null) setMobileInitialId(props.channelId)
+  const enteringMobile = breakpoint === "mobile" && mobileInitialId === null
+  if (enteringMobile) setMobileInitialId(props.channelId)
   const isMobileRoute = mobileInitialId !== null || breakpoint === "mobile"
   const initialId = mobileInitialId ?? props.channelId
   const identity = useRouteChannelProjection(props.channelId)
   const parentId = identity?.parentChannelId
   const [retained, setRetained] = useState({ current: props.channelId, previous: null as string | null })
-  if (isMobileRoute && retained.current !== props.channelId) {
+  if (enteringMobile && (retained.current !== props.channelId || retained.previous !== null)) {
+    setRetained({ current: props.channelId, previous: null })
+  } else if (isMobileRoute && retained.current !== props.channelId) {
     setRetained({ current: props.channelId, previous: retained.current })
   }
-  const previous = isMobileRoute
+  const previous = isMobileRoute && !enteringMobile
     ? (retained.current !== props.channelId ? retained.current : retained.previous)
     : null
   const backgroundId = isMobileRoute ? parentId ?? (identity === undefined ? previous : null) : null

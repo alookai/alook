@@ -9,6 +9,15 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { runWorkAccountResetHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import type { QueryClient } from "@tanstack/react-query"
 
+const accountCacheResetHooks = new Set<() => void>()
+
+export function registerAccountCacheResetHook(hook: () => void): () => void {
+  accountCacheResetHooks.add(hook)
+  return () => {
+    accountCacheResetHooks.delete(hook)
+  }
+}
+
 export function retireCommunityAccount(
   registry: CommunityDbRegistry,
   options?: { clearLocalStorage?: boolean; clearAttachmentSessions?: boolean },
@@ -18,6 +27,7 @@ export function retireCommunityAccount(
   if (options?.clearLocalStorage ?? true) clearAccountLocalStorage(registry.accountId)
   registry.runtime.transport.send = null
   runWorkAccountResetHooks(registry.queryClient)
+  for (const hook of accountCacheResetHooks) hook()
   void registry.queryClient.cancelQueries()
   registry.queryClient.clear()
 }
