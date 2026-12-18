@@ -87,6 +87,14 @@ describe("blog-reading.css table layout contract", () => {
     extractScopeBody(css, "@scope (.blog-prose) to ([data-guide-demo], [data-blog-callout])"),
   )
 
+  it("applies sticky-header scroll offset to headings and empty preserved anchors", () => {
+    const headingDecls = mergedDeclarationsFor(rules, ":scope :where(h2, h3, h4, h5, h6)")
+    const anchorDecls = mergedDeclarationsFor(rules, ":scope :where(span, a)[id]:empty")
+    expect(headingDecls.get("scroll-margin-top")).toBe("5rem")
+    expect(anchorDecls.get("display")).toBe("block")
+    expect(anchorDecls.get("scroll-margin-top")).toBe("5rem")
+  })
+
   it("wraps table headers at word boundaries instead of forcing nowrap overflow", () => {
     const thDecls = mergedDeclarationsFor(rules, ":scope th")
     expect(thDecls.get("white-space")).toBe("normal")

@@ -167,6 +167,35 @@ export function findBlogImageErrors(
   return findImageSourceErrors(sources, slug, publicDir, fileExists, fileSize);
 }
 
+function stripMarkdownCode(content: string): string {
+  return content
+    .replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]{0,3}\1[ \t]*\r?$/gm, "")
+    .replace(/`[^`\n]+`/g, "");
+}
+
+export function findPreservedAnchorErrors(
+  content: string,
+  slug: string
+): BlogAssetError[] {
+  const errors: BlogAssetError[] = [];
+  const stripped = stripMarkdownCode(content);
+  for (const match of stripped.matchAll(/<(span|a)\b(?=[^>]*\bid\s*=\s*["'])([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g)) {
+    const [, tag, attrs, inner] = match;
+    if (tag === "a" && /\bhref\s*=/.test(attrs)) continue;
+    const id = /\bid\s*=\s*["']([^"']*)["']/.exec(attrs)![1];
+    if (!id.trim()) {
+      errors.push(`[post: ${slug}] Preserved <${tag} id=""> anchor must have a non-empty id.`);
+      continue;
+    }
+    if (inner) {
+      errors.push(
+        `[post: ${slug}] Preserved <${tag} id="${id}"> anchor must be empty (<${tag} id="${id}" />) so .blog-prose applies scroll-margin-top.`
+      );
+    }
+  }
+  return errors;
+}
+
 export function collectBlogAssetErrors(
   content: string,
   slug: string,
@@ -177,6 +206,7 @@ export function collectBlogAssetErrors(
 ): BlogAssetError[] {
   return [
     ...findDuplicateMdxH1Errors(content, slug),
+    ...findPreservedAnchorErrors(content, slug),
     ...findBlogImageErrors(content, slug, publicDir, fileExists, metadataImage, fileSize),
   ];
 }
