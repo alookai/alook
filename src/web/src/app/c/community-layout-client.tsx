@@ -94,7 +94,6 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
     key={currentUser.id}
     loadControl={{
       fallback: <CommunityAccountPendingFrame pathname={pathname} />,
-      slowStatusClassName: "translate-y-24",
       wrapStatus: status => <CommunityAccountPendingFrame pathname={pathname}>{status}</CommunityAccountPendingFrame>,
       reload: () => window.location.reload(),
     }}

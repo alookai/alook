@@ -19,6 +19,6 @@ export function overlayLoad(dismiss: () => void, active = true): LoadControl {
   return {
     active,
     dismiss,
-    wrapStatus: (status, failed) => (failed ? <LoadingOverlay dismiss={dismiss}>{status}</LoadingOverlay> : null),
+    wrapStatus: status => <LoadingOverlay dismiss={dismiss}>{status}</LoadingOverlay>,
   }
 }

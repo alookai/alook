@@ -1,14 +1,17 @@
-import { useCallback, useState } from "react"
+import { useCallback, useState, type ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { useChannelTree } from "../channels/sidebar/use-channel-tree"
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.doUnmock("./media/markdown-block-sheets-bundle")
   vi.doUnmock("./message-rich-blocks-bundle")
   vi.doUnmock("../shell/shell-overlays-bundle")
   vi.doUnmock("../shell/quick-switcher-dialog")
+  vi.doUnmock("./emoji-picker-interactive")
+  vi.doUnmock("../social/profile-card")
   vi.doUnmock("sonner")
   vi.doUnmock("../shell/community-me-routes-bundle")
   vi.resetModules()
@@ -324,5 +327,70 @@ describe("Community lazy chunk transient rejection recovery", () => {
     await expect(preloadMarkdownBlockSheets()).resolves.toBeUndefined()
     await expect(preloadMessageContextSheet()).resolves.toBeUndefined()
     await expect(preloadMessageRichBlocks()).resolves.toBeUndefined()
+  })
+
+  it("suppresses Loading and Dismiss overlays during cold chunk load for direct dismiss consumers (EmojiPickerPopover and LazyProfileCard)", async () => {
+    vi.useFakeTimers()
+    const emojiPending = Promise.withResolvers<{ default: () => ReactNode }>()
+    const profilePending = Promise.withResolvers<{ ProfileCard: () => ReactNode }>()
+    vi.doMock("./emoji-picker-interactive", () => emojiPending.promise)
+    vi.doMock("../social/profile-card", () => profilePending.promise)
+
+    const { EmojiPickerPopover } = await import("./emoji-picker")
+    const { LazyProfileCard } = await import("../social/profile-card-lazy")
+    const closeEmoji = vi.fn()
+    const closeProfile = vi.fn()
+
+    const profileView = render(
+      <LazyProfileCard
+        loadControl={{ dismiss: closeProfile }}
+        data={{ userId: "u1", name: "Alice" } as never}
+        x={0}
+        y={0}
+        bp="desktop"
+        onClose={closeProfile}
+      />,
+    )
+    expect(profileView.container).toBeEmptyDOMElement()
+    expect(screen.queryByText("Loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(profileView.container).toBeEmptyDOMElement()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await act(async () => {
+      profilePending.reject(new Error("profile chunk failed"))
+      await Promise.resolve()
+    })
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load")
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(closeProfile).toHaveBeenCalledOnce()
+    profileView.unmount()
+
+    const emojiView = render(
+      <EmojiPickerPopover open onOpenChange={closeEmoji} onPick={vi.fn()}>
+        <button type="button">Open emoji</button>
+      </EmojiPickerPopover>,
+    )
+    expect(screen.getByRole("status", { name: "Loading emoji" })).toBeInTheDocument()
+    expect(screen.queryByText("Loading…")).toBeNull()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(screen.getByRole("status", { name: "Loading emoji" })).toBeInTheDocument()
+    expect(screen.queryByText("Still loading…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+
+    await act(async () => {
+      emojiPending.reject(new Error("emoji chunk failed"))
+      await Promise.resolve()
+    })
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load emoji.")
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(closeEmoji).toHaveBeenCalledWith(false)
+    emojiView.unmount()
   })
 })
