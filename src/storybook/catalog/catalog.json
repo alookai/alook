@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 454,
+    "composition": 452,
     "environment": 25,
-    "direct": 202,
+    "direct": 203,
     "nonvisual": 32
   },
   "entries": [
@@ -2949,12 +2949,9 @@
         "ChannelRouteFrame",
         "ChannelRouteLayer",
         "ChannelTargetPane",
-        "DeferredSplitParentMount",
         "ForumSurfaceFallback",
         "LazyForumChannelSurface",
-        "LazyThreadSplitParentSurface",
-        "QualifiedThreadSurface",
-        "SplitParentChannelGuard"
+        "QualifiedThreadSurface"
       ],
       "kind": "composition",
       "examples": [
@@ -3106,7 +3103,6 @@
       "source": "src/web/src/components/community/channels/dm/dm-route.tsx",
       "application": "Web",
       "candidates": [
-        "DeferredGroupDmParent",
         "DmRoute",
         "GroupDmThreadPane"
       ],
@@ -3565,53 +3561,6 @@
         {
           "story": "web-business-conversation-surfaces--thread",
           "region": "Original child-channel surface and opener"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/thread-panel-actions.tsx",
-      "application": "Web",
-      "candidates": [
-        "ThreadPanelActions",
-        "ThreadPanelActionsFrame"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-threads-and-panels--parallel-threads",
-          "region": "Fullscreen/close Action callbacks in actual thread action frame"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/thread-split-parent-surface.tsx",
-      "application": "Web",
-      "candidates": [
-        "ThreadSplitParentSurface"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-community-shell--server-thread",
-          "region": "Original parent surface in desktop thread split; inspect at wide width"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/thread-split-view.tsx",
-      "application": "Web",
-      "candidates": [
-        "ThreadSplitPanelGroup",
-        "ThreadSplitView"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-threads-and-panels--parallel-threads",
-          "region": "Resizable parent/thread surfaces; resolving-parent variant"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -4620,6 +4569,8 @@
         "MarkdownMermaidBlock",
         "MarkdownTableBlock",
         "MermaidFullscreenCanvas",
+        "MermaidPaneView",
+        "MermaidZoomCanvas",
         "MessageMarkdownContext",
         "MessageMarkdownPluginsProvider"
       ],
@@ -4738,6 +4689,7 @@
         "FileAttachmentCard",
         "Icon",
         "LazyVideoAttachmentBlock",
+        "PanePreview",
         "VideoAttachmentFallback"
       ],
       "kind": "composition",
@@ -4820,6 +4772,7 @@
       "application": "Web",
       "candidates": [
         "HtmlAttachmentPreview",
+        "HtmlPaneDocument",
         "HtmlPreviewDocument",
         "HtmlPreviewFullscreenFrame"
       ],
@@ -5053,7 +5006,8 @@
       "source": "src/web/src/components/community/messages/message-context-sheet-lazy.tsx",
       "application": "Web",
       "candidates": [
-        "LazyMessageContextSheet"
+        "LazyMessageContextSheet",
+        "MessageContextPaneBody"
       ],
       "kind": "composition",
       "examples": [
@@ -5581,7 +5535,8 @@
       "source": "src/web/src/components/community/pages/alook-slides-sheet-body.tsx",
       "application": "Web",
       "candidates": [
-        "AlookSlidesSheetSurface"
+        "AlookSlidesSheetSurface",
+        "SideTag"
       ],
       "kind": "composition",
       "examples": [
@@ -6423,6 +6378,50 @@
       "reason": "The authored story directly mounts DesktopOnboardingDialog across all four view states. Runtime verification is tracked separately."
     },
     {
+      "source": "src/web/src/components/community/shell/desktop-tabs/desktop-chat-pane.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopChatPane",
+        "DesktopPaneTabs",
+        "ForwardedPane",
+        "Icon",
+        "LazyForwardedSheet",
+        "PaneItemHost"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-desktop-home--home-and-tabs",
+          "region": "Desktop Home workspace hosting a persistent DesktopChatPane alongside the left channel sidebar"
+        },
+        {
+          "story": "web-business-desktop-home--focused-chat-with-side-pane",
+          "region": "Focused tab pure-chat canvas with frameless rounded DesktopChatPane side panel and DesktopPaneTabs strip"
+        }
+      ],
+      "reason": "The authored Desktop Home stories mount DesktopChatPane and DesktopPaneTabs directly in Home and Focused Tab modes."
+    },
+    {
+      "source": "src/web/src/components/community/shell/desktop-tabs/desktop-pane-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "Embedded",
+        "Sheet",
+        "SheetContent",
+        "SheetDescription",
+        "SheetResizeHandle",
+        "SheetTitle"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-desktop-home--focused-chat-with-side-pane",
+          "region": "Embedded resource sheets rendered inside DesktopChatPane via DesktopPaneSheet without duplicate sheet chrome"
+        }
+      ],
+      "reason": "DesktopPaneSheet adapts resource sheets (Doc/Code/Table/Attachment/Forwarded) for embedded rendering inside DesktopChatPane."
+    },
+    {
       "source": "src/web/src/components/community/shell/desktop-tabs/desktop-tab-bar.tsx",
       "application": "Web",
       "candidates": [
@@ -6457,6 +6456,7 @@
       "source": "src/web/src/components/community/shell/desktop-tabs/desktop-tab-item.tsx",
       "application": "Web",
       "candidates": [
+        "DesktopHomeTab",
         "DesktopTabItem",
         "TabKindIcon",
         "TabStatusIndicator"
@@ -7106,6 +7106,7 @@
       "source": "src/web/src/components/community/shell/shell-frame-view.tsx",
       "application": "Web",
       "candidates": [
+        "DesktopDestination",
         "DmRouteSlot",
         "LazyDmRoute",
         "ShellFrameView"
@@ -12357,6 +12358,24 @@
       "source": "src/storybook/stories/business/decision-card.stories.tsx"
     },
     {
+      "id": "web-business-desktop-home--home-and-tabs",
+      "title": "Web/Business/Desktop Home",
+      "name": "Home And Tabs",
+      "source": "src/storybook/stories/business/desktop-home.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-home--focused-chat-with-side-pane",
+      "title": "Web/Business/Desktop Home",
+      "name": "Focused Chat With Side Pane",
+      "source": "src/storybook/stories/business/desktop-home.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-home--mobile-no-tab-leakage",
+      "title": "Web/Business/Desktop Home",
+      "name": "Mobile No Tab Leakage",
+      "source": "src/storybook/stories/business/desktop-home.stories.tsx"
+    },
+    {
       "id": "web-business-desktop-onboarding--pick-agent",
       "title": "Web/Business/Desktop Onboarding",
       "name": "Pick Agent",
@@ -13729,18 +13748,6 @@
       "title": "Web/Business/SidebarNarrowPolish",
       "name": "Inbox Dock Trigger Badge States Dark",
       "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
-    },
-    {
-      "id": "web-business-threads-and-panels--parallel-threads",
-      "title": "Web/Business/Threads and panels",
-      "name": "Parallel Threads",
-      "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
-    },
-    {
-      "id": "web-business-threads-and-panels--resolving-parent",
-      "title": "Web/Business/Threads and panels",
-      "name": "Resolving Parent",
-      "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
     },
     {
       "id": "web-business-threads-and-panels--members",

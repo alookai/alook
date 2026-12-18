@@ -34,19 +34,10 @@ import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import { tid } from "@/lib/community/testids"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "./message-header"
-import { ThreadPanelActionsFrame } from "./thread-panel-actions"
 import { useConversationActivity } from "@/contexts/view-activity"
 
-export function ChannelHeaderSkeleton({
-  kind = "text",
-  compactActions = false,
-  layoutPending = false,
-}: {
-  kind?: EntityKind
-  compactActions?: boolean
-  layoutPending?: boolean
-} = {}) {
-  const actionCount = compactActions || kind === "forum" ? 2 : 3
+export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } = {}) {
+  const actionCount = kind === "forum" ? 2 : 3
   return (
     <MessageHeader
       leading={(
@@ -55,7 +46,7 @@ export function ChannelHeaderSkeleton({
           data-slot="loading-mobile-leading"
           data-channel-header-full={kind === "thread" || undefined}
           aria-hidden
-          className={`-ml-3 grid size-11 shrink-0 place-items-center ${kind === "thread" && !compactActions ? "" : "sm:hidden"}`}
+          className={`-ml-3 grid size-11 shrink-0 place-items-center ${kind === "thread" ? "" : "sm:hidden"}`}
         >
           <Skeleton className="size-6 rounded-md" />
         </div>
@@ -63,24 +54,18 @@ export function ChannelHeaderSkeleton({
       identityClassName="gap-2"
       identity={(
         <>
-          <Skeleton data-channel-header-icon className={`size-6 rounded-md ${kind === "thread" ? compactActions ? "ml-1" : "" : "sm:ml-1"}`} />
+          <Skeleton data-channel-header-icon className={`size-6 rounded-md ${kind === "thread" ? "" : "sm:ml-1"}`} />
           <MessageHeaderTitlePlaceholder state="pending" />
         </>
       )}
       actions={(
-        <>
-          {(!compactActions || kind !== "thread") && <span data-channel-header-full className="contents">
-            {Array.from({ length: actionCount }).map((_, index) => (
-              <span key={index} className="grid size-7 shrink-0 place-items-center">
-                <Skeleton className="size-5 rounded-md" />
-              </span>
-            ))}
-          </span>}
-          {kind === "thread" && (compactActions || layoutPending) && <ThreadPanelActionsFrame>
-            <span className="grid size-7 shrink-0 place-items-center"><Skeleton className="size-5 rounded-md" /></span>
-            <span className="grid size-7 shrink-0 place-items-center"><Skeleton className="size-5 rounded-md" /></span>
-          </ThreadPanelActionsFrame>}
-        </>
+        <span data-channel-header-full className="contents">
+          {Array.from({ length: actionCount }).map((_, index) => (
+            <span key={index} className="grid size-7 shrink-0 place-items-center">
+              <Skeleton className="size-5 rounded-md" />
+            </span>
+          ))}
+        </span>
       )}
     />
   )
@@ -96,7 +81,7 @@ export function ChannelHeader({
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
   leadingIcon, badge, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
-  endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
+  titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
 }: {
   channel: string
   titleState?: MessageHeaderTitleState
@@ -129,8 +114,6 @@ export function ChannelHeader({
   mobileBackDisplay?: "viewport" | "always"
   onBack?: () => void
   tools?: { threads?: boolean; pinned?: boolean; members?: boolean }
-  endActions?: ReactNode
-  compactActions?: boolean
 }) {
 
   const tool = (k: Exclude<RightPanel, null>, Icon: LucideIcon, label: string) => (
@@ -231,37 +214,32 @@ export function ChannelHeader({
     </>
   )
   const actions = (
-    <>
-      {!compactActions && (
-        <span data-channel-header-full className="contents">
-          {tools?.members !== false && tool("members", Users, "Member list")}
-          <ChannelNotifDropdown
-            level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
-            onSetLevel={onSetNotifLevel}
-            includeServerDefault={!noServerDefaultNotif}
-            inheritedLevel={inheritedNotifLevel}
-            defaultLabel={defaultNotifLabel}
-            defaultHint={defaultNotifHint}
-          />
-          <ChannelOverflowMenu
-            channel={channel}
-            kind={kind}
-            rightPanel={rightPanel}
-            onToggle={onToggle}
-            showThreads={tools?.threads !== false}
-            showPinned={tools?.pinned !== false}
-            onMobileRename={showMobileRenameInMenu ? () => setRenameOpen(true) : undefined}
-            mobileRenameLabel={renameTitle ?? "Rename"}
-            onLeave={onLeave}
-            showLeave={showLeave}
-            onDissolve={onDissolve}
-            leaveDescription={leaveDescription}
-            leaveDisabledReason={leaveDisabledReason}
-          />
-        </span>
-      )}
-      {endActions}
-    </>
+    <span data-channel-header-full className="contents">
+      {tools?.members !== false && tool("members", Users, "Member list")}
+      <ChannelNotifDropdown
+        level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
+        onSetLevel={onSetNotifLevel}
+        includeServerDefault={!noServerDefaultNotif}
+        inheritedLevel={inheritedNotifLevel}
+        defaultLabel={defaultNotifLabel}
+        defaultHint={defaultNotifHint}
+      />
+      <ChannelOverflowMenu
+        channel={channel}
+        kind={kind}
+        rightPanel={rightPanel}
+        onToggle={onToggle}
+        showThreads={tools?.threads !== false}
+        showPinned={tools?.pinned !== false}
+        onMobileRename={showMobileRenameInMenu ? () => setRenameOpen(true) : undefined}
+        mobileRenameLabel={renameTitle ?? "Rename"}
+        onLeave={onLeave}
+        showLeave={showLeave}
+        onDissolve={onDissolve}
+        leaveDescription={leaveDescription}
+        leaveDisabledReason={leaveDisabledReason}
+      />
+    </span>
   )
   return (
     <MessageHeader

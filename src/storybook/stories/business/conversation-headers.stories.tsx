@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/badge"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
-import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import shipmas from "@/components/brand/shipmas.module.css"
@@ -279,22 +278,15 @@ function ConversationHeadersMatrix({
           />
 
           <HeaderFrame
-            label="4. Thread (split panel) · Read-only + Compact actions + Ultra-long"
+            label="4. Thread · Read-only + Ultra-long"
             mobile={mobile}
             header={(
               <ChannelHeader
                 channel={ULTRA_LONG_THREAD}
                 kind="thread"
                 isReadOnly
-                compactActions
                 rightPanel={null}
                 onToggle={noop}
-                endActions={(
-                  <>
-                    {null}
-                    <ThreadPanelActions onFullscreen={noop} onClose={noop} />
-                  </>
-                )}
               />
             )}
           />

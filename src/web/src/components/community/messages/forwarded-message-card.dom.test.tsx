@@ -1,3 +1,6 @@
+import { DesktopSlotContext, DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { DesktopPaneTabs } from "../shell/desktop-tabs/desktop-chat-pane"
+import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import React, { useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ForwardedMessageEmbed } from "@alook/shared"
@@ -188,6 +191,82 @@ describe("ForwardedMessageCard", () => {
       card: PUBLIC_CHANNEL_CARD,
       onOpenSourceRef,
     })
+  })
+
+  it("renders the chosen forward through the pane host without opening the global preview", async () => {
+    const open = vi.fn<(item: DesktopPaneContent) => void>()
+    const onOpenSourceRef = vi.fn()
+    const view = render(
+      <DesktopPaneContext value={open}>
+        <ForwardedMessageCard messageId="origin" card={PUBLIC_CHANNEL_CARD} onOpenSourceRef={onOpenSourceRef} />
+      </DesktopPaneContext>,
+    )
+    fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
+    expect(mocks.previewForwardedMessages).not.toHaveBeenCalled()
+    const item = open.mock.calls[0]![0]
+    expect(item.key).toBe("message:forwarded:origin")
+    expect(item.icon).toBe("forwarded")
+    const owner = createApplicationOwner("test-forward-pane")
+    try {
+      view.rerender(
+        <ApplicationOwnerProvider owner={owner}>
+          <DesktopPaneTabs items={[item]} active={item.key} select={vi.fn()} close={vi.fn()} guard={() => vi.fn()} />
+        </ApplicationOwnerProvider>,
+      )
+      const sheet = await view.findByTestId(tid.forwardMessagesSheet)
+      expect(within(sheet).getByText("Release notes are ready.")).toBeTruthy()
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
+  })
+
+  it.each([false, true])("focused source preserves the forward unless accepted=%s", accepted => {
+    const owner = createApplicationOwner("test-focused-forward")
+    const close = vi.fn()
+    const openInTab = vi.fn(() => accepted)
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <DesktopTabsActionsContext value={{ openInTab } as unknown as DesktopTabNavigationBridge}>
+          <DesktopSlotContext value="focused">
+            <ForwardedMessagesSheet target={{ card: PUBLIC_CHANNEL_CARD }} open onOpenChange={close} />
+          </DesktopSlotContext>
+        </DesktopTabsActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      fireEvent.click(view.getByRole("button", { name: "#general" }))
+      expect(close).toHaveBeenCalledTimes(accepted ? 1 : 0)
+      expect(openInTab).toHaveBeenCalledExactlyOnceWith("/c/channels/srv-acme/ch-general?seq=42", { activate: true })
+      expect(mocks.navigate).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
+  })
+
+  it("focused source keeps expanded forward images in the original image lightbox instead of the side panel", () => {
+    const owner = createApplicationOwner("test-focused-image")
+    const openPane = vi.fn()
+    const preview = vi.fn()
+    const card = { ...PUBLIC_CHANNEL_CARD, items: [{ ...PUBLIC_CHANNEL_CARD.items[0]!,
+      attachments: [{ id: "img1", filename: "hero.png", contentType: "image/png", size: 2048 }] }] }
+    const attachments: Attachment[] = [{ kind: "image", id: "img1", name: "hero.png", url: "/hero.png", width: 100, height: 80 }]
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <DesktopPaneContext value={openPane}>
+          <ForwardedMessagesSheet target={{ card, attachments }} open onOpenChange={vi.fn()} onPreviewImage={preview} />
+        </DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      fireEvent.click(view.getByTestId(tid.forwardMessagesSheet).querySelector("[data-remote-image-frame] button")!)
+      expect(preview).toHaveBeenCalledOnce()
+      expect(openPane).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
   })
 
   it("navigates across channels through the default ConnectedForwardedSourceLink inside ForwardedMessagesSheet when onOpenSourceRef is omitted", () => {

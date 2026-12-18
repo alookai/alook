@@ -67,9 +67,6 @@ vi.mock("@/hooks/community/use-group-dm-thread-route", () => ({
 vi.mock("@/hooks/community/use-server-panels", () => ({
   useChannelPresence: () => undefined,
 }))
-vi.mock("@/hooks/community/use-thread-split-mode", () => ({
-  useThreadSplitMode: () => ({ modeMarkerRef: { current: null }, mode: "full" }),
-}))
 vi.mock("@/components/community/members/channel-member-view-model", () => ({
   useChannelMemberViewModel: () => ({
     canShowLeaveChannel: false,

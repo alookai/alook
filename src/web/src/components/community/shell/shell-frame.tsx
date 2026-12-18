@@ -9,7 +9,13 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
-import { DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import {
+  DesktopSlotContext,
+  DesktopTabsActionsContext,
+  desktopSlotId,
+  useDesktopHistoryTabId,
+  type DesktopTabNavigationBridge,
+} from "@/contexts/community/desktop-tabs"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider, useShellThemeScope } from "@/lib/theme/theme-scope"
@@ -78,6 +84,12 @@ export function ShellFrame(props: ShellFrameProps) {
   const notificationConsumer = useRef<NativeNotificationConversationConsumer | null>(null)
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
+  const desktopNative = isTauri() && isDesktop()
+  const frameTabId = useDesktopHistoryTabId(desktopNative ? currentUser.id : null)
+  const [registeredBridge, setDesktopTabBridge] = useState<DesktopTabNavigationBridge | null>()
+  const desktopTabBridge = desktopNative && registeredBridge?.accountId === currentUser.id ? registeredBridge : null
+  const slotId = frameTabId && desktopTabBridge?.ownsTab?.(frameTabId, frameHref)
+    ? desktopSlotId(currentUser.id, frameTabId) : null
   const accessEpoch = useCommunityWsStore((state) => state.accessEpoch)
   const breakpoint = useBreakpoint()
   const [committedFrameState, setCommittedFrameState] = useState<CommunityCommittedFrame>(() => ({
@@ -272,8 +284,13 @@ export function ShellFrame(props: ShellFrameProps) {
     applyInboxOpenChange(false)
   }, [applyInboxOpenChange, requestInboxOpen, setInboxOpenRequest])
   const onToggleInboxShortcut = useCallback(() => {
+    if (slotId) {
+      desktopTabBridge?.selectHome?.()
+      applyInboxOpenChange(true)
+      return
+    }
     onUserBarInboxOpenChange(!(userBarExtension.active === "inbox" || inboxOpenRequest !== null))
-  }, [inboxOpenRequest, onUserBarInboxOpenChange, userBarExtension.active])
+  }, [applyInboxOpenChange, desktopTabBridge, inboxOpenRequest, onUserBarInboxOpenChange, slotId, userBarExtension.active])
   useInboxShortcut(true, onToggleInboxShortcut)
   useEffect(() => {
     if (!inboxOpenRequest) return
@@ -433,8 +450,6 @@ export function ShellFrame(props: ShellFrameProps) {
     [breakpoint, committedFrame, navigation, ownerDeleteRouteScope, openInbox],
   )
 
-  const [desktopTabBridge, setDesktopTabBridge] = useState<DesktopTabNavigationBridge | null>(null)
-  const desktopNative = isTauri() && isDesktop()
   const hydratedClient = useHydratedClient()
   const shellScope = useShellThemeScope()
   const scopedThemeActive = hydratedClient
@@ -447,6 +462,7 @@ export function ShellFrame(props: ShellFrameProps) {
     <CommunityRouteContext value={routeContextValue}>
     <MobilePageBackContext value={pageBackRegistry}>
     <DesktopTabsActionsContext value={desktopTabBridge}>
+    <DesktopSlotContext value={slotId}>
     <ThemeScopeProvider scope={scopedThemeActive ? shellScope : null} mountPortalHost={scopedThemeActive}>
     {desktopNative && (
       <div
@@ -455,14 +471,18 @@ export function ShellFrame(props: ShellFrameProps) {
         className={cn(shellScopeDomProps?.className, "contents")}
       >
         <LazyDesktopTabsHost
+          key={currentUser.id}
+          loadControl={{ onFailure: () => setDesktopTabBridge(null) }}
           accountId={currentUser.id}
           frameHref={frameHref}
-          onNavigate={navigation.push}
+          frameTabId={frameTabId}
+          onNavigate={navigation.pushDesktopTab}
           onBridgeChange={setDesktopTabBridge}
         />
       </div>
     )}
     <ShellFrameView
+      awaitingDesktopSlot={frameTabId !== null && registeredBridge === undefined}
       mobileMotionRef={mobileMotionRef}
       breakpoint={breakpoint}
       checkpoint={checkpoint}
@@ -483,6 +503,7 @@ export function ShellFrame(props: ShellFrameProps) {
       {children}
     </ShellFrameView>
     </ThemeScopeProvider>
+    </DesktopSlotContext>
     </DesktopTabsActionsContext>
     </MobilePageBackContext>
     </CommunityRouteContext>

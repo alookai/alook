@@ -259,10 +259,9 @@ test("message area & forum stability before/after video capture across Text, DM,
 
   await page.getByTestId(tid.forumThreadTitle(forumPost1Id)).click()
   await waitForSurfaceSettled(page, forumPost1Id, forumPost1Replies[forumPost1Replies.length - 1]!)
-  await page
-    .getByTestId(tid.threadSplitParent)
-    .getByTestId(tid.forumThreadTitle(forumPost2Id))
-    .click()
+  await page.getByTestId(tid.threadSplitPanel).getByRole("button", { name: "Back" }).click()
+  await waitForForumListSettled(page, forumPost2Id)
+  await page.getByTestId(tid.forumThreadTitle(forumPost2Id)).click()
   await waitForSurfaceSettled(page, forumPost2Id, forumPost2Replies[forumPost2Replies.length - 1]!)
 
   await page.getByTestId(tid.channelRow(betaId)).click()
@@ -419,17 +418,16 @@ test("message area & forum stability before/after video capture across Text, DM,
   scenarios.push(await stopProbe(page))
 
   await startProbe(page, {
-    scenario: "forum-split-parent-retention-on-post-switch",
-    surface: "forum-list",
-    channelId: forumId,
-    scopeSelector: `[data-testid="${tid.threadSplitParent}"]`,
-    phase: "split-parent-post-switch",
+    scenario: "forum-back-and-second-post-navigation",
+    surface: "forum-post",
+    channelId: forumPost2Id,
+    scopeSelector: `[data-testid="${tid.threadSplitPanel}"]`,
+    phase: "forum-post-switch",
     measureShift: true,
   })
-  await page
-    .getByTestId(tid.threadSplitParent)
-    .getByTestId(tid.forumThreadTitle(forumPost2Id))
-    .click()
+  await page.getByTestId(tid.threadSplitPanel).getByRole("button", { name: "Back" }).click()
+  await waitForForumListSettled(page, forumPost2Id)
+  await page.getByTestId(tid.forumThreadTitle(forumPost2Id)).click()
   await waitForSurfaceSettled(page, forumPost2Id, forumPost2Replies[forumPost2Replies.length - 1]!)
   await page.waitForTimeout(350)
   scenarios.push(await stopProbe(page))

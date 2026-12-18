@@ -65,6 +65,7 @@ function toFallbackFileAttachment(summary: ForwardedMessageAttachmentSummary): F
 }
 
 export function ForwardedMessagesSheet({
+  embedded = false,
   target,
   open,
   onOpenChange,
@@ -73,6 +74,7 @@ export function ForwardedMessagesSheet({
   onPreviewAttachment,
   onOpenPage,
 }: {
+  embedded?: boolean
   target: ForwardedMessagesPreviewTarget | null
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -142,7 +144,7 @@ export function ForwardedMessagesSheet({
   const countText = isBundle ? `${card?.items.length ?? 0} messages` : "1 message"
 
   return (
-    <CommunitySheet
+    <CommunitySheet embedded={embedded}
       open={open && Boolean(card)}
       onOpenChange={onOpenChange}
       resizable

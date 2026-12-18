@@ -7,6 +7,7 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
 
 import { BellOff, BotOff, Loader2, Pencil, PencilOff, Trash2, Users } from "@/components/icons/lucide";
+import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ChannelRowIcon } from "./channel-tree-primitives"
@@ -21,8 +22,8 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ChannelUnreadIndicator } from "./channel-unread-indicator"
 import { useDndContextMenu } from "../../use-dnd-context-menu"
 
-export function hasChannelMenu(h: { onEdit?: unknown; onManageMembers?: unknown; onDelete?: unknown; onRequestDelete?: unknown }) {
-  return !!(h.onEdit || h.onManageMembers || h.onDelete || h.onRequestDelete)
+export function hasChannelMenu(h: { onEdit?: unknown; onManageMembers?: unknown; onDelete?: unknown; onRequestDelete?: unknown; canOpenInTab?: unknown }) {
+  return !!(h.onEdit || h.onManageMembers || h.onDelete || h.onRequestDelete || h.canOpenInTab)
 }
 
 export const PendingChannelRow = memo(function PendingChannelRow({ ch }: { ch: NavigationChannel }) {
@@ -102,7 +103,9 @@ export const SortableChannel = memo(function SortableChannel({
     muted: isMuted,
     passive: ch.passiveUnread === true,
   })
-  const hasMenu = hasChannelMenu({ onEdit, onManageMembers, onDelete, onRequestDelete })
+  const openInTab = useOptionalDesktopTabActions()?.openInTab
+  const canOpenInTab = Boolean(openInTab && href)
+  const hasMenu = hasChannelMenu({ onEdit, onManageMembers, onDelete, onRequestDelete, canOpenInTab })
   const menu = useDndContextMenu({ canOpen: hasMenu, canDrag: () => canReorder, suppressOpen: suppressClick })
   const handleMenuOpenChange = useCallback<NonNullable<React.ComponentProps<typeof ContextMenu>["onOpenChange"]>>((nextOpen, details) => {
     if (nextOpen && !menuActivated) setMenuActivated(true)
@@ -196,6 +199,12 @@ export const SortableChannel = memo(function SortableChannel({
         <ContextMenuTrigger render={row} {...menu.triggerProps} />
         {hasMenu && menuActivated && <ContextMenuContent className="w-48">
           <div className="truncate px-2 py-2 text-xs font-semibold text-muted-foreground">/{ch.name}</div>
+          {canOpenInTab && (
+            <>
+              <OpenInNewTabMenuItem href={href} />
+              {(onEdit || onManageMembers || canDelete) && <ContextMenuSeparator />}
+            </>
+          )}
           {onEdit && <ContextMenuItem onClick={() => onEdit(ch, categoryId)}><Pencil className="size-4" /> Edit channel</ContextMenuItem>}
           {onManageMembers && <ContextMenuItem onClick={() => onManageMembers(ch)}><Users className="size-4" /> Manage members</ContextMenuItem>}
           {canDelete && (

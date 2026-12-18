@@ -1,4 +1,4 @@
-import { createElement, useLayoutEffect, type ReactNode } from "react"
+import { createElement, useId, useLayoutEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -11,6 +11,7 @@ import { THEME_PACK_ATTR } from "@/lib/theme/registry"
 import { ThemePackProvider } from "@/lib/theme/theme-context"
 import { createThemeScope } from "@/lib/theme/theme-scope"
 import { DEFAULT_THEME_PACK_BODY_CLASS, getLoadedThemePackBodyClass } from "@/lib/theme/theme-styles"
+import { CommunityPreviewNavigation } from "./community-preview-navigation"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE } from "./shell-frame-geometry"
 
@@ -46,7 +47,8 @@ vi.mock("react-resizable-panels", () => ({
 }))
 
 vi.mock("@/components/ui/resizable", () => ({
-  ResizablePanelGroup: ({ children, groupRef }: Record<string, unknown>) => {
+  ResizablePanelGroup: ({ children, groupRef, id, "data-testid": testId }: Record<string, unknown>) => {
+    const generatedId = useId()
     layoutMocks.groupRenderCount += 1
     useLayoutEffect(() => {
       const ref = groupRef as { current: unknown } | undefined
@@ -67,6 +69,8 @@ vi.mock("@/components/ui/resizable", () => ({
     return createElement(
       "div",
       {
+        id: id ?? generatedId,
+        "data-testid": testId ?? id,
         "data-slot": "resizable-panel-group",
         ref: (el: HTMLDivElement | null) => {
           if (el) {
@@ -170,6 +174,54 @@ afterEach(() => {
 })
 
 describe("CommunityShellLayout desktop sidebar restore", () => {
+  it("keeps concurrent preview group IDs distinct from each other and the production shell", () => {
+    const shell = createElement(CommunityShellLayout, {
+      breakpoint: "desktop", surface: "detail", rail: null, sidebar: null, main: "chat", userBar: null,
+    })
+    const view = render(createElement("div", null,
+      shell,
+      createElement(CommunityPreviewNavigation.Provider, { value: true },
+        shell, createElement("div", { hidden: true }, shell)),
+    ))
+    const groups = view.container.querySelectorAll('[data-slot="resizable-panel-group"][data-testid="community-shell"]')
+    expect(groups).toHaveLength(3)
+    expect(groups[0]?.id).toBe("community-shell")
+    expect(new Set(Array.from(groups, group => group.id)).size).toBe(3)
+  })
+
+  it("keeps the main destination and overlays usable without navigation until Home returns", () => {
+    const layout = (focused: boolean) => createElement(CommunityShellLayout, {
+      focused,
+      breakpoint: "desktop",
+      surface: "detail",
+      rail: "server navigation",
+      sidebar: "channel list",
+      main: "chat",
+      userBar: "user menu",
+      overlays: createElement("button", null, "picker"),
+    })
+    const view = render(layout(false))
+    const picker = view.getByRole("button", { name: "picker" })
+    const initial = view.getByText("chat")
+    view.rerender(layout(true))
+    expect(view.getByText("chat")).toBe(initial)
+    expect(view.getByText("chat").closest("#community-main-content")).not.toBeNull()
+    expect(view.queryByText("server navigation")).toBeNull()
+    expect(view.queryByText("channel list")).toBeNull()
+    expect(view.queryByText("user menu")).toBeNull()
+    const appSurface = view.container.querySelector<HTMLElement>('[data-slot="community-app-surface"]')!
+    expect(appSurface.className).toContain("rounded-tl-none")
+    expect(appSurface.className).toContain("border-l-0")
+    expect(view.container.querySelector('[data-slot="resizable-panel-group"]')).not.toBeNull()
+    expect(view.getByRole("button", { name: "picker" })).toBe(picker)
+    view.rerender(layout(false))
+    expect(view.getByText("chat")).toBe(initial)
+    expect(view.getByText("server navigation")).toBeInTheDocument()
+    expect(view.getByText("channel list")).toBeInTheDocument()
+    expect(view.getByText("user menu")).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "picker" })).toBe(picker)
+  })
+
   it("terminates mobile-to-desktop restore within five animation frames and releases prepaint lock when clamped", async () => {
     const rafQueue: Array<FrameRequestCallback> = []
     let rafScheduleCount = 0

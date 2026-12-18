@@ -15,6 +15,7 @@ import {
 } from "./tab-route-key"
 
 export const DESKTOP_TABS_MAX_COUNT = 9
+export const DESKTOP_HOME_ID = "home"
 const DESKTOP_TABS_CLOSED_STACK_LIMIT = 20
 const DESKTOP_TABS_SCHEMA_VERSION = 1
 const DESKTOP_TABS_STORAGE_PREFIX = "community:desktopTabs:"
@@ -46,25 +47,25 @@ type ClosedDesktopTab = {
 export type DesktopTabsState = {
   version: typeof DESKTOP_TABS_SCHEMA_VERSION
   accountId: string
+  home: DesktopTab
+  nextTabNumber: number
   tabs: readonly DesktopTab[]
   activeTabId: string
   closedStack: readonly ClosedDesktopTab[]
 }
 
 export type DesktopTabsAction =
-  | { type: "sync-route"; pathname: string; search?: string; hints?: TabRouteHints; now: number }
+  | { type: "sync-route"; tabId?: string; pathname: string; search?: string; hints?: TabRouteHints; now: number }
   | { type: "open-tab"; pathname: string; search?: string; hints?: TabRouteHints; activate: boolean; now: number }
   | { type: "activate-tab"; tabId: string; now: number }
   | { type: "activate-index"; indexOneBased: number; now: number }
   | { type: "cycle-tab"; direction: 1 | -1; now: number }
-  | { type: "close-tab"; tabId: string; now: number }
+  | { type: "close-tab"; tabId: string; force?: boolean; now: number }
   | { type: "close-other-tabs"; keepTabId: string; now: number }
   | { type: "close-tabs-to-right"; fromTabId: string; now: number }
   | { type: "reopen-closed-tab"; now: number }
   | { type: "toggle-pin"; tabId: string }
-  | { type: "reorder-tab"; fromIndex: number; toIndex: number }
   | { type: "record-anchor-seq"; tabId: string; anchorSeq: number | null }
-  | { type: "update-cached-meta"; tabId: string; title?: string; kind?: TabKind; serverId?: string | null }
   | { type: "promote-work-draft"; channelId: string; title?: string; now: number }
 
 export type DesktopTabsTransition = {
@@ -100,17 +101,15 @@ const persistedClosedTabSchema = z.object({
 const DesktopTabsPersistedSchema = z.object({
   version: z.literal(DESKTOP_TABS_SCHEMA_VERSION),
   accountId: z.string().min(1).max(128),
-  tabs: z.array(persistedTabSchema).min(1).max(DESKTOP_TABS_MAX_COUNT),
+  home: z.object({
+    lastHref: z.string().min(1).max(1024),
+    anchorSeq: z.number().int().positive().nullable(),
+  }).optional(),
+  nextTabNumber: z.number().int().positive().optional(),
+  tabs: z.array(persistedTabSchema).max(DESKTOP_TABS_MAX_COUNT),
   activeTabId: z.string().min(1).max(128),
   closedStack: z.array(persistedClosedTabSchema).max(DESKTOP_TABS_CLOSED_STACK_LIMIT),
 })
-
-let nextTabNonce = 1
-
-function generateTabId(routeKey: string): string {
-  const nonce = nextTabNonce++
-  return `tab_${nonce}_${routeKey.length}`
-}
 
 export function desktopTabsStorageKey(accountId: string): string {
   return `${DESKTOP_TABS_STORAGE_PREFIX}v${DESKTOP_TABS_SCHEMA_VERSION}:${encodeURIComponent(accountId)}`
@@ -123,9 +122,9 @@ function serverIdFromTarget(target: NormalizedTabTarget): string | null {
   return null
 }
 
-function createTabFromTarget(target: NormalizedTabTarget, now: number): DesktopTab {
+function createTabFromTarget(target: NormalizedTabTarget, now: number, id: string): DesktopTab {
   return {
-    id: generateTabId(target.routeKey),
+    id,
     routeKey: target.routeKey,
     lastHref: target.href,
     kind: target.kind,
@@ -170,18 +169,71 @@ function countPinnedTabs(tabs: readonly DesktopTab[]): number {
   return count
 }
 
-function findLruUnpinnedIndex(tabs: readonly DesktopTab[], excludeTabId?: string): number {
+function findLruUnpinnedIndex(
+  tabs: readonly DesktopTab[],
+  excludeTabId?: string,
+  canEvict?: (id: string) => boolean,
+): number {
   let bestIndex = -1
   let bestTime = Number.POSITIVE_INFINITY
   for (let i = 0; i < tabs.length; i += 1) {
     const tab = tabs[i]!
     if (tab.pinned || tab.id === excludeTabId) continue
+    if (canEvict && !canEvict(tab.id)) continue
     if (tab.lastActivatedAt < bestTime) {
       bestTime = tab.lastActivatedAt
       bestIndex = i
     }
   }
   return bestIndex
+}
+
+function hydratePersistedEntry(
+  item: { lastHref: string; kind: TabKind; anchorSeq: number | null; cachedTitle: string; cachedServerId: string | null },
+  seenKeys: Set<string>,
+  registry: TabKindRegistry,
+) {
+  const normalized = registry.normalize(item.lastHref)
+  if (!normalized || normalized.ephemeral || seenKeys.has(normalized.routeKey)) return null
+  seenKeys.add(normalized.routeKey)
+  return {
+    routeKey: normalized.routeKey,
+    lastHref: normalized.href,
+    kind: item.kind,
+    anchorSeq: normalized.supportsAnchorSeq ? item.anchorSeq : null,
+    cachedTitle: item.cachedTitle || normalized.defaultTitle,
+    cachedServerId: item.cachedServerId ?? serverIdFromTarget(normalized),
+  }
+}
+
+function closeTabsWhere(
+  state: DesktopTabsState,
+  fallbackTabId: string,
+  shouldKeep: (tab: DesktopTab, index: number) => boolean,
+  now: number,
+): DesktopTabsTransition {
+  const closed: ClosedDesktopTab[] = []
+  const remaining: DesktopTab[] = []
+  state.tabs.forEach((tab, index) => {
+    if (shouldKeep(tab, index) || tab.pinned) {
+      remaining.push(tab)
+    } else {
+      const entry = toClosedEntry(tab, index, now)
+      if (entry) closed.push(entry)
+    }
+  })
+  if (remaining.length === state.tabs.length) return { state }
+  const activeStillPresent = state.activeTabId === DESKTOP_HOME_ID || remaining.some((tab) => tab.id === state.activeTabId)
+  const nextActiveId = activeStillPresent ? state.activeTabId : fallbackTabId
+  return {
+    state: {
+      ...state,
+      tabs: remaining,
+      activeTabId: nextActiveId,
+      closedStack: pushClosedEntries(state.closedStack, closed.reverse()),
+    },
+    activatedTab: !activeStillPresent ? remaining.find((tab) => tab.id === nextActiveId) : undefined,
+  }
 }
 
 export function createInitialDesktopTabsState(
@@ -191,12 +243,13 @@ export function createInitialDesktopTabsState(
   registry: TabKindRegistry = defaultTabKindRegistry,
 ): DesktopTabsState {
   const target = registry.normalize(initialHref) ?? registry.normalize("/c/me")!
-  const tab = createTabFromTarget(target, now)
   return {
     version: DESKTOP_TABS_SCHEMA_VERSION,
     accountId,
-    tabs: [tab],
-    activeTabId: tab.id,
+    home: createTabFromTarget(target, now, DESKTOP_HOME_ID),
+    nextTabNumber: 1,
+    tabs: [],
+    activeTabId: DESKTOP_HOME_ID,
     closedStack: [],
   }
 }
@@ -220,64 +273,53 @@ export function loadPersistedDesktopTabsState(
 
     const seenKeys = new Set<string>()
     const hydratedTabs: DesktopTab[] = []
-    for (const item of parsed.data.tabs) {
-      const normalized = registry.normalize(item.lastHref)
-      if (!normalized || normalized.ephemeral || seenKeys.has(normalized.routeKey)) continue
-      seenKeys.add(normalized.routeKey)
-      hydratedTabs.push({
-        id: item.id,
-        routeKey: normalized.routeKey,
-        lastHref: normalized.href,
-        kind: item.kind,
-        pinned: item.pinned,
-        ephemeral: false,
-        anchorSeq: normalized.supportsAnchorSeq ? item.anchorSeq : null,
-        cachedTitle: item.cachedTitle || normalized.defaultTitle,
-        cachedServerId: item.cachedServerId ?? serverIdFromTarget(normalized),
-        lastActivatedAt: item.lastActivatedAt,
-      })
-      if (hydratedTabs.length >= DESKTOP_TABS_MAX_COUNT) break
+    const ids = new Set([DESKTOP_HOME_ID])
+    let nextTabNumber = parsed.data.nextTabNumber ?? 1
+    for (const { id } of parsed.data.tabs) {
+      const match = /^slot_(\d{1,12})$/.exec(id)
+      if (match) nextTabNumber = Math.max(nextTabNumber, Number(match[1]) + 1)
     }
-
-    if (hydratedTabs.length === 0) {
-      return createInitialDesktopTabsState(accountId, fallbackHref, now, registry)
+    for (const item of parsed.data.tabs) {
+      const base = hydratePersistedEntry(item, seenKeys, registry)
+      if (!base) continue
+      const id = ids.has(item.id) ? `slot_${nextTabNumber++}` : item.id
+      ids.add(id)
+      hydratedTabs.push({ ...base, id, pinned: item.pinned && base.routeKey !== "/c/me", ephemeral: false, lastActivatedAt: item.lastActivatedAt })
+      if (hydratedTabs.length >= DESKTOP_TABS_MAX_COUNT) break
     }
 
     const orderedTabs = [
       ...hydratedTabs.filter((tab) => tab.pinned),
       ...hydratedTabs.filter((tab) => !tab.pinned),
     ]
-    const activeExists = orderedTabs.some((tab) => tab.id === parsed.data.activeTabId)
     const closedStack: ClosedDesktopTab[] = []
     const seenClosed = new Set<string>()
     for (const closed of parsed.data.closedStack) {
-      const normalized = registry.normalize(closed.lastHref)
-      if (!normalized || normalized.ephemeral || seenClosed.has(normalized.routeKey)) continue
-      seenClosed.add(normalized.routeKey)
-      closedStack.push({
-        routeKey: normalized.routeKey,
-        lastHref: normalized.href,
-        kind: closed.kind,
-        anchorSeq: normalized.supportsAnchorSeq ? closed.anchorSeq : null,
-        cachedTitle: closed.cachedTitle || normalized.defaultTitle,
-        cachedServerId: closed.cachedServerId ?? serverIdFromTarget(normalized),
-        closedAt: closed.closedAt,
-        previousIndex: closed.previousIndex,
-      })
+      const base = hydratePersistedEntry(closed, seenClosed, registry)
+      if (!base) continue
+      closedStack.push({ ...base, closedAt: closed.closedAt, previousIndex: closed.previousIndex })
     }
 
-    const restored: DesktopTabsState = {
-      version: DESKTOP_TABS_SCHEMA_VERSION,
-      accountId,
+    const savedHome = parsed.data.home
+    const homeTarget = savedHome && registry.normalize(savedHome.lastHref)
+    const initial = createInitialDesktopTabsState(accountId, fallbackHref, now, registry)
+    const home = savedHome && homeTarget && !homeTarget.ephemeral
+      ? {
+          ...createTabFromTarget(homeTarget, now, DESKTOP_HOME_ID),
+          anchorSeq: homeTarget.supportsAnchorSeq ? savedHome.anchorSeq : null,
+        }
+      : initial.home
+    const active = savedHome && orderedTabs.find(tab =>
+      tab.id === parsed.data.activeTabId && tab.routeKey === initial.home.routeKey,
+    )
+    return reduceDesktopTabsState({
+      ...initial,
+      home,
+      nextTabNumber,
       tabs: orderedTabs,
-      activeTabId: activeExists ? parsed.data.activeTabId : orderedTabs[0]!.id,
+      activeTabId: active?.id ?? DESKTOP_HOME_ID,
       closedStack,
-    }
-    return reduceDesktopTabsState(restored, {
-      type: "sync-route",
-      pathname: fallbackHref,
-      now,
-    }, registry).state
+    }, { type: "sync-route", pathname: fallbackHref, now }, registry).state
   } catch {
     clearNavigationMemory(desktopTabsStorageKey(accountId))
     return createInitialDesktopTabsState(accountId, fallbackHref, now, registry)
@@ -287,15 +329,18 @@ export function loadPersistedDesktopTabsState(
 export function persistDesktopTabsState(state: DesktopTabsState): void {
   if (!state.accountId) return
   const persistableTabs = state.tabs.filter((tab) => !tab.ephemeral && tab.routeKey !== WORK_DRAFT_TAB_ROUTE_KEY)
-  if (persistableTabs.length === 0) return
 
   const activePersistedId = persistableTabs.some((tab) => tab.id === state.activeTabId)
     ? state.activeTabId
-    : persistableTabs[0]!.id
+    : DESKTOP_HOME_ID
 
   const payload = {
     version: DESKTOP_TABS_SCHEMA_VERSION,
     accountId: state.accountId,
+    home: state.home.ephemeral
+      ? { lastHref: "/c/me", anchorSeq: null }
+      : { lastHref: state.home.lastHref, anchorSeq: state.home.anchorSeq },
+    nextTabNumber: state.nextTabNumber,
     tabs: persistableTabs.map((tab) => ({
       id: tab.id,
       routeKey: tab.routeKey,
@@ -319,87 +364,42 @@ export function reduceDesktopTabsState(
   state: DesktopTabsState,
   action: DesktopTabsAction,
   registry: TabKindRegistry = defaultTabKindRegistry,
+  canEvict?: (id: string) => boolean,
 ): DesktopTabsTransition {
   switch (action.type) {
     case "sync-route": {
       const target = registry.normalize(action.pathname, action.search, action.hints)
       if (!target) return { state }
-
-      const existingIndex = state.tabs.findIndex((tab) => tab.routeKey === target.routeKey)
-      if (existingIndex >= 0) {
-        const existing = state.tabs[existingIndex]!
-        const nextTab: DesktopTab = {
-          ...existing,
-          lastHref: target.href,
-          kind: action.hints ? target.kind : existing.kind,
-          ephemeral: target.ephemeral,
-          cachedServerId: existing.cachedServerId ?? serverIdFromTarget(target),
-          lastActivatedAt: action.now,
+      const slotId = action.tabId ?? state.activeTabId
+      const active = state.tabs.find(tab => tab.id === slotId)
+      if (!active || (action.tabId !== undefined && active.routeKey !== target.routeKey)) {
+        if (action.tabId !== undefined && action.tabId !== DESKTOP_HOME_ID && active) {
+          const matching = state.tabs.find(tab => tab.routeKey === target.routeKey)
+          if (matching) {
+            const updated: DesktopTab = { ...matching, lastHref: target.href, kind: action.hints ? target.kind : matching.kind, lastActivatedAt: action.now }
+            return { state: { ...state, tabs: state.tabs.map(tab => tab.id === updated.id ? updated : tab), activeTabId: updated.id }, activatedTab: updated }
+          }
         }
-        const nextTabs = state.tabs.map((tab, idx) => (idx === existingIndex ? nextTab : tab))
-        return {
-          state: { ...state, tabs: nextTabs, activeTabId: existing.id },
-          activatedTab: nextTab,
+        const home = createTabFromTarget(target, action.now, DESKTOP_HOME_ID)
+        if (target.supportsAnchorSeq && state.home.routeKey === target.routeKey) {
+          home.anchorSeq = state.home.anchorSeq
         }
+        return { state: { ...state, home, activeTabId: DESKTOP_HOME_ID }, activatedTab: home }
       }
-
-      const activeIndex = state.tabs.findIndex((tab) => tab.id === state.activeTabId)
-      const activeTab = activeIndex >= 0 ? state.tabs[activeIndex]! : state.tabs[0]
-      if (!activeTab) {
-        const created = createTabFromTarget(target, action.now)
-        return {
-          state: { ...state, tabs: [created], activeTabId: created.id },
-          activatedTab: created,
-        }
+      const existing = state.tabs.find(tab => tab.routeKey === target.routeKey)
+      if (!existing && active.pinned) {
+        return reduceDesktopTabsState(state, { ...action, type: "open-tab", activate: true }, registry, canEvict)
       }
-
-      if (!activeTab.pinned) {
-        const replaced: DesktopTab = {
-          ...activeTab,
-          routeKey: target.routeKey,
-          lastHref: target.href,
-          kind: target.kind,
-          ephemeral: target.ephemeral,
-          anchorSeq: null,
-          cachedTitle: target.defaultTitle,
-          cachedServerId: serverIdFromTarget(target),
-          lastActivatedAt: action.now,
-        }
-        const nextTabs = state.tabs.map((tab) => (tab.id === activeTab.id ? replaced : tab))
-        return {
-          state: { ...state, tabs: nextTabs, activeTabId: replaced.id },
-          activatedTab: replaced,
-        }
-      }
-
-      // Active tab is pinned: never overwrite it. Open in an unpinned tab or replace LRU unpinned.
-      const created = createTabFromTarget(target, action.now)
-      if (state.tabs.length < DESKTOP_TABS_MAX_COUNT) {
-        return {
-          state: {
-            ...state,
-            tabs: [...state.tabs, created],
-            activeTabId: created.id,
-          },
-          activatedTab: created,
-        }
-      }
-
-      const evictIndex = findLruUnpinnedIndex(state.tabs)
-      if (evictIndex === -1) {
-        return { state, capped: true }
-      }
-      const evicted = state.tabs[evictIndex]!
-      const closedEntry = toClosedEntry(evicted, evictIndex, action.now)
-      const nextTabs = state.tabs.map((tab, idx) => (idx === evictIndex ? created : tab))
+      const updated = existing
+        ? { ...existing, lastHref: target.href, kind: action.hints ? target.kind : existing.kind, lastActivatedAt: action.now }
+        : createTabFromTarget(target, action.now, active.id)
       return {
         state: {
           ...state,
-          tabs: nextTabs,
-          activeTabId: created.id,
-          closedStack: closedEntry ? pushClosedEntries(state.closedStack, [closedEntry]) : state.closedStack,
+          tabs: state.tabs.map(tab => tab.id === updated.id ? updated : tab),
+          activeTabId: updated.id,
         },
-        activatedTab: created,
+        activatedTab: updated,
       }
     }
 
@@ -412,7 +412,7 @@ export function reduceDesktopTabsState(
         const existing = state.tabs[existingIndex]!
         const nextTab: DesktopTab = {
           ...existing,
-          lastHref: target.href,
+          lastHref: target.href === target.routeKey ? existing.lastHref : target.href,
           kind: action.hints ? target.kind : existing.kind,
           lastActivatedAt: action.activate ? action.now : existing.lastActivatedAt,
         }
@@ -427,22 +427,21 @@ export function reduceDesktopTabsState(
         }
       }
 
-      const created = createTabFromTarget(target, action.now)
+      const created = createTabFromTarget(target, action.now, `slot_${state.nextTabNumber}`)
       if (state.tabs.length < DESKTOP_TABS_MAX_COUNT) {
         return {
           state: {
             ...state,
             tabs: [...state.tabs, created],
+            nextTabNumber: state.nextTabNumber + 1,
             activeTabId: action.activate ? created.id : state.activeTabId,
           },
           activatedTab: action.activate ? created : undefined,
         }
       }
 
-      const evictIndex = findLruUnpinnedIndex(state.tabs, state.activeTabId)
-        !== -1
-        ? findLruUnpinnedIndex(state.tabs, state.activeTabId)
-        : findLruUnpinnedIndex(state.tabs)
+      let evictIndex = findLruUnpinnedIndex(state.tabs, state.activeTabId, canEvict)
+      if (evictIndex === -1 && action.activate) evictIndex = findLruUnpinnedIndex(state.tabs, undefined, canEvict)
       if (evictIndex === -1) {
         return { state, capped: true }
       }
@@ -450,16 +449,13 @@ export function reduceDesktopTabsState(
       const closedEntry = toClosedEntry(evicted, evictIndex, action.now)
       const nextTabs = state.tabs.filter((_, idx) => idx !== evictIndex)
       nextTabs.push(created)
-      const nextActiveId = action.activate
-        ? created.id
-        : state.activeTabId === evicted.id
-          ? created.id
-          : state.activeTabId
+      const nextActiveId = action.activate ? created.id : state.activeTabId
       return {
         state: {
           ...state,
           tabs: nextTabs,
           activeTabId: nextActiveId,
+          nextTabNumber: state.nextTabNumber + 1,
           closedStack: closedEntry ? pushClosedEntries(state.closedStack, [closedEntry]) : state.closedStack,
         },
         activatedTab: nextActiveId === created.id ? created : undefined,
@@ -467,6 +463,9 @@ export function reduceDesktopTabsState(
     }
 
     case "activate-tab": {
+      if (action.tabId === DESKTOP_HOME_ID) {
+        return { state: { ...state, activeTabId: DESKTOP_HOME_ID }, activatedTab: state.home }
+      }
       const target = state.tabs.find((tab) => tab.id === action.tabId)
       if (!target) return { state }
       const updated: DesktopTab = { ...target, lastActivatedAt: action.now }
@@ -491,29 +490,27 @@ export function reduceDesktopTabsState(
     }
 
     case "cycle-tab": {
-      if (state.tabs.length <= 1) return { state }
-      const currentIndex = Math.max(0, state.tabs.findIndex((tab) => tab.id === state.activeTabId))
-      const nextIndex = (currentIndex + action.direction + state.tabs.length) % state.tabs.length
-      const target = state.tabs[nextIndex]!
+      if (!state.tabs.length) return { state }
+      const slots = [state.home, ...state.tabs]
+      const currentIndex = slots.findIndex(tab => tab.id === state.activeTabId)
+      const target = slots[(currentIndex + action.direction + slots.length) % slots.length]!
       return reduceDesktopTabsState(state, { type: "activate-tab", tabId: target.id, now: action.now }, registry)
     }
 
     case "close-tab": {
+      if (action.tabId === DESKTOP_HOME_ID) return { state, shouldCloseWindow: !state.tabs.length }
       const targetIndex = state.tabs.findIndex((tab) => tab.id === action.tabId)
-      if (targetIndex === -1) return { state }
-      if (state.tabs.length === 1) {
-        return { state, shouldCloseWindow: true }
-      }
-      const closing = state.tabs[targetIndex]!
+      const closing = state.tabs[targetIndex]
+      if (!closing || (closing.pinned && !action.force)) return { state }
       const closedEntry = toClosedEntry(closing, targetIndex, action.now)
       const nextTabs = state.tabs.filter((tab) => tab.id !== closing.id)
       let nextActiveId = state.activeTabId
       let activatedTab: DesktopTab | undefined
       if (state.activeTabId === closing.id) {
         const fallbackIndex = Math.min(targetIndex, nextTabs.length - 1)
-        const fallback = nextTabs[fallbackIndex]!
+        const fallback = nextTabs[fallbackIndex] ?? state.home
         const touched: DesktopTab = { ...fallback, lastActivatedAt: action.now }
-        nextTabs[fallbackIndex] = touched
+        if (fallbackIndex >= 0) nextTabs[fallbackIndex] = touched
         nextActiveId = touched.id
         activatedTab = touched
       }
@@ -530,61 +527,13 @@ export function reduceDesktopTabsState(
 
     case "close-other-tabs": {
       if (!state.tabs.some((tab) => tab.id === action.keepTabId)) return { state }
-      const closed: ClosedDesktopTab[] = []
-      const remaining: DesktopTab[] = []
-      state.tabs.forEach((tab, index) => {
-        if (tab.id === action.keepTabId || tab.pinned) {
-          remaining.push(tab)
-        } else {
-          const entry = toClosedEntry(tab, index, action.now)
-          if (entry) closed.push(entry)
-        }
-      })
-      if (closed.length === 0) return { state }
-      const activeStillPresent = remaining.some((tab) => tab.id === state.activeTabId)
-      const nextActiveId = activeStillPresent ? state.activeTabId : action.keepTabId
-      const activatedTab = !activeStillPresent
-        ? remaining.find((tab) => tab.id === nextActiveId)
-        : undefined
-      return {
-        state: {
-          ...state,
-          tabs: remaining,
-          activeTabId: nextActiveId,
-          closedStack: pushClosedEntries(state.closedStack, closed.reverse()),
-        },
-        activatedTab,
-      }
+      return closeTabsWhere(state, action.keepTabId, (tab) => tab.id === action.keepTabId, action.now)
     }
 
     case "close-tabs-to-right": {
       const fromIndex = state.tabs.findIndex((tab) => tab.id === action.fromTabId)
       if (fromIndex === -1 || fromIndex === state.tabs.length - 1) return { state }
-      const closed: ClosedDesktopTab[] = []
-      const remaining: DesktopTab[] = []
-      state.tabs.forEach((tab, index) => {
-        if (index <= fromIndex || tab.pinned) {
-          remaining.push(tab)
-        } else {
-          const entry = toClosedEntry(tab, index, action.now)
-          if (entry) closed.push(entry)
-        }
-      })
-      if (closed.length === 0) return { state }
-      const activeStillPresent = remaining.some((tab) => tab.id === state.activeTabId)
-      const nextActiveId = activeStillPresent ? state.activeTabId : action.fromTabId
-      const activatedTab = !activeStillPresent
-        ? remaining.find((tab) => tab.id === nextActiveId)
-        : undefined
-      return {
-        state: {
-          ...state,
-          tabs: remaining,
-          activeTabId: nextActiveId,
-          closedStack: pushClosedEntries(state.closedStack, closed.reverse()),
-        },
-        activatedTab,
-      }
+      return closeTabsWhere(state, action.fromTabId, (_, index) => index <= fromIndex, action.now)
     }
 
     case "reopen-closed-tab": {
@@ -606,7 +555,7 @@ export function reduceDesktopTabsState(
         return { state: { ...state, closedStack: rest } }
       }
       const restoredTab: DesktopTab = {
-        id: generateTabId(normalized.routeKey),
+        id: `slot_${state.nextTabNumber}`,
         routeKey: normalized.routeKey,
         lastHref: normalized.href,
         kind: top.kind,
@@ -621,10 +570,8 @@ export function reduceDesktopTabsState(
       const baseTabs = [...state.tabs]
       let nextClosedStack: readonly ClosedDesktopTab[] = rest
       if (baseTabs.length >= DESKTOP_TABS_MAX_COUNT) {
-        const evictIndex = findLruUnpinnedIndex(baseTabs, state.activeTabId)
-          !== -1
-          ? findLruUnpinnedIndex(baseTabs, state.activeTabId)
-          : findLruUnpinnedIndex(baseTabs)
+        let evictIndex = findLruUnpinnedIndex(baseTabs, state.activeTabId, canEvict)
+        if (evictIndex === -1) evictIndex = findLruUnpinnedIndex(baseTabs, undefined, canEvict)
         if (evictIndex === -1) return { state, capped: true }
         const evicted = baseTabs.splice(evictIndex, 1)[0]!
         const evictedEntry = toClosedEntry(evicted, evictIndex, action.now)
@@ -638,6 +585,7 @@ export function reduceDesktopTabsState(
         state: {
           ...state,
           tabs: baseTabs,
+          nextTabNumber: state.nextTabNumber + 1,
           activeTabId: restoredTab.id,
           closedStack: nextClosedStack,
         },
@@ -657,65 +605,28 @@ export function reduceDesktopTabsState(
       return { state: { ...state, tabs: nextTabs } }
     }
 
-    case "reorder-tab": {
-      const { fromIndex, toIndex } = action
-      if (
-        fromIndex === toIndex
-        || fromIndex < 0
-        || fromIndex >= state.tabs.length
-        || toIndex < 0
-        || toIndex >= state.tabs.length
-      ) {
-        return { state }
-      }
-      const moving = state.tabs[fromIndex]!
-      const pinnedCount = countPinnedTabs(state.tabs)
-      const clampedTo = moving.pinned
-        ? Math.min(Math.max(toIndex, 0), Math.max(0, pinnedCount - 1))
-        : Math.min(Math.max(toIndex, pinnedCount), state.tabs.length - 1)
-      if (clampedTo === fromIndex) return { state }
-      const nextTabs = [...state.tabs]
-      nextTabs.splice(fromIndex, 1)
-      nextTabs.splice(clampedTo, 0, moving)
-      return { state: { ...state, tabs: nextTabs } }
-    }
-
     case "record-anchor-seq": {
+      const nextSeq = action.anchorSeq != null && Number.isSafeInteger(action.anchorSeq) && action.anchorSeq > 0 ? action.anchorSeq : null
+      if (action.tabId === DESKTOP_HOME_ID) {
+        if (state.home.anchorSeq === nextSeq) return { state }
+        return { state: { ...state, home: { ...state.home, anchorSeq: nextSeq } } }
+      }
       const index = state.tabs.findIndex((tab) => tab.id === action.tabId)
       if (index === -1) return { state }
       const current = state.tabs[index]!
-      const nextSeq = action.anchorSeq != null && action.anchorSeq > 0 ? action.anchorSeq : null
       if (current.anchorSeq === nextSeq) return { state }
       const nextTabs = state.tabs.map((tab, idx) => (idx === index ? { ...tab, anchorSeq: nextSeq } : tab))
-      return { state: { ...state, tabs: nextTabs } }
-    }
-
-    case "update-cached-meta": {
-      const index = state.tabs.findIndex((tab) => tab.id === action.tabId)
-      if (index === -1) return { state }
-      const current = state.tabs[index]!
-      const nextTitle = action.title?.trim() || current.cachedTitle
-      const nextKind = action.kind ?? current.kind
-      const nextServerId = action.serverId !== undefined ? action.serverId : current.cachedServerId
-      if (
-        current.cachedTitle === nextTitle
-        && current.kind === nextKind
-        && current.cachedServerId === nextServerId
-      ) {
-        return { state }
-      }
-      const nextTabs = state.tabs.map((tab, idx) =>
-        idx === index
-          ? { ...tab, cachedTitle: nextTitle, kind: nextKind, cachedServerId: nextServerId }
-          : tab,
-      )
       return { state: { ...state, tabs: nextTabs } }
     }
 
     case "promote-work-draft": {
       const target = registry.normalize(`/c/me/threads/${encodeURIComponent(action.channelId)}`)
       if (!target || target.ephemeral) return { state }
-      const draftIndex = state.tabs.findIndex((tab) => tab.routeKey === WORK_DRAFT_TAB_ROUTE_KEY)
+      if (state.activeTabId === DESKTOP_HOME_ID && state.home.routeKey === WORK_DRAFT_TAB_ROUTE_KEY) {
+        const home = createTabFromTarget(target, action.now, DESKTOP_HOME_ID)
+        return { state: { ...state, home }, activatedTab: home }
+      }
+      const draftIndex = state.tabs.findIndex(tab => tab.id === state.activeTabId && tab.routeKey === WORK_DRAFT_TAB_ROUTE_KEY)
       if (draftIndex === -1) return { state }
       const existingRealIndex = state.tabs.findIndex((tab) => tab.routeKey === target.routeKey)
       const draftTab = state.tabs[draftIndex]!
@@ -760,6 +671,8 @@ export function createDesktopTabsStore(
   options?: {
     now?: number
     registry?: TabKindRegistry
+    canRemove?: (id: string) => boolean
+    canEvict?: (id: string) => boolean
     persist?: boolean
   },
 ) {
@@ -772,8 +685,14 @@ export function createDesktopTabsStore(
   const store = createStore<DesktopTabsState>(initialState)
 
   function dispatch(action: DesktopTabsAction): DesktopTabsTransition {
-    const transition = reduceDesktopTabsState(store.state, action, registry)
+    const canEvict = options?.canEvict ?? options?.canRemove
+    const transition = reduceDesktopTabsState(store.state, action, registry, canEvict)
     if (transition.state !== store.state) {
+      const canRemove = options?.canRemove
+      const skipRemoveCheck = action.type === "open-tab" || action.type === "reopen-closed-tab" || (action.type === "close-tab" && action.force)
+      if (!skipRemoveCheck && canRemove && store.state.tabs.some(tab => !transition.state.tabs.some(next => next.id === tab.id) && !canRemove(tab.id))) {
+        return { state: store.state }
+      }
       store.setState(() => transition.state)
       if (shouldPersist) persistDesktopTabsState(transition.state)
     }

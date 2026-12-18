@@ -1,6 +1,11 @@
 "use client"
 
+import { useCommunityWsStore } from "@/stores/community/ws"
+import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
+import { normalizeTabRouteKey } from "@/lib/community/navigation/tab-route-key"
 import { MobilePage } from "./mobile-page"
+import { desktopSlotId, useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { DESKTOP_HOME_ID } from "@/lib/community/navigation/desktop-tabs-store"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
@@ -44,6 +49,7 @@ import { useServerThemeScope } from "@/lib/theme/theme-scope"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
 import { getLoadedDmRoute } from "./dm-route-cache"
+import { DesktopChatPane } from "./desktop-tabs/desktop-chat-pane"
 
 const LazyDmRoute = createPreloadableLazy(
   () => import("./community-me-routes-bundle").then(m => m.DmRoute),
@@ -160,6 +166,7 @@ export function resolveSidebarRailOrderIndex(
 }
 
 type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
+  awaitingDesktopSlot?: boolean
   breakpoint: Breakpoint
   mobileMotionRef?: RefObject<MobileEntryMotion | null>
   routeCommitted?: boolean
@@ -177,6 +184,7 @@ type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
 }
 
 export function ShellFrameView({
+  awaitingDesktopSlot = false,
   breakpoint,
   mobileMotionRef,
   routeCommitted = true,
@@ -196,6 +204,9 @@ export function ShellFrameView({
   dismissUserBarExtension,
 }: Props) {
   const { surface } = checkpoint
+  const slotId = useDesktopSlotId()
+  const desktopTabs = useOptionalDesktopTabActions()
+  const focused = slotId !== null || awaitingDesktopSlot
   const contentHref = checkpoint.main.kind === "keep" ? checkpoint.targetHref : checkpoint.main.href
   const modulePlan = resolveCommunityModulePlan(contentHref)
   const targetSidebar = modulePlan.sidebar
@@ -243,7 +254,7 @@ export function ShellFrameView({
     offsetPx: 12,
     durationMs: 220,
     startOpacity: 0.35,
-    enabled: breakpoint !== "unknown" && checkpoint.sidebar.kind === "keep",
+    enabled: !focused && breakpoint !== "unknown" && checkpoint.sidebar.kind === "keep",
   })
   useSurfaceContinuityMotion({
     ref: mainMotionRef,
@@ -407,6 +418,7 @@ export function ShellFrameView({
   }
   return (
     <CommunityShellLayout
+      focused={focused}
       breakpoint={breakpoint}
       surface={surface}
       motionKey={checkpoint.targetHref}
@@ -420,7 +432,7 @@ export function ShellFrameView({
         />
       )}
       preserveHiddenMobileModules
-      sidebar={<>
+      sidebar={focused ? null : <>
         <div
           ref={sidebarMotionRef}
           hidden={checkpoint.sidebar.kind !== "keep"}
@@ -439,7 +451,18 @@ export function ShellFrameView({
       </>}
       main={(
         <div ref={mainMotionRef} data-slot="community-main-motion" className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {main}
+          <div hidden={Boolean(slotId)} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
+            <DesktopChatPane key={profile.currentUser.id} active={!slotId} enablePane={breakpoint === "desktop"} guardSlotId={desktopSlotId(profile.currentUser.id, DESKTOP_HOME_ID)}>
+              {!slotId ? (awaitingDesktopSlot ? <CommunityPendingFrame href={contentHref} /> : main) : null}
+            </DesktopChatPane>
+          </div>
+          {desktopTabs?.focusedSlots?.map(({ slotId: id, routeKey }) => (
+            <div key={id} hidden={id !== slotId} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
+              <DesktopDestination key={routeKey} routeKey={routeKey} slotId={id} active={id === slotId} enablePane={breakpoint === "desktop"}>
+                {id === slotId ? main : null}
+              </DesktopDestination>
+            </div>
+          ))}
         </div>
       )}
       userBarClearancePx={userBarClearancePx}
@@ -469,4 +492,21 @@ export function ShellFrameView({
       )}
     />
   )
+}
+
+function DesktopDestination({ routeKey, slotId, active, enablePane, children }: {
+  routeKey: string
+  slotId?: string
+  active: boolean
+  enablePane: boolean
+  children: React.ReactNode
+}) {
+  const target = normalizeTabRouteKey(routeKey)?.entity
+  const allowed = useCommunityWsStore(state => communityScopeAllowsAccess(state, {
+    serverId: target?.type === "server-channel" ? target.serverId : null,
+    channelId: target?.type === "dm" ? target.dmId
+      : target?.type === "server-channel" || target?.type === "work-thread" ? target.channelId : undefined,
+  }))
+  if (!allowed) return children
+  return <DesktopChatPane slotId={slotId} active={active} enablePane={enablePane}>{children}</DesktopChatPane>
 }

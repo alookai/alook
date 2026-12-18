@@ -21,13 +21,9 @@ import { tid } from "@/lib/community/testids"
 export function ConversationResolutionPendingFrame({
   subtype = "unknown",
   embedded = false,
-  compactActions = false,
-  layoutPending = false,
 }: {
   subtype?: "unknown" | "text" | "forum" | "thread"
   embedded?: boolean
-  compactActions?: boolean
-  layoutPending?: boolean
 } = {}) {
   const Body = embedded ? "div" : "main"
   if (subtype === "forum") {
@@ -49,11 +45,7 @@ export function ConversationResolutionPendingFrame({
   if (subtype === "text" || subtype === "thread") {
     return (
       <>
-        <ChannelHeaderSkeleton
-          kind={subtype}
-          compactActions={subtype === "thread" ? compactActions : undefined}
-          layoutPending={subtype === "thread" ? layoutPending : undefined}
-        />
+        <ChannelHeaderSkeleton kind={subtype} />
         <Body
           data-slot="community-conversation-surface"
           data-testid={embedded ? undefined : tid.conversationResolutionPending}

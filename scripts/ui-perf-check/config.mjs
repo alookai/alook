@@ -214,7 +214,7 @@ export const alookConfig = defineUiPerfCheckConfig({
     ]),
     wrapperModuleRules: [
       { pattern: /(?:^|\/)create-dialog-shell$/, kind: 'Dialog' },
-      { pattern: /(?:^|\/)community-sheet$/, kind: 'Sheet' },
+      { pattern: /(?:^|\/)(?:community-sheet|desktop-pane-sheet)$/, kind: 'Sheet' },
       { pattern: /(?:^|\/)user-bar-popover$/, kind: 'Popover' },
       { pattern: /(?:^|\/)user-bar-extension-drawer$/, kind: 'Drawer' },
     ],

@@ -41,6 +41,7 @@ import {
   useWorkSidebarDropBinding,
   useWorkSidebarRowShell,
 } from "@/hooks/community/use-work-threads-dnd"
+import { OpenInNewTabMenuItem } from "@/contexts/community/desktop-tabs"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { cn } from "@/lib/utils"
 import { formatRelativeWorkTime, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
@@ -406,6 +407,7 @@ function ArchivedThreadRow({
       </ContextMenuTrigger>
       {menuActivated && (
         <ContextMenuContent finalFocus={(closeType) => renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
+          <OpenInNewTabMenuItem href={workThreadHref(thread.channelId)} />
           <ContextMenuItem onClick={startRename}>
             <Pencil className="size-4" />
             <span>Rename</span>
@@ -604,6 +606,7 @@ function ActiveThreadRow({
         </ContextMenuTrigger>
         {menuActivated && (
           <ContextMenuContent finalFocus={(closeType) => renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
+            <OpenInNewTabMenuItem href={workThreadHref(thread.channelId)} />
             <ContextMenuItem onClick={startRename}>
               <Pencil className="size-4" />
               <span>Rename</span>

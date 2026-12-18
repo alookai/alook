@@ -1378,4 +1378,72 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     fireEvent.click(bq)
     expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(9581)
   })
+
+  it("keeps Mermaid side-panel fullscreen working after the source message unmounts on channel switch", async () => {
+    const { DesktopChatPane } = await import("@/components/community/shell/desktop-tabs/desktop-chat-pane")
+    const resizeCallbacks = new Map<Element, (width: number) => void>()
+    vi.stubGlobal("ResizeObserver", class implements ResizeObserver {
+      constructor(private readonly cb: ResizeObserverCallback) {}
+      observe(target: Element) {
+        resizeCallbacks.set(target, width => this.cb([{ target, contentRect: new DOMRect(0, 0, width, 600) } as ResizeObserverEntry], this))
+      }
+      unobserve(target: Element) { resizeCallbacks.delete(target) }
+      disconnect() {}
+    })
+    const mermaidPlugin = {
+      name: "mermaid" as const,
+      type: "diagram" as const,
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: vi.fn(),
+        render: vi.fn(async () => ({ svg: '<svg viewBox="0 0 120 60"><rect width="120" height="60" /></svg>' })),
+      }),
+    }
+    const view = renderCommunity(
+      <DesktopChatPane active enablePane>
+        <MessageBlockActionsContext value={true}>
+          <MessageBodyView
+            messageId="m-mermaid-pane"
+            text={"```mermaid\ngraph TD\n  A-->B\n```"}
+            plugins={{ mermaid: mermaidPlugin }}
+          />
+        </MessageBlockActionsContext>
+      </DesktopChatPane>,
+    )
+    act(() => resizeCallbacks.get(view.container.firstElementChild!)?.(960))
+    const openBtn = await view.findByRole("button", { name: "Open in side panel" })
+    await waitFor(() => expect(openBtn).toBeEnabled())
+    fireEvent.click(openBtn)
+    expect(view.container.querySelector('[data-streamdown="mermaid-side-panel"]')).not.toBeNull()
+
+    // Unmount source message (simulating channel switch in Home)
+    view.rerender(<DesktopChatPane active enablePane><div data-testid="other-channel" /></DesktopChatPane>)
+    const sidePanel = view.container.querySelector('[data-streamdown="mermaid-side-panel"]')!
+    expect(sidePanel).not.toBeNull()
+
+    // Dragging disables CSS transform transition and blocks native dragstart ghosting
+    const canvas = sidePanel.querySelector<HTMLElement>('[role="region"][data-zoom-scale]')!
+    const svgLayer = canvas.querySelector<HTMLElement>('[role="img"]')!
+    expect(svgLayer).toHaveClass("transition-transform")
+    expect(canvas).toHaveAttribute("draggable", "false")
+    const dragEvent = new Event("dragstart", { bubbles: true, cancelable: true })
+    svgLayer.dispatchEvent(dragEvent)
+    expect(dragEvent.defaultPrevented).toBe(true)
+
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 140, clientY: 130 })
+    expect(canvas).toHaveAttribute("data-dragging", "true")
+    expect(svgLayer).toHaveClass("transition-none")
+    expect(svgLayer).not.toHaveClass("transition-transform")
+
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 140, clientY: 130 })
+    expect(canvas).not.toHaveAttribute("data-dragging")
+    expect(svgLayer).toHaveClass("transition-transform")
+
+    fireEvent.click(view.getByRole("button", { name: "Expand to full screen" }))
+    await waitFor(() => {
+      expect(document.querySelector('[data-streamdown="mermaid-fullscreen"]')).not.toBeNull()
+    })
+    view.unmount()
+  })
 })

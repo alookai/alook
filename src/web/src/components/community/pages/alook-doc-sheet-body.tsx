@@ -1,5 +1,6 @@
 "use client"
 
+import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
@@ -101,6 +102,8 @@ export function AlookDocSheetSurface({
     && (bodyDirty || draftTitle.trim() !== doc.title.trim()),
   )
 
+  useDesktopPaneGuard(isDirty, saving)
+
   const handleEnterEdit = useCallback(() => {
     if (!doc || !doc.canEdit || !parsedDoc) return
     setDraftTitle(doc.title)
@@ -181,11 +184,59 @@ export function AlookDocSheetSurface({
   }, [])
 
   const errorInfo = docQuery.isError && !doc ? classifyPageViewerError(docQuery.error) : null
-  const showHeader = Boolean(doc?.canEdit)
+  const embedded = Boolean(useDesktopPaneItem())
+  const showHeader = !embedded && Boolean(doc?.canEdit)
+  const showEmbeddedEditHeader = embedded && editing
+  const actionBtn = "h-11 px-2.5 text-xs font-medium sm:h-8"
+  const docActions = (
+    <>
+      {!editing && !fullscreen && headings.length >= 3 && tocTrigger(headings)}
+      {doc?.canEdit && !editing && (
+        <Button type="button" variant="ghost" size="sm" data-testid={tid.docEditButton}
+          onPointerEnter={warmEditorChunk} onPointerDown={warmEditorChunk} onFocus={warmEditorChunk} onClick={handleEnterEdit}
+          className={cn(actionBtn, "gap-1.5")}>
+          <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Edit</span>
+        </Button>
+      )}
+      {editing && (
+        <>
+          <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid={tid.docCancelButton} onClick={handleCancelEdit} className={actionBtn}>Cancel</Button>
+          <Button type="button" variant="default" size="sm" disabled={saving || !isDirty} data-testid={tid.docSaveButton} onClick={() => { void performSave() }}
+            className={cn(actionBtn, "px-3")}>{saving ? "Saving…" : "Save"}</Button>
+        </>
+      )}
+      {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
+    </>
+  )
+
+  const editingStatusBadge = (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <span className={cn("size-1.5 rounded-full", isDirty ? "bg-warning" : "bg-primary")} aria-hidden="true" />
+      <span className={showEmbeddedEditHeader ? undefined : "hidden sm:inline"}>{saving ? "Saving…" : isDirty ? "Unsaved" : "Editing"}</span>
+    </span>
+  )
+  const headerActionGroup = (
+    <div className="flex shrink-0 items-center gap-1">
+      {docActions}
+      <ArtifactWindowButtons
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+        onClose={onClose}
+        closeTooltip="Close doc"
+      />
+    </div>
+  )
 
   return (
     <>
-      {showHeader ? (
+      {showEmbeddedEditHeader ? (
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4">
+          <div className="sr-only">{titleSlot(displayTitle)}</div>
+          {editingStatusBadge}
+          {headerActionGroup}
+        </header>
+      ) : showHeader ? (
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/70 text-foreground/80">
@@ -193,77 +244,10 @@ export function AlookDocSheetSurface({
             </span>
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {titleSlot(displayTitle)}
-              {editing && (
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      isDirty ? "bg-warning" : "bg-primary",
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden sm:inline">{saving ? "Saving…" : isDirty ? "Unsaved" : "Editing"}</span>
-                </span>
-              )}
+              {editing && editingStatusBadge}
             </div>
           </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {!editing && !fullscreen && headings.length >= 3 && tocTrigger(headings)}
-
-            {doc?.canEdit && !editing && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid={tid.docEditButton}
-                onPointerEnter={warmEditorChunk}
-                onPointerDown={warmEditorChunk}
-                onFocus={warmEditorChunk}
-                onClick={handleEnterEdit}
-                className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
-              >
-                <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Edit</span>
-              </Button>
-            )}
-
-            {editing && (
-              <>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={saving}
-                  data-testid={tid.docCancelButton}
-                  onClick={handleCancelEdit}
-                  className="h-11 px-2.5 text-xs font-medium sm:h-8"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  size="sm"
-                  disabled={saving || !isDirty}
-                  data-testid={tid.docSaveButton}
-                  onClick={() => { void performSave() }}
-                  className="h-11 px-3 text-xs font-medium sm:h-8"
-                >
-                  {saving ? "Saving…" : "Save"}
-                </Button>
-              </>
-            )}
-
-            {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
-
-            <ArtifactWindowButtons
-              fullscreen={fullscreen}
-              onToggleFullscreen={onToggleFullscreen}
-              onClose={onClose}
-              closeTooltip="Close doc"
-            />
-          </div>
+          {headerActionGroup}
         </header>
       ) : (
         <>
@@ -273,7 +257,7 @@ export function AlookDocSheetSurface({
             onToggleFullscreen={onToggleFullscreen}
             onClose={onClose}
             closeTooltip="Close doc"
-            leading={!fullscreen && headings.length >= 3 ? tocTrigger(headings) : undefined}
+            leading={embedded ? docActions : (!fullscreen && headings.length >= 3 ? tocTrigger(headings) : undefined)}
           />
         </>
       )}
@@ -307,7 +291,7 @@ export function AlookDocSheetSurface({
             parsedDoc={parsedDoc.doc}
             updatedAt={doc.updatedAt}
             fullscreen={fullscreen}
-            headerless={!showHeader}
+            headerless={!showHeader && !showEmbeddedEditHeader}
             headings={parsedDoc.headings}
           />
         )}

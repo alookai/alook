@@ -483,7 +483,7 @@ async function prepareRouteSwitchTarget({ session, routeType, target, topology, 
   }
 
   if (routeType === 'thread') {
-    const closeBtn = page.locator('[data-testid="community-thread-split-close"]').first()
+    const closeBtn = page.locator('button[aria-label="Back"]').first()
     if (await closeBtn.isVisible().catch(() => false)) {
       await closeBtn.click({ timeout: timeoutMs })
       await page.locator('[data-testid="community-thread-split-panel"]').waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => {})

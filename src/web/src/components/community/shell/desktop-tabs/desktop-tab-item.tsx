@@ -1,5 +1,9 @@
 "use client"
 
+import type { TooltipRootActions } from "@base-ui/react/tooltip"
+import { useRef } from "react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Kbd } from "@/components/ui/kbd"
 import { PinOff } from "lucide-react"
 import {
   AlertCircle,
@@ -46,6 +50,7 @@ export type DesktopTabViewItem = Readonly<{
   title: string
   subtitle?: string
   pinned: boolean
+  canPin?: boolean
   active: boolean
   badge: DesktopTabBadgeState
   dmKind?: "dm" | "group_dm"
@@ -204,7 +209,33 @@ function TabStatusIndicator({
   return null
 }
 
+export function DesktopHomeTab({ active, hasLeftInset = false, windowUnfocused = false, onSelect }: {
+  active: boolean; hasLeftInset?: boolean; windowUnfocused?: boolean; onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? "page" : undefined}
+      data-testid="desktop-tab-home"
+      data-active={active ? "true" : "false"}
+      onClick={onSelect}
+      className={cn(
+        styles.tabSlot,
+        "w-auto! min-w-0! flex-none! cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium outline-none",
+        hasLeftInset ? "ms-0.5" : "ms-1.5",
+        windowUnfocused && "opacity-76",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+      )}
+    >
+      <AlookLogoMark characterOnly className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>Home</span>
+    </button>
+  )
+}
+
 export type DesktopTabItemProps = {
+  shortcut?: string
+  lastShortcut?: string
   tab: DesktopTabViewItem
   canClose: boolean
   hasOtherClosableTabs: boolean
@@ -219,6 +250,8 @@ export type DesktopTabItemProps = {
 }
 
 export function DesktopTabItem({
+  shortcut,
+  lastShortcut,
   tab,
   canClose,
   hasOtherClosableTabs,
@@ -231,6 +264,9 @@ export function DesktopTabItem({
   onCloseToRight,
   onReopenClosed,
 }: DesktopTabItemProps) {
+  const hintActions = useRef<TooltipRootActions>(null)
+  const hintTrigger = useRef<HTMLButtonElement>(null)
+  const hintPopup = useRef<HTMLDivElement>(null)
   const showCloseButton = canClose && !tab.pinned
 
   return (
@@ -250,8 +286,20 @@ export function DesktopTabItem({
           />
         }
       >
-        <button
-          type="button"
+        <Tooltip
+          actionsRef={hintActions}
+          onOpenChange={(open, details) => {
+            if (open || hintPopup.current || !hintActions.current) return
+            const trigger = hintTrigger.current
+            if (details.reason === "none" && trigger && trigger.ownerDocument.activeElement === trigger) {
+              details.cancel()
+              return
+            }
+            details.preventUnmountOnClose()
+            hintActions.current.unmount()
+          }}
+        >
+          <TooltipTrigger ref={hintTrigger} render={<button type="button" />}
           aria-current={tab.active ? "page" : undefined}
           data-slot="desktop-tab-trigger"
           onClick={() => onSelect(tab.id)}
@@ -288,7 +336,12 @@ export function DesktopTabItem({
               <span className="sr-only">Pinned</span>
             </span>
           )}
-        </button>
+          </TooltipTrigger>
+          <TooltipContent ref={hintPopup} positionMethod="fixed" side="bottom">
+            {shortcut && <Kbd className="bg-background/15! text-inherit!">{shortcut}</Kbd>}
+            {lastShortcut && <><span> / </span><Kbd className="bg-background/15! text-inherit!">{lastShortcut}</Kbd></>}
+          </TooltipContent>
+        </Tooltip>
 
         {showCloseButton && (
           <span className={styles.tabCloseWrap}>
@@ -314,7 +367,7 @@ export function DesktopTabItem({
       </ContextMenuTrigger>
 
       <ContextMenuContent>
-        <ContextMenuItem onClick={() => onTogglePin(tab.id)}>
+        <ContextMenuItem disabled={tab.canPin === false} onClick={() => onTogglePin(tab.id)}>
           {tab.pinned
             ? <PinOff className="size-3.5" aria-hidden="true" />
             : <Pin className="size-3.5" aria-hidden="true" />}

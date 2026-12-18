@@ -141,21 +141,24 @@ export function navigateToChannelRefTarget(
   messageSeq: number | undefined,
   ui: Pick<CommunityUiHandlers, "navigate" | "navigatePath" | "jumpToSeq">,
   currentChannelId?: string | null,
-): void {
+  openFocused?: (serverId: string | null, channelId: string, seq?: number) => boolean,
+): boolean {
   if (messageSeq !== undefined && currentChannelId && target.channel.id === currentChannelId && ui.jumpToSeq) {
     ui.jumpToSeq(messageSeq)
-    return
+    return true
   }
+  if (openFocused) return openFocused(target.server?.id ?? null, target.channel.id, messageSeq)
   if (target.server) {
     if (messageSeq !== undefined) {
       ui.navigate?.(target.server.id, target.channel.id, { seq: messageSeq })
     } else {
       ui.navigate?.(target.server.id, target.channel.id)
     }
-    return
+    return true
   }
   const query = messageSeq !== undefined ? `?seq=${messageSeq}` : ""
   ui.navigatePath?.(`/c/me/${target.channel.id}${query}`)
+  return true
 }
 
 export function parseChannelRefDestination(ref: string) {

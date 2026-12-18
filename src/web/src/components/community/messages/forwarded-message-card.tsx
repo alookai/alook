@@ -1,5 +1,6 @@
 "use client"
 
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import type { ReactNode } from "react"
 import { ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
 import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
@@ -11,6 +12,19 @@ import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { useUiHandlers, type ForwardedMessagesPreviewTarget } from "@/stores/community"
+
+function useForwardedPane() {
+  const open = useOpenDesktopPane()
+  return (target: ForwardedMessagesPreviewTarget, fallback: (target: ForwardedMessagesPreviewTarget) => void) => {
+    if (!open || !target.messageId) return fallback(target)
+    open({
+      key: `message:forwarded:${target.messageId}`,
+      title: "Forwarded messages",
+      icon: "forwarded",
+      forwarded: target,
+    })
+  }
+}
 
 const PREVIEW_ITEM_LIMIT = 5
 
@@ -135,6 +149,7 @@ function ConnectedForwardedCardTrigger({
   target: ForwardedMessagesPreviewTarget
   children: ReactNode
 }) {
+  const open = useForwardedPane()
   const ui = useUiHandlers()
   return (
     <ForwardedCardTriggerButton
@@ -142,7 +157,7 @@ function ConnectedForwardedCardTrigger({
       disabled={disabled}
       onClick={() => {
         if (disabled) return
-        ui.previewForwardedMessages(target)
+        open(target, ui.previewForwardedMessages)
       }}
     >
       {children}
@@ -169,6 +184,7 @@ export function ForwardedMessageCard({
   onOpenForwarded?: (target: ForwardedMessagesPreviewTarget) => void
   className?: string
 }) {
+  const open = useForwardedPane()
   const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
   const isBundle = card.items.length > 1
   const hasOverflow = card.items.length > PREVIEW_ITEM_LIMIT
@@ -219,7 +235,7 @@ export function ForwardedMessageCard({
           disabled={selectMode}
           onClick={() => {
             if (selectMode) return
-            onOpenForwarded(previewTarget)
+            open(previewTarget, onOpenForwarded)
           }}
         >
           {previewRows}

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
 import React from "react"
 import { MessageList } from "./message-list"
+import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
+import type { ImagePreview } from "@/lib/community/models/message"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "../composer/conversation-footer-shell"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize, runFrames, scrollFixture, bodyTop } from "@/test/message-scroll-fixture"
@@ -11,12 +13,41 @@ import { tid } from "@/lib/community/testids"
 import type { MessageRequestResult } from "@/lib/community/messages/message-position"
 
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
-vi.mock("../message-row", () => ({ MessageRow: () => React.createElement("div") }))
+vi.mock("../message-row", () => ({
+  MessageRow: ({ m, onPreviewImage }: { m: { id: string }; onPreviewImage?: (image: ImagePreview) => void }) =>
+    onPreviewImage ? React.createElement("button", {
+      onClick: () => onPreviewImage({ key: m.id + ":0", originalUrl: "/" + m.id, name: "Photo" }),
+    }, "Open " + m.id) : React.createElement("div"),
+}))
 vi.mock("@/components/ui/number-ticker", () => ({ NumberTicker: ({ value }: { value: number }) => React.createElement("span", null, value) }))
 
 describe("MessageList loading-to-loaded mount identity", () => {
   beforeEach(installMessageScrollFixture)
   afterEach(restoreMessageScrollFixture)
+
+  it("keeps image previews in the original lightbox with stable attachment ids even inside DesktopPaneContext", () => {
+    const open = vi.fn<(item: DesktopPaneContent) => void>()
+    const preview = vi.fn<(image: ImagePreview) => void>()
+    const messages = ["first", "second"].map((id, index) => ({
+      id, type: "chat" as const, authorId: "peer", createdAt: new Date(index * 1000).toISOString(),
+      attachments: [{ kind: "image" as const, id: index ? "asset" : undefined, name: "Photo", url: "/" + id }],
+    }))
+    const scene = (wide: boolean) => React.createElement(DesktopPaneContext.Provider, { value: wide ? open : null },
+      React.createElement(MessageList, { channel: "general", messages, onOpenThread: vi.fn(), onPreviewImage: preview }))
+    const view = render(scene(true))
+    resize()
+    fireEvent.click(view.getByRole("button", { name: "Open second" }))
+    expect(open).not.toHaveBeenCalled()
+    expect(preview.mock.calls[0]![0]).toMatchObject({ attachmentId: "asset", originalUrl: "/second" })
+    expect(preview.mock.calls[0]![0].images?.map(item => item.originalUrl)).toEqual(["/first", "/second"])
+    fireEvent.click(view.getByRole("button", { name: "Open first" }))
+    expect(preview.mock.calls[1]![0].images?.map(item => item.originalUrl)).toEqual(["/first", "/second"])
+    view.rerender(scene(false))
+    fireEvent.click(view.getByRole("button", { name: "Open second" }))
+    expect(preview.mock.calls[2]![0]).toMatchObject({ attachmentId: "asset", originalUrl: "/second" })
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])("finishes a foreground tail beyond one-screen paging through the existing present request, already pending=%s", async pending => {
     const entry = {}, before = {}, received = {}
     const rows = Array.from({ length: 14 }, (_, index) => ({ id: `m${index}`, authorId: "peer", authorName: "Alice",

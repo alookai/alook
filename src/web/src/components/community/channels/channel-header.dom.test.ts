@@ -28,7 +28,7 @@ function renderRenameHeader(onRename?: (name: string) => void | Promise<void>) {
 }
 
 describe("ChannelHeader — overflow Leave action", () => {
-  it("exposes Leave only when provided and keeps compact split headers clean", async () => {
+  it("exposes Leave only when provided", async () => {
     const user = setupUser()
     const publicForum = render(React.createElement(ChannelHeader, {
       channel: "ideas", kind: "forum", rightPanel: null, onToggle: vi.fn(),
@@ -36,13 +36,6 @@ describe("ChannelHeader — overflow Leave action", () => {
     }))
     expect(screen.queryByRole("button", { name: "More channel options" })).toBeNull()
     publicForum.unmount()
-
-    const splitThread = render(React.createElement(ChannelHeader, {
-      channel: "Thread", kind: "thread", rightPanel: null, onToggle: vi.fn(),
-      compactActions: true, showLeave: true, onLeave: vi.fn(),
-    }))
-    expect(screen.queryByRole("button", { name: "More channel options" })).toBeNull()
-    splitThread.unmount()
 
     const privateForum = render(React.createElement(ChannelHeader, {
       channel: "secret-forum", kind: "forum", rightPanel: null, onToggle: vi.fn(),
@@ -304,21 +297,6 @@ describe("ChannelHeader hierarchy navigation", () => {
     bothView.unmount()
   })
 
-  it("renders only supplied panel actions in compact split mode", () => {
-    renderHeader({
-      compactActions: true,
-      tools: undefined,
-      notifLevel: "all",
-      onSetNotifLevel: vi.fn(),
-      endActions: createElement("button", { "aria-label": "Open thread full screen" }),
-    })
-
-    expect(screen.queryByRole("button", { name: "Member list" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Channel notifications" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "More channel options" })).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Open thread full screen" })).toBeInTheDocument()
-  })
-
   it("keeps transient typing presence out of the header footprint", () => {
     const renderer = renderHeader()
     expect(renderer.queryByTestId(tid.typingIndicator)).not.toBeInTheDocument()
@@ -349,7 +327,6 @@ describe("ChannelHeader hierarchy navigation", () => {
     for (const variant of [
       { label: "forum post detail", props: { kind: "thread", channel: title } },
       { label: "side thread full", props: { kind: "thread", channel: title, onRename: vi.fn() } },
-      { label: "side thread split", props: { kind: "thread", channel: title, compactActions: true } },
     ] as const) {
       const view = renderHeader(variant.props)
       const label = screen.getByTitle(title)

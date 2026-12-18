@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
+import { openQuickSwitcher, openQuickSwitcherForNewTab, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
 import { communityKeys } from "@/lib/query-keys"
 import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
 import { QuickSwitcherDialog, type QuickSwitcherItem } from "./quick-switcher-dialog"
@@ -643,5 +643,34 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
       rafSpy.mockRestore()
       cancelSpy.mockRestore()
     }
+  })
+
+  it("renders a solid empty New tab canvas with Alook mark and heading when openInNewTab is true, leaving Cmd+K unchanged", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <QuickSwitcherDialog />
+      </QueryClientProvider>,
+    )
+
+    act(() => openQuickSwitcherForNewTab())
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "New tab" })).toBeVisible()
+    })
+    const heading = screen.getByRole("heading", { name: "New tab" })
+    expect(heading).toHaveStyle({ fontFamily: "var(--font-brand)" })
+    const newTabContent = document.querySelector<HTMLElement>("[data-new-tab='true']")
+    expect(newTabContent).not.toBeNull()
+    expect(newTabContent!.querySelector("svg")).not.toBeNull()
+    expect(document.querySelector('[data-slot="new-tab-surface"]')).not.toBeNull()
+    expect(screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeInTheDocument()
+
+    // Opening via regular Cmd+K helper switches back to standard modal without New tab canvas
+    act(() => openQuickSwitcher())
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "New tab" })).toBeNull()
+    })
+    expect(document.querySelector("[data-new-tab='true']")).toBeNull()
+    view.unmount()
   })
 })

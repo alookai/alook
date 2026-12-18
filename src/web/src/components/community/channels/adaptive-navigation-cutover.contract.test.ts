@@ -1,5 +1,4 @@
 import contractText0 from "../../../app/c/page.tsx?raw"
-import contractText1 from "../messages/message-context-sheet.tsx?raw"
 import contractText2 from "../shell/community-module-route.tsx?raw"
 import contractText3 from "../shell/community-route-frame.tsx?raw"
 import contractText4 from "../shell/server-sidebar-slot.tsx?raw"
@@ -13,7 +12,6 @@ import { describe, expect, it } from "vitest"
 
 const contractSources: Record<string, string> = {
   "../../../app/c/page.tsx": contractText0,
-  "../messages/message-context-sheet.tsx": contractText1,
   "../shell/community-module-route.tsx": contractText2,
   "../shell/community-route-frame.tsx": contractText3,
   "../shell/server-sidebar-slot.tsx": contractText4,
@@ -29,18 +27,11 @@ const readSource = (path: string) => {
 }
 
 describe("adaptive navigation cutover contracts", () => {
-  it("uses the one flat route builder while preserving parent-aware sidebar callbacks", () => {
-    const contextSheet = readSource("../messages/message-context-sheet.tsx")
+  it("preserves the flat sidebar route and parent-aware forum callbacks", () => {
     const layout = readSource("../shell/server-sidebar-slot.tsx")
     const sidebar = readSource("./channel-sidebar.tsx")
     const sidebarThreadRow = readSource("./sidebar/forum-sidebar-thread-row.tsx")
 
-    expect(contextSheet).toContain(
-      "push(channelHref(serverId, threadId))",
-    )
-    expect(contextSheet).not.toContain(
-      "child" + "ChannelHref",
-    )
     expect(layout).toContain("channelHref(serverId, id)")
     expect(sidebar).toContain("<ForumSidebarThreadRow")
     expect(sidebarThreadRow).toContain("onSelectForumThread?.(parentId, thread.id)")

@@ -1,5 +1,10 @@
 "use client"
 
+import { useTabStrip } from "@/contexts/community/desktop-tabs"
+import type { DesktopPaneToggleState } from "@/contexts/community/desktop-pane-context"
+import { getNativeDesktopPlatform } from "@/lib/desktop-chrome/tauri-chrome-adapter"
+import type { Ref } from "react"
+import { PanelRight } from "lucide-react"
 import { Plus } from "@/components/icons/lucide"
 import { DesktopWindowControls } from "@/components/desktop-chrome/desktop-window-controls"
 import { IconButton } from "@/components/ui/icon-button"
@@ -9,7 +14,7 @@ import type {
 } from "@/lib/desktop-chrome/types"
 import { cn } from "@/lib/utils"
 import styles from "./desktop-tab-bar.module.css"
-import { DesktopTabItem, type DesktopTabViewItem } from "./desktop-tab-item"
+import { DesktopHomeTab, DesktopTabItem, type DesktopTabViewItem } from "./desktop-tab-item"
 
 export type DesktopTabBarProps = {
   chrome: DesktopChromeSnapshot
@@ -17,6 +22,8 @@ export type DesktopTabBarProps = {
   canReopenClosed: boolean
   canOpenNewTab: boolean
   windowActions: DesktopWindowActions
+  onSelectHome?: () => void
+  newTabRef?: Ref<HTMLButtonElement>
   onSelectTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
   onNewTab: () => void
@@ -24,8 +31,10 @@ export type DesktopTabBarProps = {
   onCloseOtherTabs: (tabId: string) => void
   onCloseTabsToRight: (tabId: string) => void
   onReopenClosedTab: () => void
+  sidePaneToggle?: DesktopPaneToggleState | null
   /** Render inline (non-fixed) for Storybook & isolated visual previews. */
   inlinePreview?: boolean
+  platform?: "macos" | "windows" | "linux" | "unknown"
   className?: string
 }
 
@@ -35,6 +44,8 @@ export function DesktopTabBar({
   canReopenClosed,
   canOpenNewTab,
   windowActions,
+  onSelectHome,
+  newTabRef,
   onSelectTab,
   onCloseTab,
   onNewTab,
@@ -42,13 +53,18 @@ export function DesktopTabBar({
   onCloseOtherTabs,
   onCloseTabsToRight,
   onReopenClosedTab,
+  sidePaneToggle,
   inlinePreview = false,
+  platform = getNativeDesktopPlatform(),
   className,
 }: DesktopTabBarProps) {
+  const activeTabId = tabs.find(tab => tab.active)?.id ?? null
+  const strip = useTabStrip(activeTabId)
   if (chrome.chromeMode === "none") return null
 
   const integratedDrag = chrome.chromeMode !== "native-frame-strip"
-  const canCloseAnyTab = tabs.length > 1
+  const canCloseAnyTab = Boolean(onSelectHome) || tabs.length > 1
+  const modifier = platform === "macos" ? "⌘" : "Ctrl+"
 
   return (
     <header
@@ -77,11 +93,16 @@ export function DesktopTabBar({
         />
       )}
 
-      <div className="flex h-full min-w-0 items-center gap-1">
-        <nav
-          aria-label="Open tabs"
-          className={cn(styles.tabList, "scrollbar-none")}
-        >
+      <nav aria-label="Open tabs" className="flex h-full min-w-0 items-center gap-1">
+        {onSelectHome && (
+          <DesktopHomeTab
+            active={!tabs.some((tab) => tab.active)}
+            hasLeftInset={chrome.insets.left > 0}
+            windowUnfocused={!chrome.isWindowFocused}
+            onSelect={onSelectHome}
+          />
+        )}
+        <div ref={strip} className={cn(styles.tabList, "scrollbar-none", onSelectHome && "ps-0!")}>
           {tabs.map((tab, index) => {
             const hasOtherClosableTabs = tabs.some((item) => item.id !== tab.id && !item.pinned)
             const hasClosableTabsToRight = tabs.some((item, idx) => idx > index && !item.pinned)
@@ -89,6 +110,8 @@ export function DesktopTabBar({
               <DesktopTabItem
                 key={tab.id}
                 tab={tab}
+                shortcut={`${modifier}${index + 1}`}
+                lastShortcut={index === tabs.length - 1 && index !== 8 ? `${modifier}9` : undefined}
                 canClose={canCloseAnyTab}
                 hasOtherClosableTabs={hasOtherClosableTabs}
                 hasClosableTabsToRight={hasClosableTabsToRight}
@@ -102,9 +125,10 @@ export function DesktopTabBar({
               />
             )
           })}
-        </nav>
+        </div>
 
         <IconButton
+          ref={newTabRef}
           type="button"
           variant="ghost"
           tooltip="New tab"
@@ -116,7 +140,7 @@ export function DesktopTabBar({
         >
           <Plus className="size-3.5" aria-hidden="true" />
         </IconButton>
-      </div>
+      </nav>
 
       <div
         data-slot="desktop-tab-bar-drag-region"
@@ -124,6 +148,37 @@ export function DesktopTabBar({
         aria-hidden="true"
         className="h-full min-w-6 flex-1"
       />
+
+      {sidePaneToggle && sidePaneToggle.count > 0 && (
+        <div className={cn("flex h-full shrink-0 items-center", chrome.chromeMode === "integrated-right-controls" ? "me-1" : "me-2")}>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip={sidePaneToggle.open ? "Collapse side panel" : `Expand side panel (${sidePaneToggle.count})`}
+            tooltipSide="bottom"
+            aria-pressed={sidePaneToggle.open}
+            data-slot="desktop-pane-toggle"
+            data-testid="desktop-pane-toggle"
+            onClick={sidePaneToggle.toggle}
+            className={cn(
+              "relative size-7 rounded-md transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              sidePaneToggle.open
+                ? "bg-accent/80 text-foreground hover:bg-accent"
+                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+          >
+            <PanelRight className="size-4" aria-hidden="true" />
+            {!sidePaneToggle.open && (
+              <span
+                aria-hidden="true"
+                data-slot="desktop-pane-toggle-indicator"
+                className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+              />
+            )}
+          </IconButton>
+        </div>
+      )}
 
       {chrome.chromeMode === "integrated-right-controls" && (
         <DesktopWindowControls

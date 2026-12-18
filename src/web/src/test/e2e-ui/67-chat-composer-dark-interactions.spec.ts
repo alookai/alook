@@ -72,11 +72,10 @@ test.describe("Slice 1: chat, thread, composer popups, and dark floating surface
     await ignoreNextDevToolsPointerCapture(page)
 
     const shell = page.getByTestId(tid.threadSplit)
-    const parentPane = page.getByTestId(tid.threadSplitParent)
     const threadPane = page.getByTestId(tid.threadSplitPanel)
-    await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+    await expect(shell).toHaveAttribute("data-layout", "full", { timeout: 20_000 })
 
-    // 1. Thread split panel reply-to jump scrolls target into view inside thread pane
+    // 1. Thread reply-to jump scrolls target into view inside thread view
     const threadScroller = threadPane.getByTestId(tid.messageScroller)
     const replyRow = threadScroller.getByTestId(tid.message(threadReplyId))
     await expect(replyRow).toBeVisible({ timeout: 15_000 })
@@ -84,10 +83,8 @@ test.describe("Slice 1: chat, thread, composer popups, and dark floating surface
     await expect(jumpBtn).toBeVisible()
     await jumpBtn.click()
     await expect(threadScroller.getByTestId(tid.message(earlyThreadMsgId))).toBeInViewport({ timeout: 10_000 })
-    // Main channel pane stays open and undisturbed
-    await expect(parentPane.getByTestId(tid.message(openerId))).toBeVisible()
 
-    // 2. Add & toggle reaction inside Thread split panel
+    // 2. Add & toggle reaction inside Thread
     const targetThreadRow = threadScroller.getByTestId(tid.message(earlyThreadMsgId))
     await targetThreadRow.scrollIntoViewIfNeeded()
     await targetThreadRow.locator("p").first().hover()
@@ -102,8 +99,10 @@ test.describe("Slice 1: chat, thread, composer popups, and dark floating surface
     await threadReactionChip.click()
     await expect(threadReactionChip).toHaveCount(0)
 
-    // 3. Main channel: add reaction, persist across reload, and verify Pin/Unpin + Mark/Unmark
-    const parentScroller = parentPane.getByTestId(tid.messageScroller)
+    // 3. Return to main channel: add reaction, persist across reload, and verify Pin/Unpin + Mark/Unmark
+    await threadPane.getByRole("button", { name: "Back", exact: true }).click()
+    await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
+    const parentScroller = page.getByTestId(tid.messageScroller)
     const openerRow = parentScroller.getByTestId(tid.message(openerId))
     await openerRow.locator("p").first().hover()
     await openerRow.getByTestId(tid.reactionAdd(openerId)).click()
@@ -136,7 +135,7 @@ test.describe("Slice 1: chat, thread, composer popups, and dark floating surface
 
     // Reload and verify the main-channel reaction persisted
     await page.reload({ waitUntil: "commit" })
-    const reloadedOpener = page.getByTestId(tid.threadSplitParent).getByTestId(tid.message(openerId))
+    const reloadedOpener = page.getByTestId(tid.messageScroller).getByTestId(tid.message(openerId))
     await expect(reloadedOpener.locator(`[data-message-reaction="${picked}"]`)).toBeVisible({ timeout: 20_000 })
 
     // 4. DM reaction add + toggle off

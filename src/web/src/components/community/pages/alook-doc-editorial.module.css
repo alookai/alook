@@ -32,12 +32,24 @@
     padding: 36px 36px 88px;
   }
 
+  :global([data-desktop-side-pane]) .layout {
+    padding: 24px 24px 64px;
+  }
+
   .layout[data-headerless="true"] {
     padding-top: 36px;
   }
 
+  :global([data-desktop-side-pane]) .layout[data-headerless="true"] {
+    padding-top: 58px;
+  }
+
   .layout[data-headerless="true"] .headerBlock {
     padding-right: 120px;
+  }
+
+  :global([data-desktop-side-pane]) .layout[data-headerless="true"] .headerBlock {
+    padding-right: 0;
   }
 }
 

@@ -256,7 +256,7 @@ export async function runChannelInteractionProbes({
 
   if (dataset.serverA.threadAnchorMsgId) {
     const triggerSel = `[data-testid="community-thread-indicator-${dataset.serverA.threadAnchorMsgId}"]`
-    const closeSel = '[data-testid="community-thread-split-close"]'
+    const closeSel = '[data-testid="community-thread-split-panel"] button[aria-label="Back"]'
     if (await page.locator(triggerSel).count()) {
       coveredSurfaces.add('thread_split_panel')
       await page.locator(triggerSel).click()

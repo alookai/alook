@@ -1,6 +1,11 @@
 import React from "react"
+import { DesktopSlotContext, DesktopTabsActionsContext, desktopSlotId } from "@/contexts/community/desktop-tabs"
+import { useDesktopTabs } from "@/hooks/community/use-desktop-tabs"
+import { desktopTabsStorageKey } from "@/lib/community/navigation/desktop-tabs-store"
+import { clearNavigationMemory } from "@/lib/community/navigation/navigation-memory"
+import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import { ConversationActivityContext } from "@/contexts/view-activity"
-import { act, fireEvent } from "@/test/react-dom-harness"
+import { act, fireEvent, renderHook } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThreadChannelSurface } from "./thread-channel-surface"
@@ -17,6 +22,7 @@ import { useClaimThreadOpenerReadHandoff } from "@/hooks/community/thread-opener
 import type { MessageChannelControllerValue } from "../messages/list/message-channel-controller"
 
 const mocks = vi.hoisted(() => ({
+  breakpoint: "desktop" as "desktop" | "mobile",
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
   apiFetch: vi.fn(),
   renameChannel: vi.fn(),
@@ -34,7 +40,7 @@ vi.mock("@/lib/api/client", () => ({
   apiFetch: mocks.apiFetch,
   toastApiError: mocks.toastApiError,
 }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
+vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/hooks/community/thread-opener-read-handoff", () => ({
   useClaimThreadOpenerReadHandoff: vi.fn(),
 }))
@@ -216,6 +222,7 @@ function renderSurface(overrides: Record<string, unknown> = {}) {
 
 describe("ThreadChannelSurface ownership", () => {
   beforeEach(() => {
+    mocks.breakpoint = "desktop"
     mockedUseClaimThreadOpenerReadHandoff.mockReset()
     mockedUseChannelMessageFeed.mockReturnValue(feed())
     mocks.apiFetch.mockResolvedValue({})
@@ -227,26 +234,6 @@ describe("ThreadChannelSurface ownership", () => {
     render(renderSurface({ parentIsForum }))
     expect(mockedMessageList.mock.calls.at(-1)?.[0]).toMatchObject({ initialScrollReady: true, positionDataState: "pending" })
     expect(mockedConversationFooterShell.mock.calls.at(-1)?.[0].inert).toBe(true)
-  })
-
-  it("keeps full header fallback while split actions await layout measurement", () => {
-    const splitActions = { onFullscreen: vi.fn(), onClose: vi.fn() }
-    const props = surfaceProps({ splitActions, layoutPending: true, parentIsForum: true })
-    const renderer = render(React.createElement(ThreadChannelSurface, props))
-    expect(mockedChannelHeader).toHaveBeenLastCalledWith(expect.objectContaining({
-      mobileBack: props.onNavigateParent, compactActions: false, onRename: undefined,
-      endActions: expect.anything(),
-    }), undefined)
-    renderer.rerender(React.createElement(ThreadChannelSurface, { ...props, layoutPending: false }))
-    expect(mockedChannelHeader).toHaveBeenLastCalledWith(expect.objectContaining({
-      mobileBack: undefined, compactActions: true, onRename: undefined, endActions: expect.anything(),
-    }), undefined)
-    renderer.rerender(React.createElement(ThreadChannelSurface, { ...props, layoutPending: false, splitActions: undefined }))
-    expect(mockedChannelHeader).toHaveBeenLastCalledWith(expect.objectContaining({
-      mobileBack: props.onNavigateParent, compactActions: false, onRename: undefined,
-      endActions: undefined,
-    }), undefined)
-    renderer.unmount()
   })
 
   it("installs the parent-opener claim hook before initializing the child feed", () => {
@@ -288,12 +275,100 @@ describe("ThreadChannelSurface ownership", () => {
     expect(onNavigateParent).toHaveBeenCalledOnce()
   })
 
-  it("omits Back in the split thread header", async () => {
+  it.each([false, true])("hides Back only on focused desktop, forum parent=%s", async parentIsForum => {
     const { ChannelHeader: RealChannelHeader } = await vi.importActual<typeof import("./channel-header")>("./channel-header")
+    const onNavigateParent = vi.fn()
+    const focused = () => React.createElement(DesktopSlotContext, { value: JSON.stringify(["account", "tab"]) },
+      renderSurface({ parentIsForum, onNavigateParent }))
     mockedChannelHeader.mockImplementationOnce(RealChannelHeader)
-    const view = render(renderSurface({ splitActions: { onFullscreen: vi.fn(), onClose: vi.fn() } }))
-
+    const view = render(focused())
+    expect(mockedChannelHeader.mock.calls.at(-1)?.[0]).toMatchObject({ mobileBack: undefined })
     expect(view.queryByRole("button", { name: "Back" })).toBeNull()
+    expect(onNavigateParent).not.toHaveBeenCalled()
+
+    mocks.breakpoint = "mobile"
+    mockedChannelHeader.mockImplementationOnce(RealChannelHeader)
+    view.rerender(focused())
+    fireEvent.click(view.getByRole("button", { name: "Back" }))
+    expect(onNavigateParent).toHaveBeenCalledOnce()
+  })
+
+  describe.each([
+    { kind: "text", server: "server_1", base: "/c/channels/server_1/" },
+    { kind: "group DM", server: null, base: "/c/me/" },
+  ])("starter Jump from a $kind thread", ({ server, base }) => {
+    const accountId = "viewer_1"
+    const main = "/c/me/bots"
+    const parent = base + "parent_1"
+    const thread = base + "thread_1"
+    afterEach(() => clearNavigationMemory(desktopTabsStorageKey(accountId)))
+
+    function mountJump(mode: "focused" | "refused" | "main" | "mobile") {
+      const onNavigate = vi.fn()
+      const adapter = createStaticDesktopChromeAdapter({
+        chromeMode: "native-frame-strip", insets: { left: 0, right: 0, height: 36 },
+        isFullscreen: false, isMaximized: false, isWindowFocused: true, supportsSnapHover: false,
+        maximizeButtonState: "idle",
+      })
+      const { result } = renderHook(() => useDesktopTabs({
+        accountId, frameHref: main, enabled: true, adapter, onNavigate,
+      }))
+      act(() => {
+        result.current.bridge.openInTab(parent, { activate: true })
+        result.current.bridge.openInTab(thread, { activate: true })
+      })
+      const [parentTab, threadTab] = result.current.state.tabs
+      expect(result.current.state.activeTabId).toBe(threadTab!.id)
+      onNavigate.mockClear()
+      const openInTab = vi.fn(mode === "refused" ? () => false : result.current.bridge.openInTab)
+      const bridge = { ...result.current.bridge, openInTab }
+      const slot = mode === "main" ? null : desktopSlotId(accountId, threadTab!.id)
+      if (mode === "mobile") mocks.breakpoint = "mobile"
+      const props = surfaceProps({ serverId: server, serverParam: server })
+      render(React.createElement(DesktopTabsActionsContext, { value: bridge },
+        React.createElement(DesktopSlotContext, { value: slot }, React.createElement(ThreadChannelSurface, props))))
+      const opener = mockedMessageList.mock.lastCall![0].hero as React.ReactElement<React.ComponentProps<typeof ThreadOpener>>
+      expect(opener.type).toBe(ThreadOpener)
+      const jump = () => act(() => opener.props.onJump!(14))
+      return { result, jump, openInTab, onNavigate, cancel: props.uiHandlers.cancelPendingNavigation,
+        parentId: parentTab!.id, threadId: threadTab!.id }
+    }
+
+    it("reuses the parent slot, consumes seq once and returns to the original main", () => {
+      const { result, jump, openInTab, onNavigate, cancel, parentId, threadId } = mountJump("focused")
+      jump()
+      expect(openInTab).toHaveBeenCalledExactlyOnceWith(parent + "?seq=14", { activate: true })
+      expect(onNavigate).toHaveBeenCalledExactlyOnceWith(parent + "?seq=14", { accountId, tabId: parentId })
+      expect(result.current.state.tabs.map(tab => tab.id)).toEqual([parentId, threadId])
+      expect(result.current.state.activeTabId).toBe(parentId)
+      expect(cancel).not.toHaveBeenCalled()
+      expect(mocks.router.push).not.toHaveBeenCalled()
+      act(() => result.current.selectTab(threadId))
+      act(() => result.current.selectTab(parentId))
+      expect(onNavigate).toHaveBeenLastCalledWith(parent, { accountId, tabId: parentId })
+      act(() => result.current.selectHome())
+      expect(onNavigate).toHaveBeenLastCalledWith(main, null)
+    })
+
+    it("leaves the current thread and pending navigation intact on refusal", () => {
+      const { result, jump, openInTab, onNavigate, cancel, threadId } = mountJump("refused")
+      jump()
+      expect(cancel).not.toHaveBeenCalled()
+      expect(mocks.router.push).not.toHaveBeenCalled()
+      expect(openInTab).toHaveBeenCalledExactlyOnceWith(parent + "?seq=14", { activate: true })
+      expect(onNavigate).not.toHaveBeenCalled()
+      expect(result.current.state.activeTabId).toBe(threadId)
+      expect(result.current.state.home.lastHref).toBe(main)
+    })
+
+    it.each(["main", "mobile"] as const)("retains ordinary %s navigation", mode => {
+      const { jump, openInTab, cancel } = mountJump(mode)
+      jump()
+      expect(openInTab).not.toHaveBeenCalled()
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(mocks.router.push.mock.invocationCallOrder[0]!)
+      expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith(parent + "?seq=14")
+    })
   })
 
   it("owns the child feed and preserves opener, message-list, and composer wiring", () => {
@@ -565,34 +640,13 @@ it("forwards onLeaveChannel and canShowLeaveChannel in full thread view and omit
   await mockedChannelHeader.mock.calls.at(-1)![0].onLeave?.()
   expect(onLeaveChannel).toHaveBeenCalledOnce()
   expect(onNavigateParent).toHaveBeenCalledOnce()
-
-  view.rerender(renderSurface({
-    canShowLeaveChannel: true,
-    onLeaveChannel,
-    onNavigateParent,
-    splitActions: { onFullscreen: vi.fn(), onClose: vi.fn() },
-  }))
-  expect(mockedChannelHeader.mock.calls.at(-1)![0].showLeave).toBe(false)
-  expect(mockedChannelHeader.mock.calls.at(-1)![0].onLeave).toBeUndefined()
   view.unmount()
 })
 
-it("keeps post and split thread headers free of personal pin buttons", () => {
+it("keeps thread headers free of personal pin buttons", async () => {
+  const { ChannelHeader: RealChannelHeader } = await vi.importActual<typeof import("./channel-header")>("./channel-header")
+  mockedChannelHeader.mockImplementationOnce(RealChannelHeader)
   const view = render(renderSurface({ parentIsForum: true }))
-  const fullHeaderProps = mockedChannelHeader.mock.calls.at(-1)![0]
-  const fullActions = render(React.createElement(React.Fragment, null, fullHeaderProps.endActions))
-  expect(fullActions.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
-  expect(fullActions.queryByRole("button", { name: /pin/i })).toBeNull()
-  fullActions.unmount()
-
-  view.rerender(renderSurface({
-    parentIsForum: false,
-    splitActions: { onFullscreen: vi.fn(), onClose: vi.fn() },
-  }))
-  const splitHeaderProps = mockedChannelHeader.mock.calls.at(-1)![0]
-  const splitActions = render(React.createElement(React.Fragment, null, splitHeaderProps.endActions))
-  expect(splitActions.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
-  expect(splitActions.queryByRole("button", { name: /pin/i })).toBeNull()
-  splitActions.unmount()
+  expect(view.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
   view.unmount()
 })

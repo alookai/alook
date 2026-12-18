@@ -55,7 +55,7 @@ for (const kind of ["channel", "dm"] as const) {
     await nearReply.getByRole("button", { name: "Show original message" }).click()
     await expect(scroller.getByTestId(tid.message(nearbyId))).toBeInViewport()
     await waitForStableGeometry(page)
-    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page.locator('[role="dialog"], [data-desktop-side-pane]')).toHaveCount(0)
     expect(requests.filter(request => new URL(request.url).searchParams.has("anchor") || new URL(request.url).searchParams.has("anchorSeq"))).toEqual([])
     await scroller.evaluate(element => { element.scrollTop = element.scrollHeight })
     const oldReply = scroller.getByTestId(tid.message(oldReplyId))
@@ -71,16 +71,24 @@ for (const kind of ["channel", "dm"] as const) {
     const start = requests.length
     await originalButton.click()
     await context.matched
-    const dialog = page.getByRole("dialog")
-    await expect(dialog).toBeVisible()
-    await expect(dialog.getByText("Old target", { exact: true })).toBeVisible()
+    const contextSurface = page.locator('[role="dialog"], [data-desktop-side-pane]')
+    await expect(contextSurface).toBeVisible()
+    await expect(contextSurface.getByText("Old target", { exact: true })).toBeVisible()
     context.release()
-    await expect(dialog.locator('[data-anchor-row="1"]')).toBeVisible()
+    await expect(contextSurface.locator('[data-anchor-row="1"]')).toBeVisible()
     await expect(scroller.getByTestId(tid.message(olderId))).toHaveCount(0)
     expect(await scroller.getByTestId(tid.newDivider).count()).toBe(newCount)
     const after = await readGeometry(page)
     expect(after.firstVisibleId).toBe(before.firstVisibleId)
-    expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1)
+    if (await page.locator("[data-desktop-side-pane]").isVisible()) {
+      await contextSurface.getByRole("button", { name: "Collapse panel" }).click()
+      await expect(contextSurface).toBeHidden()
+      const afterClose = await waitForStableGeometry(page)
+      expect(afterClose.firstVisibleId).toBe(before.firstVisibleId)
+      expect(Math.abs(afterClose.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1)
+    } else {
+      expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1)
+    }
     const contextRequests = requests.slice(start)
     expect(contextRequests.filter(request => new URL(request.url).pathname.includes("/messages/seq/"))).toEqual([])
     expect(contextRequests.filter(request => request.method === "PUT" && new URL(request.url).pathname.endsWith("/read"))).toEqual([])

@@ -132,4 +132,50 @@ describe("streamdown-plugins off-flow mermaid scratch host", () => {
     expect(observedCssText).toContain('body > [id="dline\\a break\\d \\c \\"id"]')
     expect(document.head.querySelector("[data-alook-mermaid-scratch]")).toBeNull()
   })
+
+  it("normalizes lab()/oklch() CSS custom properties into Mermaid-safe hex/rgb colors", async () => {
+    document.body.style.setProperty("--diagram-bg", "lab(100% 0 0)")
+    document.body.style.setProperty("--diagram-surface", "oklch(0.95 0.01 80)")
+    document.body.style.setProperty("--diagram-text", "#222222")
+    mocks.render.mockResolvedValueOnce({ svg: "<svg />" })
+    const { mermaid } = await import("./streamdown-plugins")
+
+    await mermaid.getMermaid().render("color-norm", "graph TD; A-->B")
+
+    const config = mocks.initialize.mock.calls.at(-1)?.[0] as {
+      themeVariables?: Record<string, string>
+    }
+    expect(config?.themeVariables?.secondaryColor).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(config?.themeVariables?.primaryColor).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(config?.themeVariables?.textColor).toBe("#222222")
+    document.body.style.removeProperty("--diagram-bg")
+    document.body.style.removeProperty("--diagram-surface")
+    document.body.style.removeProperty("--diagram-text")
+  })
+
+  it("converts modern CSS colors through canvas 2d pixel readback when available", async () => {
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      fillStyle: "",
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      getImageData: vi.fn()
+        .mockReturnValueOnce({ data: new Uint8ClampedArray([240, 238, 234, 255]) })
+        .mockReturnValueOnce({ data: new Uint8ClampedArray([255, 255, 255, 128]) }),
+    } as unknown as CanvasRenderingContext2D)
+    document.body.style.setProperty("--diagram-surface", "oklch(0.95 0.01 80)")
+    document.body.style.setProperty("--diagram-bg", "oklch(1 0 0 / 50%)")
+    mocks.render.mockResolvedValueOnce({ svg: "<svg />" })
+    const { mermaid } = await import("./streamdown-plugins")
+
+    await mermaid.getMermaid().render("color-canvas", "graph TD; A-->B")
+
+    const config = mocks.initialize.mock.calls.at(-1)?.[0] as {
+      themeVariables?: Record<string, string>
+    }
+    expect(config?.themeVariables?.primaryColor).toBe("#f0eeea")
+    expect(config?.themeVariables?.secondaryColor).toBe("rgba(255, 255, 255, 0.502)")
+    document.body.style.removeProperty("--diagram-surface")
+    document.body.style.removeProperty("--diagram-bg")
+    getContextSpy.mockRestore()
+  })
 })

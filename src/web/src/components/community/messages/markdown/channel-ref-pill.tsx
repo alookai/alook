@@ -1,5 +1,6 @@
 "use client"
 
+import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import type React from "react"
 import { ChannelPill } from "./inline-marks"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
@@ -21,6 +22,7 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
   const currentServerId = useCommunityStore((s) => s.currentServerId)
   const currentChannelId = useCommunityStore((s) => s.currentChannelId)
   const ui = useUiHandlers()
+  const openFocused = useFocusedMessageNavigation()
   const paneNav = useMessagePaneNavigation()
   const shareMode = useIsShareImage()
   const resolution = useChannelRefTarget(ref)
@@ -45,7 +47,7 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
           paneNav.jumpToSeq(messageSeq)
           return
         }
-        navigateToChannelRefTarget(current, messageSeq, ui, currentChannelId)
+        navigateToChannelRefTarget(current, messageSeq, ui, currentChannelId, openFocused)
       }}
       seqSuffix={messageSeq}
       testId={tid.channelRefPill(target.channel.id)}

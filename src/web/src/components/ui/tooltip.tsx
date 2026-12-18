@@ -48,6 +48,7 @@ function TooltipSafeAreaPositioner(props: TooltipPrimitive.Positioner.Props) {
 function TooltipContent({
   className,
   anchor,
+  positionMethod,
   side = "top",
   sideOffset = 4,
   align = "center",
@@ -57,13 +58,14 @@ function TooltipContent({
 }: TooltipPrimitive.Popup.Props &
   Pick<
     TooltipPrimitive.Positioner.Props,
-    "anchor" | "align" | "alignOffset" | "side" | "sideOffset"
+    "anchor" | "align" | "alignOffset" | "positionMethod" | "side" | "sideOffset"
   >) {
   const portalContainer = useBaseUiPortalContainer()
   return (
     <TooltipPrimitive.Portal container={portalContainer}>
       <TooltipSafeAreaPositioner
         anchor={anchor}
+        positionMethod={positionMethod}
         align={align}
         alignOffset={alignOffset}
         side={side}

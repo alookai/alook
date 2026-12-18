@@ -56,7 +56,7 @@ export type MessageChannelControllerValue = {
   setContextTarget: (target: MessageContextTarget | null) => void
   openContextId: (id: string) => void
   openContextSeq: (seq: number) => void
-  onSheetReply: (target: ReplyTarget) => void
+  onSheetReply: (target: ReplyTarget, source?: { channelId: string; serverId?: string | null }) => void
   jumpToSeq: (seq: number) => void
   jumpToQuote: (target: QuoteChipJumpTarget) => void
   messageActions: MessageActions

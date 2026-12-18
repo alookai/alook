@@ -116,7 +116,6 @@ const mocks = vi.hoisted(() => ({
   useThreadOpenerRouteGate: vi.fn(),
   commitCommunityChannelRoute: vi.fn(),
   forumBundleDelay: null as Promise<void> | null,
-  threadSplitMode: "full" as "full" | "split" | "pending",
 }))
 
 vi.mock("next/navigation", () => ({
@@ -127,11 +126,8 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("../shell/community-me-routes-bundle", async () => {
   if (mocks.forumBundleDelay) await mocks.forumBundleDelay
-  const [{ ForumChannelSurface }, { ThreadSplitParentSurface }] = await Promise.all([
-    import("./forum/forum-channel-surface"),
-    import("./thread-split-parent-surface"),
-  ])
-  return { ForumChannelSurface, ThreadSplitParentSurface }
+  const { ForumChannelSurface } = await import("./forum/forum-channel-surface")
+  return { ForumChannelSurface }
 })
 
 vi.mock("@/hooks/community/use-channel-route-model", () => ({
@@ -222,14 +218,6 @@ vi.mock("@/components/community/members/channel-member-view-model", () => ({
     manageMembersDialog: null,
     resolveUserName: (id: string) => id,
   }),
-}))
-
-vi.mock("@/hooks/community/use-thread-split-mode", () => ({
-  useThreadSplitMode: () => ({ modeMarkerRef: () => {}, mode: mocks.threadSplitMode }),
-}))
-
-vi.mock("@/hooks/community/use-split-parent-channel", () => ({
-  useSplitParentChannel: vi.fn(),
 }))
 
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({
@@ -389,10 +377,7 @@ function makeForumPost(id: string, name: string): ForumThread {
 }
 
 beforeAll(async () => {
-  await Promise.all([
-    import("./forum/forum-channel-surface"),
-    import("./thread-split-parent-surface"),
-  ])
+  await import("./forum/forum-channel-surface")
 })
 
 beforeEach(() => {
@@ -405,7 +390,6 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoopResizeObserver)
   mocks.forumBundleDelay = null
   mocks.searchParams = ""
-  mocks.threadSplitMode = "full"
   Object.assign(mocks.routeModel, {
     channel: { id: "text_1", name: "general", type: "text", active: false, unread: false },
     parent: null,
@@ -707,65 +691,6 @@ describe("ChannelRoute skeleton continuity (MutationObserver anti-remount)", () 
       expect(screen.getByTestId("real-composer")).toBeInTheDocument()
     } finally {
       tracker.stop()
-      view.unmount()
-    }
-  })
-
-  it("skips re-rendering the retained split parent pane across routeCommitted and fresh navigation/parent object identities", async () => {
-    mocks.threadSplitMode = "split"
-    Object.assign(mocks.routeModel, {
-      routeLifecycle: "ready",
-      routeHydrated: true,
-      windowReady: true,
-    })
-    Object.assign(mocks.feed, {
-      messages: [makeMessage("pm1", 1, "Parent message")],
-      isLoading: false,
-      isPending: false,
-      initialDisplayReady: true,
-      navigationBlocked: false,
-    })
-
-    const view = await renderWithProviders(<ChannelRoute serverParam="server_1" channelId="text_1" routeCommitted />)
-    try {
-      Object.assign(mocks.routeModel, {
-        channel: null,
-        parent: { id: "text_1", name: "general", type: "text", active: false, unread: false },
-        currentChannelMeta: { id: "thread_1", name: "Bug thread", parentChannelId: "text_1", parentMessageId: "m_parent" },
-        isChild: true,
-        routeLifecycle: "ready",
-        routeHydrated: true,
-        windowReady: true,
-        skeletonSubtype: "thread",
-        layoutHint: { subtype: "thread", parentChannelId: "text_1", parentSubtype: "text" },
-      })
-      await act(async () => {
-        view.rerenderRoute(<ChannelRoute serverParam="server_1" channelId="thread_1" routeCommitted={false} />)
-      })
-
-      mocks.useChannelMessageFeed.mockClear()
-
-      // Simulate post-paint route commit with a fresh navigation object (from mock) and fresh equivalent parent object.
-      mocks.routeModel.parent = { id: "text_1", name: "general", type: "text", active: false, unread: false }
-      await act(async () => {
-        view.rerenderRoute(<ChannelRoute serverParam="server_1" channelId="thread_1" routeCommitted />)
-      })
-
-      const parentFeedRerenders = mocks.useChannelMessageFeed.mock.calls.filter(
-        ([opts]) => (opts as { channelId?: string } | undefined)?.channelId === "text_1",
-      )
-      expect(parentFeedRerenders).toHaveLength(0)
-
-      // When parent metadata genuinely changes (e.g. rename), the split parent pane does re-render.
-      mocks.routeModel.parent = { id: "text_1", name: "general-renamed", type: "text", active: false, unread: false }
-      await act(async () => {
-        view.rerenderRoute(<ChannelRoute serverParam="server_1" channelId="thread_1" routeCommitted />)
-      })
-      const parentFeedAfterRename = mocks.useChannelMessageFeed.mock.calls.filter(
-        ([opts]) => (opts as { channelId?: string } | undefined)?.channelId === "text_1",
-      )
-      expect(parentFeedAfterRename.length).toBeGreaterThan(0)
-    } finally {
       view.unmount()
     }
   })

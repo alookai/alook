@@ -266,4 +266,38 @@ describe("ForumSidebarThreadRow hover leave and mobile long-press menu", () => {
     fireEvent.click(leaveItem)
     expect(onLeave).toHaveBeenCalledExactlyOnceWith(thread)
   })
+
+  it("shows Open in new tab in the forum thread context menu only when desktop tabs are enabled", async () => {
+    const { DesktopTabsActionsContext } = await import("@/contexts/community/desktop-tabs")
+    const openInTab = vi.fn(() => true)
+    const thread = makeThread({ id: "t-open-tab" })
+    const bridge = {
+      openInTab,
+      closeActiveTab: vi.fn(),
+      openNewTab: vi.fn(),
+      reopenClosedTab: vi.fn(),
+      promoteWorkDraftTab: vi.fn(),
+      peekSilentRestoreAnchorSeq: vi.fn(() => null),
+      clearSilentRestoreAnchorSeq: vi.fn(),
+    }
+
+    const view = render(
+      <TooltipProvider>
+        <DesktopTabsActionsContext value={bridge}>
+          <ForumSidebarThreadRow
+            parentId="forum-1"
+            href="/c/channels/srv-1/t-open-tab"
+            thread={thread}
+            active={false}
+            muted={false}
+          />
+        </DesktopTabsActionsContext>
+      </TooltipProvider>,
+    )
+
+    fireEvent.contextMenu(view.getByTestId(tid.forumSidebarThread("t-open-tab")))
+    const openItem = await screen.findByRole("menuitem", { name: "Open in new tab" })
+    fireEvent.click(openItem)
+    expect(openInTab).toHaveBeenCalledExactlyOnceWith("/c/channels/srv-1/t-open-tab", { activate: true })
+  })
 })

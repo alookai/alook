@@ -162,10 +162,12 @@ export async function readAttachmentBytes(
 }
 
 export function AttachmentPreviewSheet({
+  embedded = false,
   attachment,
   open,
   onOpenChange,
 }: {
+  embedded?: boolean
   attachment: FileAttachment | null
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -224,6 +226,7 @@ export function AttachmentPreviewSheet({
 
   return (
     <CommunitySheet
+      embedded={embedded}
       open={open}
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(nextOpen) => {
