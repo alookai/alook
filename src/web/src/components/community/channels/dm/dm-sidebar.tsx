@@ -428,7 +428,7 @@ export const DmSidebar = memo(function DmSidebar({
                         size="sm"
                         data-testid={tid.dmEmptyStartBot}
                         className="h-11 px-3 sm:h-8"
-                        onClick={onShowBots ?? onNewBot}
+                        onClick={botsActive ? (onNewBot ?? onShowBots) : (onShowBots ?? onNewBot)}
                       >
                         <Bot aria-hidden="true" className="size-3.5" />
                         Set up a bot

@@ -524,6 +524,7 @@ describe("DmSidebar navigation intent", () => {
 
   it("renders in-place empty actions to open My Bots or add a friend when DMs are empty", () => {
     const onShowBots = vi.fn()
+    const onNewBot = vi.fn()
     const onNewFriend = vi.fn()
     const view = render(createElement(DmSidebar, {
       dms: [],
@@ -531,6 +532,7 @@ describe("DmSidebar navigation intent", () => {
       onPickDm: vi.fn(),
       onShowFriends: vi.fn(),
       onShowBots,
+      onNewBot,
       onNewFriend,
     }))
 
@@ -539,7 +541,22 @@ describe("DmSidebar navigation intent", () => {
     fireEvent.click(view.getByTestId(tid.dmEmptyStartBot))
     fireEvent.click(view.getByTestId(tid.dmEmptyAddFriend))
     expect(onShowBots).toHaveBeenCalledOnce()
+    expect(onNewBot).not.toHaveBeenCalled()
     expect(onNewFriend).toHaveBeenCalledOnce()
+
+    view.rerender(createElement(DmSidebar, {
+      dms: [],
+      activeDm: null,
+      botsActive: true,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+      onShowBots,
+      onNewBot,
+      onNewFriend,
+    }))
+    fireEvent.click(view.getByTestId(tid.dmEmptyStartBot))
+    expect(onNewBot).toHaveBeenCalledOnce()
+    expect(onShowBots).toHaveBeenCalledOnce()
   })
 })
 

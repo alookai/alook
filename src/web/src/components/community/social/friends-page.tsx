@@ -481,7 +481,7 @@ export function FriendsPage({
             >
               <TabsList
                 aria-label="Filter friends by status"
-                className="h-11 sm:h-9 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9"
+                className="group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9"
               >
                 <TabsTrigger value="all" className="h-9 px-3 text-xs tabular-nums sm:h-7">
                   All {friends.length}
