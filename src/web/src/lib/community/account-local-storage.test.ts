@@ -11,6 +11,7 @@ import { getLastMeLeaf, setLastMeLocation } from "./navigation/last-me-location"
 import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./navigation/last-work-thread"
 import { desktopTabsStorageKey } from "./navigation/desktop-tabs-store"
 import { gentleReminderDismissStorageKey } from "./rail/gentle-reminders"
+import { inboxTriageMutedKey } from "@/components/community/shell/inbox/inbox-unread-triage"
 
 describe("account-local-storage", () => {
   let backing: Map<string, string>
@@ -52,6 +53,7 @@ describe("account-local-storage", () => {
     backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_1"], threads: {} }))
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
+    backing.set(inboxTriageMutedKey("user-a"), "1")
     backing.set("alook-theme", "dark")
     scheduleComposerDraftWrite("ch_2", { type: "doc", content: [{ type: "paragraph" }] }, 500)
 
@@ -72,6 +74,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
+    expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
     expect(readComposerDraft("ch_2")).toBeNull()
     expect(backing.has(LOCAL_STORAGE_OWNER_KEY)).toBe(false)
     expect(backing.get("alook-theme")).toBe("dark")
@@ -85,6 +88,7 @@ describe("account-local-storage", () => {
     backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_secret"], threads: {} }))
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
+    backing.set(inboxTriageMutedKey("user-a"), "1")
 
     bindAccountLocalStorageOwner("user-a")
     expect(getLastChannel("srv_1")).toBe("ch_secret")
@@ -98,6 +102,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
+    expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
     expect(backing.get(LOCAL_STORAGE_OWNER_KEY)).toBe("user-b")
   })
 })

@@ -17,6 +17,21 @@ export type UnreadRowEntry =
   | { kind: "channel"; key: string; server: UnreadServer; channel: UnreadChannel }
   | { kind: "child"; key: string; server: UnreadServer; channel: UnreadChannel; child: UnreadChild }
 
+export type UnreadDeckEntry =
+  | UnreadRowEntry
+  | { kind: "triage"; key: string; unreadCount: number }
+
+export function unreadEntryChannelId(entry: UnreadDeckEntry): string | null {
+  switch (entry.kind) {
+    case "triage": return null
+    case "work_thread": return entry.workThread.channelId
+    case "dm": return entry.dm.channelId
+    case "channel": return entry.channel.channelId
+    case "child": return entry.child.channelId
+    case "todo": return entry.todo.channelId
+  }
+}
+
 export function groupInboxTodos(todos: readonly InboxTodo[]): {
   todosByMessageId: Map<string, InboxTodo>
   todosByChannel: Map<string, InboxTodo[]>

@@ -3,12 +3,83 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useLayoutEffect } from "react"
 
 
-import { Inbox } from "@/components/icons/lucide";
+import { ArrowUpRight, Inbox } from "@/components/icons/lucide"
 import { NumberTicker } from "@/components/ui/number-ticker"
+import { avatarInitial } from "@/lib/community/media/avatar"
+import type { UnreadServer } from "@/lib/community/models/inbox"
+import type { EntityKind } from "@/lib/community/models/navigation"
+import type { GroupDmMemberPreview } from "@/lib/community/models/people"
+import { Avatar } from "../../community-avatar"
+import { EntityIcon } from "../../entity-icon"
+import { GroupDmAvatar } from "../../group-dm-avatar"
+import { ServerIcon } from "../../server-icon"
 import styles from "./inbox-unread-indicator.module.css"
 
 export const INBOX_IDENTITY_ACTION_CLASS_NAME = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 export const INBOX_IDENTITY_STICKER_STYLE = { rotate: "-1deg" } as const
+
+export function entityIconClassName(kind?: EntityKind) {
+  return kind === "forum" || kind === "thread" ? "size-3.5 shrink-0" : "h-3.5 w-auto shrink-0"
+}
+
+export function InboxServerCardIdentity({ server, name, kind, location, showJumpCue }: {
+  server: Pick<UnreadServer, "serverId" | "serverName" | "serverIcon">
+  name: string
+  kind?: EntityKind
+  location?: string | null
+  showJumpCue?: boolean
+}) {
+  const context = location ? `${server.serverName} › ${location}` : server.serverName
+  return (
+    <>
+      <ServerIcon id={server.serverId} name={server.serverName} initial={avatarInitial(server.serverName)}
+        icon={server.serverIcon} size={32} className="shrink-0 rounded-lg" />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-foreground">
+          {kind === "forum" || kind === "thread" ? (
+            <span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
+              <EntityIcon kind={kind} className="size-3.5" />
+            </span>
+          ) : (
+            <EntityIcon kind={kind} className="h-3.5 w-auto shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate" title={name}>{name}</span>
+          {showJumpCue && (
+            <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/inbox-identity:translate-x-0.5 group-hover/inbox-identity:-translate-y-0.5 group-hover/inbox-identity:text-foreground group-focus-visible/inbox-identity:text-foreground motion-reduce:transition-none" />
+          )}
+        </span>
+        <span className="block truncate text-xs font-normal leading-snug text-muted-foreground" title={context}>{context}</span>
+      </span>
+    </>
+  )
+}
+
+export function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers, showJumpCue }: {
+  name: string
+  avatar: string
+  userId: string
+  discriminator?: string
+  groupMembers?: GroupDmMemberPreview[]
+  showJumpCue?: boolean
+}) {
+  return (
+    <>
+      {groupMembers ? (
+        <GroupDmAvatar members={groupMembers} size={32} />
+      ) : (
+        <Avatar label={avatar} seed={userId} size={32} />
+      )}
+      <span className="flex min-w-0 flex-1 items-baseline gap-1">
+        <span className="min-w-0 truncate text-sm font-medium leading-snug text-foreground" title={name}>
+          {name}{!groupMembers && discriminator && <span className="ml-1 text-xs font-normal text-muted-foreground">#{discriminator}</span>}
+        </span>
+        {showJumpCue && (
+          <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover/inbox-identity:translate-x-0.5 group-hover/inbox-identity:-translate-y-0.5 group-hover/inbox-identity:text-foreground group-focus-visible/inbox-identity:text-foreground motion-reduce:transition-none" />
+        )}
+      </span>
+    </>
+  )
+}
 
 export function useRetainedInboxCount(count: number) {
   const [lastCount, setLastCount] = useAtom(useCreateAtom(count))
