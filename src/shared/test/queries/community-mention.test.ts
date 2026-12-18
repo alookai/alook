@@ -13,12 +13,16 @@ it("uses the viewer and visible scopes for real unread mention queries", async (
     await db.insert(communityMessage).values([
       { id: "direct", channelId: "visible", seq: 1, authorId: "author", createdAt: "2026-09-07T06:01:00Z" },
       { id: "reply", channelId: "visible", seq: 4, authorId: "author", createdAt: "2026-09-07T06:04:00Z" },
+      { id: "system-msg", channelId: "visible", seq: 5, type: "system", authorId: "author", createdAt: "2026-09-07T06:05:00Z" },
+      { id: "deleted-msg", channelId: "visible", seq: 6, authorId: "author", deletedAt: "2026-09-07T06:06:30Z", createdAt: "2026-09-07T06:06:00Z" },
       { id: "handled", channelId: "visible", seq: 7, authorId: "author", createdAt: "2026-09-07T06:07:00Z" },
       { id: "hidden", channelId: "hidden", seq: 9, authorId: "author", createdAt: "2026-09-07T06:09:00Z" },
     ]).run();
     await db.insert(communityMention).values([
       { id: "direct-mention", messageId: "direct", userId: "reader", createdAt: "2026-09-07T06:01:00Z" },
       { id: "reply-mention", messageId: "reply", userId: "reader", kind: "reply", createdAt: "2026-09-07T06:04:00Z" },
+      { id: "system-mention", messageId: "system-msg", userId: "reader", createdAt: "2026-09-07T06:05:00Z" },
+      { id: "deleted-mention", messageId: "deleted-msg", userId: "reader", createdAt: "2026-09-07T06:06:00Z" },
       { id: "handled-mention", messageId: "handled", userId: "reader", read: 1, createdAt: "2026-09-07T06:07:00Z" },
       { id: "hidden-mention", messageId: "hidden", userId: "reader", createdAt: "2026-09-07T06:09:00Z" },
       { id: "neighbor-mention", messageId: "handled", userId: "neighbor", createdAt: "2026-09-07T06:07:00Z" },
@@ -26,9 +30,17 @@ it("uses the viewer and visible scopes for real unread mention queries", async (
 
     const inbox = await mentionQueries.listUnreadMentions(db, "reader", { visibleChannelIds: ["visible"] });
     expect(inbox.map(row => row.mention.id)).toEqual(["reply-mention", "direct-mention"]);
+    const anchorInbox = await mentionQueries.listUnreadMentions(db, "reader", { visibleAnchorChannelIds: ["visible"] });
+    expect(anchorInbox.map(row => row.mention.id)).toEqual(["reply-mention", "direct-mention"]);
     const limited = await mentionQueries.listUnreadMentions(db, "reader", { visibleChannelIds: ["visible"], limit: 1 });
     expect(limited.map(row => row.mention.id)).toEqual(["reply-mention"]);
     await expect(mentionQueries.listUnreadMentionScopes(db, "reader", ["visible"])).resolves.toMatchObject([
+      { channelId: "visible", attentionCount: 2, lastAttentionSeq: 4 },
+    ]);
+    await expect(mentionQueries.listUnreadMentionScopes(db, "reader", ["visible"], { anchorScoped: true })).resolves.toMatchObject([
+      { channelId: "visible", attentionCount: 2, lastAttentionSeq: 4 },
+    ]);
+    await expect(mentionQueries.buildUnreadMentionScopesAnchorScopedQuery(db, "reader", ["visible"])).resolves.toMatchObject([
       { channelId: "visible", attentionCount: 2, lastAttentionSeq: 4 },
     ]);
     await expect(mentionQueries.hasMentionForMessage(db, "direct", "reader")).resolves.toBe(true);

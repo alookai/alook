@@ -216,7 +216,7 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  const skipMentions = isDmTarget(target)
+  const skipMentions = isDmTarget(target) || type === "system"
   const mentionType: MentionType | undefined =
     explicitMentionedUserIds === undefined
     && !skipMentions
@@ -291,6 +291,7 @@ export async function createCommunityMessage(
     resolvedReplyMsg = validated.msg
     if (
       target.kind !== "work_thread"
+      && type !== "system"
       && replyToId
       && resolvedReplyMsg?.authorId
       && resolvedReplyMsg.authorId !== authorId

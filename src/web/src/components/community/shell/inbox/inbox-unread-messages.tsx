@@ -46,7 +46,7 @@ export function InboxUnreadMessages({
   const query = useInboxChannelMessages(channelId, throughSeq, { enabled: !mentionsOnly })
   const mentionById = useMemo(() => new Map(mentions.map(mention => [mention.m.id, mention])), [mentions])
   const messages = useMemo(() => [...new Map([...(mentionsOnly ? [] : query.messages), ...mentions.map(mention => mention.m)].map(message => [message.id, message])).values()]
-    .filter((message) => !(
+    .filter((message) => message.type !== "system" && !(
       message.workTurn
       && isSilentCompletedWorkTurn({
         status: message.workTurn.status,

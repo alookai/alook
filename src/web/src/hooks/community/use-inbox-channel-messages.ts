@@ -59,7 +59,7 @@ export function useInboxChannelMessages(
   const canonical = useCanonicalMessagesById(ids)
   const allUnreadMessages = useMemo(() => (fetchEnabled ? ids.flatMap(id => {
     const message = canonical?.get(id)
-    return accessAllowed && message && typeof message.seq === "number" && message.seq > afterSeq && message.seq <= throughSeq
+    return accessAllowed && message && message.type !== "system" && typeof message.seq === "number" && message.seq > afterSeq && message.seq <= throughSeq
       ? [message] : []
   }).sort((left, right) => left.seq! - right.seq!) : []), [accessAllowed, afterSeq, canonical, fetchEnabled, ids, throughSeq])
   const truncatedByCount = allUnreadMessages.length > MAX_INBOX_UNREAD_PREVIEW_MESSAGES

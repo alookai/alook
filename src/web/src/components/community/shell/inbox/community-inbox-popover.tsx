@@ -554,7 +554,7 @@ function UnreadsTab({
   const renderMessages = renderUnreadMessages ?? (liveUnreadMessages
     ? (input: InboxUnreadMessagesInput) => <InboxUnreadMessages {...input} />
     : (input: InboxUnreadMessagesInput) => {
-    const flattened = flattenMessageItems(input.mentions.map(mention => mention.m), undefined, false, false, false)
+    const flattened = flattenMessageItems(input.mentions.map(mention => mention.m).filter(message => message.type !== "system"), undefined, false, false, false)
       .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
     const mentionByMessageId = new Map(input.mentions.map(mention => [mention.m.id, mention]))
     return (
