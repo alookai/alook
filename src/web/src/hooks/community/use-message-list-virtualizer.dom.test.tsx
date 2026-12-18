@@ -771,12 +771,10 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(scrollerClientWidthReads).toBe(0)
 
       const scroller = view.getByTestId("scroller")
-      // Warm virtualizer defers attaching scrollElement past overscan expansion
-      // and post-paint so `_willUpdate()` runs against a clean layout tree.
+      // Warm virtualizer defers attaching scrollElement into Frame 1's clean
+      // post-paint valley (1 rAF + macrotask) before Frame 2 overscan expands.
       expect(findResizeObserver(scroller)).toBeUndefined()
 
-      raf.flushBatch()
-      raf.flushBatch()
       raf.flushBatch()
       expect(scrollerClientWidthReads).toBe(0)
       expect(findResizeObserver(scroller)).toBeUndefined()
@@ -802,8 +800,6 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
       // Unmounting between rAF and post-paint timer cancels the timer cleanly.
       const timerCancelView = render(renderHarness())
-      raf.flushBatch()
-      raf.flushBatch()
       raf.flushBatch()
       timerCancelView.unmount()
       await flushPostPaintTimer()
@@ -931,9 +927,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
       expect(view.container.querySelector('[data-index="0"]')).toBeNull()
 
-      // Flush warm overscan (2 rAFs) + post-overscan rAF + post-paint attach while scroller.scrollTop is still 0 and initial tail entry is pending.
-      raf.flushBatch()
-      raf.flushBatch()
+      // Flush Frame 1 rAF + post-paint attach while scroller.scrollTop is still 0 and initial tail entry is pending.
       raf.flushBatch()
       await flushPostPaintTimer()
 
@@ -1724,18 +1718,15 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(scrollTopReads).toBe(0)
       expect(offsetHeightReads).toBe(0)
 
-      // Frame 1 & Frame 2 expand warm overscan above viewport with uncached rows while
-      // scrollElement stays detached -> zero synchronous scrollTop, scrollHeight, or offsetHeight reads.
+      // Frame 1 rAF + post-paint macrotask attaches scrollElement cleanly before Frame 2 overscan expands.
       raf.flushBatch()
       expect(scrollTopReads).toBe(0)
       expect(offsetHeightReads).toBe(0)
-      raf.flushBatch()
-      expect(scrollTopReads).toBe(0)
+      await flushPostPaintTimer()
       expect(offsetHeightReads).toBe(0)
 
-      // Post-overscan rAF + post-paint macrotask attaches scrollElement cleanly on a clean layout tree.
+      // Frame 2 rAF expands warm overscan above viewport without sync offsetHeight reads.
       raf.flushBatch()
-      await flushPostPaintTimer()
       expect(offsetHeightReads).toBe(0)
 
       // Simulate -240px upward wheel steps from tail while detached: newly exposed offscreen rows
@@ -1827,8 +1818,9 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       await flushPostPaintTimer()
       expect(scrollHeightReads).toBe(0)
 
-      // (b) Parent channel return: exact observed rect + warm cached tail (shouldDeferWarmOverscan === true).
-      // Must stay detached through Frame 1 & Frame 2 overscan expansion and only read scrollHeight after Frame 3 paints.
+      // (b) Warm deferred-overscan mount (exact observed rect + warm cached tail, shouldDeferWarmOverscan === true):
+      // Must attach in Frame 1's post-paint valley (1 rAF + macrotask) while overscan stays 0,
+      // then expand overscan on the following rAF so `_elementMaxScrollOffset` never races with overscan.
       const parentScope = "test:thread-toggle-parent-return"
       const parentItems = makeMessageItems("parent", 40)
       seedWarmScope(parentScope, parentItems, 900, 700, 90)
@@ -1841,16 +1833,38 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
           setupScroller={setupHeightCountingScroller}
         />,
       )
-      expect(scrollHeightReads).toBe(0)
-      raf.flushBatch()
-      expect(scrollHeightReads).toBe(0)
-      raf.flushBatch()
+      const initialRowCount = parentView.container.querySelectorAll("[data-index]").length
       expect(scrollHeightReads).toBe(0)
       raf.flushBatch()
       expect(scrollHeightReads).toBe(0)
       await flushPostPaintTimer()
       expect(scrollHeightReads).toBeGreaterThan(0)
+      expect(parentView.container.querySelectorAll("[data-index]").length).toBe(initialRowCount)
+      raf.flushBatch()
+      expect(parentView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
       parentView.unmount()
+
+      // (c) Slow Frame 1 race guard: if rAF #2 fires before Frame 1's post-paint attach timer,
+      // overscan stays deferred until after attach and then expands on the following rAF.
+      scrollHeightReads = 0
+      const raceView = render(
+        <VirtualListHarness
+          items={parentItems}
+          scopeKey={parentScope}
+          scrollBridgeControl={createMockScrollBridgeControl()}
+          setupScroller={setupHeightCountingScroller}
+        />,
+      )
+      raf.flushBatch()
+      raf.flushBatch()
+      expect(scrollHeightReads).toBe(0)
+      expect(raceView.container.querySelectorAll("[data-index]").length).toBe(initialRowCount)
+      await flushPostPaintTimer()
+      expect(scrollHeightReads).toBeGreaterThan(0)
+      expect(raceView.container.querySelectorAll("[data-index]").length).toBe(initialRowCount)
+      raf.flushBatch()
+      expect(raceView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(initialRowCount)
+      raceView.unmount()
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
       raf.restore()

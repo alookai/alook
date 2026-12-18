@@ -155,47 +155,45 @@ export function useMessageListVirtualizer({
       && hasCachedTailMessage(items, heightCache, scopeKey, scopeObserved.widthBucket),
     [heightCache, hasInitialPositionTarget, items, scopeKey, scopeObserved.exact, scopeObserved.widthBucket],
   )
-  const shouldDeferWarmOverscan = !compactOverscan
-    && typeof window !== "undefined"
-    && window.innerWidth > 0
-    && (window.innerWidth < 640 || hasWarmTailCache)
-  const { stage: warmOverscanStage } = useAnimationFrameStage(scopeKey, 2, !compactOverscan, !shouldDeferWarmOverscan)
+  const shouldDeferWarmOverscan = !compactOverscan && typeof window !== "undefined" && window.innerWidth > 0 && (window.innerWidth < 640 || hasWarmTailCache)
+  // Defer scrollElement attach (0 -> 1 after 1 rAF+paint, else 2 rAFs), then expand overscan (1 -> 2) in rAF #2 (registered before parent ScrollArea, guarded on attach).
+  const [scrollAttachDeferred] = useState(() => deferWarmScrollAttach && scopeObserved.exact && !hasInitialPositionTarget && typeof ResizeObserver !== "undefined")
+  const [warmStage, setWarmStage] = useState<0 | 1 | 2>(() => (scrollAttachDeferred ? 0 : 2))
+  const deferredScrollAttachRef = useRef(scrollAttachDeferred)
+  const scrollElementReady = warmStage >= 1 || hasInitialPositionTarget
+  const { stage: coldWarmOverscanStage } = useAnimationFrameStage(scopeKey, 2, !compactOverscan && !scrollAttachDeferred, !shouldDeferWarmOverscan)
   const warmSwitchOverscanReady = compactOverscan
     ? compactInitialRowLimit === null
-    : (!shouldDeferWarmOverscan || warmOverscanStage >= 2)
-  // On warm mounts with a verified exact viewport rect, defer attaching
-  // scrollElement until after passive effects and overscan expansion paint so
-  // `_willUpdate()` -> `_elementMaxScrollOffset()` runs on a clean layout tree.
-  const [scrollElementAttached, setScrollElementAttached] = useState(
-    () => !(deferWarmScrollAttach && scopeObserved.exact && !hasInitialPositionTarget && typeof ResizeObserver !== "undefined"),
-  )
-  const deferredScrollAttachRef = useRef(!scrollElementAttached)
+    : (!shouldDeferWarmOverscan || (scrollAttachDeferred ? warmStage >= 2 : coldWarmOverscanStage >= 2))
   useEffect(() => {
-    if (scrollElementAttached || !warmSwitchOverscanReady) return
+    if (!scrollAttachDeferred) return
+    let attached = false
+    let missedFrame2 = false
     let frame2Id: number | null = null
     let timerId: ReturnType<typeof setTimeout> | null = null
-    const schedulePostPaint = () => {
+    const armAttach = (next: 1 | 2) => {
       timerId = setTimeout(() => {
         timerId = null
-        setScrollElementAttached(true)
+        attached = true
+        setWarmStage(next)
+        if (next === 1 && missedFrame2) frame2Id = requestAnimationFrame(() => { frame2Id = null; setWarmStage(2) })
       }, 0)
     }
-    const frame1Id = requestAnimationFrame(
-      shouldDeferWarmOverscan || compactOverscan
-        ? schedulePostPaint
-        : () => { frame2Id = requestAnimationFrame(() => { frame2Id = null; schedulePostPaint() }) },
-    )
+    const frame1Id = requestAnimationFrame(() => {
+      if (shouldDeferWarmOverscan) {
+        armAttach(1)
+        frame2Id = requestAnimationFrame(() => { frame2Id = null; if (attached) setWarmStage(2); else missedFrame2 = true })
+      } else {
+        frame2Id = requestAnimationFrame(() => { frame2Id = null; armAttach(2) })
+      }
+    })
     return () => {
       cancelAnimationFrame(frame1Id)
       if (frame2Id !== null) cancelAnimationFrame(frame2Id)
       if (timerId !== null) clearTimeout(timerId)
     }
-  }, [compactOverscan, scrollElementAttached, shouldDeferWarmOverscan, warmSwitchOverscanReady])
-  const scrollElementReady = scrollElementAttached || hasInitialPositionTarget
-  const getVirtualizerScrollElement = useCallback(
-    () => (scrollElementReady ? getScrollElement() : null),
-    [getScrollElement, scrollElementReady],
-  )
+  }, [scrollAttachDeferred, shouldDeferWarmOverscan])
+  const getVirtualizerScrollElement = useCallback(() => (scrollElementReady ? getScrollElement() : null), [getScrollElement, scrollElementReady])
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
   const lastSyncedOffsetRef = useRef<number | null>(null)
   const scrollBridgeControlRef = useRef<ScrollBridgeControl | undefined>(scrollBridgeControl)
@@ -912,7 +910,7 @@ export function useMessageListVirtualizer({
         const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(width)
         if (viewportWidthBucketRef.current !== nextBucket) {
           viewportWidthBucketRef.current = nextBucket
-          setScrollElementAttached(true)
+          setWarmStage(2)
           commitWidthBucket(nextBucket)
         }
       },
