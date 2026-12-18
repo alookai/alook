@@ -141,5 +141,11 @@ export async function handleMachineForceClose({ request, env, url, traceId, log 
 
   const doId = env.WS_DO.idFromName("community-machine:" + doName)
   const stub = env.WS_DO.get(doId)
-  return stub.fetch(new Request("http://internal/force-close", { method: "POST" }))
+  const body = request.body ? await request.text() : ""
+  return stub.fetch(new Request(
+    "http://internal/force-close",
+    body
+      ? { method: "POST", headers: { "content-type": "application/json" }, body }
+      : { method: "POST" },
+  ))
 }

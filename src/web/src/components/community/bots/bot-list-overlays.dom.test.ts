@@ -281,7 +281,7 @@ describe("renderBotListOverlaySlots", () => {
     expect(resetConfirmedMachine).toHaveBeenCalledOnce()
 
     expect(renders[0]!.container.querySelector("alert-description")?.textContent)
-      .toBe("This bot will be removed from every server and stop working right away. Past messages remain in history with the bot's current name and avatar.")
+      .toBe("This bot will be removed from every server and stop working right away. Its local memory and workspace files on the connected machine will be permanently deleted. Past messages remain in history with the bot's current name and avatar.")
     expect(renders[0]!.container.querySelector("alert-title")?.textContent)
       .toBe("Delete Blake?")
     expect(renders[0]!.container.querySelector('[data-host="alert-action"]')?.getAttribute("variant"))

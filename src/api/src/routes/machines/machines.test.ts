@@ -500,8 +500,10 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     let broadcastStartedBeforeForceCloseDone = false
 
     const doNames = ["do_1", "do_2", "do_3", "do_4", "do_5", "do_6"]
-    const wsFetch = vi.fn(async (input: string) => {
+    const forceCloseBodies: unknown[] = []
+    const wsFetch = vi.fn(async (input: string, init?: RequestInit) => {
       if (input.includes("/force-close")) {
+        forceCloseBodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : null)
         activeForceClose++
         maxActiveForceClose = Math.max(maxActiveForceClose, activeForceClose)
         await new Promise((resolve) => setTimeout(resolve, 10))
@@ -558,6 +560,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(maxActiveForceClose).toBeLessThanOrEqual(4)
     expect(maxActiveBroadcast).toBeLessThanOrEqual(2)
     expect(broadcastStartedBeforeForceCloseDone).toBe(false)
+    expect(forceCloseBodies).toEqual(
+      doNames.map(() => ({ reason: "machine_deleted", deletedBotIds: ["b1"] })),
+    )
 
     mockListBotsForMachine.mockResolvedValueOnce([
       {

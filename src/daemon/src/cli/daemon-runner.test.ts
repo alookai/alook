@@ -693,4 +693,101 @@ describe("daemon runner logger", () => {
       vi.useRealTimers();
     }
   });
+
+  it("purges daemons/<machineId> and credential on machine_deleted without recreating daemon.log, while plain AUTH_REJECTED preserves them", async () => {
+    resetDiagnosticHarness();
+    const listenersBefore = processListenerSnapshot();
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-purge-"));
+    const machineId = "cm_delete_runner_123";
+    const daemonDir = path.join(baseDir, "daemons", machineId);
+    const credPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    const cascadeBotDir = path.join(baseDir, "bot_deleted_1");
+    fs.mkdirSync(daemonDir, { recursive: true });
+    fs.mkdirSync(cascadeBotDir, { recursive: true });
+    fs.writeFileSync(credPath, JSON.stringify({ credential: "cmk_test", machineId }));
+    fs.writeFileSync(path.join(daemonDir, "fsm-trace.jsonl"), "{}\n");
+    fs.writeFileSync(path.join(cascadeBotDir, "memory.md"), "mem\n");
+
+    const daemonHarness = installDaemonHarness(daemonDir);
+    const releaseOwnership = vi.fn();
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    let ready!: () => void;
+    const readyPromise = new Promise<void>((resolve) => { ready = resolve; });
+
+    try {
+      void runPreparedDaemon({
+        ...preparedDaemon(daemonDir),
+        machineId,
+        baseDir,
+        daemonDir,
+        statusFilePath: path.join(daemonDir, "status.json"),
+      }, {
+        foreground: false,
+        releaseOwnership,
+        onReady: ready,
+      });
+      await readyPromise;
+
+      const onAuthRejected = daemonHarness.state.options?.onAuthRejected as
+        ((info?: { reason?: "machine_deleted"; deletedBotIds?: string[] }) => void) | undefined;
+      expect(onAuthRejected).toEqual(expect.any(Function));
+      onAuthRejected!({ reason: "machine_deleted", deletedBotIds: ["bot_deleted_1"] });
+
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+      expect(releaseOwnership).toHaveBeenCalledOnce();
+      expect(fs.existsSync(daemonDir)).toBe(false);
+      expect(fs.existsSync(credPath)).toBe(false);
+      expect(fs.existsSync(cascadeBotDir)).toBe(false);
+
+      // Post-purge logger writes must not recreate daemon.log or daemonDir.
+      const logger = daemonHarness.state.options?.logger as { info: (m: string) => void } | undefined;
+      logger?.info("late log after purge");
+      expect(fs.existsSync(daemonDir)).toBe(false);
+      expect(fs.existsSync(path.join(daemonDir, "daemon.log"))).toBe(false);
+    } finally {
+      removeNewProcessListeners(listenersBefore);
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves daemons/<machineId> and credential on plain AUTH_REJECTED (reconnect/revocation)", async () => {
+    resetDiagnosticHarness();
+    const listenersBefore = processListenerSnapshot();
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-auth-"));
+    const machineId = "cm_revoke_runner_123";
+    const daemonDir = path.join(baseDir, "daemons", machineId);
+    const credPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    fs.mkdirSync(daemonDir, { recursive: true });
+    fs.writeFileSync(credPath, JSON.stringify({ credential: "cmk_test", machineId }));
+
+    const daemonHarness = installDaemonHarness(daemonDir);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    let ready!: () => void;
+    const readyPromise = new Promise<void>((resolve) => { ready = resolve; });
+
+    try {
+      void runPreparedDaemon({
+        ...preparedDaemon(daemonDir),
+        machineId,
+        baseDir,
+        daemonDir,
+        statusFilePath: path.join(daemonDir, "status.json"),
+      }, {
+        foreground: false,
+        releaseOwnership: vi.fn(),
+        onReady: ready,
+      });
+      await readyPromise;
+
+      const onAuthRejected = daemonHarness.state.options?.onAuthRejected as (() => void) | undefined;
+      onAuthRejected!();
+
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+      expect(fs.existsSync(daemonDir)).toBe(true);
+      expect(fs.existsSync(credPath)).toBe(true);
+    } finally {
+      removeNewProcessListeners(listenersBefore);
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
 });

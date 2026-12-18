@@ -76,6 +76,25 @@ export function deriveAuditLogSubcommand(pathname: string, method?: string): str
   return resolveProxyAuditOperation(pathname, method);
 }
 
+const OPTIONAL_NULL_TRACE_KEYS = ["turnId", "backendTurnId", "nativeDeadlineAt", "lastNativeActivityKind", "launchIdSnapshot"] as const;
+const OPTIONAL_ZERO_TRACE_KEYS = ["recoveryExtensionsUsed", "outstandingToolUses", "anonymousOutstandingToolUses", "toolLifecycleMismatchCount"] as const;
+const SESSION_METRIC_TRACE_KEYS = [
+  "physicalOpenCount", "turnCount", "commandAdmissionCount", "commandAdmissionLatencyTotalMs",
+  "queueDwellCount", "queueDwellTotalMs", "sseReconnectCount", "outstandingToolUses",
+  "anonymousOutstandingToolUses", "toolLifecycleMismatchCount", "resumeOutcome", "terminalOwnerKind",
+] as const;
+
+export function serializeFsmTraceRecord(rec: ManagerTraceRecord): string {
+  if (rec.recordKind !== "fsm") return JSON.stringify(rec);
+  const compact: Record<string, unknown> = { ...rec };
+  for (const key of OPTIONAL_NULL_TRACE_KEYS) if (compact[key] === null) delete compact[key];
+  for (const key of OPTIONAL_ZERO_TRACE_KEYS) if (compact[key] === 0) delete compact[key];
+  if (rec.event === "tick" && rec.effects.length === 0) {
+    for (const key of SESSION_METRIC_TRACE_KEYS) delete compact[key];
+  }
+  return JSON.stringify(compact);
+}
+
 export interface DiagnosticFsmTrace {
   source: RotatingFileSink | null;
   onFsmTransition?: (rec: ManagerTraceRecord) => void;
@@ -105,7 +124,7 @@ export function createDiagnosticFsmTrace(fsmTraceDir?: string): DiagnosticFsmTra
     `${fsmTraceDir}/fsm-trace.jsonl`,
     DEFAULT_TRACE_FILE_MAX_BYTES,
   );
-  const sampler = createTraceSampler((rec) => source.write(JSON.stringify(rec)));
+  const sampler = createTraceSampler((rec) => source.write(serializeFsmTraceRecord(rec as ManagerTraceRecord)));
   return {
     source,
     onFsmTransition: (rec: ManagerTraceRecord) => sampler.offer(rec),

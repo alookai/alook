@@ -24,6 +24,7 @@ import { UnknownRuntimeError } from "../manager/agent-router.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotating-file-sink.js";
 import { createDaemonSelfUpdateHandler } from "./daemon-self-update.js";
+import { cleanupStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
 
 const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
 export const DAEMON_LOG_MAX_BYTES = 8 * 1024 * 1024;
@@ -298,7 +299,10 @@ export async function runPreparedDaemon(
     }
   };
 
-  const shutdown = async (exitCode: number): Promise<never> => {
+  const shutdown = async (
+    exitCode: number,
+    options?: { purgeMachine?: boolean; deletedBotIds?: readonly string[] },
+  ): Promise<never> => {
     if (shuttingDown) return await new Promise<never>(() => {});
     shuttingDown = true;
     clearInterval(keepAlive);
@@ -317,6 +321,14 @@ export async function runPreparedDaemon(
         actualExitCode ||= 1;
         log.error("daemon ownership release failed", safeDaemonError(error));
       } finally {
+        daemonLogSource.close();
+        if (options?.purgeMachine) {
+          purgeDeletedMachineStorage({
+            baseDir: prepared.baseDir,
+            machineId: prepared.machineId,
+            deletedBotIds: options.deletedBotIds,
+          });
+        }
         process.exit(actualExitCode);
       }
     }
@@ -414,7 +426,12 @@ export async function runPreparedDaemon(
           },
         });
       },
-      onAuthRejected: () => {
+      onAuthRejected: (info) => {
+        if (info?.reason === "machine_deleted") {
+          log.info("machine deleted by server — removing local machine logs and credentials");
+          void shutdown(1, { purgeMachine: true, deletedBotIds: info.deletedBotIds });
+          return;
+        }
         log.error("machine key rejected by server — is it correct / has it expired?");
         void shutdown(1);
       },
@@ -438,6 +455,16 @@ export async function runPreparedDaemon(
   }
 
   logDaemonUp(log, daemon.proxyUrl, prepared.wsUrl);
+  setImmediate(() => {
+    try {
+      cleanupStaleDaemonLogs({
+        baseDir: prepared.baseDir,
+        currentMachineId: prepared.machineId,
+      });
+    } catch {
+      /* best-effort non-blocking stale log GC */
+    }
+  });
   daemon.onOpen(() => log.info("control plane OPEN"));
   opts.onReady?.({
     pid: process.pid,

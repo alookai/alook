@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { createHash, type Hash } from "node:crypto";
+import { resolve, sep } from "node:path";
 import { TIMELINE_MAX_BYTES, type TimelineLine } from "./timeline-format.js";
 
 /** Process-local exact-row identity. Never persisted in the timeline schema. */
@@ -55,6 +56,13 @@ export function setCachedTimeline(filePath: string, entry: CachedTimelineFile): 
 
 export function deleteCachedTimeline(filePath: string): void {
   timelineCache.delete(filePath);
+}
+
+export function deleteCachedTimelineDir(dirPath: string): void {
+  const prefix = resolve(dirPath) + sep;
+  for (const key of timelineCache.keys()) {
+    if (resolve(key).startsWith(prefix)) timelineCache.delete(key);
+  }
 }
 
 function verifyTimelineContentDigest(

@@ -576,6 +576,11 @@ describe("community bots core routes", () => {
         removedBotIds: ["bot-1"],
       }),
     )
+    expect(deleteBodies).toContainEqual({
+      type: "bot:removed",
+      botId: "bot-1",
+      reason: "deleted",
+    })
   })
 
   it("handles PATCH /bots/:id/active capacity 409 and deactivation presence push", async () => {
@@ -638,6 +643,10 @@ describe("community bots core routes", () => {
     const parsedBodies = wsFetch.mock.calls
       .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
       .filter(Boolean)
+    expect(parsedBodies).toContainEqual({
+      type: "bot:removed",
+      botId: "bot-1",
+    })
     expect(parsedBodies).toContainEqual(
       expect.objectContaining({
         type: WS_EVENTS.BOT_RUNTIME_UPDATE,

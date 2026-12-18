@@ -73,7 +73,7 @@ export function renderBotListOverlaySlots(
         open={!!controller.confirmDelete}
         onOpenChange={(open) => !open && controller.setConfirmDelete(null)}
         title={`Delete ${controller.confirmDelete?.name}?`}
-        description="This bot will be removed from every server and stop working right away. Past messages remain in history with the bot's current name and avatar."
+        description="This bot will be removed from every server and stop working right away. Its local memory and workspace files on the connected machine will be permanently deleted. Past messages remain in history with the bot's current name and avatar."
         confirmLabel="Delete"
         onConfirm={controller.deleteConfirmedBot}
       />

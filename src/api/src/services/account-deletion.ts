@@ -111,6 +111,7 @@ function scheduleAfterCommit(
         pushBotEventToMachine(env, binding.machineId, {
           type: "bot:removed",
           botId: binding.botId,
+          reason: "deleted",
         }),
     ),
     ...readStateRevisions.map(
@@ -176,7 +177,10 @@ export async function executeAccountDeletion(
     started = true
     const firstSnapshot = await queries.accountDeletion.getAccountDeletionSnapshot(db, userId)
     if (!firstSnapshot) return { kind: "missing" }
-    await forceCloseCommunityMachinesByDoNames(env, firstSnapshot.machineDoNames, true)
+    await forceCloseCommunityMachinesByDoNames(env, firstSnapshot.machineDoNames, {
+      required: true,
+      reason: "machine_deleted",
+    })
     await closeAccountBilling(finalDb, env, userId)
     const finalSnapshot = await queries.accountDeletion.getAccountDeletionSnapshot(finalDb, userId)
     if (!finalSnapshot) {

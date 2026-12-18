@@ -95,7 +95,28 @@ export async function handleMachineControlFetch(
   hooks: MachineControlHooks,
 ): Promise<Response | null> {
   if (url.pathname === "/force-close" && request.method === "POST") {
-    const closed = await forceCloseCommunityMachine(context, hooks.fanOutMachineUpdated)
+    let reason: "machine_deleted" | undefined
+    let deletedBotIds: string[] | undefined
+    if (request.body) {
+      const parsed = await readBoundedJsonRequest(request, 16 * 1024)
+      if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)) {
+        const body = parsed.value as { reason?: unknown; deletedBotIds?: unknown }
+        if (body.reason === "machine_deleted") {
+          reason = "machine_deleted"
+          if (Array.isArray(body.deletedBotIds)) {
+            const ids = body.deletedBotIds.filter(
+              (entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 128,
+            ).slice(0, 256)
+            if (ids.length > 0) deletedBotIds = ids
+          }
+        }
+      }
+    }
+    const closed = await forceCloseCommunityMachine(
+      context,
+      hooks.fanOutMachineUpdated,
+      reason ? { reason, ...(deletedBotIds ? { deletedBotIds } : {}) } : undefined,
+    )
     return Response.json({ closed })
   }
 
@@ -391,14 +412,21 @@ export async function acceptCommunityMachineWebSocket(
 async function forceCloseCommunityMachine(
   context: WsDurableContext,
   fanOutMachineUpdated: (userId: string, machineId: string) => Promise<void>,
+  opts?: { reason?: "machine_deleted"; deletedBotIds?: readonly string[] },
 ): Promise<number> {
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  const frame = JSON.stringify({
+    type: "error",
+    code: "AUTH_REJECTED",
+    ...(opts?.reason ? { reason: opts.reason } : {}),
+    ...(opts?.deletedBotIds && opts.deletedBotIds.length > 0 ? { deletedBotIds: opts.deletedBotIds } : {}),
+  })
   let closed = 0
   for (const ws of context.ctx.getWebSockets()) {
     const s = ws.deserializeAttachment() as ConnectionState
     if (s?.type === "community-machine") {
       try {
-        ws.send(JSON.stringify({ type: "error", code: "AUTH_REJECTED" }))
+        ws.send(frame)
         ws.close(1008, "Revoked")
         closed++
       } catch { /* ok */ }

@@ -600,4 +600,25 @@ describe("on-demand model discovery dispatch", () => {
     expect(response.status).toBe(400)
     expect(socket.send).not.toHaveBeenCalled()
   })
+
+  it("includes reason=machine_deleted and deletedBotIds in AUTH_REJECTED when force-close specifies deletion", async () => {
+    const { durable, getWebSockets } = createDO()
+    const socket = createMockWebSocket()
+    socket.serializeAttachment({ type: "community-machine", authenticated: true, machineId: "machine", userId: "owner" })
+    getWebSockets.mockReturnValue([socket])
+
+    const response = await durable.fetch(new Request("http://internal/force-close", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] }),
+    }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ closed: 1 })
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({
+      type: "error",
+      code: "AUTH_REJECTED",
+      reason: "machine_deleted",
+      deletedBotIds: ["bot_a", "bot_b"],
+    }))
+  })
 })

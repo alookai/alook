@@ -15,6 +15,7 @@ import {
   resolveResumableSession,
   filenameForDate,
   localISOString,
+  DEFAULT_TIMELINE_RETENTION_DAYS,
   sweepTimelineHistory,
   TIMELINE_MAX_BYTES,
   readResumeControlState,
@@ -342,7 +343,7 @@ describe("daily timeline hard cap", () => {
     const ordinary = entryAtExactBytes(TIMELINE_MAX_BYTES);
     fs.writeFileSync(file, `${JSON.stringify(barrier)}\n${JSON.stringify(ordinary)}\n`);
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async () => {} });
+    await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async () => {} });
 
     expect(fs.statSync(file).size).toBeLessThanOrEqual(TIMELINE_MAX_BYTES);
     const rows = readRecentEntries(dir, { now: NOW });
@@ -359,7 +360,7 @@ describe("daily timeline hard cap", () => {
     fs.writeFileSync(file, `${JSON.stringify(oversized)}\n`);
     expect(fs.statSync(file).size).toBeGreaterThan(TIMELINE_MAX_BYTES);
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async () => {} });
+    await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async () => {} });
 
     expect(fs.statSync(file).size).toBeLessThanOrEqual(TIMELINE_MAX_BYTES);
     expect(readRecentEntries(dir, { now: NOW })).toEqual([]);
@@ -378,7 +379,7 @@ describe("daily timeline hard cap", () => {
     ];
     fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async () => {} });
+    await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async () => {} });
 
     const retained = readRecentEntries(dir, { now: NOW });
     expect(retained.filter((row) => row.system).map((row) => row.system?.type)).toEqual(["nap"]);
@@ -398,7 +399,7 @@ describe("daily timeline hard cap", () => {
     ];
     fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async () => {} });
+    await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async () => {} });
 
     const retained = readRecentEntries(dir, { now: NOW });
     expect(retained.filter((row) => row.system).map((row) => row.system?.type)).toEqual(["nap"]);
@@ -510,7 +511,7 @@ describe("timeline convergence filesystem boundaries", () => {
       `${JSON.stringify(createTimelineEntry({ messages: [msg("old")] }))}\n{bad json}\n${JSON.stringify(createTimelineEntry({ messages: [msg("new")] }))}\n${JSON.stringify(createTimelineEntry({ messages: [msg("incomplete")] }))}`,
     );
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async () => {} });
+    await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async () => {} });
 
     const physical = fs.readFileSync(file, "utf8").trimEnd().split("\n");
     expect(physical.map((line) => JSON.parse(line)).map((row) => row.messages[0].content.text)).toEqual(["old", "new"]);
@@ -527,7 +528,7 @@ describe("timeline convergence filesystem boundaries", () => {
     const yielded: string[] = [];
     expect(acquireLock(lock)).toBe(true);
     try {
-      await sweepTimelineHistory(base, { yieldAfterFile: async (filePath) => { yielded.push(filePath); } });
+      await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async (filePath) => { yielded.push(filePath); } });
       expect(fs.statSync(file).size).toBeGreaterThan(TIMELINE_MAX_BYTES);
     } finally {
       releaseLock(lock);
@@ -562,7 +563,7 @@ describe("timeline convergence filesystem boundaries", () => {
     fs.writeFileSync(path.join(base, "agent-a", ".context_timeline", "not-a-date.jsonl"), "ignored\n");
     const yielded: string[] = [];
 
-    await sweepTimelineHistory(base, { yieldAfterFile: async (filePath) => { yielded.push(filePath); } });
+    await sweepTimelineHistory(base, { now: NOW, yieldAfterFile: async (filePath) => { yielded.push(filePath); } });
 
     expect(yielded.map((filePath) => path.relative(base, filePath))).toEqual([
       path.join("agent-a", ".context_timeline", "2026-06-24.jsonl"),
@@ -571,6 +572,91 @@ describe("timeline convergence filesystem boundaries", () => {
     expect(fs.readFileSync(outsideFile, "utf8")).toContain("outside");
     expect(fs.readFileSync(dailyTarget, "utf8")).toBe("target unchanged\n");
     expect(fs.lstatSync(dateNamedDirectory).isDirectory()).toBe(true);
+  });
+
+  it("enforces the 90-day TTL inclusively, skips symlinks and held locks, leaves no lock dir, and preserves resume control", async () => {
+    expect(DEFAULT_TIMELINE_RETENTION_DAYS).toBe(90);
+    const base = mkDir();
+    const outside = mkDir();
+    const dir = path.join(base, "agent-ttl", ".context_timeline");
+    fs.mkdirSync(dir, { recursive: true });
+
+    const now = new Date(2026, 11, 18, 15, 0, 0);
+    const dayOffsetFile = (daysAgo: number) => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      d.setDate(d.getDate() - daysAgo);
+      return filenameForDate(d);
+    };
+    const todayFile = dayOffsetFile(0);
+    const cutoffFile = dayOffsetFile(89);
+    const expiredFile = dayOffsetFile(90);
+    const veryOldFile = dayOffsetFile(120);
+    const lockedExpiredFile = dayOffsetFile(95);
+
+    const row = `${JSON.stringify(createTimelineEntry({ messages: [msg("hi")], sessionId: "s-1", provider: "claude" }))}\n`;
+    for (const f of [todayFile, cutoffFile, expiredFile, veryOldFile, lockedExpiredFile]) {
+      fs.writeFileSync(path.join(dir, f), row);
+    }
+    const resumeControlPath = path.join(dir, ".resume-control.json");
+    fs.writeFileSync(resumeControlPath, JSON.stringify({
+      version: 1,
+      attemptedSessionId: null,
+      fencedSessionId: null,
+      fullBarrier: null,
+      pendingIdleResetEvents: [],
+    }));
+    const outsideTarget = path.join(outside, "target.jsonl");
+    fs.writeFileSync(outsideTarget, row);
+    const symlinkExpiredFile = dayOffsetFile(110);
+    if (process.platform !== "win32") {
+      fs.symlinkSync(outsideTarget, path.join(dir, symlinkExpiredFile));
+    }
+
+    const heldLock = lockPathFor(dir, lockedExpiredFile);
+    expect(acquireLock(heldLock)).toBe(true);
+    try {
+      await sweepTimelineHistory(base, { now, yieldAfterFile: async () => {} });
+    } finally {
+      releaseLock(heldLock);
+    }
+
+    expect(fs.existsSync(path.join(dir, todayFile))).toBe(true);
+    expect(fs.existsSync(path.join(dir, cutoffFile))).toBe(true);
+    expect(fs.existsSync(path.join(dir, expiredFile))).toBe(false);
+    expect(fs.existsSync(path.join(dir, veryOldFile))).toBe(false);
+    expect(fs.existsSync(path.join(dir, lockedExpiredFile))).toBe(true);
+    expect(fs.existsSync(lockPathFor(dir, expiredFile))).toBe(false);
+    expect(fs.existsSync(lockPathFor(dir, veryOldFile))).toBe(false);
+    expect(fs.existsSync(resumeControlPath)).toBe(true);
+    if (process.platform !== "win32") {
+      expect(fs.existsSync(outsideTarget)).toBe(true);
+      expect(fs.lstatSync(path.join(dir, symlinkExpiredFile)).isSymbolicLink()).toBe(true);
+    }
+    expect(resolveResumableSession(readRecentEntries(dir, { now }))).toMatchObject({
+      kind: "session",
+      sessionId: "s-1",
+    });
+  });
+
+  it("handles missing expired files cleanly in resume resolution when no recent files remain", async () => {
+    const base = mkDir();
+    const dir = path.join(base, "agent-idle", ".context_timeline");
+    fs.mkdirSync(dir, { recursive: true });
+    const now = new Date(2026, 11, 18, 15, 0, 0);
+    const oldDate = new Date(2026, 0, 1, 12, 0, 0);
+    fs.writeFileSync(
+      path.join(dir, filenameForDate(oldDate)),
+      `${JSON.stringify(createTimelineEntry({ messages: [msg("ancient")], sessionId: "s-old", provider: "claude" }))}\n`,
+    );
+
+    await sweepTimelineHistory(base, { now, retentionDays: 90, yieldAfterFile: async () => {} });
+
+    expect(fs.existsSync(path.join(dir, filenameForDate(oldDate)))).toBe(false);
+    expect(resolveResumableSession(readRecentEntries(dir, { now }), "claude")).toEqual({
+      kind: "none",
+      stalledSessionId: null,
+      fencedSessionId: null,
+    });
   });
 });
 

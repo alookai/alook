@@ -516,6 +516,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       await pushBotEventToMachine(c.env, before.machineId, {
         type: "bot:removed",
         botId: id,
+        reason: "deleted",
       })
     }
 

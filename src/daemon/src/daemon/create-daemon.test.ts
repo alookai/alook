@@ -5526,4 +5526,38 @@ describe("createDaemon — follow hydration", () => {
       await daemon.stop();
     }
   });
+
+  it("deletes managed bot workspace on bot:removed with reason=deleted after stopping, and preserves it on deactivation without reason", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-bot-removed-dir-"));
+    const sockets: FakeSocket[] = [];
+    const botDeletedDir = join(root, "bot_del");
+    const botPausedDir = join(root, "bot_pause");
+    mkdirSync(join(botDeletedDir, ".context_timeline"), { recursive: true });
+    mkdirSync(join(botPausedDir, ".context_timeline"), { recursive: true });
+    writeFileSync(join(botDeletedDir, "memory.md"), "# deleted bot memory\n");
+    writeFileSync(join(botDeletedDir, ".commits.jsonl"), "{}\n");
+    writeFileSync(join(botDeletedDir, ".context_timeline", "2026-12-18.jsonl"), "{}\n");
+    writeFileSync(join(botPausedDir, "memory.md"), "# paused bot memory\n");
+
+    const daemon = await makeTestDaemon(sockets, {
+      workingDirectoryBase: root,
+      daemonDir: join(root, "daemons", "cm_test_bot_rm"),
+      serverUrl: "http://server.invalid",
+    });
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_pause" }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(existsSync(botPausedDir)).toBe(true);
+
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_del", reason: "deleted" }));
+      await vi.waitFor(() => {
+        expect(existsSync(botDeletedDir)).toBe(false);
+      });
+      expect(existsSync(botPausedDir)).toBe(true);
+    } finally {
+      await daemon.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

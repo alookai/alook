@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { createTraceSampler, DEFAULT_TRACE_SAMPLE_MS } from "./trace-sampler.js";
-import * as traceSamplerModule from "./trace-sampler.js";
+import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES, DEFAULT_TRACE_SAMPLE_MS } from "./trace-sampler.js";
+import { serializeFsmTraceRecord } from "../daemon/daemon-raw-trace.js";
+import { projectFsmTraceRow } from "../diagnostics/privacy-policy.js";
+import type { FsmTraceRecord, TurnSpanTraceRecord } from "../manager/manager-trace-types.js";
 
 /*
  * Heartbeat-sampler trace completeness.
@@ -204,8 +206,102 @@ describe("traceSampler — per-agent isolation", () => {
 });
 
 describe("traceSampler — constants", () => {
-  it("default throttle is 30s", () => {
-    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(30_000);
+  it("default throttle is 60s and per-file cap is 16 MiB", () => {
+    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(60_000);
+    expect(DEFAULT_TRACE_FILE_MAX_BYTES).toBe(16 * 1024 * 1024);
+  });
+
+  it("compacts optional null/zero and routine tick metrics while preserving projectFsmTraceRow compatibility", () => {
+    const nowMs = 1_700_000_000_000;
+    const baseFsm: FsmTraceRecord = {
+      recordKind: "fsm",
+      agentId: "bot_1",
+      event: "tick",
+      status: "running",
+      turnId: null,
+      turnActive: false,
+      inbox: 0,
+      lastDeliverAt: nowMs - 5_000,
+      lastProgressAt: nowMs - 1_000,
+      lastNativeActivityAt: nowMs - 1_000,
+      lastNativeActivityKind: null,
+      runtimePhase: "idle",
+      backendTurnId: null,
+      turnSilenceBudgetMs: 120_000,
+      nativeDeadlineAt: null,
+      recoveryExtensionsUsed: 0,
+      idleSince: nowMs - 5_000,
+      resetting: false,
+      resettingSince: null,
+      stoppingSince: null,
+      deliveryPhase: "idle",
+      physicalOpenCount: 1,
+      turnCount: 12,
+      commandAdmissionCount: 12,
+      commandAdmissionLatencyTotalMs: 240,
+      queueDwellCount: 12,
+      queueDwellTotalMs: 120,
+      sseReconnectCount: 0,
+      outstandingToolUses: 0,
+      anonymousOutstandingToolUses: 0,
+      toolLifecycleMismatchCount: 0,
+      resumeOutcome: "resumed",
+      terminalOwnerKind: "vendor_message",
+      effects: [],
+      nowMs,
+      timeIso: new Date(nowMs).toISOString(),
+      sinceProgressMs: 1_000,
+      sinceNativeActivityMs: 1_000,
+      sinceDeliverMs: 5_000,
+      sinceStoppingMs: null,
+    };
+    const rawTickBytes = Buffer.byteLength(JSON.stringify(baseFsm), "utf8");
+    const compactTick = serializeFsmTraceRecord(baseFsm);
+    const compactTickBytes = Buffer.byteLength(compactTick, "utf8");
+    expect(compactTickBytes).toBeLessThan(rawTickBytes * 0.65);
+    const parsedTick = JSON.parse(compactTick) as Record<string, unknown>;
+    expect("physicalOpenCount" in parsedTick).toBe(false);
+    expect("turnId" in parsedTick).toBe(false);
+    expect(projectFsmTraceRow(parsedTick, "bot_1")).toMatchObject({
+      recordType: "fsm",
+      event: "tick",
+      status: "running",
+      sinceProgressMs: 1_000,
+    });
+
+    const watchdogTick: FsmTraceRecord = {
+      ...baseFsm,
+      effects: ["terminate_stalled"],
+      sinceProgressMs: 121_846,
+    };
+    const parsedWatchdog = JSON.parse(serializeFsmTraceRecord(watchdogTick)) as Record<string, unknown>;
+    expect(parsedWatchdog.physicalOpenCount).toBe(1);
+    expect(projectFsmTraceRow(parsedWatchdog, "bot_1")).toMatchObject({
+      event: "tick",
+      effects: ["terminate_stalled"],
+      physicalOpenCount: 1,
+      resumeOutcome: "resumed",
+    });
+
+    const span: TurnSpanTraceRecord = {
+      recordKind: "turn_span",
+      agentId: "bot_1",
+      event: "turn_begin",
+      traceTurnId: "launch-1:1",
+      daemonTurnOrdinal: 1,
+      spawnOrdinal: 1,
+      turnOrdinal: 1,
+      launchIdSnapshot: null,
+      effects: [],
+      nowMs,
+      timeIso: new Date(nowMs).toISOString(),
+    };
+    expect(JSON.parse(serializeFsmTraceRecord(span))).toEqual(span);
+    expect(projectFsmTraceRow(JSON.parse(serializeFsmTraceRecord(span)), "bot_1")).toMatchObject({
+      recordType: "fsm",
+      recordKind: "turn_span",
+      event: "turn_begin",
+    });
   });
 });
 
@@ -248,8 +344,8 @@ describe("B1 red gate — turn-span sacred rows", () => {
     );
   });
 
-  it("keeps a measured one-hour N=8 operational envelope for at least 12h", () => {
-    const productionPerFileCap = Reflect.get(traceSamplerModule, "DEFAULT_TRACE_FILE_MAX_BYTES") as unknown;
+  it("keeps a measured one-hour N=8 operational envelope bounded under the 16 MiB per-file cap", () => {
+    const productionPerFileCap = DEFAULT_TRACE_FILE_MAX_BYTES;
     const AGENTS = 8;
     const TURNS_PER_AGENT_HOUR = 60;
     const CLEAN_TURNS_PER_AGENT_HOUR = 54;
@@ -351,22 +447,21 @@ describe("B1 red gate — turn-span sacred rows", () => {
       }
     }
 
-    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(30_000);
+    expect(DEFAULT_TRACE_SAMPLE_MS).toBe(60_000);
     expect(PHASES.length - 1).toBe(6);
-    expect(count("runtime_signal")).toBe(AGENTS * TURNS_PER_AGENT_HOUR * PHASES.length);
+    // At 60s throttle, the repeated idle phase across turn boundaries (48s gap) folds too.
+    expect(count("runtime_signal")).toBe(AGENTS * (1 + TURNS_PER_AGENT_HOUR * (PHASES.length - 1)));
     expect(count("root_work")).toBe(AGENTS * TURNS_PER_AGENT_HOUR);
-    // Five retained ticks per turn mechanically includes state-change edges,
-    // throttle survivors, and the pending tail flushed by the next boundary.
-    expect(count("tick")).toBe(AGENTS * TURNS_PER_AGENT_HOUR * 5);
+    // Four retained ticks per turn at 60s throttle: active edge + tail, idle edge + tail.
+    expect(count("tick")).toBe(AGENTS * TURNS_PER_AGENT_HOUR * 4);
     expect(count("turn_begin", "turn_span")).toBe(AGENTS * TURNS_PER_AGENT_HOUR);
     expect(count("turn_end", "turn_span")).toBe(AGENTS * CLEAN_TURNS_PER_AGENT_HOUR);
     expect(count("turn_abort", "turn_span")).toBe(AGENTS * FAILED_TURNS_PER_AGENT_HOUR);
-    expect(survivors).toHaveLength(8_168);
-    expect(serializedBytesPerHour).toBe(4_052_048);
+    expect(survivors).toHaveLength(7_216);
+    expect(serializedBytesPerHour).toBeLessThan(3_700_000);
 
-    expect(productionPerFileCap).toBe(32 * 1024 * 1024);
-    if (typeof productionPerFileCap !== "number") return;
+    expect(productionPerFileCap).toBe(16 * 1024 * 1024);
     const retainedHours = (productionPerFileCap * 2) / serializedBytesPerHour;
-    expect(retainedHours).toBeGreaterThanOrEqual(12);
+    expect(retainedHours).toBeGreaterThanOrEqual(9);
   });
 });

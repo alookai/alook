@@ -29,9 +29,9 @@ const SAMPLEABLE_EVENTS = new Set(["tick", "root_work", "runtime_signal"]);
 const SACRED_TURN_SPAN_EVENTS = new Set(["turn_begin", "turn_end", "turn_abort"]);
 
 /** Default heartbeat throttle: at most one folded-stream row per agent per this. */
-export const DEFAULT_TRACE_SAMPLE_MS = 30_000;
+export const DEFAULT_TRACE_SAMPLE_MS = 60_000;
 /** Cap for each generation of the default-on local FSM trace (active and `.1`). */
-export const DEFAULT_TRACE_FILE_MAX_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_TRACE_FILE_MAX_BYTES = 16 * 1024 * 1024;
 
 interface AgentSamplerState {
 
@@ -80,7 +80,7 @@ function nowOf(rec: TraceRec): number {
 
 /**
  * @param emit       called for each row that survives sampling (in order).
- * @param throttleMs min gap between folded-stream rows per agent (default 30s).
+ * @param throttleMs min gap between folded-stream rows per agent (default 60s).
  */
 export function createTraceSampler(
   emit: (rec: TraceRec) => void,
