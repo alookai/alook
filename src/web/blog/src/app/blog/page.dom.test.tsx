@@ -54,6 +54,7 @@ it("executes the actual index loader and renders ordered featured and recent lin
   const headerImg = container.querySelector("header img");
   expect(headerImg).toHaveAttribute("loading", "eager");
   expect(headerImg?.getAttribute("srcset")).toContain("480w");
+  expect(container.querySelector('img[src="/blog/multiplayer-ai/alook-demo.png"]')).toBeNull();
 
   expect(screen.getByRole("link", { name: "See team use cases" })).toHaveAttribute("data-prefetch", "false");
   for (const link of screen.getAllByRole("link", { name: /Human-AI Collaboration/ })) expect(link).toHaveAttribute("href", "/blog/introducing-alook");
@@ -84,7 +85,7 @@ it("uses canonical post metadata/static params and invokes actual not-found for 
 it("ends an article with the upgraded Alook product CTA and next pillar", async () => {
   render(await BlogPostPage({ params: Promise.resolve({ slug: "local-ai-agents" }) }));
   expect(screen.queryByRole("heading", { name: "Keep exploring" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Start Free" })).toHaveAttribute("href", "/sign-in?cta_placement=blog-end");
+  expect(screen.getByRole("link", { name: "Start free" })).toHaveAttribute("href", "/sign-in?cta_placement=blog-end");
   const usecasesLink = screen.getByRole("link", { name: "See use cases" });
   expect(usecasesLink).toHaveAttribute("href", "/usecases");
   expect(usecasesLink).toHaveAttribute("data-prefetch", "false");

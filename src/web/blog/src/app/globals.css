@@ -24,7 +24,6 @@
 .tn-blog-card:active { translate: 0 1px; box-shadow: inset 0 1px 3px rgb(60 45 20 / 14%); }
 .dark .tn-blog-card { box-shadow: 0 0 0 1px rgb(255 255 255 / 4%), 0 8px 20px -14px rgb(91 124 255 / 30%); }
 .dark .tn-blog-card:hover { box-shadow: 0 0 0 1px rgb(125 151 255 / 18%), 0 14px 26px -16px rgb(91 124 255 / 40%); }
-.tn-blog-feature { padding: 12px; }
 .tn-blog-post-image { aspect-ratio: 1200 / 630; border-bottom: 1px solid var(--tn-line); }
 
 /* Gallery masonry: equal-width columns; card heights follow their own image

@@ -227,15 +227,29 @@
   }
 
   .meta {
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
+    gap: 4px 12px;
     padding-top: 0;
   }
 
+  .versionRow {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .date {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
   .releaseLink {
+    grid-column: 2;
+    grid-row: 1 / span 2;
     min-height: 44px;
+    justify-self: end;
+    white-space: nowrap;
   }
 
   .entryCard {
