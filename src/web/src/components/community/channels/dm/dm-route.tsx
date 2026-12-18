@@ -16,6 +16,7 @@ import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/commu
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
+import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
 import { useGroupDmThreadRouteLifecycle } from "@/hooks/community/use-group-dm-thread-route"
@@ -109,6 +110,12 @@ function GroupDmThreadPane({
     })
   }, [setNotification, threadId])
 
+  const {
+    channelRefCandidates,
+    channelRefCandidateSource,
+    onChannelRefIntent,
+  } = useCrossServerChannelRefCandidates()
+
   return (
     <ThreadChannelSurface
       channelId={threadId}
@@ -131,7 +138,9 @@ function GroupDmThreadPane({
       onSetNotificationLevel={handleSetNotifLevel}
       composerMembers={memberView.composerMembers}
       composerMentionCandidates={memberView.composerMentionCandidates}
-      channelRefCandidates={[]}
+      channelRefCandidates={channelRefCandidates}
+      channelRefCandidateSource={channelRefCandidateSource}
+      onChannelRefIntent={onChannelRefIntent}
       memberPanelProps={memberView.memberPanelProps}
       manageMembersDialog={memberView.manageMembersDialog}
       uiHandlers={uiHandlers}

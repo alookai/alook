@@ -60,7 +60,11 @@ export function useBotListController(): BotListController {
   }
   const machinesQuery = useMachines()
   const { machines, isPending: machinesLoading } = machinesQuery
-  const machinesUnknown = machinesQuery.data?.observed === false
+  const machinesError = machinesQuery.isError && machinesQuery.data === undefined && !machinesQuery.isFetching
+  const machinesUnknown = machinesQuery.data?.observed === false || machinesError
+  const retryMachines = useCallback(() => {
+    void machinesQuery.refetch({ cancelRefetch: false })
+  }, [machinesQuery])
   const profilesByUserId = useCanonicalProfilesByUserId(bots.map((bot) => bot.id))
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
@@ -415,6 +419,9 @@ export function useBotListController(): BotListController {
     machines,
     machinesLoading,
     machinesUnknown,
+    machinesError,
+    retryingMachines: machinesQuery.isFetching,
+    retryMachines,
     profilesByUserId,
     createOpen,
     setCreateOpen,

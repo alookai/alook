@@ -6804,6 +6804,8 @@
       "application": "Web",
       "candidates": [
         "ConnectedQuickSwitcherBody",
+        "ConnectedQuickSwitcherInner",
+        "ConnectedQuickSwitcherWithDms",
         "HighlightMatch",
         "QuickSwitcherDialogContent",
         "QuickSwitcherLeading",

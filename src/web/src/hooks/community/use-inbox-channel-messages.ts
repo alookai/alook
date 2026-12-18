@@ -43,6 +43,7 @@ export function useInboxChannelMessages(
     enabled,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
     retryOnMount: false,
     getPreviousPageParam: (...args) => {
       const [page, pages] = args
@@ -102,6 +103,7 @@ export function useInboxChannelMessages(
   const windowIncomplete = !first || needsPages
   const { error, errorUpdatedAt, errorUpdateCount, fetchNextPage, fetchPreviousPage, hasPreviousPage, isError, isFetching, isPending, isSuccess, refetch } = query
   const recovery = useRef<{ client: typeof client; channelId: string; attempts: number } | null>(null)
+  const [retriesExhaustedScope, setRetriesExhaustedScope] = useState<{ client: typeof client; channelId: string; errorUpdateCount: number } | null>(null)
   const loadMissing = useCallback(async (): Promise<{ head: MessageWindowData["pages"][number] | null; fetchedOlder: boolean }> => {
     if (needsNewer) {
       const result = hasPreviousPage
@@ -154,7 +156,10 @@ export function useInboxChannelMessages(
     const previous = recovery.current
     const attempts = previous?.client === client && previous.channelId === channelId ? previous.attempts : 0
     const delay = previewRetryDelays[attempts]
-    if (delay === undefined) return
+    if (delay === undefined) {
+      setRetriesExhaustedScope({ client, channelId, errorUpdateCount })
+      return
+    }
     const timer = setTimeout(() => {
       const current = client.getQueryState(communityKeys.channelMessages(channelId))
       if (current?.status !== "error" || current.fetchStatus !== "idle" || current.errorUpdateCount !== errorUpdateCount) return
@@ -163,14 +168,27 @@ export function useInboxChannelMessages(
     }, Math.max(0, errorUpdatedAt + delay - Date.now()))
     return () => { active = false; clearTimeout(timer) }
   }, [afterSeq, channelId, client, enabled, error, errorUpdatedAt, errorUpdateCount, isError, isFetching, isSuccess, loadMissing, needsPages, throughSeq, windowIncomplete])
+  const retriesExhausted = retriesExhaustedScope?.client === client
+    && retriesExhaustedScope.channelId === channelId
+    && retriesExhaustedScope.errorUpdateCount === errorUpdateCount
+  const failed = fetchEnabled && accessAllowed && enabled && isError && windowIncomplete && !isFetching && retriesExhausted
+    && !isAbortError(error) && !isConversationAccessError(error) && !isConversationAnchorMissingError(error)
   const loading = fetchEnabled && accessAllowed && (!hasSnapshot || restoring
-    || enabled && (isPending || !isError && needsPages || ids.some(id => !canonical?.has(id))))
+    || enabled && (isPending || !isError && needsPages || isError && windowIncomplete && !failed && !isAbortError(error) && !isConversationAccessError(error) && !isConversationAnchorMissingError(error) || ids.some(id => !canonical?.has(id))))
+  const retry = useCallback(() => {
+    recovery.current = null
+    setRetriesExhaustedScope(null)
+    return loadMissing()
+  }, [loadMissing])
   return {
     messages,
     accessAllowed,
     loading,
+    failed,
+    retrying: isFetching,
+    retry,
     hasEarlierUnread: fetchEnabled && hasEarlierUnread,
-    empty: !loading && (!fetchEnabled || !enabled || !windowIncomplete),
+    empty: !loading && !failed && (!fetchEnabled || !enabled || !windowIncomplete),
   }
 }
 

@@ -125,7 +125,16 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const conversationActive = useConversationActivity()
   const uiHandlers = useUiHandlers()
   const { machines } = useMachines()
-  const { bots } = useBots()
+  const botsQuery = useBots()
+  const { bots } = botsQuery
+  const retryBots = useCallback(() => {
+    void botsQuery.refetch?.({ cancelRefetch: false })
+  }, [botsQuery])
+  const composerMentionCandidates = useMemo(() => ({
+    loading: Boolean(botsQuery.isPending || botsQuery.profilesPending) && bots.length === 0,
+    failed: Boolean(botsQuery.isError) && bots.length === 0 && !botsQuery.isFetching,
+    retry: retryBots,
+  }), [bots.length, botsQuery.isError, botsQuery.isFetching, botsQuery.isPending, botsQuery.profilesPending, retryBots])
   const ownerBotMembers = useMemo<Member[]>(() => {
     const members: Member[] = []
     for (const bot of bots) {
@@ -902,6 +911,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               composerRef={composerRef}
               channelId={channelId}
               members={orderedComposerBotMembers}
+              mentionCandidates={composerMentionCandidates}
               isWaitingInput={isWaitingInput}
               activeTurnId={thread.activeTurnId}
               threadPendingInput={visibleThreadPendingInput}

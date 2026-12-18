@@ -282,7 +282,7 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
   const canRead = entry.canRead
   const queryKey = communityKeys.forumFeed(canRead ? channelId : "__none__", selectedTag)
   const query = useInfiniteQuery({ queryKey, queryFn: forumFeedPageQueryFn(channelId, selectedTag, queryClient), initialPageParam: null as string | null, getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
-    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: Infinity,
+    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: Infinity, refetchOnReconnect: true,
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey }).retry), networkMode: "always" })
   const displayCandidate = selectionReady && canRead && entry?.displayWindow !== undefined
   const channels = useChildChannelsByParentId(channelId, displayCandidate)

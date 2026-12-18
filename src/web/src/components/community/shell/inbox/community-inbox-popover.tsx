@@ -198,7 +198,7 @@ function UnreadDeckCard({
   channelId: string
   serverId?: string
   parentChannelId?: string | null
-  isPrivateChannel?: boolean
+  isPrivateChannel?: boolean | null
   viewerUserId?: string | null
   name: string
   channelType?: CommunityChannelResource["type"]
@@ -987,7 +987,7 @@ function UnreadsTab({
     })() : entry.kind === "channel" ? (() => {
       const { server, channel } = entry
       const channelRow = directory.channels.get(channel.channelId)
-      const isPrivateChannel = Boolean(channelRow?.categoryId && directory.categories.get(channelRow.categoryId)?.private)
+      const isPrivateChannel = channelRow ? (channelRow.categoryId ? (directory.categories.get(channelRow.categoryId)?.private ?? null) : false) : null
       return (
         <UnreadDeckCard
           channelId={channel.channelId}
@@ -1029,7 +1029,7 @@ function UnreadsTab({
       const { server, channel, child } = entry
       const parentId = child.parentChannelId ?? channel.channelId
       const parentRow = directory.channels.get(parentId)
-      const isPrivateChannel = Boolean(parentRow?.categoryId && directory.categories.get(parentRow.categoryId)?.private)
+      const isPrivateChannel = parentRow ? (parentRow.categoryId ? (directory.categories.get(parentRow.categoryId)?.private ?? null) : false) : null
       return (
         <UnreadDeckCard
           channelId={child.channelId}

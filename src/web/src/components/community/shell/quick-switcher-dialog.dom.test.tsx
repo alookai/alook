@@ -10,6 +10,12 @@ import { QuickSwitcherPalette } from "./quick-switcher-dialog-content"
 import { filterQuickSwitcherItems } from "./quick-switcher-model"
 
 const mockRouterPush = vi.fn()
+const mockChannelRefDirectory = {
+  directory: [] as Array<{ id: string; name: string; discriminator: string; channels: Array<{ id: string; name: string; type: string }> }>,
+  isLoading: false,
+  isError: false,
+  refetch: vi.fn(),
+}
 const mockUseWorkThreads = vi.fn<
   (options?: { enabled?: boolean }) => {
     data?: WorkThreadsListData
@@ -25,7 +31,7 @@ vi.mock("next/navigation", () => ({
 }))
 
 vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
-  useChannelRefDirectory: () => ({ directory: [] }),
+  useChannelRefDirectory: () => mockChannelRefDirectory,
 }))
 
 vi.mock("@/hooks/community/use-work-threads", () => ({
@@ -672,5 +678,41 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     })
     expect(document.querySelector("[data-new-tab='true']")).toBeNull()
     view.unmount()
+  })
+
+  it("shows loading and retryable error states when QuickSwitcher directory sources fail instead of false No matches", async () => {
+    const prevLoading = mockChannelRefDirectory.isLoading
+    const prevError = mockChannelRefDirectory.isError
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mockChannelRefDirectory.refetch = refetch
+    mockChannelRefDirectory.isLoading = true
+    mockChannelRefDirectory.isError = false
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    try {
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <QuickSwitcherDialog open />
+        </QueryClientProvider>,
+      )
+      const input = await screen.findByRole("combobox", { name: "Jump to server, channel, or conversation" })
+      fireEvent.change(input, { target: { value: "zzzz-missing-channel" } })
+      expect(screen.getByText("Loading results…")).toBeVisible()
+      expect(screen.queryByText("No matches")).toBeNull()
+
+      mockChannelRefDirectory.isLoading = false
+      mockChannelRefDirectory.isError = true
+      view.rerender(
+        <QueryClientProvider client={queryClient}>
+          <QuickSwitcherDialog open />
+        </QueryClientProvider>,
+      )
+      expect(screen.getByText("Couldn't load all results")).toBeVisible()
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+      expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+      view.unmount()
+    } finally {
+      mockChannelRefDirectory.isLoading = prevLoading
+      mockChannelRefDirectory.isError = prevError
+    }
   })
 })

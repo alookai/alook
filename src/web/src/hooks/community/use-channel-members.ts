@@ -639,6 +639,7 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
     queryFn: addableMembersQueryFn(resolvedServerId, channelId, baseKey),
     enabled: active,
     subscribed: active,
+    refetchOnReconnect: true,
   })
   const searching = active && searchIntent.query.length > 0
   const searchReady = searching && searchIntent.query === searchIntent.debounced

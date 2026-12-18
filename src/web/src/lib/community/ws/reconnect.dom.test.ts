@@ -1219,4 +1219,44 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       client.clear()
     }
   })
+
+  it("recovers errored active community queries on foreground resume without refetching healthy or 403 queries", async () => {
+    const { reconcileCommunityForeground, recoverErroredActiveCommunityQueries } = await import("./reconnect")
+    const { client } = await createCommunityQueryOwner("recover-viewer")
+    const erroredKey = communityKeys.channelMembers("ch_priv", "access")
+    const forbiddenKey = communityKeys.channelMembers("ch_denied", "access")
+    const healthyKey = communityKeys.channelMembers("ch_ok", "access")
+    const erroredFn = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ members: ["u1"] })
+    const forbiddenFn = vi.fn().mockRejectedValue(new ApiError("forbidden", 403))
+    const healthyFn = vi.fn().mockResolvedValue({ members: ["u2"] })
+    const subs = [
+      new QueryObserver(client, { queryKey: erroredKey, queryFn: erroredFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: forbiddenKey, queryFn: forbiddenFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: healthyKey, queryFn: healthyFn, retry: false, staleTime: Infinity }).subscribe(() => {}),
+    ]
+    try {
+      await vi.waitFor(() => {
+        expect(client.getQueryState(erroredKey)?.status).toBe("error")
+        expect(client.getQueryState(forbiddenKey)?.status).toBe("error")
+        expect(client.getQueryState(healthyKey)?.status).toBe("success")
+      })
+      const originalOnLine = Object.getOwnPropertyDescriptor(navigator, "onLine")
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false })
+      try {
+        await recoverErroredActiveCommunityQueries(client)
+        expect(erroredFn).toHaveBeenCalledTimes(1)
+      } finally {
+        if (originalOnLine) Object.defineProperty(navigator, "onLine", originalOnLine)
+        else Object.defineProperty(navigator, "onLine", { configurable: true, value: true })
+      }
+      await reconcileCommunityForeground(client)
+      expect(erroredFn).toHaveBeenCalledTimes(2)
+      expect(client.getQueryState(erroredKey)?.status).toBe("success")
+      expect(forbiddenFn).toHaveBeenCalledTimes(1)
+      expect(healthyFn).toHaveBeenCalledTimes(1)
+    } finally {
+      for (const unsub of subs) unsub()
+      client.clear()
+    }
+  })
 })

@@ -56,7 +56,7 @@ type InvitableFriendsResult = Omit<UseQueryResult<InvitableFriendsWindow>, "data
 export function useInvitableFriends(serverId: string, enabled = true): InvitableFriendsResult {
   const client = useQueryClient()
   const active = enabled && !!serverId
-  const query = useQuery({ queryKey: communityKeys.invitableFriends(serverId), queryFn: (context) => invitableFriendsQueryFn(serverId, context), enabled: active, subscribed: active, retry: false })
+  const query = useQuery({ queryKey: communityKeys.invitableFriends(serverId), queryFn: (context) => invitableFriendsQueryFn(serverId, context), enabled: active, subscribed: active })
   const friendshipProjection = useFriendshipProjection(query.data?.friendIds ?? [])
   const rows = useMemo(() => friendshipProjection.data ?? [], [friendshipProjection.data])
   const rowUserIds = useMemo(() => rows.map((row) => row.userId), [rows])

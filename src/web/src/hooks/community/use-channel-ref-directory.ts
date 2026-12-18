@@ -86,9 +86,12 @@ export function useCrossServerChannelRefCandidates() {
     () => directory.flatMap((server) => server.channels.map((ch) => toChannelRefCandidate(server, ch))),
     [directory],
   )
+  const retry = useCallback(() => {
+    void refetch({ cancelRefetch: false })
+  }, [refetch])
   const channelRefCandidateSource = useMemo(
-    () => ({ loading: !isResolved && (!enabled || isLoading), failed: isError }),
-    [enabled, isError, isLoading, isResolved],
+    () => ({ loading: !isResolved && (!enabled || isLoading), failed: isError, retry }),
+    [enabled, isError, isLoading, isResolved, retry],
   )
   const onChannelRefIntent = useCallback(() => {
     if (!enabled) {

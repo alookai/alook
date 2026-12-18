@@ -6,7 +6,7 @@ import { reconcileCommunityServerRail } from "./server-rail-reconciliation"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime, readCurrentCommunityChannelMeta } from "@/stores/community/runtime"
-import type { QueryClient, QueryKey } from "@tanstack/react-query"
+import type { Query, QueryClient, QueryKey } from "@tanstack/react-query"
 import {
   communityKeys,
   isCommunityServerDetailQueryKey,
@@ -19,6 +19,7 @@ import { communityWsReconnectPolicies } from "@/lib/community/ws/registry"
 import { userProfileQueryFn } from "@/hooks/community/use-user-profile"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 import { recoverActiveConversationEntries } from "@/lib/community/navigation/conversation-entry"
+import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import {
@@ -495,6 +496,17 @@ async function reconcileFocusedFollowingBots(
   })
 }
 
+export async function recoverErroredActiveCommunityQueries(queryClient: QueryClient) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
+  const predicate = (query: Query) => Array.isArray(query.queryKey)
+    && query.queryKey[0] === "community" && query.queryKey[1] !== "db"
+    && query.state.status === "error" && query.state.fetchStatus === "idle"
+    && !isConversationAccessError(query.state.error) && !isConversationAnchorMissingError(query.state.error)
+  if (queryClient.getQueryCache().findAll({ type: "active", predicate }).length === 0) return
+  await queryClient.refetchQueries({ type: "active", predicate }, { cancelRefetch: false })
+}
+
 export async function reconcileCommunityForeground(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
@@ -517,7 +529,7 @@ export async function reconcileCommunityForeground(
     () => reconcileFocusedFollowingBots(queryClient),
   )
   const coreListsPromise = reconcileForegroundCoreLists(queryClient)
-  const [focusedResult] = await Promise.allSettled([focusedPromise, followingBotsPromise, coreListsPromise])
+  const [focusedResult] = await Promise.allSettled([focusedPromise, followingBotsPromise, coreListsPromise, recoverErroredActiveCommunityQueries(queryClient)])
   if (focusedResult.status === "rejected") throw focusedResult.reason
 }
 
@@ -936,6 +948,7 @@ export async function reconcileCommunityWsReconnect(
   const focusedRouteResults = await Promise.all(
     focusedRoutePolicies.map((policy) => executePolicy(executors[policy])),
   )
+  await recoverErroredActiveCommunityQueries(queryClient)
   const jitterDelayMs = options.jitterMs
     ?? (reconnectDurationMs > 0 ? Math.floor(Math.random() * DEFAULT_RECONNECT_BACKGROUND_JITTER_MAX_MS) : 0)
   let backgroundResults: boolean[]

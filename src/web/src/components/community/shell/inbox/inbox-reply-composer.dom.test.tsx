@@ -7,12 +7,17 @@ import { InboxReplyComposer } from "./inbox-reply-composer"
 const mocks = vi.hoisted(() => ({
   hasRegistry: true,
   composerProps: null as Record<string, unknown> | null,
+  server: vi.fn(),
   serverMembers: vi.fn(),
   channelMembers: vi.fn(),
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
   useOptionalCommunityDbRegistry: () => (mocks.hasRegistry ? {} : null),
+}))
+
+vi.mock("@/hooks/community/use-servers", () => ({
+  useServer: (...args: unknown[]) => mocks.server(...args),
 }))
 
 vi.mock("@/hooks/community/use-server-members", () => ({
@@ -43,6 +48,12 @@ const sampleAccessMembers = [
 beforeEach(() => {
   mocks.hasRegistry = true
   mocks.composerProps = null
+  mocks.server.mockReset().mockReturnValue({
+    server: null,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn().mockResolvedValue(undefined),
+  })
   mocks.serverMembers.mockReset().mockReturnValue({
     members: sampleServerMembers,
     loading: false,
@@ -211,6 +222,103 @@ describe("InboxReplyComposer mention roster resolution", () => {
       />,
     )
     expect(mocks.composerProps?.draftKey).toBeUndefined()
+    view.unmount()
+  })
+
+  it("exposes retry, pagination, and search for failed or paginated private channel and group DM rosters", () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    const loadMore = vi.fn()
+    const searchMembers = vi.fn()
+    mocks.channelMembers.mockReturnValue({
+      members: [],
+      loading: false,
+      failed: true,
+      hasMore: true,
+      loadingMore: false,
+      isSearching: false,
+      searchQuery: "",
+      loadMore,
+      searchMembers,
+      refetch,
+    })
+    const view = render(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="grp_1"
+        viewerUserId="u_me"
+        channelType="group_dm"
+        context="channel"
+      />,
+    )
+    const candidates = mocks.composerProps?.mentionCandidates as {
+      failed?: boolean
+      hasMore?: boolean
+      loadMore?: () => void
+      search?: (q: string) => void
+      retry?: () => void
+    }
+    expect(candidates).toMatchObject({ failed: true, hasMore: true, loadMore, search: searchMembers })
+    candidates.retry?.()
+    expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+    view.unmount()
+  })
+
+  it("waits on useServer when channel privacy is unknown, surfaces retry on failure, and resolves private roster without leaking server members", () => {
+    const serverRefetch = vi.fn().mockResolvedValue(undefined)
+    mocks.server.mockReturnValue({ server: null, isError: false, isFetching: true, refetch: serverRefetch })
+    const view = render(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_unknown"
+        serverId="s1"
+        isPrivateChannel={null}
+        viewerUserId="u_me"
+        channelType="text"
+        context="channel"
+      />,
+    )
+    expect(mocks.server).toHaveBeenCalledWith("s1")
+    expect(mocks.serverMembers).toHaveBeenCalledWith(null)
+    expect(mocks.channelMembers).toHaveBeenCalledWith("ch_unknown", false, "s1", "access")
+    expect(mocks.composerProps?.mentionCandidates).toEqual({ loading: true, failed: false })
+
+    mocks.server.mockReturnValue({ server: null, isError: true, isFetching: false, refetch: serverRefetch })
+    view.rerender(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_unknown"
+        serverId="s1"
+        isPrivateChannel={null}
+        viewerUserId="u_me"
+        channelType="text"
+        context="channel"
+      />,
+    )
+    const failedCandidates = mocks.composerProps?.mentionCandidates as { loading: boolean; failed: boolean; retry?: () => void }
+    expect(failedCandidates).toMatchObject({ loading: false, failed: true })
+    failedCandidates.retry?.()
+    expect(serverRefetch).toHaveBeenCalledWith({ cancelRefetch: false })
+
+    mocks.server.mockReturnValue({
+      server: { categories: [{ private: true, channels: [{ id: "ch_unknown" }] }] },
+      isError: false,
+      isFetching: false,
+      refetch: serverRefetch,
+    })
+    view.rerender(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_unknown"
+        serverId="s1"
+        isPrivateChannel={null}
+        viewerUserId="u_me"
+        channelType="text"
+        context="channel"
+      />,
+    )
+    expect(mocks.serverMembers).toHaveBeenLastCalledWith(null)
+    expect(mocks.channelMembers).toHaveBeenLastCalledWith("ch_unknown", true, "s1", "access")
+    expect(mocks.composerProps?.members).toEqual([expect.objectContaining({ userId: "u_alli" })])
     view.unmount()
   })
 })

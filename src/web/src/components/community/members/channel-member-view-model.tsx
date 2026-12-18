@@ -90,6 +90,7 @@ export function useChannelMemberViewModel({
   channelId,
   channelName,
   currentServer,
+  entryIsPrivate,
   serverError = false,
   retryingServer = false,
   onRetryServer,
@@ -106,6 +107,7 @@ export function useChannelMemberViewModel({
   channelId: string
   channelName: string
   currentServer: ServerModel
+  entryIsPrivate?: boolean
   serverError?: boolean
   retryingServer?: boolean
   onRetryServer?: () => void
@@ -129,18 +131,19 @@ export function useChannelMemberViewModel({
   onLeaveChannel?: () => Promise<void>
 } {
   const sharedServer = useContext(ServerMemberContext)
+  const serverRosterReady = Boolean(currentServer || entryIsPrivate === false)
   const useSharedMembers = Boolean(
     serverId
     && sharedServer
     && sharedServer.serverId === serverId
     && sharedServer.currentUserId === currentUser.id
     && accessAllowed
-    && currentServer,
+    && serverRosterReady,
   )
-  const localBaseMembersHook = useServerMemberBase(!useSharedMembers && accessAllowed && currentServer && serverId ? serverId : null)
+  const localBaseMembersHook = useServerMemberBase(!useSharedMembers && accessAllowed && serverRosterReady && serverId ? serverId : null)
   const myRole = useViewerServerRole(roleDisplayAllowed && currentServer && serverId ? serverId : null, currentUser.id)
   const baseMembersHook = useSharedMembers ? sharedServer!.membersHook : localBaseMembersHook
-  const searchServerId = accessAllowed && currentServer && serverId ? serverId : null
+  const searchServerId = accessAllowed && serverRosterReady && serverId ? serverId : null
   const hiddenOwnBotIds = useHiddenOwnBotIds(searchServerId)
   const hiddenBotIds = hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined
   const panelMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
@@ -186,6 +189,7 @@ export function useChannelMemberViewModel({
   }, [channelId, setMemberUi])
 
   const currentChannelPrivate = useMemo(() => {
+    if (entryIsPrivate !== undefined) return entryIsPrivate
     const anchorId = isChildChannel
       ? (currentChannelMeta?.parentChannelId ?? channelId)
       : channelId
@@ -193,7 +197,7 @@ export function useChannelMemberViewModel({
       candidate.channels.some((channel) => channel.id === anchorId),
     )
     return !!category?.private
-  }, [channelId, currentChannelMeta, currentServer, isChildChannel])
+  }, [channelId, currentChannelMeta, currentServer, entryIsPrivate, isChildChannel])
 
   const usesParentAccessRoster = currentChannelPrivate || serverId === null
   const channelMembersHook = useChannelMembers(
@@ -385,7 +389,7 @@ export function useChannelMemberViewModel({
     usesParentAccessRoster,
   ])
 
-  const waitingForServer = Boolean(accessAllowed && serverId && !currentServer)
+  const waitingForServer = Boolean(accessAllowed && serverId && !currentServer && entryIsPrivate === undefined)
   const panelWaitingForServer = waitingForServer && !isNotifyUnit
   const retryComposerChannelMembers = useCallback(() => {
     void composerMemberSource.refetch()
@@ -400,13 +404,15 @@ export function useChannelMemberViewModel({
       ? {
           loading: composerMemberSource.loading,
           failed: composerMemberSource.failed,
+          ...(composerMemberSource.failed || composerMemberSource.hasMore || composerMemberSource.isSearching
+            ? { retry: retryComposerChannelMembers }
+            : {}),
           ...(composerMemberSource.hasMore ? { hasMore: true, loadMore: composerMemberSource.loadMore } : {}),
           ...(composerMemberSource.loadingMore ? { loadingMore: true } : {}),
           ...(composerMemberSource.hasMore || composerMemberSource.isSearching
             ? {
                 search: composerMemberSource.searchMembers,
                 searchQuery: composerMemberSource.searchQuery,
-                retry: retryComposerChannelMembers,
               }
             : {}),
         }

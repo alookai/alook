@@ -250,9 +250,11 @@ function MentionStatus({
 export function ChannelRefList({
   state,
   presentation,
+  onRetry,
 }: {
   state: ChannelRefPopupState
   presentation?: ChannelRefCandidatePresentation
+  onRetry?: () => void
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   const portalContainer = usePortalContainer()
@@ -343,6 +345,10 @@ export function ChannelRefList({
               />
             ))
           )
+        )}
+        {presentation?.status === "error" && onRetry && (
+          <Button variant="ghost" size="sm" type="button" className="h-11 w-full text-sm sm:h-9"
+            onMouseDown={event => event.preventDefault()} onClick={onRetry}>Retry</Button>
         )}
         {presentation && presentation.status !== "ready" && (
           <ChannelRefStatus status={presentation.status} />

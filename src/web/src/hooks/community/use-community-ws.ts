@@ -19,6 +19,7 @@ import {
   reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
   reconcileFocusedCommunityMessages,
+  recoverErroredActiveCommunityQueries,
 } from "@/lib/community/ws/reconnect"
 import {
   dispatchCommunityWsEvent,
@@ -415,7 +416,16 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       || (viewerUserId !== null && runtime.ws.get().profileViewerId !== viewerUserId)) return
     return reconcileFocusedCommunityMessages(queryClient, undefined, initialMode)
   }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
-  const reconcileInitialMessages = useCallback(() => reconcileActiveMessages("newest"), [reconcileActiveMessages])
+  const reconcileInitialMessages = useCallback(async () => {
+    await Promise.allSettled([
+      Promise.resolve(reconcileActiveMessages("newest")),
+      activeViewRef.current === viewToken && runtime.lifecycle.get().active
+        && viewerUserIdRef.current === viewerUserId
+        && (viewerUserId === null || runtime.ws.get().profileViewerId === viewerUserId)
+        ? recoverErroredActiveCommunityQueries(queryClient)
+        : Promise.resolve(),
+    ])
+  }, [queryClient, reconcileActiveMessages, runtime.lifecycle, runtime.ws, viewerUserId, viewToken])
   const reconcileForeground = useCallback((info?: { willReconnect?: boolean }) => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active
       || viewerUserIdRef.current !== viewerUserId

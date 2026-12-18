@@ -213,4 +213,60 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       isMemberSpy.mockRestore()
     }
   })
+
+  it("includes access.isPrivate on server channel and child thread conversation entries", async () => {
+    const store = createMigratedDb()
+    openDbs.push(store)
+    const stamp = "2026-11-04T00:10:00.000Z"
+
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?)',
+      )
+      .run("viewer", "viewer@example.test", "Viewer", "0001", stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_server (id,name,discriminator,description,owner_id,created_at) VALUES ('srv-priv','Guild','1001','','viewer',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_server_member (id,server_id,user_id,role,joined_at) VALUES ('sm-1','srv-priv','viewer','owner',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_category (id,server_id,name,position,private) VALUES ('cat-pub','srv-priv','Public',0,0), ('cat-priv','srv-priv','Secret',1,1)",
+      )
+      .run()
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,category_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('ch-pub','srv-priv','cat-pub','general','text','',0,0,0,?,'viewer'), ('ch-priv','srv-priv','cat-priv','secret','text','',1,0,0,?,'viewer')",
+      )
+      .run(stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,category_id,parent_channel_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('th-priv','srv-priv','cat-priv','ch-priv','side-thread','thread','',0,0,0,?,'viewer')",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_at) VALUES ('ccm-priv','ch-priv','viewer','access','added',?)",
+      )
+      .run(stamp)
+
+    for (const [channelId, expectedPrivate] of [["ch-pub", false], ["ch-priv", true], ["th-priv", true]] as const) {
+      const resolved = await resolveMessageTarget(store.db, "viewer", { id: channelId }, "human")
+      if (!resolved.ok) throw new Error(JSON.stringify(resolved))
+      const result = await readCommunityConversationEntry(store.db, {
+        viewerId: "viewer",
+        target: resolved.value,
+        window: parseCommunityMessageWindow(new URLSearchParams()),
+        preferTail: true,
+      })
+      if (!result.ok) throw new Error(JSON.stringify(result))
+      expect(result.entry.access.isPrivate).toBe(expectedPrivate)
+      expect(CommunityConversationEntryReadSchema.parse(result.entry)).toEqual(result.entry)
+    }
+  })
 })

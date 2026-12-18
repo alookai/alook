@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useContext, useMemo, useState, type ReactNode, type RefObject } from "react"
+import { memo, useContext, useMemo, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner"
 import { useSelector } from "@tanstack/react-store"
 import type {
@@ -80,6 +80,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
   composerRef,
   channelId,
   members = EMPTY_COMPOSER_MEMBERS,
+  mentionCandidates,
   isWaitingInput,
   activeTurnId,
   threadPendingInput,
@@ -93,6 +94,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
   composerRef: RefObject<ComposerHandle | null>
   channelId: string
   members?: Member[]
+  mentionCandidates?: ComponentProps<typeof Composer>["mentionCandidates"]
   isWaitingInput: boolean
   activeTurnId: string | null
   threadPendingInput: WorkPendingInput | null | undefined
@@ -124,6 +126,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
       channel={channelId}
       context="work"
       members={members}
+      mentionCandidates={mentionCandidates}
       channelRefCandidates={channelRefCandidates}
       channelRefCandidateSource={channelRefCandidateSource}
       onChannelRefIntent={onChannelRefIntent}

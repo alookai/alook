@@ -7,8 +7,11 @@ import { Plus, Pointer } from "@/components/icons/lucide"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityRouter } from "@/contexts/community/module-route"
+import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useWorkThreadRouteSync, useWorkThreads } from "@/hooks/community/use-work-threads"
@@ -32,7 +35,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   const uiHandlers = useUiHandlers()
   const currentUser = useCurrentUser()
   const breakpoint = useBreakpoint()
-  const { data } = useWorkThreads()
+  const { data, isPending: threadsPending, isError: threadsError, isFetching: threadsFetching, refetch: refetchThreads } = useWorkThreads()
   const { machines } = useMachines()
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
@@ -149,6 +152,20 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
           </div>
         }
       />
+      {threadsError && !data ? (
+        <ConversationResolutionErrorFrame
+          as="div"
+          title="Couldn't load threads"
+          retrying={threadsFetching}
+          onRetry={() => { void refetchThreads({ cancelRefetch: false }) }}
+        />
+      ) : threadsPending && !data ? (
+        <SkeletonGroup role="status" aria-label="Loading threads" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-12">
+          <Skeleton className="size-14 rounded-full" />
+          <Skeleton className="h-4 w-56 rounded" />
+          <Skeleton className="h-3 w-72 rounded" />
+        </SkeletonGroup>
+      ) : (
       <div data-slot="empty-state" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
         <div data-slot="empty-state-icon" className="grid size-14 place-items-center rounded-full bg-muted text-foreground"><Pointer className="size-6" /></div>
         <div className="max-w-sm space-y-1">
@@ -174,6 +191,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
           </Button>
         </div>
       </div>
+      )}
       {addProjectOpen && (
         <AddWorkProjectDialog
           open

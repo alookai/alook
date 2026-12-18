@@ -732,6 +732,9 @@ export async function readCommunityConversationEntry(
           canSend
           && !channel.parentChannelId
           && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"),
+        ...(target.access.surface === "channel" && target.access.isPrivate !== undefined
+          ? { isPrivate: target.access.isPrivate }
+          : {}),
       },
     }),
   }

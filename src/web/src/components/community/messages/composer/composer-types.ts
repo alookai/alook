@@ -43,6 +43,7 @@ export type MentionCandidateSource = {
 export type ChannelRefCandidateSource = {
   loading: boolean
   failed: boolean
+  retry?: () => void
 }
 
 export type ComposerHandle = {

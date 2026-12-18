@@ -28,9 +28,11 @@ import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ServerIcon } from "@/components/community/server-icon"
+import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
+import { useDms } from "@/hooks/community/use-dms"
 import { useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
@@ -258,12 +260,21 @@ const QUICK_SWITCHER_FILTERED_SETTLED_LIMIT = 8
 const QUICK_SWITCHER_SETTLED_STEP = 4
 const QUICK_SWITCHER_RENDER_STEP = 12
 
+type QuickSwitcherAsyncStatus = {
+  loading: boolean
+  error: boolean
+  retrying?: boolean
+  onRetry?: () => void
+}
+
 function QuickSwitcherPaletteBody({
   items,
+  asyncStatus,
   onSelect,
   onClose,
 }: {
   items: readonly QuickSwitcherItem[]
+  asyncStatus?: QuickSwitcherAsyncStatus
   onSelect: (item: QuickSwitcherItem) => void
   onClose: () => void
 }) {
@@ -461,12 +472,29 @@ function QuickSwitcherPaletteBody({
         >
           <ScrollAreaContent className="w-full min-w-0">
             {flatResults.length === 0 ? (
-              <div className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
-                <p className="text-sm font-medium text-foreground">No matches</p>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  No servers, channels, threads, or handles match “{query.trim()}”.
-                </p>
-              </div>
+              asyncStatus?.loading ? (
+                <div role="status" aria-busy="true" data-slot="quick-switcher-loading" className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
+                  <p className="text-sm font-medium text-foreground">Loading results…</p>
+                  <p className="mt-2 text-xs text-muted-foreground">Fetching channels, direct messages, and threads.</p>
+                </div>
+              ) : asyncStatus?.error ? (
+                <div role="alert" data-slot="quick-switcher-error" className={cn("flex flex-col items-center gap-3 px-6 py-10 text-center", styles.sectionEnter)}>
+                  <p className="text-sm font-medium text-foreground">Couldn&apos;t load all results</p>
+                  <p className="text-xs text-muted-foreground">Some channels, direct messages, or threads failed to load.</p>
+                  {asyncStatus.onRetry && (
+                    <Button type="button" variant="outline" size="sm" disabled={asyncStatus.retrying} onClick={asyncStatus.onRetry}>
+                      {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
+                  <p className="text-sm font-medium text-foreground">No matches</p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    No servers, channels, threads, or handles match “{query.trim()}”.
+                  </p>
+                </div>
+              )
             ) : (
               <div
                 ref={listboxRef}
@@ -531,6 +559,14 @@ function QuickSwitcherPaletteBody({
                     </div>
                   )
                 })}
+                {asyncStatus?.error && asyncStatus.onRetry && (
+                  <div role="alert" data-slot="quick-switcher-partial-error" className="mt-1 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    <span>Some channels, DMs, or threads couldn&apos;t load</span>
+                    <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="h-7 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive" onClick={asyncStatus.onRetry}>
+                      {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </ScrollAreaContent>
@@ -612,26 +648,65 @@ export function QuickSwitcherPalette({
   )
 }
 
-function ConnectedQuickSwitcherBody({
-  workThreadsData,
-  onSelectThreads,
-  onSelectWorkThread,
-  openInNewTab = false,
-  onClose,
-}: {
+type QuickSwitcherDmsStatus = { loading: boolean; error: boolean; fetching: boolean; refetch?: () => void }
+const IDLE_DMS_STATUS: QuickSwitcherDmsStatus = { loading: false, error: false, fetching: false }
+
+type ConnectedQuickSwitcherBodyProps = {
   workThreadsData: WorkThreadsListData | undefined
+  workThreadsLoading?: boolean
+  workThreadsError?: boolean
+  workThreadsFetching?: boolean
+  onRetryWorkThreads?: () => void
   onSelectThreads?: () => void
   onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
   onClose: () => void
-}) {
+}
+
+function ConnectedQuickSwitcherWithDms(props: ConnectedQuickSwitcherBodyProps) {
+  const registry = useOptionalCommunityDbRegistry()
+  const dmsQuery = useDms(true)
+  const retryDms = useCallback(() => { void dmsQuery.refetch({ cancelRefetch: false }) }, [dmsQuery])
+  const dmsStatus = useMemo<QuickSwitcherDmsStatus>(() => ({
+    loading: Boolean(registry) && !dmsQuery.isDisplayReady && !dmsQuery.isInitialError && dmsQuery.isPending,
+    error: Boolean(registry) && dmsQuery.isInitialError,
+    fetching: dmsQuery.isFetching,
+    refetch: retryDms,
+  }), [dmsQuery.isDisplayReady, dmsQuery.isFetching, dmsQuery.isInitialError, dmsQuery.isPending, registry, retryDms])
+  return <ConnectedQuickSwitcherInner {...props} dmsStatus={dmsStatus} />
+}
+
+function ConnectedQuickSwitcherBody(props: ConnectedQuickSwitcherBodyProps) {
+  return useContext(QueryClientContext)
+    ? <ConnectedQuickSwitcherWithDms {...props} />
+    : <ConnectedQuickSwitcherInner {...props} dmsStatus={IDLE_DMS_STATUS} />
+}
+
+function ConnectedQuickSwitcherInner({
+  workThreadsData, workThreadsLoading = false, workThreadsError = false, workThreadsFetching = false,
+  onRetryWorkThreads, dmsStatus, onSelectThreads, onSelectWorkThread, openInNewTab = false, onClose,
+}: ConnectedQuickSwitcherBodyProps & { dmsStatus: QuickSwitcherDmsStatus }) {
   const router = useRouter()
   const desktopTabs = useOptionalDesktopTabActions()
   const queryClient = useContext(QueryClientContext)
   const servers = useCanonicalServersById()
   const dms = useDmProjection({ includePresence: false })
   const registry = useOptionalCommunityDbRegistry()
-  const { directory } = useChannelRefDirectory(true)
+  const channelRefDirectory = useChannelRefDirectory(true)
+  const { directory } = channelRefDirectory
+  const directoryLoading = Boolean(channelRefDirectory.isLoading)
+  const directoryError = Boolean(channelRefDirectory.isError)
+  const onRetrySources = useCallback(() => {
+    if (directoryError) void channelRefDirectory.refetch?.({ cancelRefetch: false })
+    if (dmsStatus.error) dmsStatus.refetch?.()
+    if (workThreadsError) onRetryWorkThreads?.()
+  }, [channelRefDirectory, directoryError, dmsStatus, onRetryWorkThreads, workThreadsError])
+  const asyncStatus = useMemo<QuickSwitcherAsyncStatus>(() => ({
+    loading: directoryLoading || dmsStatus.loading || workThreadsLoading,
+    error: directoryError || dmsStatus.error || workThreadsError,
+    retrying: Boolean(dmsStatus.fetching || workThreadsFetching),
+    onRetry: onRetrySources,
+  }), [directoryError, directoryLoading, dmsStatus.error, dmsStatus.fetching, dmsStatus.loading, onRetrySources, workThreadsError, workThreadsFetching, workThreadsLoading])
   const accountId = registry?.accountId ?? null
   const recentSnapshot = useSyncExternalStore(
     subscribeNavigationMemory,
@@ -810,6 +885,7 @@ function ConnectedQuickSwitcherBody({
   return (
     <QuickSwitcherPaletteBody
       items={navItems}
+      asyncStatus={asyncStatus}
       onSelect={handleSelect}
       onClose={onClose}
     />
@@ -836,6 +912,16 @@ export function QuickSwitcherDialogContent({
   openInNewTab?: boolean
 }) {
   const workThreadsQuery = useWorkThreads({ enabled: open })
+  const retryWorkThreads = useCallback(() => {
+    void workThreadsQuery.refetch?.({ cancelRefetch: false })
+  }, [workThreadsQuery])
+  const workThreadsBodyProps = {
+    workThreadsData: workThreadsQuery.data,
+    workThreadsLoading: open && Boolean(workThreadsQuery.isPending) && workThreadsQuery.data === undefined,
+    workThreadsError: open && Boolean(workThreadsQuery.isError) && workThreadsQuery.data === undefined,
+    workThreadsFetching: Boolean(workThreadsQuery.isFetching),
+    onRetryWorkThreads: retryWorkThreads,
+  }
 
   return (
     <Dialog
@@ -870,11 +956,11 @@ export function QuickSwitcherDialogContent({
               <h2 className="text-2xl font-semibold tracking-tight text-foreground" style={{ fontFamily: "var(--font-brand)" }}>New tab</h2>
             </div>
             <div data-slot="new-tab-surface" className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl">
-              <ConnectedQuickSwitcherBody workThreadsData={workThreadsQuery.data} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab onClose={() => onOpenChange(false)} />
+              <ConnectedQuickSwitcherBody {...workThreadsBodyProps} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab onClose={() => onOpenChange(false)} />
             </div>
           </>
         ) : (
-          <ConnectedQuickSwitcherBody workThreadsData={workThreadsQuery.data} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={false} onClose={() => onOpenChange(false)} />
+          <ConnectedQuickSwitcherBody {...workThreadsBodyProps} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={false} onClose={() => onOpenChange(false)} />
         ))}
       </DialogContent>
     </Dialog>

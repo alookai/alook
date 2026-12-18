@@ -738,6 +738,7 @@ export function useComposerController(
     mentionPagination: suggestions.mentionPagination,
     channelRefPopup: suggestions.channelRefPopup,
     channelRefPresentation: suggestions.channelRefPresentation,
+    channelRefRetry: channelRefCandidateSource?.retry,
     replyingTo,
     onCancelReply: onCancelReply ? () => { if (protocol.get().active) onCancelReply() } : undefined,
     pendingFiles,
