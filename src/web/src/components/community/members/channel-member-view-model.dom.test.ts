@@ -862,4 +862,78 @@ describe("useChannelMemberViewModel", () => {
       ["null_role_1", "member"],
     ])
   })
+
+  it("surfaces cold-boot loading, retryable server failure, and simultaneous private recovery when currentServer lands", () => {
+    mocks.serverMembers = []
+    mocks.channelMembers.set("channel_1", [member("viewer_1", "Viewer"), member("alice_1", "Alice")])
+    const onRetryServer = vi.fn()
+    let renderer!: ReturnType<typeof rtlRender>
+    const renderState = (overrides: Record<string, unknown>) => act(() => {
+      const node = renderHarness(props({ currentServer: null, onRetryServer, ...overrides }))
+      if (!renderer) renderer = rtlRender(node)
+      else renderer.rerender(node)
+    })
+
+    renderState({ serverError: false, retryingServer: false })
+    expect(latestModel().memberPanelProps).toMatchObject({
+      members: [], membersLoading: true, membersKnown: false, membersFailed: false, membersRefreshing: false, onRetryMembers: onRetryServer,
+    })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: true, failed: false })
+    expect(mockedUseChannelMembers).not.toHaveBeenCalledWith("channel_1", true, "server_1", "access")
+
+    renderState({ serverError: true, retryingServer: false, onRetryServer: undefined })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: true })
+
+    renderState({ serverError: true, retryingServer: false })
+    expect(latestModel().memberPanelProps).toMatchObject({
+      membersLoading: false, membersKnown: false, membersFailed: true, membersRefreshing: false, onRetryMembers: onRetryServer,
+    })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: true, retry: onRetryServer })
+    latestModel().memberPanelProps.onRetryMembers?.()
+    latestModel().composerMentionCandidates?.retry?.()
+    expect(onRetryServer).toHaveBeenCalledTimes(2)
+
+    renderState({ serverError: true, retryingServer: true })
+    expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersFailed: true, membersRefreshing: true })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: true, failed: false })
+
+    renderState({
+      currentServer: { categories: [{ private: true, channels: [{ id: "channel_1" }] }] },
+      serverError: false,
+      retryingServer: false,
+    })
+    expect(mockedUseChannelMembers).toHaveBeenCalledWith("channel_1", true, "server_1", "access")
+    expect(latestModel().memberPanelProps.members.map((m) => m.userId)).toEqual(["viewer_1", "alice_1"])
+    expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersKnown: true, membersFailed: false })
+    expect(latestModel().composerMembers.map((m) => m.userId)).toEqual(["alice_1"])
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: false })
+  })
+
+  it("preserves thread notify panels, DMs, and unauthorized routes when currentServer is null", () => {
+    mocks.serverMembers = []
+    mocks.channelMembers.set("thread_1", [member("viewer_1", "Viewer"), member("alice_1", "Alice")])
+    mocks.channelMembers.set("dm_parent", [member("viewer_1", "Viewer"), member("bob_1", "Bob")])
+    const onRetryServer = vi.fn()
+    const threadBase = { channelId: "thread_1", currentServer: null, serverError: true, onRetryServer, channelInServer: null, isChildChannel: true, isNotifyUnit: true }
+    let renderer!: ReturnType<typeof rtlRender>
+
+    act(() => {
+      renderer = rtlRender(renderHarness(props({ ...threadBase, currentChannelMeta: { name: "topic", parentChannelId: "channel_1" } })))
+    })
+    expect(latestModel().memberPanelProps.members.map((m) => m.userId)).toEqual(["viewer_1", "alice_1"])
+    expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersFailed: false })
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: true, retry: onRetryServer })
+
+    act(() => {
+      renderer.rerender(renderHarness(props({ ...threadBase, serverId: null, currentChannelMeta: { name: "topic", parentChannelId: "dm_parent" } })))
+    })
+    expect(latestModel().composerMembers.map((m) => m.userId)).toEqual(["bob_1"])
+    expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: false })
+
+    act(() => {
+      renderer.rerender(renderHarness(props({ accessAllowed: false, currentServer: null, serverError: true, onRetryServer })))
+    })
+    expect(latestModel().memberPanelProps).toMatchObject({ membersLoading: false, membersFailed: false })
+    expect(latestModel().composerMentionCandidates).toMatchObject({ loading: false, failed: false })
+  })
 })

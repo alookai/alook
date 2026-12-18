@@ -395,6 +395,7 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
     enabled: active,
     subscribed: active,
     staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
+    refetchOnReconnect: true,
   })
   const searching = active && searchIntent.query.length > 0
   const searchReady = searching && searchIntent.query === searchIntent.debounced

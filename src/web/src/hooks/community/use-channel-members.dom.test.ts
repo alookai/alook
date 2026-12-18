@@ -2,6 +2,7 @@ import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema, type CommunityMemb
 import { createElement, type PropsWithChildren } from "react"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { PARTICIPANT_SOURCE } from "@alook/shared/constants/community"
@@ -389,5 +390,43 @@ describe("useChannelMembers", () => {
     await waitFor(() => expect(restored.result.current.observed).toBe(true))
     expect(apiFetchMock).toHaveBeenCalledTimes(2)
     restored.unmount()
+  })
+
+  it("refetches a failed channel member query automatically on reconnect even when client default disables refetchOnReconnect", async () => {
+    const { useChannelMembers } = await import("./use-channel-members")
+    const owner = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, refetchOnReconnect: false } },
+    })
+    const peer = relationRow("private_reconnect", "peer", "access", "explicit", "member", "m-peer")
+    apiFetchMock
+      .mockRejectedValueOnce(new Error("cold boot abort"))
+      .mockResolvedValueOnce(roster("private_reconnect", "access", [peer], [profile("peer", "Peer")]))
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: owner.client }, children)
+    const rendered = renderHook(() => useChannelMembers("private_reconnect", true, "server_1", "access"), { wrapper })
+    try {
+      await waitFor(() => expect(rendered.result.current).toMatchObject({ isError: true, failed: true }))
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+      })
+      await waitFor(() => expect(rendered.result.current).toMatchObject({
+        isSuccess: true,
+        failed: false,
+        loading: false,
+        observed: true,
+        members: [expect.objectContaining({ userId: "peer", name: "Peer" })],
+      }))
+      expect(apiFetchMock).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+        await Promise.resolve()
+      })
+      expect(apiFetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      onlineManager.setOnline(true)
+      rendered.unmount()
+    }
   })
 })

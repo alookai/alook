@@ -4,7 +4,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useCommunityApplicationPathname } from "./use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -74,7 +74,8 @@ export function useChannelRouteModel(
   const pathname = useCommunityApplicationPathname()
   const queryClient = useQueryClient()
   const runtime = useCommunityRuntime()
-  const { server } = useServer(serverId)
+  const { server, isError: serverIsError, isFetching: serverIsFetching, refetch: refetchServer } = useServer(serverId)
+  const retryServer = useCallback(() => { void refetchServer({ cancelRefetch: false }) }, [refetchServer])
   const metaQuery = useChannelMetadata(serverId, channelId, { anchorSeq, tag })
   const identity = metaQuery.canRead && metaQuery.data?.id === channelId && metaQuery.data.serverId === serverId ? metaQuery.data : undefined
   const isChild = identity?.type === "thread"
@@ -155,6 +156,9 @@ export function useChannelRouteModel(
     routeLifecycle,
     skeletonSubtype,
     layoutHint,
+    serverError: Boolean(serverIsError),
+    retryingServer: Boolean(serverIsFetching),
+    retryServer,
     metadataError,
     retryingMetadata,
     retryMetadata,
