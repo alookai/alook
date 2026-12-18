@@ -223,7 +223,7 @@ describe("blogTopics", () => {
       "alook-vs-buzz":
         "Choose between Alook and Buzz by Block for shared agent work",
       "alook-vs-grok-bot":
-        "Choose an open-source Grok Bot alternative while keeping my team’s existing agents and projects",
+        "Check what Grok Bot can run locally, whether it is open source or supports local models, and how teams collaborate with local agents",
       "why-we-built-alook": "Understand why Alook exists (founder narrative)",
       "ai-agent-identity":
         "Evaluate whether an agent stays addressable across rooms and servers",
