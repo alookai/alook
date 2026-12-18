@@ -87,7 +87,7 @@ export function DaemonUpdateRailAlert({
   const label = retry ? "Retry machine update" : updating ? "Machine update in progress" : "Open machine update"
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange} modal={false}>
+    <Popover open={open} onOpenChange={onOpenChange} modal={false} dismissOutside={isMobile}>
       <Tooltip disabled={open}>
         <TooltipTrigger
           render={(

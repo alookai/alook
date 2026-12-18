@@ -57,7 +57,7 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
   })
 
   useInboxOutsideDismiss(
-    Boolean(open && children && inbox && !dismissSuspended),
+    Boolean(open && children && !dismissSuspended),
     () => {
       setLocalDismissNonce((count) => count + 1)
       onDismiss()
@@ -69,6 +69,7 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
   return (
     <Popover
       open={Boolean(open && children)}
+      dismissOutside={false}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return
         if (dismissSuspended) {

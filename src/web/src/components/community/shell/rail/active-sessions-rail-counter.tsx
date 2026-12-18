@@ -3,7 +3,6 @@
 import { useId, type CSSProperties } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
-import { useInboxOutsideDismiss } from "@/hooks/community/use-inbox-outside-dismiss"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -22,12 +21,6 @@ import { cn } from "@/lib/utils"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
 const LazyPopoverBody = createPreloadableLazy(() => import("./active-sessions-popover-content").then((m) => m.ActiveSessionsPopoverBody))
-const ACTIVE_SESSIONS_OUTSIDE_DISMISS_EXEMPT_SELECTOR = `[data-testid="${tid.serverRailActiveSessionsPopover}"], [data-testid="${tid.serverRailActiveSessions}"]`
-
-function isActiveSessionsOutsideDismissExempt(target: EventTarget | null): boolean {
-  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
-  return !el || Boolean(el.closest(ACTIVE_SESSIONS_OUTSIDE_DISMISS_EXEMPT_SELECTOR))
-}
 
 const DOT_GLYPHS: Readonly<Record<string, string>> = {
   "0": "01110/10001/10001/10001/10001/10001/01110",
@@ -200,7 +193,6 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
   const { open, pinned, transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange } = useActiveSessionsMeterInteraction({
     total: snapshot.total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen,
   })
-  useInboxOutsideDismiss(open && isMobile && snapshot.total > 0, close, isActiveSessionsOutsideDismissExempt)
 
   if (snapshot.total <= 0) return null
   const displayCount = formatActiveSessionsCount(snapshot.total)
@@ -211,7 +203,7 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
   const preload = () => { void LazyPopoverBody.preload().catch(() => undefined) }
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange} modal={false}>
+    <Popover open={open} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>
       <div className="relative flex w-full justify-center" onPointerEnter={(e) => { if (e.pointerType !== "touch") { preload(); handlePointerEnter(e) } }} onPointerLeave={handlePointerLeave}>
         <PopoverTrigger
           render={(
