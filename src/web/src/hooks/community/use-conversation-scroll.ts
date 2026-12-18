@@ -1232,6 +1232,7 @@ function createScrollEngine(
 
       const footer = root.closest<HTMLElement>(CONVERSATION_SURFACE_SELECTOR)?.querySelector<HTMLElement>(CONVERSATION_FOOTER_SELECTOR)
       let footerQueued = false
+      let footerRafId: number | null = null
       let alive = true
       const observedFooter = new WeakSet<Element>()
       const syncFooter = () => {
@@ -1239,20 +1240,22 @@ function createScrollEngine(
         const geo = readGeometry(root)
         if (geo.clientHeight <= 0) return
         if (!lastGeometry || lastGeometry.clientHeight !== geo.clientHeight || lastGeometry.clientWidth !== geo.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd) {
-          reconcileScroll("footer-resize", { knownGeo: geo }); updateNewDividerVisibility(false)
-          if (state.mode === "jumping") syncIndicators(true)
-          else syncIndicators(false)
+          reconcileScroll("footer-resize", { knownGeo: geo })
+          updateNewDividerVisibility(false)
+          syncIndicators(state.mode === "jumping")
         }
       }
-      const queueFooter = () => { if (footerQueued) return; footerQueued = true; queueMicrotask(() => { footerQueued = false; syncFooter() }) }
+      const queueFooter = (defer = false) => {
+        if (footerQueued || (defer && footerRafId !== null)) return
+        if (defer && typeof requestAnimationFrame === "function") { footerRafId = window.requestAnimationFrame(() => { footerRafId = null; syncFooter() }); return }
+        footerQueued = true
+        queueMicrotask(() => { footerQueued = false; syncFooter() })
+      }
       const footerMo = footer && typeof MutationObserver !== "undefined"
         ? new MutationObserver((records) => {
             if (attachFooter()) return
-            const shouldQueue = records.some((record) =>
-              record.type === "attributes"
-              || !(record.target instanceof HTMLElement && record.target.isContentEditable),
-            ) || footer.contains(root.ownerDocument.activeElement)
-            if (shouldQueue) queueFooter()
+            if (records.some((r) => r.type === "attributes") || footer.contains(root.ownerDocument.activeElement)) queueFooter(false)
+            else if (records.some((r) => !(r.target instanceof HTMLElement && r.target.isContentEditable))) queueFooter(true)
           })
         : null
       const attachFooter = () => {
@@ -1293,17 +1296,11 @@ function createScrollEngine(
         const isVp = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
         const isFooter = !!footer && entries.some((entry) => entry.target === footer)
         reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
-        if (
-          olderFillRetired
-          && props.messageWindow !== olderFillRetiredWindow
-          && root.clientHeight > 0
-          && root.scrollHeight <= root.clientHeight + 1
-        ) {
+        if (olderFillRetired && props.messageWindow !== olderFillRetiredWindow && root.clientHeight > 0 && root.scrollHeight <= root.clientHeight + 1) {
           setOlderFillRetired(false)
         }
         updateNewDividerVisibility(false)
-        if (!entryResolved || state.mode === "jumping") syncIndicators(true)
-        else syncIndicators(false)
+        syncIndicators(!entryResolved || state.mode === "jumping")
       })
       ro.observe(root)
       const syncObserved = (prev: HTMLElement | null, sel: string) => {
@@ -1330,6 +1327,7 @@ function createScrollEngine(
         scrollHandledInPrePass = false
         ac.abort()
         ro.disconnect(); mo.disconnect(); footerMo?.disconnect()
+        if (footerRafId !== null) { window.cancelAnimationFrame(footerRafId); footerRafId = null }
         activeTouch = null; activePointers.clear(); clearSmoothSnapTimer(); cancelScrollBookkeeping()
         if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
         if (fenceClearRaf !== null) { window.cancelAnimationFrame(fenceClearRaf); fenceClearRaf = null }

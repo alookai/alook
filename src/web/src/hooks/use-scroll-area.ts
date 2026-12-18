@@ -92,13 +92,15 @@ type ScrollAreaGeometrySnapshot = {
 }
 type ScrollAreaSyncTask = { read: () => ScrollAreaGeometrySnapshot | null; write: (snapshot: ScrollAreaGeometrySnapshot) => void }
 
-const pendingScrollAreaTasks = new Set<ScrollAreaSyncTask>()
-let scrollAreaBatchScheduled = false
 const pendingScrollAreaRafTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaRafId: number | null = null
 let cancelScrollAreaPostFrame: (() => void) | null = null
 
-function runScrollAreaTaskBatch(tasks: ScrollAreaSyncTask[]) {
+function flushPendingScrollAreaRafTasks() {
+  cancelScrollAreaPostFrame = null
+  if (pendingScrollAreaRafTasks.size === 0) return
+  const tasks = Array.from(pendingScrollAreaRafTasks)
+  pendingScrollAreaRafTasks.clear()
   const snapshots = tasks.map((task) => task.read())
   for (let i = 0; i < tasks.length; i += 1) {
     const snap = snapshots[i]
@@ -106,32 +108,18 @@ function runScrollAreaTaskBatch(tasks: ScrollAreaSyncTask[]) {
   }
 }
 
-function flushPendingScrollAreaTasks() {
-  scrollAreaBatchScheduled = false
-  const tasks = Array.from(pendingScrollAreaTasks)
-  pendingScrollAreaTasks.clear()
-  runScrollAreaTaskBatch(tasks)
-}
-
-function flushPendingScrollAreaRafTasks() {
-  cancelScrollAreaPostFrame = null
-  if (pendingScrollAreaRafTasks.size === 0) return
-  const tasks = Array.from(pendingScrollAreaRafTasks)
-  pendingScrollAreaRafTasks.clear()
-  runScrollAreaTaskBatch(tasks)
-}
-
-function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
-  pendingScrollAreaRafTasks.delete(task)
-  pendingScrollAreaTasks.add(task)
-  if (!scrollAreaBatchScheduled) {
-    scrollAreaBatchScheduled = true
-    queueMicrotask(flushPendingScrollAreaTasks)
+function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
+  pendingScrollAreaRafTasks.add(task)
+  if (cancelScrollAreaPostFrame === null) {
+    if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(scrollAreaRafId)
+      scrollAreaRafId = null
+    }
+    cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
   }
 }
 
 function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask) {
-  if (pendingScrollAreaTasks.has(task)) return
   pendingScrollAreaRafTasks.add(task)
   if (scrollAreaRafId === null && cancelScrollAreaPostFrame === null && typeof requestAnimationFrame === "function") {
     scrollAreaRafId = requestAnimationFrame(() => {
@@ -143,7 +131,6 @@ function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask) {
 }
 
 function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
-  pendingScrollAreaTasks.delete(task)
   pendingScrollAreaRafTasks.delete(task)
   if (pendingScrollAreaRafTasks.size === 0) {
     if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
@@ -182,17 +169,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const overflowEdgesRef = React.useRef<ScrollAreaOverflowEdges>({ xStart: false, xEnd: false, yStart: false, yEnd: false })
   const hiddenStateRef = React.useRef<ScrollAreaHiddenState>({ x: true, y: true })
   const scrollingRef = React.useRef(false)
-  const hoveringRef = React.useRef(false)
 
   const [hiddenState, setHiddenState] = React.useState<ScrollAreaHiddenState>({ x: true, y: true })
-  const [hovering, setHoveringState] = React.useState(false)
-  const setHovering = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>((value) => {
-    setHoveringState((prev) => {
-      const next = typeof value === "function" ? value(prev) : value
-      hoveringRef.current = next
-      return next
-    })
-  }, [])
+  const [hovering, setHovering] = React.useState(false)
 
   const invalidateDimensions = React.useCallback(() => {
     const dims = cachedDimsRef.current
@@ -366,11 +345,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       syncThumbPositionNow()
       return
     }
-    if (typeof requestAnimationFrame === "function") {
-      scheduleScrollAreaRafTask(getSyncTask())
-      return
-    }
-    scheduleScrollAreaTask(getSyncTask())
+    scheduleScrollAreaPostFrameTask(getSyncTask())
   }, [getSyncTask, syncThumbPositionNow])
 
   const computeThumbPosition = React.useCallback(() => {
@@ -568,7 +543,6 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       onTrackPointerDown,
       onViewportResize,
       onViewportScroll,
-      setHovering,
     ],
   )
 }
