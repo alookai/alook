@@ -33,7 +33,7 @@ vi.mock("./use-forum-sidebar-threads", async (importOriginal) => ({
 }))
 vi.mock("@/lib/community/navigation/last-channel", () => ({ getLastChannel: () => null, clearLastChannel: vi.fn() }))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({
-  consumeCommunityColdEntryFailure: () => false, COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
+  consumeCommunityColdEntryFailure: () => false, COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/bots",
 }))
 
 import { useChannelRouteModel } from "./use-channel-route-model"

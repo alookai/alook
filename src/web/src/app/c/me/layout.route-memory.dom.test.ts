@@ -114,7 +114,7 @@ vi.mock("@/lib/community/navigation/last-me-location", () => ({
   clearLastMeLocation: (...args: unknown[]) => mocks.clearLastMeLocation(...args),
 }))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({
-  COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
+  COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/bots",
   commitLastCommunityRoute: (...args: unknown[]) => mocks.commitLastCommunityRoute(...args),
   consumeCommunityColdEntryFailure: (...args: unknown[]) => mocks.consumeColdEntryFailure(...args),
 }))

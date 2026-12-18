@@ -32,6 +32,7 @@ describe("last-community-route", () => {
   })
 
   it("keeps route memory account-scoped", () => {
+    expect(COMMUNITY_COLD_ENTRY_FALLBACK).toBe("/c/me/bots")
     expect(lastCommunityRouteKey("user/a")).toBe("community:lastRoute:user%2Fa")
     expect(getLastCommunityRoute("")).toBeNull()
     commitLastCommunityRoute("user-a", "/c/me/bots")

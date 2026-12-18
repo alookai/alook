@@ -23,7 +23,9 @@ test.describe("friends", () => {
 
     const { page } = await asUser("alice")
     await page.goto("/c/me")
-    await page.waitForURL(/\/c\/me\/friends$/, { timeout: 20_000 , waitUntil: "commit" })
+    await page.waitForURL(/\/c\/me\/bots$/, { timeout: 20_000, waitUntil: "commit" })
+    await page.getByRole("link", { name: "Friends", exact: true }).click()
+    await page.waitForURL(/\/c\/me\/friends$/, { timeout: 20_000, waitUntil: "commit" })
     await expect(page.getByLabel("Loading conversation")).toHaveCount(0)
 
     // Bob appears in the friends list (his dev display name = email local-part).

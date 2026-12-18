@@ -31,14 +31,14 @@ describe("Friends route cached display and first-read errors", () => {
       await waitFor(() => expect(view.getByText("Cached peer")).toBeVisible())
       expect(view.queryByText("Couldn't load friends")).toBeNull()
     } else if (mode === "known-empty") {
-      await waitFor(() => expect(view.getByText("No friends yet. Add someone from the New tab.")).toBeVisible())
+      await waitFor(() => expect(view.getByText("No friends yet")).toBeVisible())
       expect(view.queryByText("Couldn't load friends")).toBeNull()
     } else {
       expect(view.getByRole("alert")).toHaveTextContent("Couldn't load friends")
-      expect(view.queryByText("No friends yet. Add someone from the New tab.")).toBeNull()
+      expect(view.queryByText("No friends yet")).toBeNull()
       apiFetchMock.mockImplementation(async (url: string) => friendBucketScenarioFixture(url.endsWith("/accepted") ? "friends" : url.endsWith("/pending") ? "pending" : "blocked", []))
       fireEvent.click(view.getByRole("button", { name: "Retry" }))
-      await waitFor(() => expect(view.getByText("No friends yet. Add someone from the New tab.")).toBeVisible())
+      await waitFor(() => expect(view.getByText("No friends yet")).toBeVisible())
       expect(client.getQueryState(communityKeys.friends())?.status).toBe("success")
     }
   })

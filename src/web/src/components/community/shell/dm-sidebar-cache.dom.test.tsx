@@ -40,7 +40,7 @@ beforeAll(async () => {
   await import("./community-me-routes-bundle")
 })
 
-const emptyText = "Your direct messages will appear here."
+const emptyText = "No direct messages yet"
 const response = (id = "cached-dm", viewer = "viewer") => ({ conversations: [dmListRowFixture({
   id, userId: `${id}-peer`, name: id, discriminator: "0042", avatar: "P", avatarVersion: 0, status: "offline", preview: "Cached conversation",
 }, viewer)] })

@@ -11,7 +11,7 @@ import {
 const PREFIX = "community:lastRoute:"
 const RECENT_ROUTES_PREFIX = "community:recentRoutes:"
 const MAX_RECENT_COMMUNITY_ROUTES = 20
-export const COMMUNITY_COLD_ENTRY_FALLBACK = "/c/me/machines"
+export const COMMUNITY_COLD_ENTRY_FALLBACK = "/c/me/bots"
 
 const activeRestoreByAccount = createStore<ReadonlyMap<string, string>>(new Map())
 

@@ -42,7 +42,7 @@ vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOrigin
 vi.mock("@/lib/community-db/sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/sync")>(), purgeCommunityChannel: mocks.purge }))
 vi.mock("@/lib/community/navigation/last-me-location", () => ({ ME_ROOT: "/c/me", getLastMeLeaf: () => mocks.last, clearLastMeLocation: () => { mocks.clear(); mocks.last = "" } }))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({
-  COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
+  COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/bots",
   consumeCommunityColdEntryFailure: (...args: unknown[]) => {
     mocks.consume(...args)
     const cold = mocks.cold
@@ -150,7 +150,7 @@ describe("DM target main owns identity, retry and fallback", () => {
     expect(mocks.clear).toHaveBeenCalledOnce()
     expect(mocks.cancel).toHaveBeenCalledOnce()
     expect(mocks.consume).toHaveBeenCalledExactlyOnceWith("viewer", "/c/me/dm-a")
-    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(cold ? "/c/me/machines" : "/c/me")
+    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(cold ? "/c/me/bots" : "/c/me")
   })
 
   it("does not erase another remembered DM when this target is denied", () => {
@@ -164,7 +164,7 @@ describe("DM target main owns identity, retry and fallback", () => {
     mocks.verification.status = "denied"
     mocks.cold = true
     render(React.createElement(React.StrictMode, null, React.createElement(DmRoute, { dmId: "dm-a" })))
-    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/c/me/machines")
+    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/c/me/bots")
     expect(mocks.consume).toHaveBeenCalledOnce()
     expect(mocks.purge).not.toHaveBeenCalled()
   })

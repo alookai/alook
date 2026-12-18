@@ -414,7 +414,42 @@ export const DmSidebar = memo(function DmSidebar({
             ) : loading && dms.length === 0 ? (
               <DmRowsSkeleton />
             ) : dms.length === 0 ? (
-              <EmptyState icon={MessagesSquare} label="Your direct messages will appear here." />
+              <EmptyState
+                compact
+                icon={MessagesSquare}
+                label="No direct messages yet"
+                description="Add a friend or set up a bot to start a conversation."
+                action={(onShowBots || onNewBot || onNewFriend) ? (
+                  <>
+                    {(onShowBots || onNewBot) && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid={tid.dmEmptyStartBot}
+                        className="h-11 px-3 sm:h-8"
+                        onClick={botsActive ? (onNewBot ?? onShowBots) : (onShowBots ?? onNewBot)}
+                      >
+                        <Bot aria-hidden="true" className="size-3.5" />
+                        Set up a bot
+                      </Button>
+                    )}
+                    {onNewFriend && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid={tid.dmEmptyAddFriend}
+                        className="h-11 px-3 sm:h-8"
+                        onClick={onNewFriend}
+                      >
+                        <UserPlus aria-hidden="true" className="size-3.5" />
+                        Add a friend
+                      </Button>
+                    )}
+                  </>
+                ) : undefined}
+              />
             ) : (
               <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
                 {virtualItems.map((virtualItem) => {

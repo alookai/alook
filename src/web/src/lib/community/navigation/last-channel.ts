@@ -77,6 +77,6 @@ export function resolveCommunityLandingHref({
   const safeLast = last && last !== "." && last !== ".." && !/[\\/?#\s]/.test(last)
     ? last
     : null
-  const leaf = safeLast ?? (serverId === null ? "friends" : channelIds[0])
+  const leaf = safeLast ?? (serverId === null ? "bots" : channelIds[0])
   return leaf ? `${root}/${encodeURIComponent(leaf)}` : root
 }

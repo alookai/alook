@@ -238,7 +238,7 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await expect(memberRow).toBeHidden({ timeout: 10_000 })
 
     // 2. Friends DropdownMenu + ConfirmDialog cancel & confirm flow
-    await gotoAfterUserWsAuth(page, "/c/me")
+    await gotoAfterUserWsAuth(page, "/c/me/friends")
     await ignoreNextDevToolsPointerCapture(page)
     const bobLabel = actors.userName("bob")
     const friendMenuBtn = page.getByRole("button", { name: new RegExp(`More actions for ${bobLabel}`, "i") }).first()

@@ -523,7 +523,7 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
         if (empty) await expect(list.getByText("No posts yet")).toBeVisible()
         else { await expect(page.getByTestId(tid.forumThreadCard(targetId))).toBeVisible(); await expect(list.getByText(body, { exact: true })).toBeVisible() }
       } else if (surface === "friends") {
-        if (empty) await expect(page.getByText("No friends yet. Add someone from the New tab.")).toBeVisible()
+        if (empty) await expect(page.getByText("No friends yet")).toBeVisible()
         else await expect(page.getByRole("button").filter({ hasText: actors.userName("bob") })).toBeVisible()
         await expect(page.getByText("Couldn't load friends")).toHaveCount(0)
       } else {
@@ -574,7 +574,7 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
       await expect(region.getByRole("alert")).toBeVisible()
       await expect(region.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
       await expect(region.getByText(surface === "forum" ? "No posts yet"
-        : surface === "friends" ? "No friends yet. Add someone from the New tab." : "No marked messages")).toHaveCount(0)
+        : surface === "friends" ? "No friends yet" : "No marked messages")).toHaveCount(0)
       await failure.close()
       const retry = page.waitForResponse(response => {
         const url = new URL(response.url())

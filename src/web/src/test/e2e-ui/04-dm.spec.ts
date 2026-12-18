@@ -233,7 +233,7 @@ test.describe("direct messages", () => {
       await alice.page.getByTestId(tid.conversationLoadRetry).click()
       await expect.poll(() => entryGets).toBe(2)
       expect(canonicalDmsGets).toBe(1)
-      await expect.poll(() => new URL(alice.page.url()).pathname).toBe("/c/me/friends")
+      await expect.poll(() => new URL(alice.page.url()).pathname).toBe("/c/me/bots")
     } finally {
       wsProxy.releaseHeldConnections()
       await alice.page.unroute(dmsPattern)

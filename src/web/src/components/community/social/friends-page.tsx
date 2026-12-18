@@ -199,16 +199,18 @@ const OutgoingRequestRow = memo(function OutgoingRequestRow({
   )
 })
 
-function FriendSection({ title, count, emptyLabel, children }: {
+function FriendSection({ title, count, emptyLabel, emptyDescription, emptyAction, children }: {
   title: string
   count: number
   emptyLabel: string
+  emptyDescription?: string
+  emptyAction?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">{title}</div>
-      {count === 0 ? <EmptyState icon={Users} label={emptyLabel} /> : <div className="flex flex-col gap-1">{children}</div>}
+      {count === 0 ? <EmptyState icon={Users} label={emptyLabel} description={emptyDescription} action={emptyAction} /> : <div className="flex flex-col gap-1">{children}</div>}
     </div>
   )
 }
@@ -459,8 +461,8 @@ export function FriendsPage({
       <ScrollArea viewportRef={viewportRef} className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" contentClassName="flex min-h-full flex-col p-4">
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col`}>
           <TabsContent value="all" className={blocked.length === 0 ? "flex flex-col" : undefined}>
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <div className="relative min-w-0 flex-1">
+          <div className="mb-4 flex flex-col gap-3">
+            <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="h-11 pl-9"
@@ -469,30 +471,27 @@ export function FriendsPage({
                 onChange={(e) => setFilter(e.target.value)}
               />
             </div>
-            <div
-              role="group"
-              aria-label="Filter friends by status"
+            <Tabs
+              value={presenceFilter}
+              onValueChange={(value) => {
+                if (value === "all" || value === "online") setPresenceFilter(value)
+              }}
               data-slot="friends-presence-filter"
-              className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md border border-border bg-muted/40 p-1"
+              className="w-fit"
             >
-              <button
-                type="button"
-                aria-pressed={presenceFilter === "all"}
-                onClick={() => setPresenceFilter("all")}
-                className={`h-full rounded px-2.5 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${presenceFilter === "all" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+              <TabsList
+                aria-label="Filter friends by status"
+                className="group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9"
               >
-                All {friends.length}
-              </button>
-              <button
-                type="button"
-                aria-pressed={presenceFilter === "online"}
-                onClick={() => setPresenceFilter("online")}
-                className={`inline-flex h-full items-center gap-1.5 rounded px-2.5 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${presenceFilter === "online" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
-                Online {onlineCount}
-              </button>
-            </div>
+                <TabsTrigger value="all" className="h-9 px-3 text-xs tabular-nums sm:h-7">
+                  All {friends.length}
+                </TabsTrigger>
+                <TabsTrigger value="online" className="h-9 gap-1.5 px-3 text-xs tabular-nums sm:h-7">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
+                  Online {onlineCount}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           {loading && friends.length === 0 ? (
@@ -508,7 +507,30 @@ export function FriendsPage({
                 ? "No friends match that search."
                 : presenceFilter === "online"
                   ? "No friends are online right now."
-                  : "No friends yet. Add someone from the New tab."}
+                  : "No friends yet"}
+              emptyDescription={!debouncedFilter.trim() && presenceFilter === "all"
+                ? "Add people by username to message them directly or invite them to servers."
+                : undefined}
+              emptyAction={debouncedFilter.trim()
+                ? (
+                  <Button type="button" variant="outline" size="sm" className="h-11 px-4 sm:h-9" onClick={() => setFilter("")}>
+                    Clear search
+                  </Button>
+                )
+                : presenceFilter === "online"
+                  ? (
+                    <Button type="button" variant="outline" size="sm" className="h-11 px-4 sm:h-9" onClick={() => setPresenceFilter("all")}>
+                      Show all friends
+                    </Button>
+                  )
+                  : onActiveTabChange
+                    ? (
+                      <Button type="button" size="sm" className="h-11 px-4 sm:h-9" data-testid={tid.friendsEmptyAdd} onClick={() => onActiveTabChange("new")}>
+                        <UserPlus aria-hidden="true" className="size-4" />
+                        Add a friend
+                      </Button>
+                    )
+                    : undefined}
             >
               <ContextMenu
                 onOpenChange={(open, details) => {

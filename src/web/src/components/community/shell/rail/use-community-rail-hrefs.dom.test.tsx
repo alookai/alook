@@ -65,7 +65,7 @@ describe("rail hrefs derived from canonical rows and existing navigation memory"
     const markup = document.createElement("div")
     markup.innerHTML = renderToString(createElement(Rail))
     expect(Object.fromEntries(Array.from(markup.querySelectorAll("a"), (link) => [link.textContent, link.getAttribute("href")]))).toEqual({
-      home: breakpoint === "desktop" ? "/c/me/friends" : "/c/me",
+      home: breakpoint === "desktop" ? "/c/me/bots" : "/c/me",
       threads: "/c/me/threads",
       s: "/c/channels/s",
       other: "/c/channels/other",
@@ -84,7 +84,7 @@ describe("rail hrefs derived from canonical rows and existing navigation memory"
 
   it("updates remembered Home leaves after commit for each non-DM page", () => {
     const view = renderHook(() => useCommunityRailHrefs([], "desktop"))
-    expect(view.result.current.homeHref).toBe("/c/me/friends")
+    expect(view.result.current.homeHref).toBe("/c/me/bots")
     for (const leaf of ["bots", "machines", "friends"]) {
       act(() => setLastMeLocation(`/c/me/${leaf}`))
       expect(view.result.current.homeHref).toBe(`/c/me/${leaf}`)

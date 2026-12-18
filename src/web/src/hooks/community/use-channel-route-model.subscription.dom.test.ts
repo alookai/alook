@@ -53,7 +53,7 @@ vi.mock("@/lib/community/navigation/last-channel", () => ({
   clearLastChannel: (...args: unknown[]) => mocks.clearLastChannel(...args),
 }))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({
-  COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
+  COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/bots",
   consumeCommunityColdEntryFailure: (...args: unknown[]) => mocks.consumeColdEntryFailure(...args),
 }))
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
@@ -482,7 +482,7 @@ describe("useChannelRouteModel subscription ownership", () => {
       "viewer",
       "/c/channels/server-1/post-1",
     )
-    expect(mocks.replace).toHaveBeenCalledWith("/c/me/machines")
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/bots")
     act(() => renderer.unmount())
   })
 })
