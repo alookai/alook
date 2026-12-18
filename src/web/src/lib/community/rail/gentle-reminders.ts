@@ -7,7 +7,7 @@ import {
   quotaBucketIdentity,
   remainingPercent,
   selectMostConstrainedLimit,
-} from "@/components/community/bots/bot-quota-summary"
+} from "@/lib/community/bots/quota-helpers"
 import { useMachines, type MachineBackendQuota, type MachineSummary } from "@/hooks/community/use-machines"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { machineName } from "@/lib/community/bots/machine-name"
