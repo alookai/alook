@@ -71,6 +71,7 @@ type InboxUnreadCardDeckProps<T> = {
     },
   ) => ReactNode
   promotedKey?: string | null
+  leadingCardOffset?: number
   itemLabel?: string
   activeSlotRef?: (node: HTMLDivElement | null) => void
   className?: string
@@ -92,6 +93,7 @@ export function InboxUnreadCardDeck<T>({
   onActiveIndexChange,
   renderCard,
   promotedKey,
+  leadingCardOffset = 0,
   itemLabel = "unread channel",
   activeSlotRef,
   className,
@@ -612,7 +614,7 @@ export function InboxUnreadCardDeck<T>({
   const [mountedKeys, setMountedKeys] = useState<string[]>([])
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
   if (mountStage >= 2) {
-    if (clampedIndex > 2) slots.push({ index: clampedIndex - 3, slot: -3 })
+    if (clampedIndex > 2 + leadingCardOffset) slots.push({ index: clampedIndex - 3, slot: -3 })
     if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
   }
   if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
@@ -655,7 +657,10 @@ export function InboxUnreadCardDeck<T>({
     Math.min(3, Math.max(0, items.length - 1 - clampedIndex)),
   )
   const hiddenAfter = Math.max(0, items.length - 1 - clampedIndex - 2)
-  const hiddenBefore = Math.max(0, clampedIndex - 2)
+  const hiddenBefore = Math.max(0, clampedIndex - 2 - leadingCardOffset)
+  const countedTotal = Math.max(0, items.length - leadingCardOffset)
+  const isLeadingUtilityCard = leadingCardOffset > 0 && clampedIndex < leadingCardOffset
+  const countedIndex = Math.max(1, clampedIndex + 1 - leadingCardOffset)
   const dotWindow = computeDotWindow(items.length, clampedIndex)
 
   return (
@@ -742,7 +747,9 @@ export function InboxUnreadCardDeck<T>({
               ? `Next ${itemLabel}`
               : slot === -1
                 ? `Previous ${itemLabel}`
-                : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${items.length}`
+                : leadingCardOffset > 0 && index < leadingCardOffset
+                  ? "Inbox triage suggestion"
+                  : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1 - leadingCardOffset} of ${countedTotal}`
             return (
               <div
                 key={key}
@@ -829,7 +836,9 @@ export function InboxUnreadCardDeck<T>({
             <div
               data-testid={tid.inboxDeckDots}
               data-slot="inbox-deck-dots"
-              aria-label={`${itemLabel === "unread channel" ? "Unread card" : "Marked card"} ${clampedIndex + 1} of ${items.length}`}
+              aria-label={isLeadingUtilityCard
+                ? `Inbox triage suggestion, ${countedTotal} unread ${countedTotal === 1 ? "card" : "cards"}`
+                : `${itemLabel === "unread channel" ? "Unread card" : "Marked card"} ${countedIndex} of ${countedTotal}`}
               className="pointer-events-auto flex shrink-0 items-center"
             >
               <div
@@ -857,7 +866,9 @@ export function InboxUnreadCardDeck<T>({
                     <button
                       key={getKey(item)}
                       type="button"
-                      aria-label={`${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${items.length}`}
+                      aria-label={leadingCardOffset > 0 && index < leadingCardOffset
+                        ? "Inbox triage suggestion"
+                        : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1 - leadingCardOffset} of ${countedTotal}`}
                       aria-current={active ? "true" : undefined}
                       onClick={() => {
                         const currentIndex = flushPendingSettle()
@@ -877,12 +888,12 @@ export function InboxUnreadCardDeck<T>({
                     />
                   )
                 })}
-                {items.length > 3 && (
+                {countedTotal > 3 && !isLeadingUtilityCard && (
                   <span
                     aria-hidden="true"
                     className="ml-1 text-xs font-medium leading-none tabular-nums text-muted-foreground"
                   >
-                    {clampedIndex + 1}/{items.length}
+                    {countedIndex}/{countedTotal}
                   </span>
                 )}
               </div>

@@ -783,8 +783,59 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.11);
 }
 
-/* Tactile noisy archival tail card for >3 overflow depth */
-.deckTailCard {
+.triageSticker {
+  border-radius: 24px 28px 25px 27px / 27px 24px 28px 25px;
+  background-color: #fbf8f2;
+  background-image: var(--tn-grain);
+  background-size: 140px 140px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 0 0 1px rgb(92 75 56 / 0.16),
+    0 12px 22px -10px rgb(60 45 20 / 0.3),
+    0 2px 5px -1px rgb(60 45 20 / 0.12);
+  transform: rotate(-3deg);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(.dark) .triageSticker {
+  background-color: #202229;
+  background-image: none;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    0 12px 24px -10px rgb(0 0 0 / 0.78),
+    0 4px 12px -4px rgb(91 124 255 / 0.24);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .triageCardSurface:hover .triageSticker {
+    transform: rotate(-1.5deg) translate3d(0, -2px, 0) scale(1.03);
+  }
+}
+
+.triageDismissButton {
+  background-color: #fbf8f2;
+  border-color: rgb(92 75 56 / 0.2);
+}
+
+:global(.dark) .triageDismissButton {
+  background-color: #222328;
+  border-color: rgb(255 255 255 / 0.2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .triageDismissButton:hover {
+    background-color: #fffdf8;
+  }
+
+  :global(.dark) .triageDismissButton:hover {
+    background-color: #2a2b32;
+  }
+}
+
+/* Tactile noisy archival surface shared by >3 overflow tail card and unread triage card */
+.deckTailCard,
+.triageCardSurface {
   position: relative;
   overflow: hidden;
   background-color: #ebe2d2;
@@ -799,7 +850,14 @@
     0 4px 12px -4px rgb(46 34 20 / 0.1),
     0 0 0 1px rgb(92 75 56 / 0.18),
     inset 0 1px 0 0 rgb(255 255 255 / 0.68);
+}
+
+.deckTailCard {
   color: color-mix(in oklab, var(--foreground) 72%, transparent);
+}
+
+.triageCardSurface {
+  color: var(--foreground);
 }
 
 .deckTailHeader::after {
@@ -815,7 +873,8 @@
   color: var(--tn-blue, var(--primary));
 }
 
-:global(.dark) .deckTailCard {
+:global(.dark) .deckTailCard,
+:global(.dark) .triageCardSurface {
   background-color: #191816;
   background-image:
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.2' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.96  0 0 0 0 0.93  0 0 0 0 0.87  0 0 0 0.22 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>"),
@@ -827,7 +886,14 @@
     0 6px 16px -6px rgb(0 0 0 / 0.68),
     0 0 0 1px rgb(255 255 255 / 0.14),
     inset 0 1px 0 0 rgb(255 255 255 / 0.18);
+}
+
+:global(.dark) .deckTailCard {
   color: rgb(255 250 242 / 0.72);
+}
+
+:global(.dark) .triageCardSurface {
+  color: var(--foreground);
 }
 
 :global(.dark) .deckTailScript {
@@ -936,6 +1002,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .deckRoot,
+  .triageSticker,
   .mobileInboxSlot,
   .deckContainer,
   .deckViewport,

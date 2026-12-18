@@ -278,6 +278,118 @@ export const SAMPLE_UNREAD_DMS: UnreadDm[] = [
   },
 ]
 
+export const SAMPLE_TRIAGE_OVERFLOW_DMS: UnreadDm[] = [
+  ...SAMPLE_UNREAD_DMS,
+  {
+    channelId: "dm-nora",
+    otherUserId: "demo-nora",
+    otherUserName: "Nora",
+    otherUserDiscriminator: "3102",
+    otherUserAvatar: "avatar:beam:Nora",
+    otherUserAvatarVersion: 0,
+    unreadCount: 4,
+    lastUnreadSeq: 21,
+    lastMessageAt: "2026-12-14T09:02:00.000Z",
+  },
+  {
+    channelId: "dm-devin",
+    otherUserId: "demo-devin",
+    otherUserName: "Devin",
+    otherUserDiscriminator: "4412",
+    otherUserAvatar: "avatar:beam:Devin",
+    otherUserAvatarVersion: 0,
+    unreadCount: 1,
+    lastUnreadSeq: 15,
+    lastMessageAt: "2026-12-14T08:54:00.000Z",
+  },
+]
+
+export const SAMPLE_TRIAGE_OVERFLOW_UNREADS: UnreadServer[] = [
+  {
+    serverId: "demo-studio",
+    serverName: "Alook",
+    channels: [
+      {
+        channelId: "ch-design-review",
+        channelName: "design-review",
+        type: "text",
+        lastMessageAt: "2026-12-14T09:12:00.000Z",
+        lastUnreadSeq: 43,
+        unreadCount: 3,
+        mentionCount: 1,
+        hasDirectUnread: true,
+        children: [
+          {
+            channelId: "th-triage-copy",
+            channelName: "Inbox triage copy review",
+            type: "thread",
+            lastMessageAt: "2026-12-14T09:11:00.000Z",
+            lastUnreadSeq: 9,
+            unreadCount: 2,
+            mentionCount: 1,
+            parentChannelId: "ch-design-review",
+          },
+        ],
+      },
+      {
+        channelId: "ch-release-notes",
+        channelName: "release-notes",
+        type: "text",
+        lastMessageAt: "2026-12-14T09:04:00.000Z",
+        lastUnreadSeq: 18,
+        unreadCount: 2,
+        mentionCount: 0,
+        hasDirectUnread: true,
+        children: [],
+      },
+      {
+        channelId: "ch-engineering",
+        channelName: "engineering",
+        type: "text",
+        lastMessageAt: "2026-12-14T08:58:00.000Z",
+        lastUnreadSeq: 76,
+        unreadCount: 6,
+        mentionCount: 2,
+        hasDirectUnread: true,
+        children: [],
+      },
+      {
+        channelId: "ch-bug-triage",
+        channelName: "bug-triage",
+        type: "text",
+        lastMessageAt: "2026-12-14T08:49:00.000Z",
+        lastUnreadSeq: 31,
+        unreadCount: 4,
+        mentionCount: 0,
+        hasDirectUnread: true,
+        children: [],
+      },
+      {
+        channelId: "ch-ship-log",
+        channelName: "ship-log",
+        type: "text",
+        lastMessageAt: "2026-12-14T08:30:00.000Z",
+        lastUnreadSeq: 12,
+        unreadCount: 1,
+        mentionCount: 0,
+        hasDirectUnread: true,
+        children: [],
+      },
+      {
+        channelId: "ch-mobile-qa",
+        channelName: "mobile-qa",
+        type: "text",
+        lastMessageAt: "2026-12-14T08:15:00.000Z",
+        lastUnreadSeq: 19,
+        unreadCount: 3,
+        mentionCount: 1,
+        hasDirectUnread: true,
+        children: [],
+      },
+    ],
+  },
+]
+
 export const SAMPLE_INBOX_MESSAGES: Record<string, RenderMsg[]> = {
   "demo-dm-shelly": [
     {
