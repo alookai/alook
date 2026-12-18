@@ -559,4 +559,81 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
       warmMemeImage(`https://cdn.alook.test/lru-${i}.webp`)
     }
   })
+
+  it("swallows outside mouse and touch presses when closing Memes popover, toggles cleanly via trigger, and keeps inside selection working", async () => {
+    const queryClient = createQueryClient()
+    const onSelectMeme = vi.fn()
+    const onOutsideClick = vi.fn()
+    const view = render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          "div",
+          null,
+          createElement("button", { type: "button", onClick: onOutsideClick }, "Channel link"),
+          createElement(ComposerView, baseComposerProps({ memesTriggerVisible: true, sendDisabled: true, onSelectMeme })),
+        ),
+      ),
+    )
+
+    const trigger = view.getByTestId(tid.composerMemesTrigger)
+    const outsideButton = view.getByRole("button", { name: "Channel link" })
+
+    // 1. Desktop mouse outside press closes Memes popover without firing outside onClick.
+    fireEvent.click(trigger)
+    await screen.findByTestId(tid.memesPopover)
+    const mouseDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    const mouseClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    act(() => {
+      outsideButton.dispatchEvent(mouseDown)
+      outsideButton.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
+      outsideButton.dispatchEvent(new Event("pointerup", { bubbles: true, cancelable: true }))
+      outsideButton.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }))
+      outsideButton.dispatchEvent(mouseClick)
+    })
+    await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
+    expect(mouseDown.defaultPrevented).toBe(true)
+    expect(mouseClick.defaultPrevented).toBe(true)
+    expect(onOutsideClick).not.toHaveBeenCalled()
+
+    // Subsequent outside click fires normally.
+    fireEvent.click(outsideButton)
+    expect(onOutsideClick).toHaveBeenCalledTimes(1)
+
+    // 2. Mobile touch outside tap closes Memes popover without firing outside onClick.
+    fireEvent.click(trigger)
+    await screen.findByTestId(tid.memesPopover)
+    const touchStart = new Event("touchstart", { bubbles: true, cancelable: true })
+    const touchPointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    Object.defineProperty(touchPointerDown, "pointerType", { value: "touch" })
+    const touchClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    act(() => {
+      outsideButton.dispatchEvent(touchStart)
+      outsideButton.dispatchEvent(touchPointerDown)
+      outsideButton.dispatchEvent(new Event("touchend", { bubbles: true, cancelable: true }))
+      outsideButton.dispatchEvent(new Event("pointerup", { bubbles: true, cancelable: true }))
+      outsideButton.dispatchEvent(touchClick)
+    })
+    await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
+    expect(touchStart.defaultPrevented).toBe(true)
+    expect(touchClick.defaultPrevented).toBe(true)
+    expect(onOutsideClick).toHaveBeenCalledTimes(1)
+
+    // 3. Clicking own trigger toggles closed cleanly without reopening.
+    fireEvent.click(trigger)
+    await screen.findByTestId(tid.memesPopover)
+    act(() => {
+      trigger.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+      trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    })
+    await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
+
+    // 4. Clicking a sticker tile inside selects and sends normally.
+    fireEvent.click(trigger)
+    const cookingTile = await screen.findByTestId(tid.memeTile("alook-cooking"))
+    fireEvent.click(cookingTile)
+    expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({ slug: "alook-cooking" }))
+    await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
+  })
 })

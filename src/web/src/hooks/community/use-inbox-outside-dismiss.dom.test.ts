@@ -272,4 +272,44 @@ describe("use-inbox-outside-dismiss", () => {
     expect(hasOpenInboxChildOverlay(document)).toBe(true)
     expect(isInboxOutsideDismissExempt(selectionQuote)).toBe(true)
   })
+
+  it("dismisses nested guards strictly LIFO so one outside press closes only the top guard and swallows its paired click", () => {
+    const outsideButton = track(document.createElement("button"))
+    const outsideClick = vi.fn()
+    outsideButton.addEventListener("click", outsideClick)
+
+    let outerCleanup: (() => void) | null = null
+    let innerCleanup: (() => void) | null = null
+    const onOuterDismiss = vi.fn(() => {
+      outerCleanup?.()
+      outerCleanup = null
+    })
+    const onInnerDismiss = vi.fn(() => {
+      innerCleanup?.()
+      innerCleanup = null
+    })
+
+    outerCleanup = installInboxOutsideDismissGuard(document, onOuterDismiss, () => false)
+    innerCleanup = installInboxOutsideDismissGuard(document, onInnerDismiss, () => false)
+
+    // First outside press closes ONLY inner guard; paired click must not close outer guard or hit outsideButton.
+    outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new Event("pointerup", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    expect(onInnerDismiss).toHaveBeenCalledOnce()
+    expect(onOuterDismiss).not.toHaveBeenCalled()
+    expect(outsideClick).not.toHaveBeenCalled()
+
+    // Second outside press closes outer guard and swallows its paired click.
+    outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    expect(onOuterDismiss).toHaveBeenCalledOnce()
+    expect(outsideClick).not.toHaveBeenCalled()
+
+    // Third click reaches outsideButton normally.
+    outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    expect(outsideClick).toHaveBeenCalledOnce()
+  })
 })

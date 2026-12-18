@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 
+import { useOutsideDismiss, resolveEventTargetElement } from "@/hooks/use-outside-dismiss"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
@@ -10,13 +11,160 @@ import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./n
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
 import { useBaseUiPortalContainer, useScopedPortalHost } from "@/lib/theme/portal-container"
 
-function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  const back = useNativeBackRoot(props.onOpenChangeComplete)
-  return <NativeBackRoot value={back.owner}><PopoverPrimitive.Root data-slot="popover" {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
+const POPOVER_CHILD_OVERLAY_SELECTOR = [
+  "[data-slot='dropdown-menu-content']",
+  "[data-slot='dropdown-menu-sub-content']",
+  "[data-slot='context-menu-content']",
+  "[data-slot='context-menu-sub-content']",
+  "[data-slot='context-menu-backdrop']",
+  "[data-slot='select-content']",
+  "[data-slot='dialog-content']",
+  "[data-slot='dialog-overlay']",
+  "[data-slot='alert-dialog-content']",
+  "[data-slot='alert-dialog-overlay']",
+  "[data-slot='sheet-content']",
+  "[data-slot='sheet-overlay']",
+  "[data-slot='tooltip-content']",
+  "[data-slot='composer-suggestion-popup']",
+  "[data-slot='message-selection-quote-overlay']",
+  "[data-message-touch-menu]",
+  ".app-safe-overlay-viewport",
+  "[data-sonner-toast]",
+].join(",")
+
+type PopoverOutsideContextValue = {
+  dismissOutside: boolean
+  triggerRef: React.RefObject<HTMLElement | null>
+  close: () => void
 }
 
-function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
+const PopoverOutsideContext = React.createContext<PopoverOutsideContextValue | null>(null)
+const PopoverAnchorContext = React.createContext<PopoverPrimitive.Positioner.Props["anchor"]>(undefined)
+const FALLBACK_TRIGGER_REF: React.RefObject<HTMLElement | null> = { current: null }
+
+function resolveAnchorElement(anchor: PopoverPrimitive.Positioner.Props["anchor"]): Element | null {
+  if (!anchor) return null
+  if (typeof Element !== "undefined" && anchor instanceof Element) return anchor
+  if ("current" in anchor && typeof Element !== "undefined" && anchor.current instanceof Element) {
+    return anchor.current
+  }
+  return null
+}
+
+function isPopoverOutsideDismissExempt(
+  target: EventTarget | null,
+  event: Event,
+  popupEl: HTMLElement | null,
+  triggerEl: HTMLElement | null,
+  anchorEl: Element | null,
+): boolean {
+  const element = resolveEventTargetElement(target)
+  if (!element) return true
+  if (popupEl?.contains(element)) return true
+  if (triggerEl?.contains(element)) return true
+  if (event.type === "click" && anchorEl?.contains(element)) return true
+  if (element.closest(POPOVER_CHILD_OVERLAY_SELECTOR)) return true
+  return false
+}
+
+function PopoverDismissPopup({
+  elementProps,
+  state,
+  renderPopup,
+  popupRef,
+}: {
+  elementProps: React.ComponentPropsWithRef<"div">
+  state: PopoverPrimitive.Popup.State
+  renderPopup: (elementProps: React.ComponentPropsWithRef<"div">, state: PopoverPrimitive.Popup.State) => React.ReactElement
+  popupRef: React.RefObject<HTMLDivElement | null>
+}) {
+  const ctx = React.useContext(PopoverOutsideContext)
+  const anchor = React.useContext(PopoverAnchorContext)
+  useOutsideDismiss(
+    Boolean(ctx?.dismissOutside && state.open),
+    () => {
+      const popupEl = popupRef.current
+      const activeEl = popupEl?.ownerDocument.activeElement
+      if (
+        activeEl instanceof HTMLElement
+        && activeEl !== popupEl?.ownerDocument.body
+        && (popupEl?.contains(activeEl) || !activeEl.closest("input, textarea, [contenteditable='true']"))
+      ) {
+        activeEl.blur()
+      }
+      ctx?.close()
+    },
+    (target, event) => isPopoverOutsideDismissExempt(
+      target,
+      event,
+      popupRef.current,
+      ctx?.triggerRef.current ?? null,
+      resolveAnchorElement(anchor),
+    ),
+  )
+  return renderPopup(elementProps, state)
+}
+
+function usePopoverPopupRender(
+  render: PopoverPrimitive.Popup.Props["render"] | undefined,
+  popupRef: React.RefObject<HTMLDivElement | null>,
+) {
+  const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
+  return React.useCallback(
+    (elementProps: React.ComponentPropsWithRef<"div">, state: PopoverPrimitive.Popup.State) => (
+      <PopoverDismissPopup
+        elementProps={elementProps}
+        state={state}
+        renderPopup={renderPopup}
+        popupRef={popupRef}
+      />
+    ),
+    [popupRef, renderPopup],
+  )
+}
+
+function Popover({
+  dismissOutside = true,
+  onOpenChange,
+  onOpenChangeComplete,
+  actionsRef,
+  ...props
+}: PopoverPrimitive.Root.Props & {
+  dismissOutside?: boolean
+}) {
+  const back = useNativeBackRoot(onOpenChangeComplete)
+  const internalActionsRef = React.useRef<PopoverPrimitive.Root.Actions | null>(null)
+  const resolvedActionsRef = actionsRef ?? internalActionsRef
+  const triggerRef = React.useRef<HTMLElement | null>(null)
+  const [openedByHover, setOpenedByHover] = React.useState(false)
+  const handleOpenChange: PopoverPrimitive.Root.Props["onOpenChange"] = (nextOpen, details) => {
+    setOpenedByHover(nextOpen && details.reason === "trigger-hover")
+    onOpenChange?.(nextOpen, details)
+  }
+  const outsideCtx = React.useMemo<PopoverOutsideContextValue>(() => ({
+    dismissOutside: dismissOutside && !openedByHover,
+    triggerRef,
+    close: () => { resolvedActionsRef.current?.close() },
+  }), [dismissOutside, openedByHover, resolvedActionsRef])
+  return (
+    <NativeBackRoot value={back.owner}>
+      <PopoverOutsideContext.Provider value={outsideCtx}>
+        <PopoverPrimitive.Root
+          data-slot="popover"
+          {...props}
+          actionsRef={resolvedActionsRef}
+          onOpenChange={handleOpenChange}
+          onOpenChangeComplete={back.complete}
+        />
+      </PopoverOutsideContext.Provider>
+    </NativeBackRoot>
+  )
+}
+
+function PopoverTrigger({ ref, ...props }: PopoverPrimitive.Trigger.Props) {
+  const ctx = React.useContext(PopoverOutsideContext)
+  const mergedRef = useOverlayPopupRef(ctx?.triggerRef ?? FALLBACK_TRIGGER_REF, ref)
+  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} ref={mergedRef} />
 }
 
 function PopoverPortal({ container, ...props }: PopoverPrimitive.Portal.Props) {
@@ -48,15 +196,22 @@ function PopoverBackdrop({
 
 function PopoverPositioner({
   style,
+  anchor,
+  children,
   ...props
 }: PopoverPrimitive.Positioner.Props) {
   const safeBoundary = useSafeAreaBoundary()
   return (
-    <PopoverPrimitive.Positioner collisionBoundary={safeBoundary}
-      data-slot="popover-positioner"
-      style={{ zIndex: 60, ...style }}
-      {...props}
-    />
+    <PopoverAnchorContext.Provider value={anchor}>
+      <PopoverPrimitive.Positioner collisionBoundary={safeBoundary}
+        data-slot="popover-positioner"
+        anchor={anchor}
+        style={{ zIndex: 60, ...style }}
+        {...props}
+      >
+        {children}
+      </PopoverPrimitive.Positioner>
+    </PopoverAnchorContext.Provider>
   )
 }
 
@@ -67,8 +222,8 @@ function PopoverPopup({
   render,
   ...props
 }: PopoverPrimitive.Popup.Props) {
-  const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
   const popupRef = React.useRef<HTMLDivElement>(null)
+  const renderPopup = usePopoverPopupRender(render, popupRef)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
   const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
   return (
@@ -104,10 +259,14 @@ function PopoverTitle({
   )
 }
 
-function PopoverSafeAreaPositioner(props: PopoverPrimitive.Positioner.Props) {
+function PopoverSafeAreaPositioner({ anchor, children, ...props }: PopoverPrimitive.Positioner.Props) {
   const safeBoundary = useSafeAreaBoundary()
   return (
-    <PopoverPrimitive.Positioner collisionBoundary={safeBoundary} {...props} />
+    <PopoverAnchorContext.Provider value={anchor}>
+      <PopoverPrimitive.Positioner collisionBoundary={safeBoundary} anchor={anchor} {...props}>
+        {children}
+      </PopoverPrimitive.Positioner>
+    </PopoverAnchorContext.Provider>
   )
 }
 
@@ -138,8 +297,8 @@ function PopoverContent({
   positionMethod?: PopoverPrimitive.Positioner.Props["positionMethod"]
   disableAnchorTracking?: PopoverPrimitive.Positioner.Props["disableAnchorTracking"]
 }) {
-  const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
   const popupRef = React.useRef<HTMLDivElement>(null)
+  const renderPopup = usePopoverPopupRender(render, popupRef)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
   const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
   // Always portal to document.body so popovers escape parent portals

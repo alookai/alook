@@ -24,6 +24,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -136,6 +141,26 @@ async function touchTapPoint(x: number, y: number): Promise<void> {
   await cdp().send("Input.dispatchTouchEvent", {
     type: "touchEnd",
     touchPoints: [],
+  })
+  await sleep(60)
+}
+
+async function mouseClick(element: Element): Promise<void> {
+  const { x, y } = centerPoint(element)
+  await cdp().send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    button: "left",
+    clickCount: 1,
+    x,
+    y,
+  })
+  await sleep(20)
+  await cdp().send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    button: "left",
+    clickCount: 1,
+    x,
+    y,
   })
   await sleep(60)
 }
@@ -621,5 +646,89 @@ describe("Mobile coarse-pointer touch popups (real Chromium)", () => {
     expect(onSwipeBack).toHaveBeenCalledWith(false)
     expect(onOpenPost).not.toHaveBeenCalled()
     expect(document.querySelector('[data-slot="context-menu-content"]')).toBeNull()
+  })
+
+  it("swallows outside touch taps and mouse clicks over elevated z-20 targets when dismissing a Popover, while keeping trigger toggle and inside clicks working", async () => {
+    const onOutsideClick = vi.fn()
+    const onSelectItem = vi.fn()
+
+    function PopoverOutsideHarness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <div className="fixed inset-0 z-20 flex flex-col justify-between bg-background p-6">
+          <button
+            type="button"
+            data-testid="popover-elevated-outside"
+            onClick={onOutsideClick}
+            className="h-14 w-full rounded-md border bg-card px-4 text-left text-sm"
+          >
+            Elevated channel link
+          </button>
+
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  data-testid="popover-toggle-trigger"
+                  className="h-12 w-full rounded-md border bg-card px-4 text-left text-sm"
+                >
+                  Open memes
+                </button>
+              }
+            />
+            <PopoverContent side="top" align="end" data-testid="popover-dismiss-panel" className="w-64 p-2">
+              <button
+                type="button"
+                data-testid="popover-inside-item"
+                onClick={() => {
+                  onSelectItem()
+                  setOpen(false)
+                }}
+                className="h-10 w-full rounded-md px-3 text-left text-sm"
+              >
+                Pick sticker
+              </button>
+            </PopoverContent>
+          </Popover>
+        </div>
+      )
+    }
+
+    mountTouchApp(<PopoverOutsideHarness />)
+
+    const trigger = await waitForSelector('[data-testid="popover-toggle-trigger"]')
+    const outsideButton = await waitForSelector('[data-testid="popover-elevated-outside"]')
+
+    // 1. Mobile touch tap outside closes Popover WITHOUT clicking through to elevated z-20 button.
+    await touchTap(trigger)
+    await waitForSelector('[data-testid="popover-dismiss-panel"]')
+    await touchTap(outsideButton)
+    await waitForSelectorGone('[data-testid="popover-dismiss-panel"]')
+    expect(onOutsideClick).not.toHaveBeenCalled()
+
+    // Subsequent touch tap reaches the outside button normally.
+    await touchTap(outsideButton)
+    expect(onOutsideClick).toHaveBeenCalledTimes(1)
+
+    // 2. Desktop mouse click outside also closes Popover WITHOUT clicking through.
+    await mouseClick(trigger)
+    await waitForSelector('[data-testid="popover-dismiss-panel"]')
+    await mouseClick(outsideButton)
+    await waitForSelectorGone('[data-testid="popover-dismiss-panel"]')
+    expect(onOutsideClick).toHaveBeenCalledTimes(1)
+
+    // 3. Clicking own trigger toggles closed cleanly without reopening.
+    await touchTap(trigger)
+    await waitForSelector('[data-testid="popover-dismiss-panel"]')
+    await touchTap(trigger)
+    await waitForSelectorGone('[data-testid="popover-dismiss-panel"]')
+
+    // 4. Inside item tap activates and closes cleanly.
+    await touchTap(trigger)
+    const insideItem = await waitForSelector('[data-testid="popover-inside-item"]')
+    await touchTap(insideItem)
+    await waitForSelectorGone('[data-testid="popover-dismiss-panel"]')
+    expect(onSelectItem).toHaveBeenCalledTimes(1)
   })
 })
