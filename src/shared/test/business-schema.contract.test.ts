@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, requestedCommunityContract } from "../src"
 import { CommunityMessageResourceSchema } from "../src/community/resources"
@@ -70,4 +71,9 @@ it("keeps bot selection independent from current business version admission", ()
   }
   headers.set(COMMUNITY_CONTRACT_HEADER, String(BUSINESS_SCHEMA_VERSION))
   expect(requestedCommunityContract(headers)).toBe(BUSINESS_SCHEMA_VERSION)
+})
+
+it("keeps benchmark example.config.json aligned with BUSINESS_SCHEMA_VERSION", () => {
+  const example = JSON.parse(readFileSync(new URL("../../benchmark/example.config.json", import.meta.url), "utf8")) as { communityContractVersion?: unknown }
+  expect(example.communityContractVersion).toBe(BUSINESS_SCHEMA_VERSION)
 })

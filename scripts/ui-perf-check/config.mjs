@@ -343,7 +343,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       ]
     },
     usage:
-      'Usage: node scripts/ui-perf-check/run.mjs [--target-root <dir>] [--static-only | --runtime --web-url <http://localhost:PORT>] [--out-dir <dir>] [--require-complete] [--skip-self-tests]\n' +
+      'Usage: node scripts/ui-perf-check/run.mjs [--target-root <dir>] [--static-only | --runtime --web-url <http://localhost:PORT>] [--out-dir <dir>] [--require-complete] [--max-warnings <N>] [--skip-self-tests]\n' +
       'Runs checker self-tests, static CSS/TSX engine-defect scans, and optional Chrome CDP Trace + scaling + leak probes.\n' +
       'Writes report.json and report.md into .ci/ui-perf-check/ (or --out-dir).',
   },

@@ -72,6 +72,7 @@ export {
 
 export {
   buildReport,
+  formatHazardBreakdown,
   markdownReport,
 } from './harness/report.mjs'
 
