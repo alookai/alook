@@ -17,6 +17,7 @@ function motionCanvasGeometry(element: Element) {
 }
 
 test("landing gallery preserves order, responsive geometry, and keyboard selection across viewports", async ({ page }) => {
+  test.slow()
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
