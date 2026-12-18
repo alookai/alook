@@ -36,6 +36,7 @@ export const blogTopics = [
       { slug: "openclaw-alternatives", userJob: "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms" },
       { slug: "opencode-alternatives", userJob: "Compare local, open-source, and team-ready OpenCode alternatives by model choice, Claude plan boundaries, and team rooms" },
       { slug: "claude-cowork-alternatives", userJob: "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing" },
+      { slug: "open-source-slack-alternatives", userJob: "Compare open-source Slack alternatives by real license, self-hosting limits, and fit for human teams and local coding agents" },
     ],
   },
   {

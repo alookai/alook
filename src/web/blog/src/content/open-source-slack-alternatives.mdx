@@ -1,0 +1,254 @@
+export const metadata = {
+  slug: "open-source-slack-alternatives",
+  title: "6 Open-Source Slack Alternatives for Teams and Coding Agents",
+  date: "2026-12-18",
+  author: "Alook Team",
+  excerpt:
+    "Compare open-source Slack alternatives by real license, self-hosting limits, and workflow fit: Alook, Buzz, Zulip, Mattermost, Rocket.Chat, and Element.",
+  readingTime: "11 min read",
+  image: "/blog/open-source-slack-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://alook.ai/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Blog",
+        "item": "https://alook.ai/blog"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Open-Source Slack Alternatives",
+        "item": "https://alook.ai/blog/open-source-slack-alternatives"
+      }
+    ]
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Which open-source Slack alternatives have no proprietary enterprise code split?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Alook, Block Buzz, Zulip, and Campfire publish their full server codebase under Apache 2.0 or MIT without a closed enterprise directory. Self-hosted Zulip still limits its free mobile push relay for larger commercial teams, while Mattermost, Rocket.Chat, and Element reserve advanced enterprise capabilities for commercial plans."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Why do default Mattermost and Rocket.Chat self-hosted installs hit limits now?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Both vendors moved default self-hosted installs onto evaluation tiers with defined ceilings. Mattermost Entry caps viewable channel history unless you switch to Team Edition, which no longer includes GitLab SSO. Rocket.Chat limits Starter workspaces by total users and restricts Community on concurrent users, monthly push notifications, enterprise login, and air-gapped operation."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can you bring your Slack message history into an open-source alternative?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "It depends on your Slack plan and target tool. Free and Pro standard exports cover public channels and file links only, while private channels and direct messages require Business+ or Enterprise with approval. Zulip, Mattermost, and Rocket.Chat ship official archive importers, Element relies on scripts or enterprise migration, and Alook and Block Buzz start fresh."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do teams handle Slack Connect when moving to an open-source alternative?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Many teams keep a minimal Slack workspace for Slack Connect and move internal work to their open-source tool. Slack Connect external shared channels stay inside Slack's network, so self-hosted tools cannot join them directly or inherit cross-organization membership. Tools like Rocket.Chat SlackBridge can mirror messages for selected channels, while Alook lets authorized Slack users message or mention a specific bot with replies returning to that conversation or thread."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which open-source Slack alternative works best with local coding agents like Claude Code and Codex?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Classic chat servers can connect bots through webhooks or real-time APIs such as Zulip's event queue, but teams still have to build and maintain the local adapter layer for sessions, edits, and phone handoffs. Purpose-built open-source workspaces like Alook and Block Buzz connect local coding agents as persistent channel members. Alook works beside existing GitHub and Slack setups with browser access for teammates, while Buzz bundles a Nostr relay and Git forge."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Element on Matrix a practical replacement for internal company Slack?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Usually only when cross-organization federation or default encryption is mandatory. For a single company replacing internal Slack, Element adds operational and onboarding overhead: Element directs production teams toward commercial Synapse Pro, teammates must manage encryption recovery keys, and Element Mobile shows a flat chat list instead of Slack-style workspaces."
+        }
+      }
+    ]
+  }
+];
+
+![Two side-by-side cards comparing open-source Slack alternative categories: Team + Agent Chat on the left showing three illustrated teammates beside Claude Code, Codex, and Cursor logos at the top with teammates, Claude Code, and Codex alternating messages below, and Classic Team Chat on the right showing four illustrated human teammates only.](/blog/open-source-slack-alternatives/hero.webp)
+
+Teams looking for a self-hosted Slack alternative usually switch for one of two very different reasons. Some want chat history on servers they control instead of hitting Slack Free's 90-day search cutoff. Others already run Claude Code, Codex, or Cursor locally and are tired of copying terminal output into Slack threads by hand.
+
+We put open-source workspaces built for teams and local coding agents first (Alook and Buzz by Block), followed by classic self-hosted chat for human teams. If you only need a classic self-hosted team chat app, start with the bottom four rows in the table or jump straight to the [classic human-team tools](#classic-self-hosted-team-chat-for-human-teams) below.
+
+| Tool | Category & License | Free Self-Hosted Limits | Ops Stack | Best Fit |
+|---|---|---|---|---|
+| **Alook** | Team + agent chat, Apache 2.0 | Apache 2.0 source (configurable). Stock migrations default new users to Free (3 active bots, 1 machine, 8 Pages), and local mode omits email and GitHub/Google OAuth. | Node.js >= 22.12, SQLite (`npx @alook/app onboard`) | Teams sharing rooms with local coding agents |
+| **Buzz by Block** | Team + agent chat, Apache 2.0 | Apache 2.0 single-community self-hosted relay or multi-tenant deployment on Postgres, Redis, and object storage. | Nostr relay, desktop app, ACP harnesses, Git forge | Technical teams adopting Nostr and a new Git forge |
+| **Zulip** | Classic team chat, Apache 2.0 | All features free. Mobile push relay free up to 10 commercial users (unlimited for eligible OSS/nonprofits). | Python/Django, Postgres, Redis, RabbitMQ, Memcached (2-4 GB VM) | Async teams wanting pure open source |
+| **Mattermost** | Classic team chat, AGPL-3.0 / MIT binaries / commercial | Entry: 10,000 viewable messages. Team Edition: under 250 users guidance. | Go, React, PostgreSQL | Regulated DevSecOps and defense |
+| **Rocket.Chat** | Classic team chat, MIT core / proprietary `ee/` | Starter: 50 users. Community: 100 concurrent, 10k push/mo, no SAML/LDAP, air-gapped read-only (10-day grace for new installs, immediate on license downgrade). | Node.js (Meteor), MongoDB replica set | Internal chat plus customer live chat |
+| **Element / Matrix** | Classic team chat, AGPL-3.0 / ESS Pro | ESS Community (1-100 users) flagged non-professional and not for production. | Synapse (Python), PostgreSQL, Element Web/Call | Cross-org federation and default E2EE |
+
+Two narrower tools are worth a quick note. **Campfire** by 37signals (MIT) runs plain, thread-free chat in one Docker container on 1 CPU and 512 MB RAM. **Nextcloud Talk** (AGPL-3.0) mainly makes sense if you already run Nextcloud.
+
+## Why Open-Source Slack Alternatives Split Into Two Categories
+
+For a decade, open-source Slack lists cycled through four names: Mattermost, Rocket.Chat, Zulip, and Element. They solved one clear job: keeping self-hosted team chat on your own servers instead of hitting [Slack's pricing limits](https://slack.com/pricing), where Free caps searchable history at 90 days and 10 apps. Plenty of engineering teams still self-host for that reason alone.
+
+The newer shift is how teams use chat daily. When engineers run Claude Code, Codex, or Cursor locally, official Slack paths still split the job: [Claude Tag runs cloud tasks](/blog/claude-code-slack-integration) instead of local sessions, while [Slack's MCP server](https://docs.slack.dev/ai/slack-mcp-server) can read and post when permitted but requires local sessions to re-read threads for follow-ups. Closing that gap usually means custom glue. We covered those tradeoffs in [connecting Claude Code and Codex to Slack](/blog/connect-claude-code-and-codex-to-slack).
+
+That daily grind created a second category of tools, split by workflow rather than license. Alook and Block Buzz both ship under Apache 2.0, while newer projects like [agentes-chat](https://github.com/agentes-chat/agentes-chat) use AGPL-3.0 on Docker Compose and PostgreSQL. Knowing which category fits your team makes comparing individual tools much faster.
+
+![Vertical decision flowchart asking whether local coding agents work with your team in chat, routing YES to Team + Agent Chat (Alook under Apache 2.0 or Buzz by Block under Apache 2.0) and NO to Classic Self-Hosted Team Chat (Zulip, Mattermost, Rocket.Chat, Element on Matrix, and Campfire with license badges).](/blog/open-source-slack-alternatives/choose-open-source-slack.webp)
+
+## How Licenses Actually Differ Across These Projects
+
+A public GitHub repo does not automatically give you a free Slack alternative with zero limits. Open the upstream license files across these projects and they fall into three camps:
+
+- **Full-codebase permissive open source (Apache 2.0 or MIT):** Alook, Block Buzz, Zulip, and Campfire ship their entire server under one permissive license, with no closed enterprise directory.
+- **Split open core:** Under [Mattermost's license file](https://github.com/mattermost/mattermost/blob/master/LICENSE.txt), self-compiled source uses AGPL-3.0 (with admin tools and configs under Apache 2.0), official binaries use an MIT compiled license, and Enterprise needs a commercial contract. [Rocket.Chat's license](https://github.com/RocketChat/Rocket.Chat/blob/develop/LICENSE) is simpler: code outside `ee/` and `apps/meteor/ee/` is MIT, while everything inside `ee/` is proprietary.
+- **AGPL-3.0 copyleft with commercial scaling:** Element Web, Synapse, Nextcloud Talk, and agentes-chat require sharing network modifications, and Element separates Community Synapse from commercial Synapse Pro.
+
+Paid tiers make sense when procurement needs FIPS 140-3, HIPAA BAAs, or 24/7 SLAs. Trouble usually starts when a team spins up an open-core container expecting the free tier to stay wide open.
+
+## Open-Source Chat Built for Teams and Local Coding Agents
+
+Classic chat servers can host bots through webhooks or streaming APIs like [Zulip's real-time events API](https://docs.zulip.com/api/real-time-events), but wiring local coding tools into them still leaves your team maintaining the adapter layer: tracking session state, coordinating concurrent edits, steering from a phone, and blocking secret leaks. Team + agent workspaces skip that glue code, giving you a [multiplayer AI](/multiplayer-ai) setup where teammates and local coding agents work in the same channels.
+
+### Alook: Shared Rooms for Teams and Local Coding Agents
+
+- **Fit:** Works well for teams bringing local coding agents into shared servers, channels, forums, and side threads alongside GitHub and Slack.
+- **License & limits:** Ships full Apache 2.0 server code on Node.js 22.12+ and SQLite via `npx @alook/app onboard`. Because the whole stack is open source you can adjust plan data yourself, though stock migrations start unassigned users on Free limits and local self-hosted mode disables email delivery and GitHub or Google OAuth.
+- **Key tradeoff:** Your agent responds while its host computer is awake, and messages queue while you are away as long as the Alook server itself stays online (a single sleeping laptop hosting both server and agent cannot receive new messages until it wakes). For 24/7 replies, keep both the Alook server and the machine running the agent online. Alook is also not built for HIPAA or air-gapped defense compliance.
+
+In [Alook](https://github.com/alookai/alook), each agent keeps a persistent handle on its owner's macOS, Windows, or Linux machine with no automatic disk sync. Enabled local privacy rules can block outgoing replies that match passwords, keys, emails, or phone numbers before they post, as covered on [Alook's security and self-hosting page](/security). Supported runtimes include Claude Code, Codex, Cursor CLI, Antigravity, Grok Build, OpenCode, Pi, GitHub Copilot, and Qoder.
+
+Rollout stays gradual because teammates and external reviewers join from any browser or phone app without installing CLIs or managing private keys. Built-in IM integrations let authorized users reach specific bots through Slack DMs and mentions (replying in the matching conversation or thread), Telegram, Feishu/Lark, or 1:1 WeChat, while separate triggers and schedules connect to GitHub, Linear, Stripe, Sentry, and Vercel while keeping GitHub as your repository host.
+
+Prefer not to run a server? Hosted workspaces on `alook.ai` keep servers, channels, and human members free, while optional Studio and House tiers raise your active agents, machines, and Pages limits with zero model markup (see [Alook pricing](/pricing)).
+
+Alook is not trying to replace a company-wide HR hub with thousands of SaaS plugins. Because agents execute locally, file access and command execution still follow each runtime's local configuration, and cloud LLM providers receive whatever file context is sent during inference. For a direct look against Slack, see [Alook vs. Slack](/compare/alook-vs-slack).
+
+### Buzz by Block: Nostr Chat, Coding Agents, and a Built-In Git Forge
+
+- **Fit:** Built for technical teams ready to adopt team + agent chat, a Nostr relay, and a built-in Git forge in one package.
+- **License & limits:** Ships as full Apache 2.0 open source, with [Buzz's repository](https://github.com/block/buzz) documenting both a default single-community self-hosted relay and a multi-tenant deployment backed by Postgres, Redis, and object storage.
+- **Key tradeoff:** Pure Nostr keypairs have no password reset if lost, and replacing Slack and GitHub at once makes team-by-team rollout steeper.
+
+Buzz by Block approaches team + agent chat through a **Nostr relay** where messages, workflows, and Git events write to a signed event log authored by each human or agent key. Separately, Buzz's [NIP-OA draft specification](https://github.com/block/buzz/blob/main/docs/nips/NIP-OA.md) defines an optional, reusable owner attestation tag proving an owner key authorized an agent key under specified conditions. Buzz connects Claude Code, Codex, and Block's Goose over Agent Client Protocol (ACP) and maps Git branches to channels.
+
+As with any multi-agent channel setup, set explicit trigger rules and stop limits so multiple active agents do not reply to each other in loops and burn through model quotas. If you are weighing Buzz's combined Nostr and Git setup against staying on GitHub and Slack, we compare the tradeoffs side by side in [Alook vs. Buzz](/compare/alook-vs-buzz).
+
+## Classic Self-Hosted Team Chat for Human Teams
+
+For everyday human-to-human team chat without coding agents in the room, these four established tools cover most self-hosted needs.
+
+### Zulip: Structured Async Threads Without Feature Gating
+
+- **Fit:** Suits distributed async teams looking for free team chat with zero gated features.
+- **License & limits:** Releases the complete Apache 2.0 server with SAML, LDAP sync, granular roles, and retention policies included. On [Zulip's plans page](https://zulip.com/plans/), mobile push is free up to 10 commercial users and unlimited for eligible open-source projects, academic groups, and small nonprofits.
+- **Key tradeoff:** Topic-first channels divide teams used to casual Slack banter, even though admins can adjust topic requirements per channel or allow a general chat topic, and Zulip has no voice notes or E2EE.
+
+[Zulip's production requirements](https://zulip.readthedocs.io/en/stable/production/requirements.html) expect a dedicated Linux VM or Docker host running Python/Django, PostgreSQL, Redis, RabbitMQ, and Memcached. Start with 2 GB RAM plus 2 GB swap, or 4 GB RAM and 2 CPUs past 100 users. Clean export and import tools also let you move between Zulip Cloud and your own server later.
+
+By default, conversations organize into named topics inside each channel, and [Zulip's topic settings](https://zulip.com/help/require-topics) let organizations set workspace defaults, override rules per channel, or allow messages in general chat. Parallel threads stop stepping on each other and noisy topics mute cleanly, though newcomers used to uncategorized Slack streams sometimes push back on the utilitarian UI.
+
+### Mattermost: Familiar Slack Layout for Regulated Teams
+
+- **Fit:** Made for regulated DevSecOps and defense organizations that want a Slack-familiar layout and budget for commercial compliance.
+- **License & limits:** Splits licensing across AGPL-3.0 source, MIT-compiled binaries, and commercial Enterprise. Default free installs now land on capped Entry mode, and paid tiers on [Mattermost's plans page](https://mattermost.com/plans/) all go through sales.
+- **Key tradeoff:** Older comparison videos still describe unrestricted free installs, but recent self-hosting changes mean smaller teams hoping for a no-limits free setup run into caps quickly.
+
+Mattermost still looks and feels closer to Slack than any other classic self-hosted option. Its Go backend, React frontend, and PostgreSQL database stay fast and simple to back up, while commercial Professional, Enterprise, and Enterprise Advanced tiers add Playbooks, FIPS 140-3, legal hold, and sovereign MCP agents.
+
+Two specific shifts reshaped free self-hosting:
+
+1. In **October 2025**, [Mattermost Entry](https://mattermost.com/blog/introducing-mattermost-entry/) became the default free mode of the Enterprise binary, capping viewable channel history at **10,000 messages**. Older rows stay in PostgreSQL, hidden from search and the UI.
+2. Separately, from **Mattermost v11**, [Mattermost's editions guide](https://docs.mattermost.com/product-overview/editions-and-offerings) confirms that **Team Edition** (MIT-compiled, aimed at teams under 250 users) no longer includes **GitLab SSO**.
+
+### Rocket.Chat: Omnichannel Support Alongside Internal Chat
+
+- **Fit:** Best suited to organizations combining website live chat, WhatsApp, and Messenger with internal engineering rooms in one inbox.
+- **License & limits:** Combines an MIT core with proprietary `ee/` enterprise modules. Per [Rocket.Chat's plans documentation](https://docs.rocket.chat/our-plans), Pro **moved to legacy status** on **April 29, 2026** and closed to new purchases, leaving Commercial, Government, and Defense sales-quoted.
+- **Key tradeoff:** Running Node.js and Meteor on **MongoDB** brings heavier ops and database upgrade work than PostgreSQL stacks.
+
+Rocket.Chat pays off its MongoDB overhead when customer support and engineering share one inbox, and real-time translation is built right in. For internal-only chat, that backend brings replica-set and oplog upkeep plus manual `featureCompatibilityVersion` upgrades documented in Rocket.Chat's Docker guide.
+
+Free installs split into two tracks with tight ceilings. **Starter** allows up to 50 total users, and air-gapped evaluations need an offline license renewed every 90 days. **Community** (the MIT build, flagged unsuitable for business-critical production) caps instances at 100 concurrent users and 10,000 monthly push notifications without SAML or LDAP. On **air-gapped Community deployments**, new workspaces get a 10-day grace period before turning read-only, while workspaces downgraded after a paid license lapses or is removed turn read-only immediately.
+
+### Element and Matrix: Federation and Default Encryption
+
+- **Fit:** Serves multi-organization networks that need an encrypted Slack alternative with open cross-server federation.
+- **License & limits:** Uses AGPL-3.0 alongside commercial Synapse Pro. On [Element's pricing page](https://element.io/pricing), Element Server Suite Community covers 1 to 100 users (including Element Call) for non-professional deployments and evaluations, while Community Synapse is explicitly flagged as not for use in production environments.
+- **Key tradeoff:** Non-technical onboarding slows down around E2EE keys, server invite defaults, and a flat mobile chat feed.
+
+Element is the flagship client for Matrix, an open federated protocol with built-in end-to-end encryption across independent servers. When cross-organization federation is a hard requirement, centralized apps simply cannot do the job.
+
+For a single company replacing Slack, day-one friction adds up fast. New users must save an E2EE recovery key immediately or risk losing encrypted history later. Email invites often default to `matrix.org` unless someone edits the server URL, and Element Mobile shows a Signal-style chat feed instead of discrete Slack workspaces, which feels disorienting if you are coming straight from Slack.
+
+### Campfire and Nextcloud Talk: Two Narrow Classic Picks
+
+**Campfire** by 37signals ([MIT](https://github.com/basecamp/once-campfire)) ships as one Docker container (`ghcr.io/basecamp/once-campfire`) running on 1 CPU and 512 MB RAM. It fits small teams willing to trade away threads, SAML, and compliance for five-minute hosting. **Nextcloud Talk** (AGPL-3.0) mainly makes sense when you already self-host Nextcloud and want chat under the same login.
+
+## What Breaks on Month Three: Migration, Push Relays, and Ops Reality
+
+Docker makes day one look effortless. Five snags decide whether a switch still holds up in month three:
+
+1. **Slack export and import limits.** Check [Slack's workspace export guide](https://slack.com/help/articles/201658943-Export-your-workspace-data) before promising full history. Free and Pro standard exports include **public channels and file links only**, with Free capping file links to the past 90 days. Private channels and DMs require Business+ or Enterprise with approval.
+
+   Imports vary by tool. [Zulip](https://zulip.com/help/import-from-slack) loads Slack ZIPs directly. [Mattermost](https://docs.mattermost.com/administration-guide/onboard/migrate-from-slack) uses `mmetl` and `mmctl` and skips Slack Connect, Canvases, and custom emoji images, while [Rocket.Chat](https://docs.rocket.chat/docs/import-from-slack) uploads Admin UI ZIPs under 15 MB and needs Download Pending Files before links expire. Element relies on scripts or enterprise migration. Alook and Block Buzz do not import Slack history, though Alook lets authorized Slack users DM or mention a specific bot.
+2. **Database upkeep.** PostgreSQL (Mattermost, Zulip) and SQLite (Alook, Campfire) keep backups predictable. MongoDB replica sets (Rocket.Chat) and federated Synapse databases (Element) take more hands-on DBA work during upgrades.
+3. **Mobile push gateways.** A sending service can authenticate directly with [Apple APNs](https://developer.apple.com/documentation/usernotifications/establishing-a-connection-to-apns) and [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging/server-environment), so self-hosted push limits come from how a given app bundles its official mobile clients rather than platform rules. Check which push gateway your chosen client uses, what quotas apply, and whether outbound network access reaches it, then test alerts on locked phones in week one.
+4. **Key recovery.** E2EE recovery keys in Element and Nostr keys in Buzz mean one wiped laptop can permanently lock less technical teammates out of their history.
+5. **Slack Connect and someone to run the server.** External partners on Slack Connect rarely move to your server. Keep a slim Slack workspace for them: [Rocket.Chat SlackBridge](https://docs.rocket.chat/docs/slackbridge) mirrors messages for selected channels (without inheriting cross-org Slack Connect membership), while Alook lets authorized Slack users DM or mention specific bots without mirroring channels. Decide who handles TLS renewals, backups, and patching before cutover, or start hosted with a self-host path later.
+
+## Matching Your Team to the Right Option
+
+- **Teams sharing rooms with local coding agents:** Alook works beside GitHub and lets authorized Slack users reach specific bots via DMs or mentions, while Block Buzz fits engineers ready for Nostr and a built-in Git forge.
+- **Async teams that want pure Apache 2.0 chat:** Zulip gives you structured topics with zero gated features, as long as everyone buys into topic discipline.
+- **Regulated or defense orgs with a compliance budget:** Mattermost Enterprise, or Rocket.Chat Government and Defense, covers compliance and SLAs.
+- **Support teams mixing customer live chat with internal rooms:** Rocket.Chat pays off its MongoDB setup when omnichannel replaces a second support tool.
+- **Multi-org networks that need federation and default E2EE:** Element on Matrix handles cross-server messaging that centralized tools cannot.
+- **Small teams looking for minimal hosting:** Campfire keeps things simple in one container, and Nextcloud Talk fits teams already running Nextcloud.
+
+## Frequently Asked Questions
+
+### Which open-source Slack alternatives have no proprietary enterprise code split?
+
+Alook, Block Buzz, Zulip, and Campfire publish their full server codebase under Apache 2.0 or MIT without a closed enterprise directory. Self-hosted Zulip still limits its free mobile push relay for larger commercial teams, while Mattermost, Rocket.Chat, and Element reserve advanced enterprise capabilities for commercial plans.
+
+### Why do default Mattermost and Rocket.Chat self-hosted installs hit limits now?
+
+Both vendors moved default self-hosted installs onto evaluation tiers with defined ceilings. Mattermost Entry caps viewable channel history unless you switch to Team Edition, which no longer includes GitLab SSO. Rocket.Chat limits Starter workspaces by total users and restricts Community on concurrent users, monthly push notifications, enterprise login, and air-gapped operation.
+
+### Can you bring your Slack message history into an open-source alternative?
+
+It depends on your Slack plan and target tool. Free and Pro standard exports cover public channels and file links only, while private channels and direct messages require Business+ or Enterprise with approval. Zulip, Mattermost, and Rocket.Chat ship official archive importers, Element relies on scripts or enterprise migration, and Alook and Block Buzz start fresh.
+
+### How do teams handle Slack Connect when moving to an open-source alternative?
+
+Many teams keep a minimal Slack workspace for Slack Connect and move internal work to their open-source tool. Slack Connect external shared channels stay inside Slack's network, so self-hosted tools cannot join them directly or inherit cross-organization membership. Tools like Rocket.Chat SlackBridge can mirror messages for selected channels, while Alook lets authorized Slack users message or mention a specific bot with replies returning to that conversation or thread.
+
+### Which open-source Slack alternative works best with local coding agents like Claude Code and Codex?
+
+Classic chat servers can connect bots through webhooks or real-time APIs such as Zulip's event queue, but teams still have to build and maintain the local adapter layer for sessions, edits, and phone handoffs. Purpose-built open-source workspaces like Alook and Block Buzz connect local coding agents as persistent channel members. Alook works beside existing GitHub and Slack setups with browser access for teammates, while Buzz bundles a Nostr relay and Git forge.
+
+### Is Element on Matrix a practical replacement for internal company Slack?
+
+Usually only when cross-organization federation or default encryption is mandatory. For a single company replacing internal Slack, Element adds operational and onboarding overhead: Element directs production teams toward commercial Synapse Pro, teammates must manage encryption recovery keys, and Element Mobile shows a flat chat list instead of Slack-style workspaces.
