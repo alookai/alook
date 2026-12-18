@@ -3884,6 +3884,11 @@
     ],
     "reason": "Direct stories mount DaemonUpdateRailAlert and DaemonUpdatePanel across available, updating, retry, and stacked ServerRail footer states."
   },
+  "src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "Bottom-left gentle reminders rail alert depends on authenticated live machine quota observations, WS updates, and account-scoped localStorage dismissal, and intentionally returns null in isolated preview mode; its frameless trigger, reused MachineQuotaCard popover, per-cycle dismiss, and navigation are verified by DOM tests."
+  },
   "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": {
     "kind": "environment",
     "examples": [],

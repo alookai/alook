@@ -17,7 +17,15 @@ import {
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import {
+  backendLabel,
+  modelIdentity,
+  productIdentity,
+  quotaBucketIdentity,
+  remainingPercent,
+  selectMostConstrainedLimit,
+  selectPrimaryPoolLimits,
+} from "@/lib/community/bots/quota-helpers"
 import { timeAgo } from "@/lib/time"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -40,57 +48,15 @@ const OBSERVED_TIME_FMT = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 })
 
-function productIdentity(limit: QuotaLimit): string {
-  return limit.bucket.product.kind === "reported"
-    ? `reported:${limit.bucket.product.id}`
-    : "unknown"
-}
-
-function modelIdentity(limit: QuotaLimit): string {
-  const model = limit.bucket.model
-  return model.kind === "reported" ? `reported:${model.id}` : model.kind
-}
-
-function windowIdentity(limit: QuotaLimit): string {
-  const window = limit.bucket.window
-  if (window.kind === "rolling") return `rolling:${window.durationSeconds}`
-  if (window.kind === "calendar") return `calendar:${window.period}`
-  return `provider_defined:${window.id}:${window.durationSeconds === undefined ? "absent" : window.durationSeconds}`
-}
-
-export function quotaBucketIdentity(limit: QuotaLimit): string {
-  return [
-    productIdentity(limit),
-    modelIdentity(limit),
-    windowIdentity(limit),
-    limit.bucket.limitId,
-  ].join("\u0000")
-}
-
-export function remainingPercent(limit: QuotaLimit): number {
-  const rounded = Math.round(1000 - limit.usedPercent * 10) / 10
-  return Object.is(rounded, -0) ? 0 : rounded
+export {
+  quotaBucketIdentity,
+  remainingPercent,
+  selectMostConstrainedLimit,
+  selectPrimaryPoolLimits,
 }
 
 function percentLabel(limit: QuotaLimit): string {
   return `${remainingPercent(limit)}% left`
-}
-
-function resetTimestamp(limit: QuotaLimit): number {
-  if (!limit.resetsAt) return Number.POSITIVE_INFINITY
-  const parsed = Date.parse(limit.resetsAt)
-  return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed
-}
-
-export function selectMostConstrainedLimit(limits: QuotaLimit[]): QuotaLimit | null {
-  return limits.toSorted((a, b) => {
-    const remaining = remainingPercent(a) - remainingPercent(b)
-    if (remaining !== 0) return remaining
-    const resetA = resetTimestamp(a)
-    const resetB = resetTimestamp(b)
-    if (resetA !== resetB) return resetA < resetB ? -1 : 1
-    return quotaBucketIdentity(a).localeCompare(quotaBucketIdentity(b))
-  })[0] ?? null
 }
 
 function dailyHistoryWindowPriority(limit: QuotaLimit): number {
@@ -99,33 +65,6 @@ function dailyHistoryWindowPriority(limit: QuotaLimit): number {
   if (window.kind === "rolling") return window.durationSeconds >= 86_400 ? 2 : 1
   if ((window.durationSeconds ?? 0) >= 86_400) return 2
   return /week|month|7d|30d|daily|day/i.test(`${window.id} ${window.displayName}`) ? 2 : 1
-}
-
-function isPrimaryPoolLimit(limit: QuotaLimit): boolean {
-  const productId = limit.bucket.product.kind === "reported"
-    ? limit.bucket.product.id.toLowerCase()
-    : ""
-  const limitId = limit.bucket.limitId.toLowerCase()
-
-  if (productId === "antigravity") {
-    return limitId === "gemini-weekly" || limitId === "gemini-5h"
-      || (limitId.startsWith("gemini-") && !limitId.includes("argon"))
-  }
-  if (productId === "claude") {
-    return limit.bucket.model.kind === "not_applicable"
-  }
-  if (productId === "codex" || productId === "codex-spark") {
-    return productId === "codex" && limit.bucket.model.kind === "not_applicable"
-  }
-  if (productId === "cursor") {
-    return limitId === "included" || limitId === "cursor-models"
-  }
-  return true
-}
-
-export function selectPrimaryPoolLimits(limits: readonly QuotaLimit[]): QuotaLimit[] {
-  const primary = limits.filter(isPrimaryPoolLimit)
-  return primary.length > 0 ? primary : [...limits]
 }
 
 function selectPrimaryDailyQuotaLimit(limits: QuotaLimit[]): QuotaLimit | null {
@@ -308,19 +247,6 @@ function quotaPlaceholder(entries: MachineBackendQuota[] | undefined): string | 
   return "Quota unavailable"
 }
 
-function isCodexBackend(backendId: string): boolean {
-  return backendId === "codex" || backendId === "codex-app" || backendId === "codex-cli"
-}
-
-function backendLabel(backendId: string): string {
-  if (isCodexBackend(backendId)) return runtimeLabel(backendId)
-  return backendId
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((part) => part[0]?.toUpperCase() + part.slice(1))
-    .join(" ")
-}
-
 function backendPlaceholder(entry: MachineBackendQuota): string {
   if (entry.capability === "unsupported") return "Not supported"
   if (entry.capability === "supported" && entry.snapshot.status === "pending") return "Pending"
@@ -487,21 +413,25 @@ function QuotaHistoryBarStrip({
   )
 }
 
-function MachineQuotaCard({
+export function MachineQuotaCard({
   entry,
-  selectedDay,
+  selectedDay = null,
   onSelectDay,
+  hideHistory = false,
+  headlineLimitOverride,
 }: {
   entry: MachineBackendQuota
-  selectedDay: string | null
-  onSelectDay: (day: string | null) => void
+  selectedDay?: string | null
+  onSelectDay?: (day: string | null) => void
+  hideHistory?: boolean
+  headlineLimitOverride?: QuotaLimit
 }) {
   const backendId = entry.scope.agentBackendId
   const label = backendLabel(backendId)
   const snapshot = entry.snapshot
   const isAvailable = entry.capability === "supported"
     && (snapshot.status === "available" || snapshot.status === "stale")
-  const historyPoints = entry.capability === "supported" ? buildQuotaHistoryPoints(entry.dailyHistory) : []
+  const historyPoints = !hideHistory && entry.capability === "supported" ? buildQuotaHistoryPoints(entry.dailyHistory) : []
   const hasHistory = historyPoints.some((point) => point.primaryRemainingPct !== null)
   const selectedPoint = selectedDay
     ? historyPoints.find((point) => point.day === selectedDay) ?? null
@@ -526,7 +456,7 @@ function MachineQuotaCard({
             {isAvailable ? "Unavailable" : backendPlaceholder(entry)}
           </span>
         </div>
-        {hasHistory && (
+        {hasHistory && onSelectDay && (
           <QuotaHistoryBarStrip
             backendId={backendId}
             label={label}
@@ -539,7 +469,7 @@ function MachineQuotaCard({
     )
   }
 
-  const primaryLiveLimit = selectPrimaryDailyQuotaLimit(snapshot.limits)
+  const primaryLiveLimit = headlineLimitOverride ?? selectPrimaryDailyQuotaLimit(snapshot.limits)
   const headlineLimit = selectedPoint ? selectedPoint.primaryLimit : primaryLiveLimit
   const headlinePct = headlineLimit ? remainingPercent(headlineLimit) : null
   const primaryWindow = primaryLiveLimit ? quotaWindowShortLabel(primaryLiveLimit) : null
@@ -600,7 +530,7 @@ function MachineQuotaCard({
           {selectedPoint ? (
             <button
               type="button"
-              onClick={() => onSelectDay(null)}
+              onClick={() => onSelectDay?.(null)}
               className="shrink-0 text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               Live
@@ -613,7 +543,7 @@ function MachineQuotaCard({
         </div>
       </div>
 
-      {hasHistory && (
+      {hasHistory && onSelectDay && (
         <QuotaHistoryBarStrip
           backendId={backendId}
           label={label}

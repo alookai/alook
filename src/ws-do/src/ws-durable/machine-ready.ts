@@ -34,6 +34,7 @@ import {
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
+import { notifyMachineQuotaUpdated } from "./machine-telemetry"
 
 function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
   const sorted = [...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -236,12 +237,20 @@ export async function handleReadyFrame(
         } catch { }
       }
       try {
+        const nowMs = now.getTime()
+        const quotasChanged = acceptedQuotas.filter(
+          (snapshot) => !context.quotaPersistenceCache?.shouldSkip(identity.machineId, snapshot, quotaDay, nowMs),
+        )
         await context.env.DB.batch(
           acceptedQuotas.map((snapshot) => prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso, quotaDay))
         )
-        const nowMs = now.getTime()
         for (const snapshot of acceptedQuotas) {
           context.quotaPersistenceCache?.record(identity.machineId, snapshot, quotaDay, nowMs)
+        }
+        if (quotasChanged.length > 0) {
+          await Promise.all(
+            quotasChanged.map((snapshot) => notifyMachineQuotaUpdated(context, identity, nowIso, snapshot))
+          )
         }
       } catch (err) {
         // Quota is an optional sibling of the existing ready lifecycle. A

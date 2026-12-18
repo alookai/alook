@@ -69,8 +69,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 59-event inventory", () => {
-    expect(names).toHaveLength(59)
+  it("locks the exact 60-event inventory", () => {
+    expect(names).toHaveLength(60)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -335,8 +335,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Contract rule: any wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 24,
-  fingerprint: "d4dec072aaaee0919d93d03ce6788d467b6de7e71fe788b551a16716167d2039",
+  version: 25,
+  fingerprint: "91f1f4e811f93aee3ccdcb31223e90ca10cdadbc79c9dd0a770920b29e8e80f1",
 } as const
 
 function assertCommunityWsContractLock(

@@ -3,8 +3,15 @@ import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
-import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/machines"
-import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
+import {
+  captureMachinesPublication,
+  machineObservationsOptions,
+  publishMachines,
+  replaceMachines,
+  type MachineBackendQuota,
+  type MachineObservations,
+  type MachinesResponse,
+} from "@/lib/community/bots/machines"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import {
   type RuntimeModelDiscoveryResult,
@@ -12,6 +19,7 @@ import {
   type CommunityBotRuntimeSnapshot,
   type CommunityBotRuntimeUpdate,
   type CommunityMachineCreated,
+  type CommunityMachineQuotaUpdated,
   type CommunityMachineRemoved,
   type CommunityMachineStatus,
   type CommunityMachineUpdated,
@@ -191,6 +199,49 @@ export async function handleMachineRemoved(
   await publishMachines(queryClient, captureMachinesPublication(queryClient),
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
+  )
+}
+
+export function handleMachineQuotaUpdated(
+  event: CommunityMachineQuotaUpdated,
+  { queryClient }: PresenceMachineEventContext,
+) {
+  queryClient.setQueryData<MachineObservations>(
+    machineObservationsOptions().queryKey,
+    (prev) => {
+      if (!prev) return prev
+      const existingRow = prev.quotas.find((row) => row.machineId === event.machineId)
+      const existingEntry = existingRow?.quota.find(
+        (entry) => entry.scope.agentBackendId === event.quota.agentBackendId,
+      )
+      const obs = event.quota.observation
+      const snapshot: MachineBackendQuota["snapshot"] = obs.status === "available"
+        ? {
+            status: "available",
+            observedAt: event.observedAt,
+            ...(obs.planName !== undefined ? { planName: obs.planName } : {}),
+            limits: obs.limits,
+          }
+        : existingEntry && (existingEntry.snapshot.status === "available" || existingEntry.snapshot.status === "stale")
+          ? { ...existingEntry.snapshot, status: "stale" }
+          : { status: "error", code: obs.code }
+      const nextEntry: MachineBackendQuota = {
+        scope: { kind: "machine_backend", machineId: event.machineId, agentBackendId: event.quota.agentBackendId },
+        capability: "supported",
+        runtimeState: existingEntry?.runtimeState ?? "healthy",
+        snapshot,
+        ...(existingEntry?.dailyHistory ? { dailyHistory: existingEntry.dailyHistory } : {}),
+      }
+      const nextQuotas = existingRow
+        ? prev.quotas.map((row) => row.machineId !== event.machineId ? row : {
+            ...row,
+            quota: existingEntry
+              ? row.quota.map((entry) => entry.scope.agentBackendId === event.quota.agentBackendId ? nextEntry : entry)
+              : [...row.quota, nextEntry],
+          })
+        : [...prev.quotas, { machineId: event.machineId, quota: [nextEntry] }]
+      return { ...prev, quotas: nextQuotas }
+    },
   )
 }
 

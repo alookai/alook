@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityBotAuditEvent,
   CommunityMachineCreated,
+  CommunityMachineQuotaUpdated,
   CommunityMachineStatus,
   CommunityMachineSummary,
   CommunityMachineUpdated,
@@ -771,5 +772,107 @@ describe("useCommunityWs — machines", () => {
     )
     expect(cache?.machines[0].status).toBe("offline")
     expect(cache?.machines[0].lastSeenAt).toBe("2026-07-03T00:00:00.000Z")
+  })
+
+  it("machine.quota_updated patches machineObservations in place, preserving dailyHistory and machineCapacity with 0 refetch", async () => {
+    await mountHook()
+    const obsKey = [...communityKeys.machines(), "observations"]
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    const capacity = { plan: { id: "pro", displayName: "Pro" }, isFounder: false, limit: 5, ownedCount: 1, onlineCount: 1 }
+    const history = [{ day: "2026-12-18", planName: "Max", observedAt: "2026-12-18T00:00:00.000Z", limits: [] }]
+
+    const quotaEvent: CommunityMachineQuotaUpdated = {
+      type: "community:machine.quota_updated",
+      machineId: "m_1",
+      observedAt: "2026-12-18T10:00:00.000Z",
+      quota: {
+        agentBackendId: "claude",
+        observation: {
+          status: "available",
+          sourceEpoch: "A".repeat(22),
+          planName: "Max",
+          freshForSeconds: 300,
+          limits: [{
+            bucket: {
+              limitId: "five-hour",
+              product: { kind: "reported", id: "claude", displayName: "Claude" },
+              model: { kind: "not_applicable" },
+              window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
+            },
+            usedPercent: 97,
+            resetsAt: "2026-12-18T12:00:00.000Z",
+          }],
+        },
+      },
+    }
+    await dispatchMachine(quotaEvent)
+    expect(capturedQueryClient.getQueryData(obsKey)).toBeUndefined()
+
+    capturedQueryClient.setQueryData(obsKey, {
+      machineCapacity: capacity,
+      quotas: [{
+        machineId: "m_1",
+        quota: [{
+          scope: { kind: "machine_backend", machineId: "m_1", agentBackendId: "claude" },
+          capability: "supported",
+          runtimeState: "healthy",
+          snapshot: { status: "available", observedAt: "2026-12-18T09:00:00.000Z", planName: "Max", limits: [] },
+          dailyHistory: history,
+        }],
+      }],
+    })
+
+    await dispatchMachine(quotaEvent)
+    const updated = capturedQueryClient.getQueryData<{
+      machineCapacity: typeof capacity
+      quotas: Array<{ machineId: string; quota: Array<{ scope: { agentBackendId: string }; snapshot: { status: string; limits?: Array<{ usedPercent: number }> }; dailyHistory?: typeof history }> }>
+    }>(obsKey)
+    expect(updated?.machineCapacity).toEqual(capacity)
+    expect(updated?.quotas[0]?.quota[0]?.dailyHistory).toEqual(history)
+    expect(updated?.quotas[0]?.quota[0]?.snapshot).toMatchObject({
+      status: "available",
+      observedAt: "2026-12-18T10:00:00.000Z",
+      limits: [expect.objectContaining({ usedPercent: 97 })],
+    })
+
+    await dispatchMachine({
+      type: "community:machine.quota_updated",
+      machineId: "m_1",
+      observedAt: "2026-12-18T10:05:00.000Z",
+      quota: {
+        agentBackendId: "claude",
+        observation: { status: "error", sourceEpoch: "A".repeat(22), code: "network", retryable: true },
+      },
+    } satisfies CommunityMachineQuotaUpdated)
+    const stale = capturedQueryClient.getQueryData<typeof updated>(obsKey)
+    expect(stale?.quotas[0]?.quota[0]?.snapshot).toMatchObject({
+      status: "stale",
+      limits: [expect.objectContaining({ usedPercent: 97 })],
+    })
+
+    // Appending a 2nd backend to an existing machine with an error (no prior snapshot) records status: "error"
+    await dispatchMachine({
+      type: "community:machine.quota_updated",
+      machineId: "m_1",
+      observedAt: "2026-12-18T10:06:00.000Z",
+      quota: {
+        agentBackendId: "codex-cli",
+        observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unavailable", retryable: false },
+      },
+    } satisfies CommunityMachineQuotaUpdated)
+    const withSecondBackend = capturedQueryClient.getQueryData<typeof updated>(obsKey)
+    expect(withSecondBackend?.quotas[0]?.quota).toHaveLength(2)
+    expect(withSecondBackend?.quotas[0]?.quota[1]?.snapshot).toEqual({ status: "error", code: "unavailable" })
+
+    // Appending a brand-new machine row preserves existing machine rows
+    await dispatchMachine({
+      ...quotaEvent,
+      machineId: "m_2",
+    })
+    const withSecondMachine = capturedQueryClient.getQueryData<typeof updated>(obsKey)
+    expect(withSecondMachine?.quotas.map((row) => row.machineId)).toEqual(["m_1", "m_2"])
+
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
   })
 })
