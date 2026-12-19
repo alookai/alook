@@ -1,9 +1,9 @@
-import { createElement, useRef } from "react"
+import { createElement, useLayoutEffect, useRef } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import {
   animateExpandReveal,
-  useComposerTrayExit,
+  useComposerHeightMotion,
   useExpandRevealMotion,
   useSkeletonRevealMotion,
   useSurfaceContinuityMotion,
@@ -387,153 +387,351 @@ describe("useSkeletonRevealMotion", () => {
   })
 })
 
-describe("useComposerTrayExit", () => {
-  it("runs pure-GPU WAAPI exit on open -> close, detaches both listeners on finish, and handles inline snapshot objects without looping", () => {
-    const env = stubMotionEnvironment(false)
-    try {
-      function Probe({ active, label }: { active: boolean; label: string }) {
-        const { exiting, exitingRef } = useComposerTrayExit({
-          active,
-          snapshotKey: active ? label : "",
-          snapshot: active ? { label } : null,
-        })
-        return exiting
-          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting.label)
-          : null
+describe("useComposerHeightMotion", () => {
+  function stubResizeObserver() {
+    const callbacks = new Set<ResizeObserverCallback>()
+    const disconnect = vi.fn()
+    const observe = vi.fn()
+    const OriginalResizeObserver = globalThis.ResizeObserver
+    class MockResizeObserver implements ResizeObserver {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb
+        callbacks.add(cb)
       }
-
-      const view = render(createElement(Probe, { active: true, label: "first" }))
-      expect(view.queryByTestId("tray-exit")).toBeNull()
-      expect(env.animate).not.toHaveBeenCalled()
-
-      // Inline snapshot updates with same or updated key while active must not trigger exit animation or loop
-      view.rerender(createElement(Probe, { active: true, label: "first" }))
-      view.rerender(createElement(Probe, { active: true, label: "updated" }))
-      expect(view.queryByTestId("tray-exit")).toBeNull()
-      expect(env.animate).not.toHaveBeenCalled()
-
-      // Closing triggers GPU-only transform + opacity WAAPI exit
-      view.rerender(createElement(Probe, { active: false, label: "" }))
-      expect(view.getByTestId("tray-exit")).toHaveTextContent("updated")
-      expect(env.animate).toHaveBeenCalledTimes(1)
-      expect(env.animate.mock.calls[0]?.[0]).toEqual([
-        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
-        { opacity: 0, transform: "translate3d(0, 10px, 0) scale(0.985)" },
-      ])
-      expect(env.listeners.get("finish")?.size).toBe(2)
-      expect(env.listeners.get("cancel")?.size).toBe(2)
-
-      act(() => {
-        env.emit("finish")
-      })
-      expect(view.queryByTestId("tray-exit")).toBeNull()
-      expect(env.listeners.get("finish")?.size).toBe(0)
-      expect(env.listeners.get("cancel")?.size).toBe(0)
-      view.unmount()
-    } finally {
-      env.restore()
+      observe(target: Element) {
+        observe(target)
+      }
+      unobserve() {}
+      disconnect() {
+        callbacks.delete(this.cb)
+        disconnect()
+      }
     }
-  })
+    globalThis.ResizeObserver = MockResizeObserver
+    return {
+      observe,
+      disconnect,
+      emit: (target: Element, width: number, height: number, useContentRectOnly = false) => {
+        const entry = (useContentRectOnly
+          ? { target, contentRect: { width, height } }
+          : { target, borderBoxSize: [{ inlineSize: width, blockSize: height }], contentRect: { width, height } }
+        ) as unknown as ResizeObserverEntry
+        for (const cb of [...callbacks]) cb([entry], {} as ResizeObserver)
+      },
+      restore: () => {
+        globalThis.ResizeObserver = OriginalResizeObserver
+      },
+    }
+  }
 
-  it("uses opacity-only fallback under prefers-reduced-motion and cancels immediately on rapid reopen or unmount", () => {
-    const env = stubMotionEnvironment(true)
-    try {
-      function Probe({ active }: { active: boolean }) {
-        const { exiting, exitingRef } = useComposerTrayExit({
-          active,
-          snapshotKey: active ? "snap" : "",
-          snapshot: active ? "snap" : null,
-        })
-        return exiting
-          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting)
-          : null
-      }
+  function setBoxMetrics(el: HTMLElement, offsetHeight: number, clientHeight: number) {
+    Object.defineProperty(el, "offsetHeight", { configurable: true, get: () => offsetHeight })
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => clientHeight })
+  }
 
-      const view = render(createElement(Probe, { active: true }))
-      view.rerender(createElement(Probe, { active: false }))
-      expect(view.getByTestId("tray-exit")).toBeInTheDocument()
-      expect(env.animate).toHaveBeenCalledWith(
-        [{ opacity: 1 }, { opacity: 0 }],
-        { duration: 110, easing: "ease-out", fill: "forwards" },
+  function renderProbe(props: { scopeKey?: string; enabled?: boolean; onLayoutAfterScope?: (content: HTMLElement) => void } = {}) {
+    function Probe({
+      scopeKey,
+      enabled = true,
+      onLayoutAfterScope,
+    }: {
+      scopeKey?: string
+      enabled?: boolean
+      onLayoutAfterScope?: (content: HTMLElement) => void
+    }) {
+      const slotRef = useRef<HTMLDivElement>(null)
+      const baseRef = useRef<HTMLDivElement>(null)
+      const clipRef = useRef<HTMLDivElement>(null)
+      const contentRef = useRef<HTMLDivElement>(null)
+      useComposerHeightMotion({ slotRef, baseRef, clipRef, contentRef, scopeKey, enabled })
+      useLayoutEffect(() => {
+        if (onLayoutAfterScope && contentRef.current) onLayoutAfterScope(contentRef.current)
+      }, [onLayoutAfterScope, scopeKey])
+      return createElement(
+        "div",
+        { ref: slotRef, "data-testid": "slot" },
+        createElement(
+          "div",
+          { ref: baseRef, "data-testid": "base" },
+          createElement(
+            "div",
+            { ref: clipRef, "data-testid": "clip" },
+            createElement("div", { ref: contentRef, "data-testid": "content" }),
+          ),
+        ),
       )
+    }
+    const view = render(createElement(Probe, props))
+    return {
+      view,
+      rerender: (next: { scopeKey?: string; enabled?: boolean; onLayoutAfterScope?: (content: HTMLElement) => void }) =>
+        view.rerender(createElement(Probe, next)),
+      slot: () => view.getByTestId("slot"),
+      base: () => view.getByTestId("base"),
+      clip: () => view.getByTestId("clip"),
+      content: () => view.getByTestId("content"),
+    }
+  }
 
-      // Rapid reopen cancels in-flight exit immediately
-      view.rerender(createElement(Probe, { active: true }))
-      expect(view.queryByTestId("tray-exit")).toBeNull()
-      expect(env.cancel).toHaveBeenCalledTimes(1)
+  it("morphs grow and shrink in normal flow with layout containment, inner clipRef only, and zero listener leaks", () => {
+    const env = stubMotionEnvironment(false)
+    const ro = stubResizeObserver()
+    try {
+      const probe = renderProbe({ scopeKey: "ch-1" })
+      const slot = probe.slot()
+      const base = probe.base()
+      const clip = probe.clip()
+      const content = probe.content()
+      setBoxMetrics(base, 48, 48)
+
+      expect(ro.observe).toHaveBeenCalledWith(content)
+
+      // Initial observation records baseline and sets minHeight so subsequent shrinks never frame-0 bounce
+      ro.emit(content, 600, 48)
+      expect(env.animate).not.toHaveBeenCalled()
+      expect(slot.style.minHeight).toBe("48px")
+
+      // Sub-2px noise is ignored and updates resting minHeight
+      ro.emit(content, 600, 49)
+      expect(env.animate).not.toHaveBeenCalled()
+      expect(slot.style.minHeight).toBe("49px")
+
+      // Grow: 49 -> 124 (e.g. reply + attachments or multiline wrap)
+      setBoxMetrics(base, 124, 124)
+      ro.emit(content, 600, 124)
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]).toEqual([
+        [{ height: "49px" }, { height: "124px" }],
+        { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      ])
+      expect(slot.style.height).toBe("124px")
+      expect(slot.style.contain).toBe("layout")
+      expect(slot.getAttribute("data-composer-morphing")).toBe("true")
+      expect(base.style.display).toBe("flex")
+      expect(base.style.justifyContent).toBe("flex-end")
+      expect(base.style.overflow).toBe("")
+      expect(base.style.position).toBe("")
+      expect(base.style.willChange).toBe("")
+      expect(clip.style.overflow).toBe("hidden")
+      expect(clip.style.display).toBe("flex")
+      expect(clip.style.justifyContent).toBe("flex-end")
+      expect(clip.style.minHeight).toBe("0px")
+      expect(env.listeners.get("finish")?.size).toBe(1)
+      expect(env.listeners.get("cancel")?.size).toBe(1)
+
+      env.emit("finish")
+      expect(slot.style.height).toBe("")
+      expect(slot.style.minHeight).toBe("124px")
+      expect(slot.style.contain).toBe("")
+      expect(slot.getAttribute("data-composer-morphing")).toBeNull()
+      expect(base.style.overflow).toBe("")
+      expect(base.style.display).toBe("")
+      expect(clip.style.overflow).toBe("")
+      expect(clip.style.display).toBe("")
+      expect(clip.style.flex).toBe("")
+      expect(clip.style.minHeight).toBe("")
       expect(env.listeners.get("finish")?.size).toBe(0)
       expect(env.listeners.get("cancel")?.size).toBe(0)
 
-      // Unmount while exiting cancels cleanly
-      view.rerender(createElement(Probe, { active: false }))
-      expect(view.getByTestId("tray-exit")).toBeInTheDocument()
-      view.unmount()
-      expect(env.cancel).toHaveBeenCalledTimes(2)
+      // Shrink: 124 -> 48 holds slot at max(from, to) = 124px with contain: layout and keeps base in normal flow
+      setBoxMetrics(base, 48, 48)
+      ro.emit(content, 600, 48, true)
+      expect(env.animate).toHaveBeenCalledTimes(2)
+      expect(env.animate.mock.calls[1]).toEqual([
+        [{ height: "124px" }, { height: "48px" }],
+        { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      ])
+      expect(slot.style.height).toBe("124px")
+      expect(slot.style.contain).toBe("layout")
+      expect(slot.getAttribute("data-composer-morphing")).toBe("true")
+      expect(base.style.position).toBe("")
+      expect(base.style.overflow).toBe("")
+      expect(base.style.display).toBe("flex")
+      expect(clip.style.overflow).toBe("hidden")
+
+      env.emit("finish")
+      expect(slot.style.height).toBe("")
+      expect(slot.style.minHeight).toBe("48px")
+      expect(slot.style.contain).toBe("")
+      expect(slot.getAttribute("data-composer-morphing")).toBeNull()
+      expect(base.style.position).toBe("")
+      expect(base.style.display).toBe("")
+      expect(clip.style.overflow).toBe("")
       expect(env.listeners.get("finish")?.size).toBe(0)
       expect(env.listeners.get("cancel")?.size).toBe(0)
+
+      probe.view.unmount()
+      expect(ro.disconnect).toHaveBeenCalledTimes(1)
     } finally {
+      ro.restore()
       env.restore()
     }
   })
 
-  it("skips exit ghost when Element.prototype.animate is unavailable", () => {
-    const originalAnimate = Element.prototype.animate
-    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: undefined })
+  it("retargets smoothly from active offsetHeight and accounts for themed borders", () => {
+    const env = stubMotionEnvironment(false)
+    const ro = stubResizeObserver()
     try {
-      function Probe({ active }: { active: boolean }) {
-        const { exiting, exitingRef } = useComposerTrayExit({
-          active,
-          snapshotKey: active ? "snap" : "",
-          snapshot: active ? "snap" : null,
-        })
-        return exiting
-          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting)
-          : null
-      }
-      const view = render(createElement(Probe, { active: true }))
-      view.rerender(createElement(Probe, { active: false }))
-      expect(view.queryByTestId("tray-exit")).toBeNull()
-      view.unmount()
+      const probe = renderProbe({ scopeKey: "shipmas-ch" })
+      const base = probe.base()
+      const clip = probe.clip()
+      const content = probe.content()
+
+      // Shipmas 2px top + 2px bottom border => borderY = 4px
+      setBoxMetrics(base, 52, 48)
+      ro.emit(content, 600, 48)
+
+      setBoxMetrics(base, 128, 124)
+      ro.emit(content, 600, 124)
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]?.[0]).toEqual([{ height: "52px" }, { height: "128px" }])
+      expect(base.style.overflow).toBe("")
+      expect(clip.style.overflow).toBe("hidden")
+
+      // Mid-animation retarget when visual height is currently 90px (borderY = 4px)
+      setBoxMetrics(base, 90, 86)
+      ro.emit(content, 600, 48)
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.animate).toHaveBeenCalledTimes(2)
+      expect(env.animate.mock.calls[1]?.[0]).toEqual([{ height: "90px" }, { height: "52px" }])
+
+      // Retarget when current visual height already equals target height (< 2px delta) cancels without re-animating
+      setBoxMetrics(base, 90, 86)
+      ro.emit(content, 600, 86)
+      expect(env.cancel).toHaveBeenCalledTimes(2)
+      expect(env.animate).toHaveBeenCalledTimes(2)
+
+      // Width resize cancels active animation without animating
+      setBoxMetrics(base, 128, 124)
+      ro.emit(content, 600, 124)
+      expect(env.animate).toHaveBeenCalledTimes(3)
+      ro.emit(content, 480, 140)
+      expect(env.cancel).toHaveBeenCalledTimes(3)
+      expect(env.animate).toHaveBeenCalledTimes(3)
+      expect(clip.style.overflow).toBe("")
+      expect(probe.slot().style.contain).toBe("")
+
+      probe.view.unmount()
     } finally {
-      Object.defineProperty(Element.prototype, "animate", { configurable: true, value: originalAnimate })
+      ro.restore()
+      env.restore()
     }
   })
 
-  it("suppresses exit ghost and cancels mid-flight animation when scopeKey changes", () => {
+  it("resets synchronously in layout phase on scopeKey switch and clears active morph when hidden (0x0)", () => {
     const env = stubMotionEnvironment(false)
+    const ro = stubResizeObserver()
     try {
-      function Probe({ active, scopeKey, label }: { active: boolean; scopeKey: string; label: string }) {
-        const { exiting, exitingRef } = useComposerTrayExit({
-          scopeKey,
-          active,
-          snapshotKey: active ? label : "",
-          snapshot: active ? label : null,
-        })
-        return exiting
-          ? createElement("div", { ref: exitingRef, "data-testid": "tray-exit" }, exiting)
-          : null
-      }
-
-      // Closing while switching scopeKey must not flash a ghost from the previous scope
-      const view = render(createElement(Probe, { active: true, scopeKey: "ch-a", label: "channel-a-reply" }))
-      view.rerender(createElement(Probe, { active: false, scopeKey: "ch-b", label: "" }))
-      expect(view.queryByTestId("tray-exit")).toBeNull()
-      expect(env.animate).not.toHaveBeenCalled()
-
-      // Switching scopeKey mid-exit must cancel the running animation and detach all listeners
-      view.rerender(createElement(Probe, { active: true, scopeKey: "ch-b", label: "channel-b-reply" }))
-      view.rerender(createElement(Probe, { active: false, scopeKey: "ch-b", label: "" }))
-      expect(view.getByTestId("tray-exit")).toHaveTextContent("channel-b-reply")
+      const probe = renderProbe({ scopeKey: "ch-a" })
+      const slot = probe.slot()
+      const base = probe.base()
+      const clip = probe.clip()
+      const content = probe.content()
+      setBoxMetrics(base, 48, 48)
+      ro.emit(content, 600, 48)
+      setBoxMetrics(base, 124, 124)
+      ro.emit(content, 600, 124)
       expect(env.animate).toHaveBeenCalledTimes(1)
 
-      view.rerender(createElement(Probe, { active: false, scopeKey: "ch-c", label: "" }))
-      expect(view.queryByTestId("tray-exit")).toBeNull()
+      // Simulates Blink ResizeObserver pre-paint delivery during layout phase on channel switch:
+      // useIsomorphicLayoutEffect has already disconnected the old observer and reset prevSizeRef.
+      setBoxMetrics(base, 48, 48)
+      probe.rerender({
+        scopeKey: "ch-b",
+        onLayoutAfterScope: (el) => {
+          ro.emit(el, 600, 48)
+        },
+      })
       expect(env.cancel).toHaveBeenCalledTimes(1)
-      expect(env.listeners.get("finish")?.size).toBe(0)
-      expect(env.listeners.get("cancel")?.size).toBe(0)
-      view.unmount()
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(slot.style.height).toBe("")
+      expect(slot.style.contain).toBe("")
+      expect(clip.style.overflow).toBe("")
+
+      // Start a new morph in ch-b, then hide pane (0x0): stops active animation and resets baseline
+      setBoxMetrics(base, 124, 124)
+      ro.emit(content, 600, 124)
+      expect(env.animate).toHaveBeenCalledTimes(2)
+      expect(slot.style.contain).toBe("layout")
+
+      ro.emit(content, 0, 0)
+      expect(env.cancel).toHaveBeenCalledTimes(2)
+      expect(slot.style.height).toBe("")
+      expect(slot.style.minHeight).toBe("")
+      expect(slot.style.contain).toBe("")
+      expect(clip.style.overflow).toBe("")
+
+      // Unhiding pane to 48px records fresh baseline without triggering a 0 -> 48px morph
+      setBoxMetrics(base, 48, 48)
+      ro.emit(content, 600, 48)
+      expect(env.animate).toHaveBeenCalledTimes(2)
+
+      // Zero-width collapse also resets baseline cleanly without animating on restore
+      ro.emit(content, 0, 48)
+      ro.emit(content, 600, 124)
+      expect(env.animate).toHaveBeenCalledTimes(2)
+
+      probe.view.unmount()
     } finally {
+      ro.restore()
       env.restore()
+    }
+  })
+
+  it("skips animation under prefers-reduced-motion, disabled, or missing WAAPI", () => {
+    const reducedEnv = stubMotionEnvironment(true)
+    const ro = stubResizeObserver()
+    try {
+      const probe = renderProbe({ scopeKey: "ch-a" })
+      const base = probe.base()
+      const content = probe.content()
+      setBoxMetrics(base, 48, 48)
+      ro.emit(content, 600, 48)
+      setBoxMetrics(base, 120, 120)
+      ro.emit(content, 600, 120)
+      expect(reducedEnv.animate).not.toHaveBeenCalled()
+      probe.view.unmount()
+    } finally {
+      ro.restore()
+      reducedEnv.restore()
+    }
+
+    const env = stubMotionEnvironment(false)
+    const ro2 = stubResizeObserver()
+    try {
+      const probe = renderProbe({ scopeKey: "ch-a", enabled: true })
+      const base = probe.base()
+      const content = probe.content()
+      setBoxMetrics(base, 48, 48)
+      ro2.emit(content, 600, 48)
+      probe.rerender({ scopeKey: "ch-a", enabled: false })
+      setBoxMetrics(base, 124, 124)
+      ro2.emit(content, 600, 124)
+      expect(env.animate).not.toHaveBeenCalled()
+      probe.view.unmount()
+    } finally {
+      ro2.restore()
+      env.restore()
+    }
+
+    const originalAnimate = HTMLElement.prototype.animate
+    const ro3 = stubResizeObserver()
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: undefined })
+    try {
+      const probe = renderProbe({ scopeKey: "no-waapi" })
+      const base = probe.base()
+      const clip = probe.clip()
+      const content = probe.content()
+      setBoxMetrics(base, 48, 48)
+      ro3.emit(content, 600, 48)
+      setBoxMetrics(base, 120, 120)
+      ro3.emit(content, 600, 120)
+      expect(clip.style.overflow).toBe("")
+      probe.view.unmount()
+    } finally {
+      ro3.restore()
+      Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: originalAnimate })
     }
   })
 })

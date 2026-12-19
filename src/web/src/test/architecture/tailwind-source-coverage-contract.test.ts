@@ -216,8 +216,8 @@ describe("Tailwind v4 @source coverage contract", () => {
       "pr-16", // composer-view.tsx (.chat-composer right action clearance)
       "sm:pr-14", // composer-view.tsx
       "left-2", // composer-view.tsx (+ button positioning)
-      "pl-[var(--community-composer-inline-start)]", // composer-view.tsx
-      "pr-[var(--community-composer-inline-end)]", // composer-view.tsx
+      "pl-(--community-composer-inline-start)", // composer-view.tsx
+      "pr-(--community-composer-inline-end)", // composer-view.tsx
       "after:content-[attr(data-initial)]", // server-icon.tsx
       "[-webkit-text-stroke:0.5px_currentColor]", // server-icon.tsx
       "text-white", // server-icon.tsx

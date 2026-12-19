@@ -1011,22 +1011,28 @@ describe("useConversationScroll", () => {
     const footer = h.view.container.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')!
     expect(observedTargets.some((entry) => entry.target !== document.body && entry.options?.subtree === true)).toBe(false)
 
-    // Mount accessory slot and nested composer subtree inside footer.
+    // Mount accessory slot and nested unified composer subtree inside footer.
     const accessorySlot = document.createElement("div")
     accessorySlot.setAttribute("data-slot", "community-composer-accessory-slot")
     const composerHost = document.createElement("div")
-    const composerStack = document.createElement("div")
+    const heightSlot = document.createElement("div")
+    heightSlot.setAttribute("data-slot", "composer-height-slot")
     const composerBase = document.createElement("div")
     composerBase.setAttribute("data-slot", "community-composer-base")
+    const clipWrapper = document.createElement("div")
+    const composerContent = document.createElement("div")
+    composerContent.setAttribute("data-slot", "composer-content")
     const editable = document.createElement("div")
     editable.setAttribute("contenteditable", "true")
     const inlineParagraph = document.createElement("p")
     inlineParagraph.textContent = "hello"
     editable.append(inlineParagraph)
     const nestedToolbar = document.createElement("div")
-    composerBase.append(editable, nestedToolbar)
-    composerStack.append(composerBase)
-    composerHost.append(composerStack)
+    composerContent.append(editable)
+    clipWrapper.append(composerContent)
+    composerBase.append(clipWrapper, nestedToolbar)
+    heightSlot.append(composerBase)
+    composerHost.append(heightSlot)
     footer.append(accessorySlot, composerHost)
     await act(async () => {
       await Promise.resolve()
@@ -1057,6 +1063,45 @@ describe("useConversationScroll", () => {
     expect(clientHeightSpy).not.toHaveBeenCalled()
     expect(renders).toBe(rendersBeforeChurn)
     expect(h.root.scrollTop).toBe(scrollTopBefore)
+
+    // Mounting reply bar and pending attachments inside [data-slot="composer-content"] compensates scroll pre-rAF when pinned to bottom.
+    const beforeReplyHeight = scrollFixture.height
+    scrollFixture.height = beforeReplyHeight - 40
+    editable.focus()
+    const replyBar = document.createElement("div")
+    replyBar.setAttribute("data-slot", "composer-reply-bar")
+    await act(async () => {
+      composerContent.prepend(replyBar)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
+
+    scrollFixture.height = beforeReplyHeight - 88
+    const attachmentsRow = document.createElement("div")
+    attachmentsRow.setAttribute("data-slot", "composer-pending-attachments")
+    await act(async () => {
+      composerContent.insertBefore(attachmentsRow, editable)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
+
+    // Unmounting reply bar and attachments + settling data-composer-morphing reconciles scroll pre-rAF without drift.
+    heightSlot.setAttribute("data-composer-morphing", "true")
+    await act(async () => {
+      replyBar.remove()
+      attachmentsRow.remove()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    scrollFixture.height = beforeReplyHeight
+    await act(async () => {
+      heightSlot.removeAttribute("data-composer-morphing")
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
 
     // Multi-line composer growth shrinks the flex sibling viewport immediately; pre-rAF microtask must compensate before ResizeObserver or rAF runs.
     const beforeHeight = scrollFixture.height

@@ -85,7 +85,7 @@ test.describe("composer attachment drafts", () => {
   }
 
   function composerAttachments(page: Page) {
-    return page.getByTestId(tid.composerInput).locator("../..")
+    return page.locator('[data-slot="community-composer-base"]').filter({ has: page.getByTestId(tid.composerInput) })
   }
 
   async function selectFromFocusedComposer(page: Page, pointer: "mouse" | "touch", file: { name: string; mimeType: string; buffer: Buffer }) {

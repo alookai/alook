@@ -758,7 +758,7 @@ export function useComposerController(
     attachTestId,
     fileInputTestId,
     outerClassName,
-    trayScopeKey: draftKey ?? `${context}:${channel}`,
+    motionScopeKey: draftKey ?? `${context}:${channel}`,
     onSend: send,
     onSelectMeme: enableMemes ? selectMeme : undefined,
   }

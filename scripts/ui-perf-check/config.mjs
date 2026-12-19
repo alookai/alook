@@ -116,7 +116,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size])::box-shadow,filter',
       'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="button"][data-variant="outline"], .theme [data-slot="button"][data-variant="secondary"]::box-shadow',
       'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size] > [data-slot="composer-send-fill"]::box-shadow,filter',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"]::box-shadow',
+      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]::box-shadow',
       'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="message-header-actions"] :is([data-slot="button"], button)::box-shadow',
       'src/web/src/components/brand/shipmas.module.css::.theme aside[data-alook="channel-sidebar"] header [data-slot="button"]::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is([data-channel-tree-row], [data-slot="settings-channel-row"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"])::box-shadow',

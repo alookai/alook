@@ -187,6 +187,10 @@ export async function establishScrollDistancePrecondition(
   targetDistanceToEnd: number,
   tolerance = 1,
 ): Promise<{ scrollTop: number; scrollHeight: number; clientHeight: number; distanceToEnd: number }> {
+  await expect.poll(
+    () => scroller.evaluate((element) => !element.closest('[data-slot="community-conversation-surface"]')?.querySelector('[data-slot="composer-height-slot"][data-composer-morphing="true"]')),
+    { timeout: 20_000, message: `${label}: wait for composer height morph to settle` },
+  ).toBe(true)
   const readGeometry = () => scroller.evaluate((element) => ({
     scrollTop: element.scrollTop,
     scrollHeight: element.scrollHeight,
@@ -296,6 +300,7 @@ type MessageViewportGeometry = {
   railInFooter: boolean
   railInScroller: boolean
   composerRect: { top: number; bottom: number } | null
+  composerMorphing: boolean
   surfaceChannelId: string | null
   scrollerRect: { top: number; bottom: number }
 }
@@ -340,6 +345,7 @@ async function readMessageViewportGeometry(scroller: Locator): Promise<MessageVi
       railInFooter: !!rail && rail.parentElement === accessory && rail.closest('[data-slot="community-conversation-footer"]') === composer,
       railInScroller: !!rail && !!rail.closest("[data-message-scroller-boundary]"),
       composerRect: composerRect ? { top: composerRect.top, bottom: composerRect.bottom } : null,
+      composerMorphing: Boolean(composer?.querySelector('[data-slot="composer-height-slot"][data-composer-morphing="true"]')),
       surfaceChannelId: surface?.dataset.channelId ?? null,
       scrollerRect: { top: rootRect.top, bottom: rootRect.bottom },
     }
@@ -354,6 +360,10 @@ export async function waitForCommittedGeometry(scroller: Locator): Promise<Messa
   let settled: MessageViewportGeometry | null = null
   await expect.poll(async () => {
     const geometry = await readMessageViewportGeometry(scroller)
+    if (geometry.composerMorphing) {
+      previous = ""
+      return false
+    }
     const signature = JSON.stringify(geometry)
     const stable = signature === previous
     previous = signature

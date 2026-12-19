@@ -212,7 +212,7 @@ test.describe("mobile composer send", () => {
     await expect(memesTrigger).toBeEnabled()
     await expect(send).toBeVisible()
     await expect(send).toBeDisabled()
-    await expect(page.getByTestId(tid.composerInput).locator("..").getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
+    await expect(page.locator('[data-slot="community-composer-base"]').getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
 
     await editable.evaluate((element) => {
       ;(element as HTMLElement).dataset.e2eEditorIdentity = "stable"
@@ -310,7 +310,7 @@ test.describe("mobile composer send", () => {
       const size = button.getBoundingClientRect()
       return Number.parseFloat(getComputedStyle(button).borderRadius) >= size.width / 2
     })).toBe(true)
-    const composer = root.getByTestId(tid.composerInput).locator("..")
+    const composer = root.locator('[data-slot="community-composer-base"]')
     await expect(composer).toHaveCSS("border-radius", "24px")
     await expect(composer.getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
     const singleLineHeight = await composer.evaluate((element) => element.getBoundingClientRect().height)
