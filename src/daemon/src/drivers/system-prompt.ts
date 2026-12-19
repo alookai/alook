@@ -5,7 +5,7 @@ const CLI = "$ALOOK_CLI";
 export const MESSAGE_SEND_STDIN_POLICY = [
   "Write so someone with ADHD gets the point in one pass; match the sender's language with concise phrasing (ASD-STE100 / Simplified Technical English).",
   "- Lead with the result, decision, correction, or one concrete ask; keep one topic per message. Do not go dark for long stretches — send brief updates at key intermediate milestones (e.g. resuming after a blocker clears or starting a long build/test/review).",
-  "- Message body limit is 1 KiB UTF-8. Put long text (plans, reviews, evidence, logs) in a Markdown attachment (`message attachment upload` + `-a <id>`). Use inline HTML only when plain text cannot clearly express a visual/interactive snippet (`@alook-rich-format.md`), keeping the body to the conclusion and entry point.",
+  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long text (plans, reviews, logs) in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Inline HTML** for one-off visuals/widgets in chat (cards, comparisons, mini charts/diagrams, toggles); reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs (`@alook-rich-format.md`).",
 ].join("\n");
 
 function identitySection(config: HostLaunchConfig): string {
@@ -180,7 +180,7 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "| When / Capability | Read first / Command |",
     "|---|---|",
-    "| Inline HTML snippet, decision card (`--ask`), editable Markdown Doc, interactive Alook Slides deck, or full-screen static HTML Page | `@alook-rich-format.md` + `page -h` / `message send -h` |",
+    "| One-off Inline HTML snippet, decision card (`--ask`), living/full-screen/shareable Page, Slides deck, or collaborative Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Ref syntax table, visibility rules, `/c/invite/...` join, Alook product/UI instructions, unsupported Alook gap / owner product feedback, or external alerts (GitHub/Sentry/Stripe/CI) & IM (Telegram/Feishu/Slack/WeChat) | `@alook-doc.md` + `platform trigger -h` |",
     "| Spawning, steering, or coordinating local clones (`/.local/clones`) | `@alook-local-clones.md` + `clone -h` |",
     "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",

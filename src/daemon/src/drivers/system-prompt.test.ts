@@ -187,4 +187,12 @@ describe("buildCliSystemPrompt", () => {
     expect(cloneRendered).not.toContain("Idle messages normally arrive already read");
     expect(cloneRendered).not.toContain("zero tool calls");
   });
+
+  it("distinguishes Plain text/MD attachment, proactive Inline HTML, and strict 3-need Alook Page in AGENTS.md", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    expect(mainRendered).not.toMatch(/Use inline HTML only when/i);
+    expect(mainRendered).toContain("`.md` attachment (`message attachment upload` + `-a <id>`)");
+    expect(mainRendered).toContain("Prefer **Inline HTML** for one-off visuals/widgets in chat");
+    expect(mainRendered).toContain("reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs");
+  });
 });
