@@ -20,20 +20,15 @@ export function writeForumTitleDraft(forumChannelId: string, value: string): voi
   if (typeof window === "undefined") return
   try {
     const key = forumTitleDraftKey(forumChannelId)
-    if (value) {
-      window.sessionStorage.setItem(key, value)
-      failedForumTitleWriteChannels.delete(forumChannelId)
-      notifyAutoReloadBlockerChanged()
-    } else {
-      window.sessionStorage.removeItem(key)
-      failedForumTitleWriteChannels.delete(forumChannelId)
-    }
+    if (value) window.sessionStorage.setItem(key, value)
+    else window.sessionStorage.removeItem(key)
+    if (failedForumTitleWriteChannels.delete(forumChannelId)) notifyAutoReloadBlockerChanged()
   } catch {
     if (value) {
       failedForumTitleWriteChannels.add(forumChannelId)
       notifyAutoReloadBlockerChanged()
-    } else {
-      failedForumTitleWriteChannels.delete(forumChannelId)
+    } else if (failedForumTitleWriteChannels.delete(forumChannelId)) {
+      notifyAutoReloadBlockerChanged()
     }
   }
 }
@@ -43,26 +38,8 @@ export function hasFailedForumTitleDraftWrite(forumChannelId?: string): boolean 
   return failedForumTitleWriteChannels.size > 0
 }
 
-export function hasPersistedOrFailedForumTitleDrafts(): boolean {
-  if (failedForumTitleWriteChannels.size > 0) return true
-  if (typeof window === "undefined") return true
-  try {
-    const storage = window.sessionStorage
-    if (!storage || typeof storage.length !== "number" || typeof storage.key !== "function" || typeof storage.getItem !== "function") {
-      return true
-    }
-    for (let i = 0; i < storage.length; i += 1) {
-      const key = storage.key(i)
-      if (!key || !key.startsWith(FORUM_TITLE_DRAFT_PREFIX)) continue
-      const raw = storage.getItem(key)
-      if (raw !== null && raw.trim().length > 0) return true
-    }
-    return false
-  } catch {
-    return true
-  }
-}
-
 export function clearFailedForumTitleDraftWrites(): void {
+  if (failedForumTitleWriteChannels.size === 0) return
   failedForumTitleWriteChannels.clear()
+  notifyAutoReloadBlockerChanged()
 }

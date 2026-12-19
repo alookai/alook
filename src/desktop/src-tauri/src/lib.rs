@@ -44,7 +44,6 @@ mod startup_log;
 #[cfg(desktop)]
 mod system_notifications;
 mod webview_recovery;
-#[cfg(any(mobile, test))]
 mod window_lifecycle;
 #[cfg(windows)]
 mod windows_chrome;
@@ -89,6 +88,7 @@ pub fn run() {
         }));
     let builder = builder
         .manage(file_save_runtime::FileSaveState::default())
+        .manage(window_lifecycle::WindowLifecycleState::default())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
@@ -135,7 +135,6 @@ pub fn run() {
 fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder
         .manage(mobile_share_image::MobileShareImageState::default())
-        .manage(window_lifecycle::WindowLifecycleState::default())
         .plugin(tauri_plugin_mobile_share_image::init())
         .plugin(tauri_plugin_file_save::init())
         .plugin(tauri_plugin_mobile_push::init());
@@ -241,6 +240,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         desktop_chrome::desktop_tab_close_unlisten,
         desktop_chrome::desktop_window_set_maximize_rect,
         zoom::desktop_zoom_shortcut,
+        window_lifecycle::window_lifecycle_listen,
+        window_lifecycle::window_lifecycle_unlisten,
         native_oauth_runtime::native_oauth_snapshot,
         native_oauth_runtime::native_oauth_listen,
         native_oauth_runtime::native_oauth_unlisten,
@@ -346,6 +347,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             system_notifications::retire_listener(webview.app_handle());
             local_bridge_work::retire_work_subscription(webview.app_handle());
             desktop_chrome::retire_page_state(webview.app_handle());
+            window_lifecycle::retire_listener(webview.app_handle());
         }
         #[cfg(target_os = "windows")]
         if webview.label() == "main"
@@ -372,8 +374,25 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
 
     builder = builder.on_window_event(|window, event| {
         if window.label() == "main" {
-            if let tauri::WindowEvent::Focused(focused) = event {
-                webview_recovery::set_foreground(*focused);
+            match event {
+                tauri::WindowEvent::Focused(true) => {
+                    webview_recovery::set_foreground(true);
+                    window_lifecycle::record_transition(window.app_handle(), false);
+                }
+                tauri::WindowEvent::Focused(false) => {
+                    webview_recovery::set_foreground(false);
+                    if window.is_minimized().unwrap_or(false)
+                        || !window.is_visible().unwrap_or(true)
+                    {
+                        window_lifecycle::record_transition(window.app_handle(), true);
+                    }
+                }
+                tauri::WindowEvent::Resized(_) => {
+                    if window.is_minimized().unwrap_or(false) {
+                        window_lifecycle::record_transition(window.app_handle(), true);
+                    }
+                }
+                _ => {}
             }
         }
         if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -385,6 +404,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             system_notifications::retire_listener(window.app_handle());
             local_bridge_work::retire_work_subscription(window.app_handle());
             desktop_chrome::retire_page_state(window.app_handle());
+            window_lifecycle::retire_listener(window.app_handle());
         }
         if window.label() == "main"
             && matches!(
@@ -404,6 +424,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                window_lifecycle::record_transition(window.app_handle(), true);
             }
         }
     });
@@ -483,8 +504,13 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             native_oauth_runtime::notify_listener(app);
         }
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen { .. } = event {
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = event
+        {
             commands::show_main_window(app);
+            updater::on_app_reopen(app, has_visible_windows);
         }
     });
 }

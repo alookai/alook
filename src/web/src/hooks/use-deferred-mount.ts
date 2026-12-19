@@ -47,14 +47,20 @@ export function useDeferredHandleReplay<THandle>(
   handleRef: RefObject<THandle | null>,
   pendingRef: RefObject<Array<(handle: THandle) => void>>,
   readyRef: RefObject<boolean>,
+  onReady?: () => void,
 ) {
+  const onReadyRef = useRef(onReady)
+  useLayoutEffect(() => { onReadyRef.current = onReady }, [onReady])
+
   useEffect(() => {
     readyRef.current = ready
     if (!ready) return
     const handle = handleRef.current
-    if (!handle || pendingRef.current.length === 0) return
-    const queued = pendingRef.current.splice(0)
-    for (const action of queued) action(handle)
+    if (handle && pendingRef.current.length > 0) {
+      const queued = pendingRef.current.splice(0)
+      for (const action of queued) action(handle)
+    }
+    onReadyRef.current?.()
   }, [handleRef, pendingRef, ready, readyRef])
 
   useEffect(() => () => {

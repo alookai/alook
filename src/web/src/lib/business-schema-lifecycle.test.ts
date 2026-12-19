@@ -10,6 +10,7 @@ import {
   maybeAutoUpdateHiddenDocument,
   maybeAutoUpdateSuspendedDocument,
   noteAvailableDocumentBuild,
+  noteNativeLifecycleState,
   notifyAutoReloadBlockerChanged,
   registerAutoReloadBlocker,
   registerAutoReloadCleanlinessProbe,
@@ -334,8 +335,8 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(h.unregister).toHaveBeenCalledOnce()
       expect(h.replace).toHaveBeenCalledOnce()
 
-      // Navigation stall past 4.5s without pagehide re-registers SW and transitions to failed
-      await vi.advanceTimersByTimeAsync(4_500)
+      // Navigation stall past 15s without beforeunload/pagehide re-registers SW and transitions to failed
+      await vi.advanceTimersByTimeAsync(15_000)
       expect(businessSchemaLifecycle.get().phase).toBe("failed")
       expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
     } finally {
@@ -542,11 +543,15 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "loop-build" },
     })
     rememberBusinessUpdateAttempt()
-    expect(h.storage.get("alook:business-schema-update-attempt")).toBe(satisfiedMarker)
+    expect(h.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
     expect(h.replaceState).toHaveBeenCalledWith({ keep: 1 }, "", "/c/me?keep=1#hash")
 
-    // Automatic loop guard prevents repeating exact same attempted marker
-    h.storage.set("alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION + 1, "loop-build"))
+    // Automatic loop guard prevents repeating exact same attempted marker within backoff window
+    h.storage.set("alook:business-schema-update-attempt", JSON.stringify({
+      marker: businessUpdateMarker(BUSINESS_SCHEMA_VERSION + 1, "loop-build"),
+      attempts: 1,
+      at: Date.now(),
+    }))
     requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
     await vi.advanceTimersByTimeAsync(0)
     expect(businessSchemaLifecycle.get().phase).toBe("failed")
@@ -657,9 +662,13 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(businessSchemaLifecycle.get().availableBuildId).toBe("same-schema-v2")
       expect(h.replace).not.toHaveBeenCalled()
 
-      // 2. Clean visible window with tripped loop guard: does NOT reload
+      // 2. Clean visible window with tripped loop guard (within backoff): does NOT reload
       dirty = false
-      h.storage.set("alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "same-schema-v2"))
+      h.storage.set("alook:business-schema-update-attempt", JSON.stringify({
+        marker: businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "same-schema-v2"),
+        attempts: 1,
+        at: Date.now(),
+      }))
       await discoverDocumentUpdate({ reloadIfClean: true })
       expect(h.replace).not.toHaveBeenCalled()
 
@@ -855,7 +864,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     }
   })
 
-  it("deduplicates reloadForLatestDocument double-clicks, isolates watchdogs from autoUpdateInFlight, aborts offline without reload, and cancels hidden update on intervening edit", async () => {
+  it("deduplicates reloadForLatestDocument double-clicks, isolates watchdogs from autoUpdateInFlight, falls back to location.reload offline, and cancels hidden update on intervening edit", async () => {
     const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-dedup" } })
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
     try {
@@ -867,7 +876,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       await first
       expect(h.fetchMock.mock.calls.length).toBe(callsBefore + 1)
       expect(h.replace).toHaveBeenCalledOnce()
-      await vi.advanceTimersByTimeAsync(4_500)
+      await vi.advanceTimersByTimeAsync(15_000)
       expect(h.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
       expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
 
@@ -879,7 +888,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(h.replace).toHaveBeenCalledTimes(1)
       await reloadForLatestDocument()
       expect(h.replace).toHaveBeenCalledTimes(2)
-      await vi.advanceTimersByTimeAsync(4_500)
+      await vi.advanceTimersByTimeAsync(15_000)
 
       // Next build still auto-reloads (autoUpdateInFlight was NOT leaked!)
       h.replace.mockClear()
@@ -889,7 +898,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(h.replace).toHaveBeenCalledOnce()
       h.windowEvents.dispatchEvent(new Event("pagehide"))
 
-      // 3. Offline / probe failure modes abort reloadForLatestDocument without unregister or location.reload
+      // 3. Offline / probe failure modes fall back to window.location.reload() without unregistering SW
       h.replace.mockClear()
       h.reload.mockClear()
       h.unregister.mockClear()
@@ -899,7 +908,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       }
       expect(h.unregister).not.toHaveBeenCalled()
       expect(h.replace).not.toHaveBeenCalled()
-      expect(h.reload).not.toHaveBeenCalled()
+      expect(h.reload).toHaveBeenCalledTimes(4)
     } finally {
       removeProbe()
     }
@@ -1034,8 +1043,8 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(h.replace).toHaveBeenCalledOnce()
       expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
 
-      // If Attempt 2 itself stalls (4.5s watchdog), SW IS restored once since Attempt 1 had unregistered it
-      await vi.advanceTimersByTimeAsync(4_500)
+      // If Attempt 2 itself stalls (15s watchdog), SW IS restored once since Attempt 1 had unregistered it
+      await vi.advanceTimersByTimeAsync(15_000)
       expect(w3cRegister).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
       expect(businessSchemaLifecycle.get().phase).toBe("failed")
     } finally {
@@ -1113,6 +1122,133 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       unsubLate()
       unsubBuild()
       removeProbe3()
+    }
+  })
+
+  it("supports bounded ATTEMPT_KEY backoff retries (3 attempts), legacy plain-string recovery, 15s stall watchdog even after beforeunload, reloadForLatestDocument on SW fail, resume-apply + interaction/suspended cancel, and daemon BroadcastChannel sync", async () => {
+    // 1. reloadForLatestDocument still proceeds with location.replace even when SW unregister fails,
+    //    and beforeunload WITHOUT pagehide still fires the 15s stall watchdog cleanly
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-sw-fail-manual" } })
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: {
+        controller: { state: "activated" },
+        getRegistration: vi.fn(async () => ({ unregister: vi.fn(async () => false) })),
+        register: h.register,
+      },
+    })
+    await reloadForLatestDocument()
+    expect(h.replace).toHaveBeenCalledOnce()
+    h.windowEvents.dispatchEvent(new Event("beforeunload"))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(h.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
+
+    // Schema-bump beforeunload WITHOUT pagehide also still fires onStall() at 15s (restores SW + transitions to failed)
+    const hStall = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-beforeunload-stall" } })
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(hStall.replace).toHaveBeenCalledOnce()
+    hStall.windowEvents.dispatchEvent(new Event("beforeunload"))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(hStall.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+
+    // 2. Bounded ATTEMPT_KEY retries: legacy plain-string -> retry #2 -> skipped <120s -> retries at 120s (attempt 3) -> stops permanently
+    const h2 = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-backoff" } })
+    const marker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION + 1, "build-backoff")
+    h2.storage.set("alook:business-schema-update-attempt", marker)
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h2.replace).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(h2.storage.get("alook:business-schema-update-attempt")!)).toMatchObject({ marker, attempts: 2 })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(h2.replace).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(h2.replace).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(h2.storage.get("alook:business-schema-update-attempt")!)).toMatchObject({ marker, attempts: 3 })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    await vi.advanceTimersByTimeAsync(700_000)
+    expect(h2.replace).toHaveBeenCalledTimes(2)
+    h2.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    // 3. Cold-open & resume auto-update: immediate switch within 5s when clean & uninteracted; cancelled on pointerdown/wheel/compositionstart
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const h3 = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-cold-open" } })
+    const removeProbe3 = registerAutoReloadCleanlinessProbe(() => true)
+    const signals = attachDocumentUpdateSignals(vi.fn())
+    try {
+      await discoverDocumentUpdate()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h3.replace).toHaveBeenCalledOnce()
+      expect(new URL(h3.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-cold-open`)
+      h3.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      for (const interactionEvent of ["pointerdown", "wheel", "compositionstart"] as const) {
+        h3.replace.mockClear()
+        h3.register.mockClear()
+        h3.storage.clear()
+        let releaseResumeUnregister!: () => void
+        h3.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseResumeUnregister = () => resolve(true) }))
+        h3.setVisibility("hidden")
+        h3.setVisibility("visible")
+        h3.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: `build-resume-cancel-${interactionEvent}` })
+        await discoverDocumentUpdate()
+        await Promise.resolve()
+        h3.windowEvents.dispatchEvent(new Event(interactionEvent))
+        releaseResumeUnregister()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(h3.replace, interactionEvent).not.toHaveBeenCalled()
+        expect(h3.register, interactionEvent).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+      }
+
+      // 4. Native suspended update aborts if noteNativeLifecycleState("resumed") fires mid-unregister
+      h3.replace.mockClear()
+      h3.register.mockClear()
+      h3.storage.clear()
+      let releaseSuspUnregister!: () => void
+      h3.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseSuspUnregister = () => resolve(true) }))
+      noteAvailableDocumentBuild("build-suspended-cancel")
+      noteNativeLifecycleState("suspended")
+      expect(maybeAutoUpdateSuspendedDocument()).toBe(true)
+      await Promise.resolve()
+      await Promise.resolve()
+      noteNativeLifecycleState("resumed")
+      releaseSuspUnregister()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h3.replace).not.toHaveBeenCalled()
+      expect(h3.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+    } finally {
+      signals.dispose()
+      removeProbe3()
+    }
+
+    // 5. BroadcastChannel syncs latestDaemonVersion across sibling tabs monotonically
+    const channels = new Set<{ onmessage: ((event: MessageEvent) => void) | null }>()
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      constructor() { channels.add(this) }
+      postMessage(data: unknown) {
+        for (const peer of channels) if (peer !== this) peer.onmessage?.({ data } as MessageEvent)
+      }
+      close() { channels.delete(this) }
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel)
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const signals2 = attachDocumentUpdateSignals(vi.fn())
+    const peer = new FakeBroadcastChannel()
+    try {
+      peer.postMessage({ type: "daemon", version: "0.2.5" })
+      expect(businessSchemaLifecycle.get().latestDaemonVersion).toBe("0.2.5")
+      peer.postMessage({ type: "daemon", version: "0.2.1" })
+      expect(businessSchemaLifecycle.get().latestDaemonVersion).toBe("0.2.5")
+    } finally {
+      peer.close()
+      signals2.dispose()
     }
   })
 })

@@ -57,6 +57,7 @@
         "mobile-share-image-mobile",
         "mobile-system-notification-mobile",
         "native-back-mobile",
+        "window-lifecycle",
         "window-lifecycle-mobile",
         "file-save"
       ]

@@ -1,11 +1,13 @@
 "use client"
 
+import { useState } from "react"
 import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import type { UserBarUpdateState } from "../user-bar/user-bar-extension-state"
@@ -34,10 +36,18 @@ export function DaemonUpdatePanel({
   const retryCount = update.failedMachineIds.length
   const initialCount = update.targetMachineIds.length
   const { retry, updating, Icon } = updateDisplay(update)
+  const retryReason = retry
+    ? update.failedMachineIds
+      .map((id) => update.failureReasons?.[id])
+      .find((value): value is string => Boolean(value))
+    : undefined
   const description = retry
     ? updatingCount > 0
-      ? `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(retryCount, "update", "updates")} didn’t start.`
-      : `${plural(retryCount, "update", "updates")} didn’t start.`
+      ? retryReason
+        ? `${plural(updatingCount, "machine is", "machines are")} updating. ${retryReason}`
+        : `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(retryCount, "update", "updates")} didn’t start.`
+      : retryReason
+        ?? `${plural(retryCount, "update", "updates")} didn’t start.`
     : updating
       ? availableCount > 0
         ? `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(availableCount, "machine is", "machines are")} ready to update.`
@@ -71,24 +81,55 @@ export function DaemonUpdatePanel({
   )
 }
 
+function AppUpdatePanel({ onReload }: { onReload: () => void }) {
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex items-start gap-3">
+        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground">
+          <Download className="size-4" aria-hidden />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold leading-snug text-foreground">App update available</h2>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Reload Alook to apply the latest improvements.
+          </p>
+        </div>
+      </div>
+      <Button type="button" size="sm" className="self-end px-3" onClick={onReload}>
+        Reload
+      </Button>
+    </div>
+  )
+}
+
 export function DaemonUpdateRailAlert({
-  update, eligibleMachines, open, onOpenChange, onRequestUpdate,
+  update, eligibleMachines, open, onOpenChange, onRequestUpdate, hasDocumentUpdate = false, onReloadDocument,
 }: {
   update: UserBarUpdateState | null
   eligibleMachines: readonly MachineSummary[]
   open: boolean
   onOpenChange: (open: boolean) => void
   onRequestUpdate: () => void
+  hasDocumentUpdate?: boolean
+  onReloadDocument?: () => void
 }) {
   const isMobile = useIsMobile()
-  if (!update) return null
+  const [webUpdateOpen, setWebUpdateOpen] = useState(false)
+  if (!update && !hasDocumentUpdate) return null
 
-  const { retry, updating, Icon } = updateDisplay(update)
-  const label = retry ? "Retry machine update" : updating ? "Machine update in progress" : "Open machine update"
+  const { retry, updating, Icon } = update
+    ? updateDisplay(update)
+    : { retry: false, updating: false, Icon: Download }
+  const label = update
+    ? retry ? "Retry machine update" : updating ? "Machine update in progress" : "Open machine update"
+    : "App update available"
+  const effectiveOpen = update ? open : webUpdateOpen
+  const handleOpenChange = update ? onOpenChange : setWebUpdateOpen
+  const handleReload = onReloadDocument ?? (() => { void reloadForLatestDocument() })
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange} modal={false} dismissOutside={isMobile}>
-      <Tooltip disabled={open}>
+    <Popover open={effectiveOpen} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>
+      <Tooltip disabled={effectiveOpen}>
         <TooltipTrigger
           render={(
             <div className="relative flex w-full justify-center">
@@ -97,7 +138,7 @@ export function DaemonUpdateRailAlert({
                   <button
                     type="button"
                     data-testid={tid.daemonUpdateBadge}
-                    data-update-phase={update.phase}
+                    data-update-phase={update?.phase ?? "app-update"}
                     aria-label={label}
                     className={cn(
                       "relative grid size-11 shrink-0 place-items-center rounded-full shadow-md transition-colors duration-150 hover:rounded-2xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:size-10",
@@ -125,7 +166,12 @@ export function DaemonUpdateRailAlert({
         data-testid={tid.serverRailDaemonUpdatePopover}
         className="w-[calc(100vw-1.5rem)] max-w-80 p-0 sm:w-72"
       >
-        <DaemonUpdatePanel update={update} eligibleMachines={eligibleMachines} onRequestUpdate={onRequestUpdate} />
+        {hasDocumentUpdate && <AppUpdatePanel onReload={handleReload} />}
+        {update && (
+          <div className={hasDocumentUpdate ? "border-t border-border" : undefined}>
+            <DaemonUpdatePanel update={update} eligibleMachines={eligibleMachines} onRequestUpdate={onRequestUpdate} />
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )

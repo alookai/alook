@@ -1,16 +1,22 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
-import { parseReleaseVersion } from "@alook/shared"
+import { parseReleaseVersion, releaseVersionGte, SELF_UPDATE_MIN_DAEMON_VERSION } from "@alook/shared"
 import {
   eligibleDaemonUpdateMachines,
   requestMachineUpdate,
 } from "@/components/runtime/daemon-update-notice"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
+import { useMachineUpdateFailureSubscription } from "@/hooks/community/use-machine-update-status-sync"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useLatestRef } from "@/hooks/use-latest-ref"
+import { getErrorMessage } from "@/lib/api/client"
+import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
 import { log } from "@/lib/logger"
+import { getAppMode } from "@/lib/utils"
 import type {
   UserBarExtensionAction,
   UserBarExtensionState,
@@ -18,7 +24,7 @@ import type {
 } from "./user-bar-extension-state"
 
 const STORAGE_KEY_PREFIX = "alook:daemon-update-collapsed"
-export const DAEMON_UPDATE_UPDATING_TIMEOUT_MS = 45_000
+export const DAEMON_UPDATE_UPDATING_TIMEOUT_MS = 180_000
 
 export function daemonUpdateCollapseStorageKey(
   userId: string,
@@ -49,6 +55,14 @@ function writeCollapsed(
   } catch {}
 }
 
+function scrubFailureReason(error: unknown): string {
+  const message = getErrorMessage(error, "Update didn’t start.")
+    .replace(/[\r\n\x00-\x1f]+/g, " ")
+    .trim()
+    .slice(0, 180)
+  return message || "Update didn’t start."
+}
+
 export function daemonUpdateRequestMachineIds(
   update: UserBarUpdateState,
   eligibleMachineIds: readonly string[],
@@ -67,6 +81,7 @@ export function daemonUpdateRequestMachineIds(
 export async function dispatchMachineUpdateRequests(
   machineIds: readonly string[],
   requestUpdate: (machineId: string) => Promise<unknown>,
+  onFailure?: (machineId: string, reason: string) => void,
 ): Promise<{ acceptedMachineIds: string[]; failedMachineIds: string[] }> {
   const results = await Promise.allSettled(machineIds.map(async (machineId) => {
     await requestUpdate(machineId)
@@ -77,7 +92,10 @@ export async function dispatchMachineUpdateRequests(
   results.forEach((result, index) => {
     const machineId = machineIds[index]!
     if (result.status === "fulfilled") acceptedMachineIds.push(machineId)
-    else failedMachineIds.push(machineId)
+    else {
+      failedMachineIds.push(machineId)
+      onFailure?.(machineId, scrubFailureReason(result.reason))
+    }
   })
   return { acceptedMachineIds, failedMachineIds }
 }
@@ -95,9 +113,29 @@ export function useShellDaemonUpdateController({
   latestDaemonVersion?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
 }) {
+  const queryClient = useQueryClient()
   const liveLatestDaemonVersion = useSelector(businessSchemaLifecycle, (state) => state.latestDaemonVersion)
-  const latestDaemonVersion = latestDaemonVersionProp ?? resolveLatestDaemonVersion(liveLatestDaemonVersion)
+  const candidateLatestVersion = latestDaemonVersionProp ?? resolveLatestDaemonVersion(liveLatestDaemonVersion)
   const origin = useCommunityMutationOrigin()
+  const machines = useMachines()
+  const controllerMode = getAppMode()
+  const shouldCheckLiveNpm = !latestDaemonVersionProp
+    && controllerMode !== "dev"
+    && Boolean(candidateLatestVersion && parseReleaseVersion(candidateLatestVersion))
+    && eligibleDaemonUpdateMachines(machines.machines, candidateLatestVersion!).length > 0
+  const liveNpmVersionQuery = useQuery({
+    queryKey: ["community", "latest-daemon-version"],
+    enabled: shouldCheckLiveNpm,
+    staleTime: 300_000,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: ({ signal }) => origin.run((options) => fetchLatestDaemonVersion({ ...options, signal })),
+  })
+  const liveNpmVersion = liveNpmVersionQuery.data?.version
+  const latestDaemonVersion = !latestDaemonVersionProp && liveNpmVersion && parseReleaseVersion(liveNpmVersion)
+    ? liveNpmVersion
+    : candidateLatestVersion
+
   const batchRef = useRef<{ machineIds: Set<string> } | null>(null)
   const updatingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const clearUpdatingTimers = useCallback(() => {
@@ -107,13 +145,44 @@ export function useShellDaemonUpdateController({
   useLayoutEffect(() => () => {
     batchRef.current = null
     clearUpdatingTimers()
-  }, [clearUpdatingTimers, origin.registry, userId, latestDaemonVersion])
-  const machines = useMachines()
-  const eligibleMachines = useMemo(() => (
-    latestDaemonVersion
+  }, [clearUpdatingTimers, origin.registry, userId])
+
+  const update = extensionState.update
+  const onlineEligibleMachines = useMemo(() => (
+    latestDaemonVersion && parseReleaseVersion(latestDaemonVersion)
       ? eligibleDaemonUpdateMachines(machines.machines, latestDaemonVersion)
       : []
   ), [latestDaemonVersion, machines.machines])
+  const onlineEligibleMachineIds = useMemo(
+    () => onlineEligibleMachines.map((machine) => machine.id),
+    [onlineEligibleMachines],
+  )
+  const eligibleMachines = useMemo(() => {
+    if (!latestDaemonVersion || !parseReleaseVersion(latestDaemonVersion) || !update) {
+      return onlineEligibleMachines
+    }
+    if (
+      update.acceptedMachineIds.length === 0
+      && update.pendingMachineIds.length === 0
+      && update.failedMachineIds.length === 0
+    ) {
+      return onlineEligibleMachines
+    }
+    const retainedIds = new Set([
+      ...update.acceptedMachineIds,
+      ...update.pendingMachineIds,
+      ...update.failedMachineIds,
+    ])
+    const seen = new Set(onlineEligibleMachines.map((machine) => machine.id))
+    const preserved = machines.machines.filter((machine) => {
+      if (seen.has(machine.id) || !retainedIds.has(machine.id)) return false
+      const currentVersion = machine.daemonVersion
+      if (!currentVersion || !parseReleaseVersion(currentVersion)) return false
+      return releaseVersionGte(currentVersion, SELF_UPDATE_MIN_DAEMON_VERSION)
+        && !releaseVersionGte(currentVersion, latestDaemonVersion)
+    })
+    return preserved.length > 0 ? [...onlineEligibleMachines, ...preserved] : onlineEligibleMachines
+  }, [latestDaemonVersion, machines.machines, onlineEligibleMachines, update])
   const eligibleMachineIds = useMemo(
     () => eligibleMachines.map((machine) => machine.id),
     [eligibleMachines],
@@ -124,14 +193,34 @@ export function useShellDaemonUpdateController({
       if (!eligible.has(id)) batchRef.current?.machineIds.delete(id)
     }
   }, [eligibleMachineIds])
-  const updateScope = useMemo(() => ({ registry: origin.registry, userId, latestDaemonVersion }), [origin.registry, userId, latestDaemonVersion])
-  const previousScope = useRef(updateScope)
+  const hasInFlightUpdateRef = useLatestRef(Boolean(
+    update && (update.acceptedMachineIds.length > 0 || update.pendingMachineIds.length > 0),
+  ))
+  const accountScope = useMemo(() => ({ registry: origin.registry, userId }), [origin.registry, userId])
+  const previousAccountScope = useRef(accountScope)
+  const previousVersion = useRef(latestDaemonVersion)
   useEffect(() => {
-    if (previousScope.current === updateScope) return
-    previousScope.current = updateScope
-    dispatch({ type: "update.clear" })
-  }, [dispatch, updateScope])
-  const update = extensionState.update
+    const accountChanged = previousAccountScope.current !== accountScope
+    const versionChanged = previousVersion.current !== latestDaemonVersion
+    previousAccountScope.current = accountScope
+    previousVersion.current = latestDaemonVersion
+    if (!accountChanged && !versionChanged) return
+    if (accountChanged) {
+      dispatch({ type: "update.clear" })
+      return
+    }
+    if (!hasInFlightUpdateRef.current) {
+      dispatch({ type: "update.clear" })
+    }
+  }, [accountScope, dispatch, hasInFlightUpdateRef, latestDaemonVersion])
+
+  useMachineUpdateFailureSubscription(queryClient, (machineId, reason) => {
+    dispatch({
+      type: "update.failed",
+      machineIds: [machineId],
+      reason,
+    })
+  })
 
   useEffect(() => {
     const accepted = update?.acceptedMachineIds
@@ -157,6 +246,7 @@ export function useShellDaemonUpdateController({
 
     if (!latestDaemonVersion || !parseReleaseVersion(latestDaemonVersion)) return
     if (!machines.isSuccess || machines.data?.complete === false || machines.data?.observed === false) return
+    if (shouldCheckLiveNpm && liveNpmVersionQuery.isPending) return
     if (eligibleMachineIds.length === 0) {
       writeCollapsed(userId, latestDaemonVersion, false)
       dispatch({ type: "update.clear" })
@@ -171,7 +261,7 @@ export function useShellDaemonUpdateController({
       return
     }
     dispatch({ type: "update.eligibility", eligibleMachineIds })
-  }, [clearUpdatingTimers, dispatch, eligibleMachineIds, latestDaemonVersion, machines.data?.complete, machines.data?.observed, machines.isSuccess, update, userId])
+  }, [clearUpdatingTimers, dispatch, eligibleMachineIds, latestDaemonVersion, liveNpmVersionQuery.isPending, machines.data?.complete, machines.data?.observed, machines.isSuccess, shouldCheckLiveNpm, update, userId])
 
   const collapse = useCallback(() => {
     if (!latestDaemonVersion || !extensionState.update) return
@@ -188,7 +278,7 @@ export function useShellDaemonUpdateController({
   const request = useCallback(async () => {
     const current = extensionState.update
     if (!current || current.pendingMachineIds.length > 0) return
-    const machineIds = daemonUpdateRequestMachineIds(current, eligibleMachineIds)
+    const machineIds = daemonUpdateRequestMachineIds(current, onlineEligibleMachineIds)
     if (machineIds.length === 0) return
     const token = origin.begin().token
     const authentication = origin.registry!.authenticationView.get()
@@ -196,7 +286,10 @@ export function useShellDaemonUpdateController({
     const batch = { machineIds: new Set(machineIds) }
     batchRef.current = batch
     dispatch({ type: "update.dispatch", machineIds })
-    const result = await dispatchMachineUpdateRequests(machineIds, requestUpdate)
+    const capturedReasons: Record<string, string> = {}
+    const result = await dispatchMachineUpdateRequests(machineIds, requestUpdate, (machineId, reason) => {
+      capturedReasons[machineId] = reason
+    })
     try { origin.assertOwner(token) } catch { return }
     const currentAuthentication = origin.registry!.authenticationView.get()
     if (!currentAuthentication.active || currentAuthentication.generation !== authentication.generation) return
@@ -204,11 +297,17 @@ export function useShellDaemonUpdateController({
     const pending = batch.machineIds
     result.acceptedMachineIds = result.acceptedMachineIds.filter((id) => pending.has(id))
     result.failedMachineIds = result.failedMachineIds.filter((id) => pending.has(id))
+    const failureReasons: Record<string, string> = {}
     for (const machineId of result.failedMachineIds) {
       log.warn("daemon update request failed", { machineId })
+      if (capturedReasons[machineId]) failureReasons[machineId] = capturedReasons[machineId]
     }
-    dispatch({ type: "update.settle", ...result })
-  }, [dispatch, eligibleMachineIds, extensionState.update, requestUpdate, origin])
+    dispatch({
+      type: "update.settle",
+      ...result,
+      ...(Object.keys(failureReasons).length > 0 ? { failureReasons } : {}),
+    })
+  }, [dispatch, extensionState.update, onlineEligibleMachineIds, requestUpdate, origin])
 
   return {
     eligibleMachines,

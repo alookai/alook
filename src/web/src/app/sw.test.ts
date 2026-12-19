@@ -119,7 +119,13 @@ describe("public worker activation", () => {
       pending: Promise<unknown>[] = []
       waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
     }
-    class WorkerFetchEvent extends WorkerEvent {}
+    class WorkerFetchEvent extends WorkerEvent {
+      request: Request
+      constructor(type: string, init?: { request: Request }) {
+        super(type)
+        this.request = init?.request as Request
+      }
+    }
     vi.stubGlobal("ExtendableEvent", WorkerEvent)
     vi.stubGlobal("FetchEvent", WorkerFetchEvent)
     vi.stubGlobal("location", location)
@@ -376,4 +382,129 @@ it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cache
   }
   expect(await stored.get(appAssetsCache)?.get(missUrl)?.clone().text()).toBe("fresh-w2")
   expect(stored.get(appAssetsCache)?.has(badUrl)).toBe(false)
+})
+
+describe("community shell navigation strategy", () => {
+  async function setupNavigationWorker(networkImpl: typeof fetch) {
+    vi.stubEnv("NODE_ENV", "production")
+    class WorkerEvent extends Event {
+      pending: Promise<unknown>[] = []
+      waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
+    }
+    class WorkerFetchEvent extends WorkerEvent {
+      request: Request
+      constructor(type: string, init?: { request: Request }) {
+        super(type)
+        this.request = init?.request as Request
+      }
+    }
+    vi.stubGlobal("ExtendableEvent", WorkerEvent)
+    vi.stubGlobal("FetchEvent", WorkerFetchEvent)
+    const location = new URL("https://example.test/sw.js")
+    const shellHref = new URL(shellUrl, location).href
+    const precachedShell = () => new Response("<main>precached-shell</main>", { status: 200, headers: { "Content-Type": "text/html" } })
+    const urlOf = (key: RequestInfo | URL) => typeof key === "string" ? new URL(key, location).href : key instanceof URL ? key.href : key.url
+    const cachePut = vi.fn(async () => undefined)
+    const storage = {
+      keys: vi.fn(async () => [] as string[]),
+      delete: vi.fn(async () => true),
+      match: vi.fn(async (key: RequestInfo | URL) => urlOf(key) === shellHref ? precachedShell() : undefined),
+      open: vi.fn(async () => ({
+        keys: async () => [] as Request[],
+        match: async (key: RequestInfo | URL) => urlOf(key) === shellHref ? precachedShell() : undefined,
+        put: cachePut,
+      })),
+    }
+    const listeners = vi.spyOn(Serwist.prototype, "addEventListeners")
+    const network = vi.fn<typeof fetch>(networkImpl)
+    vi.stubGlobal("fetch", network)
+    vi.stubGlobal("location", location)
+    vi.stubGlobal("caches", storage)
+    vi.stubGlobal("self", {
+      location,
+      caches: storage,
+      fetch: network,
+      skipWaiting: vi.fn(async () => undefined),
+      registration: { scope: `${location.origin}/` },
+      clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => []) },
+      __SW_MANIFEST: [{ url: shellUrl, revision: null }],
+      addEventListener: vi.fn(),
+    })
+    await import("./sw")
+    const serwist = listeners.mock.contexts[0]
+    if (!(serwist instanceof Serwist)) throw new Error("Missing actual Serwist instance")
+    const makeNavRequest = (path: string, cache: RequestCache = "default") => {
+      const url = new URL(path, location)
+      const request = new Request(url, { cache, headers: { Cookie: "session=private" } })
+      Object.defineProperty(request, "mode", { value: "navigate" })
+      return { url, request }
+    }
+    return { serwist, network, cachePut, makeNavRequest }
+  }
+
+  it("serves normal /c/me navigation 0ms Cache-First from precached shell with zero network fetch", async () => {
+    const { serwist, network, makeNavRequest } = await setupNavigationWorker(async () => new Response("unexpected-network"))
+    const { url, request } = makeNavRequest("/c/me", "default")
+    const event = new FetchEvent("fetch", { request })
+    const matched = serwist.findMatchingRoute({ url, request, sameOrigin: true, event })
+    expect(matched.route).toBeInstanceOf(NavigationRoute)
+
+    const response = await matched.route!.handler.handle({ url, request, event, params: matched.params })
+    expect(await response.text()).toBe("<main>precached-shell</main>")
+    expect(network).not.toHaveBeenCalled()
+  })
+
+  it("bypasses NavigationRoute unconditionally when __alook_schema_update marker is present", async () => {
+    const { serwist, makeNavRequest } = await setupNavigationWorker(async () => new Response("fresh"))
+    const { url, request } = makeNavRequest("/c/me?__alook_schema_update=25:next", "default")
+    const matched = serwist.findMatchingRoute({ url, request, sameOrigin: true, event: new Event("fetch") as FetchEvent })
+    expect(matched.route).toBeUndefined()
+  })
+
+  it("uses Network-First for explicit reload (/c/me, cache: reload) without caching HTML, and falls back to precached shell on offline/timeout/5xx", async () => {
+    let mode: "online" | "offline" | "timeout" | "502" = "online"
+    const { serwist, network, cachePut, makeNavRequest } = await setupNavigationWorker(async (_input, init) => {
+      if (mode === "offline") throw new TypeError("Failed to fetch")
+      if (mode === "502") return new Response("Bad Gateway", { status: 502 })
+      if (mode === "timeout") {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
+        })
+      }
+      return new Response("<main>fresh-network-html</main>", { status: 200, headers: { "Content-Type": "text/html" } })
+    })
+
+    const runReload = async () => {
+      const { url, request } = makeNavRequest("/c/me", "reload")
+      const event = new Event("fetch") as FetchEvent
+      const matched = serwist.findMatchingRoute({ url, request, sameOrigin: true, event })
+      expect(matched.route).toBeInstanceOf(NavigationRoute)
+      return matched.route!.handler.handle({ url, request, event, params: matched.params })
+    }
+
+    const onlineRes = await runReload()
+    expect(await onlineRes.text()).toBe("<main>fresh-network-html</main>")
+    expect(network).toHaveBeenCalledTimes(1)
+    expect(cachePut).not.toHaveBeenCalled()
+
+    mode = "offline"
+    const offlineRes = await runReload()
+    expect(await offlineRes.text()).toBe("<main>precached-shell</main>")
+
+    mode = "502"
+    const errorRes = await runReload()
+    expect(await errorRes.text()).toBe("<main>precached-shell</main>")
+
+    vi.useFakeTimers()
+    try {
+      mode = "timeout"
+      const pending = runReload()
+      await vi.advanceTimersByTimeAsync(1_500)
+      const timedOutRes = await pending
+      expect(await timedOutRes.text()).toBe("<main>precached-shell</main>")
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(cachePut).not.toHaveBeenCalled()
+  })
 })

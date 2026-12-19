@@ -68,7 +68,7 @@ function commitComposerDraft(scope: string, doc: unknown | null): void {
     if (doc == null) localStorage.removeItem(key)
     else localStorage.setItem(key, JSON.stringify(doc))
     failedDraftFlushScopes.delete(scope)
-    if (doc != null) notifyAutoReloadBlockerChanged()
+    notifyAutoReloadBlockerChanged()
   } catch {
     if (doc != null) failedDraftFlushScopes.add(scope)
     notifyAutoReloadBlockerChanged()
@@ -320,7 +320,7 @@ export function scheduleComposerDraftWrite(
   }, delayMs)
   pendingDrafts.set(scope, { doc, timer })
   syncDraftLifecycleListeners()
-  if (doc != null) notifyAutoReloadBlockerChanged()
+  notifyAutoReloadBlockerChanged()
 }
 
 export function flushComposerDraft(scope: string): void {
@@ -343,6 +343,7 @@ export function clearComposerDraft(scope: string): void {
   if (typeof window === "undefined") return
   try {
     localStorage.removeItem(draftStorageKey(scope))
+    notifyAutoReloadBlockerChanged()
   } catch {
     failedDraftFlushScopes.add(scope)
     notifyAutoReloadBlockerChanged()
@@ -363,57 +364,20 @@ export function buildPlainTextComposerDoc(text: string): {
   }
 }
 
-function composerDraftDocHasContent(doc: unknown): boolean {
-  if (doc == null) return false
-  if (!isJsonNode(doc)) return true
-  if (typeof doc.type === "string") {
-    if (ALLOWED_INLINE_ATOMS.has(doc.type)) return true
-    if (doc.type === "text") {
-      return typeof doc.text === "string" && /\S/.test(doc.text)
-    }
-    if (doc.type !== "doc" && doc.type !== "paragraph" && doc.type !== "hardBreak") {
-      return true
-    }
-  }
-  if (Array.isArray(doc.content)) {
-    for (const child of doc.content) {
-      if (composerDraftDocHasContent(child)) return true
-    }
-  }
-  return false
-}
-
-export function hasUnsentComposerDrafts(): boolean {
-  if (typeof window === "undefined") return true
-  if (typeof document !== "undefined" && document.visibilityState === "hidden" && pendingDrafts.size > 0) {
-    flushAllComposerDrafts()
-  }
-  if (failedDraftFlushScopes.size > 0 || pendingDrafts.size > 0) return true
-  try {
-    const storage = window.localStorage
-    if (!storage || typeof storage.length !== "number" || typeof storage.key !== "function" || typeof storage.getItem !== "function") {
-      return true
-    }
-    for (let i = 0; i < storage.length; i += 1) {
-      const key = storage.key(i)
-      if (!key || !key.startsWith(PREFIX)) continue
-      const raw = storage.getItem(key)
-      if (!raw) continue
-      const parsed = JSON.parse(raw) as unknown
-      if (composerDraftDocHasContent(parsed)) return true
-    }
-    return false
-  } catch {
-    return true
-  }
+export function hasUnflushedComposerDrafts(): boolean {
+  if (pendingDrafts.size > 0) flushAllComposerDrafts()
+  return failedDraftFlushScopes.size > 0 || pendingDrafts.size > 0
 }
 
 export function clearPendingComposerDrafts(): void {
+  const hadBlocker = failedDraftFlushScopes.size > 0 || pendingDrafts.size > 0
   failedDraftFlushScopes.clear()
-  if (pendingDrafts.size === 0) return
-  for (const [, pending] of pendingDrafts) {
-    clearTimeout(pending.timer)
+  if (pendingDrafts.size > 0) {
+    for (const [, pending] of pendingDrafts) {
+      clearTimeout(pending.timer)
+    }
+    pendingDrafts.clear()
+    syncDraftLifecycleListeners()
   }
-  pendingDrafts.clear()
-  syncDraftLifecycleListeners()
+  if (hadBlocker) notifyAutoReloadBlockerChanged()
 }

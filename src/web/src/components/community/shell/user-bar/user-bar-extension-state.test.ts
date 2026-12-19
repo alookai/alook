@@ -279,25 +279,73 @@ describe("userBarExtensionReducer", () => {
     },
   )
 
-  it("silently clears timed-out accepted machines without leaving updating stuck", () => {
+  it("moves timed-out accepted machines into retry with a clear failure reason", () => {
     const openUpdating = reduce([
       { type: "update.sync", collapsed: false, eligibleMachineIds: ["m1", "m2"] },
       { type: "update.dispatch", machineIds: ["m1", "m2"] },
       { type: "update.settle", acceptedMachineIds: ["m1", "m2"], failedMachineIds: [] },
     ])
     const partial = userBarExtensionReducer(openUpdating, { type: "update.timeout", machineIds: ["m1"] })
-    expect(partial).toMatchObject({ active: "update", update: { phase: "updating", acceptedMachineIds: ["m2"] } })
+    expect(partial).toMatchObject({
+      active: "update",
+      update: {
+        phase: "retry",
+        acceptedMachineIds: ["m2"],
+        failedMachineIds: ["m1"],
+        failureReasons: { m1: "Update didn’t finish." },
+      },
+    })
     expect(userBarExtensionReducer(partial, { type: "update.timeout", machineIds: ["m2"] })).toMatchObject({
       active: "update",
-      update: { phase: "expanded", acceptedMachineIds: [] },
+      update: {
+        phase: "retry",
+        acceptedMachineIds: [],
+        failedMachineIds: ["m1", "m2"],
+        failureReasons: { m1: "Update didn’t finish.", m2: "Update didn’t finish." },
+      },
     })
 
     const collapsedUpdating = userBarExtensionReducer(openUpdating, { type: "update.collapse" })
     expect(userBarExtensionReducer(collapsedUpdating, { type: "update.timeout", machineIds: ["m1", "m2"] })).toMatchObject({
       active: "none",
-      update: { phase: "collapsedBadge", acceptedMachineIds: [] },
+      update: {
+        phase: "retry",
+        acceptedMachineIds: [],
+        failedMachineIds: ["m1", "m2"],
+      },
     })
     expect(userBarExtensionReducer(openUpdating, { type: "update.timeout", machineIds: ["unknown"] })).toBe(openUpdating)
+  })
+
+  it("transitions accepted or pending machines into retry immediately on update.failed with reason", () => {
+    const updating = reduce([
+      { type: "update.sync", collapsed: false, eligibleMachineIds: ["m1"] },
+      { type: "update.dispatch", machineIds: ["m1"] },
+      { type: "update.settle", acceptedMachineIds: ["m1"], failedMachineIds: [] },
+    ])
+    const failed = userBarExtensionReducer(updating, {
+      type: "update.failed",
+      machineIds: ["m1"],
+      reason: "Permission denied — check npm permissions or update manually on this machine.",
+    })
+    expect(failed.update).toEqual({
+      phase: "retry",
+      targetMachineIds: ["m1"],
+      acceptedMachineIds: [],
+      failedMachineIds: ["m1"],
+      pendingMachineIds: [],
+      failureReasons: {
+        m1: "Permission denied — check npm permissions or update manually on this machine.",
+      },
+    })
+    const retried = userBarExtensionReducer(failed, { type: "update.dispatch", machineIds: ["m1"] })
+    expect(retried.update).toEqual({
+      phase: "updating",
+      targetMachineIds: ["m1"],
+      acceptedMachineIds: [],
+      failedMachineIds: [],
+      pendingMachineIds: ["m1"],
+    })
   })
 
   it("does not leave phase stuck in updating when settle produces no accepted or failed targets", () => {

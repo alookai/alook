@@ -14,6 +14,7 @@ import type {
   HostBotAuditEventFrame,
   HostRuntimeModelsFrame,
   ImStatusFrame,
+  MachineUpdateStatusFrame,
 } from "./contract.js";
 import { HostCommandSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -139,6 +140,7 @@ type OutboundFrame =
   | HostRuntimeModelsFrame
   | PiiResultFrame
   | ImStatusFrame
+  | MachineUpdateStatusFrame
   | WorkUplinkFrame
   | SessionErrorFrame;
 
@@ -438,6 +440,8 @@ export class WsControlChannel implements HostControlChannel {
   reportPiiResult(frame: PiiResultFrame): void { this.sendFrame(frame); }
 
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
+
+  reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): void { this.sendFrame(frame); }
 
   reportWorkFrame(frame: WorkUplinkFrame): void {
     if (this.pendingWorkTurnDone.length === 0 && this.trySendWorkFrame(frame)) return;

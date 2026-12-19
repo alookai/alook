@@ -15,10 +15,15 @@ import { fetchViaBindingOrDevFallback, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-message-delivery-transport" })
 const MAX_ATTEMPTS = 3
+const RETRY_BASE_DELAY_MS = 100
 const MAX_ACTIVE_CHUNKS = 6
 const MAX_CHUNK_USERS = Math.min(50, MESSAGE_DELIVERY_MAX_USERS)
 
 class RetryableMessageDeliveryError extends Error {}
+
+function waitRetryDelay(attempt: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, attempt * RETRY_BASE_DELAY_MS))
+}
 
 interface PreparedDeliveryChunk {
   batch: MessageDeliveryBatch
@@ -131,6 +136,14 @@ async function sendAttempt(
     return []
   }
   if (response.status !== 207) {
+    if (
+      (response.status === 400 || response.status === 409)
+      && typeof body === "object"
+      && body !== null
+      && (body as { reason?: unknown }).reason === "invalid-contract"
+    ) {
+      throw new RetryableMessageDeliveryError(`message delivery: contract skew (${response.status})`)
+    }
     throw new Error(`message delivery: ws-do responded ${response.status}`)
   }
   const failed = parseFailedUserIds(body, requested)
@@ -154,6 +167,7 @@ async function sendChunk(
       if (!(error instanceof RetryableMessageDeliveryError) || attempt === MAX_ATTEMPTS) {
         throw error
       }
+      await waitRetryDelay(attempt)
       continue
     }
     const attemptSummary = {

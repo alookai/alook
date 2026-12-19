@@ -157,6 +157,10 @@ export function assertCommunityContractHeader(response: Response): void {
   if (response.headers.get(COMMUNITY_CONTRACT_HEADER) === String(COMMUNITY_CONTRACT_VERSION)) return;
   const version = Number(response.headers.get(COMMUNITY_CONTRACT_HEADER));
   if (Number.isSafeInteger(version) && version > COMMUNITY_CONTRACT_VERSION) throw requestBusinessSchemaUpdate(version);
+  if (Number.isSafeInteger(version) && version > 0 && version < COMMUNITY_CONTRACT_VERSION) {
+    triggerServiceWorkerUpdateBestEffort();
+    throw new CommunityResourceError(new Error(`Community server contract v${version} is behind client v${COMMUNITY_CONTRACT_VERSION}`), response.status);
+  }
   throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), response.status);
 }
 

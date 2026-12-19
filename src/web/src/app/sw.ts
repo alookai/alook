@@ -60,9 +60,36 @@ const serwist = new Serwist({
   },
 })
 
+const RELOAD_NAVIGATION_TIMEOUT_MS = 1_500
+
 restrictPublicPrecacheRoutes(serwist, self.location.origin)
-serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, self.location.origin, shellUrl), serwist.createHandlerBoundToUrl(shellUrl))
-const navigation = new NavigationRoute(serwist.createHandlerBoundToUrl(shellUrl))
+const shellHandler = serwist.createHandlerBoundToUrl(new URL(shellUrl, self.location.origin).href)
+serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, self.location.origin, shellUrl), shellHandler)
+const navigation = new NavigationRoute(async options => {
+  if (options.request.cache !== "reload") return shellHandler(options)
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort()
+      reject(new DOMException("Navigation timed out", "AbortError"))
+    }, RELOAD_NAVIGATION_TIMEOUT_MS)
+  })
+  try {
+    const response = await Promise.race([
+      fetch(options.request, controller ? { signal: controller.signal } : undefined),
+      timeout,
+    ])
+    if (response.status < 500) return response
+    return await serwist.matchPrecache(shellUrl) ?? response
+  } catch (error) {
+    const cached = await serwist.matchPrecache(shellUrl)
+    if (cached) return cached
+    throw error
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+})
 const matchNavigation = navigation.match
 navigation.match = options => isCommunityShellNavigation(options.request, self.location.origin) && matchNavigation(options)
 serwist.registerRoute(navigation)

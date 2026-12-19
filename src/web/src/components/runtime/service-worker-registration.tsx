@@ -9,6 +9,7 @@ import {
   discoverDocumentUpdate,
   maybeAutoUpdateHiddenDocument,
   maybeAutoUpdateSuspendedDocument,
+  noteNativeLifecycleState,
   reloadBusinessSchemaUpdate,
   rememberBusinessUpdateAttempt,
   retryBusinessSchemaUpdate,
@@ -147,7 +148,11 @@ export function ServiceWorkerRegistration() {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
         signals.clearUnfocusedTimer()
-        maybeAutoUpdateHiddenDocument()
+        if (!businessSchemaLifecycle.get().availableBuildId) {
+          if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
+        } else {
+          maybeAutoUpdateHiddenDocument()
+        }
         return
       }
       if (typeof document.hasFocus !== "function" || document.hasFocus()) signals.clearUnfocusedTimer()
@@ -158,8 +163,14 @@ export function ServiceWorkerRegistration() {
     window.addEventListener("pageshow", check)
     document.addEventListener("visibilitychange", onVisibilityChange)
     const unlisten = listenNativeWindowLifecycle({
-      resumed: check,
-      suspended: () => { maybeAutoUpdateSuspendedDocument() },
+      resumed: () => {
+        noteNativeLifecycleState("resumed")
+        check()
+      },
+      suspended: () => {
+        noteNativeLifecycleState("suspended")
+        maybeAutoUpdateSuspendedDocument()
+      },
     })
     syncPeriodicCheck()
 

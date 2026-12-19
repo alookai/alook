@@ -89,6 +89,27 @@ describe("DaemonUpdatePanel", () => {
     await user.click(action)
     expect(onRequestUpdate).toHaveBeenCalledOnce()
   })
+
+  it("renders specific failure reasons in retry copy when available", () => {
+    render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "retry",
+          targetMachineIds: ["machine-1"],
+          failedMachineIds: ["machine-1"],
+          failureReasons: {
+            "machine-1": "Permission denied — check npm permissions or update manually on this machine.",
+          },
+        })}
+        eligibleMachines={machines}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByText("Permission denied — check npm permissions or update manually on this machine."),
+    ).toBeInTheDocument()
+  })
 })
 
 describe("DaemonUpdateRailAlert", () => {
@@ -201,5 +222,53 @@ describe("DaemonUpdateRailAlert", () => {
 
     expect(await screen.findByTestId(tid.serverRailDaemonUpdatePopover)).toBeVisible()
     expect(composer).toHaveFocus()
+  })
+
+  it("renders App update available + Reload alone when hasDocumentUpdate is true and combines with Daemon update", async () => {
+    const onReloadDocument = vi.fn()
+    const onRequestUpdate = vi.fn()
+    const user = setupUser()
+
+    const alone = render(
+      <DaemonUpdateRailAlert
+        update={null}
+        eligibleMachines={[]}
+        open={false}
+        onOpenChange={vi.fn()}
+        onRequestUpdate={onRequestUpdate}
+        hasDocumentUpdate
+        onReloadDocument={onReloadDocument}
+      />,
+    )
+
+    const trigger = screen.getByTestId(tid.daemonUpdateBadge)
+    expect(trigger).toHaveAttribute("aria-label", "App update available")
+    expect(trigger).toHaveAttribute("data-update-phase", "app-update")
+    await user.click(trigger)
+    expect(await screen.findByText("App update available")).toBeVisible()
+    expect(screen.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Reload" }))
+    expect(onReloadDocument).toHaveBeenCalledOnce()
+    alone.unmount()
+
+    onReloadDocument.mockClear()
+    render(
+      <DaemonUpdateRailAlert
+        update={makeUpdate({ phase: "expanded" })}
+        eligibleMachines={machines}
+        open
+        onOpenChange={vi.fn()}
+        onRequestUpdate={onRequestUpdate}
+        hasDocumentUpdate
+        onReloadDocument={onReloadDocument}
+      />,
+    )
+
+    expect(await screen.findByText("App update available")).toBeVisible()
+    expect(screen.getByText("Connector update available")).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Reload" }))
+    expect(onReloadDocument).toHaveBeenCalledOnce()
+    await user.click(screen.getByTestId(tid.daemonUpdateAction))
+    expect(onRequestUpdate).toHaveBeenCalledOnce()
   })
 })

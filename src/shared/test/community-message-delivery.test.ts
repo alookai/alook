@@ -108,6 +108,17 @@ describe("message delivery batch", () => {
     expect(splitOverMax).toEqual({ ok: false, reason: "too-many-targets" });
   });
 
+  it("reports invalid-contract when communityContract mismatches the current schema version", () => {
+    expect(parseMessageDeliveryBatch({
+      ...valid,
+      communityContract: BUSINESS_SCHEMA_VERSION + 1,
+    })).toEqual({ ok: false, reason: "invalid-contract" });
+    expect(parseMessageDeliveryBatch({
+      ...valid,
+      communityContract: BUSINESS_SCHEMA_VERSION - 1,
+    })).toEqual({ ok: false, reason: "invalid-contract" });
+  });
+
   it.each([
     { ...valid, extra: true },
     { ...valid, messageId: "other" },

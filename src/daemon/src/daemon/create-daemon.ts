@@ -555,6 +555,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       channel.onOpen(hook);
       if (channel.status === "open") queueMicrotask(hook);
     },
+    reportMachineUpdateStatus: (frame) => {
+      channel.reportMachineUpdateStatus(frame);
+    },
     proxyUrl: proxy.url,
     stop: () => {
       if (stopPromise) return stopPromise;
@@ -570,11 +573,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
-          try { await workThreads.closeAll(); } catch (error) { failures.push(error); }
+          const teardownResults = await Promise.allSettled([
+            workThreads.closeAll(),
+            localClones.runtime.closeAll(),
+            manager.stopAll(),
+          ]);
+          for (const result of teardownResults) {
+            if (result.status === "rejected") failures.push(result.reason);
+          }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
-          try { await localClones.runtime.closeAll(); } catch (error) { failures.push(error); }
-          try { await manager.stopAll(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }
         } finally {
           // stopAll joins factories, closed results and the unique consumers.

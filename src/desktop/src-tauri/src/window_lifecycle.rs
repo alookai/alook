@@ -1,11 +1,7 @@
 use crate::current_listener::CurrentListener;
-use serde::Serialize;
-
-#[cfg(mobile)]
 use crate::native_command_guard::guard;
-#[cfg(mobile)]
+use serde::Serialize;
 use std::sync::Mutex;
-#[cfg(mobile)]
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -62,15 +58,24 @@ impl<T> WindowLifecycleCore<T> {
         };
         self.listeners.notify(|channel| send(channel, event));
     }
+
+    fn record_transition(
+        &mut self,
+        suspended: bool,
+        send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
+    ) {
+        if self.suspended == suspended {
+            return;
+        }
+        self.record(suspended, send);
+    }
 }
 
-#[cfg(mobile)]
 #[derive(Default)]
 pub struct WindowLifecycleState {
     core: Mutex<WindowLifecycleCore<Channel<WindowLifecycleEvent>>>,
 }
 
-#[cfg(mobile)]
 pub fn retire_listener(app: &AppHandle) {
     if let Some(state) = app.try_state::<WindowLifecycleState>() {
         if let Ok(mut core) = state.core.lock() {
@@ -88,7 +93,15 @@ pub fn record_lifecycle(app: &AppHandle, suspended: bool) {
     }
 }
 
-#[cfg(mobile)]
+#[cfg(desktop)]
+pub fn record_transition(app: &AppHandle, suspended: bool) {
+    if let Some(state) = app.try_state::<WindowLifecycleState>() {
+        if let Ok(mut core) = state.core.lock() {
+            core.record_transition(suspended, |channel, event| channel.send(event).is_ok());
+        }
+    }
+}
+
 #[tauri::command]
 pub fn window_lifecycle_listen(
     window: WebviewWindow,
@@ -103,7 +116,6 @@ pub fn window_lifecycle_listen(
     Ok(core.listen(channel))
 }
 
-#[cfg(mobile)]
 #[tauri::command]
 pub fn window_lifecycle_unlisten(
     window: WebviewWindow,
@@ -175,5 +187,43 @@ mod tests {
         assert_eq!(first.registration_id, 1);
         core.record(true, |_, _| false);
         core.record(false, |_, _| panic!("retired channel must not be called"));
+    }
+
+    #[test]
+    fn record_transition_emits_only_on_suspended_state_change() {
+        let mut core = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        core.listen(events.clone());
+
+        // Redundant resumed while already active is ignored.
+        core.record_transition(false, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        assert!(events.borrow().is_empty());
+
+        // Active -> suspended emits once; repeated suspended is ignored.
+        core.record_transition(true, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        core.record_transition(true, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        assert_eq!(*events.borrow(), vec![WindowLifecycleEvent::Suspended]);
+
+        // Suspended -> resumed emits once.
+        core.record_transition(false, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::Resumed
+            ]
+        );
     }
 }

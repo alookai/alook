@@ -705,7 +705,7 @@ export function useUserWs(
       if ((isCommunityBatch && msg.type !== communityBrowserEventBatchType(communityContract))
         || (isCommunityEventCandidate(msg) && !isCommunityBatch && msg.schemaVersion !== communityContract)) {
         reportDroppedFrame("invalid-payload", msg)
-        rejectCommunityContract(msg.schemaVersion)
+        rejectCommunityContract(isCommunityBatch ? (Number(/^community:events\.batch\.v(\d+)$/.exec(msg.type)?.[1]) || msg.schemaVersion) : msg.schemaVersion)
         return
       }
 

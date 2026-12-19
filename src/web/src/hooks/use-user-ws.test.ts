@@ -2747,4 +2747,20 @@ describe("useUserWs", () => {
     setVisibility("visible")
     expect(onForeground).toHaveBeenLastCalledWith({ willReconnect: true })
   })
+
+  it("extracts the numeric version from a newer community:events.batch.vN frame and triggers requestBusinessSchemaUpdate", async () => {
+    const lifecycleMod = await import("../lib/business-schema-lifecycle")
+    const upgrade = vi.spyOn(lifecycleMod, "requestBusinessSchemaUpdate").mockImplementation(
+      (version = BUSINESS_SCHEMA_VERSION) => new lifecycleMod.BusinessSchemaMismatch(version),
+    )
+    try {
+      const { ws } = await mountAuthenticated()
+      const newerVersion = BUSINESS_SCHEMA_VERSION + 1
+      ws.simulateMessage({ type: `community:events.batch.v${newerVersion}`, events: [] })
+      expect(upgrade).toHaveBeenCalledExactlyOnceWith(newerVersion)
+      expect(ws.closed).toBe(true)
+    } finally {
+      upgrade.mockRestore()
+    }
+  })
 })

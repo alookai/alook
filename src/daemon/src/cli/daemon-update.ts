@@ -6,7 +6,7 @@ import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { readDaemonVersion } from "../version.js";
 import { daemonResume } from "./daemon-start.js";
 import { acquireDaemonReplacementLock, pidfilePathById, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, stopExactDaemonPid } from "./daemon-state.js";
-import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, type NpmLaunchCommand, appendUpdateLog, envWithNodeDirOnPath, readIntent, removeIntentIfMatches, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog } from "./daemon-self-update.js";
+import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, type NpmLaunchCommand, appendUpdateLog, envWithNodeDirOnPath, readIntent, removeIntentIfMatches, removeLastUpdateStatusMarker, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog, writeLastUpdateStatusMarker } from "./daemon-self-update.js";
 
 function currentPidTuple(baseDir: string, machineId: string): ReturnType<typeof readDaemonOwnership> {
   return readDaemonOwnership(readPidFile(pidfilePathById(baseDir, machineId)));
@@ -39,6 +39,7 @@ async function runPinnedResume(args: {
     ], {
       env: sanitizeChildEnv(envWithNodeDirOnPath(process.env, process.execPath, process.platform)),
       shell: false,
+      windowsHide: true,
       stdio: ["ignore", fd, fd],
     });
     await new Promise<void>((resolve, reject) => {
@@ -102,13 +103,19 @@ export async function daemonReplace(opts: {
       appendUpdateLog(baseDir, opts.id, "replacement_ready", { version: currentVersion });
     } catch (error) {
       appendUpdateLog(baseDir, opts.id, "replacement_start_failed", { error });
-      await runPinnedResume({
-        npmLaunch,
-        version: launch.daemonVersion,
-        machineId: opts.id,
-        baseDir,
-        requestId: opts.requestId,
-      });
+      writeLastUpdateStatusMarker(baseDir, opts.id, { phase: "rolled_back", code: "rollback_ready" });
+      try {
+        await runPinnedResume({
+          npmLaunch,
+          version: launch.daemonVersion,
+          machineId: opts.id,
+          baseDir,
+          requestId: opts.requestId,
+        });
+      } catch (rollbackError) {
+        removeLastUpdateStatusMarker(baseDir, opts.id);
+        throw rollbackError;
+      }
       appendUpdateLog(baseDir, opts.id, "rollback_ready", { version: launch.daemonVersion });
     }
   } catch (error) {

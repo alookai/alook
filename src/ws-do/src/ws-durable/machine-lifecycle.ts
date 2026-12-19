@@ -6,7 +6,8 @@ import {
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearWorkStateOnMachineOffline } from "./machine-work"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
-import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, WS_EVENTS } from "@alook/shared"
+import { notifyUserDO } from "./presence-typing"
+import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import {
   DIAGNOSTIC_ALARM_HINT_KEY,
@@ -132,6 +133,31 @@ export function handleDiagnosticCommandAck(
     reportId: result.data.reportId,
   })
   return true
+}
+
+export async function handleMachineUpdateStatusFrame(
+  context: WsDurableContext,
+  parsed: unknown,
+  identity: CommunityMachineIdentity,
+): Promise<void> {
+  const input = MachineUpdateStatusFrameSchema.safeParse(parsed)
+  if (!input.success) return
+  try {
+    const db = createDb(context.env.DB)
+    const epoch = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+      type: "renew",
+      epoch: identity,
+    })
+    if (epoch.type === "stale_epoch") return
+    await notifyUserDO(context, identity.userId, {
+      type: WS_EVENTS.MACHINE_UPDATE_STATUS,
+      machineId: identity.machineId,
+      phase: input.data.phase,
+      code: input.data.code,
+    })
+  } catch {
+    context.log.warn("machine update status frame unavailable", { machineId: identity.machineId })
+  }
 }
 
 export async function clearLocalMachineLifecycle(

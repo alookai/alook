@@ -10704,17 +10704,10 @@
     {
       "source": "src/web/src/components/runtime/daemon-update-notice.tsx",
       "application": "Web",
-      "candidates": [
-        "DaemonUpdateNotice"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-machine-update-notice--open-notice",
-          "region": "Press Show update notice; callback is local"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+      "candidates": [],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Pure daemon update eligibility and request helper module with no rendered React component after retiring the unmounted toast notice."
     },
     {
       "source": "src/web/src/components/runtime/file-download-button.tsx",
@@ -13913,12 +13906,6 @@
       "title": "Web/Business/Threads and panels",
       "name": "Post Tags",
       "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
-    },
-    {
-      "id": "web-business-machine-update-notice--open-notice",
-      "title": "Web/Business/Machine update notice",
-      "name": "Open Notice",
-      "source": "src/storybook/stories/business/update-notice.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",

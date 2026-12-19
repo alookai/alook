@@ -10,6 +10,7 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -388,17 +389,19 @@ export function ShellFrameView({
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath} desktopPassthrough>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  const hasDocumentUpdate = useHasDocumentUpdate()
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>
       <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
-      {daemonUpdate.update ? (
+      {daemonUpdate.update || hasDocumentUpdate ? (
         <DaemonUpdateRailAlert
           update={daemonUpdate.update}
           eligibleMachines={daemonUpdateMachines ?? []}
           open={daemonUpdateOpen}
           onOpenChange={onRailDaemonUpdateOpenChange}
           onRequestUpdate={onRequestDaemonUpdate}
+          hasDocumentUpdate={hasDocumentUpdate}
         />
       ) : null}
       <GentleRemindersRailAlert onNavigate={rail.onOpenHref} />
@@ -408,6 +411,7 @@ export function ShellFrameView({
     daemonUpdate.update,
     daemonUpdateMachines,
     daemonUpdateOpen,
+    hasDocumentUpdate,
     isThreadsSidebar,
     onRailDaemonUpdateOpenChange,
     onRequestDaemonUpdate,

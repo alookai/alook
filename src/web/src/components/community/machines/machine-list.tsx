@@ -61,6 +61,8 @@ import {
   latestRuntimeVersionsOptions,
   useTriggerRuntimeUpdate,
 } from "@/lib/community/bots/runtime-updates"
+import { useMachinePendingUpdateSync } from "@/hooks/community/use-machine-update-status-sync"
+import { MACHINE_UPDATE_REQUEST_TIMEOUT_MS } from "@/components/runtime/daemon-update-notice"
 
 const EMPTY_RUNTIME_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
 const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
@@ -147,8 +149,16 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const [updateMachineId, setUpdateMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [refreshMachineId, setRefreshMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [stopMachineId, setStopMachineId] = useAtom(useCreateAtom<string | null>(null))
-  const pendingCommandsAtom = useCreateAtom(new Map<string, "stop" | "refresh">())
+  const pendingCommandsAtom = useCreateAtom(new Map<string, "stop" | "refresh" | "update">())
   const [pendingCommands, setPendingCommands] = useAtom(pendingCommandsAtom)
+  const removePendingUpdateCommand = useCallback((machineId: string) => {
+    setPendingCommands((current) => {
+      if (current.get(machineId) !== "update") return current
+      const next = new Map(current)
+      next.delete(machineId)
+      return next
+    })
+  }, [setPendingCommands])
   const confirmRefresh = machines.find((machine) => machine.id === refreshMachineId) ?? null
   const confirmStop = machines.find((machine) => machine.id === stopMachineId) ?? null
   const confirmDelete = machines.find((machine) => machine.id === deleteMachineId) ?? null
@@ -179,7 +189,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       origin.assert(token)
       const key = communityKeys.machines()
       const original = captureMachinesPublication(queryClient)
-      await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, { method: kind === "delete" ? "DELETE" : "POST", assertActive: assert })
+      await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, {
+        method: kind === "delete" ? "DELETE" : "POST",
+        assertActive: assert,
+        ...(kind === "update" ? { signal: AbortSignal.timeout(MACHINE_UPDATE_REQUEST_TIMEOUT_MS) } : {}),
+      })
       origin.assert(token)
       if (kind === "delete") {
         latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
@@ -308,15 +322,37 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     setPendingTokenId(tokenId)
   }, [setPendingTokenId])
 
+  const { beginPendingUpdate, clearPendingUpdate } = useMachinePendingUpdateSync({
+    queryClient,
+    machines,
+    latestVersion,
+    pendingCommands,
+    isUpdatePending: (machineId) => pendingCommandsAtom.get().get(machineId) === "update",
+    onClearPendingUpdate: removePendingUpdateCommand,
+    onTimeout: () => {
+      toast.error("Update didn’t finish. Try again or update manually on this machine.")
+    },
+    onFailure: (_machineId, reason) => {
+      toast.error(reason)
+    },
+  })
+
   const onConfirmUpdate = async (machine: MachineSummary) => {
+    if (pendingCommandsAtom.get().has(machine.id)) {
+      setConfirmUpdate(null)
+      return
+    }
     const assert = source.capture(), token = origin.begin().token
     assert()
     setConfirmUpdate(null)
+    setPendingCommands((current) => new Map(current).set(machine.id, "update"))
+    beginPendingUpdate(machine)
     try {
       await machineCommand.mutateAsync({ kind: "update", id: machine.id, token, assert })
       assert()
       toast.success("Update requested — the machine will restart and reconnect")
     } catch (error) {
+      clearPendingUpdate(machine.id)
       try { assert() } catch { return }
       if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't start the update"))
     }
@@ -414,6 +450,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       ? () => setConfirmUpdate(m)
                       : undefined
                   }
+                  updating={pendingCommands.get(m.id) === "update"}
                   latestRuntimeVersions={latestRuntimeVersions}
                   onTriggerRuntimeUpdate={triggerRuntimeUpdate}
                   onTriggerMachineRuntimeUpdates={triggerMachineRuntimeUpdates}

@@ -6,6 +6,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { businessSchemaLifecycle, discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
+import { handleMachineUpdateStatus } from "@/lib/community/ws/machine-update-status-events"
 import {
   DAEMON_UPDATE_UPDATING_TIMEOUT_MS,
   daemonUpdateCollapseStorageKey,
@@ -148,6 +149,10 @@ describe("useShellDaemonUpdateController", () => {
 
   it("uses the configured production dependencies when optional overrides are omitted", async () => {
     vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", latestVersion)
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      version: latestVersion,
+      package: "@alook/daemon",
+    }), { status: 200, headers: { "Content-Type": "application/json" } })))
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
     let current!: Snapshot
     let renderer!: ReturnType<typeof rtlRender>
@@ -159,10 +164,10 @@ describe("useShellDaemonUpdateController", () => {
       }))
     })
 
-    expect(current.state).toMatchObject({
+    await vi.waitFor(() => expect(current.state).toMatchObject({
       active: "update",
       update: { phase: "expanded", targetMachineIds: ["machine-1"] },
-    })
+    }))
     renderer.unmount()
   })
 
@@ -190,10 +195,10 @@ describe("useShellDaemonUpdateController", () => {
     }), { status: 200, headers: { "Content-Type": "application/json" } })))
 
     await act(async () => { await discoverDocumentUpdate() })
-    expect(current.state).toMatchObject({
+    await vi.waitFor(() => expect(current.state).toMatchObject({
       active: "update",
       update: { phase: "expanded", targetMachineIds: ["machine-1"] },
-    })
+    }))
     await act(async () => current.controller.request())
     expect(requestUpdate).toHaveBeenCalledExactlyOnceWith("machine-1")
     renderer.unmount()
@@ -212,10 +217,10 @@ describe("useShellDaemonUpdateController", () => {
         onResult: (snapshot) => { current = snapshot },
       }))
     })
-    expect(current.state).toMatchObject({
+    await vi.waitFor(() => expect(current.state).toMatchObject({
       active: "update",
       update: { phase: "expanded", targetMachineIds: ["machine-1"] },
-    })
+    }))
 
     for (const payload of [
       { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-pop" },
@@ -317,18 +322,36 @@ describe("useShellDaemonUpdateController", () => {
     })
   })
 
-  it.each(["release", "authentication"] as const)("retires a late batch on %s replacement", async (retirement) => {
+  it("retires a late batch on authentication replacement while protecting in-flight updates across version bumps", async () => {
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
-    let resolve!: () => void
-    const held = new Promise<void>((done) => { resolve = done })
-    const hook = await renderController({ initialState: activeUpdate(), requestUpdate: () => held })
-    let request!: Promise<void>
-    act(() => { request = hook.current.controller.request() })
-    if (retirement === "release") await hook.rerender("0.1.36")
-    else act(() => owner.registry.authenticationView.setState((state) => ({ active: false, generation: state.generation + 1 })))
-    await act(async () => { resolve(); await request })
-    expect(hook.current.state.update?.acceptedMachineIds ?? []).toEqual([])
-    if (retirement === "release") expect(hook.current.state.update?.pendingMachineIds).toEqual([])
+    let resolveAuth!: () => void
+    const heldAuth = new Promise<void>((done) => { resolveAuth = done })
+    const authHook = await renderController({ initialState: activeUpdate(), requestUpdate: () => heldAuth })
+    let authRequest!: Promise<void>
+    act(() => { authRequest = authHook.current.controller.request() })
+    act(() => owner.registry.authenticationView.setState((state) => ({ active: false, generation: state.generation + 1 })))
+    await act(async () => { resolveAuth(); await authRequest })
+    expect(authHook.current.state.update?.acceptedMachineIds ?? []).toEqual([])
+    authHook.unmount()
+
+    // Version bump during an active in-flight update preserves pending/accepted state and timers.
+    vi.useFakeTimers()
+    let resolveBump!: () => void
+    const heldBump = new Promise<void>((done) => { resolveBump = done })
+    const bumpHook = await renderController({ initialState: activeUpdate(), requestUpdate: () => heldBump })
+    let bumpRequest!: Promise<void>
+    act(() => { bumpRequest = bumpHook.current.controller.request() })
+    expect(bumpHook.current.state.update?.pendingMachineIds).toEqual(["machine-1"])
+    await bumpHook.rerender("0.1.36")
+    expect(bumpHook.current.state.update?.pendingMachineIds).toEqual(["machine-1"])
+    await act(async () => { resolveBump(); await bumpRequest })
+    expect(bumpHook.current.state.update).toMatchObject({
+      phase: "updating",
+      acceptedMachineIds: ["machine-1"],
+      pendingMachineIds: [],
+    })
+    expect(vi.getTimerCount()).toBe(1)
+    bumpHook.unmount()
   })
 
   it("retires an ineligible target from its original pending batch even if it becomes eligible again", async () => {
@@ -422,8 +445,9 @@ describe("useShellDaemonUpdateController", () => {
     expect(hook.current.state.active).toBe("update")
   })
 
-  it("silently clears updating at 45s even if wall clock steps backward, and clears on late completion", async () => {
+  it("transitions updating into retry at 180s even if wall clock steps backward, and clears on late completion", async () => {
     vi.useFakeTimers()
+    expect(DAEMON_UPDATE_UPDATING_TIMEOUT_MS).toBe(180_000)
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
     const requestUpdate = vi.fn(async () => {})
     const hook = await renderController({ initialState: activeUpdate(), requestUpdate })
@@ -436,13 +460,18 @@ describe("useShellDaemonUpdateController", () => {
     expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    expect(hook.current.state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [], failedMachineIds: [] })
+    expect(hook.current.state.update).toMatchObject({
+      phase: "retry",
+      acceptedMachineIds: [],
+      failedMachineIds: ["machine-1"],
+      failureReasons: { "machine-1": "Update didn’t finish." },
+    })
 
     await act(async () => hook.current.controller.request())
     expect(requestUpdate).toHaveBeenCalledTimes(2)
 
     await act(async () => { await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS + 1_000) })
-    expect(hook.current.state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [] })
+    expect(hook.current.state.update).toMatchObject({ phase: "retry", acceptedMachineIds: [], failedMachineIds: ["machine-1"] })
     mocks.machines = { machines: [machine("machine-1", latestVersion)], isSuccess: true }
     await hook.rerender()
     expect(hook.current.state).toEqual(initialUserBarExtensionState)
@@ -465,24 +494,196 @@ describe("useShellDaemonUpdateController", () => {
     await act(async () => hook.current.controller.request())
     expect(requestUpdate.mock.calls).toEqual([["machine-1"], ["machine-2"]])
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(25_000) })
-    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-2"] })
+    await act(async () => { await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS - 20_000) })
+    expect(hook.current.state.update).toMatchObject({
+      phase: "retry",
+      acceptedMachineIds: ["machine-2"],
+      failedMachineIds: ["machine-1"],
+    })
 
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     await act(async () => hook.current.controller.request())
     expect(requestUpdate.mock.calls).toEqual([["machine-1"], ["machine-2"], ["machine-1"]])
-    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-2", "machine-1"] })
+    expect(hook.current.state.update).toMatchObject({
+      phase: "updating",
+      acceptedMachineIds: ["machine-2", "machine-1"],
+      failedMachineIds: [],
+    })
 
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
+    expect(hook.current.state.update).toMatchObject({
+      phase: "retry",
+      acceptedMachineIds: ["machine-1"],
+      failedMachineIds: ["machine-2"],
+    })
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
-    expect(hook.current.state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [] })
+    await act(async () => { await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS) })
+    expect(hook.current.state.update).toMatchObject({
+      phase: "retry",
+      acceptedMachineIds: [],
+      failedMachineIds: ["machine-2", "machine-1"],
+    })
     expect(vi.getTimerCount()).toBe(0)
     hook.unmount()
   })
 
-  it("cancels updating timers cleanly on early upgrade, scope change, and unmount", async () => {
+  it("survives a transient offline restart window without dropping updating state and clears once upgraded", async () => {
+    mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
+    const hook = await renderController({ initialState: activeUpdate(), requestUpdate: vi.fn(async () => {}) })
+
+    await act(async () => hook.current.controller.request())
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
+
+    // Daemon restarts and briefly appears offline while still reporting old version.
+    mocks.machines = {
+      machines: [{ ...machine("machine-1", "0.1.34"), status: "offline" }],
+      isSuccess: true,
+    }
+    await hook.rerender()
+    expect(hook.current.state.update).toMatchObject({
+      phase: "updating",
+      acceptedMachineIds: ["machine-1"],
+      targetMachineIds: ["machine-1"],
+    })
+
+    // Daemon comes back online with the new version -> update clears cleanly.
+    mocks.machines = { machines: [machine("machine-1", latestVersion)], isSuccess: true }
+    await hook.rerender()
+    expect(hook.current.state).toEqual(initialUserBarExtensionState)
+    hook.unmount()
+  })
+
+  it("immediately exits updating into retry with human-readable reason on community:machine.update_status failure or rollback", async () => {
+    mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
+    const hook = await renderController({ initialState: activeUpdate(), requestUpdate: vi.fn(async () => {}) })
+
+    await act(async () => hook.current.controller.request())
+    expect(hook.current.state.update).toMatchObject({ phase: "updating", acceptedMachineIds: ["machine-1"] })
+
+    // Simulate transient offline gap during failed replacement + rollback reconnect.
+    mocks.machines = { machines: [{ ...machine("machine-1", "0.1.34"), status: "offline" }], isSuccess: true }
+    await hook.rerender()
+    mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
+    await hook.rerender()
+
+    act(() => {
+      handleMachineUpdateStatus({
+        type: "community:machine.update_status",
+        machineId: "machine-1",
+        phase: "rolled_back",
+        code: "rollback_ready",
+      }, { queryClient: owner.client })
+    })
+
+    expect(hook.current.state.update).toMatchObject({
+      phase: "retry",
+      acceptedMachineIds: [],
+      failedMachineIds: ["machine-1"],
+      failureReasons: {
+        "machine-1": "Update failed to start and rolled back to the previous version.",
+      },
+    })
+    hook.unmount()
+  })
+
+  it("shares the live npm latest-daemon-version query with 0 fetches when up-to-date and suppresses updates ahead of npm", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", "0.1.105")
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
+      version: "0.1.104",
+      package: "@alook/daemon",
+    }), { status: 200, headers: { "Content-Type": "application/json" } }))
+    vi.stubGlobal("fetch", fetchSpy)
+
+    // Case 1: All machines already up to date -> 0 fetches (preserves ui-perf).
+    mocks.machines = { machines: [machine("machine-1", "0.1.105")], isSuccess: true }
+    let current!: Snapshot
+    let renderer!: ReturnType<typeof rtlRender>
+    await act(async () => {
+      renderer = render(createElement(Capture, {
+        initialState: initialUserBarExtensionState,
+        onResult: (snapshot) => { current = snapshot },
+      }))
+    })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(current.state).toEqual(initialUserBarExtensionState)
+    renderer.unmount()
+
+    // Case 2: Machine is on 0.1.104, Web bundle says 0.1.105, npm fetch is pending -> never flashes update banner!
+    let resolveNpm!: (res: Response) => void
+    const deferredFetch = vi.fn(() => new Promise<Response>((resolve) => { resolveNpm = resolve }))
+    vi.stubGlobal("fetch", deferredFetch)
+    mocks.machines = { machines: [machine("machine-1", "0.1.104")], isSuccess: true }
+    await act(async () => {
+      renderer = render(createElement(Capture, {
+        initialState: initialUserBarExtensionState,
+        onResult: (snapshot) => { current = snapshot },
+      }))
+    })
+    expect(deferredFetch).toHaveBeenCalledTimes(1)
+    expect(current.state).toEqual(initialUserBarExtensionState)
+
+    // Live npm settles at 0.1.104 -> stays cleared without ever flashing an unpublished version.
+    await act(async () => {
+      resolveNpm(new Response(JSON.stringify({ version: "0.1.104", package: "@alook/daemon" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }))
+    })
+    await vi.waitFor(() => expect(current.state).toEqual(initialUserBarExtensionState))
+    renderer.unmount()
+
+    // Case 3: Live npm query errors -> fails open and shows candidate version prompt.
+    owner.client.removeQueries({ queryKey: ["community", "latest-daemon-version"] })
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network down") }))
+    await act(async () => {
+      renderer = render(createElement(Capture, {
+        initialState: initialUserBarExtensionState,
+        onResult: (snapshot) => { current = snapshot },
+      }))
+    })
+    await vi.waitFor(() => expect(current.state).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", targetMachineIds: ["machine-1"] },
+    }))
+    renderer.unmount()
+  })
+
+  it("preserves an offline machine in retry with its failure reason after 180s timeout instead of clearing", async () => {
+    vi.useFakeTimers()
+    mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
+    const requestUpdate = vi.fn(async () => {})
+    const hook = await renderController({ initialState: activeUpdate(), requestUpdate })
+
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate).toHaveBeenCalledTimes(1)
+
+    // Machine goes offline during update and stays offline until timeout expires.
+    mocks.machines = { machines: [{ ...machine("machine-1", "0.1.34"), status: "offline" }], isSuccess: true }
+    await hook.rerender()
+    await act(async () => { await vi.advanceTimersByTimeAsync(DAEMON_UPDATE_UPDATING_TIMEOUT_MS) })
+
+    // Must remain visible in retry with its failure reason (never flash away into update.clear).
+    expect(hook.current.state.update).toMatchObject({
+      phase: "retry",
+      targetMachineIds: ["machine-1"],
+      acceptedMachineIds: [],
+      failedMachineIds: ["machine-1"],
+      failureReasons: { "machine-1": "Update didn’t finish." },
+    })
+
+    // Clicking Retry while failed machine is still offline does not dispatch doomed requests.
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate).toHaveBeenCalledTimes(1)
+
+    // Once machine reconnects online (still old version), Retry dispatches cleanly.
+    mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
+    await hook.rerender()
+    await act(async () => hook.current.controller.request())
+    expect(requestUpdate).toHaveBeenCalledTimes(2)
+    hook.unmount()
+  })
+
+  it("cancels updating timers cleanly on early upgrade, idle version change, and unmount while keeping active updates on version bump", async () => {
     vi.useFakeTimers()
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
     const early = await renderController({
@@ -495,14 +696,20 @@ describe("useShellDaemonUpdateController", () => {
     expect(vi.getTimerCount()).toBe(0)
     early.unmount()
 
+    // Active in-flight update retains its timer across a version bump.
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
-    const scope = await renderController({
+    const bumping = await renderController({
       initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),
     })
     expect(vi.getTimerCount()).toBe(1)
-    await scope.rerender("0.1.36")
+    await bumping.rerender("0.1.36")
+    expect(bumping.current.state.update).toMatchObject({
+      phase: "updating",
+      acceptedMachineIds: ["machine-1"],
+    })
+    expect(vi.getTimerCount()).toBe(1)
+    bumping.unmount()
     expect(vi.getTimerCount()).toBe(0)
-    scope.unmount()
 
     const unmounted = await renderController({
       initialState: activeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] }),

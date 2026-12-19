@@ -1,5 +1,6 @@
 import { handleBotPii } from "./pii-events"
 import { handleBotImStatus } from "./im-status-events"
+import { handleMachineUpdateStatus } from "./machine-update-status-events"
 import { handleScheduleChanged } from "./schedule-events"
 import { handleServerRailChanged } from "./server-rail-reconciliation"
 
@@ -297,6 +298,7 @@ export const communityWsRegistry = {
   "community:machine.updated": { handler: handleMachineUpdated, reconnectPolicies: ["machines"] },
   "community:machine.removed": { handler: handleMachineRemoved, reconnectPolicies: ["machines"] },
   "community:machine.quota_updated": { handler: handleMachineQuotaUpdated, reconnectPolicies: ["machines"] },
+  "community:machine.update_status": { handler: handleMachineUpdateStatus, reconnectPolicies: ["machines"] },
   "community:bot.pii": { handler: handleBotPii, reconnectPolicies: ["machines"] },
   "community:bot.im_status": { handler: handleBotImStatus, reconnectPolicies: ["machines"] },
   "community:runtime.models": { handler: handleRuntimeModels, reconnectPolicies: ["machines"] },

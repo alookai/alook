@@ -2,7 +2,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem, MenuItemBuilder, PredefinedMenuItem, HELP_SUBMENU_ID},
     AppHandle, Manager,
@@ -19,6 +19,7 @@ const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const AUTO_CHECK_INITIAL_DELAY: Duration = Duration::from_secs(30);
 const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const AUTOMATIC_REPROMPT_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
 const DEFAULT_UPDATE_LABEL: &str = "Check for Updates…";
 const RESTART_TO_FINISH_LABEL: &str = "Restart Alook to Finish Update";
 
@@ -31,7 +32,13 @@ const SIMULATE_COMPLETE_MENU_ID: &str = "simulate-update-complete";
 #[cfg(debug_assertions)]
 const SIMULATE_FAILURE_MENU_ID: &str = "simulate-update-failure";
 
-static LAST_AUTOMATIC_PROMPT_VERSION: Mutex<Option<String>> = Mutex::new(None);
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DeferredPromptRecord {
+    version: String,
+    deferred_at: Instant,
+}
+
+static LAST_DEFERRED_PROMPT: Mutex<Option<DeferredPromptRecord>> = Mutex::new(None);
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static INSTALLED_READY_TO_RESTART: AtomicBool = AtomicBool::new(false);
 static UPDATE_MENU_ITEMS: Mutex<Vec<MenuItem<tauri::Wry>>> = Mutex::new(Vec::new());
@@ -130,13 +137,12 @@ impl UpdatePromptState {
         update_in_progress: &'static AtomicBool,
         already_prompted: bool,
     ) -> AutomaticOfferDisposition {
-        if already_prompted {
-            return AutomaticOfferDisposition::RefreshMenu;
-        }
-
         let Some(update_guard) = UpdateInProgressGuard::acquire(update_in_progress) else {
             return AutomaticOfferDisposition::Blocked;
         };
+        if already_prompted {
+            return AutomaticOfferDisposition::RefreshMenu;
+        }
         let mut pending = self
             .pending
             .lock()
@@ -220,12 +226,32 @@ fn update_prompt_message(prompt: &UpdatePrompt) -> String {
     )
 }
 
-fn was_automatic_version_prompted(last_prompted: &mut Option<String>, version: &str) -> bool {
-    let already_prompted = last_prompted.as_deref() == Some(version);
-    if !already_prompted {
-        *last_prompted = Some(version.to_string());
+fn should_suppress_automatic_prompt(
+    deferred: &Option<DeferredPromptRecord>,
+    version: &str,
+    now: Instant,
+    cooldown: Duration,
+) -> bool {
+    deferred.as_ref().is_some_and(|record| {
+        record.version == version && now.saturating_duration_since(record.deferred_at) < cooldown
+    })
+}
+
+fn mark_deferred_record(deferred: &mut Option<DeferredPromptRecord>, version: &str, now: Instant) {
+    *deferred = Some(DeferredPromptRecord {
+        version: version.to_string(),
+        deferred_at: now,
+    });
+}
+
+fn take_deferred_record_on_reopen(
+    deferred: &mut Option<DeferredPromptRecord>,
+    has_visible_windows: bool,
+) -> bool {
+    if has_visible_windows {
+        return false;
     }
-    already_prompted
+    deferred.take().is_some()
 }
 
 fn menu_action(id: &str) -> Option<UpdateMenuAction> {
@@ -297,19 +323,30 @@ fn set_update_available(version: &str) {
     set_update_menu(&update_label(version), true);
 }
 
-fn mark_automatic_prompted(version: &str) -> bool {
-    let mut last_prompted = LAST_AUTOMATIC_PROMPT_VERSION
+fn mark_automatic_deferred(version: &str) {
+    let mut deferred = LAST_DEFERRED_PROMPT
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    was_automatic_version_prompted(&mut last_prompted, version)
+    mark_deferred_record(&mut deferred, version, Instant::now());
 }
 
-fn automatic_version_prompted(version: &str) -> bool {
-    LAST_AUTOMATIC_PROMPT_VERSION
+fn clear_automatic_deferred() {
+    let mut deferred = LAST_DEFERRED_PROMPT
         .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .as_deref()
-        == Some(version)
+        .unwrap_or_else(|error| error.into_inner());
+    *deferred = None;
+}
+
+fn automatic_version_deferred(version: &str) -> bool {
+    let deferred = LAST_DEFERRED_PROMPT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    should_suppress_automatic_prompt(
+        &deferred,
+        version,
+        Instant::now(),
+        AUTOMATIC_REPROMPT_COOLDOWN,
+    )
 }
 
 pub fn build_app_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -506,12 +543,15 @@ fn respond_to_update_prompt(
     let state = handle.state::<UpdatePromptState>();
     let Some(mut pending_update) = state.consume_response(version, response)? else {
         if response == UpdatePromptResponse::Later {
+            mark_automatic_deferred(version);
             set_update_available(version);
         } else {
+            clear_automatic_deferred();
             set_update_menu(DEFAULT_UPDATE_LABEL, true);
         }
         return Ok(());
     };
+    clear_automatic_deferred();
 
     if pending_update.update_guard.is_none() {
         let Some(update_guard) = UpdateInProgressGuard::acquire(&UPDATE_IN_PROGRESS) else {
@@ -597,6 +637,7 @@ async fn download_and_install(
                 });
         }
         Err(error) => {
+            clear_automatic_deferred();
             set_update_available(&version);
             handle
                 .dialog()
@@ -610,6 +651,73 @@ async fn download_and_install(
     }
 }
 
+async fn check_automatic_update_once(handle: AppHandle) {
+    if should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst)) {
+        return;
+    }
+    let found = match handle
+        .updater_builder()
+        .timeout(UPDATE_CHECK_TIMEOUT)
+        .build()
+    {
+        Ok(updater) => updater.check().await.ok().flatten(),
+        Err(_) => None,
+    };
+    if should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst)) {
+        return;
+    }
+
+    if let Some(mut update) = found {
+        update.timeout = Some(UPDATE_DOWNLOAD_TIMEOUT);
+        let version = update.version.clone();
+        let already_prompted = automatic_version_deferred(&version);
+        let prompt = update_prompt(&update.current_version, &version);
+        match handle.state::<UpdatePromptState>().prepare_automatic(
+            PendingUpdate {
+                prompt,
+                update: Some(update),
+                update_guard: None,
+            },
+            &UPDATE_IN_PROGRESS,
+            already_prompted,
+        ) {
+            AutomaticOfferDisposition::RefreshMenu => set_update_available(&version),
+            AutomaticOfferDisposition::Blocked => {}
+            AutomaticOfferDisposition::Published(prompt) => {
+                present_update_prompt(&handle, prompt);
+                let _ = handle
+                    .notification()
+                    .builder()
+                    .title("Alook Update Available")
+                    .body(format!("Alook {version} is ready to install."))
+                    .show();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn on_app_reopen(handle: &AppHandle, has_visible_windows: bool) {
+    if has_visible_windows
+        || should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst))
+        || UPDATE_IN_PROGRESS.load(Ordering::SeqCst)
+    {
+        return;
+    }
+    let had_deferred = {
+        let mut deferred = LAST_DEFERRED_PROMPT
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        take_deferred_record_on_reopen(&mut deferred, has_visible_windows)
+    };
+    if had_deferred {
+        let app = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            check_automatic_update_once(app).await;
+        });
+    }
+}
+
 pub fn auto_check_updates(handle: AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(AUTO_CHECK_INITIAL_DELAY);
@@ -617,50 +725,10 @@ pub fn auto_check_updates(handle: AppHandle) {
             if should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst)) {
                 return;
             }
-            let app = handle.clone();
-            let found = tauri::async_runtime::block_on(async {
-                let updater = app
-                    .updater_builder()
-                    .timeout(UPDATE_CHECK_TIMEOUT)
-                    .build()
-                    .ok()?;
-                updater.check().await.ok()?
-            });
+            tauri::async_runtime::block_on(check_automatic_update_once(handle.clone()));
             if should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst)) {
                 return;
             }
-
-            if let Some(mut update) = found {
-                update.timeout = Some(UPDATE_DOWNLOAD_TIMEOUT);
-                let version = update.version.clone();
-                let already_prompted = automatic_version_prompted(&version);
-                let prompt = update_prompt(&update.current_version, &version);
-                match handle.state::<UpdatePromptState>().prepare_automatic(
-                    PendingUpdate {
-                        prompt,
-                        update: Some(update),
-                        update_guard: None,
-                    },
-                    &UPDATE_IN_PROGRESS,
-                    already_prompted,
-                ) {
-                    AutomaticOfferDisposition::RefreshMenu => set_update_available(&version),
-                    AutomaticOfferDisposition::Blocked => {}
-                    AutomaticOfferDisposition::Published(prompt) => {
-                        present_update_prompt(&handle, prompt);
-                        mark_automatic_prompted(&version);
-                        let _ = handle
-                            .notification()
-                            .builder()
-                            .title("Alook Update Available")
-                            .body(format!(
-                                "Alook {version} is ready. Open the Alook menu to update."
-                            ))
-                            .show();
-                    }
-                }
-            }
-
             std::thread::sleep(AUTO_CHECK_INTERVAL);
         }
     });
@@ -731,11 +799,54 @@ mod tests {
     }
 
     #[test]
-    fn automatic_versions_prompt_once_while_manual_checks_can_reopen() {
-        let mut last_prompted = None;
-        assert!(!was_automatic_version_prompted(&mut last_prompted, "1.2.3"));
-        assert!(was_automatic_version_prompted(&mut last_prompted, "1.2.3"));
-        assert!(!was_automatic_version_prompted(&mut last_prompted, "1.2.4"));
+    fn deferred_prompt_suppresses_only_until_cooldown_newer_version_or_reopen() {
+        let mut deferred = None;
+        let start = Instant::now();
+        assert!(!should_suppress_automatic_prompt(
+            &deferred,
+            "1.2.3",
+            start,
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
+
+        mark_deferred_record(&mut deferred, "1.2.3", start);
+        assert!(should_suppress_automatic_prompt(
+            &deferred,
+            "1.2.3",
+            start + Duration::from_secs(6 * 60 * 60),
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
+        assert!(!should_suppress_automatic_prompt(
+            &deferred,
+            "1.2.4",
+            start + Duration::from_secs(60),
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
+        assert!(!should_suppress_automatic_prompt(
+            &deferred,
+            "1.2.3",
+            start + AUTOMATIC_REPROMPT_COOLDOWN,
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
+
+        // Clicking Dock while a window is already visible preserves deferred state.
+        assert!(!take_deferred_record_on_reopen(&mut deferred, true));
+        assert!(should_suppress_automatic_prompt(
+            &deferred,
+            "1.2.3",
+            start,
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
+
+        // Reopening from hidden/tray clears deferred state so the user can be re-prompted.
+        assert!(take_deferred_record_on_reopen(&mut deferred, false));
+        assert!(!take_deferred_record_on_reopen(&mut deferred, false));
+        assert!(!should_suppress_automatic_prompt(
+            &deferred,
+            "1.2.3",
+            start,
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
     }
 
     #[test]
@@ -806,6 +917,12 @@ mod tests {
 
         assert_eq!(
             state.prepare_automatic(simulated_pending("1.2.3", "2.0.0"), &UPDATE_FLAG, false),
+            AutomaticOfferDisposition::Blocked
+        );
+        // Even when already_prompted is true, an in-progress download must stay Blocked
+        // instead of returning RefreshMenu and clobbering "Downloading Update… N%".
+        assert_eq!(
+            state.prepare_automatic(simulated_pending("1.2.3", "2.0.0"), &UPDATE_FLAG, true),
             AutomaticOfferDisposition::Blocked
         );
         assert_eq!(state.prompt(), None);
@@ -879,14 +996,25 @@ mod tests {
         .unwrap();
         let version = metadata["version"].as_str().unwrap();
         let notes = metadata["notes"].as_str().unwrap();
-        let mut last_prompted = None;
-        let already_prompted = was_automatic_version_prompted(&mut last_prompted, version);
+        let now = Instant::now();
+        let mut deferred = None;
 
-        assert!(!already_prompted);
+        assert!(!should_suppress_automatic_prompt(
+            &deferred,
+            version,
+            now,
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
         let prompt = update_prompt("1.9.0", version);
         assert!(!format!("{prompt:?}").contains(notes));
         assert_eq!(prompt.available_version, "2.0.0");
-        assert!(was_automatic_version_prompted(&mut last_prompted, version));
+        mark_deferred_record(&mut deferred, version, now);
+        assert!(should_suppress_automatic_prompt(
+            &deferred,
+            version,
+            now,
+            AUTOMATIC_REPROMPT_COOLDOWN
+        ));
     }
 
     #[test]
@@ -1013,10 +1141,11 @@ mod tests {
     }
 
     #[test]
-    fn automatic_available_notification_remains_unchanged() {
+    fn automatic_available_notification_avoids_contradictory_disabled_menu_copy() {
         let source = include_str!("updater.rs");
         assert!(source.contains("Alook Update Available"));
-        assert!(source.contains("Open the Alook menu to update"));
+        assert!(source.contains("Alook {version} is ready to install."));
+        assert!(!source.contains(&["Open the Alook menu ", "to update"].concat()));
     }
 
     #[test]

@@ -7,6 +7,7 @@ import {
   type BotMemoryUpdatePayload,
   type DiagnosticCollectCommand,
   type MachineUpdateRuntimeCommand,
+  type MachineUpdateStatusFrame,
   type RuntimeInstallMethod,
   type RuntimeUpdateCapability,
 } from "@alook/shared";
@@ -217,6 +218,7 @@ export interface RunningDaemon {
    * run for the connection it was meant to observe.
    */
   onOpen(hook: () => void): void;
+  reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): void;
   proxyUrl: string;
   stop(): Promise<void>;
 }
