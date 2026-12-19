@@ -54,6 +54,8 @@ export function InboxInlineReply({
     if (!canSend) return
     const payload = trimmed
     const nonce = generateReplyNonce()
+    setValue("")
+    setErrorMessage(null)
     void runWithAutoReloadBlocker(async () => {
       try {
         const outcome = await onSend(payload, nonce)
@@ -67,8 +69,6 @@ export function InboxInlineReply({
         setErrorMessage(formatInlineReplyError(error))
       }
     })
-    setValue("")
-    setErrorMessage(null)
   }
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {

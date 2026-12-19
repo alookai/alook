@@ -34,6 +34,13 @@ const LAST_UPDATE_STATUS_MAX_AGE_MS = 5 * 60_000;
 
 const ALLOWED_INJECTED_PROXY_KEYS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]);
 
+const STRIPPED_SELF_UPDATE_NPM_EXACT = new Set([
+  "NPM_EXECPATH",
+  "NPM_NODE_EXECPATH",
+  "NPM_COMMAND",
+  "NPM_CONFIG_PREFER_ONLINE",
+]);
+
 const SELF_UPDATE_INJECTED_PROXY_KEYS_ENV = "ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS";
 
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
@@ -51,7 +58,13 @@ export function stripSelfUpdateInheritedEnv(env: NodeJS.ProcessEnv = process.env
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue;
     const upper = key.toUpperCase();
-    if (upper === SELF_UPDATE_INJECTED_PROXY_KEYS_ENV || injected.has(upper) || /^npm_/i.test(key)) continue;
+    if (
+      upper === SELF_UPDATE_INJECTED_PROXY_KEYS_ENV
+      || injected.has(upper)
+      || STRIPPED_SELF_UPDATE_NPM_EXACT.has(upper)
+      || upper.startsWith("NPM_LIFECYCLE_")
+      || upper.startsWith("NPM_PACKAGE_")
+    ) continue;
     result[key] = value;
   }
   return result;

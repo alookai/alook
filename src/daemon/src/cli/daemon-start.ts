@@ -578,7 +578,6 @@ export async function daemonResume(opts: {
   id: string;
   baseDir?: string;
   requestId: string;
-  env?: NodeJS.ProcessEnv;
 }): Promise<void> {
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(opts.requestId)) throw new Error("invalid replacement request id");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -595,7 +594,7 @@ export async function daemonResume(opts: {
     wsUrl: record.wsUrl,
     baseDir,
     resumeRequestId: opts.requestId,
-    runnerEnv: stripSelfUpdateInheritedEnv(opts.env ?? process.env),
+    runnerEnv: stripSelfUpdateInheritedEnv(process.env),
   });
 }
 

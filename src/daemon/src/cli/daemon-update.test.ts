@@ -37,6 +37,7 @@ import {
   peekLastUpdateStatusMarker,
   removeLastUpdateStatusMarker,
   resolveNpmLaunchCommand,
+  stripSelfUpdateInheritedEnv,
   type DaemonUpdateStatusEvent,
   type NpmLaunchFileProbe,
 } from "./daemon-self-update";
@@ -865,41 +866,46 @@ describe("daemon self-update lifecycle", () => {
     await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledTimes(4));
   });
 
-  it("strips injected proxy keys, marker, and npm_* from resumed daemon env in daemonReplace while preserving explicit proxy and rollback npm proxy", async () => {
+  it("strips injected proxy keys, marker, and npm-exec lifecycle keys while preserving explicit proxy, user npm_config_*, and rollback npm proxy", async () => {
+    const stripped = stripSelfUpdateInheritedEnv({
+      PATH: "/usr/bin",
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      http_proxy: "http://127.0.0.1:7890",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+      no_proxy: "127.0.0.1,localhost,::1",
+      HTTPS_PROXY: "http://user-explicit:8443",
+      ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS: "HTTP_PROXY,NO_PROXY",
+      npm_execpath: npmPath,
+      npm_node_execpath: "/usr/bin/node",
+      npm_command: "exec",
+      npm_lifecycle_event: "exec",
+      npm_package_name: "@alook/daemon",
+      npm_config_prefer_online: "true",
+      npm_config_registry: "https://registry.npmmirror.com",
+      npm_config_proxy: "http://corp:8080",
+      npm_config_https_proxy: "http://corp:8443",
+      npm_config_cafile: "/etc/ssl/corp.pem",
+    });
+    expect(stripped).toEqual({
+      PATH: "/usr/bin",
+      HTTPS_PROXY: "http://user-explicit:8443",
+      npm_config_registry: "https://registry.npmmirror.com",
+      npm_config_proxy: "http://corp:8080",
+      npm_config_https_proxy: "http://corp:8443",
+      npm_config_cafile: "/etc/ssl/corp.pem",
+    });
+
+    // On rollback, daemonReplace preserves process.env so runPinnedResume still receives injected proxy + marker + user npm_config_*.
     const owner = writePid();
     writeLaunch("0.0.1");
     const requestId = "request_strip_proxy_env";
     writeIntent(owner, requestId);
     vi.stubEnv("npm_execpath", npmPath);
-    vi.stubEnv("npm_config_prefer_online", "true");
-    vi.stubEnv("npm_lifecycle_event", "exec");
+    vi.stubEnv("npm_config_registry", "https://registry.npmmirror.com");
     vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:7890");
-    vi.stubEnv("http_proxy", "http://127.0.0.1:7890");
-    vi.stubEnv("NO_PROXY", "127.0.0.1,localhost,::1");
-    vi.stubEnv("no_proxy", "127.0.0.1,localhost,::1");
     vi.stubEnv("HTTPS_PROXY", "http://user-explicit:8443");
-    vi.stubEnv("ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS", "HTTP_PROXY,NO_PROXY");
+    vi.stubEnv("ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS", "HTTP_PROXY");
     lifecycleMocks.stopExactDaemonPid.mockResolvedValue(undefined);
-    lifecycleMocks.daemonResume.mockResolvedValue(undefined);
-
-    await daemonReplace({ id: machineId, baseDir, requestId });
-
-    expect(lifecycleMocks.daemonResume).toHaveBeenCalledOnce();
-    const resumeOpts = lifecycleMocks.daemonResume.mock.calls[0]![0] as { env?: NodeJS.ProcessEnv };
-    expect(resumeOpts.env).toBeDefined();
-    expect(resumeOpts.env?.HTTP_PROXY).toBeUndefined();
-    expect(resumeOpts.env?.http_proxy).toBeUndefined();
-    expect(resumeOpts.env?.NO_PROXY).toBeUndefined();
-    expect(resumeOpts.env?.no_proxy).toBeUndefined();
-    expect(resumeOpts.env?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBeUndefined();
-    expect(resumeOpts.env?.npm_execpath).toBeUndefined();
-    expect(resumeOpts.env?.npm_config_prefer_online).toBeUndefined();
-    expect(resumeOpts.env?.npm_lifecycle_event).toBeUndefined();
-    expect(resumeOpts.env?.HTTPS_PROXY).toBe("http://user-explicit:8443");
-
-    // On rollback, runPinnedResume still receives injected proxy + marker for npm exec.
-    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify(owner), { mode: 0o600 });
-    writeIntent(owner, requestId);
     lifecycleMocks.daemonResume.mockRejectedValueOnce(new Error("new daemon failed"));
     lifecycleMocks.spawn.mockImplementationOnce(() => {
       const child = fakeChild();
@@ -909,10 +915,12 @@ describe("daemon self-update lifecycle", () => {
 
     await daemonReplace({ id: machineId, baseDir, requestId });
 
+    expect(lifecycleMocks.daemonResume).toHaveBeenCalledExactlyOnceWith({ id: machineId, baseDir, requestId });
     const rollbackEnv = (lifecycleMocks.spawn.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env;
     expect(rollbackEnv?.HTTP_PROXY).toBe("http://127.0.0.1:7890");
-    expect(rollbackEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY,NO_PROXY");
+    expect(rollbackEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY");
     expect(rollbackEnv?.HTTPS_PROXY).toBe("http://user-explicit:8443");
+    expect(rollbackEnv?.npm_config_registry).toBe("https://registry.npmmirror.com");
   });
 
   it("retries transient network/lock errors on exact pinned delays inside timeout budget and emits scrubbed status codes", async () => {

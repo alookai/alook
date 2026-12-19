@@ -1483,6 +1483,31 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     expect(h.replace).toHaveBeenCalledTimes(1)
     expect(h.replace.mock.calls[0]![0]).not.toBe(startHref)
     h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    // Case C: Double-clicking reloadForLatestDocument() during a pending schema-bump update coalesces into 1 retireOwners(true) + 1 ATTEMPT_KEY write
+    h.replace.mockClear()
+    h.unregister.mockClear()
+    resetBusinessSchemaLifecycleForTests()
+    h.storage.clear()
+    let releaseOwner!: () => void
+    const ownerRetire = vi.fn(() => new Promise<void>(resolve => { releaseOwner = resolve }))
+    const unsubOwner = registerBusinessSchemaOwner(ownerRetire)
+    try {
+      const click1 = reloadForLatestDocument()
+      await vi.advanceTimersByTimeAsync(0)
+      const click2 = reloadForLatestDocument()
+      expect(click2).toBe(click1)
+      expect(ownerRetire).toHaveBeenCalledExactlyOnceWith(true)
+      expect(h.unregister).toHaveBeenCalledTimes(1)
+      releaseOwner()
+      expect(await Promise.all([click1, click2])).toEqual([true, true])
+      expect(h.replace).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(h.storage.get("alook:business-schema-update-attempt")!)).toMatchObject({ marker, attempts: 1 })
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+    } finally {
+      releaseOwner?.()
+      unsubOwner()
+    }
   })
 
   it("aborts a hanging pre-online discoverDocumentUpdate fetch when discoverDocumentUpdate({ force: true }) arrives on online", async () => {

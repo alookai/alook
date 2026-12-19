@@ -38,10 +38,7 @@ export function subscribeAutoReloadBlockerChanges(listener: AutoReloadBlockerLis
 export function runWithAutoReloadBlocker<T>(work: () => Promise<T> | T): Promise<T> {
   const unregister = registerAutoReloadBlocker(() => true)
   notifyAutoReloadBlockerChanged()
-  let released = false
   const release = () => {
-    if (released) return
-    released = true
     unregister()
     notifyAutoReloadBlockerChanged()
   }

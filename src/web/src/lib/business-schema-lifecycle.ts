@@ -132,11 +132,6 @@ const nextAttemptNumber = (marker: string): number => {
   return Math.max(storedAttempts, localAttempts) + 1
 }
 
-const navigateToUpdateUrl = (startHref: string, nextHref: string) => {
-  if (nextHref === startHref) window.location.reload?.()
-  else window.location.replace(nextHref)
-}
-
 const isAttemptBackedOff = (record: AttemptRecord | null, marker: string, now = Date.now()) =>
   Boolean(record && record.marker === marker && (record.attempts >= MAX_AUTO_ATTEMPTS
     || now - record.at < AUTO_ATTEMPT_BACKOFF_MS[Math.max(0, Math.min(record.attempts - 1, AUTO_ATTEMPT_BACKOFF_MS.length - 1))]!))
@@ -325,7 +320,7 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
     if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     businessSchemaLifecycle.setState(current => ({ ...current, phase: "updating", expectedVersion: Math.max(current.expectedVersion, live.schemaVersion), edgeReady: true, ready: true }))
     writeAttemptMarker(marker)
-    navigateToUpdateUrl(startHref, nextHref)
+    window.location.replace(nextHref)
     cancelSchemaWatchdog = createNavigationWatchdog(
       () => { if (currentAttempt === attempt && isCurrentBusinessDocument()) { restoreSchemaServiceWorker(); recordFailedAutoRecovery(marker); setFailedState(live.schemaVersion) } },
       event => {
@@ -375,6 +370,7 @@ async function pollOnce(): Promise<void> {
 
 function startSchemaUpdate(expectedVersion: number, explicitRetry: boolean): void {
   if (!isCurrentBusinessDocument()) return
+  attempt += 1
   clearSchemaWatchdog(); applying = false; explicitRetryActive = explicitRetry; retiring = false; retiringSchema = false
   remainingBudgetMs = WORKER_READY_DEADLINE_MS; deadlineStartedAt = null
   clearDeadline(); clearPoll(); abortFetch()
@@ -453,21 +449,6 @@ export function retryBusinessSchemaUpdate(): void {
   if (isCurrentBusinessDocument() && state.phase === "failed") { lastAutoRecovery = null; startSchemaUpdate(state.expectedVersion, true) }
 }
 
-function forceBusinessSchemaUpdate(expectedVersion: number): void {
-  if (!isCurrentBusinessDocument()) return
-  const state = businessSchemaLifecycle.get()
-  const expected = Number.isSafeInteger(expectedVersion) && expectedVersion > 0
-    ? Math.max(BUSINESS_SCHEMA_VERSION, state.expectedVersion, expectedVersion)
-    : Math.max(BUSINESS_SCHEMA_VERSION, state.expectedVersion)
-  const wasRetiring = state.phase === "current" && retiring
-  lastAutoRecovery = null
-  startSchemaUpdate(expected, true)
-  if (wasRetiring) { retiring = true; retiringSchema = true; void retireOwners(attempt, true).catch(() => undefined) }
-  if (expected > BUSINESS_SCHEMA_VERSION && (state.phase === "current" || expected > state.expectedVersion)) {
-    broadcastUpdate({ type: "schema", expectedVersion: expected })
-  }
-}
-
 export function reloadBusinessSchemaUpdate(): void {
   if (manualReloadInFlight || !isCurrentBusinessDocument() || businessSchemaLifecycle.get().phase === "current") return
   manualReloadInFlight = true
@@ -523,7 +504,7 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
         if (unregistered) reregisterServiceWorker(); return
       }
       const saved = writeAttemptMarker(marker)
-      try { navigateToUpdateUrl(startHref, nextHref) } catch { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return }
+      try { window.location.replace(nextHref) } catch { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return }
       armed = true
       createNavigationWatchdog(
         () => { restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker() },
@@ -669,7 +650,20 @@ export function reloadForLatestDocument(): Promise<boolean> {
     const live = await readLiveVersion()
     if (!isCurrentBusinessDocument() || window.location.href !== startHref) return false
     if (!live) { window.location.reload?.(); return true }
-    if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) { forceBusinessSchemaUpdate(live.schemaVersion); return true }
+    if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) {
+      const state = businessSchemaLifecycle.get()
+      const expected = Math.max(state.expectedVersion, live.schemaVersion)
+      lastAutoRecovery = null
+      if (state.phase === "current" || live.schemaVersion > state.expectedVersion) {
+        broadcastUpdate({ type: "schema", expectedVersion: expected })
+      }
+      if (live.schemaVersion < state.expectedVersion) {
+        startSchemaUpdate(expected, true)
+        return true
+      }
+      await applyLiveUpdate(live, true, applying || Boolean(state.edgeReady))
+      return businessSchemaLifecycle.get().phase !== "failed"
+    }
     if (live.schemaVersion === BUSINESS_SCHEMA_VERSION && live.buildId !== WEB_BUILD_ID && typeof window.location.replace === "function") {
       const marker = businessUpdateMarker(live.schemaVersion, live.buildId)
       const nextHref = businessUpdateUrl(startHref, live.schemaVersion, live.buildId, nextAttemptNumber(marker))
@@ -677,7 +671,7 @@ export function reloadForLatestDocument(): Promise<boolean> {
       const unregistered = (await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)) === "unregistered"
       if (!isCurrentBusinessDocument() || window.location.href !== startHref) { if (unregistered) reregisterServiceWorker(); return false }
       const saved = writeAttemptMarker(marker), currentAttempt = attempt
-      try { navigateToUpdateUrl(startHref, nextHref) } catch { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return false }
+      try { window.location.replace(nextHref) } catch { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return false }
       createNavigationWatchdog(
         () => { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker() },
         () => { if (window.location.href === startHref) void retireOwners(currentAttempt, false).catch(() => undefined) },

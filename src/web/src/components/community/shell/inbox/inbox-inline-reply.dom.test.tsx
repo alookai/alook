@@ -116,4 +116,29 @@ describe("InboxInlineReply", () => {
       unregisterProbe()
     }
   })
+
+  it("restores draft and displays error when onSend throws synchronously without leaking blocker", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const onSend = vi.fn(() => {
+      throw new Error("Sync boom")
+    })
+    const { view } = renderInlineReply(onSend)
+    try {
+      const input = view.getByTestId("inline-input")
+      fireEvent.change(input, { target: { value: "Keep me" } })
+      fireEvent.click(view.getByTestId("inline-send"))
+
+      await waitFor(() => {
+        expect(view.getByRole("alert")).toHaveTextContent("Sync boom")
+      })
+      expect(input).toHaveValue("Keep me")
+      // Draft restored keeps blocker active until cleared; clearing unblocks (in-flight blocker did not leak)
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      fireEvent.change(input, { target: { value: "" } })
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      view.unmount()
+      unregisterProbe()
+    }
+  })
 })

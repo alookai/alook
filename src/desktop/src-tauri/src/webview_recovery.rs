@@ -43,7 +43,6 @@ const SPLASH_BACKGROUND_DARK: &str = "#000";
 const CRASH_LOOP_WINDOW: Duration = Duration::from_secs(30);
 #[cfg(any(not(target_os = "android"), test))]
 static RECOVERY_ATTEMPT: AtomicU64 = AtomicU64::new(0);
-static RECOVERY_EPOCH: AtomicU64 = AtomicU64::new(0);
 static STARTUP: StartupRendezvous =
     StartupRendezvous::new(!cfg!(any(windows, target_os = "ios")));
 static CRASH_RECOVERY: OnceLock<Mutex<CrashRecoveryState>> = OnceLock::new();
@@ -499,12 +498,10 @@ fn recovery_url_for_reason(target: &str, http_transport: bool, reason: Option<&s
     let mut recovery = Url::parse(&base).ok()?;
     let attempt = RECOVERY_ATTEMPT.fetch_add(1, Ordering::Relaxed) + 1;
     let attempt_str = attempt.to_string();
-    let epoch_str = RECOVERY_EPOCH.load(Ordering::Relaxed).to_string();
     let mut serializer = url::form_urlencoded::Serializer::new(String::new());
     serializer
         .append_pair("target", target)
-        .append_pair("attempt", &attempt_str)
-        .append_pair("epoch", &epoch_str);
+        .append_pair("attempt", &attempt_str);
     if let Some(reason) = reason {
         serializer.append_pair("reason", reason);
     }
@@ -1021,7 +1018,6 @@ pub fn on_page_load<R: tauri::Runtime>(
             crate::startup_log::document(started, payload.url().as_str(), trusted);
             if !started && trusted {
                 crash_recovery_state().record_allowed_url(payload.url());
-                RECOVERY_EPOCH.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -1906,19 +1902,18 @@ fn recovery_html_for(development: bool) -> String {
     let originalMessage=defaultMessage;
     let target="";
     let reason="";
-    let epoch="";
     let retrying=false;
     let blurred=false;
     let hidden=document.hidden;
     let retryStep=0;
     let retryTimer=0;
     const clearAutoRetry=()=>{if(retryTimer){clearTimeout(retryTimer);retryTimer=0}};
-    const loadRetryStep=(nextTarget,nextEpoch)=>{
+    const loadRetryStep=nextTarget=>{
       try{
         const raw=sessionStorage.getItem(retryStorageKey);
         if(!raw)return 0;
         const parsed=JSON.parse(raw);
-        if(parsed&&parsed.target===nextTarget&&(parsed.epoch||"")===nextEpoch&&Number.isInteger(parsed.step)&&parsed.step>=0&&(!parsed.at||Date.now()-parsed.at<=retryWindowMs))return parsed.step;
+        if(parsed&&parsed.target===nextTarget&&Number.isInteger(parsed.step)&&parsed.step>=0&&(!parsed.at||Date.now()-parsed.at<=retryWindowMs))return parsed.step;
         sessionStorage.removeItem(retryStorageKey);
       }catch(_error){}
       return 0;
@@ -1926,7 +1921,7 @@ fn recovery_html_for(development: bool) -> String {
     const saveRetryStep=()=>{
       try{
         if(!target||retryStep<=0)sessionStorage.removeItem(retryStorageKey);
-        else sessionStorage.setItem(retryStorageKey,JSON.stringify({target,epoch,step:retryStep,at:Date.now()}));
+        else sessionStorage.setItem(retryStorageKey,JSON.stringify({target,step:retryStep,at:Date.now()}));
       }catch(_error){}
     };
     const scheduleAutoRetry=()=>{
@@ -1949,7 +1944,6 @@ fn recovery_html_for(development: bool) -> String {
       retryStep=0;
       target="";
       reason=params.get("reason")||"";
-      epoch=params.get("epoch")||"";
       if(reason==="initialization"){
         originalMessage="App initialization failed. Close and reopen Alook";
       }else if(reason==="crash"){
@@ -1968,7 +1962,7 @@ fn recovery_html_for(development: bool) -> String {
       }catch(_error){}
       if(params.get("reason")==="initialization")target="";
       if(!target)surface.setAttribute("aria-disabled","true");
-      else{retryStep=reason==="crash"?0:loadRetryStep(target,epoch);surface.setAttribute("aria-disabled","false");scheduleAutoRetry()}
+      else{retryStep=reason==="crash"?0:loadRetryStep(target);surface.setAttribute("aria-disabled","false");scheduleAutoRetry()}
     };
     const refresh=()=>{if(retrying||!target)return;clearAutoRetry();retrying=true;surface.setAttribute("aria-disabled","true");message.textContent="Retrying…";try{location.replace(target)}catch(_error){retrying=false;surface.setAttribute("aria-disabled","false");message.textContent=originalMessage;scheduleAutoRetry()}};
     const manualRefresh=()=>{retryStep=0;saveRetryStep();refresh()};
@@ -3686,9 +3680,13 @@ for (const state of ['loading', 'complete']) {
                 r#"
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-function run(script, initialHash) {
+let nowMs = 1_000_000;
+const FakeDate = { now: () => nowMs };
+function run(script, initialHash, storageMap = new Map()) {
   const attrs = {};
   const listeners = new Map();
+  const timers = [];
+  let nextTimerId = 1;
   const add = (target, type, fn) => {
     const key = target + ':' + type;
     listeners.set(key, [...(listeners.get(key) || []), fn]);
@@ -3717,12 +3715,37 @@ function run(script, initialHash) {
   };
   const doc = {
     hidden: false,
+    visibilityState: 'visible',
     querySelector: sel => sel.includes('recovery-message') ? message : surface,
     addEventListener: (t, fn) => add('document', t, fn),
     removeEventListener: (t, fn) => remove('document', t, fn),
   };
-  vm.runInNewContext(script, { URL, URLSearchParams, location, window: win, document: doc });
-  return { attrs, message, replacements, location, emit };
+  const sessionStorage = {
+    getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+    removeItem: k => { storageMap.delete(k); },
+  };
+  const setTimeoutMock = (fn, delay) => {
+    const id = nextTimerId++;
+    timers.push({ id, fn, delay, cleared: false });
+    return id;
+  };
+  const clearTimeoutMock = id => {
+    const item = timers.find(t => t.id === id);
+    if (item) item.cleared = true;
+  };
+  vm.runInNewContext(script, {
+    URL,
+    URLSearchParams,
+    Date: FakeDate,
+    location,
+    window: win,
+    document: doc,
+    sessionStorage,
+    setTimeout: setTimeoutMock,
+    clearTimeout: clearTimeoutMock,
+  });
+  return { attrs, message, replacements, location, timers, emit, doc };
 }
 
 const prodScript = process.argv[1];
@@ -3779,6 +3802,48 @@ const dev = run(devScript, '#target=http%3A%2F%2Flocalhost%3A3000%2Fc&attempt=1'
 assert.equal(dev.attrs['aria-disabled'], 'false');
 dev.emit('surface', 'click');
 assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
+
+// 4. Crash recovery breaks the crash loop: shows crash copy, schedules zero auto-retries, ignores focus/visibility/online, reloads only on click
+const crash = run(prodScript, '#target=https%3A%2F%2Falook.ai%2Fc%2Fbad&attempt=1&reason=crash');
+assert.equal(crash.message.textContent, 'Page crashed. Click to reload');
+assert.equal(crash.attrs['aria-disabled'], 'false');
+assert.equal(crash.timers.length, 0);
+crash.emit('window', 'online');
+crash.emit('window', 'blur');
+crash.emit('window', 'focus');
+crash.doc.hidden = true;
+crash.doc.visibilityState = 'hidden';
+crash.emit('document', 'visibilitychange');
+crash.doc.hidden = false;
+crash.doc.visibilityState = 'visible';
+crash.emit('document', 'visibilitychange');
+assert.deepEqual(crash.replacements, []);
+assert.equal(crash.timers.length, 0);
+crash.emit('surface', 'click');
+assert.deepEqual(crash.replacements, ['https://alook.ai/c/bad']);
+
+// 5. Normal network outage stops after 4 bounded retries, then resets after the 90s TTL window or manual click
+const netStore = new Map();
+const netTarget = 'https://alook.ai/c';
+const expectedDelays = [2000, 5000, 15000, 30000];
+for (let step = 0; step < expectedDelays.length; step++) {
+  const s = run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=${step + 1}`, netStore);
+  assert.equal(s.timers.length, 1);
+  assert.equal(s.timers[0].delay, expectedDelays[step]);
+  nowMs += expectedDelays[step];
+  s.timers[0].fn();
+  assert.deepEqual(s.replacements, [netTarget]);
+}
+assert.equal(run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=5`, netStore).timers.length, 0);
+nowMs += 90_001;
+const nextOutage = run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=6`, netStore);
+assert.equal(nextOutage.timers.length, 1);
+assert.equal(nextOutage.timers[0].delay, 2000);
+assert.equal(netStore.has('alook:recovery-retry-step'), false);
+nextOutage.timers[0].fn();
+assert.equal(netStore.has('alook:recovery-retry-step'), true);
+run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=7`, netStore).emit('surface', 'click');
+assert.equal(netStore.has('alook:recovery-retry-step'), false);
 "#,
             )
             .arg(&prod_script)
@@ -3881,127 +3946,6 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
         assert_eq!(
             preview_without_prior,
             CrashRecoveryAction::Reload(Url::parse(PRODUCTION_TARGET).unwrap())
-        );
-    }
-
-    #[test]
-    fn recovery_crash_reason_disables_auto_retry_and_new_epoch_resets_retry_counter() {
-        run_recovery_script_test(
-            r#"
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
-const script = process.argv[1];
-
-function runWithTimers(initialHash, storageMap) {
-  const attrs = {};
-  const listeners = new Map();
-  const timers = [];
-  let nextTimerId = 1;
-  const add = (owner, type, fn) => {
-    const key = owner + ':' + type;
-    listeners.set(key, [...(listeners.get(key) || []), fn]);
-  };
-  const remove = (owner, type, fn) => {
-    const key = owner + ':' + type;
-    listeners.set(key, (listeners.get(key) || []).filter(item => item !== fn));
-  };
-  const emit = (owner, type, event = {}) => {
-    for (const fn of (listeners.get(owner + ':' + type) || [])) fn(event);
-  };
-  const surface = {
-    setAttribute: (k, v) => { attrs[k] = v; },
-    addEventListener: (t, fn) => add('surface', t, fn),
-    removeEventListener: (t, fn) => remove('surface', t, fn),
-  };
-  const message = { textContent: '' };
-  const replacements = [];
-  const location = { hash: initialHash, replace: v => replacements.push(v) };
-  const win = {
-    addEventListener: (t, fn) => add('window', t, fn),
-    removeEventListener: (t, fn) => remove('window', t, fn),
-  };
-  const doc = {
-    hidden: false,
-    visibilityState: 'visible',
-    querySelector: sel => sel.includes('recovery-message') ? message : surface,
-    addEventListener: (t, fn) => add('document', t, fn),
-    removeEventListener: (t, fn) => remove('document', t, fn),
-  };
-  const sessionStorage = {
-    getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
-    setItem: (k, v) => { storageMap.set(k, String(v)); },
-    removeItem: k => { storageMap.delete(k); },
-  };
-  const setTimeoutMock = (fn, delay) => {
-    const id = nextTimerId++;
-    timers.push({ id, fn, delay, cleared: false });
-    return id;
-  };
-  const clearTimeoutMock = id => {
-    const item = timers.find(t => t.id === id);
-    if (item) item.cleared = true;
-  };
-  vm.runInNewContext(script, {
-    URL,
-    URLSearchParams,
-    Date,
-    location,
-    window: win,
-    document: doc,
-    sessionStorage,
-    setTimeout: setTimeoutMock,
-    clearTimeout: clearTimeoutMock,
-  });
-  return { attrs, message, replacements, timers, emit, doc };
-}
-
-// 1. Crash recovery breaks the crash loop: shows crash copy, schedules zero auto-retries, ignores focus/visibility/online, reloads only on click
-const crashStore = new Map();
-const crash = runWithTimers('#target=https%3A%2F%2Falook.ai%2Fc%2Fbad&attempt=1&epoch=0&reason=crash', crashStore);
-assert.equal(crash.message.textContent, 'Page crashed. Click to reload');
-assert.equal(crash.attrs['aria-disabled'], 'false');
-assert.equal(crash.timers.length, 0);
-crash.emit('window', 'online');
-crash.emit('window', 'blur');
-crash.emit('window', 'focus');
-crash.doc.hidden = true;
-crash.doc.visibilityState = 'hidden';
-crash.emit('document', 'visibilitychange');
-crash.doc.hidden = false;
-crash.doc.visibilityState = 'visible';
-crash.emit('document', 'visibilitychange');
-assert.deepEqual(crash.replacements, []);
-assert.equal(crash.timers.length, 0);
-crash.emit('surface', 'click');
-assert.deepEqual(crash.replacements, ['https://alook.ai/c/bad']);
-
-// 2. Normal network outage exhausts 4 retries on epoch=0, then a later outage on epoch=1 resets sessionStorage and auto-retries cleanly
-const netStore = new Map();
-const target = 'https://alook.ai/c';
-const expectedDelays = [2000, 5000, 15000, 30000];
-for (let step = 0; step < expectedDelays.length; step++) {
-  const s = runWithTimers(`#target=${encodeURIComponent(target)}&attempt=${step + 1}&epoch=0`, netStore);
-  assert.equal(s.timers.length, 1);
-  assert.equal(s.timers[0].delay, expectedDelays[step]);
-  s.timers[0].fn();
-  assert.deepEqual(s.replacements, [target]);
-}
-const exhausted = runWithTimers(`#target=${encodeURIComponent(target)}&attempt=5&epoch=0`, netStore);
-assert.equal(exhausted.timers.length, 0);
-
-// Target recovers (epoch increments to 1) -> next outage gets fresh auto-retry schedule
-const nextOutage = runWithTimers(`#target=${encodeURIComponent(target)}&attempt=6&epoch=1`, netStore);
-assert.equal(nextOutage.timers.length, 1);
-assert.equal(nextOutage.timers[0].delay, 2000);
-assert.equal(netStore.has('alook:recovery-retry-step'), false);
-
-// Manual click also clears stored retry step immediately
-nextOutage.timers[0].fn();
-assert.equal(netStore.has('alook:recovery-retry-step'), true);
-const manual = runWithTimers(`#target=${encodeURIComponent(target)}&attempt=7&epoch=1`, netStore);
-manual.emit('surface', 'click');
-assert.equal(netStore.has('alook:recovery-retry-step'), false);
-"#,
         );
     }
 
