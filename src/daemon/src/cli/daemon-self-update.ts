@@ -39,6 +39,11 @@ const STRIPPED_SELF_UPDATE_NPM_EXACT = new Set([
   "NPM_NODE_EXECPATH",
   "NPM_COMMAND",
   "NPM_CONFIG_PREFER_ONLINE",
+  "NPM_CONFIG_YES",
+  "NPM_CONFIG_AUDIT",
+  "NPM_CONFIG_LOCAL_PREFIX",
+  "NPM_CONFIG_GLOBAL_PREFIX",
+  "INIT_CWD",
 ]);
 
 const SELF_UPDATE_INJECTED_PROXY_KEYS_ENV = "ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS";
@@ -47,11 +52,18 @@ export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
 export function stripSelfUpdateInheritedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const injected = new Set<string>();
+  let npmNodeExecPath: string | undefined;
   for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() !== SELF_UPDATE_INJECTED_PROXY_KEYS_ENV || !value) continue;
+    if (!value) continue;
+    const upper = key.toUpperCase();
+    if (upper === "NPM_NODE_EXECPATH") {
+      npmNodeExecPath = value;
+      continue;
+    }
+    if (upper !== SELF_UPDATE_INJECTED_PROXY_KEYS_ENV) continue;
     for (const token of value.split(",")) {
-      const upper = token.trim().toUpperCase();
-      if (ALLOWED_INJECTED_PROXY_KEYS.has(upper)) injected.add(upper);
+      const proxyKey = token.trim().toUpperCase();
+      if (ALLOWED_INJECTED_PROXY_KEYS.has(proxyKey)) injected.add(proxyKey);
     }
   }
   const result: NodeJS.ProcessEnv = {};
@@ -62,6 +74,7 @@ export function stripSelfUpdateInheritedEnv(env: NodeJS.ProcessEnv = process.env
       upper === SELF_UPDATE_INJECTED_PROXY_KEYS_ENV
       || injected.has(upper)
       || STRIPPED_SELF_UPDATE_NPM_EXACT.has(upper)
+      || (upper === "NODE" && npmNodeExecPath !== undefined && value === npmNodeExecPath)
       || upper.startsWith("NPM_LIFECYCLE_")
       || upper.startsWith("NPM_PACKAGE_")
     ) continue;

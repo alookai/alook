@@ -877,10 +877,16 @@ describe("daemon self-update lifecycle", () => {
       ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS: "HTTP_PROXY,NO_PROXY",
       npm_execpath: npmPath,
       npm_node_execpath: "/usr/bin/node",
+      NODE: "/usr/bin/node",
       npm_command: "exec",
       npm_lifecycle_event: "exec",
       npm_package_name: "@alook/daemon",
       npm_config_prefer_online: "true",
+      npm_config_yes: "true",
+      npm_config_audit: "false",
+      npm_config_local_prefix: "/tmp/npx-cache",
+      npm_config_global_prefix: "/usr/local",
+      INIT_CWD: "/tmp/npx-cache",
       npm_config_registry: "https://registry.npmmirror.com",
       npm_config_proxy: "http://corp:8080",
       npm_config_https_proxy: "http://corp:8443",
@@ -894,6 +900,10 @@ describe("daemon self-update lifecycle", () => {
       npm_config_https_proxy: "http://corp:8443",
       npm_config_cafile: "/etc/ssl/corp.pem",
     });
+    expect(stripSelfUpdateInheritedEnv({
+      NODE: "/custom/node",
+      npm_node_execpath: "/usr/bin/node",
+    })).toEqual({ NODE: "/custom/node" });
 
     // On rollback, daemonReplace preserves process.env so runPinnedResume still receives injected proxy + marker + user npm_config_*.
     const owner = writePid();
