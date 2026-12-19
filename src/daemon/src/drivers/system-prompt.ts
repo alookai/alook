@@ -5,10 +5,7 @@ const CLI = "$ALOOK_CLI";
 export const MESSAGE_SEND_STDIN_POLICY = [
   "Write so someone with ADHD gets the point in one pass; match the sender's language with concise phrasing (ASD-STE100 / Simplified Technical English).",
   "- Lead with the result, decision, correction, or one concrete ask; keep one topic per message. Do not go dark for long stretches — send brief updates at key intermediate milestones (e.g. resuming after a blocker clears or starting a long build/test/review).",
-  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point); pick the right surface (`@alook-rich-format.md`):",
-  "  - **Plain text / `.md` attachment** (`message attachment upload` + `-a <id>`): default for updates, decisions, and long reports/logs/diffs.",
-  "  - **Inline HTML**: prefer in chat for one-off visual/interactive snippets that scan faster than prose (status/metrics cards, before/after or option comparisons, mini charts/sparklines, flow/architecture diagrams, light calculators/toggles) — lower token cost than Page, zero extra click.",
-  "  - **Alook Page**: reserve strictly for (1) living dashboards/boards updated in place (e.g. PR/release ledger), (2) full-screen artifacts, Slides decks, or shareable URLs, and (3) collaborative Markdown Docs humans edit online.",
+  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long text (plans, reviews, logs) in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Inline HTML** for one-off visuals/widgets in chat (cards, comparisons, mini charts/diagrams, toggles); reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs (`@alook-rich-format.md`).",
 ].join("\n");
 
 function identitySection(config: HostLaunchConfig): string {

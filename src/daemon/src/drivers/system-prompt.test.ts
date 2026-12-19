@@ -191,9 +191,8 @@ describe("buildCliSystemPrompt", () => {
   it("distinguishes Plain text/MD attachment, proactive Inline HTML, and strict 3-need Alook Page in AGENTS.md", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).not.toMatch(/Use inline HTML only when/i);
-    expect(mainRendered).toContain("**Plain text / `.md` attachment**");
-    expect(mainRendered).toContain("**Inline HTML**: prefer in chat for one-off visual/interactive snippets");
-    expect(mainRendered).toContain("**Alook Page**: reserve strictly for (1) living dashboards/boards updated in place");
-    expect(mainRendered).toContain("collaborative Markdown Docs humans edit online");
+    expect(mainRendered).toContain("`.md` attachment (`message attachment upload` + `-a <id>`)");
+    expect(mainRendered).toContain("Prefer **Inline HTML** for one-off visuals/widgets in chat");
+    expect(mainRendered).toContain("reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs");
   });
 });
