@@ -583,7 +583,7 @@ function startHealthSupervisor(services: ManagedService[]): void {
         }
         if (manifest) {
           readExpectedPhase()
-          const stable = await hasExactHealth("http://127.0.0.1:8789/health")
+          const stable = await hasExactHealth(`http://127.0.0.1:${8789 + EFFECTIVE_PORT_OFFSET}/health`)
           if (!stable.ok) {
             const current = readLifecycleState(SERVICE_STATE_PATH)
             if (current) writeLifecycleState(SERVICE_STATE_PATH, failLifecycle(current, { service: "stable-ws-queue", kind: "health", at: new Date().toISOString(), detail: stable.detail }))

@@ -1,0 +1,12 @@
+disallowed-methods = [
+  { path = "std::process::Command::spawn", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "std::process::Command::output", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "std::process::Command::status", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "command_group::CommandGroup::group_spawn", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "command_group::CommandGroup::group_output", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "command_group::CommandGroup::group_status", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "command_group::builder::CommandGroupBuilder::spawn", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW" },
+  { path = "tokio::process::Command::spawn", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW", allow-invalid = true },
+  { path = "tokio::process::Command::output", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW", allow-invalid = true },
+  { path = "tokio::process::Command::status", reason = "spawn through daemon_commands::run_process_with_timeout so Windows sets CREATE_NO_WINDOW", allow-invalid = true },
+]

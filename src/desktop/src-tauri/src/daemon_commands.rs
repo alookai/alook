@@ -209,6 +209,7 @@ fn read_process_pipe<R: Read + Send + 'static>(pipe: R) -> std::thread::JoinHand
 }
 
 #[cfg(desktop)]
+#[allow(clippy::disallowed_methods)]
 fn run_process_with_timeout(
     mut command: Command,
     timeout: Duration,

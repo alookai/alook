@@ -24,21 +24,13 @@ import {
 describe("development zone Worker processes", () => {
   it("assigns independent request, inspector, and persistence locations", () => {
     expect(LOCAL_WORKER_ENDPOINTS.main.port).not.toBe(LOCAL_WORKER_ENDPOINTS.blog.port)
-    expect(LOCAL_WORKER_ENDPOINTS.main.port).not.toBe(LOCAL_WORKER_ENDPOINTS.api.port)
-    expect(LOCAL_WORKER_ENDPOINTS.blog.port).not.toBe(LOCAL_WORKER_ENDPOINTS.api.port)
     expect(LOCAL_WORKER_ENDPOINTS.main.inspectorPort).not.toBe(
       LOCAL_WORKER_ENDPOINTS.blog.inspectorPort,
-    )
-    expect(LOCAL_WORKER_ENDPOINTS.main.inspectorPort).not.toBe(
-      LOCAL_WORKER_ENDPOINTS.api.inspectorPort,
-    )
-    expect(LOCAL_WORKER_ENDPOINTS.blog.inspectorPort).not.toBe(
-      LOCAL_WORKER_ENDPOINTS.api.inspectorPort,
     )
     expect(LOCAL_WORKER_ENDPOINTS.main.persistTo).not.toBe(
       LOCAL_WORKER_ENDPOINTS.blog.persistTo,
     )
-    expect(LOCAL_WORKER_ENDPOINTS.api.persistTo).toBe(LOCAL_WORKER_ENDPOINTS.main.persistTo)
+    expect(LOCAL_WORKER_ENDPOINTS.ws.persistTo).toBe(LOCAL_WORKER_ENDPOINTS.main.persistTo)
   })
 
   it("passes both ports explicitly to Wrangler", () => {
@@ -159,9 +151,9 @@ describe("development zone Worker processes", () => {
       inspectorPort: 9331,
       persistTo: "blog/.wrangler/state-e2e-100",
     })
-    expect(offsetEndpoints.api).toEqual({
-      port: 8891,
-      inspectorPort: 9333,
+    expect(offsetEndpoints.ws).toEqual({
+      port: 8889,
+      inspectorPort: 9330,
       persistTo: ".wrangler/state-e2e-100",
     })
 
@@ -209,31 +201,27 @@ describe("development zone Worker processes", () => {
     expect(existsSync(localApi.dir)).toBe(false)
   })
 
-  it("spawns alook-api on :8791 sharing web state and routes /api/* to it in public-static-qa manifest mode", async () => {
+  it("keeps every D1 writer in one stable process and routes /api/* to it in public-static-qa manifest mode", async () => {
     const runtimeRoot = "/tmp/alook-runtime-root"
     const expectedPersistTo = resolve(runtimeRoot, "src/web/.wrangler/state")
-    const stable = phaseStableWorkerDefinitions("/wrangler/bin/wrangler.js", runtimeRoot)
+    const stable = phaseStableWorkerDefinitions("/wrangler/bin/wrangler.js", runtimeRoot, { routerConfigPath: "/tmp/router/wrangler.toml" })
 
     expect(stable).toEqual([
       {
-        label: "stable WS/queue",
+        label: "stable API/WS/queue",
         command: process.execPath,
         args: exactWorkerDevArgs(
           "/wrangler/bin/wrangler.js",
-          ["../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"],
+          ["/tmp/router/wrangler.toml", "../api/wrangler.toml", "../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"],
           { port: 8789, inspectorPort: 9230, persistTo: expectedPersistTo },
         ),
       },
-      {
-        label: "stable API",
-        command: process.execPath,
-        args: exactWorkerDevArgs(
-          "/wrangler/bin/wrangler.js",
-          ["../api/wrangler.toml"],
-          { ...LOCAL_WORKER_ENDPOINTS.api, persistTo: expectedPersistTo },
-        ),
-      },
     ])
+    const stableRouter = createDevZoneRouterConfig(undefined, "alook-ws-do")
+    try { expect(readFileSync(stableRouter.configPath, "utf8")).toContain('service = "alook-ws-do"') } finally { stableRouter.cleanup() }
+    const offset = resolveWorkerEndpoints(20_000, { mainPersistTo: "/tmp/offset-state" })
+    expect(phaseStableWorkerDefinitions("/wrangler/bin/wrangler.js", runtimeRoot, { routerConfigPath: "/tmp/router/wrangler.toml", apiConfigPath: "/tmp/api/wrangler.toml", endpoints: offset })[0]!.args)
+      .toEqual(exactWorkerDevArgs("/wrangler/bin/wrangler.js", ["/tmp/router/wrangler.toml", "/tmp/api/wrangler.toml", "../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"], { port: 28_789, inspectorPort: 29_230, persistTo: "/tmp/offset-state" }))
 
     const manifestBackends = resolveZoneIngressBackends({
       workerMode: true,
@@ -244,7 +232,7 @@ describe("development zone Worker processes", () => {
     expect(manifestBackends).toEqual({
       main: ZONE_BACKENDS.main,
       blog: ZONE_BACKENDS.blog,
-      api: ZONE_BACKENDS.api,
+      api: { ...ZONE_BACKENDS.api, headers: { [DEV_ZONE_HEADER]: "api" } },
     })
 
     const hitBy = new Map<string, string>()
@@ -307,17 +295,7 @@ describe("development zone Worker processes", () => {
     }
   })
 
-  it("aligns LOCAL_WORKER_ENDPOINTS.api.port (8791) with phaseStableWorkerDefinitions", () => {
-    expect(LOCAL_WORKER_ENDPOINTS.api.port).toBe(8791)
-    const stable = phaseStableWorkerDefinitions("/wrangler/bin/wrangler.js", "/tmp/alook-runtime-root")
-    const apiWorker = stable.find((entry) => entry.label === "stable API")
-    expect(apiWorker).toBeDefined()
-    const portFlagIndex = apiWorker!.args.indexOf("--port")
-    expect(portFlagIndex).toBeGreaterThan(-1)
-    expect(apiWorker!.args[portFlagIndex + 1]).toBe(String(LOCAL_WORKER_ENDPOINTS.api.port))
-  })
-
-  it("has no unbound identifiers in dev-zone scripts and flags a missing LOCAL_WORKER_ENDPOINTS import", () => {
+  it("has no unbound identifiers in dev-zone scripts and flags a missing resolveWorkerEndpoints import", () => {
     const rootRequire = createRequire(resolve(import.meta.dirname, "../../../package.json"))
     const oxlintBin = join(dirname(rootRequire.resolve("oxlint/package.json")), "bin/oxlint")
     const entryPath = resolve(import.meta.dirname, "dev-zones.mjs")
@@ -356,7 +334,7 @@ describe("development zone Worker processes", () => {
       expect(clean.diagnostics).toEqual([])
 
       const originalSource = readFileSync(entryPath, "utf8")
-      const importLinePattern = /^[ \t]*LOCAL_WORKER_ENDPOINTS[ \t]*,[ \t]*\r?\n/m
+      const importLinePattern = /^[ \t]*resolveWorkerEndpoints[ \t]*,[ \t]*\r?\n/m
       for (const [label, eol] of [
         ["lf", "\n"],
         ["crlf", "\r\n"],
@@ -373,7 +351,7 @@ describe("development zone Worker processes", () => {
           negative.diagnostics.some(
             (diag) =>
               diag.code?.includes("no-undef") === true
-              && diag.message?.includes("LOCAL_WORKER_ENDPOINTS") === true,
+              && diag.message?.includes("resolveWorkerEndpoints") === true,
           ),
         ).toBe(true)
       }

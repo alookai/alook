@@ -506,7 +506,7 @@ describe("E2E UI workflow", () => {
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget]")
+    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, update-gate, ui-perf-budget]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
   })
 
@@ -547,6 +547,7 @@ describe("E2E UI workflow", () => {
     expect(compatibility).not.toContain("opennextjs-cloudflare build")
     expect(gate).toContain('{"name":"resizable-panels-compat"')
     expect(gate).toContain("needs.scope.outputs.run_resizable_panels_compat == 'true'")
+    expect(gate).toContain("needs.scope.outputs.run_update_gate == 'true'")
   })
 
   it("pins partial reruns to the successful producer's artifact identity", () => {
@@ -667,7 +668,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget",
+      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "update-gate", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -984,7 +985,7 @@ describe("CI dependency setup", () => {
     const desktopRust = ciJob("desktop-rust")
     expect(desktopRust).toContain("platform: [ubuntu-latest, windows-latest]")
     expect(desktopRust).toContain("if: needs.scope.outputs.run_rust == 'true'")
-    expect(desktopRust).toContain("cargo check --locked --target x86_64-pc-windows-msvc --all-targets")
+    expect(desktopRust).toContain("cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods")
     expect(desktopRust).toContain("run: cargo test --locked")
     expect(desktopRust).not.toContain("secrets.")
     expect(desktopRust).not.toContain("tauri-action")
@@ -1177,17 +1178,19 @@ describe("Turbo CI execution", () => {
     "ui-e2e-build",
     "e2e-ui",
     "resizable-panels-compat",
+    "update-gate",
     "ui-perf-budget",
   ]
   const playwrightCachedJobs = [
     "e2e-ui",
     "resizable-panels-compat",
+    "update-gate",
     "ui-perf-budget",
     "storybook-audit",
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
-    // 4 chromium + 6 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 14 static caches
+    // 5 chromium + 7 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 16 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 4)
     // 12 main-only restore/save pairs: 8 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
