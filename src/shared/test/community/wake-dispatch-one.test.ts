@@ -417,12 +417,11 @@ describe("dispatchOneUnreadWake", () => {
     mockListMentionedUserIdsForMessage.mockResolvedValue(new Set());
     mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([]);
 
-    let batchForwardCalls = 0;
-    const env = makeEnv(async (url, init) => {
-      if (url.includes("/forward-agent-wake-batch")) {
-        batchForwardCalls += 1;
-        const body = JSON.parse(String(init?.body ?? "{}")) as { commands: unknown[] };
-        return new Response(JSON.stringify({ attempted: body.commands.length }), { status: 200 });
+    let singleForwardCalls = 0;
+    const env = makeEnv(async (url) => {
+      if (url.endsWith("/forward-agent-wake")) {
+        singleForwardCalls += 1;
+        return new Response(JSON.stringify({ attempted: 1 }), { status: 200 });
       }
       return new Response(null, { status: 204 });
     });
@@ -435,7 +434,7 @@ describe("dispatchOneUnreadWake", () => {
     expect(peakInFlight).toBeGreaterThan(1);
     expect(mockGetBotWakeContexts).toHaveBeenCalledTimes(1);
     expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1);
-    expect(batchForwardCalls).toBe(1);
+    expect(singleForwardCalls).toBe(messageCount);
   });
 
   it("evicts rejected sharedNoticeByChannel promises so wave 2 recovers after a wave 1 transient error", async () => {
@@ -522,5 +521,60 @@ describe("dispatchOneUnreadWake", () => {
     expect(results.every((r) => r.outcome === "attempted")).toBe(true);
     expect(peakInFlight).toBeLessThanOrEqual(6);
     expect(peakInFlight).toBeGreaterThan(1);
+  });
+
+  it("isolates wake RPC failures between distinct 1-bot messages on the same machine while sharing context, notice, and audit batches", async () => {
+    const inputs = [
+      { messageId: "msg_1", botUserId: "bot_1" },
+      { messageId: "msg_2", botUserId: "bot_2" },
+    ];
+    mockGetWakeMessageScopeById.mockImplementation(async (_db: unknown, messageId: string) => ({
+      ...MESSAGE_CHANNEL,
+      id: messageId,
+      seq: messageId === "msg_1" ? 1 : 2,
+    }));
+    mockGetBotWakeContexts.mockResolvedValue(new Map([
+      ["bot_1", { ...BOT_READY, botUserId: "bot_1", machineId: "m_1" }],
+      ["bot_2", { ...BOT_READY, botUserId: "bot_2", machineId: "m_1" }],
+    ]));
+    mockResolveNotificationEligibilityForUsers.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
+      botIds.map((id) => [id, { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }]),
+    ));
+    mockCanBotsReadWakeScope.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
+      botIds.map((id) => [id, true]),
+    ));
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv_1/general");
+    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
+    mockHasMentionForMessage.mockResolvedValue(false);
+    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([
+      { id: "evt_1", createdAt: "2026-07-23T00:00:00.000Z" },
+      { id: "evt_2", createdAt: "2026-07-23T00:00:00.000Z" },
+    ]);
+
+    const paths: string[] = [];
+    const env = makeEnv(async (url, init) => {
+      const path = new URL(url).pathname;
+      paths.push(path);
+      if (path.endsWith("/forward-agent-wake")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { agentId?: string };
+        if (body.agentId === "bot_2") return new Response("downstream 503", { status: 503 });
+        return new Response(JSON.stringify({ attempted: 1 }), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const batchContext = createUnreadWakeBatchContext(fakeDb, env, inputs);
+    const settled = await Promise.allSettled(inputs.map((i) => dispatchOneUnreadWake(fakeDb, env, i, { batchContext })));
+
+    expect(settled[0]).toEqual({ status: "fulfilled", value: { outcome: "attempted" } });
+    expect(settled[1]?.status).toBe("rejected");
+    expect(paths.filter((p) => p.includes("/forward-agent-wake"))).toEqual([
+      "/community-machine/by-id/m_1/forward-agent-wake",
+      "/community-machine/by-id/m_1/forward-agent-wake",
+    ]);
+    expect(mockGetBotWakeContexts).toHaveBeenCalledTimes(1);
+    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1);
+    expect(mockInsertBotAuditWakeTriggersBatch).toHaveBeenCalledTimes(1);
+    expect(paths.filter((p) => p === "/internal/broadcast-bot-audit-events")).toHaveLength(1);
   });
 });

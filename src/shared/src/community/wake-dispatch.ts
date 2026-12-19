@@ -811,11 +811,12 @@ export function createUnreadWakeBatchContext(
       const auditPromise = runWakeTriggerAuditsBatchSafe(db, env, readyEntries.map((e) => e.audit));
       options?.waitUntil?.(auditPromise);
 
-      const byMachine = new Map<string, ReadyEntry[]>();
+      const byMachineAndMessage = new Map<string, { machineId: string; entries: ReadyEntry[] }>();
       for (const entry of readyEntries) {
-        const list = byMachine.get(entry.machineId);
-        if (list) list.push(entry);
-        else byMachine.set(entry.machineId, [entry]);
+        const groupKey = `${entry.machineId}\0${entry.audit.messageId}`;
+        const group = byMachineAndMessage.get(groupKey);
+        if (group) group.entries.push(entry);
+        else byMachineAndMessage.set(groupKey, { machineId: entry.machineId, entries: [entry] });
       }
 
       const machineChunks: Array<{
@@ -824,7 +825,7 @@ export function createUnreadWakeBatchContext(
         resolve: (value: DispatchOneWakeResult) => void;
         reject: (error: unknown) => void;
       }> = [];
-      for (const [machineId, entries] of byMachine) {
+      for (const { machineId, entries } of byMachineAndMessage.values()) {
         for (const chunk of chunkMachineWakeEntries(entries)) {
           let resolve!: (value: DispatchOneWakeResult) => void;
           let reject!: (error: unknown) => void;
