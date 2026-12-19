@@ -100,6 +100,10 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityServer,
         getServer: (...args: unknown[]) => mockGetServer(...args),
       },
+      productAnalytics: {
+        ...actual.queries.productAnalytics,
+        recordProductFunnelEventStatement: vi.fn(() => ({ kind: "funnel-stmt" })),
+      },
       communityMessageDelete: {
         ...actual.queries.communityMessageDelete,
         softDeleteMessage: (...args: unknown[]) => mockSoftDeleteMessageResult(...args),
