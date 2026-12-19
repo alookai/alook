@@ -646,11 +646,13 @@ describe("local-home-path privacy gate", () => {
     const trackedFiles = execFileSync("git", ["ls-files", "-z"], {
       cwd: repoRoot,
       encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
       env: isolatedRepositoryGitEnvironment(),
     })
       .split("\0")
       .filter(Boolean)
-    const preFilter = /\/Users\/|\/home\/|[A-Za-z]:(?:\\|\/)[Uu][Ss][Ee][Rr][Ss](?:\\|\/)/
+    const preFilter = /\/Users\/|\/home\/|[A-Za-z]:(?:\\+|\/)[Uu][Ss][Ee][Rr][Ss](?:\\+|\/)/
+    expect(preFilter.test(`"${winHome("C", "\\\\", FAKE_REAL_USER)}"`)).toBe(true)
 
     const findings: string[] = []
     for (const relPath of trackedFiles) {
@@ -702,11 +704,14 @@ describe("removed-tests gate", () => {
       }),
     ).toEqual([])
 
-    for (const disabledLine of ['+  it.skip("a", () => {})', '+  it.todo("a")', '+  it.concurrent.skip("a", () => {})']) {
-      const diff = fileDiff("src/web/src/lib/foo.test.ts", ['-  it("a", () => {})', disabledLine], {
-        hunk: "@@ -5,1 +5,1 @@",
-      })
-      expect(validatePrHygiene({ title, body: VALID_BODY, diff }).map((v) => v.rule), disabledLine).toEqual([
+    for (const disabledDiff of [
+      ['-  it("a", () => {})', '+  it.skip("a", () => {})'],
+      ['-  it("a", () => {})', '+  it.todo("a")'],
+      ['-  it("a", () => {})', '+  it.concurrent.skip("a", () => {})'],
+      ['-  it.skip("old", () => {})'],
+    ]) {
+      const diff = fileDiff("src/web/src/lib/foo.test.ts", disabledDiff, { hunk: "@@ -5,1 +5,1 @@" })
+      expect(validatePrHygiene({ title, body: VALID_BODY, diff }).map((v) => v.rule), disabledDiff.join("\n")).toEqual([
         "removed-tests",
       ])
     }
@@ -759,8 +764,10 @@ describe("removed-tests gate", () => {
         '+  it.concurrent.each([1])("new", () => {})',
         '-  it.each<Row>([r])("old2", () => {})',
         '+  it.each<Row>([r])("new2", () => {})',
+        '-  it.skipIf(cond)("old3", () => {})',
+        '+  it.skipIf(cond)("new3", () => {})',
       ],
-      { hunk: "@@ -5,2 +5,2 @@" },
+      { hunk: "@@ -5,3 +5,3 @@" },
     )
     expect(validatePrHygiene({ title, body: VALID_BODY, diff: renameDiff })).toEqual([])
 
@@ -887,6 +894,22 @@ describe("exemption-growth gate", () => {
     expect(validatePrHygiene({ title, body: VALID_BODY, diff: genericArchDiff }).map((v) => v.rule)).toEqual([
       "exemption-growth",
     ])
+
+    // Empty `[]`/`{}`/`new Set([])` must count as 0 tokens so `[] -> ["bypass"]` triggers and adding empty `[]` does not.
+    const emptyToPopulated = fileDiff(
+      "scripts/ci/contracts/soft-delete-message-fk-contract.ts",
+      ['-const EXEMPT_X = []', '+const EXEMPT_X = ["bypass"]'],
+      { hunk: "@@ -10,1 +10,1 @@" },
+    )
+    expect(validatePrHygiene({ title, body: VALID_BODY, diff: emptyToPopulated }).map((v) => v.rule)).toEqual([
+      "exemption-growth",
+    ])
+    const addEmptyAllowlist = fileDiff(
+      "scripts/ci/contracts/soft-delete-message-fk-contract.ts",
+      ["+const EXEMPT_EMPTY = []", "+const EXEMPT_SET = new Set([])"],
+      { hunk: "@@ -10,0 +10,2 @@" },
+    )
+    expect(validatePrHygiene({ title, body: VALID_BODY, diff: addEmptyAllowlist })).toEqual([])
 
     const localStorageDiff = fileDiff(
       "src/web/src/lib/community/account-local-storage.ts",

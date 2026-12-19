@@ -37,10 +37,10 @@ export const ALLOWLISTED_CJK_PATH_RULES = [
 
 export const ALLOWLISTED_HOME_PATH_USERNAMES = new Set([
   "ada", "alex", "alice", "alook", "bar", "bob", "charlie", "demo", "deploy",
-  "dev", "developer", "example", "foo", "guest", "internal", "jane", "john",
-  "jordan", "maya", "me", "nobody", "owner", "person", "placeholder", "private",
-  "project", "root", "runner", "secret", "test", "testuser", "ubuntu", "user",
-  "username", "workspace", "you",
+  "dev", "developer", "example", "fixture", "foo", "guest", "internal", "jane",
+  "john", "jordan", "maya", "me", "nobody", "owner", "person", "placeholder",
+  "private", "project", "root", "runner", "secret", "test", "testuser", "ubuntu",
+  "user", "username", "workspace", "you",
 ])
 
 export const LOCAL_HOME_PATH_PATTERN =
@@ -70,7 +70,8 @@ const JSON_NUMERIC_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:\s*(\d+)\s*,?\s*$/
 const JSON_KEY_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:(.*)$/
 const JSON_STRING_ITEM_PATTERN = /^\s*"[^"]+"\s*,?\s*$/
 const JSON_METADATA_KEYS = new Set(["schemaVersion", "policy", "maxLines", "guardedRoots"])
-const CODE_NON_ENTRY_LINE_PATTERN = /^\s*(?:$|\/\/|\/\*|\*|(?:(?:\}\s*\)|\]\s*\)|\}|\])(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^)]*\)|\s+(?:as\s+const|satisfies)\b.*)*\s*,?;?\s*$))/
+const CODE_NON_ENTRY_LINE_PATTERN =
+  /^\s*(?:$|\/\/|\/\*|\*|[{\[]\s*$|(?:(?:\}\s*\)|\]\s*\)|\}|\])(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^)]*\)|\s+(?:as\s+const|satisfies)\b.*)*\s*,?;?\s*$))/
 const CODE_CLOSING_SUFFIX_PATTERN = /(?:\]\s*\)|\}|\])(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^)]*\)|\s+(?:as\s+const|satisfies)\b.*)*\s*;?\s*$/
 
 const LOCKFILE_PATTERN = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Podfile\.lock|[^/]+\.lock)$/i
@@ -332,7 +333,7 @@ function countCodeExemptionTokens(content) {
   const declMatch = body.match(EXEMPTION_CONST_DECL_PATTERN)
   if (declMatch) {
     body = body.slice(declMatch[0].length)
-    if (!body.trim()) return 0
+    if (CODE_NON_ENTRY_LINE_PATTERN.test(body)) return 0
   }
   const tokens = body.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*/g)
   const stringCount = tokens ? tokens.filter((tok) => !tok.startsWith("//")).length : 0
@@ -420,7 +421,9 @@ export function analyzeDiff(diffText, options = {}) {
         if (currentFile === null && oldFile) {
           deletedFiles.add(oldFile)
           if (JS_TEST_FILE_PATTERN.test(oldFile) || RUST_STANDALONE_TEST_FILE_PATTERN.test(oldFile)) {
-            if (!testStats.has(oldFile)) testStats.set(oldFile, { deleted: true, removedTests: 0, addedTests: 0 })
+            if (!testStats.has(oldFile)) {
+              testStats.set(oldFile, { deleted: true, removedTests: 0, addedTests: 0, removedActive: 0, addedActive: 0 })
+            }
           }
         }
         continue
@@ -482,10 +485,17 @@ export function analyzeDiff(diffText, options = {}) {
 
     if ((isAdd || isRemove) && trackedFile) {
       const testKind = classifyTestCaseLine(trackedFile, content)
-      if ((isAdd && testKind === "active") || (isRemove && testKind !== null)) {
-        const stat = testStats.get(trackedFile) ?? { deleted: currentFile === null, removedTests: 0, addedTests: 0 }
-        if (isAdd) stat.addedTests += 1
-        else stat.removedTests += 1
+      if (testKind !== null) {
+        const stat = testStats.get(trackedFile) ?? {
+          deleted: currentFile === null, removedTests: 0, addedTests: 0, removedActive: 0, addedActive: 0,
+        }
+        if (isAdd) {
+          stat.addedTests += 1
+          if (testKind === "active") stat.addedActive += 1
+        } else {
+          stat.removedTests += 1
+          if (testKind === "active") stat.removedActive += 1
+        }
         testStats.set(trackedFile, stat)
       }
 
@@ -534,9 +544,15 @@ export function analyzeDiff(diffText, options = {}) {
       if ((isJsTest && !isCorrespondingProdDeleted(file, deletedFiles, fileExists)) || RUST_STANDALONE_TEST_FILE_PATTERN.test(file)) {
         removedTests.push({ file, kind: "deleted-file", removed: stat.removedTests, added: 0 })
       }
-    } else if (stat.removedTests > stat.addedTests) {
+    } else if (stat.removedActive > stat.addedActive || stat.removedTests > stat.addedTests) {
       if (!isJsTest || !isCorrespondingProdDeleted(file, deletedFiles, fileExists)) {
-        removedTests.push({ file, kind: "removed-cases", removed: stat.removedTests, added: stat.addedTests })
+        const useActive = stat.removedActive > stat.addedActive
+        removedTests.push({
+          file,
+          kind: "removed-cases",
+          removed: useActive ? stat.removedActive : stat.removedTests,
+          added: useActive ? stat.addedActive : stat.addedTests,
+        })
       }
     }
   }
