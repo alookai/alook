@@ -40,6 +40,9 @@ function sha256(value: string | Buffer): string {
 function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buffer; size: number } | null {
   let fd: number | null = null;
   try {
+    // lstatSync rejects symlinks on Windows where O_NOFOLLOW is unavailable;
+    // O_NOFOLLOW + fstatSync also closes the POSIX TOCTOU/FIFO window.
+    if (!fs.lstatSync(filePath).isFile()) return null;
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
     fd = fs.openSync(filePath, flags);
     const stat = fs.fstatSync(fd);
