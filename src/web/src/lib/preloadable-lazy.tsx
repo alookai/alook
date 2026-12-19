@@ -32,7 +32,9 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
     }, (error: unknown) => {
       if (pending === attempt) {
         pending = null
-        if (consumers.size && isChunkLoadError(error)) void discoverDocumentUpdate()
+        if (isChunkLoadError(error)) {
+          void discoverDocumentUpdate(consumers.size > 0 ? { reloadIfClean: true } : undefined)
+        }
         for (const fail of consumers) fail()
       }
       throw error
@@ -57,6 +59,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
         setExpired(pending)
         fail()
         if (!consumers.size) pending = null
+        void discoverDocumentUpdate({ reloadIfClean: true })
       }, 15_000)
       function detach() {
         clearTimeout(slow)
@@ -92,7 +95,6 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
 }
 
 export type PreloadableLazyOptions = {
-  errorFallback?: (retry: () => void) => ReactNode
   silent?: boolean
   view?: typeof ViewRecovery
   label?: string
@@ -121,7 +123,6 @@ export function createPreloadableLazy<P extends object>(
     if (!active) return null
     if (options?.silent) return fallback?.() ?? null
     if (phase !== "failed") return loadControl.fallback ?? fallback?.() ?? null
-    if (options?.errorFallback) return options.errorFallback(retry)
     return <LazyFeedback
       control={loadControl}
       label={options?.label}

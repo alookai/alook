@@ -1,7 +1,10 @@
 "use client"
 
 import { Component, type ReactNode } from "react"
+import { useSelector } from "@tanstack/react-store"
 import { Button } from "@/components/ui/button"
+import { businessSchemaLifecycle, reloadForLatestDocument } from "./business-schema-lifecycle"
+import { WEB_BUILD_ID } from "./web-build"
 import type { ViewRecovery } from "./view-recovery"
 
 export type LoadControl = {
@@ -27,25 +30,37 @@ type FeedbackProps = {
 
 export function LazyFeedback({ control, phase, retry, view: Recovery, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
+  const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId)
   if (Recovery) return <Recovery chunk={phase === "failed"} retry={retry} />
-  const message = phase === "render" ? "Couldn’t display this content." : "Couldn't load " + label + "."
+  const updateAvailable = phase === "failed" && Boolean(availableBuildId && availableBuildId !== WEB_BUILD_ID)
+  const message = phase === "render"
+    ? "Couldn’t display this content."
+    : updateAvailable
+      ? "A newer version is available."
+      : `Couldn't load ${label}.`
+  const handleReload = () => {
+    if (updateAvailable || !control.reload) void reloadForLatestDocument()
+    else control.reload()
+  }
   if (control.reload) {
     const entry = (
-      <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+      <div role="alert" className="pointer-events-auto flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
         <p>{message}</p>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button type="button" variant="outline" onClick={retry}>Try again</Button>
-          <Button type="button" variant="outline" onClick={control.reload}>Reload</Button>
+          {!updateAvailable && <Button type="button" variant="outline" onClick={retry}>Try again</Button>}
+          <Button type="button" variant={updateAvailable ? "default" : "outline"} onClick={handleReload}>Reload</Button>
         </div>
       </div>
     )
     return wrapStatus ? wrapStatus(entry) : entry
   }
   const status = (
-    <div className="flex flex-col items-center justify-center gap-2 p-3 text-center text-xs text-muted-foreground">
+    <div className="pointer-events-auto flex flex-col items-center justify-center gap-2 p-3 text-center text-xs text-muted-foreground">
       <span role="alert" data-slot="community-chunk-load-error">{message}</span>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={retry}>Try again</Button>
+        {updateAvailable
+          ? <Button type="button" size="sm" onClick={handleReload}>Reload</Button>
+          : <Button type="button" size="sm" variant="outline" onClick={retry}>Try again</Button>}
         {dismiss && <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>}
       </div>
     </div>

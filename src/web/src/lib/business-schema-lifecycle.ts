@@ -18,6 +18,7 @@ const VERSION_FETCH_TIMEOUT_MS = 5_000
 const OWNER_RETIRE_TIMEOUT_MS = 30_000
 const SW_UNREGISTER_TIMEOUT_MS = 1_500
 const NAVIGATION_WATCHDOG_MS = 4_500
+const UNFOCUSED_AUTO_UPDATE_DELAY_MS = 60_000
 const ATTEMPT_KEY = "alook:business-schema-update-attempt"
 
 export { isChunkLoadError, isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged, registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe }
@@ -27,9 +28,9 @@ export const businessSchemaLifecycle = createStore<UpdateState>({ phase: "curren
 
 type Owner = { retire: (invalidatePersisted: boolean) => Promise<void>; registered: boolean; retired: false | "build" | "schema"; pending?: Promise<void>; failure?: { attempt: number; purpose: "build" | "schema"; error: unknown } }
 const owners = new Set<Owner>()
-let attempt = 0, pollToken = 0, retiring = false, retiringSchema = false, loopActive = false, applying = false, explicitRetryActive = false, hiddenUpdateInFlight = false, manualReloadInFlight = false
+let attempt = 0, pollToken = 0, retiring = false, retiringSchema = false, loopActive = false, applying = false, explicitRetryActive = false, autoUpdateInFlight = false, manualReloadInFlight = false
 let lastAutoRecoveredMarker: string | null = null
-let discoverInFlight: Promise<void> | null = null
+let discoverInFlight: Promise<LiveWebVersion | null> | null = null
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let deadlineTimer: ReturnType<typeof setTimeout> | undefined
 let deadlineStartedAt: number | null = null
@@ -45,8 +46,12 @@ export class BusinessSchemaMismatch extends Error {
 }
 
 const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden"
+const hasDocumentFocus = () => typeof document === "undefined" || typeof document.hasFocus !== "function" || document.hasFocus()
 const currentOrigin = () => new URL(window.location.href).origin
-const canAutoUpdateHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden" && isCurrentBusinessDocument() && isDocumentCleanForAutoUpdate()
+type AutoUpdateMode = "hidden" | "unfocused" | "foreground"
+const canAutoUpdateForMode = (mode: AutoUpdateMode) => isCurrentBusinessDocument()
+  && isDocumentCleanForAutoUpdate()
+  && (mode === "foreground" || (mode === "unfocused" ? (!isVisible() || !hasDocumentFocus()) : !isVisible()))
 const withDeadline = <T>(promise: Promise<T>, timeoutMs: number) => new Promise<T>((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error("Operation timed out")), timeoutMs)
   promise.then(v => { clearTimeout(timer); resolve(v) }, e => { clearTimeout(timer); reject(e) })
@@ -92,11 +97,8 @@ async function unregisterServiceWorker(timeoutMs = SW_UNREGISTER_TIMEOUT_MS): Pr
 
 function reregisterServiceWorker(): void {
   try {
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return
-    const sw = navigator.serviceWorker
-    if (sw && typeof sw.register === "function") {
-      void Promise.resolve(sw.register("/sw.js", { scope: "/", updateViaCache: "none" })).catch(() => undefined)
-    }
+    const sw = typeof navigator !== "undefined" && "serviceWorker" in navigator ? navigator.serviceWorker : undefined
+    if (sw && typeof sw.register === "function") void Promise.resolve(sw.register("/sw.js", { scope: "/", updateViaCache: "none" })).catch(() => undefined)
   } catch {}
 }
 
@@ -104,14 +106,8 @@ const clearPoll = () => { if (pollTimer !== undefined) { clearTimeout(pollTimer)
 const clearDeadline = () => { if (deadlineTimer !== undefined) { clearTimeout(deadlineTimer); deadlineTimer = undefined } }
 const abortFetch = () => { pollToken += 1; inFlightController?.abort(); inFlightController = null }
 const clearWatchdog = () => { cancelWatchdog(); cancelWatchdog = () => {} }
-
-function stopLoop(): void {
-  loopActive = false; deadlineStartedAt = null
-  clearPoll(); clearDeadline(); abortFetch()
-  removeLoopListeners(); removeLoopListeners = () => {}
-}
-
-function pauseLoop(): void {
+const stopLoop = () => { loopActive = false; deadlineStartedAt = null; clearPoll(); clearDeadline(); abortFetch(); removeLoopListeners(); removeLoopListeners = () => {} }
+const pauseLoop = () => {
   clearPoll(); abortFetch()
   if (deadlineStartedAt !== null) { remainingBudgetMs = Math.max(0, remainingBudgetMs - Math.max(0, Date.now() - deadlineStartedAt)); deadlineStartedAt = null }
   clearDeadline()
@@ -188,8 +184,12 @@ function retireOwner(owner: Owner, currentAttempt: number, invalidatePersisted: 
 async function retireOwners(currentAttempt: number, invalidatePersisted: boolean): Promise<void> {
   retiring = true
   if (invalidatePersisted) retiringSchema = true
-  while (isCurrentBusinessDocument() && [...owners].some(owner => !owner.retired || (retiringSchema && owner.retired !== "schema"))) {
-    await Promise.all([...owners].map(owner => retireOwner(owner, currentAttempt, retiringSchema)))
+  try {
+    while (isCurrentBusinessDocument() && [...owners].some(owner => !owner.retired || (retiringSchema && owner.retired !== "schema"))) {
+      await Promise.all([...owners].map(owner => retireOwner(owner, currentAttempt, retiringSchema)))
+    }
+  } finally {
+    if (!retiringSchema) retiring = false
   }
 }
 
@@ -287,7 +287,7 @@ businessSchemaLifecycle.subscribe(() => {
   const previous = lastPhase
   lastPhase = phase
   if (phase === "current" && previous !== "current") {
-    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; hiddenUpdateInFlight = false; manualReloadInFlight = false; lastAutoRecoveredMarker = null
+    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; lastAutoRecoveredMarker = null
     for (const owner of owners) if (!owner.registered) owners.delete(owner)
     clearWatchdog(); stopLoop()
   }
@@ -365,59 +365,91 @@ export function noteAvailableDocumentBuild(buildId: string): void {
   if (businessSchemaLifecycle.get().availableBuildId !== buildId) businessSchemaLifecycle.setState(state => ({ ...state, availableBuildId: buildId }))
 }
 
-export function maybeAutoUpdateHiddenDocument(): boolean {
+function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
   const state = businessSchemaLifecycle.get()
-  if (hiddenUpdateInFlight || state.phase !== "current" || !state.availableBuildId || state.availableBuildId === WEB_BUILD_ID || !canAutoUpdateHidden()) return false
+  if (autoUpdateInFlight || state.phase !== "current" || !state.availableBuildId || state.availableBuildId === WEB_BUILD_ID || !canAutoUpdateForMode(mode)) return false
   const buildId = state.availableBuildId, marker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION, buildId)
   if (readPreviousAttempt() === marker) return false
-  const startHref = window.location.href
-  const nextHref = businessUpdateUrl(startHref, BUSINESS_SCHEMA_VERSION, buildId)
+  const startHref = window.location.href, nextHref = businessUpdateUrl(startHref, BUSINESS_SCHEMA_VERSION, buildId)
   if (!nextHref || typeof window.location.replace !== "function") return false
-  hiddenUpdateInFlight = true
+  autoUpdateInFlight = true
   const currentAttempt = attempt
   void (async () => {
     let armed = false, cancelled = false, unregistered = false
-    const onCancelCheck = () => { if (!canAutoUpdateHidden()) cancelled = true }
+    const onCancelCheck = () => { if (!canAutoUpdateForMode(mode)) cancelled = true }
     const unsubBlocker = subscribeAutoReloadBlockerChanges(onCancelCheck)
-    const unsubVisibility = addListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", onCancelCheck)
+    const unsubMode = mode === "hidden"
+      ? addListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", onCancelCheck)
+      : mode === "unfocused" ? addListener(typeof window !== "undefined" ? window : undefined, "focus", onCancelCheck) : () => {}
     try {
       unregistered = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
-      if (cancelled || currentAttempt !== attempt || businessSchemaLifecycle.get().phase !== "current" || !canAutoUpdateHidden() || window.location.href !== startHref) {
-        if (unregistered) reregisterServiceWorker()
-        return
+      if (cancelled || currentAttempt !== attempt || businessSchemaLifecycle.get().phase !== "current" || !canAutoUpdateForMode(mode) || window.location.href !== startHref) {
+        if (unregistered) reregisterServiceWorker(); return
       }
       const previous = writeAttemptMarker(marker)
       try { window.location.replace(nextHref) } catch {
-        restoreAttemptMarker(marker, previous)
-        if (unregistered) reregisterServiceWorker()
-        return
+        restoreAttemptMarker(marker, previous); if (unregistered) reregisterServiceWorker(); return
       }
       armed = true
       armWatchdog(
-        () => { restoreAttemptMarker(marker, previous); hiddenUpdateInFlight = false; if (unregistered) reregisterServiceWorker() },
-        () => { hiddenUpdateInFlight = false; void retireOwners(currentAttempt, false).catch(() => undefined) },
+        () => { restoreAttemptMarker(marker, previous); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker() },
+        () => { autoUpdateInFlight = false; void retireOwners(currentAttempt, false).catch(() => undefined) },
       )
-    } finally {
-      unsubBlocker(); unsubVisibility()
-      if (!armed) hiddenUpdateInFlight = false
-    }
+    } finally { unsubBlocker(); unsubMode(); if (!armed) autoUpdateInFlight = false }
   })()
   return true
 }
 
-export function discoverDocumentUpdate(): Promise<void> {
+export const maybeAutoUpdateHiddenDocument = (): boolean => maybeAutoUpdateDocument("hidden")
+
+export function attachDocumentUpdateSignals(onFocusCheck: () => void): { scheduleUnfocusedUpdate: () => void; clearUnfocusedTimer: () => void; dispose: () => void } {
+  let disposed = false, blurredAt: number | null = isVisible() && !hasDocumentFocus() ? Date.now() : null, blurTimer: ReturnType<typeof setTimeout> | undefined
+  const clearUnfocusedTimer = () => { if (blurTimer !== undefined) { clearTimeout(blurTimer); blurTimer = undefined } }
+  const scheduleUnfocusedUpdate = () => {
+    if (disposed || !isVisible() || hasDocumentFocus()) return
+    blurredAt ??= Date.now()
+    const available = businessSchemaLifecycle.get().availableBuildId
+    if (!available || available === WEB_BUILD_ID) return
+    const remaining = Math.max(0, UNFOCUSED_AUTO_UPDATE_DELAY_MS - (Date.now() - blurredAt))
+    clearUnfocusedTimer()
+    if (remaining === 0) { maybeAutoUpdateDocument("unfocused"); return }
+    blurTimer = setTimeout(() => { blurTimer = undefined; if (!disposed && blurredAt !== null && !hasDocumentFocus()) maybeAutoUpdateDocument("unfocused") }, remaining)
+  }
+  const onFocus = () => { blurredAt = null; clearUnfocusedTimer(); onFocusCheck() }
+  const onBlur = () => { if (!disposed && isVisible()) { blurredAt = Date.now(); scheduleUnfocusedUpdate() } }
+  const onChunkError = (error: unknown) => { if (!disposed && isCurrentBusinessDocument() && isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true }) }
+  const unsubs = [
+    addListener(typeof window !== "undefined" ? window : undefined, "focus", onFocus),
+    addListener(typeof window !== "undefined" ? window : undefined, "blur", onBlur),
+    addListener(typeof window !== "undefined" ? window : undefined, "error", event => { const e = event as ErrorEvent; onChunkError(e.error ?? e) }),
+    addListener(typeof window !== "undefined" ? window : undefined, "unhandledrejection", event => { onChunkError((event as PromiseRejectionEvent).reason) }),
+  ]
+  return {
+    scheduleUnfocusedUpdate,
+    clearUnfocusedTimer: () => { blurredAt = null; clearUnfocusedTimer() },
+    dispose: () => { disposed = true; clearUnfocusedTimer(); for (const unsub of unsubs) unsub() },
+  }
+}
+
+export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean }): Promise<void> {
   if (!isCurrentBusinessDocument()) return Promise.resolve()
-  if (discoverInFlight) return discoverInFlight
-  const pending = (async () => {
-    const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS)
-    if (!live || !isCurrentBusinessDocument()) return
-    if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) { requestBusinessSchemaUpdate(live.schemaVersion); return }
-    if (live.schemaVersion === BUSINESS_SCHEMA_VERSION && live.buildId !== WEB_BUILD_ID) {
-      noteAvailableDocumentBuild(live.buildId); maybeAutoUpdateHiddenDocument()
-    }
-  })().finally(() => { if (discoverInFlight === pending) discoverInFlight = null })
-  discoverInFlight = pending
-  return pending
+  let pending = discoverInFlight
+  if (!pending) {
+    pending = (async () => {
+      const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS)
+      if (!live || !isCurrentBusinessDocument()) return null
+      if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) { requestBusinessSchemaUpdate(live.schemaVersion); return live }
+      if (live.schemaVersion === BUSINESS_SCHEMA_VERSION) {
+        if (live.buildId !== WEB_BUILD_ID) { noteAvailableDocumentBuild(live.buildId); maybeAutoUpdateDocument("hidden") }
+        else if (businessSchemaLifecycle.get().availableBuildId) businessSchemaLifecycle.setState(({ availableBuildId: _a, ...rest }) => rest)
+      }
+      return live
+    })().finally(() => { if (discoverInFlight === pending) discoverInFlight = null })
+    discoverInFlight = pending
+  }
+  return pending.then(live => {
+    if (options?.reloadIfClean && live && live.schemaVersion === BUSINESS_SCHEMA_VERSION && live.buildId !== WEB_BUILD_ID) maybeAutoUpdateDocument("foreground")
+  })
 }
 
 export async function reloadForLatestDocument(): Promise<void> {
@@ -434,10 +466,7 @@ export async function reloadForLatestDocument(): Promise<void> {
       if (!isCurrentBusinessDocument() || window.location.href !== startHref) { if (unregistered) reregisterServiceWorker(); return }
       const marker = businessUpdateMarker(live.schemaVersion, live.buildId), previous = writeAttemptMarker(marker), currentAttempt = attempt
       try { window.location.replace(nextHref) } catch {
-        restoreAttemptMarker(marker, previous)
-        if (unregistered) reregisterServiceWorker()
-        window.location.reload?.()
-        return
+        restoreAttemptMarker(marker, previous); if (unregistered) reregisterServiceWorker(); window.location.reload?.(); return
       }
       armWatchdog(
         () => { restoreAttemptMarker(marker, previous); if (unregistered) reregisterServiceWorker() },

@@ -1,7 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render, waitFor } from "@/test/react-dom-harness"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { UserBarExtensionSlot } from "../user-bar/user-bar-extension-slot"
+import { installInboxOutsideDismissGuard } from "@/hooks/community/use-inbox-outside-dismiss"
+import {
+  businessSchemaLifecycle,
+  registerAutoReloadBlocker,
+  registerAutoReloadCleanlinessProbe,
+} from "@/lib/business-schema-lifecycle"
+import { WEB_BUILD_ID } from "@/lib/web-build"
 
 afterEach(() => {
+  businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+  sessionStorage.clear()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.doUnmock("./community-inbox-popover")
   vi.doUnmock("./inbox-deck-placeholders")
   vi.resetModules()
@@ -87,5 +100,86 @@ describe("community-inbox-popover-lazy", () => {
     expect(view.container.querySelector('[data-slot="inbox-work-thread-card-skeleton"]')).not.toBeNull()
     expect(view.container.textContent).not.toContain("Loading")
     view.unmount()
+  })
+
+  it("frames LazyInboxPopover failure with pointer-events-auto inside UserBarExtensionSlot so Reload/Try again clicks are not dismissed by outside-dismiss guard", async () => {
+    const replace = vi.fn()
+    const baseWindow = window
+    vi.stubGlobal("window", new Proxy(baseWindow, {
+      get(target, key) {
+        if (key === "location") return { href: "https://alook.test/c/me", origin: "https://alook.test", replace, reload: vi.fn() }
+        return Reflect.get(target, key, target)
+      },
+    }))
+    vi.stubGlobal("navigator", { onLine: true })
+    let version = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-inbox-next" }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(version), {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    })))
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => true)
+
+    try {
+      vi.resetModules()
+      vi.doMock("./community-inbox-popover", () => Promise.reject(
+        Object.assign(new Error("Loading chunk inbox failed"), { name: "ChunkLoadError" }),
+      ))
+      const { LazyInboxPopover } = await import("./community-inbox-popover-lazy")
+      const onDismiss = vi.fn()
+      const removeOutsideGuard = installInboxOutsideDismissGuard(document, onDismiss)
+      const renderInbox = () => render(
+        <UserBarExtensionSlot
+          active="inbox"
+          presentation="popup"
+          interactive={false}
+          onDismiss={onDismiss}
+          inbox={
+            <LazyInboxPopover
+              loadControl={{ dismiss: onDismiss }}
+              unreads={[]}
+              unreadDms={[]}
+              mentions={[]}
+              marked={[]}
+              hasProjectedUnreads
+              hasProjectedMentions={false}
+              onOpenThread={vi.fn()}
+            />
+          }
+        />,
+      )
+
+      try {
+        const view = renderInbox()
+
+        const reloadButton = await screen.findByRole("button", { name: "Reload" })
+        const statusCard = view.container.querySelector('[data-slot="inbox-load-status"]')
+        expect(statusCard).not.toBeNull()
+        expect(statusCard?.className).toContain("pointer-events-auto")
+        expect(screen.getByRole("alert")).toHaveTextContent("A newer version is available.")
+
+        fireEvent.pointerDown(reloadButton)
+        fireEvent.click(reloadButton)
+        expect(onDismiss).not.toHaveBeenCalled()
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+        view.unmount()
+
+        // Same-build transient error still renders clickable framed Try again
+        businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+        version = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
+        const view2 = renderInbox()
+        const retryButton = await screen.findByRole("button", { name: "Try again" })
+        expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load Inbox.")
+        fireEvent.pointerDown(retryButton)
+        fireEvent.click(retryButton)
+        expect(onDismiss).not.toHaveBeenCalled()
+        view2.unmount()
+      } finally {
+        removeOutsideGuard()
+      }
+    } finally {
+      removeBlocker()
+      removeProbe()
+    }
   })
 })

@@ -4,6 +4,7 @@ import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ReactNo
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
 import {
+  attachDocumentUpdateSignals,
   businessSchemaLifecycle,
   discoverDocumentUpdate,
   maybeAutoUpdateHiddenDocument,
@@ -95,8 +96,12 @@ export function ServiceWorkerRegistration() {
     const check = () => {
       if (disposed) return
       ensureRegistered()
-      if (document.visibilityState !== "hidden" && isCurrentBusinessDocument()) void discoverDocumentUpdate()
+      if (document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
+        void discoverDocumentUpdate().then(() => { signals.scheduleUnfocusedUpdate() })
+      }
     }
+
+    const signals = attachDocumentUpdateSignals(check)
 
     const clearPeriodicCheck = () => {
       if (periodicTimer !== undefined) {
@@ -114,17 +119,21 @@ export function ServiceWorkerRegistration() {
     const onVisibilityChange = () => {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
+        signals.clearUnfocusedTimer()
         maybeAutoUpdateHiddenDocument()
         return
       }
+      if (typeof document.hasFocus !== "function" || document.hasFocus()) signals.clearUnfocusedTimer()
       check()
     }
 
     window.addEventListener("online", check)
-    window.addEventListener("focus", check)
     window.addEventListener("pageshow", check)
     document.addEventListener("visibilitychange", onVisibilityChange)
-    const unlisten = listenNativeWindowLifecycle({ resumed: check, suspended: () => {} })
+    const unlisten = listenNativeWindowLifecycle({
+      resumed: check,
+      suspended: () => { maybeAutoUpdateHiddenDocument() },
+    })
     syncPeriodicCheck()
 
     let onWindowLoad: (() => void) | undefined
@@ -143,8 +152,8 @@ export function ServiceWorkerRegistration() {
       disposed = true
       if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
+      signals.dispose()
       window.removeEventListener("online", check)
-      window.removeEventListener("focus", check)
       window.removeEventListener("pageshow", check)
       document.removeEventListener("visibilitychange", onVisibilityChange)
       unlisten()

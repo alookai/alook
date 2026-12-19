@@ -618,4 +618,59 @@ describe("Community lazy chunk transient rejection recovery", () => {
     composerView.unmount()
     queryClient.clear()
   })
+
+  it("routes dirty-doc LazyWorkTurnBlocks and LazyBotTriggerRequestCard stale-build ChunkLoadError through LazyFeedback Reload instead of dead Try again", async () => {
+    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared")
+    const {
+      businessSchemaLifecycle,
+      registerAutoReloadBlocker,
+      registerAutoReloadCleanlinessProbe,
+    } = await import("@/lib/business-schema-lifecycle")
+    const replace = vi.fn()
+    const baseWindow = window
+    vi.stubGlobal("window", new Proxy(baseWindow, {
+      get(target, key) {
+        if (key === "location") return { href: "https://alook.test/c/me", origin: "https://alook.test", replace, reload: vi.fn() }
+        return Reflect.get(target, key, target)
+      },
+    }))
+    vi.stubGlobal("navigator", { onLine: true })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "build-rich-blocks-next",
+    }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } })))
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => true)
+
+    try {
+      vi.doMock("./message-rich-blocks-bundle", () => Promise.reject(
+        Object.assign(new Error("Loading chunk rich-blocks failed"), { name: "ChunkLoadError" }),
+      ))
+      const { LazyWorkTurnBlocks, LazyBotTriggerRequestCard } = await import("./message-rich-blocks-lazy")
+
+      const view = render(
+        <>
+          <LazyWorkTurnBlocks messageId="msg_work_stale" blocks={[]} />
+          <LazyBotTriggerRequestCard request={{ requestId: "req_stale" } as never} messageId="msg_trigger_stale" />
+        </>,
+      )
+
+      const reloadButtons = await screen.findAllByRole("button", { name: "Reload" })
+      expect(reloadButtons).toHaveLength(2)
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      expect(replace).not.toHaveBeenCalled()
+
+      fireEvent.click(reloadButtons[0]!)
+      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+      expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-rich-blocks-next`)
+      view.unmount()
+    } finally {
+      removeBlocker()
+      removeProbe()
+      businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+      vi.unstubAllGlobals()
+    }
+  })
 })
