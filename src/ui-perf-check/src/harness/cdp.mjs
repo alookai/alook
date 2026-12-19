@@ -100,12 +100,13 @@ export async function drainPerfBuffers(page) {
 
 export async function runSingleCdpTrace(cdp, page, scenario, fn, options = {}) {
   const { traceOptions = null, settleFrameCount = 3 } = options
-  const events = []
-  const onData = ({ value }) => { if (Array.isArray(value)) events.push(...value) }
-  cdp.on('Tracing.dataCollected', onData)
+  await settleFrames(page, settleFrameCount)
   await resetPerfBuffers(page)
 
   const totalDomNodes = await page.evaluate(() => document.getElementsByTagName('*').length)
+  const events = []
+  const onData = ({ value }) => { if (Array.isArray(value)) events.push(...value) }
+  cdp.on('Tracing.dataCollected', onData)
   await cdp.send('Tracing.start', {
     traceConfig: {
       includedCategories: [
@@ -157,7 +158,6 @@ export async function withCdpTrace(cdp, page, scenario, fn, options = {}) {
   let lastResult = first.result
   for (let retry = 0; retry < 2; retry++) {
     if (typeof beforeRetry === 'function') await beforeRetry()
-    await settleFrames(page, settleFrameCount)
     const next = await runSingleCdpTrace(cdp, page, scenario, fn, singleOpts)
     lastResult = next.result
     samples.push(next.analysis)

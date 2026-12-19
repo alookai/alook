@@ -261,6 +261,7 @@ export async function runChannelInteractionProbes({
       coveredSurfaces.add('thread_split_panel')
       await page.locator(triggerSel).click()
       await page.locator('[data-testid="community-thread-split-panel"]').waitFor({ state: 'visible', timeout: 10000 })
+      await settleFrames(page, 3)
       await page.locator(closeSel).click()
       await page.locator('[data-testid="community-thread-split-panel"]').waitFor({ state: 'hidden', timeout: 10000 })
 
