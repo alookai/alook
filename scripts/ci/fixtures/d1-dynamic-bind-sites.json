@@ -198,9 +198,6 @@
     "key": "src/shared/src/db/queries/community/batch-forum-reads.ts:batchReadForumThreadIncludes:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/batch-forum-reads.ts:batchReadForumThreadIncludes:inArray:2"
-  },
-  {
     "key": "src/shared/src/db/queries/community/batch-reads.ts:batchEnrichChannelMessages:inArray:1"
   },
   {
@@ -274,12 +271,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:7"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchListSidebarThreadsForParents:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchListSidebarThreadsForParents:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchReadSidebarHydration:inArray:1"
@@ -438,6 +429,9 @@
     "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:userMatcher:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel-posters.ts:listChannelRelationMembers:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel-posters.ts:listReadableServerChannelMemberUserIds:inArray:1"
   },
   {
@@ -498,9 +492,6 @@
     "key": "src/shared/src/db/queries/community/channel.ts:listChannelMembershipsForUserInChannels:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/channel.ts:listChannelPermissionOverrides:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/channel.ts:listChildChannelsByParentMessageIds:inArray:1"
   },
   {
@@ -528,31 +519,19 @@
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:4"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:notInArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:inArray:2"
+    "key": "src/shared/src/db/queries/community/delete-media.ts:prepareImpactedHumanGuards:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:inArray:3"
+    "key": "src/shared/src/db/queries/community/delete-media.ts:prepareImpactedHumanGuards:inArray:2"
   },
   {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:inArray:4"
+    "key": "src/shared/src/db/queries/community/delete-media.ts:prepareImpactedHumanGuards:inArray:3"
   },
   {
-    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:notInArray:1"
+    "key": "src/shared/src/db/queries/community/delete-media.ts:prepareImpactedHumanGuards:notInArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/dm.ts:dmChannelQuery:inArray:1"
@@ -972,19 +951,19 @@
     "key": "src/shared/src/db/queries/community/thread-pin.ts:buildDeleteChannelPinsForUsersInChannelsStatement:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/thread.ts:buildParticipatingSidebarThreadQueries:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/thread.ts:buildParticipatingSidebarThreadQueries:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/thread.ts:buildRankedThreadParticipantsQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/thread.ts:countUnarchivedForumPosts:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/thread.ts:listParticipantsForChannels:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/thread.ts:listParticipantsForChannels:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/thread.ts:listParticipatingForumThreads:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/thread.ts:listParticipatingForumThreads:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/thread.ts:listParticipatingThreadIds:inArray:1"

@@ -8,27 +8,13 @@ import {
   SCROLL_BENCH_SERVER_ID,
   SCROLL_BENCH_TAIL_DRIFT_WARN_THRESHOLD,
 } from './constants.mjs'
+import { parseCookiesForContext } from '../route-bench/auth.mjs'
 import { normalizeCdpPerfMetrics } from './frame-metrics.mjs'
+
+export { parseCookiesForContext }
 
 const SCROLL_TO_BOTTOM_ARIA_RE = /^Scroll to bottom,\s*([\d,]+)\s+more below$/i
 const JUMP_TO_PRESENT_ARIA_RE = /^Jump to present/i
-
-export function parseCookiesForContext(cookie, baseUrl) {
-  if (!cookie) return []
-  const isHttps = new URL(baseUrl).protocol === 'https:'
-  return cookie.split(';').map(part => {
-    const idx = part.indexOf('=')
-    if (idx < 1) throw new Error('Invalid static-session cookie')
-    const name = part.slice(0, idx).trim()
-    const value = part.slice(idx + 1).trim()
-    return {
-      name,
-      value,
-      url: baseUrl,
-      ...(isHttps || name.startsWith('__Secure-') ? { secure: true } : {}),
-    }
-  })
-}
 
 export function readScrollControlStateInPage({ channelId }) {
   const isVisible = (el) => {

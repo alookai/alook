@@ -93,6 +93,66 @@ function summarizeRequestContent(spec: BotTriggerStoredSpec): string {
   }
 }
 
+function assertTriggerProposalCompatible(
+  meta: (typeof BOT_WEBHOOK_PROVIDER_META)[keyof typeof BOT_WEBHOOK_PROVIDER_META],
+  input: {
+    payloadFilter?: unknown
+    coalesce?: unknown
+    accessPolicy?: unknown
+    allowedSenders?: unknown
+    requireMentionInGroups?: unknown
+    requireSecret?: boolean
+  },
+) {
+  if (meta.category === "im" && (input.payloadFilter != null || input.coalesce != null)) {
+    throw new BotTriggerRequestError(
+      "INVALID_PROPOSAL",
+      "Payload filters and coalescing are only supported on webhook triggers",
+      400,
+      { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
+    )
+  }
+  if (
+    meta.category !== "im"
+    && (
+      input.accessPolicy !== undefined
+      || input.allowedSenders !== undefined
+      || input.requireMentionInGroups !== undefined
+    )
+  ) {
+    throw new BotTriggerRequestError(
+      "INVALID_PROPOSAL",
+      "IM access settings are only supported on IM triggers",
+      400,
+      {
+        field:
+          input.accessPolicy !== undefined
+            ? "accessPolicy"
+            : input.allowedSenders !== undefined
+              ? "allowedSenders"
+              : "requireMentionInGroups",
+      },
+    )
+  }
+  if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
+    throw new BotTriggerRequestError(
+      "INVALID_PROPOSAL",
+      `${meta.label} webhooks require a signing secret`,
+      400,
+      { field: "requireSecret" },
+    )
+  }
+}
+
+function liveMessageExists(db: Database, messageId: string) {
+  return exists(
+    db
+      .select({ id: communityMessage.id })
+      .from(communityMessage)
+      .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt))),
+  )
+}
+
 export async function submitBotTriggerRequest(
   db: Database,
   ownerId: string,
@@ -108,44 +168,7 @@ export async function submitBotTriggerRequest(
 
   if (input.action === "create") {
     const meta = BOT_WEBHOOK_PROVIDER_META[input.provider]
-    if (meta.category === "im" && (input.payloadFilter != null || input.coalesce != null)) {
-      throw new BotTriggerRequestError(
-        "INVALID_PROPOSAL",
-        "Payload filters and coalescing are only supported on webhook triggers",
-        400,
-        { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
-      )
-    }
-    if (
-      meta.category !== "im"
-      && (
-        input.accessPolicy !== undefined
-        || input.allowedSenders !== undefined
-        || input.requireMentionInGroups !== undefined
-      )
-    ) {
-      throw new BotTriggerRequestError(
-        "INVALID_PROPOSAL",
-        "IM access settings are only supported on IM triggers",
-        400,
-        {
-          field:
-            input.accessPolicy !== undefined
-              ? "accessPolicy"
-              : input.allowedSenders !== undefined
-                ? "allowedSenders"
-                : "requireMentionInGroups",
-        },
-      )
-    }
-    if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
-      throw new BotTriggerRequestError(
-        "INVALID_PROPOSAL",
-        `${meta.label} webhooks require a signing secret`,
-        400,
-        { field: "requireSecret" },
-      )
-    }
+    assertTriggerProposalCompatible(meta, input)
     const { webhooks } = await listBotWebhooks(db, ownerId, requesterId)
     if (webhooks.length >= BOT_WEBHOOK_MAX_PER_BOT) {
       throw new BotTriggerRequestError(
@@ -189,44 +212,7 @@ export async function submitBotTriggerRequest(
     const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
 
     if (input.action === "update") {
-      if (meta.category === "im" && (input.payloadFilter != null || input.coalesce != null)) {
-        throw new BotTriggerRequestError(
-          "INVALID_PROPOSAL",
-          "Payload filters and coalescing are only supported on webhook triggers",
-          400,
-          { field: input.payloadFilter != null ? "payloadFilter" : "coalesce" },
-        )
-      }
-      if (
-        meta.category !== "im"
-        && (
-          input.accessPolicy !== undefined
-          || input.allowedSenders !== undefined
-          || input.requireMentionInGroups !== undefined
-        )
-      ) {
-        throw new BotTriggerRequestError(
-          "INVALID_PROPOSAL",
-          "IM access settings are only supported on IM triggers",
-          400,
-          {
-            field:
-              input.accessPolicy !== undefined
-                ? "accessPolicy"
-                : input.allowedSenders !== undefined
-                  ? "allowedSenders"
-                  : "requireMentionInGroups",
-          },
-        )
-      }
-      if (meta.category === "webhook" && meta.secretMode !== "optional" && input.requireSecret === false) {
-        throw new BotTriggerRequestError(
-          "INVALID_PROPOSAL",
-          `${meta.label} webhooks require a signing secret`,
-          400,
-          { field: "requireSecret" },
-        )
-      }
+      assertTriggerProposalCompatible(meta, input)
       spec = {
         action: "update",
         provider: target.provider,
@@ -337,9 +323,6 @@ export async function declineBotTriggerRequest(
   assertValidBotTriggerTransition("pending", "declined")
 
   const now = new Date().toISOString()
-  const liveMessage = exists(
-    db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))),
-  )
   const changed = await db
     .update(requests)
     .set({ status: "declined", resolvedAt: now })
@@ -348,7 +331,7 @@ export async function declineBotTriggerRequest(
       eq(requests.ownerId, ownerId),
       eq(requests.status, "pending"),
       isNull(requests.decisionNonce),
-      liveMessage,
+      liveMessageExists(db, row.messageId),
     ))
     .returning({ id: requests.id })
 
@@ -381,9 +364,6 @@ export async function claimBotTriggerRequestForApproval(
   const validRequester = exists(
     db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))),
   )
-  const liveMessage = exists(
-    db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))),
-  )
 
   const claimed = await db
     .update(requests)
@@ -395,7 +375,7 @@ export async function claimBotTriggerRequestForApproval(
       isNull(requests.decisionNonce),
       validOwner,
       validRequester,
-      liveMessage,
+      liveMessageExists(db, row.messageId),
     ))
     .returning({ id: requests.id })
 

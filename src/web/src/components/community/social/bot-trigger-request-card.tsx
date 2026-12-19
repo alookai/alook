@@ -19,6 +19,7 @@ import {
   DisclosureToggle,
   ExternalSecretSaveForm,
   ImPairingCodeWell,
+  ImProviderCredentialFields,
   MonoInputField,
   SetupStepsList,
   TriggerProposalFilterDetails,
@@ -365,8 +366,6 @@ export function BotTriggerRequestCard({
   const [feishuAppSecret, setFeishuAppSecret] = useState("")
   const [feishuVerificationToken, setFeishuVerificationToken] = useState("")
   const [feishuEncryptKey, setFeishuEncryptKey] = useState("")
-  const [setupStepsOpen, setSetupStepsOpen] = useState(false)
-  const [feishuSecurityOpen, setFeishuSecurityOpen] = useState(false)
 
   const [postExternalSecret, setPostExternalSecret] = useState("")
   const [postExternalSecretSaved, setPostExternalSecretSaved] = useState(false)
@@ -655,146 +654,33 @@ export function BotTriggerRequestCard({
 
       {showSecretInputs ? (
         <div className="space-y-3 border-t border-border/60 pt-3">
-          {effectiveRequest.provider === "telegram" ? (
-            <>
-              <MonoInputField
-                id={`${idPrefix}-tg-token`}
-                label={isUpdateCredentials ? "New Bot Token" : "Bot Token"}
-                testId={tid.botTriggerBotTokenInput}
-                value={botToken}
-                onChange={setBotToken}
-                placeholder="123456789:AA..."
-                required={!isUpdateCredentials}
-                disabled={decide.isPending}
-                compact
-              />
-              <div className="flex flex-col gap-1.5">
-                <DisclosureToggle
-                  open={setupStepsOpen}
-                  onToggle={() => setSetupStepsOpen((open) => !open)}
-                  label="How to get a Telegram Bot Token"
-                  compact
-                />
-                {setupStepsOpen ? <SetupStepsList label="Telegram" steps={meta.setupSteps} boxed /> : null}
-              </div>
-            </>
-          ) : isFeishuFamilyProvider(effectiveRequest.provider) ? (
-            <>
-              <MonoInputField
-                id={`${idPrefix}-feishu-appid`}
-                label={isUpdateCredentials ? "App ID (optional)" : "App ID"}
-                testId={tid.botTriggerFeishuAppIdInput}
-                type="text"
-                autoComplete="off"
-                value={feishuAppId}
-                onChange={setFeishuAppId}
-                placeholder="cli_a1b2c3d4e5f6"
-                required={!isUpdateCredentials}
-                disabled={decide.isPending}
-                compact
-              />
-              <MonoInputField
-                id={`${idPrefix}-feishu-secret`}
-                label={isUpdateCredentials ? "New App Secret (optional)" : "App Secret"}
-                testId={tid.botTriggerFeishuAppSecretInput}
-                value={feishuAppSecret}
-                onChange={setFeishuAppSecret}
-                placeholder={meta.secretPlaceholder}
-                required={!isUpdateCredentials}
-                disabled={decide.isPending}
-                compact
-              />
-              <div className="flex flex-col gap-1.5">
-                <DisclosureToggle
-                  open={feishuSecurityOpen}
-                  onToggle={() => setFeishuSecurityOpen((open) => !open)}
-                  label="Event verification & encryption (optional)"
-                  compact
-                />
-                {feishuSecurityOpen ? (
-                  <div className="space-y-2.5 pt-1">
-                    <MonoInputField
-                      id={`${idPrefix}-feishu-verify`}
-                      label="Verification Token"
-                      testId={tid.botTriggerFeishuVerificationTokenInput}
-                      value={feishuVerificationToken}
-                      onChange={setFeishuVerificationToken}
-                      placeholder="Optional Verification Token"
-                      disabled={decide.isPending}
-                      compact
-                    />
-                    <MonoInputField
-                      id={`${idPrefix}-feishu-encrypt`}
-                      label="Encrypt Key"
-                      testId={tid.botTriggerFeishuEncryptKeyInput}
-                      value={feishuEncryptKey}
-                      onChange={setFeishuEncryptKey}
-                      placeholder="Optional Encrypt Key"
-                      disabled={decide.isPending}
-                      compact
-                    />
-                  </div>
-                ) : null}
-              </div>
-              {!isUpdateCredentials ? (
-                <div className="space-y-1.5">
-                  <p className="text-xs leading-5 text-muted-foreground">
-                    Next: Alook creates an Event Callback URL for {meta.label} Open Platform.
-                  </p>
-                  <DisclosureToggle
-                    open={setupStepsOpen}
-                    onToggle={() => setSetupStepsOpen((open) => !open)}
-                    label={`How to get a ${meta.label} App ID & Secret`}
-                    compact
-                  />
-                  {setupStepsOpen ? <SetupStepsList label={meta.label} steps={meta.setupSteps} boxed /> : null}
-                </div>
-              ) : null}
-            </>
-          ) : effectiveRequest.provider === "slack" ? (
-            <>
-              <MonoInputField
-                id={`${idPrefix}-slack-signing`}
-                label={isUpdateCredentials ? "New Signing Secret (optional)" : "Signing Secret"}
-                testId={tid.botTriggerSigningSecretInput}
-                value={signingSecret}
-                onChange={setSigningSecret}
-                maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-                placeholder={meta.secretPlaceholder}
-                required={!isUpdateCredentials}
-                disabled={decide.isPending}
-                compact
-              />
-              <MonoInputField
-                id={`${idPrefix}-slack-token`}
-                label={
-                  isUpdateCredentials
-                    ? "New Bot Token (xoxb-..., optional)"
-                    : "Bot User OAuth Token (xoxb-...)"
-                }
-                testId={tid.botTriggerBotTokenInput}
-                value={botToken}
-                onChange={setBotToken}
-                placeholder="xoxb-..."
-                required={!isUpdateCredentials}
-                disabled={decide.isPending}
-                compact
-              />
-              {!isUpdateCredentials ? (
-                <div className="space-y-1.5">
-                  <p className="text-xs leading-5 text-muted-foreground">
-                    Next: Alook creates an Event Request URL for Slack Event Subscriptions.
-                  </p>
-                  <DisclosureToggle
-                    open={setupStepsOpen}
-                    onToggle={() => setSetupStepsOpen((open) => !open)}
-                    label="How to get a Slack Signing Secret & Bot Token"
-                    compact
-                  />
-                  {setupStepsOpen ? <SetupStepsList label="Slack" steps={meta.setupSteps} boxed /> : null}
-                </div>
-              ) : null}
-            </>
+          {effectiveRequest.provider === "telegram" ||
+          isFeishuFamilyProvider(effectiveRequest.provider) ||
+          effectiveRequest.provider === "slack" ? (
+            <ImProviderCredentialFields
+              provider={effectiveRequest.provider}
+              mode="card"
+              isEdit={isUpdateCredentials}
+              disabled={decide.isPending}
+              idPrefix={idPrefix}
+              testIds={{
+                botToken: tid.botTriggerBotTokenInput,
+                signingSecret: tid.botTriggerSigningSecretInput,
+                feishuAppId: tid.botTriggerFeishuAppIdInput,
+                feishuAppSecret: tid.botTriggerFeishuAppSecretInput,
+                feishuVerificationToken: tid.botTriggerFeishuVerificationTokenInput,
+                feishuEncryptKey: tid.botTriggerFeishuEncryptKeyInput,
+              }}
+              values={{ botToken, signingSecret, feishuAppId, feishuAppSecret, feishuVerificationToken, feishuEncryptKey }}
+              onChange={(field, value) => ({
+                botToken: setBotToken,
+                signingSecret: setSigningSecret,
+                feishuAppId: setFeishuAppId,
+                feishuAppSecret: setFeishuAppSecret,
+                feishuVerificationToken: setFeishuVerificationToken,
+                feishuEncryptKey: setFeishuEncryptKey,
+              }[field](value))}
+            />
           ) : (
             <>
               <MonoInputField

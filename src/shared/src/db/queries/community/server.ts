@@ -365,6 +365,23 @@ function unreadRailMentionWhere(userId: string) {
   );
 }
 
+const USER_SERVER_SUMMARY_COLUMNS = {
+  id: communityServer.id,
+  name: communityServer.name,
+  discriminator: communityServer.discriminator,
+  description: communityServer.description,
+  icon: communityServer.icon,
+  official: communityServer.official,
+  ownerId: communityServer.ownerId,
+  invitePolicy: communityServer.invitePolicy,
+  privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
+  defaultNotificationLevel: communityServer.defaultNotificationLevel,
+  theme: communityServer.theme,
+  createdAt: communityServer.createdAt,
+  role: communityServerMember.role,
+  memberId: sql<string>`${communityServerMember.id}`.as("member_id"),
+};
+
 export async function listUserServers(db: Database, userId: string) {
   // Subquery: unread mention count for this viewer, grouped by server.
   // Only kind='mention' counts toward the rail badge — replies live in the
@@ -392,20 +409,7 @@ export async function listUserServers(db: Database, userId: string) {
 
   const serversQuery = db
     .select({
-      id: communityServer.id,
-      name: communityServer.name,
-      discriminator: communityServer.discriminator,
-      description: communityServer.description,
-      icon: communityServer.icon,
-      official: communityServer.official,
-      ownerId: communityServer.ownerId,
-      invitePolicy: communityServer.invitePolicy,
-      privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
-      defaultNotificationLevel: communityServer.defaultNotificationLevel,
-      theme: communityServer.theme,
-      createdAt: communityServer.createdAt,
-      role: communityServerMember.role,
-      memberId: sql<string>`${communityServerMember.id}`.as("member_id"),
+      ...USER_SERVER_SUMMARY_COLUMNS,
       // COALESCE has no ORM operator in this Drizzle version — the LEFT JOIN
       // yields NULL for servers with zero unread mentions. Wrap the aggregate
       // column with a narrow `sql` cast so the client always receives a
@@ -436,28 +440,27 @@ export async function listUserServers(db: Database, userId: string) {
   );
 }
 
+export function buildUserServerSummariesQuery(db: Database, userId: string) {
+  return db
+    .select(USER_SERVER_SUMMARY_COLUMNS)
+    .from(communityServer)
+    .innerJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, communityServer.id),
+        eq(communityServerMember.userId, userId),
+      ),
+    )
+    .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id));
+}
+
 export function buildUserServerSummariesByIdsQuery(
   db: Database,
   userId: string,
   uniqueIds: readonly string[],
 ) {
   return db
-    .select({
-      id: communityServer.id,
-      name: communityServer.name,
-      discriminator: communityServer.discriminator,
-      description: communityServer.description,
-      icon: communityServer.icon,
-      official: communityServer.official,
-      ownerId: communityServer.ownerId,
-      invitePolicy: communityServer.invitePolicy,
-      privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
-      defaultNotificationLevel: communityServer.defaultNotificationLevel,
-      theme: communityServer.theme,
-      createdAt: communityServer.createdAt,
-      role: communityServerMember.role,
-      memberId: sql<string>`${communityServerMember.id}`.as("member_id"),
-    })
+    .select(USER_SERVER_SUMMARY_COLUMNS)
     .from(communityServer)
     .innerJoin(
       communityServerMember,

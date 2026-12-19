@@ -1,4 +1,4 @@
-import { aliasedTable, and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { aliasedTable, and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
@@ -27,6 +27,7 @@ import {
   buildServerRailSnapshotStatements,
   projectServerRailSnapshot,
 } from "./server-rail";
+import { buildUserServerSummariesQuery } from "./server";
 
 const refAccessMember = aliasedTable(communityChannelMember, "ref_access_member");
 const refPermMember = aliasedTable(communityChannelMember, "ref_perm_member");
@@ -138,34 +139,7 @@ export async function batchResolveRefContainersAndTopLevelChannels(
 
   if (hasServerLookups) {
     serversIdx = statements.length;
-    statements.push(
-      db
-        .select({
-          id: communityServer.id,
-          name: communityServer.name,
-          discriminator: communityServer.discriminator,
-          description: communityServer.description,
-          icon: communityServer.icon,
-          official: communityServer.official,
-          ownerId: communityServer.ownerId,
-          invitePolicy: communityServer.invitePolicy,
-          privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
-          defaultNotificationLevel: communityServer.defaultNotificationLevel,
-          theme: communityServer.theme,
-          createdAt: communityServer.createdAt,
-          role: communityServerMember.role,
-          memberId: sql<string>`${communityServerMember.id}`.as("member_id"),
-        })
-        .from(communityServer)
-        .innerJoin(
-          communityServerMember,
-          and(
-            eq(communityServerMember.serverId, communityServer.id),
-            eq(communityServerMember.userId, input.viewerId),
-          ),
-        )
-        .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id)),
-    );
+    statements.push(buildUserServerSummariesQuery(db, input.viewerId));
 
     const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(
       db,

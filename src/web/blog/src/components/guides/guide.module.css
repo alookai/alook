@@ -30,23 +30,14 @@
 .stage [data-demo-frame] { position: absolute; inset: 0; padding: 0; visibility: hidden; opacity: 0; display: flex; flex-direction: column; justify-content: center; }
 .stage [data-demo-frame]:first-child { visibility: visible; opacity: 1; }
 .mock { max-width: 460px; width: 100%; margin: 0 auto; background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; font-size: 14px; line-height: 1.5; }
-.mockTitle { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; margin-bottom: 16px; }
-.mockSub { color: var(--muted-foreground); font-size: 13px; margin-bottom: 16px; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; }
-.fieldValue { display: inline-flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid var(--input); border-radius: var(--radius-md); padding: 6px 8px; min-width: 52%; font-size: 13px; }
-.mockButton { background: var(--primary); color: var(--primary-foreground); border-radius: var(--radius-md); display: block; text-align: center; padding: 8px 16px; margin-top: 16px; }
-.mockInput { border: 1px solid var(--input); padding: 8px; border-radius: var(--radius-md); color: var(--muted-foreground); }
-.mockFooter { display: flex; justify-content: flex-end; align-items: center; gap: 16px; margin-top: 16px; }
-.mockFooter .mockButton { margin: 0; }
 .online { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-size: 12px; }
 .online svg { color: var(--status-online); }
 .botRow { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
 .botRow + .botRow { border-top: 1px solid var(--border); }
-.botIcon { height: 32px; width: 32px; border-radius: var(--radius-md); background: var(--muted); display: grid; place-items: center; flex: 0 0 auto; }
 .botRow small { display: block; color: var(--muted-foreground); font-size: 12px; }
 .demoCaption { position: absolute; top: -48px; right: 12px; z-index: 1; }
 .controls { display: flex; flex-shrink: 0; gap: 4px; }
-.staticDemo { margin-top: 24px; padding: 32px; background: var(--muted); border-radius: var(--radius-lg); }
 .invite { display: grid; gap: 16px; }
 .invite p { font-size: 14px; }
 .inviteUrl { font-family: var(--font-mono); overflow-wrap: anywhere; font-size: 12px; background: var(--muted); padding: 12px; border-radius: var(--radius-sm); }
@@ -75,14 +66,10 @@
 
   .mock { padding: 16px; }
   .field { gap: 8px; font-size: 13px; }
-  .fieldValue { min-width: 0; max-width: 65%; font-size: 12px; }
-  .staticDemo { padding: 24px 16px; }
   .controls { gap: 0; }
   .controls button span { display: none; }
   .actions { gap: 16px; }
 }
-
-.mockOutline { border: 1px solid var(--border); border-radius: var(--radius-md); text-align: center; padding: 8px 16px; margin-top: 16px; }
 
 .pointer { position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; filter: drop-shadow(0 2px 2px #0003); transform-origin: 0 0; }
 .textCaret { display: inline-block; height: 1em; border-left: 2px solid var(--foreground); vertical-align: -0.15em; }

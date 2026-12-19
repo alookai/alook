@@ -1,10 +1,9 @@
 "use client"
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { Mac, CdPlayer, Cassette, FlipPhone } from "@/components/brand/retro-objects"
-import { HomepageFaqList } from "@/components/home/homepage-faq"
 import { ArrowRight, Inbox, Mail, Settings, Users, X } from "@/components/icons/lucide";
 import { SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
@@ -55,7 +54,6 @@ import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import tn from "@/components/brand/technostalgia-community"
 import { useTheme } from "next-themes"
-import { PaperStickerSpecimen } from "./paper-sticker-specimen"
 import { BlogReadingSpecimen } from "./blog-reading-specimen"
 import { AppComponents, FeatureMessages, WorkTurnBlocksSpecimen } from "./app-components"
 import { AppSettingsSpecimens } from "./app-settings"
@@ -63,6 +61,13 @@ import { AppBotsSpecimens } from "./app-bots"
 import { AppPeopleSpecimens } from "./app-people"
 import { AppOnboardingSpecimens } from "./app-onboarding"
 import s from "./brand-visual.module.css"
+
+const HomepageFaqList = lazy(() =>
+  import("@/components/home/homepage-faq").then((mod) => ({ default: mod.HomepageFaqList })),
+)
+const PaperStickerSpecimen = lazy(() =>
+  import("./paper-sticker-specimen").then((mod) => ({ default: mod.PaperStickerSpecimen })),
+)
 
 const SPECIMEN_CALENDAR_DATE = new Date(2026, 11, 1)
 
@@ -377,7 +382,9 @@ export function BrandVisual() {
           <p>{previewPack.description}</p>
         </header>
 
-        <PaperStickerSpecimen />
+        <Suspense fallback={null}>
+          <PaperStickerSpecimen />
+        </Suspense>
 
         <Section title="Foundations">
           <div className={s.swatches}>
@@ -681,7 +688,9 @@ export function BrandVisual() {
             </div>
           </Card>
           <div className={s.grid2}>
-            <HomepageFaqList />
+            <Suspense fallback={null}>
+              <HomepageFaqList />
+            </Suspense>
             <Card className={`${s.closing2} ${tn.halftone}`}>
               <h3>Bring your team into the <span className={s.hand}>conversation</span></h3>
               <Button size="lg">Get started <ArrowRight /></Button>

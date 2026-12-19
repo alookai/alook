@@ -91,7 +91,7 @@
   },
   "src/components/community/messages/decision-card.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 8
+      "count": 7
     }
   },
   "src/components/community/messages/markdown/message-body-view.tsx": {

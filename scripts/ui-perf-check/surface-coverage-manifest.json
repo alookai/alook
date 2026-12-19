@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped. legacyBacklog and primitiveWrappers may only shrink.",
-  "maxLegacyBacklogCount": 47,
+  "maxLegacyBacklogCount": 46,
   "maxPrimitiveWrapperCount": 6,
   "runtimeMapped": {
     "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": [
@@ -156,14 +156,13 @@
     "overlay:src/web/src/components/community/machines/pair-machine-sheet.tsx": "Pre-existing pair machine sheet/popover",
     "overlay:src/web/src/components/community/members/add-members-dialog.tsx": "Pre-existing add members dialog",
     "overlay:src/web/src/components/community/messages/media/attachment-preview-sheet.tsx": "Pre-existing attachment preview sheet",
-    "overlay:src/web/src/components/community/messages/media/code-block-sheet.tsx": "Pre-existing code block sheet",
     "overlay:src/web/src/components/community/messages/emoji-picker.tsx": "Pre-existing emoji picker popover",
     "overlay:src/web/src/components/community/messages/media/image-lightbox.tsx": "Pre-existing image lightbox dialog",
     "overlay:src/web/src/components/community/messages/markdown/message-block-fullscreen-modal.tsx": "Pre-existing block fullscreen dialog",
+    "overlay:src/web/src/components/community/messages/media/message-block-sheet-shell.tsx": "Consolidated pre-existing code & table block side-sheet shell",
     "overlay:src/web/src/components/community/messages/message-context-sheet.tsx": "Pre-existing message context sheet",
     "overlay:src/web/src/components/community/messages/message-reactions.tsx": "Pre-existing reaction details dialog",
     "overlay:src/web/src/components/community/messages/message-share-dialog.tsx": "Pre-existing message share dialog",
-    "overlay:src/web/src/components/community/messages/media/table-block-sheet.tsx": "Pre-existing table block sheet",
     "overlay:src/web/src/components/community/messages/media/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
     "overlay:src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": "Pre-existing onboarding gallery dialog",
     "overlay:src/web/src/components/community/schedule/schedule-bot-notice.tsx": "Pre-existing schedule notice popover",

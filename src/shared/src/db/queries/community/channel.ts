@@ -2179,6 +2179,7 @@ export async function resolveChannelAccessContext(
 import {
   channelPermissionOverrideSql,
   listChannelPosters,
+  listChannelRelationMembers,
   MAX_CHANNEL_POSTERS_LIMIT,
 } from "./channel-posters";
 export { listChannelPosters, MAX_CHANNEL_POSTERS_LIMIT };
@@ -2189,45 +2190,13 @@ export async function listChannelPermissionOverrides(
   serverId: string,
   limit = MAX_CHANNEL_POSTERS_LIMIT,
 ) {
-  const safeLimit = Math.max(1, Math.min(limit, MAX_CHANNEL_POSTERS_LIMIT));
-  const ownerMember = alias(communityServerMember, "override_bot_owner_member");
-  const rows = await db
-    .select({
-      userId: communityChannelMember.userId,
-      relation: communityChannelMember.relation,
-      addedBy: communityChannelMember.addedBy,
-      addedAt: communityChannelMember.addedAt,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      isBot: user.isBot,
-      ownerUserId: user.ownerUserId,
-      ownerHideMyBots: ownerMember.hideMyBots,
-      role: communityServerMember.role,
-    })
-    .from(communityChannelMember)
-    .crossJoin(communityServerMember)
-    .crossJoin(user)
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        inArray(communityChannelMember.relation, [...CHANNEL_PERMISSION_OVERRIDE_RELATIONS]),
-        eq(communityServerMember.serverId, serverId),
-        eq(communityServerMember.userId, communityChannelMember.userId),
-        eq(user.id, communityChannelMember.userId),
-        isNull(user.deletedAt),
-      ),
-    )
-    .orderBy(asc(user.name), asc(communityChannelMember.userId))
-    .limit(safeLimit);
+  const rows = await listChannelRelationMembers(db, {
+    channelId,
+    serverId,
+    relations: CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
+    aliasName: "override_bot_owner_member",
+    limit,
+  });
   return rows.flatMap((row) => {
     const permission = overrideRelationToPermission(row.relation);
     if (!permission) return [];

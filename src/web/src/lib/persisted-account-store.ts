@@ -1,6 +1,7 @@
+import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister"
 import { createStore as createNativeStore } from "@tanstack/store"
-import type { PersistedClient } from "@tanstack/react-query-persist-client"
-import { promisifyRequest } from "idb-keyval"
+import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
+import { get, promisifyRequest } from "idb-keyval"
 import {
   PERSIST_VERSION,
   PERSIST_BUSTER,
@@ -18,7 +19,14 @@ import {
   isPersistedChannelFences,
   type PersistedChannelFence,
 } from "./persisted-account-identity"
-import { cacheTransaction, withIdbRejectTimeout } from "./query-cache-store"
+import {
+  cacheStore,
+  cacheTransaction,
+  IDB_RESTORE_TIMEOUT_MS,
+  IDB_RETIRE_TIMEOUT_MS,
+  withIdbRejectTimeout,
+  withIdbTimeout,
+} from "./query-cache-store"
 
 export const CACHE_INVALIDATION_STORAGE_KEY = "alook:qc:invalidation"
 export const cacheInvalidation = createNativeStore(0)
@@ -138,7 +146,7 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
 // Qualification starts when the account owner is created, before restore or
 // any throttled persistence. Missing/corrupt eligibility never revives an old
 // writer or trusts its payload; generation tombstones survive payload removal.
-export function qualifyPersister(
+function qualifyPersister(
   key: string,
   userId: string | null,
   captureSnapshot: (raw: string, decoded: NonNullable<ReturnType<typeof decodeDiskSnapshot>>) => void,
@@ -207,4 +215,165 @@ export async function withEligiblePersister<T>(
     }
     return operation(store, current.channels, expected.channels)
   }, remainingTimeoutMs !== undefined ? { timeoutMs: remainingTimeoutMs } : undefined)
+}
+
+export type DecodedDiskSnapshot = NonNullable<ReturnType<typeof decodeDiskSnapshot>>
+
+export function createAccountIdbPersisterCore(options: {
+  key: string
+  userId: string | null
+  throttleTime?: number
+  deferSerialize?: boolean
+  writeClient: (args: {
+    store: IDBObjectStore
+    rawClient: PersistedClient
+    current: Map<string, PersistedChannelFence>
+    expected: Map<string, PersistedChannelFence>
+    device: string
+    account: string
+    canCommit: () => boolean
+    markCommitted: () => void
+  }) => Promise<void>
+  restoreDecoded: (decoded: DecodedDiskSnapshot, current: Map<string, PersistedChannelFence>) => PersistedClient | undefined
+  onRestoreTimeoutCheck?: () => Promise<unknown>
+}) {
+  const { key, userId } = options
+  let persisting = true
+  let initialSnapshot: { raw: string; decoded: DecodedDiskSnapshot } | undefined
+  let captureInitialSnapshot = true
+  const discardInitialSnapshot = () => { captureInitialSnapshot = false; initialSnapshot = undefined }
+  const eligibility = qualifyPersister(key, userId, (raw, decoded) => {
+    if (captureInitialSnapshot) initialSnapshot = { raw, decoded }
+  })
+  void eligibility.catch(() => undefined)
+  const pendingClients = new Map<string, { client: PersistedClient; version: number }>()
+  const clientVersions = new WeakMap<PersistedClient, number>()
+  let pendingClientCounter = 0
+  let queuedVersion = 0
+  let completedVersion = 0
+  let activeSerializeVersion: number | undefined
+  let queuedClient: { version: number; client: PersistedClient } | undefined
+  const invalidateQueuedPersist = () => {
+    queuedClient = undefined
+    pendingClients.clear()
+    completedVersion = Math.max(completedVersion, ++queuedVersion)
+  }
+  const writeSnapshot = (rawClient: PersistedClient, version: number) => withEligiblePersister(
+    key,
+    userId,
+    eligibility,
+    "readwrite",
+    undefined,
+    async (store, current, expected) => {
+      if (!persisting || version <= completedVersion) return
+      const { device, account } = await eligibility
+      await options.writeClient({
+        store,
+        rawClient,
+        current,
+        expected,
+        device,
+        account,
+        canCommit: () => persisting && version > completedVersion,
+        markCommitted: () => { completedVersion = version },
+      })
+    },
+  )
+  const writer = createAsyncStoragePersister({
+    storage: {
+      getItem: (get<string>).bind(undefined, key, cacheStore),
+      setItem: (_k: string, value: string) => {
+        const pending = pendingClients.get(value)
+        if (pending !== undefined) pendingClients.delete(value)
+        const rawClient = pending?.client ?? (JSON.parse(value) as PersistedClient)
+        const version = pending?.version ?? activeSerializeVersion ?? ++queuedVersion
+        activeSerializeVersion = undefined
+        return writeSnapshot(rawClient, version)
+      },
+      removeItem: () => withEligiblePersister(
+        key,
+        userId,
+        eligibility,
+        "readwrite",
+        undefined,
+        async (store) => { if (persisting) store.delete(key) },
+      ),
+    },
+    key: "alook-query-cache",
+    ...(options.throttleTime !== undefined ? { throttleTime: options.throttleTime } : {}),
+    serialize: (client) => {
+      const version = clientVersions.get(client) ?? ++queuedVersion
+      if (!options.deferSerialize) {
+        activeSerializeVersion = version
+        return JSON.stringify(client)
+      }
+      const token = `__pending_client__:${++pendingClientCounter}`
+      pendingClients.set(token, { client, version })
+      return token
+    },
+  })
+  const persister: Persister = {
+    persistClient: (client) => {
+      if (!persisting) return
+      discardInitialSnapshot()
+      const version = ++queuedVersion
+      clientVersions.set(client, version)
+      queuedClient = { version, client }
+      return writer.persistClient(client)
+    },
+    restoreClient: async () => {
+      try {
+        const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
+          const raw = await promisifyRequest<unknown>(store.get(key))
+          const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
+          discardInitialSnapshot()
+          const expected = await eligibility
+          if (!decoded || decoded.ownerEpochs.device !== expected.device || decoded.ownerEpochs.account !== expected.account) {
+            store.delete(key)
+            return undefined
+          }
+          return { decoded, current }
+        })
+        const input = await withIdbTimeout(read, IDB_RESTORE_TIMEOUT_MS, undefined, () => {
+          if (!options.onRestoreTimeoutCheck) return
+          const check = options.onRestoreTimeoutCheck
+          void read.then(() => check(), () => check()).catch(() => undefined)
+        })
+        if (!input) return undefined
+        return options.restoreDecoded(input.decoded, input.current)
+      } finally {
+        discardInitialSnapshot()
+      }
+    },
+    removeClient: () => {
+      if (!persisting) return
+      discardInitialSnapshot()
+      invalidateQueuedPersist()
+      return writer.removeClient()
+    },
+  }
+  return {
+    eligibility,
+    discardInitialSnapshot,
+    persister,
+    stopPersisting: () => {
+      persisting = false
+      invalidateQueuedPersist()
+    },
+    flushPendingPersist: async () => {
+      if (!persisting) return
+      const pending = queuedClient
+      if (!pending || pending.version <= completedVersion) return
+      await writeSnapshot(pending.client, pending.version)
+    },
+    retireAccount: async () => {
+      discardInitialSnapshot()
+      invalidateQueuedPersist()
+      const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => {
+        await clearAccountRows(store, userId)
+        return true
+      }, { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
+      if (retired) publishCacheInvalidation()
+    },
+  }
 }

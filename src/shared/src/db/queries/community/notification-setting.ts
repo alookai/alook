@@ -346,15 +346,36 @@ export async function removeServerOverride(
 
 const SERVER_DEFAULT_REVISION_BATCH_SIZE = 100;
 
+async function drainRevisionBatches(
+  db: Database,
+  fetchPage: (cursorUserId: string | null) => Promise<Array<{ userId: string }>>,
+  onBatch?: (batchUserIds: string[]) => void,
+): Promise<Array<{ userId: string; revision: number }>> {
+  const revisions: Array<{ userId: string; revision: number }> = [];
+  let cursorUserId: string | null = null;
+  for (;;) {
+    const rows = await fetchPage(cursorUserId);
+    if (rows.length === 0) break;
+    const batchUserIds = rows.map((row) => row.userId);
+    onBatch?.(batchUserIds);
+    const updated = await advanceReadStateRevisionsForUsersBuilder(
+      db,
+      batchUserIds,
+      sql<boolean>`1 = 1`,
+    );
+    revisions.push(...updated);
+    if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
+    cursorUserId = batchUserIds[batchUserIds.length - 1]!;
+  }
+  return revisions;
+}
+
 export async function advanceReadStateRevisionsForServerDefaultNotificationChange(
   db: Database,
   serverId: string,
 ): Promise<Array<{ userId: string; revision: number }>> {
-  const revisions: Array<{ userId: string; revision: number }> = [];
-  let cursorUserId: string | null = null;
-
-  for (;;) {
-    const rows = await db
+  return drainRevisionBatches(db, (cursorUserId) =>
+    db
       .select({ userId: communityServerMember.userId })
       .from(communityServerMember)
       .crossJoin(user)
@@ -380,21 +401,8 @@ export async function advanceReadStateRevisionsForServerDefaultNotificationChang
         ),
       )
       .orderBy(asc(communityServerMember.userId))
-      .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE);
-
-    if (rows.length === 0) break;
-    const batchUserIds = rows.map((row) => row.userId);
-    const updated = await advanceReadStateRevisionsForUsersBuilder(
-      db,
-      batchUserIds,
-      sql<boolean>`1 = 1`,
-    );
-    revisions.push(...updated);
-    if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
-    cursorUserId = batchUserIds[batchUserIds.length - 1]!;
-  }
-
-  return revisions;
+      .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE),
+  );
 }
 
 /**
@@ -435,161 +443,84 @@ export async function advanceReadStateRevisionsForChannelDefaultNotificationChan
 
   const serverOverride = alias(communityNotificationSetting, "cns_ch_default_srv");
   const channelOverride = alias(communityNotificationSetting, "cns_ch_default_ch");
-  const revisions: Array<{ userId: string; revision: number }> = [];
-  let cursorUserId: string | null = null;
+  const overrideJoinPredicates = (memberUserId: SQLWrapper) => ({
+    server: and(
+      eq(serverOverride.userId, memberUserId),
+      eq(serverOverride.serverId, serverId),
+      isNotNull(serverOverride.serverId),
+      isNull(serverOverride.channelId),
+    ),
+    channel: and(
+      eq(channelOverride.userId, memberUserId),
+      eq(channelOverride.channelId, channelId),
+      isNotNull(channelOverride.channelId),
+    ),
+    humanWithoutOverrides: [
+      eq(user.id, memberUserId),
+      sql`+${user.isBot} = 0`,
+      sql`+${user.deletedAt} IS NULL`,
+      isNull(serverOverride.id),
+      isNull(channelOverride.id),
+    ],
+  });
 
-  if (isPrivate) {
-    let creatorHandled = !creatorId;
-
-    for (;;) {
-      const rows = await db
-        .select({ userId: communityChannelMember.userId })
-        .from(communityChannelMember)
-        .crossJoin(communityServerMember)
-        .crossJoin(user)
-        .leftJoin(
-          serverOverride,
-          and(
-            eq(serverOverride.userId, communityChannelMember.userId),
-            eq(serverOverride.serverId, serverId),
-            isNotNull(serverOverride.serverId),
-            isNull(serverOverride.channelId),
-          ),
-        )
-        .leftJoin(
-          channelOverride,
-          and(
-            eq(channelOverride.userId, communityChannelMember.userId),
-            eq(channelOverride.channelId, channelId),
-            isNotNull(channelOverride.channelId),
-          ),
-        )
-        .where(
-          and(
-            eq(communityChannelMember.channelId, channelId),
-            eq(communityChannelMember.relation, "access"),
-            ...(cursorUserId ? [gt(communityChannelMember.userId, cursorUserId)] : []),
-            eq(communityServerMember.serverId, serverId),
-            eq(communityServerMember.userId, communityChannelMember.userId),
-            eq(user.id, communityChannelMember.userId),
-            sql`+${user.isBot} = 0`,
-            sql`+${user.deletedAt} IS NULL`,
-            isNull(serverOverride.id),
-            isNull(channelOverride.id),
-          ),
-        )
-        .orderBy(asc(communityChannelMember.userId))
-        .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE);
-
-      if (rows.length === 0) break;
-      const batchUserIds = rows.map((row) => row.userId);
-      if (creatorId && batchUserIds.includes(creatorId)) {
-        creatorHandled = true;
-      }
-      const updated = await advanceReadStateRevisionsForUsersBuilder(
-        db,
-        batchUserIds,
-        sql<boolean>`1 = 1`,
-      );
-      revisions.push(...updated);
-      if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
-      cursorUserId = batchUserIds[batchUserIds.length - 1]!;
-    }
-
-    if (!creatorHandled && creatorId) {
-      const creatorRows = await db
-        .select({ userId: communityServerMember.userId })
-        .from(communityServerMember)
-        .crossJoin(user)
-        .leftJoin(
-          serverOverride,
-          and(
-            eq(serverOverride.userId, communityServerMember.userId),
-            eq(serverOverride.serverId, serverId),
-            isNotNull(serverOverride.serverId),
-            isNull(serverOverride.channelId),
-          ),
-        )
-        .leftJoin(
-          channelOverride,
-          and(
-            eq(channelOverride.userId, communityServerMember.userId),
-            eq(channelOverride.channelId, channelId),
-            isNotNull(channelOverride.channelId),
-          ),
-        )
-        .where(
-          and(
-            eq(communityServerMember.serverId, serverId),
-            eq(communityServerMember.userId, creatorId),
-            eq(user.id, communityServerMember.userId),
-            sql`+${user.isBot} = 0`,
-            sql`+${user.deletedAt} IS NULL`,
-            isNull(serverOverride.id),
-            isNull(channelOverride.id),
-          ),
-        )
-        .limit(1);
-      if (creatorRows.length > 0) {
-        const updated = await advanceReadStateRevisionsForUsersBuilder(
-          db,
-          [creatorId],
-          sql<boolean>`1 = 1`,
-        );
-        revisions.push(...updated);
-      }
-    }
-
-    return revisions;
-  }
-
-  for (;;) {
-    const rows = await db
+  const selectServerMemberCandidates = (extraWhere: ReturnType<typeof and>, limit: number) => {
+    const joins = overrideJoinPredicates(communityServerMember.userId);
+    return db
       .select({ userId: communityServerMember.userId })
       .from(communityServerMember)
       .crossJoin(user)
-      .leftJoin(
-        serverOverride,
-        and(
-          eq(serverOverride.userId, communityServerMember.userId),
-          eq(serverOverride.serverId, serverId),
-          isNotNull(serverOverride.serverId),
-          isNull(serverOverride.channelId),
-        ),
-      )
-      .leftJoin(
-        channelOverride,
-        and(
-          eq(channelOverride.userId, communityServerMember.userId),
-          eq(channelOverride.channelId, channelId),
-          isNotNull(channelOverride.channelId),
-        ),
-      )
-      .where(
-        and(
-          eq(communityServerMember.serverId, serverId),
-          ...(cursorUserId ? [gt(communityServerMember.userId, cursorUserId)] : []),
-          eq(user.id, communityServerMember.userId),
-          sql`+${user.isBot} = 0`,
-          sql`+${user.deletedAt} IS NULL`,
-          isNull(serverOverride.id),
-          isNull(channelOverride.id),
-        ),
-      )
+      .leftJoin(serverOverride, joins.server)
+      .leftJoin(channelOverride, joins.channel)
+      .where(and(eq(communityServerMember.serverId, serverId), extraWhere, ...joins.humanWithoutOverrides))
       .orderBy(asc(communityServerMember.userId))
-      .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE);
+      .limit(limit);
+  };
 
-    if (rows.length === 0) break;
-    const batchUserIds = rows.map((row) => row.userId);
-    const updated = await advanceReadStateRevisionsForUsersBuilder(
+  if (isPrivate) {
+    let creatorHandled = !creatorId;
+    const joins = overrideJoinPredicates(communityChannelMember.userId);
+    const revisions = await drainRevisionBatches(
       db,
-      batchUserIds,
-      sql<boolean>`1 = 1`,
+      (cursorUserId) =>
+        db
+          .select({ userId: communityChannelMember.userId })
+          .from(communityChannelMember)
+          .crossJoin(communityServerMember)
+          .crossJoin(user)
+          .leftJoin(serverOverride, joins.server)
+          .leftJoin(channelOverride, joins.channel)
+          .where(
+            and(
+              eq(communityChannelMember.channelId, channelId),
+              eq(communityChannelMember.relation, "access"),
+              ...(cursorUserId ? [gt(communityChannelMember.userId, cursorUserId)] : []),
+              eq(communityServerMember.serverId, serverId),
+              eq(communityServerMember.userId, communityChannelMember.userId),
+              ...joins.humanWithoutOverrides,
+            ),
+          )
+          .orderBy(asc(communityChannelMember.userId))
+          .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE),
+      (batchUserIds) => {
+        if (creatorId && batchUserIds.includes(creatorId)) creatorHandled = true;
+      },
     );
-    revisions.push(...updated);
-    if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
-    cursorUserId = batchUserIds[batchUserIds.length - 1]!;
+
+    if (!creatorHandled && creatorId) {
+      const creatorRows = await selectServerMemberCandidates(eq(communityServerMember.userId, creatorId), 1);
+      if (creatorRows.length > 0) {
+        const updated = await advanceReadStateRevisionsForUsersBuilder(db, [creatorId], sql<boolean>`1 = 1`);
+        revisions.push(...updated);
+      }
+    }
+    return revisions;
   }
 
-  return revisions;
+  return drainRevisionBatches(db, (cursorUserId) =>
+    selectServerMemberCandidates(
+      cursorUserId ? gt(communityServerMember.userId, cursorUserId) : undefined,
+      SERVER_DEFAULT_REVISION_BATCH_SIZE,
+    ),
+  );
 }

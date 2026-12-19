@@ -2,6 +2,12 @@ import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/com
 import { promisifyRequest } from "idb-keyval"
 import { cacheTransaction } from "@/lib/query-cache-store"
 import { isVideoPreviewCacheKey } from "@/lib/persisted-account-store"
+import {
+  attachmentChannelIdFromUrl,
+  createEpochScopedLruCache,
+  deleteIdbPrefixCacheChannels,
+  pruneIdbPrefixCache,
+} from "./preview-cache-utils"
 export { isVideoPreviewCacheKey }
 import {
   channelFenceKey,
@@ -16,40 +22,19 @@ const MAX_ENTRIES = 32
 const MAX_MEMORY_DIMENSION_ENTRIES = 256
 
 export type VideoDimensions = { width: number; height: number }
-const videoMemoryDimensions = new WeakMap<object, { epoch: number; entries: Map<string, VideoDimensions> }>()
-let videoMemoryEpoch = 0
+const videoMemoryCache = createEpochScopedLruCache<VideoDimensions>(MAX_MEMORY_DIMENSION_ENTRIES)
 
 export function invalidateVideoMemoryDimensionsCache(): void {
-  videoMemoryEpoch += 1
-}
-
-function getVideoMemoryMap(scope: object): Map<string, VideoDimensions> {
-  const existing = videoMemoryDimensions.get(scope)
-  if (existing && existing.epoch === videoMemoryEpoch) return existing.entries
-  const entries = new Map<string, VideoDimensions>()
-  videoMemoryDimensions.set(scope, { epoch: videoMemoryEpoch, entries })
-  return entries
+  videoMemoryCache.invalidate()
 }
 
 export function readVideoMemoryDimensions(scope: object | null | undefined, url: string): VideoDimensions | null {
-  if (!scope) return null
-  const map = getVideoMemoryMap(scope)
-  const dims = map.get(url)
-  if (!dims) return null
-  map.delete(url)
-  map.set(url, dims)
-  return dims
+  return scope ? (videoMemoryCache.read(scope, url) ?? null) : null
 }
 
 export function writeVideoMemoryDimensions(scope: object | null | undefined, url: string, dims: VideoDimensions): void {
   if (!scope || !dimensions(dims)) return
-  const map = getVideoMemoryMap(scope)
-  map.delete(url)
-  map.set(url, { width: dims.width, height: dims.height })
-  if (map.size > MAX_MEMORY_DIMENSION_ENTRIES) {
-    const oldest = map.keys().next().value
-    if (oldest !== undefined) map.delete(oldest)
-  }
+  videoMemoryCache.write(scope, url, { width: dims.width, height: dims.height })
 }
 
 export type VideoPreviewOwner = Pick<AccountIdentityRecord, "id" | "version" | "device" | "account" | "scope"> & {
@@ -58,16 +43,6 @@ export type VideoPreviewOwner = Pick<AccountIdentityRecord, "id" | "version" | "
 }
 export type VideoPreview = { width: number; height: number; poster?: Blob }
 type StoredPreview = VideoPreview & { version: 1; owner: VideoPreviewOwner; url: string; savedAt: number }
-
-function channelFor(url: string): string | undefined {
-  if (url.length > 4096) return undefined
-  try {
-    const parsed = new URL(url, "https://alook.invalid")
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined
-    const match = /^\/api\/community\/channels\/([^/]+)\/attachments\/[^/]+$/.exec(parsed.pathname)
-    return match ? decodeURIComponent(match[1]!) : undefined
-  } catch { return undefined }
-}
 
 function keyFor(id: string, url: string) { return `${PREFIX}${encodeURIComponent(id)}:${encodeURIComponent(url)}` }
 function sameOwner(a: VideoPreviewOwner, b: VideoPreviewOwner) {
@@ -97,13 +72,13 @@ async function currentOwner(store: IDBObjectStore, accountId: string, channelId:
     scope: claim.scope, channelId, channelEpoch: fences.get(channelId)?.epoch }
 }
 async function eligible(store: IDBObjectStore, owner: VideoPreviewOwner, url: string) {
-  if (channelFor(url) !== owner.channelId) return false
+  if (attachmentChannelIdFromUrl(url) !== owner.channelId) return false
   const current = await currentOwner(store, owner.id, owner.channelId)
   return current !== null && sameOwner(current, owner)
 }
 
 export async function captureVideoPreviewOwner(accountId: string, url: string): Promise<VideoPreviewOwner | null> {
-  const channelId = channelFor(url)
+  const channelId = attachmentChannelIdFromUrl(url)
   if (!channelId) return null
   try { return await cacheTransaction("readonly", store => currentOwner(store, accountId, channelId)) }
   catch { return null }
@@ -130,22 +105,7 @@ export async function saveVideoPreview(owner: VideoPreviewOwner, url: string, pr
       const previous = storedPreview(await promisifyRequest<unknown>(store.get(key)), owner, url)
       const row: StoredPreview = { ...preview, poster: preview.poster ?? previous?.poster, version: 1, owner, url, savedAt: Date.now() }
       store.put(row, key)
-      const entries = await new Promise<Array<{ key: IDBValidKey; time: number }>>((resolve, reject) => {
-        const result: Array<{ key: IDBValidKey; time: number }> = []
-        const request = store.openCursor(IDBKeyRange.bound(CACHE_PREFIX, `${CACHE_PREFIX}\uffff`))
-        request.onerror = () => reject(request.error)
-        request.onsuccess = () => {
-          const cursor = request.result
-          if (!cursor) { resolve(result); return }
-          if (isVideoPreviewCacheKey(cursor.key)) {
-            const value = cursor.value as Partial<StoredPreview> | null
-            result.push({ key: cursor.key, time: typeof value?.savedAt === "number" ? value.savedAt : 0 })
-          }
-          cursor.continue()
-        }
-      })
-      entries.sort((a, b) => a.time - b.time || (a.key === key ? 1 : b.key === key ? -1 : 0))
-      for (const entry of entries.slice(0, Math.max(0, entries.length - MAX_ENTRIES))) store.delete(entry.key)
+      await pruneIdbPrefixCache(store, CACHE_PREFIX, isVideoPreviewCacheKey, MAX_ENTRIES, key)
       return true
     })
   } catch { return false }
@@ -177,7 +137,7 @@ export async function warmVideoMemoryDimensions(
         if (typeof cursor.key === "string" && cursor.key.startsWith(accountPrefix)) {
           try {
             const url = decodeURIComponent(cursor.key.slice(accountPrefix.length))
-            const channelId = channelFor(url)
+            const channelId = attachmentChannelIdFromUrl(url)
             if (channelId) {
               const fence = fences.get(channelId)
               if (!fence?.deleted) {
@@ -216,23 +176,19 @@ export async function warmVideoMemoryDimensions(
 
 export async function clearVideoPreviewChannels(store: IDBObjectStore, accountId: string | null, channelIds: readonly string[]) {
   invalidateVideoMemoryDimensionsCache()
-  const channels = new Set(channelIds)
-  await new Promise<void>((resolve, reject) => {
-    const request = store.openKeyCursor(IDBKeyRange.bound(CACHE_PREFIX, `${CACHE_PREFIX}\uffff`))
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const cursor = request.result
-      if (!cursor) { resolve(); return }
-      if (isVideoPreviewCacheKey(cursor.key, accountId)) {
-        try {
-          const encodedUrl = cursor.key.slice(cursor.key.lastIndexOf(":") + 1)
-          const channel = channelFor(decodeURIComponent(encodedUrl))
-          if (channel && channels.has(channel)) store.delete(cursor.primaryKey)
-        } catch {}
+  await deleteIdbPrefixCacheChannels(
+    store,
+    CACHE_PREFIX,
+    (key) => isVideoPreviewCacheKey(key, accountId),
+    (key) => {
+      try {
+        return attachmentChannelIdFromUrl(decodeURIComponent(key.slice(key.lastIndexOf(":") + 1)))
+      } catch {
+        return undefined
       }
-      cursor.continue()
-    }
-  })
+    },
+    channelIds,
+  )
 }
 export function videoPreviewSizeBytes(value: unknown): number {
   if (!value || typeof value !== "object") return 0

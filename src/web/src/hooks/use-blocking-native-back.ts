@@ -12,13 +12,9 @@ type TauriBackWindow = Window & {
 }
 
 const blockNativeBack = () => "blocked" as const
+const noopBack = () => {}
 
-export function useBlockingNativeBack(
-  getElement: () => HTMLElement | null,
-  active: boolean,
-): void {
-  useNativeBackOwner(getElement, blockNativeBack)
-
+export function useAndroidTauriBackListener(active: boolean, onBack: () => void): void {
   useEffect(() => {
     if (!active) return
     if (!isMobile() || !/android/i.test(navigator.userAgent)) return
@@ -29,7 +25,9 @@ export function useBlockingNativeBack(
     const subscribe = () => {
       let subscribed = true
       let listener: NativeBackListener | undefined
-      void register(() => {}).then((registered) => {
+      void register(() => {
+        if (subscribed) onBack()
+      }).then((registered) => {
         if (subscribed) listener = registered
         else void registered.unregister().catch(report)
       }).catch(report)
@@ -53,5 +51,13 @@ export function useBlockingNativeBack(
       window.removeEventListener("pageshow", show)
       stop()
     }
-  }, [active])
+  }, [active, onBack])
+}
+
+export function useBlockingNativeBack(
+  getElement: () => HTMLElement | null,
+  active: boolean,
+): void {
+  useNativeBackOwner(getElement, blockNativeBack)
+  useAndroidTauriBackListener(active, noopBack)
 }

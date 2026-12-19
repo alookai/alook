@@ -67,6 +67,102 @@ function makeThread(overrides: Partial<WorkThreadSummary> = {}): WorkThreadSumma
   }
 }
 
+function setWorkThreads(queryClient: QueryClient, threads: WorkThreadSummary[]) {
+  queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), { projects: [], threads })
+}
+
+function createWorkClient(threads: WorkThreadSummary[] = [makeThread()]) {
+  const queryClient = new QueryClient()
+  setWorkThreads(queryClient, threads)
+  return queryClient
+}
+
+const getWorkThreads = (queryClient: QueryClient) =>
+  queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+
+const firstThread = (queryClient: QueryClient) => getWorkThreads(queryClient)?.threads[0]
+
+function pushCloudDelta(
+  queryClient: QueryClient,
+  turnId: string,
+  streamSeq: number,
+  text: string,
+  channelId = "ch_wt_1",
+) {
+  handleWorkStream(
+    {
+      type: "community:work.stream",
+      channelId,
+      turnId,
+      streamSeq,
+      patch: { op: "text_delta", blockIndex: 0, text },
+    },
+    { queryClient },
+  )
+}
+
+function pushLocalDelta(
+  queryClient: QueryClient,
+  turnId: string,
+  streamSeq: number,
+  text: string,
+  channelId = "ch_wt_1",
+) {
+  handleLocalWorkFrame(
+    {
+      type: "work:stream",
+      channelId,
+      turnId,
+      streamSeq,
+      patch: { op: "text_delta", blockIndex: 0, text },
+    },
+    { queryClient },
+  )
+}
+
+function pushThreadUpdate(
+  queryClient: QueryClient,
+  overrides: Partial<WorkThreadSummary>,
+  channelId = overrides.channelId ?? "ch_wt_1",
+) {
+  handleWorkThreadUpdated(
+    { type: "community:work_thread.updated", channelId, thread: makeThread({ channelId, ...overrides }) },
+    { queryClient },
+  )
+}
+
+function pushLocalTurnDone(
+  queryClient: QueryClient,
+  frame: Omit<Extract<Parameters<typeof handleLocalWorkFrame>[0], { type: "work:turn_done" }>, "type" | "channelId"> & {
+    channelId?: string
+  },
+  opts?: { fromSnapshot?: boolean },
+) {
+  handleLocalWorkFrame(
+    { type: "work:turn_done", channelId: frame.channelId ?? "ch_wt_1", ...frame },
+    { queryClient, ...opts },
+  )
+}
+
+const flushMicrotasks = async () => {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+const makeLazyWsContext = (
+  queryClient: QueryClient,
+  runtime: { ui: unknown; ws: unknown },
+  userId: string,
+) => ({
+  deliveryMode: "single" as const,
+  queryClient,
+  communityStore: runtime.ui as never,
+  wsStore: runtime.ws as never,
+  sub: {},
+  viewerUserIdRef: { current: userId },
+  matchesFocus: () => false,
+})
+
 describe("work WS events (Route B)", () => {
   beforeEach(() => {
     resetWorkStreamStore()
@@ -77,78 +173,34 @@ describe("work WS events (Route B)", () => {
   })
 
   it("rejects delayed frames on non-running threads, conflicting turnIds, and finalized/persisted turns", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "idle", activeTurnId: null })])
 
     // Delayed frame arriving while thread is idle (e.g. post-reload) is rejected
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_old",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Ghost" },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_old", 0, "Ghost")
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
 
     // Active running turn accepts contiguous stream frames
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_1" })],
-    })
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Working…" },
-      },
-      { queryClient },
-    )
+    setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "turn_1" })])
+    pushCloudDelta(queryClient, "turn_1", 0, "Working…")
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([{ kind: "text", text: "Working…" }])
 
     // Conflicting turnId is rejected
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_stale",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Stale" },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_stale", 0, "Stale")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_1")
 
     // Finalizing via message.create clears live turn, patches thread idle (clearing sessionPhase/subagents/pendingInput), and blocks late frames
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_1", sessionPhase: "compacting", subagents: [{ id: "s1", label: "Sub", status: "running" }] })],
-    })
+    setWorkThreads(queryClient, [
+      makeThread({ status: "running", activeTurnId: "turn_1", sessionPhase: "compacting", subagents: [{ id: "s1", label: "Sub", status: "running" }] }),
+    ])
     markWorkThreadTurnPersisted(queryClient, "ch_wt_1", "turn_1", "2026-12-12T08:01:00.000Z")
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
-    const persistedThread = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
+    const persistedThread = firstThread(queryClient)
     expect(persistedThread?.status).toBe("idle")
     expect(persistedThread?.sessionPhase).toBeUndefined()
     expect(persistedThread?.pendingInput).toBeNull()
     expect(persistedThread?.subagents).toBeUndefined()
 
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        streamSeq: 1,
-        patch: { op: "text_delta", blockIndex: 0, text: "Late frame" },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_1", 1, "Late frame")
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
   })
 
@@ -156,60 +208,28 @@ describe("work WS events (Route B)", () => {
     let resolveReconcile!: () => void
     mocks.reconcile.mockImplementationOnce(() => new Promise<void>((r) => { resolveReconcile = r }))
 
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_big" })],
-    })
-
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_big",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Oversized reply" },
-      },
-      { queryClient },
-    )
-
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null }),
-      },
-      { queryClient },
-    )
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "turn_big" })])
+    pushCloudDelta(queryClient, "turn_big", 0, "Oversized reply")
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null })
 
     expect(mocks.reconcile).toHaveBeenCalledWith(queryClient, "dm", "ch_wt_1")
     // Kept visible until reconcile finishes (no flicker)
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_big")
 
     resolveReconcile()
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
   })
 
   it("retires channel reading and prunes cache when deleted", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread()],
-    })
+    const queryClient = createWorkClient()
 
     handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: null,
-        deleted: true,
-      },
+      { type: "community:work_thread.updated", channelId: "ch_wt_1", thread: null, deleted: true },
       { queryClient },
     )
 
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads).toEqual([])
+    expect(getWorkThreads(queryClient)?.threads).toEqual([])
     expect(mocks.retire).toHaveBeenCalledWith(mocks.registry, "ch_wt_1", {
       reason: "resource-deleted",
       serverId: null,
@@ -217,7 +237,7 @@ describe("work WS events (Route B)", () => {
   })
 
   it("keeps waiting_input turns active, preserves ephemeral metadata across D1 updates, and syncs live store meta", () => {
-    const queryClient = new QueryClient()
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "turn_1" })])
     const pendingInput = {
       requestId: "req_1",
       turnId: "turn_1",
@@ -231,78 +251,31 @@ describe("work WS events (Route B)", () => {
       ],
       createdAt: "2026-12-12T08:00:01.000Z",
     }
-    const subagents = [
-      { id: "sub_1", label: "Explore", status: "running" as const, detail: "Searching tests" },
-    ]
+    const subagents = [{ id: "sub_1", label: "Explore", status: "running" as const, detail: "Searching tests" }]
     const liveUsage = { inputTokens: 1200, outputTokens: 300, contextPercent: 18 }
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_1" })],
-    })
 
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Preparing command…" },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_1", 0, "Preparing command…")
 
     // Session update with subagents & phase
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          status: "running",
-          activeTurnId: "turn_1",
-          sessionPhase: "compacting",
-          subagents,
-          lastUsage: liveUsage,
-        }),
-      },
-      { queryClient },
-    )
+    pushThreadUpdate(queryClient, { status: "running", activeTurnId: "turn_1", sessionPhase: "compacting", subagents, lastUsage: liveUsage })
     expect(workStreamStore.state.get("ch_wt_1")?.sessionPhase).toBe("compacting")
     expect(workStreamStore.state.get("ch_wt_1")?.subagents).toEqual(subagents)
 
     // Transition to waiting_input must NOT clear live turn
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          status: "waiting_input",
-          activeTurnId: "turn_1",
-          pendingInput,
-          sessionPhase: "waiting_input",
-        }),
-      },
-      { queryClient },
-    )
+    pushThreadUpdate(queryClient, { status: "waiting_input", activeTurnId: "turn_1", pendingInput, sessionPhase: "waiting_input" })
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_1")
     expect(workStreamStore.state.get("ch_wt_1")?.pendingInput).toEqual(pendingInput)
     expect(workStreamStore.state.get("ch_wt_1")?.subagents).toEqual(subagents)
 
     // D1-only update (e.g. pinning/queuing while waiting_input) omits ephemeral fields and sends lastUsage: null -> must preserve them!
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          status: "waiting_input",
-          activeTurnId: "turn_1",
-          pinnedAt: "2026-12-12T08:02:00.000Z",
-          queuedPrompts: [{ id: "q_1", content: "Follow-up", createdAt: "2026-12-12T08:02:00.000Z" }],
-          lastUsage: null,
-        }),
-      },
-      { queryClient },
-    )
-    const cachedThread = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
+    pushThreadUpdate(queryClient, {
+      status: "waiting_input",
+      activeTurnId: "turn_1",
+      pinnedAt: "2026-12-12T08:02:00.000Z",
+      queuedPrompts: [{ id: "q_1", content: "Follow-up", createdAt: "2026-12-12T08:02:00.000Z" }],
+      lastUsage: null,
+    })
+    const cachedThread = firstThread(queryClient)
     expect(cachedThread?.pinnedAt).toBe("2026-12-12T08:02:00.000Z")
     expect(cachedThread?.queuedPrompts).toHaveLength(1)
     expect(cachedThread?.pendingInput).toEqual(pendingInput)
@@ -310,80 +283,26 @@ describe("work WS events (Route B)", () => {
     expect(cachedThread?.lastUsage).toEqual(liveUsage)
 
     // Stream frames remain accepted during waiting_input
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        streamSeq: 1,
-        patch: { op: "text_delta", blockIndex: 0, text: " ready." },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_1", 1, " ready.")
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([{ kind: "text", text: "Preparing command… ready." }])
 
     // Transitioning back to running clears pendingInput
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          status: "running",
-          activeTurnId: "turn_1",
-          pendingInput: null,
-          sessionPhase: "running",
-        }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.pendingInput).toBeNull()
+    pushThreadUpdate(queryClient, { status: "running", activeTurnId: "turn_1", pendingInput: null, sessionPhase: "running" })
+    expect(firstThread(queryClient)?.pendingInput).toBeNull()
     expect(workStreamStore.state.get("ch_wt_1")?.pendingInput).toBeNull()
 
     // Starting a new turn with lastUsage: null must not leak unpersisted usage from turn_1
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          status: "running",
-          activeTurnId: "turn_2",
-          lastUsage: null,
-        }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.lastUsage).toBeNull()
+    pushThreadUpdate(queryClient, { status: "running", activeTurnId: "turn_2", lastUsage: null })
+    expect(firstThread(queryClient)?.lastUsage).toBeNull()
   })
 
   it("ingests local SSE frames, deduplicates late cloud WS frames, locks terminal UI on local work:turn_done, and replaces cleanly on cloud message.create", async () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ title: "", status: "running", activeTurnId: "wt_local_1234" })],
-    })
+    const queryClient = createWorkClient([makeThread({ title: "", status: "running", activeTurnId: "wt_local_1234" })])
 
-    // Local SSE work:stream seq 0 & 1
-    handleLocalWorkFrame(
-      {
-        type: "work:stream",
-        channelId: "ch_wt_1",
-        turnId: "wt_local_1234",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Local " },
-      },
-      { queryClient },
-    )
-    // Late cloud WS duplicate seq 0 is ignored
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "wt_local_1234",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "DUP" },
-      },
-      { queryClient },
-    )
+    // Local SSE work:stream seq 0 & late cloud WS duplicate seq 0 is ignored
+    pushLocalDelta(queryClient, "wt_local_1234", 0, "Local ")
+    pushCloudDelta(queryClient, "wt_local_1234", 0, "DUP")
+
     // Local work:session & work:waiting_input update both live store and React Query cache
     handleLocalWorkFrame(
       {
@@ -405,65 +324,36 @@ describe("work WS events (Route B)", () => {
       createdAt: "2026-12-12T08:00:02.000Z",
     }
     handleLocalWorkFrame(
-      {
-        type: "work:waiting_input",
-        channelId: "ch_wt_1",
-        turnId: "wt_local_1234",
-        pendingInput,
-      },
+      { type: "work:waiting_input", channelId: "ch_wt_1", turnId: "wt_local_1234", pendingInput },
       { queryClient },
     )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
-      status: "waiting_input",
-      model: "gpt-5.4-mini",
-      pendingInput,
-    })
+    expect(firstThread(queryClient)).toMatchObject({ status: "waiting_input", model: "gpt-5.4-mini", pendingInput })
     expect(workStreamStore.state.get("ch_wt_1")?.pendingInput).toEqual(pendingInput)
 
     // Local work:turn_done immediately locks terminal state and unlocks thread status to idle
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_local_1234",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Local answer complete." }],
-        finalText: "Local answer complete.",
-      },
-      { queryClient },
-    )
+    pushLocalTurnDone(queryClient, {
+      turnId: "wt_local_1234",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Local answer complete." }],
+      finalText: "Local answer complete.",
+    })
     expect(workStreamStore.state.get("ch_wt_1")?.terminal).toMatchObject({
       status: "completed",
       finalText: "Local answer complete.",
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.activeTurnId).toBeNull()
+    expect(firstThread(queryClient)?.status).toBe("idle")
+    expect(firstThread(queryClient)?.activeTurnId).toBeNull()
 
     // Stale cloud WORK_THREAD_UPDATED(running, activeTurnId: wt_local_1234) with auto-title must NOT revert status back to running
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ title: "Auto-titled prompt", status: "running", activeTurnId: "wt_local_1234" }),
-      },
-      { queryClient },
-    )
-    const afterStaleRunning = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
+    pushThreadUpdate(queryClient, { title: "Auto-titled prompt", status: "running", activeTurnId: "wt_local_1234" })
+    const afterStaleRunning = firstThread(queryClient)
     expect(afterStaleRunning?.status).toBe("idle")
     expect(afterStaleRunning?.activeTurnId).toBeNull()
     expect(afterStaleRunning?.title).toBe("Auto-titled prompt")
 
     // Cloud WORK_THREAD_UPDATED(idle) arriving before persisted message keeps terminal snapshot rendered (no flicker)
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ title: "Auto-titled prompt", status: "idle", activeTurnId: null }),
-      },
-      { queryClient },
-    )
-    await Promise.resolve()
-    await Promise.resolve()
+    pushThreadUpdate(queryClient, { title: "Auto-titled prompt", status: "idle", activeTurnId: null })
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")?.terminal?.finalText).toBe("Local answer complete.")
 
     // Cloud message.create (srv:work-turn:wt_local_1234) atomically clears terminal snapshot
@@ -476,43 +366,24 @@ describe("work WS events (Route B)", () => {
   })
 
   it("keeps Turn 2 active and streaming when Turn 1's delayed cloud WORK_THREAD_UPDATED(idle) arrives during localPendingSync", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_1" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "wt_1" })])
 
     // Turn 1 finishes locally
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Turn 1 done" }],
-        finalText: "Turn 1 done",
-      },
-      { queryClient },
-    )
+    pushLocalTurnDone(queryClient, {
+      turnId: "wt_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Turn 1 done" }],
+      finalText: "Turn 1 done",
+    })
 
     // User immediately starts Turn 2 locally (localPendingSync = true)
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_2", { sessionPhase: "starting", localPendingSync: true })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_2" })],
-    })
+    setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "wt_2" })])
 
     // 50ms later Turn 1's delayed cloud WORK_THREAD_UPDATED(idle) arrives
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ title: "Turn 1 title", status: "idle", activeTurnId: null }),
-      },
-      { queryClient },
-    )
+    pushThreadUpdate(queryClient, { title: "Turn 1 title", status: "idle", activeTurnId: null })
 
-    const cached = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
+    const cached = firstThread(queryClient)
     expect(cached?.status).toBe("running")
     expect(cached?.activeTurnId).toBe("wt_2")
     expect(cached?.title).toBe("Turn 1 title")
@@ -520,25 +391,12 @@ describe("work WS events (Route B)", () => {
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("wt_2")
 
     // Subsequent Turn 2 SSE stream frame is accepted
-    handleLocalWorkFrame(
-      {
-        type: "work:stream",
-        channelId: "ch_wt_1",
-        turnId: "wt_2",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Turn 2 streaming!" },
-      },
-      { queryClient },
-    )
+    pushLocalDelta(queryClient, "wt_2", 0, "Turn 2 streaming!")
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([{ kind: "text", text: "Turn 2 streaming!" }])
   })
 
   it("ignores delayed Turn 1 WS idle (T1 < T2) after Turn 2 cloud HTTP 201 clears localPendingSync without letting client clock skew block genuine T3 > T2", async () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" })])
 
     // Turn 2 starts locally with skewed local client clock (must NOT be recorded as server updatedAt)
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_2", { sessionPhase: "starting", localPendingSync: true })
@@ -558,70 +416,36 @@ describe("work WS events (Route B)", () => {
     expect(workStreamStore.state.get("ch_wt_1")?.localPendingSync).toBe(false)
 
     // Delayed Turn 1 WS WORK_THREAD_UPDATED(idle, T1 < T2) must NOT overwrite active Turn 2 or clear/finalize live turn
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:55.000Z" }),
-      },
-      { queryClient },
-    )
-    const afterStaleIdle = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:55.000Z" })
+    const afterStaleIdle = firstThread(queryClient)
     expect(afterStaleIdle?.status).toBe("running")
     expect(afterStaleIdle?.activeTurnId).toBe("wt_2")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("wt_2")
     expect(isWorkTurnFinalized("wt_2")).toBe(false)
 
     // Genuine Turn 2 completion WS idle (T3 > T2, still < skewed local clock 2099) transitions cleanly to idle
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:01:10.000Z" }),
-      },
-      { queryClient },
-    )
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:01:10.000Z" })
+    await flushMicrotasks()
+    expect(firstThread(queryClient)?.status).toBe("idle")
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
 
     // Pruning clears server updatedAt tracking for that channel
     pruneWorkThreadFromCache(queryClient, "ch_wt_1")
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_3", updatedAt: "2026-12-12T08:00:10.000Z" })],
-    })
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:20.000Z" }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
+    setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "wt_3", updatedAt: "2026-12-12T08:00:10.000Z" })])
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:20.000Z" })
+    expect(firstThread(queryClient)?.status).toBe("idle")
   })
 
   it("preserves unpersisted wt_1 in workPendingTerminalStore across unrelated idle WORK_THREAD_UPDATED without turnId", async () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_1" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "wt_1" })])
 
     // Turn 1 finishes locally with real output
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Turn 1 unpersisted output" }],
-        finalText: "Turn 1 unpersisted output",
-      },
-      { queryClient },
-    )
+    pushLocalTurnDone(queryClient, {
+      turnId: "wt_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Turn 1 unpersisted output" }],
+      finalText: "Turn 1 unpersisted output",
+    })
 
     // Turn 2 starts (archiving wt_1 into workPendingTerminalStore) and then completes & persists
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_2", { sessionPhase: "starting", localPendingSync: false })
@@ -631,21 +455,13 @@ describe("work WS events (Route B)", () => {
     expect(getWorkPendingTerminalTurns("ch_wt_1").map((t) => t.turnId)).toEqual(["wt_1"])
 
     // Unrelated idle WORK_THREAD_UPDATED (e.g. pin/title change, completedTurnId undefined) must NOT wipe wt_1
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          title: "Pinned while wt_1 pending",
-          pinnedAt: "2026-12-12T08:02:00.000Z",
-          status: "idle",
-          activeTurnId: null,
-        }),
-      },
-      { queryClient },
-    )
-    await Promise.resolve()
-    await Promise.resolve()
+    pushThreadUpdate(queryClient, {
+      title: "Pinned while wt_1 pending",
+      pinnedAt: "2026-12-12T08:02:00.000Z",
+      status: "idle",
+      activeTurnId: null,
+    })
+    await flushMicrotasks()
     expect(getWorkPendingTerminalTurns("ch_wt_1").map((t) => t.turnId)).toEqual(["wt_1"])
     expect(isWorkTurnFinalized("wt_1")).toBe(false)
 
@@ -656,139 +472,58 @@ describe("work WS events (Route B)", () => {
   })
 
   it("preserves externalSessionId across same-runtime metadata merges and clears it to null when runtime changes", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [
-        makeThread({
-          runtime: "codex",
-          externalSessionId: "ext_codex_1",
-          status: "running",
-          activeTurnId: "wt_1",
-        }),
-      ],
-    })
+    const queryClient = createWorkClient([
+      makeThread({ runtime: "codex", externalSessionId: "ext_codex_1", status: "running", activeTurnId: "wt_1" }),
+    ])
 
     // Turn 1 ends locally; stale running WS with externalSessionId: null must NOT wipe ext_codex_1
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Done" }],
-        finalText: "Done",
-      },
-      { queryClient },
-    )
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          runtime: "codex",
-          externalSessionId: null,
-          title: "Updated title",
-          status: "running",
-          activeTurnId: "wt_1",
-        }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
+    pushLocalTurnDone(queryClient, { turnId: "wt_1", status: "completed", blocks: [{ kind: "text", text: "Done" }], finalText: "Done" })
+    pushThreadUpdate(queryClient, {
+      runtime: "codex",
+      externalSessionId: null,
+      title: "Updated title",
+      status: "running",
+      activeTurnId: "wt_1",
+    })
+    expect(firstThread(queryClient)).toMatchObject({
       runtime: "codex",
       externalSessionId: "ext_codex_1",
       title: "Updated title",
     })
 
     // Same-runtime update omitting externalSessionId preserves ext_codex_1
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          runtime: "codex",
-          title: "Renamed again",
-          status: "idle",
-          activeTurnId: null,
-        }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
-      "ext_codex_1",
-    )
+    pushThreadUpdate(queryClient, { runtime: "codex", title: "Renamed again", status: "idle", activeTurnId: null })
+    expect(firstThread(queryClient)?.externalSessionId).toBe("ext_codex_1")
 
     // Runtime change clears externalSessionId to null even if incoming omits or repeats old session id
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          runtime: "claude",
-          externalSessionId: "ext_codex_1",
-          status: "idle",
-          activeTurnId: null,
-        }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
-      runtime: "claude",
-      externalSessionId: null,
-    })
+    pushThreadUpdate(queryClient, { runtime: "claude", externalSessionId: "ext_codex_1", status: "idle", activeTurnId: null })
+    expect(firstThread(queryClient)).toMatchObject({ runtime: "claude", externalSessionId: null })
   })
 
   it("clears empty-output local terminal turns cleanly on cloud idle without requiring a persisted message", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_empty_1" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "wt_empty_1" })])
 
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_empty_1",
-        status: "interrupted",
-        blocks: [],
-        finalText: "   ",
-      },
-      { queryClient },
-    )
+    pushLocalTurnDone(queryClient, { turnId: "wt_empty_1", status: "interrupted", blocks: [], finalText: "   " })
     expect(workStreamStore.state.get("ch_wt_1")?.terminal?.status).toBe("interrupted")
 
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null }),
-      },
-      { queryClient },
-    )
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null })
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
     expect(isWorkTurnFinalized("wt_empty_1")).toBe(true)
   })
 
   it("does not allow a snapshot work:turn_done for an older turn to overwrite an active non-terminal live turn", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "idle", activeTurnId: null })])
 
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_live_2", { sessionPhase: "running", localPendingSync: true })
-    handleLocalWorkFrame(
+    pushLocalTurnDone(
+      queryClient,
       {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
         turnId: "wt_old_1",
         status: "completed",
         blocks: [{ kind: "text", text: "Stale terminal snapshot" }],
         finalText: "Stale terminal snapshot",
       },
-      { queryClient, fromSnapshot: true },
+      { fromSnapshot: true },
     )
 
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("wt_live_2")
@@ -796,60 +531,35 @@ describe("work WS events (Route B)", () => {
   })
 
   it("drops empty failed local terminal turns immediately, while keeping non-empty failed turns until persistence", async () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_fail_empty_1" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "wt_fail_empty_1" })])
 
     // Empty failed turn (no assistant text) is dropped immediately instead of lingering as a zombie card
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_fail_empty_1",
-        status: "failed",
-        blocks: [{ kind: "reasoning", text: "Thinking..." }],
-        finalText: "",
-        error: "API quota exceeded",
-      },
-      { queryClient },
-    )
+    pushLocalTurnDone(queryClient, {
+      turnId: "wt_fail_empty_1",
+      status: "failed",
+      blocks: [{ kind: "reasoning", text: "Thinking..." }],
+      finalText: "",
+      error: "API quota exceeded",
+    })
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
 
     // Non-empty failed turn (produced partial assistant text) stays visible until cloud persistence reconciles
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_fail_err_1" })],
+    setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "wt_fail_err_1" })])
+    pushLocalTurnDone(queryClient, {
+      turnId: "wt_fail_err_1",
+      status: "failed",
+      blocks: [{ kind: "text", text: "Partial reply before error" }],
+      finalText: "Partial reply before error",
+      error: "API quota exceeded",
     })
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_fail_err_1",
-        status: "failed",
-        blocks: [{ kind: "text", text: "Partial reply before error" }],
-        finalText: "Partial reply before error",
-        error: "API quota exceeded",
-      },
-      { queryClient },
-    )
     expect(workStreamStore.state.get("ch_wt_1")?.terminal).toMatchObject({
       status: "failed",
       finalText: "Partial reply before error",
       error: "API quota exceeded",
     })
 
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null }),
-      },
-      { queryClient },
-    )
-    await Promise.resolve()
-    await Promise.resolve()
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null })
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("wt_fail_err_1")
     expect(workStreamStore.state.get("ch_wt_1")?.terminal?.error).toBe("API quota exceeded")
     expect(isWorkTurnFinalized("wt_fail_err_1")).toBe(false)
@@ -860,88 +570,55 @@ describe("work WS events (Route B)", () => {
   })
 
   it("persists externalSessionId from local work:session and work:turn_done frames and resists same-runtime null clobber", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ runtime: "codex", externalSessionId: null, status: "running", activeTurnId: "wt_ext_1" })],
+    const queryClient = createWorkClient([
+      makeThread({ runtime: "codex", externalSessionId: null, status: "running", activeTurnId: "wt_ext_1" }),
+    ])
+
+    handleLocalWorkFrame(
+      { type: "work:session", channelId: "ch_wt_1", turnId: "wt_ext_1", externalSessionId: "ext_from_session_1" },
+      { queryClient },
+    )
+    expect(firstThread(queryClient)?.externalSessionId).toBe("ext_from_session_1")
+
+    pushLocalTurnDone(queryClient, {
+      turnId: "wt_ext_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Done" }],
+      finalText: "Done",
+      externalSessionId: "ext_from_done_1",
     })
-
-    handleLocalWorkFrame(
-      {
-        type: "work:session",
-        channelId: "ch_wt_1",
-        turnId: "wt_ext_1",
-        externalSessionId: "ext_from_session_1",
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
-      "ext_from_session_1",
-    )
-
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_ext_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Done" }],
-        finalText: "Done",
-        externalSessionId: "ext_from_done_1",
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
-      "ext_from_done_1",
-    )
+    expect(firstThread(queryClient)?.externalSessionId).toBe("ext_from_done_1")
 
     // Same-runtime cloud summary with explicit externalSessionId: null must NOT wipe cached externalSessionId
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          runtime: "codex",
-          externalSessionId: null,
-          title: "Cloud summary without session id",
-          status: "idle",
-          activeTurnId: null,
-        }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
-      "ext_from_done_1",
-    )
+    pushThreadUpdate(queryClient, {
+      runtime: "codex",
+      externalSessionId: null,
+      title: "Cloud summary without session id",
+      status: "idle",
+      activeTurnId: null,
+    })
+    expect(firstThread(queryClient)?.externalSessionId).toBe("ext_from_done_1")
 
     // Snapshot work:turn_done also writes externalSessionId when activeTurnId matches
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ runtime: "codex", externalSessionId: null, status: "running", activeTurnId: "wt_ext_snap_2" })],
-    })
-    handleLocalWorkFrame(
+    setWorkThreads(queryClient, [
+      makeThread({ runtime: "codex", externalSessionId: null, status: "running", activeTurnId: "wt_ext_snap_2" }),
+    ])
+    pushLocalTurnDone(
+      queryClient,
       {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
         turnId: "wt_ext_snap_2",
         status: "completed",
         blocks: [{ kind: "text", text: "Snap done" }],
         finalText: "Snap done",
         externalSessionId: "ext_from_snap_2",
       },
-      { queryClient, fromSnapshot: true },
+      { fromSnapshot: true },
     )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
-      "ext_from_snap_2",
-    )
+    expect(firstThread(queryClient)?.externalSessionId).toBe("ext_from_snap_2")
   })
 
   it("does not scan registry.collections.messages.values() or inspect other channels' messages in hasPersistedWorkTurnMessage", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_perf_1" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "turn_perf_1" })])
     queryClient.setQueryData(communityKeys.channelMessages("ch_wt_1"), {
       pages: [{ messages: [{ id: "m_wt_other_turn", seq: 1 }] }],
       pageParams: [{ mode: "newest" }],
@@ -966,45 +643,14 @@ describe("work WS events (Route B)", () => {
     getSpy.mockClear()
 
     // Admission frame (seq 0) checks only ch_wt_1's window once
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_perf_1",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "start" },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_perf_1", 0, "start")
     expect(valuesSpy).not.toHaveBeenCalled()
     expect(getSpy).toHaveBeenCalledTimes(1)
     getSpy.mockClear()
 
     // 20 subsequent streaming deltas across both cloud WS and local SSE paths must NOT inspect messages at all
-    for (let seq = 1; seq <= 10; seq += 1) {
-      handleWorkStream(
-        {
-          type: "community:work.stream",
-          channelId: "ch_wt_1",
-          turnId: "turn_perf_1",
-          streamSeq: seq,
-          patch: { op: "text_delta", blockIndex: 0, text: `-${seq}` },
-        },
-        { queryClient },
-      )
-    }
-    for (let seq = 11; seq <= 20; seq += 1) {
-      handleLocalWorkFrame(
-        {
-          type: "work:stream",
-          channelId: "ch_wt_1",
-          turnId: "turn_perf_1",
-          streamSeq: seq,
-          patch: { op: "text_delta", blockIndex: 0, text: `-${seq}` },
-        },
-        { queryClient },
-      )
-    }
+    for (let seq = 1; seq <= 10; seq += 1) pushCloudDelta(queryClient, "turn_perf_1", seq, `-${seq}`)
+    for (let seq = 11; seq <= 20; seq += 1) pushLocalDelta(queryClient, "turn_perf_1", seq, `-${seq}`)
 
     expect(valuesSpy).not.toHaveBeenCalled()
     expect(getSpy).not.toHaveBeenCalled()
@@ -1022,34 +668,13 @@ describe("work WS events (Route B)", () => {
       pages: [{ messages: [{ id: "m_wt_other_turn", seq: 1 }, { id: "m_already_persisted", seq: 2 }] }],
       pageParams: [{ mode: "newest" }],
     })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_persisted_old" })],
-    })
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_persisted_old",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "stale" },
-      },
-      { queryClient },
-    )
+    setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "turn_persisted_old" })])
+    pushCloudDelta(queryClient, "turn_persisted_old", 0, "stale")
     expect(valuesSpy).not.toHaveBeenCalled()
     expect(getSpy).toHaveBeenCalledWith("m_already_persisted")
     getSpy.mockClear()
 
-    handleLocalWorkFrame(
-      {
-        type: "work:stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_persisted_old",
-        streamSeq: 1,
-        patch: { op: "text_delta", blockIndex: 0, text: "stale2" },
-      },
-      { queryClient },
-    )
+    pushLocalDelta(queryClient, "turn_persisted_old", 1, "stale2")
     expect(valuesSpy).not.toHaveBeenCalled()
     expect(getSpy).not.toHaveBeenCalled()
     valuesSpy.mockRestore()
@@ -1089,7 +714,7 @@ describe("work WS events (Route B)", () => {
         },
         { queryClient },
       )
-      expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())).toBe(initialList)
+      expect(getWorkThreads(queryClient)).toBe(initialList)
       expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
         turnId: "turn_sess_1",
         sessionPhase: "running",
@@ -1097,23 +722,15 @@ describe("work WS events (Route B)", () => {
       })
 
       // 2. Cloud WS work_thread.updated usage/phase tick (even with bumped updatedAt) updates workStreamStore ONLY
-      handleWorkThreadUpdated(
-        {
-          type: "community:work_thread.updated",
-          channelId: "ch_wt_1",
-          thread: makeThread({
-            channelId: "ch_wt_1",
-            status: "running",
-            activeTurnId: "turn_sess_1",
-            sessionPhase: "compacting",
-            lastUsage: { inputTokens: 4_000, outputTokens: 900, contextPercent: 32 },
-            lastMessageAt: "2026-12-12T08:05:00.000Z",
-            updatedAt: "2026-12-12T08:05:30.000Z",
-          }),
-        },
-        { queryClient },
-      )
-      expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())).toBe(initialList)
+      pushThreadUpdate(queryClient, {
+        status: "running",
+        activeTurnId: "turn_sess_1",
+        sessionPhase: "compacting",
+        lastUsage: { inputTokens: 4_000, outputTokens: 900, contextPercent: 32 },
+        lastMessageAt: "2026-12-12T08:05:00.000Z",
+        updatedAt: "2026-12-12T08:05:30.000Z",
+      })
+      expect(getWorkThreads(queryClient)).toBe(initialList)
       expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
         sessionPhase: "compacting",
         usage: { inputTokens: 4_000, outputTokens: 900, contextPercent: 32 },
@@ -1122,15 +739,10 @@ describe("work WS events (Route B)", () => {
 
       // 3. Sidebar-visible metadata update (resolvedModel) updates cache in-place without calling sort when sort key unchanged
       handleLocalWorkFrame(
-        {
-          type: "work:session",
-          channelId: "ch_wt_1",
-          turnId: "turn_sess_1",
-          resolvedModel: "gpt-5.4-pro",
-        },
+        { type: "work:session", channelId: "ch_wt_1", turnId: "turn_sess_1", resolvedModel: "gpt-5.4-pro" },
         { queryClient },
       )
-      const afterModel = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+      const afterModel = getWorkThreads(queryClient)
       expect(afterModel).not.toBe(initialList)
       expect(afterModel?.threads[0]?.model).toBe("gpt-5.4-pro")
       expect(sortSpy).not.toHaveBeenCalled()
@@ -1148,9 +760,7 @@ describe("work WS events (Route B)", () => {
     const deferredWorkModule = new Promise<{
       handleWorkStream: (event: { streamSeq: number }) => void
       handleWorkThreadUpdated: (event: { channelId: string }) => void
-    }>((resolve) => {
-      resolveWorkModule = resolve
-    })
+    }>((resolve) => { resolveWorkModule = resolve })
 
     vi.resetModules()
     vi.doMock("./work-events", () => deferredWorkModule)
@@ -1159,55 +769,26 @@ describe("work WS events (Route B)", () => {
       const { dispatchCommunityWsEvent } = await import("./registry")
       const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
       const queryClient = new QueryClient()
-      const runtime = createCommunityDbRegistry(queryClient, "u_lazy").runtime
-      const context = {
-        deliveryMode: "single" as const,
-        queryClient,
-        communityStore: runtime.ui,
-        wsStore: runtime.ws,
-        sub: {},
-        viewerUserIdRef: { current: "u_lazy" },
-        matchesFocus: () => false,
-      }
+      const context = makeLazyWsContext(queryClient, createCommunityDbRegistry(queryClient, "u_lazy").runtime, "u_lazy")
 
       const p1 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_lazy",
-          turnId: "turn_lazy",
-          streamSeq: 0,
-          patch: { op: "text_delta", blockIndex: 0, text: "A" },
-        },
+        { type: "community:work.stream", channelId: "ch_lazy", turnId: "turn_lazy", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "A" } },
         context,
       )
       const p2 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_lazy",
-          turnId: "turn_lazy",
-          streamSeq: 1,
-          patch: { op: "text_delta", blockIndex: 0, text: "B" },
-        },
+        { type: "community:work.stream", channelId: "ch_lazy", turnId: "turn_lazy", streamSeq: 1, patch: { op: "text_delta", blockIndex: 0, text: "B" } },
         context,
       )
       const p3 = dispatchCommunityWsEvent(
-        {
-          type: "community:work_thread.updated",
-          channelId: "ch_lazy",
-          thread: makeThread({ channelId: "ch_lazy" }),
-        },
+        { type: "community:work_thread.updated", channelId: "ch_lazy", thread: makeThread({ channelId: "ch_lazy" }) },
         context,
       )
 
       expect(order).toEqual([])
 
       resolveWorkModule({
-        handleWorkStream: (event) => {
-          order.push(`stream:${event.streamSeq}`)
-        },
-        handleWorkThreadUpdated: (event) => {
-          order.push(`updated:${event.channelId}`)
-        },
+        handleWorkStream: (event) => { order.push(`stream:${event.streamSeq}`) },
+        handleWorkThreadUpdated: (event) => { order.push(`updated:${event.channelId}`) },
       })
 
       await Promise.all([p1, p2, p3])
@@ -1215,13 +796,7 @@ describe("work WS events (Route B)", () => {
 
       // Once loaded, subsequent work events dispatch synchronously
       const syncResult = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_lazy",
-          turnId: "turn_lazy",
-          streamSeq: 2,
-          patch: { op: "text_delta", blockIndex: 0, text: "C" },
-        },
+        { type: "community:work.stream", channelId: "ch_lazy", turnId: "turn_lazy", streamSeq: 2, patch: { op: "text_delta", blockIndex: 0, text: "C" } },
         context,
       )
       expect(syncResult).toBeUndefined()
@@ -1235,9 +810,7 @@ describe("work WS events (Route B)", () => {
 
   it("drops queued work WS frames on sign-out or runtime lifecycle generation bump mid-lazy-import", async () => {
     let resolveWorkModule!: (mod: typeof import("./work-events")) => void
-    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => {
-      resolveWorkModule = resolve
-    })
+    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => { resolveWorkModule = resolve })
 
     vi.resetModules()
     vi.doMock("./work-events", () => deferredWorkModule)
@@ -1249,83 +822,34 @@ describe("work WS events (Route B)", () => {
       const workStreamMod = await import("@/stores/community/work-stream")
       workStreamMod.resetWorkStreamStore()
 
-      const qcA = new QueryClient()
-      const regA = createCommunityDbRegistry(qcA, "user_a")
-      const ctxA = {
-        deliveryMode: "single" as const,
-        queryClient: qcA,
-        communityStore: regA.runtime.ui,
-        wsStore: regA.runtime.ws,
-        sub: {},
-        viewerUserIdRef: { current: "user_a" },
-        matchesFocus: () => false,
+      const makeSession = (userId: string) => {
+        const qc = new QueryClient()
+        const reg = createCommunityDbRegistry(qc, userId)
+        return { qc, reg, ctx: makeLazyWsContext(qc, reg.runtime, userId) }
       }
-
-      const qcB = new QueryClient()
-      const regB = createCommunityDbRegistry(qcB, "user_b")
-      const ctxB = {
-        deliveryMode: "single" as const,
-        queryClient: qcB,
-        communityStore: regB.runtime.ui,
-        wsStore: regB.runtime.ws,
-        sub: {},
-        viewerUserIdRef: { current: "user_b" },
-        matchesFocus: () => false,
-      }
-
-      const qcC = new QueryClient()
-      const regC = createCommunityDbRegistry(qcC, "user_c")
-      const ctxC = {
-        deliveryMode: "single" as const,
-        queryClient: qcC,
-        communityStore: regC.runtime.ui,
-        wsStore: regC.runtime.ws,
-        sub: {},
-        viewerUserIdRef: { current: "user_c" },
-        matchesFocus: () => false,
-      }
+      const a = makeSession("user_a")
+      const b = makeSession("user_b")
+      const c = makeSession("user_c")
 
       const pA1 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_user_a",
-          turnId: "turn_user_a",
-          streamSeq: 0,
-          patch: { op: "text_delta", blockIndex: 0, text: "Secret A" },
-        },
-        ctxA,
+        { type: "community:work.stream", channelId: "ch_user_a", turnId: "turn_user_a", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Secret A" } },
+        a.ctx,
       )
       const pA2 = dispatchCommunityWsEvent(
-        {
-          type: "community:work_thread.updated",
-          channelId: "ch_user_a",
-          thread: makeThread({ channelId: "ch_user_a", title: "Secret A Thread" }),
-        },
-        ctxA,
+        { type: "community:work_thread.updated", channelId: "ch_user_a", thread: makeThread({ channelId: "ch_user_a", title: "Secret A Thread" }) },
+        a.ctx,
       )
       const pC1 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_user_c",
-          turnId: "turn_user_c",
-          streamSeq: 0,
-          patch: { op: "text_delta", blockIndex: 0, text: "Stale Gen C" },
-        },
-        ctxC,
+        { type: "community:work.stream", channelId: "ch_user_c", turnId: "turn_user_c", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Stale Gen C" } },
+        c.ctx,
       )
       const pB1 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_user_b",
-          turnId: "turn_user_b",
-          streamSeq: 0,
-          patch: { op: "text_delta", blockIndex: 0, text: "Active B" },
-        },
-        ctxB,
+        { type: "community:work.stream", channelId: "ch_user_b", turnId: "turn_user_b", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Active B" } },
+        b.ctx,
       )
 
-      retireCommunityAccount(regA)
-      regC.runtime.lifecycle.setState((state) => ({ ...state, generation: state.generation + 1 }))
+      retireCommunityAccount(a.reg)
+      c.reg.runtime.lifecycle.setState((state) => ({ ...state, generation: state.generation + 1 }))
 
       const actualWorkEvents = await vi.importActual<typeof import("./work-events")>("./work-events")
       actualWorkEvents.ensureWorkLifecycleHooksRegistered()
@@ -1334,11 +858,9 @@ describe("work WS events (Route B)", () => {
       await Promise.all([pA1, pA2, pC1, pB1])
 
       expect(workStreamMod.workStreamStore.state.get("ch_user_a")).toBeUndefined()
-      expect(qcA.getQueryData(communityKeys.workThreads())).toBeUndefined()
+      expect(a.qc.getQueryData(communityKeys.workThreads())).toBeUndefined()
       expect(workStreamMod.workStreamStore.state.get("ch_user_c")).toBeUndefined()
-      expect(workStreamMod.workStreamStore.state.get("ch_user_b")?.blocks).toEqual([
-        { kind: "text", text: "Active B" },
-      ])
+      expect(workStreamMod.workStreamStore.state.get("ch_user_b")?.blocks).toEqual([{ kind: "text", text: "Active B" }])
     } finally {
       mocks.useRealRegistry = false
       vi.doUnmock("./work-events")
@@ -1348,9 +870,7 @@ describe("work WS events (Route B)", () => {
 
   it("buffers persisted turn and pruned channel hooks in arrival order while work-events is lazy-loading", async () => {
     let resolveWorkModule!: (mod: typeof import("./work-events")) => void
-    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => {
-      resolveWorkModule = resolve
-    })
+    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => { resolveWorkModule = resolve })
 
     vi.resetModules()
     vi.doMock("./work-events", () => deferredWorkModule)
@@ -1362,33 +882,15 @@ describe("work WS events (Route B)", () => {
       const workStreamMod = await import("@/stores/community/work-stream")
       workStreamMod.resetWorkStreamStore()
 
-      const queryClient = new QueryClient()
+      const queryClient = createWorkClient([
+        makeThread({ channelId: "ch_persist", status: "running", activeTurnId: "turn_p1" }),
+        makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }),
+      ])
       const reg = createCommunityDbRegistry(queryClient, "u_order")
-      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-        projects: [],
-        threads: [
-          makeThread({ channelId: "ch_persist", status: "running", activeTurnId: "turn_p1" }),
-          makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }),
-        ],
-      })
-      const context = {
-        deliveryMode: "single" as const,
-        queryClient,
-        communityStore: reg.runtime.ui,
-        wsStore: reg.runtime.ws,
-        sub: {},
-        viewerUserIdRef: { current: "u_order" },
-        matchesFocus: () => false,
-      }
+      const context = makeLazyWsContext(queryClient, reg.runtime, "u_order")
 
       const p1 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_persist",
-          turnId: "turn_p1",
-          streamSeq: 0,
-          patch: { op: "text_delta", blockIndex: 0, text: "Before persist" },
-        },
+        { type: "community:work.stream", channelId: "ch_persist", turnId: "turn_p1", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Before persist" } },
         context,
       )
       hooksMod.runWorkMessagePersistedHooks(queryClient, {
@@ -1397,21 +899,11 @@ describe("work WS events (Route B)", () => {
         createdAt: "2026-12-12T08:30:00.000Z",
       })
       const p2 = dispatchCommunityWsEvent(
-        {
-          type: "community:work.stream",
-          channelId: "ch_persist",
-          turnId: "turn_p1",
-          streamSeq: 1,
-          patch: { op: "text_delta", blockIndex: 0, text: " Stale after persist" },
-        },
+        { type: "community:work.stream", channelId: "ch_persist", turnId: "turn_p1", streamSeq: 1, patch: { op: "text_delta", blockIndex: 0, text: " Stale after persist" } },
         context,
       )
       const p3 = dispatchCommunityWsEvent(
-        {
-          type: "community:work_thread.updated",
-          channelId: "ch_prune",
-          thread: makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }),
-        },
+        { type: "community:work_thread.updated", channelId: "ch_prune", thread: makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }) },
         context,
       )
       hooksMod.runWorkPruneChannelHooks(queryClient, "ch_prune")
@@ -1424,14 +916,14 @@ describe("work WS events (Route B)", () => {
 
       expect(workStreamMod.workStreamStore.state.get("ch_persist")).toBeUndefined()
       expect(workStreamMod.isWorkTurnFinalized("turn_p1")).toBe(true)
-      const listAfter = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+      const listAfter = getWorkThreads(queryClient)
       expect(listAfter?.threads.find((t) => t.channelId === "ch_persist")).toMatchObject({
         status: "idle",
         activeTurnId: null,
         lastMessageAt: "2026-12-12T08:30:00.000Z",
       })
       expect(listAfter?.threads.find((t) => t.channelId === "ch_prune")).toBeUndefined()
-      expect(workStreamMod.workStreamStore.state.get("ch_prune")).toBeUndefined()
+      expect(workStreamStore.state.get("ch_prune")).toBeUndefined()
     } finally {
       mocks.useRealRegistry = false
       vi.doUnmock("./work-events")
@@ -1440,11 +932,9 @@ describe("work WS events (Route B)", () => {
   })
 
   it("clears persistedTurnsByClient and lastServerUpdatedAtByClient via clearWorkEventClientState", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_logout_2", updatedAt: "2026-12-12T09:00:00.000Z" })],
-    })
+    const queryClient = createWorkClient([
+      makeThread({ status: "running", activeTurnId: "turn_logout_2", updatedAt: "2026-12-12T09:00:00.000Z" }),
+    ])
 
     markWorkThreadTurnPersisted(queryClient, "ch_wt_1", "turn_logout_1")
     patchWorkThreadCacheSafe(
@@ -1454,36 +944,18 @@ describe("work WS events (Route B)", () => {
     )
     expect(hasPersistedWorkTurnMessage(queryClient, "ch_wt_1", "turn_logout_1")).toBe(true)
 
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("running")
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" })
+    expect(firstThread(queryClient)?.status).toBe("running")
 
     clearWorkEventClientState(queryClient)
     expect(hasPersistedWorkTurnMessage(queryClient, "ch_wt_1", "turn_logout_1")).toBe(false)
 
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" }),
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
+    pushThreadUpdate(queryClient, { status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" })
+    expect(firstThread(queryClient)?.status).toBe("idle")
   })
 
   it("dispatches work turn persistence through runWorkMessagePersistedHooks from clientNonce or work_turn embed", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_hook_nonce" })],
-    })
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "turn_hook_nonce" })])
     startOptimisticWorkLiveTurn("ch_wt_1", "turn_hook_nonce")
 
     runWorkMessagePersistedHooks(queryClient, {
@@ -1492,16 +964,13 @@ describe("work WS events (Route B)", () => {
       createdAt: "2026-12-12T08:10:00.000Z",
     })
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
+    expect(firstThread(queryClient)).toMatchObject({
       status: "idle",
       activeTurnId: null,
       lastMessageAt: "2026-12-12T08:10:00.000Z",
     })
 
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "turn_hook_embed" })],
-    })
+    setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "turn_hook_embed" })])
     startOptimisticWorkLiveTurn("ch_wt_1", "turn_hook_embed")
 
     runWorkMessagePersistedHooks(queryClient, {
@@ -1510,7 +979,7 @@ describe("work WS events (Route B)", () => {
       createdAt: "2026-12-12T08:11:00.000Z",
     })
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
+    expect(firstThread(queryClient)).toMatchObject({
       status: "idle",
       activeTurnId: null,
       lastMessageAt: "2026-12-12T08:11:00.000Z",
@@ -1518,33 +987,11 @@ describe("work WS events (Route B)", () => {
   })
 
   it("invalidates active workThreads once per turn when community:work.stream arrives on a stale idle cache without resurrecting an unverified ghost turn", () => {
-    const queryClient = new QueryClient()
+    const queryClient = createWorkClient([makeThread({ status: "idle", activeTurnId: null })])
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries")
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
 
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_remote_1",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Working on Client A" },
-      },
-      { queryClient },
-    )
-    handleWorkStream(
-      {
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_remote_1",
-        streamSeq: 1,
-        patch: { op: "text_delta", blockIndex: 0, text: "…" },
-      },
-      { queryClient },
-    )
+    pushCloudDelta(queryClient, "turn_remote_1", 0, "Working on Client A")
+    pushCloudDelta(queryClient, "turn_remote_1", 1, "…")
 
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
     expect(invalidateSpy).toHaveBeenCalledTimes(1)
@@ -1556,30 +1003,19 @@ describe("work WS events (Route B)", () => {
   })
 
   it("P1-3: preserves optimistic Reading live turn when a concurrent idle WORK_THREAD_UPDATED (e.g. PATCH) arrives while sending", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ title: "Original title", status: "idle", activeTurnId: null })],
-    })
+    const queryClient = createWorkClient([makeThread({ title: "Original title", status: "idle", activeTurnId: null })])
 
     startOptimisticWorkLiveTurn("ch_wt_1", "opt-reading-1", {
       sessionPhase: "reading",
       optimisticPending: true,
     })
 
-    handleWorkThreadUpdated(
-      {
-        type: "community:work_thread.updated",
-        channelId: "ch_wt_1",
-        thread: makeThread({
-          title: "Renamed while sending",
-          status: "idle",
-          activeTurnId: null,
-          updatedAt: "2026-12-12T08:05:00.000Z",
-        }),
-      },
-      { queryClient },
-    )
+    pushThreadUpdate(queryClient, {
+      title: "Renamed while sending",
+      status: "idle",
+      activeTurnId: null,
+      updatedAt: "2026-12-12T08:05:00.000Z",
+    })
 
     expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
       turnId: "opt-reading-1",
@@ -1587,9 +1023,7 @@ describe("work WS events (Route B)", () => {
       optimisticPending: true,
     })
     expect(mocks.reconcile).not.toHaveBeenCalled()
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.title).toBe(
-      "Renamed while sending",
-    )
+    expect(firstThread(queryClient)?.title).toBe("Renamed while sending")
   })
 
   it("syncs wsStore.activeWorkThreadsById on WORK_THREAD_UPDATED even when communityKeys.workThreads() cache is undefined", async () => {
@@ -1603,7 +1037,7 @@ describe("work WS events (Route B)", () => {
         handleWorkThreadUpdated({ type: "community:work_thread.updated", channelId, thread, ...(deleted ? { deleted: true } : {}) }, { queryClient })
 
       send("ch_wt_live", makeThread({ channelId: "ch_wt_live", title: "Live running on server route", status: "running", activeTurnId: "wt_live_1", updatedAt: "2026-12-18T01:00:00.000Z" }))
-      expect(queryClient.getQueryData(communityKeys.workThreads())).toBeUndefined()
+      expect(getWorkThreads(queryClient)).toBeUndefined()
       expect(registry.runtime.ws.get().activeWorkThreadsById.get("ch_wt_live")).toMatchObject({ channelId: "ch_wt_live", title: "Live running on server route", projectId: null })
 
       send("ch_wt_live", makeThread({ channelId: "ch_wt_live", title: "Live running on server route", status: "idle", activeTurnId: null, updatedAt: "2026-12-18T01:01:00.000Z" }))

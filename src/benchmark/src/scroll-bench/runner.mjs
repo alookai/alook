@@ -10,6 +10,7 @@ import {
   collectSecretRedactionValues,
   resolveRouteBenchAuthConfig,
   verifyRouteBenchSession,
+  writeRedactedArtifacts,
 } from '../route-bench/auth.mjs'
 import { sanitizeAttributionText } from '../route-bench/attribution-sanitize.mjs'
 import { validateScrollBenchRunOptions } from './cli-args.mjs'
@@ -178,23 +179,19 @@ export async function runScrollBench(
       cpu: report.profiling.cpu,
     }
 
-    const metadataJson = `${JSON.stringify(metadata, null, 2)}\n`
-    const samplesJsonl = samples.map(item => JSON.stringify(item)).join('\n') + (samples.length ? '\n' : '')
-    const reportJson = `${JSON.stringify(report, null, 2)}\n`
-    const profileSummaryJson = `${JSON.stringify(profileSummary, null, 2)}\n`
     summaryMd = scrollBenchMarkdown(report)
-
-    assertNoSecretLeak(metadataJson, secretValues, 'metadata.json')
-    assertNoSecretLeak(samplesJsonl, secretValues, 'samples.jsonl')
-    assertNoSecretLeak(reportJson, secretValues, 'report.json')
-    assertNoSecretLeak(profileSummaryJson, secretValues, 'profile-summary.json')
-    assertNoSecretLeak(summaryMd, secretValues, 'summary.md')
-
-    await writeFile(`${outDir}/metadata.json`, metadataJson)
-    await writeFile(`${outDir}/samples.jsonl`, samplesJsonl)
-    await writeFile(`${outDir}/report.json`, reportJson)
-    await writeFile(`${outDir}/profile-summary.json`, profileSummaryJson)
-    await writeFile(`${outDir}/summary.md`, summaryMd)
+    await writeRedactedArtifacts(
+      outDir,
+      secretValues,
+      [
+        ['metadata.json', `${JSON.stringify(metadata, null, 2)}\n`],
+        ['samples.jsonl', samples.map(item => JSON.stringify(item)).join('\n') + (samples.length ? '\n' : '')],
+        ['report.json', `${JSON.stringify(report, null, 2)}\n`],
+        ['profile-summary.json', `${JSON.stringify(profileSummary, null, 2)}\n`],
+        ['summary.md', summaryMd],
+      ],
+      writeFile,
+    )
 
     if (options.saveRawTrace && outcome?.profiles?.rawTraces) {
       for (const cond of ['control', 'arrivals']) {

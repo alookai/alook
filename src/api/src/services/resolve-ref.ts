@@ -45,6 +45,49 @@ export function resolveTargetErrorResponse(
   )
 }
 
+async function createOrFailMissingThread(
+  rootMessageId: string,
+  userId: string,
+  opts?: { createThreadIfMissing?: boolean; fanoutDeps?: ApiFanoutDeps },
+  canonicalRef?: string | null,
+): Promise<ApiTargetResolution> {
+  if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
+    return { error: 404, message: "thread not found" }
+  }
+  const threadResult = await createThreadForUser(opts.fanoutDeps, {
+    messageId: rootMessageId,
+    actorUserId: userId,
+  })
+  if (!threadResult.ok) {
+    const status = threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
+    return { error: status, message: threadResult.error }
+  }
+  return { kind: "channel", channelId: threadResult.value.id, ...(canonicalRef ? { canonicalRef } : {}) }
+}
+
+async function resolveThreadByRootSeqFallback(
+  db: Database,
+  parentChannelId: string,
+  threadRootSeq: number,
+  userId: string,
+  routePrefix: string,
+  opts?: { createThreadIfMissing?: boolean; fanoutDeps?: ApiFanoutDeps },
+): Promise<ApiTargetResolution> {
+  const rootMessage = await withD1Retry(
+    () => queries.communityMessage.getMessageByChannelAndSeq(db, { channelId: parentChannelId }, threadRootSeq),
+    { route: `community/resolve-ref:${routePrefix}root-message` },
+  )
+  if (!rootMessage || threadRootSeq === 0) {
+    return { error: 404, message: `no message with seq #${threadRootSeq} in this channel` }
+  }
+  const existingThread = await withD1Retry(
+    () => queries.communityChannel.getThreadChannelByParentMessage(db, parentChannelId, rootMessage.id),
+    { route: `community/resolve-ref:${routePrefix}thread` },
+  )
+  if (existingThread) return { kind: "channel", channelId: existingThread.id }
+  return createOrFailMissingThread(rootMessage.id, userId, opts)
+}
+
 export async function resolveTargetForMember(
   db: Database,
   userId: string,
@@ -117,19 +160,7 @@ export async function resolveTargetForMember(
           message: `no message with seq #${parsed.threadRootSeq} in this channel`,
         }
       }
-      if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
-        return { error: 404, message: "thread not found" }
-      }
-      const threadResult = await createThreadForUser(opts.fanoutDeps, {
-        messageId: resolved.rootMessageId,
-        actorUserId: userId,
-      })
-      if (!threadResult.ok) {
-        const status =
-          threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
-        return { error: status, message: threadResult.error }
-      }
-      return { kind: "channel", channelId: threadResult.value.id, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
+      return createOrFailMissingThread(resolved.rootMessageId, userId, opts, resolved.canonicalRef)
     }
 
     const group = await withD1Retry(() => queries.communityChannel.getChannel(db, parsed.channel), {
@@ -145,42 +176,7 @@ export async function resolveTargetForMember(
     if (parsed.threadRootSeq === undefined) {
       return { kind: "channel", channelId: group.id }
     }
-
-    const rootMessage = await withD1Retry(
-      () =>
-        queries.communityMessage.getMessageByChannelAndSeq(
-          db,
-          { channelId: group.id },
-          parsed.threadRootSeq!,
-        ),
-      { route: "community/resolve-ref:group-root-message" },
-    )
-    if (!rootMessage || parsed.threadRootSeq === 0) {
-      return {
-        error: 404,
-        message: `no message with seq #${parsed.threadRootSeq} in this channel`,
-      }
-    }
-
-    const existingThread = await withD1Retry(
-      () => queries.communityChannel.getThreadChannelByParentMessage(db, group.id, rootMessage.id),
-      { route: "community/resolve-ref:group-thread" },
-    )
-    if (existingThread) return { kind: "channel", channelId: existingThread.id }
-    if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
-      return { error: 404, message: "thread not found" }
-    }
-
-    const threadResult = await createThreadForUser(opts.fanoutDeps, {
-      messageId: rootMessage.id,
-      actorUserId: userId,
-    })
-    if (!threadResult.ok) {
-      const status =
-        threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
-      return { error: status, message: threadResult.error }
-    }
-    return { kind: "channel", channelId: threadResult.value.id }
+    return resolveThreadByRootSeqFallback(db, group.id, parsed.threadRootSeq, userId, "group-", opts)
   }
 
   if (parsed.server === WORK_SERVER) {
@@ -248,19 +244,7 @@ export async function resolveTargetForMember(
       }
     }
     if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
-    if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
-      return { error: 404, message: "thread not found" }
-    }
-    const threadResult = await createThreadForUser(opts.fanoutDeps, {
-      messageId: resolved.rootMessageId,
-      actorUserId: userId,
-    })
-    if (!threadResult.ok) {
-      const status =
-        threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
-      return { error: status, message: threadResult.error }
-    }
-    return { kind: "channel", channelId: threadResult.value.id, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
+    return createOrFailMissingThread(resolved.rootMessageId, userId, opts, resolved.canonicalRef)
   }
 
   const servers = await withD1Retry(
@@ -286,41 +270,7 @@ export async function resolveTargetForMember(
     return { error: 400, message: "can't start a thread inside a thread or forum post" }
   }
 
-  const rootMessage = await withD1Retry(
-    () =>
-      queries.communityMessage.getMessageByChannelAndSeq(
-        db,
-        { channelId: channel.id },
-        parsed.threadRootSeq!,
-      ),
-    { route: "community/resolve-ref:root-message" },
-  )
-  if (!rootMessage || parsed.threadRootSeq === 0) {
-    return {
-      error: 404,
-      message: `no message with seq #${parsed.threadRootSeq} in this channel`,
-    }
-  }
-
-  const existingThread = await withD1Retry(
-    () => queries.communityChannel.getThreadChannelByParentMessage(db, channel.id, rootMessage.id),
-    { route: "community/resolve-ref:thread" },
-  )
-  if (existingThread) return { kind: "channel", channelId: existingThread.id }
-  if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
-    return { error: 404, message: "thread not found" }
-  }
-
-  const threadResult = await createThreadForUser(opts.fanoutDeps, {
-    messageId: rootMessage.id,
-    actorUserId: userId,
-  })
-  if (!threadResult.ok) {
-    const status =
-      threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
-    return { error: status, message: threadResult.error }
-  }
-  return { kind: "channel", channelId: threadResult.value.id }
+  return resolveThreadByRootSeqFallback(db, channel.id, parsed.threadRootSeq, userId, "", opts)
 }
 
 interface ApiResolvedMessageChannel {

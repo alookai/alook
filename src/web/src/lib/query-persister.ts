@@ -6,12 +6,11 @@ import { communityMessageProfileIds } from "@alook/shared/community-resources"
 import { forumSidebarWindowComplete, isForumSidebarWindowKey, readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { clearLegacyChatCaches, getLegacyChatCacheSizeBytes } from "@/lib/legacy-chat-persistence"
 import { clearPublicWorkerCaches, getPublicWorkerCacheSizeBytes } from "@/lib/service-worker/public-cache-storage"
-import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister"
 import type {
   PersistedClient,
   Persister,
 } from "@tanstack/react-query-persist-client"
-import { get, promisifyRequest } from "idb-keyval"
+import { promisifyRequest } from "idb-keyval"
 import { isCommunityListResourceKey, persistentCommunityListResource } from "@/lib/community/list-persistence"
 import { isPageListQueryKey, pageListMessageIds, pageListWindowComplete, readPageListWindow } from "@/lib/community/page-list-persistence"
 import { directoryWindowChannelMembershipIds, directoryWindowComplete, directoryWindowProfileIds, directoryWindowRetiredKeys, directoryWindowScopeKeys, directoryWindowServerMembershipIds, isDirectoryWindowKey, MAX_PERSISTED_DIRECTORY_WINDOWS, projectDirectoryWindow, readDirectoryWindow, type DirectoryWindow } from "@/lib/community/directory-window-persistence"
@@ -36,13 +35,13 @@ import {
   cacheInvalidation,
   changedChannelFences,
   clearAccountRows,
+  createAccountIdbPersisterCore,
   decodeDiskSnapshot,
   publishCacheInvalidation,
-  qualifyPersister,
   readEligibility,
   withEligiblePersister,
 } from "./persisted-account-store"
-import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, IDB_RETIRE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
+import { cacheTransaction, IDB_RESTORE_TIMEOUT_MS, IDB_RETIRE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 import { clearVideoPreviewChannels, invalidateVideoMemoryDimensionsCache, isVideoPreviewCacheKey, videoPreviewSizeBytes } from "./community/media/video-preview-cache"
 import {
   clearHtmlPreviewHeightChannels,
@@ -613,30 +612,13 @@ export function createIdbPersister(
   options?: { throttleTime?: number },
 ): QualifiedPersister {
   const key = blobKeyFor(userId, domain)
-  let persisting = true
-  let initialSnapshot: { raw: string; decoded: NonNullable<ReturnType<typeof decodeDiskSnapshot>> } | undefined
-  let captureInitialSnapshot = true
-  const discardInitialSnapshot = () => { captureInitialSnapshot = false; initialSnapshot = undefined }
-  const eligibility = qualifyPersister(key, userId, (raw, decoded) => { if (captureInitialSnapshot) initialSnapshot = { raw, decoded } })
-  // An unavailable IDB must also fail restore through the provider's onError;
-  // attach a handler immediately so qualification cannot reject unobserved.
-  void eligibility.catch(() => undefined)
-  const pendingClients = new Map<string, { client: PersistedClient; version: number }>()
-  const clientVersions = new WeakMap<PersistedClient, number>()
-  let pendingClientCounter = 0
-  let queuedVersion = 0
-  let completedVersion = 0
-  let activeSerializeVersion: number | undefined
-  let queuedClient: { version: number; client: PersistedClient } | undefined
-  const invalidateQueuedPersist = () => {
-    queuedClient = undefined
-    pendingClients.clear()
-    completedVersion = Math.max(completedVersion, ++queuedVersion)
-  }
-  const writeSnapshot = (rawClient: PersistedClient, version: number) => withEligiblePersister(
-    key, userId, eligibility, "readwrite", undefined, async (store, current, expected) => {
-      if (!persisting || version <= completedVersion) return
-      const { device, account } = await eligibility
+  let isCurrentFn: (options?: { fallbackOnTimeout?: boolean }) => Promise<boolean> = async () => false
+  const core = createAccountIdbPersisterCore({
+    key,
+    userId,
+    throttleTime: options?.throttleTime,
+    deferSerialize: domain !== "application",
+    writeClient: async ({ store, rawClient, current, expected, device, account, canCommit, markCommitted }) => {
       const prior = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
       const reference = prior && prior.ownerEpochs.device === device && prior.ownerEpochs.account === account && prior.snapshot.buster === PERSIST_BUSTER
         && Date.now() - prior.snapshot.timestamp <= PERSIST_MAX_AGE_MS
@@ -649,44 +631,24 @@ export function createIdbPersister(
       const qualifiedPeer = peer && communityScopeEpoch(peerScope) && peer.ownerEpochs.device === device && peer.ownerEpochs.account === account
         && peer.snapshot.timestamp > 0 && Date.now() - peer.snapshot.timestamp <= PERSIST_MAX_AGE_MS ? peer : undefined
       const [bounded, boundedPeer] = boundDomainWindows([{ domain, snapshot }, ...(qualifiedPeer ? [{ domain: peerDomain, snapshot: qualifiedPeer.snapshot }] : [])])
-      if (persisting && version > completedVersion) {
-        completedVersion = version
+      if (canCommit()) {
+        markCommitted()
         store.put(JSON.stringify({ ...bounded, version: PERSIST_VERSION, ownerEpochs: { device, account }, channelFences: [...current] }), key)
         if (qualifiedPeer && boundedPeer && boundedPeer.clientState.queries.length !== qualifiedPeer.snapshot.clientState.queries.length)
           store.put(JSON.stringify({ ...boundedPeer, version: PERSIST_VERSION, ownerEpochs: qualifiedPeer.ownerEpochs, channelFences: [...qualifiedPeer.fences] }), peerKey)
       }
     },
-  )
-  const writer = createAsyncStoragePersister({
-    storage: {
-      getItem: (get<string>).bind(undefined, key, cacheStore),
-      setItem: (_k: string, value: string) => {
-        const pending = pendingClients.get(value)
-        if (pending !== undefined) pendingClients.delete(value)
-        const rawClient = pending?.client ?? (JSON.parse(value) as PersistedClient)
-        const version = pending?.version ?? activeSerializeVersion ?? ++queuedVersion
-        activeSerializeVersion = undefined
-        return writeSnapshot(rawClient, version)
-      },
-      // Expiry/buster removal removes only this payload. It does not retire
-      // the owner, so its subsequent fresh network results can persist.
-      removeItem: () => withEligiblePersister(
-        key, userId, eligibility, "readwrite", undefined, async (store) => { if (persisting) store.delete(key) },
-      ),
+    restoreDecoded: (decoded, current) => {
+      const snapshot = scrubDehydratedClient(decoded.snapshot, userId, changedChannelFences(current, decoded.fences), undefined, domain)
+      if (!snapshot.timestamp || Date.now() - snapshot.timestamp <= PERSIST_MAX_AGE_MS) return snapshot
+      if (domain === "application") return snapshot
+      const profiles = snapshot.clientState.queries.filter(query => isCommunityDbCollectionKey(query.queryKey)
+        && query.queryKey[2] === userId && query.queryKey[3] === "profiles" && Array.isArray(query.state.data) && query.state.data.length > 0)
+      return profiles.length ? { ...snapshot, timestamp: Date.now(), clientState: { queries: profiles, mutations: [] } } : snapshot
     },
-    key: "alook-query-cache",
-    ...(options?.throttleTime !== undefined ? { throttleTime: options.throttleTime } : {}),
-    serialize: (client) => {
-      const version = clientVersions.get(client) ?? ++queuedVersion
-      if (domain === "application") {
-        activeSerializeVersion = version
-        return JSON.stringify(client)
-      }
-      const token = `__pending_client__:${++pendingClientCounter}`
-      pendingClients.set(token, { client, version })
-      return token
-    },
+    onRestoreTimeoutCheck: () => isCurrentFn(),
   })
+  const { eligibility, discardInitialSnapshot } = core
   const getRetirementStatus = (options?: { fallbackOnTimeout?: boolean }): Promise<PersisterRetirementStatus> =>
     withIdbTimeout(
       (async () => {
@@ -709,58 +671,10 @@ export function createIdbPersister(
     )
   const isCurrent = (options?: { fallbackOnTimeout?: boolean }) =>
     getRetirementStatus(options).then((status) => status === "current")
-  const persister: Persister = {
-    persistClient: (client) => {
-      if (!persisting) return
-      discardInitialSnapshot()
-      const version = ++queuedVersion
-      clientVersions.set(client, version)
-      queuedClient = { version, client }
-      return writer.persistClient(client)
-    },
-    restoreClient: async () => {
-      try {
-        const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
-          const raw = await promisifyRequest<unknown>(store.get(key))
-          const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
-          discardInitialSnapshot()
-          const expected = await eligibility
-          if (!decoded || decoded.ownerEpochs.device !== expected.device || decoded.ownerEpochs.account !== expected.account) { store.delete(key); return undefined }
-          return { ...decoded, retired: changedChannelFences(current, decoded.fences) }
-        })
-        const input = await withIdbTimeout(read, IDB_RESTORE_TIMEOUT_MS, undefined, () => {
-          void read.then(
-            () => isCurrent(),
-            () => isCurrent(),
-          ).catch(() => undefined)
-        })
-        if (!input) return undefined
-        const snapshot = scrubDehydratedClient(input.snapshot, userId, input.retired, undefined, domain)
-        if (!snapshot.timestamp || Date.now() - snapshot.timestamp <= PERSIST_MAX_AGE_MS) return snapshot
-        if (domain === "application") return snapshot
-        const profiles = snapshot.clientState.queries.filter(query => isCommunityDbCollectionKey(query.queryKey)
-          && query.queryKey[2] === userId && query.queryKey[3] === "profiles" && Array.isArray(query.state.data) && query.state.data.length > 0)
-        return profiles.length ? { ...snapshot, timestamp: Date.now(), clientState: { queries: profiles, mutations: [] } } : snapshot
-      } finally { discardInitialSnapshot() }
-    },
-    removeClient: () => {
-      if (!persisting) return
-      discardInitialSnapshot()
-      invalidateQueuedPersist()
-      return writer.removeClient()
-    },
-  }
-  return Object.assign(persister, {
-    stopPersisting: () => {
-      persisting = false
-      invalidateQueuedPersist()
-    },
-    flushPendingPersist: async () => {
-      if (!persisting) return
-      const pending = queuedClient
-      if (!pending || pending.version <= completedVersion) return
-      await writeSnapshot(pending.client, pending.version)
-    },
+  isCurrentFn = isCurrent
+  return Object.assign(core.persister, {
+    stopPersisting: core.stopPersisting,
+    flushPendingPersist: core.flushPendingPersist,
     rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => withEligiblePersister(
       key, userId, eligibility, "readwrite", undefined, async store => {
         assertCurrent()
@@ -784,12 +698,7 @@ export function createIdbPersister(
       return withEligiblePersister(key, userId, eligibility, "readwrite", undefined, (store, current) => retireChannelRows(store, key, userId, current, ids, true, domain))
     },
     captureAuxiliaryReadEpoch: () => withEligiblePersister(key, userId, eligibility, "readonly", undefined, (_store, current) => Promise.resolve(current.get(AUXILIARY_READ_EPOCH_KEY)?.epoch)).catch(() => undefined),
-    retireAccount: async () => {
-      discardInitialSnapshot()
-      invalidateQueuedPersist()
-      const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => { await clearAccountRows(store, userId); return true }, { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
-      if (retired) publishCacheInvalidation()
-    },
+    retireAccount: core.retireAccount,
   })
 }
 

@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import {
   COMMUNITY_BOT_ACTOR_HEADER,
   COMMUNITY_CONTRACT_HEADER,
@@ -11,6 +10,7 @@ import {
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
 } from "../../services/session-auth"
 import type { ApiEnv } from "../../types"
+import { makeHumanSession, makeSignedSessionCookie } from "../route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -131,17 +131,31 @@ vi.mock("../../services/work-thread", () => ({
 import { app } from "../../app"
 
 const SECRET = "work-routes-test-secret"
-const testEnv = {
-  DB: {} as D1Database,
-  BETTER_AUTH_SECRET: SECRET,
-} as ApiEnv
+const testEnv = { DB: {} as D1Database, BETTER_AUTH_SECRET: SECRET } as ApiEnv
+const AUTH_HEADERS = { Cookie: makeSignedSessionCookie(SECRET, "tok_owner") }
 
-function cookieFor(token: string): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+function workReq(
+  method: string,
+  path: string,
+  opts?: { body?: unknown; rawBody?: string; headers?: Record<string, string>; auth?: boolean },
+) {
+  const headers: Record<string, string> = { ...(opts?.auth === false ? {} : AUTH_HEADERS), ...opts?.headers }
+  let body = opts?.rawBody
+  if (opts?.body !== undefined) {
+    headers["Content-Type"] ??= "application/json"
+    body = JSON.stringify(opts.body)
+  }
+  const url = path.startsWith("http") ? path : `https://alook.ai${path}`
+  return app.request(url, { method, headers, ...(body !== undefined ? { body } : {}) }, testEnv)
 }
 
-const AUTH_HEADERS = { Cookie: cookieFor("tok_owner") }
+const getWork = (path: string, headers?: Record<string, string>) => workReq("GET", path, { headers })
+const postWork = (path: string, body?: unknown, headers?: Record<string, string>) =>
+  workReq("POST", path, { body, headers })
+const localPostWork = (path: string, body: unknown, machineId = "mach-1") =>
+  postWork(path, body, { [WORK_LOCAL_MACHINE_HEADER]: machineId })
+const patchWork = (path: string, body: unknown) => workReq("PATCH", path, { body })
+const deleteWork = (path: string) => workReq("DELETE", path)
 
 const sampleProject = {
   id: "proj-1",
@@ -178,34 +192,30 @@ const sampleThread = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 }
 
+const softDeleteResult = (deletedAt: string, lastMessageAt: string) => ({
+  deleted: true,
+  deletedAt,
+  lastMessageAt,
+  wasPinned: false,
+  deletedThreadId: null,
+  readStateRevisions: [],
+  orphanedR2Keys: [],
+})
+
 describe("Hono /api/work/* routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.getSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "owner-1",
-      email: "owner@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
+    mocks.getSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "owner-1", email: "owner@example.test" }),
+    )
     mocks.broadcastToUserSafe.mockResolvedValue(undefined)
   })
 
   it("enforces fail-closed auth before body parsing and returns plain JSON errors outside /api/community/*", async () => {
-    const cmkWithCookie = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          Authorization: "Bearer cmk_secret",
-          "Content-Type": "application/json",
-        },
-        body: "{invalid-json",
-      },
-      testEnv,
-    )
+    const cmkWithCookie = await workReq("POST", "/api/work/threads/wt-1/send", {
+      headers: { Authorization: "Bearer cmk_secret", "Content-Type": "application/json" },
+      rawBody: "{invalid-json",
+    })
     expect(cmkWithCookie.status).toBe(403)
     expect(cmkWithCookie.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
     await expect(cmkWithCookie.json()).resolves.toEqual({
@@ -213,151 +223,70 @@ describe("Hono /api/work/* routes", () => {
     })
     expect(mocks.getSessionWithUserByToken).not.toHaveBeenCalled()
 
-    const botActor = await app.request(
-      "https://alook.ai/api/work/projects",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          [COMMUNITY_BOT_ACTOR_HEADER]: "bot-1",
-          "Content-Type": "application/json",
-        },
-        body: "{invalid-json",
-      },
-      testEnv,
-    )
+    const botActor = await workReq("POST", "/api/work/projects", {
+      headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot-1", "Content-Type": "application/json" },
+      rawBody: "{invalid-json",
+    })
     expect(botActor.status).toBe(403)
     await expect(botActor.json()).resolves.toEqual({
       error: "bot selection is not supported by this endpoint",
     })
 
-    const bearerAl = await app.request(
-      "https://alook.ai/api/work/usage",
-      { headers: { Authorization: "Bearer al_legacy" } },
-      testEnv,
-    )
+    const bearerAl = await workReq("GET", "/api/work/usage", {
+      auth: false,
+      headers: { Authorization: "Bearer al_legacy" },
+    })
     expect(bearerAl.status).toBe(401)
     await expect(bearerAl.json()).resolves.toEqual({ error: "invalid token" })
 
-    const mismatch = await app.request(
-      "https://alook.ai/api/work/projects",
-      {
-        headers: {
-          ...AUTH_HEADERS,
-          [API_SESSION_ACCOUNT_HEADER]: "other-user",
-        },
-      },
-      testEnv,
-    )
+    const mismatch = await getWork("/api/work/projects", { [API_SESSION_ACCOUNT_HEADER]: "other-user" })
     expect(mismatch.status).toBe(409)
     expect(mismatch.headers.get(API_SESSION_ACCOUNT_MISMATCH_HEADER)).toBe("1")
 
-    const unauth = await app.request("https://alook.ai/api/work/threads", {}, testEnv)
+    const unauth = await workReq("GET", "/api/work/threads", { auth: false })
     expect(unauth.status).toBe(401)
     await expect(unauth.json()).resolves.toEqual({ error: "unauthorized" })
   })
 
   it("handles /api/work/projects CRUD, check-cwd, and list-dirs", async () => {
     mocks.listWorkProjectsForOwner.mockResolvedValueOnce([sampleProject])
-    const listRes = await app.request(
-      "https://alook.ai/api/work/projects",
-      { headers: AUTH_HEADERS },
-      testEnv,
-    )
+    const listRes = await getWork("/api/work/projects")
     expect(listRes.status).toBe(200)
     expect(listRes.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
     await expect(listRes.json()).resolves.toEqual({ projects: [sampleProject] })
 
-    const badCreate = await app.request(
-      "https://alook.ai/api/work/projects",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId: "mach-1", name: "" }),
-      },
-      testEnv,
-    )
+    const badCreate = await postWork("/api/work/projects", { machineId: "mach-1", name: "" })
     expect(badCreate.status).toBe(400)
 
     mocks.getMachineByIdForUser.mockResolvedValueOnce(null)
-    const missingMachine = await app.request(
-      "https://alook.ai/api/work/projects",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId: "mach-missing", name: "alook", cwd: "/repo" }),
-      },
-      testEnv,
-    )
+    const missingMachine = await postWork("/api/work/projects", { machineId: "mach-missing", name: "alook", cwd: "/repo" })
     expect(missingMachine.status).toBe(404)
 
     mocks.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online" })
     mocks.upsertWorkProject.mockResolvedValueOnce(sampleProject)
-    const createRes = await app.request(
-      "https://alook.ai/api/work/projects",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId: "mach-1", name: "alook", cwd: "/repo" }),
-      },
-      testEnv,
-    )
+    const createRes = await postWork("/api/work/projects", { machineId: "mach-1", name: "alook", cwd: "/repo" })
     expect(createRes.status).toBe(201)
     await expect(createRes.json()).resolves.toEqual({ project: sampleProject })
 
     mocks.updateWorkProject.mockResolvedValueOnce({ ...sampleProject, name: "renamed" })
-    const patchRes = await app.request(
-      "https://alook.ai/api/work/projects/proj-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "renamed" }),
-      },
-      testEnv,
-    )
+    const patchRes = await patchWork("/api/work/projects/proj-1", { name: "renamed" })
     expect(patchRes.status).toBe(200)
     await expect(patchRes.json()).resolves.toMatchObject({ project: { name: "renamed" } })
 
     mocks.updateWorkProject.mockResolvedValueOnce(null)
-    const patch404 = await app.request(
-      "https://alook.ai/api/work/projects/proj-missing",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "renamed" }),
-      },
-      testEnv,
-    )
+    const patch404 = await patchWork("/api/work/projects/proj-missing", { name: "renamed" })
     expect(patch404.status).toBe(404)
 
     mocks.deleteWorkProject.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-    const delOk = await app.request(
-      "https://alook.ai/api/work/projects/proj-1",
-      { method: "DELETE", headers: AUTH_HEADERS },
-      testEnv,
-    )
-    expect(delOk.status).toBe(204)
-    const delMissing = await app.request(
-      "https://alook.ai/api/work/projects/proj-missing",
-      { method: "DELETE", headers: AUTH_HEADERS },
-      testEnv,
-    )
-    expect(delMissing.status).toBe(404)
+    expect((await deleteWork("/api/work/projects/proj-1")).status).toBe(204)
+    expect((await deleteWork("/api/work/projects/proj-missing")).status).toBe(404)
 
     mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
     mocks.dispatchWorkCommand.mockResolvedValueOnce({
       ok: true,
       data: { ok: true, exists: true, isGitRepo: true, gitBranch: "main" },
     })
-    const cwdRes = await app.request(
-      "https://alook.ai/api/work/projects/check-cwd",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId: "mach-1", cwd: "/repo" }),
-      },
-      testEnv,
-    )
+    const cwdRes = await postWork("/api/work/projects/check-cwd", { machineId: "mach-1", cwd: "/repo" })
     expect(cwdRes.status).toBe(200)
     await expect(cwdRes.json()).resolves.toEqual({
       ok: true,
@@ -371,30 +300,13 @@ describe("Hono /api/work/* routes", () => {
       status: 503,
       error: "Machine dispatch unavailable",
     })
-    const cwdFail = await app.request(
-      "https://alook.ai/api/work/projects/check-cwd",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId: "mach-1", cwd: "/repo" }),
-      },
-      testEnv,
-    )
-    expect(cwdFail.status).toBe(503)
+    expect((await postWork("/api/work/projects/check-cwd", { machineId: "mach-1", cwd: "/repo" })).status).toBe(503)
 
     mocks.dispatchWorkCommand.mockResolvedValueOnce({
       ok: true,
       data: { ok: true, baseDir: "~", entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }] },
     })
-    const dirsRes = await app.request(
-      "https://alook.ai/api/work/projects/list-dirs",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId: "mach-1", prefix: "～/Des" }),
-      },
-      testEnv,
-    )
+    const dirsRes = await postWork("/api/work/projects/list-dirs", { machineId: "mach-1", prefix: "～/Des" })
     expect(dirsRes.status).toBe(200)
     await expect(dirsRes.json()).resolves.toEqual({
       ok: true,
@@ -411,11 +323,7 @@ describe("Hono /api/work/* routes", () => {
   it("handles /api/work/threads list/create/patch/delete, live, queue dequeue, respond, and stop", async () => {
     mocks.listWorkProjectsForOwner.mockResolvedValueOnce([sampleProject])
     mocks.listWorkThreadsForOwner.mockResolvedValueOnce([sampleThread])
-    const listRes = await app.request(
-      "https://alook.ai/api/work/threads?includeArchived=1",
-      { headers: AUTH_HEADERS },
-      testEnv,
-    )
+    const listRes = await getWork("/api/work/threads?includeArchived=1")
     expect(listRes.status).toBe(200)
     expect(mocks.listWorkThreadsForOwner).toHaveBeenCalledWith(expect.anything(), "owner-1", {
       includeArchived: true,
@@ -423,15 +331,7 @@ describe("Hono /api/work/* routes", () => {
 
     mocks.getWorkProjectForOwner.mockResolvedValueOnce(sampleProject)
     mocks.createWorkThread.mockResolvedValueOnce({ ...sampleThread, projectId: "proj-1" })
-    const createRes = await app.request(
-      "https://alook.ai/api/work/threads",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: "proj-1", runtime: "claude", title: "Fix tests" }),
-      },
-      testEnv,
-    )
+    const createRes = await postWork("/api/work/threads", { projectId: "proj-1", runtime: "claude", title: "Fix tests" })
     expect(createRes.status).toBe(201)
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
@@ -440,31 +340,14 @@ describe("Hono /api/work/* routes", () => {
     )
 
     mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ok: false, reason: "thread_started" })
-    const patchStarted = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ runtime: "codex-app" }),
-      },
-      testEnv,
-    )
+    const patchStarted = await patchWork("/api/work/threads/wt-1", { runtime: "codex-app" })
     expect(patchStarted.status).toBe(400)
     await expect(patchStarted.json()).resolves.toEqual({
       error: "Cannot change agent after a thread has started",
     })
 
     mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ok: false, reason: "turn_active" })
-    const patchActive = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ runtime: "codex-app" }),
-      },
-      testEnv,
-    )
-    expect(patchActive.status).toBe(409)
+    expect((await patchWork("/api/work/threads/wt-1", { runtime: "codex-app" })).status).toBe(409)
 
     mocks.updateWorkThreadMeta.mockResolvedValueOnce({
       ok: true,
@@ -472,22 +355,8 @@ describe("Hono /api/work/* routes", () => {
       runtimeChanged: true,
       previousActiveTurnId: null,
     })
-    const patchIdleRuntime = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ runtime: "codex-app" }),
-      },
-      testEnv,
-    )
-    expect(patchIdleRuntime.status).toBe(200)
-    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(
-      expect.anything(),
-      undefined,
-      "mach-1",
-      "wt-1",
-    )
+    expect((await patchWork("/api/work/threads/wt-1", { runtime: "codex-app" })).status).toBe(200)
+    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), undefined, "mach-1", "wt-1")
 
     const archivedRunning = {
       ...sampleThread,
@@ -508,26 +377,13 @@ describe("Hono /api/work/* routes", () => {
       activeTurnId: null,
       lastError: "Thread archived while machine was offline",
     })
-    const archiveOffline = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: true }),
-      },
-      testEnv,
-    )
-    expect(archiveOffline.status).toBe(200)
+    expect((await patchWork("/api/work/threads/wt-1", { archived: true })).status).toBe(200)
     expect(mocks.failWorkTurn).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ channelId: "wt-1", turnId: "turn_arch_1" }),
     )
 
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "running",
-      activeTurnId: "turn-9",
-    })
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "running", activeTurnId: "turn-9" })
     mocks.fetchLiveWorkTurn.mockResolvedValueOnce({
       channelId: "wt-1",
       turnId: "turn-9",
@@ -536,52 +392,25 @@ describe("Hono /api/work/* routes", () => {
       blocks: [{ kind: "text", text: "streaming" }],
       startedAt: "2026-01-01T00:00:00.000Z",
     })
-    const liveRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/live",
-      { headers: AUTH_HEADERS },
-      testEnv,
-    )
+    const liveRes = await getWork("/api/work/threads/wt-1/live")
     expect(liveRes.status).toBe(200)
-    await expect(liveRes.json()).resolves.toMatchObject({
-      live: { turnId: "turn-9", streamSeq: 2 },
-    })
+    await expect(liveRes.json()).resolves.toMatchObject({ live: { turnId: "turn-9", streamSeq: 2 } })
 
     mocks.dequeueWorkPrompt.mockResolvedValueOnce(sampleThread)
-    const dequeueRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/queue/q-1",
-      { method: "DELETE", headers: AUTH_HEADERS },
-      testEnv,
-    )
-    expect(dequeueRes.status).toBe(200)
+    expect((await deleteWork("/api/work/threads/wt-1/queue/q-1")).status).toBe(200)
 
-    const waitingThread = {
-      ...sampleThread,
-      status: "waiting_input" as const,
-      activeTurnId: "turn_wait_1",
-    }
+    const waitingThread = { ...sampleThread, status: "waiting_input" as const, activeTurnId: "turn_wait_1" }
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(waitingThread)
     mocks.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online" })
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...waitingThread, status: "running" as const })
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
-    const localRespond = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/respond",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          requestId: "req-1",
-          turnId: "turn_wait_1",
-          optionId: "allow",
-          approved: true,
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
+    const localRespond = await localPostWork("/api/work/threads/wt-1/respond", {
+      requestId: "req-1",
+      turnId: "turn_wait_1",
+      optionId: "allow",
+      approved: true,
+      localDispatched: true,
+    })
     expect(localRespond.status).toBe(200)
     await expect(localRespond.json()).resolves.toEqual({ ok: true, localDispatched: true })
     expect(mocks.dispatchWorkCommand).toHaveBeenLastCalledWith(
@@ -593,45 +422,25 @@ describe("Hono /api/work/* routes", () => {
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(waitingThread)
     mocks.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online" })
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce(null)
-    const staleRespond = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/respond",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          requestId: "req-1",
-          turnId: "turn_wait_1",
-          approved: true,
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
+    const staleRespond = await localPostWork("/api/work/threads/wt-1/respond", {
+      requestId: "req-1",
+      turnId: "turn_wait_1",
+      approved: true,
+      localDispatched: true,
+    })
     expect(staleRespond.status).toBe(409)
 
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(waitingThread)
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
-    const offlineRespond = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/respond",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: "req-1", turnId: "turn_wait_1", approved: true }),
-      },
-      testEnv,
-    )
+    const offlineRespond = await postWork("/api/work/threads/wt-1/respond", {
+      requestId: "req-1",
+      turnId: "turn_wait_1",
+      approved: true,
+    })
     expect(offlineRespond.status).toBe(503)
 
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
-    const idleStop = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/stop",
-      { method: "POST", headers: AUTH_HEADERS },
-      testEnv,
-    )
+    const idleStop = await postWork("/api/work/threads/wt-1/stop")
     expect(idleStop.status).toBe(200)
     await expect(idleStop.json()).resolves.toMatchObject({ stopped: false })
 
@@ -647,26 +456,14 @@ describe("Hono /api/work/* routes", () => {
       activeTurnId: null,
       lastError: "Stopped while machine offline",
     })
-    const offlineStop = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/stop",
-      { method: "POST", headers: AUTH_HEADERS },
-      testEnv,
-    )
+    const offlineStop = await postWork("/api/work/threads/wt-1/stop")
     expect(offlineStop.status).toBe(200)
-    await expect(offlineStop.json()).resolves.toMatchObject({
-      stopped: true,
-      thread: { status: "failed" },
-    })
+    await expect(offlineStop.json()).resolves.toMatchObject({ stopped: true, thread: { status: "failed" } })
 
     mocks.broadcastToUserSafe.mockClear()
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
     mocks.deleteChannelWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
-    const delThread = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      { method: "DELETE", headers: AUTH_HEADERS },
-      testEnv,
-    )
-    expect(delThread.status).toBe(204)
+    expect((await deleteWork("/api/work/threads/wt-1")).status).toBe(204)
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
@@ -683,46 +480,12 @@ describe("Hono /api/work/* routes", () => {
     mocks.getWorkThreadForOwner.mockResolvedValue(sampleThread)
     mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
 
-    const emptyPayload = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "   " }),
-      },
-      testEnv,
-    )
-    expect(emptyPayload.status).toBe(400)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "   " })).status).toBe(400)
 
-    const missingLocalTurnId = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({ content: "local", localDispatched: true }),
-      },
-      testEnv,
-    )
-    expect(missingLocalTurnId.status).toBe(400)
+    expect((await localPostWork("/api/work/threads/wt-1/send", { content: "local", localDispatched: true })).status).toBe(400)
 
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      ...sampleThread,
-      externalSessionId: "ext-1",
-    })
-    const lockedRuntime = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "switch", runtime: "codex-app" }),
-      },
-      testEnv,
-    )
-    expect(lockedRuntime.status).toBe(400)
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, externalSessionId: "ext-1" })
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "switch", runtime: "codex-app" })).status).toBe(400)
     expect(mocks.startWorkTurn).not.toHaveBeenCalled()
 
     mocks.getCommunityMessageReplay.mockResolvedValueOnce({
@@ -731,48 +494,17 @@ describe("Hono /api/work/* routes", () => {
       row: { id: "m-1", seq: 1, channelId: "wt-1", createdAt: "2026-01-01T00:00:00.000Z" },
       attachments: [],
     })
-    const replayRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "hi", clientNonce: "cn-1" }),
-      },
-      testEnv,
-    )
-    expect(replayRes.status).toBe(200)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "hi", clientNonce: "cn-1" })).status).toBe(200)
     expect(mocks.startWorkTurn).not.toHaveBeenCalled()
     expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
 
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "running",
-      activeTurnId: "t-busy",
-    })
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "running", activeTurnId: "t-busy" })
     mocks.getCommunityMessageReplay.mockResolvedValueOnce(null)
-    const busyRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "busy", clientNonce: "cn-2" }),
-      },
-      testEnv,
-    )
-    expect(busyRes.status).toBe(409)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "busy", clientNonce: "cn-2" })).status).toBe(409)
     expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
 
     mocks.startWorkTurn.mockResolvedValueOnce({ rejected: "thread_started" })
-    const raceRuntimeReject = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "race", runtime: "codex-app" }),
-      },
-      testEnv,
-    )
-    expect(raceRuntimeReject.status).toBe(400)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "race", runtime: "codex-app" })).status).toBe(400)
 
     const prevState = {
       status: "idle" as const,
@@ -786,22 +518,9 @@ describe("Hono /api/work/* routes", () => {
       thread: { ...sampleThread, status: "running", activeTurnId: "t-roll" },
       previous: prevState,
     })
-    mocks.createCommunityMessage.mockResolvedValueOnce({
-      ok: false,
-      status: 400,
-      error: "invalid attachment",
-    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({ ok: false, status: 400, error: "invalid attachment" })
     mocks.failWorkTurn.mockResolvedValueOnce(sampleThread)
-    const rollbackRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "bad", attachments: ["att-missing"] }),
-      },
-      testEnv,
-    )
-    expect(rollbackRes.status).toBe(400)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "bad", attachments: ["att-missing"] })).status).toBe(400)
     expect(mocks.failWorkTurn).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ status: "idle", error: null, restore: expect.objectContaining({ runtime: "claude" }) }),
@@ -824,34 +543,11 @@ describe("Hono /api/work/* routes", () => {
       thread: { ...sampleThread, title: "follow up", status: "running", activeTurnId: "t-fall" },
     })
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
-    const queueFallthrough = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "follow up\nmore", mode: "queue" }),
-      },
-      testEnv,
-    )
-    expect(queueFallthrough.status).toBe(201)
-    expect(mocks.updateWorkThreadMeta).toHaveBeenCalledWith(
-      expect.anything(),
-      "owner-1",
-      "wt-1",
-      { title: "follow up" },
-    )
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "follow up\nmore", mode: "queue" })).status).toBe(201)
+    expect(mocks.updateWorkThreadMeta).toHaveBeenCalledWith(expect.anything(), "owner-1", "wt-1", { title: "follow up" })
 
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
-    const cloudLateSteer = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "steer idle", mode: "steer" }),
-      },
-      testEnv,
-    )
-    expect(cloudLateSteer.status).toBe(409)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "steer idle", mode: "steer" })).status).toBe(409)
 
     const order: string[] = []
     mocks.broadcastToUserSafe.mockClear()
@@ -877,23 +573,11 @@ describe("Hono /api/work/* routes", () => {
       order.push("startWorkTurn")
       return null
     })
-    const localFastDone = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          content: "fast local",
-          turnId: "turn_fast_1234",
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
+    const localFastDone = await localPostWork("/api/work/threads/wt-1/send", {
+      content: "fast local",
+      turnId: "turn_fast_1234",
+      localDispatched: true,
+    })
     expect(localFastDone.status).toBe(200)
     await expect(localFastDone.json()).resolves.toMatchObject({
       turnId: "turn_fast_1234",
@@ -927,23 +611,11 @@ describe("Hono /api/work/* routes", () => {
       thread: { ...untitledThread, title: "Local prompt", status: "running", activeTurnId: "turn_local_seed_1" },
     })
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0, skipped: true } })
-    const localSeedRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          content: "Local prompt\nsecond line",
-          turnId: "turn_local_seed_1",
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
+    const localSeedRes = await localPostWork("/api/work/threads/wt-1/send", {
+      content: "Local prompt\nsecond line",
+      turnId: "turn_local_seed_1",
+      localDispatched: true,
+    })
     expect(localSeedRes.status).toBe(201)
     await expect(localSeedRes.json()).resolves.toMatchObject({
       turnId: "turn_local_seed_1",
@@ -985,11 +657,7 @@ describe("Hono /api/work/* routes", () => {
       ["?days=999", 30],
       ["?days=abc", 30],
     ] as const) {
-      const res = await app.request(
-        `https://alook.ai/api/work/usage${query}`,
-        { headers: AUTH_HEADERS },
-        testEnv,
-      )
+      const res = await getWork(`/api/work/usage${query}`)
       expect(res.status).toBe(200)
       expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(
         { kind: "read-db" },
@@ -1002,16 +670,7 @@ describe("Hono /api/work/* routes", () => {
   it("emits non-passive community:unread.bump on archive, unarchive, delete, local respond, and offline waiting_input stop", async () => {
     // 1. PATCH title only -> does NOT emit UNREAD_BUMP
     mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ok: true, thread: { ...sampleThread, title: "Renamed" }, runtimeChanged: false })
-    const titleRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Renamed" }),
-      },
-      testEnv,
-    )
-    expect(titleRes.status).toBe(200)
+    expect((await patchWork("/api/work/threads/wt-1", { title: "Renamed" })).status).toBe(200)
     expect(mocks.broadcastToUserSafe).not.toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
@@ -1025,16 +684,7 @@ describe("Hono /api/work/* routes", () => {
       thread: { ...sampleThread, archivedAt: "2026-01-01T00:00:00.000Z" },
       runtimeChanged: false,
     })
-    const archiveRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      {
-        method: "PATCH",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: true }),
-      },
-      testEnv,
-    )
-    expect(archiveRes.status).toBe(200)
+    expect((await patchWork("/api/work/threads/wt-1", { archived: true })).status).toBe(200)
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
@@ -1045,12 +695,7 @@ describe("Hono /api/work/* routes", () => {
     mocks.broadcastToUserSafe.mockClear()
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
     mocks.deleteChannelWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
-    const deleteRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1",
-      { method: "DELETE", headers: AUTH_HEADERS },
-      testEnv,
-    )
-    expect(deleteRes.status).toBe(204)
+    expect((await deleteWork("/api/work/threads/wt-1")).status).toBe(204)
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
@@ -1059,34 +704,14 @@ describe("Hono /api/work/* routes", () => {
 
     // 4. POST /respond with localDispatched: true -> emits non-passive UNREAD_BUMP
     mocks.broadcastToUserSafe.mockClear()
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "waiting_input" as const,
-      activeTurnId: "turn-w1",
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "waiting_input" as const, activeTurnId: "turn-w1" })
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...sampleThread, status: "running" as const, activeTurnId: "turn-w1" })
+    const localRespondRes = await localPostWork("/api/work/threads/wt-1/respond", {
+      requestId: "req-1",
+      turnId: "turn-w1",
+      decision: "allow",
+      localDispatched: true,
     })
-    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "running" as const,
-      activeTurnId: "turn-w1",
-    })
-    const localRespondRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/respond",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          requestId: "req-1",
-          turnId: "turn-w1",
-          decision: "allow",
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
     expect(localRespondRes.status).toBe(200)
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
@@ -1096,23 +721,10 @@ describe("Hono /api/work/* routes", () => {
 
     // 5. POST /stop on offline waiting_input thread -> emits non-passive UNREAD_BUMP
     mocks.broadcastToUserSafe.mockClear()
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "waiting_input" as const,
-      activeTurnId: "turn-w2",
-    })
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "waiting_input" as const, activeTurnId: "turn-w2" })
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
-    mocks.failWorkTurn.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "failed" as const,
-      activeTurnId: null,
-    })
-    const offlineStopRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/stop",
-      { method: "POST", headers: AUTH_HEADERS },
-      testEnv,
-    )
-    expect(offlineStopRes.status).toBe(200)
+    mocks.failWorkTurn.mockResolvedValueOnce({ ...sampleThread, status: "failed" as const, activeTurnId: null })
+    expect((await postWork("/api/work/threads/wt-1/stop")).status).toBe(200)
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
@@ -1128,12 +740,19 @@ describe("Hono /api/work/* routes", () => {
       lastError: "Rate limited",
       lastMessageAt: "2026-01-01T00:00:10.000Z",
     }
-    const retryAttachment = {
-      id: "att-1",
-      filename: "trace.png",
-      contentType: "image/png",
-      size: 2048,
+    const failedPrev = {
+      status: "failed" as const,
+      lastError: "Rate limited",
+      runtime: failedThread.runtime,
+      model: failedThread.model,
+      effort: failedThread.effort,
+      externalSessionId: null,
     }
+    const claimRetryTurn = (activeTurnId: string) => ({
+      thread: { ...failedThread, status: "running", activeTurnId, lastError: null },
+      previous: failedPrev,
+    })
+    const retryAttachment = { id: "att-1", filename: "trace.png", contentType: "image/png", size: 2048 }
     const humanRetryMsg = {
       id: "m-user-1",
       channelId: "wt-1",
@@ -1152,46 +771,19 @@ describe("Hono /api/work/* routes", () => {
     mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
 
     // 1. Rejects retryMessageId with mode steer/queue at schema level (400)
-    const steerRetry = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "x", mode: "steer", retryMessageId: "m-user-1" }),
-      },
-      testEnv,
-    )
-    expect(steerRetry.status).toBe(400)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "x", mode: "steer", retryMessageId: "m-user-1" })).status).toBe(400)
 
     // 2. Rejects retryMessageId when thread is not failed (409)
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
-    const nonFailedRetry = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-1" }),
-      },
-      testEnv,
-    )
-    expect(nonFailedRetry.status).toBe(409)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "", retryMessageId: "m-user-1" })).status).toBe(409)
     expect(mocks.startWorkTurn).not.toHaveBeenCalled()
     expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
 
     // 3. Rejects missing / cross-channel retryMessageId (404)
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(null)
-    const missingMsgRetry = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-missing" }),
-      },
-      testEnv,
-    )
-    expect(missingMsgRetry.status).toBe(404)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "", retryMessageId: "m-missing" })).status).toBe(404)
 
     // 4. Rejects retrying a work_turn assistant message (400)
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
@@ -1203,53 +795,21 @@ describe("Hono /api/work/* routes", () => {
       embeds: [{ kind: "work_turn", turnId: "t-old", runtime: "claude", status: "failed", blocks: [] }],
       attachments: [],
     })
-    const workTurnRetry = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-turn-fail" }),
-      },
-      testEnv,
-    )
-    expect(workTurnRetry.status).toBe(400)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "", retryMessageId: "m-turn-fail" })).status).toBe(400)
 
     // 5. Cloud dispatch failure (503) rolls back claim and does NOT delete the failed error bubble
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
-    mocks.startWorkTurn.mockResolvedValueOnce({
-      thread: { ...failedThread, status: "running", activeTurnId: "t-retry-503", lastError: null },
-      previous: {
-        status: "failed",
-        lastError: "Rate limited",
-        runtime: failedThread.runtime,
-        model: failedThread.model,
-        effort: failedThread.effort,
-        externalSessionId: null,
-      },
-    })
+    mocks.startWorkTurn.mockResolvedValueOnce(claimRetryTurn("t-retry-503"))
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: false, status: 503, error: "Machine unreachable" })
     mocks.failWorkTurn.mockResolvedValueOnce(failedThread)
-    const dispatchFailRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-503" }),
-      },
-      testEnv,
-    )
-    expect(dispatchFailRes.status).toBe(503)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "", retryMessageId: "m-user-1", turnId: "t-retry-503" })).status).toBe(503)
     expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
     expect(mocks.listFailedWorkTurnMessagesAfterSeq).not.toHaveBeenCalled()
     expect(mocks.softDeleteMessage).not.toHaveBeenCalled()
     expect(mocks.failWorkTurn).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({
-        turnId: "t-retry-503",
-        status: "failed",
-        error: "Rate limited",
-      }),
+      expect.objectContaining({ turnId: "t-retry-503", status: "failed", error: "Rate limited" }),
     )
 
     // 6. Successful cloud retry reuses original attachment-only message (0 new user messages), soft-deletes failed turn, and broadcasts MESSAGE_DELETE
@@ -1257,37 +817,15 @@ describe("Hono /api/work/* routes", () => {
     mocks.dispatchWorkCommand.mockClear()
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
-    mocks.startWorkTurn.mockResolvedValueOnce({
-      thread: { ...failedThread, status: "running", activeTurnId: "t-retry-ok", lastError: null },
-      previous: {
-        status: "failed",
-        lastError: "Rate limited",
-        runtime: failedThread.runtime,
-        model: failedThread.model,
-        effort: failedThread.effort,
-        externalSessionId: null,
-      },
-    })
+    mocks.startWorkTurn.mockResolvedValueOnce(claimRetryTurn("t-retry-ok"))
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
     mocks.listFailedWorkTurnMessagesAfterSeq.mockResolvedValueOnce([{ id: "m-err-4", seq: 4 }])
-    mocks.softDeleteMessage.mockResolvedValueOnce({
-      deleted: true,
-      deletedAt: "2026-01-01T00:01:00.000Z",
-      lastMessageAt: "2026-01-01T00:00:08.000Z",
-      wasPinned: false,
-      deletedThreadId: null,
-      readStateRevisions: [],
-      orphanedR2Keys: [],
+    mocks.softDeleteMessage.mockResolvedValueOnce(softDeleteResult("2026-01-01T00:01:00.000Z", "2026-01-01T00:00:08.000Z"))
+    const cloudRetryRes = await postWork("/api/work/threads/wt-1/send", {
+      content: "",
+      retryMessageId: "m-user-1",
+      turnId: "t-retry-ok",
     })
-    const cloudRetryRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-ok" }),
-      },
-      testEnv,
-    )
     expect(cloudRetryRes.status).toBe(201)
     await expect(cloudRetryRes.json()).resolves.toMatchObject({
       message: { id: "m-user-1", seq: 3, channelId: "wt-1" },
@@ -1319,71 +857,33 @@ describe("Hono /api/work/* routes", () => {
       expect.anything(),
       { messageId: "m-err-4", channelId: "wt-1" },
     )
-    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
-      expect.anything(),
-      "owner-1",
-      {
-        type: WS_EVENTS.MESSAGE_DELETE,
-        channelId: "wt-1",
-        serverId: null,
-        messageId: "m-err-4",
-        seq: 4,
-        deletedAt: "2026-01-01T00:01:00.000Z",
-        lastMessageAt: "2026-01-01T00:00:08.000Z",
-        wasPinned: false,
-      },
-    )
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(expect.anything(), "owner-1", {
+      type: WS_EVENTS.MESSAGE_DELETE,
+      channelId: "wt-1",
+      serverId: null,
+      messageId: "m-err-4",
+      seq: 4,
+      deletedAt: "2026-01-01T00:01:00.000Z",
+      lastMessageAt: "2026-01-01T00:00:08.000Z",
+      wasPinned: false,
+    })
 
     // 7. Verified localDispatched retry also skips createCommunityMessage and clears failed assistant turn
     mocks.broadcastToUserSafe.mockClear()
     mocks.softDeleteMessage.mockClear()
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getCommunityMessageReplay.mockResolvedValueOnce(null)
-    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce({
-      ...humanRetryMsg,
-      content: "Retry local prompt",
-      attachments: [],
-    })
-    mocks.startWorkTurn.mockResolvedValueOnce({
-      thread: { ...failedThread, status: "running", activeTurnId: "wt_local_retry_1", lastError: null },
-      previous: {
-        status: "failed",
-        lastError: "Rate limited",
-        runtime: failedThread.runtime,
-        model: failedThread.model,
-        effort: failedThread.effort,
-        externalSessionId: null,
-      },
-    })
+    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce({ ...humanRetryMsg, content: "Retry local prompt", attachments: [] })
+    mocks.startWorkTurn.mockResolvedValueOnce(claimRetryTurn("wt_local_retry_1"))
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0, skipped: true } })
     mocks.listFailedWorkTurnMessagesAfterSeq.mockResolvedValueOnce([{ id: "m-err-5", seq: 5 }])
-    mocks.softDeleteMessage.mockResolvedValueOnce({
-      deleted: true,
-      deletedAt: "2026-01-01T00:02:00.000Z",
-      lastMessageAt: "2026-01-01T00:00:08.000Z",
-      wasPinned: false,
-      deletedThreadId: null,
-      readStateRevisions: [],
-      orphanedR2Keys: [],
+    mocks.softDeleteMessage.mockResolvedValueOnce(softDeleteResult("2026-01-01T00:02:00.000Z", "2026-01-01T00:00:08.000Z"))
+    const localRetryRes = await localPostWork("/api/work/threads/wt-1/send", {
+      content: "Retry local prompt",
+      retryMessageId: "m-user-1",
+      turnId: "wt_local_retry_1",
+      localDispatched: true,
     })
-    const localRetryRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          content: "Retry local prompt",
-          retryMessageId: "m-user-1",
-          turnId: "wt_local_retry_1",
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
     expect(localRetryRes.status).toBe(201)
     await expect(localRetryRes.json()).resolves.toMatchObject({
       message: { id: "m-user-1", seq: 3, channelId: "wt-1" },
@@ -1392,19 +892,11 @@ describe("Hono /api/work/* routes", () => {
       clearedMessageIds: ["m-err-5"],
     })
     expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
-    expect(mocks.softDeleteMessage).toHaveBeenCalledWith(
-      expect.anything(),
-      { messageId: "m-err-5", channelId: "wt-1" },
-    )
+    expect(mocks.softDeleteMessage).toHaveBeenCalledWith(expect.anything(), { messageId: "m-err-5", channelId: "wt-1" })
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
-      expect.objectContaining({
-        type: WS_EVENTS.MESSAGE_DELETE,
-        channelId: "wt-1",
-        messageId: "m-err-5",
-        seq: 5,
-      }),
+      expect.objectContaining({ type: WS_EVENTS.MESSAGE_DELETE, channelId: "wt-1", messageId: "m-err-5", seq: 5 }),
     )
 
     // 8. P1-2: Rejects retrying an older historical human message when a newer non-deleted human message exists (409)
@@ -1416,19 +908,9 @@ describe("Hono /api/work/* routes", () => {
       content: "Older prompt",
       hasNewerHumanMessage: true,
     })
-    const staleMsgRetry = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-old" }),
-      },
-      testEnv,
-    )
+    const staleMsgRetry = await postWork("/api/work/threads/wt-1/send", { content: "", retryMessageId: "m-user-old" })
     expect(staleMsgRetry.status).toBe(409)
-    await expect(staleMsgRetry.json()).resolves.toEqual({
-      error: "Only the latest user message can be retried",
-    })
+    await expect(staleMsgRetry.json()).resolves.toEqual({ error: "Only the latest user message can be retried" })
 
     // 9. P1-1b: priorTurnReplay during localDispatched retry still clears old failed bubbles (excluding replayed turnId) and returns clearedMessageIds
     mocks.broadcastToUserSafe.mockClear()
@@ -1448,33 +930,13 @@ describe("Hono /api/work/* routes", () => {
       hasNewerHumanMessage: false,
     })
     mocks.listFailedWorkTurnMessagesAfterSeq.mockResolvedValueOnce([{ id: "m-err-old", seq: 4 }])
-    mocks.softDeleteMessage.mockResolvedValueOnce({
-      deleted: true,
-      deletedAt: "2026-01-01T00:02:11.000Z",
-      lastMessageAt: "2026-01-01T00:02:10.000Z",
-      wasPinned: false,
-      deletedThreadId: null,
-      readStateRevisions: [],
-      orphanedR2Keys: [],
+    mocks.softDeleteMessage.mockResolvedValueOnce(softDeleteResult("2026-01-01T00:02:11.000Z", "2026-01-01T00:02:10.000Z"))
+    const priorReplayRetryRes = await localPostWork("/api/work/threads/wt-1/send", {
+      content: "Fast local retry",
+      retryMessageId: "m-user-1",
+      turnId: "wt_local_fast_1",
+      localDispatched: true,
     })
-    const priorReplayRetryRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          "Content-Type": "application/json",
-          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
-          content: "Fast local retry",
-          retryMessageId: "m-user-1",
-          turnId: "wt_local_fast_1",
-          localDispatched: true,
-        }),
-      },
-      testEnv,
-    )
     expect(priorReplayRetryRes.status).toBe(200)
     await expect(priorReplayRetryRes.json()).resolves.toMatchObject({
       deduped: true,
@@ -1489,105 +951,53 @@ describe("Hono /api/work/* routes", () => {
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
-      expect.objectContaining({
-        type: WS_EVENTS.MESSAGE_DELETE,
-        channelId: "wt-1",
-        messageId: "m-err-old",
-        seq: 4,
-      }),
+      expect.objectContaining({ type: WS_EVENTS.MESSAGE_DELETE, channelId: "wt-1", messageId: "m-err-old", seq: 4 }),
     )
 
     // 10. P2-1 + resilience: retry response ALWAYS includes clearedMessageIds: [] when zero failed bubbles exist or cleanup fails safely
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
-    mocks.startWorkTurn.mockResolvedValueOnce({
-      thread: { ...failedThread, status: "running", activeTurnId: "t-retry-empty", lastError: null },
-      previous: {
-        status: "failed",
-        lastError: "Rate limited",
-        runtime: failedThread.runtime,
-        model: failedThread.model,
-        effort: failedThread.effort,
-        externalSessionId: null,
-      },
-    })
+    mocks.startWorkTurn.mockResolvedValueOnce(claimRetryTurn("t-retry-empty"))
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
     mocks.listFailedWorkTurnMessagesAfterSeq.mockResolvedValueOnce([])
-    const emptyClearRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-empty" }),
-      },
-      testEnv,
-    )
-    expect(emptyClearRes.status).toBe(201)
-    await expect(emptyClearRes.json()).resolves.toMatchObject({
+    const emptyClearRes = await postWork("/api/work/threads/wt-1/send", {
+      content: "",
+      retryMessageId: "m-user-1",
       turnId: "t-retry-empty",
-      clearedMessageIds: [],
     })
+    expect(emptyClearRes.status).toBe(201)
+    await expect(emptyClearRes.json()).resolves.toMatchObject({ turnId: "t-retry-empty", clearedMessageIds: [] })
 
     // Cleanup error resilience: list/delete failure never aborts an already-dispatched retry
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
-    mocks.startWorkTurn.mockResolvedValueOnce({
-      thread: { ...failedThread, status: "running", activeTurnId: "t-retry-resil", lastError: null },
-      previous: {
-        status: "failed",
-        lastError: "Rate limited",
-        runtime: failedThread.runtime,
-        model: failedThread.model,
-        effort: failedThread.effort,
-        externalSessionId: null,
-      },
-    })
+    mocks.startWorkTurn.mockResolvedValueOnce(claimRetryTurn("t-retry-resil"))
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
     mocks.listFailedWorkTurnMessagesAfterSeq.mockRejectedValueOnce(new Error("transient d1 error"))
-    const resilRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-resil" }),
-      },
-      testEnv,
-    )
-    expect(resilRes.status).toBe(201)
-    await expect(resilRes.json()).resolves.toMatchObject({
+    const resilRes = await postWork("/api/work/threads/wt-1/send", {
+      content: "",
+      retryMessageId: "m-user-1",
       turnId: "t-retry-resil",
-      clearedMessageIds: [],
     })
+    expect(resilRes.status).toBe(201)
+    await expect(resilRes.json()).resolves.toMatchObject({ turnId: "t-retry-resil", clearedMessageIds: [] })
 
     // Claim race on cloud retry (startWorkTurn returns null) returns 409
     mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
     mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
     mocks.startWorkTurn.mockResolvedValueOnce(null)
-    const claimRaceRes = await app.request(
-      "https://alook.ai/api/work/threads/wt-1/send",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-race" }),
-      },
-      testEnv,
-    )
-    expect(claimRaceRes.status).toBe(409)
+    expect((await postWork("/api/work/threads/wt-1/send", { content: "", retryMessageId: "m-user-1", turnId: "t-retry-race" })).status).toBe(409)
   })
 
   it("backfills work_project default runtime/model/effort on POST /api/work/threads only when null", async () => {
+    const createPayload = { projectId: sampleProject.id, runtime: "codex-app", model: "gpt-5.4", effort: "high" }
     mocks.getWorkProjectForOwner.mockResolvedValueOnce({
       ...sampleProject,
       defaultRuntime: null,
       defaultModel: null,
       defaultEffort: null,
     })
-    mocks.createWorkThread.mockResolvedValueOnce({
-      ...sampleThread,
-      runtime: "codex-app",
-      model: "gpt-5.4",
-      effort: "high",
-    })
+    mocks.createWorkThread.mockResolvedValueOnce({ ...sampleThread, runtime: "codex-app", model: "gpt-5.4", effort: "high" })
     mocks.updateWorkProject.mockResolvedValueOnce({
       ...sampleProject,
       defaultRuntime: "codex-app",
@@ -1595,27 +1005,12 @@ describe("Hono /api/work/* routes", () => {
       defaultEffort: "high",
     })
 
-    const resNull = await app.request(
-      "https://alook.ai/api/work/threads",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId: sampleProject.id,
-          runtime: "codex-app",
-          model: "gpt-5.4",
-          effort: "high",
-        }),
-      },
-      testEnv,
-    )
-    expect(resNull.status).toBe(201)
-    expect(mocks.updateWorkProject).toHaveBeenCalledWith(
-      expect.anything(),
-      "owner-1",
-      sampleProject.id,
-      { defaultRuntime: "codex-app", defaultModel: "gpt-5.4", defaultEffort: "high" },
-    )
+    expect((await postWork("/api/work/threads", createPayload)).status).toBe(201)
+    expect(mocks.updateWorkProject).toHaveBeenCalledWith(expect.anything(), "owner-1", sampleProject.id, {
+      defaultRuntime: "codex-app",
+      defaultModel: "gpt-5.4",
+      defaultEffort: "high",
+    })
 
     mocks.updateWorkProject.mockClear()
     mocks.getWorkProjectForOwner.mockResolvedValueOnce({
@@ -1624,91 +1019,37 @@ describe("Hono /api/work/* routes", () => {
       defaultModel: "claude-sonnet-4-6",
       defaultEffort: "medium",
     })
-    mocks.createWorkThread.mockResolvedValueOnce({
-      ...sampleThread,
-      runtime: "codex-app",
-      model: "gpt-5.4",
-      effort: "high",
-    })
+    mocks.createWorkThread.mockResolvedValueOnce({ ...sampleThread, runtime: "codex-app", model: "gpt-5.4", effort: "high" })
 
-    const resExisting = await app.request(
-      "https://alook.ai/api/work/threads",
-      {
-        method: "POST",
-        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId: sampleProject.id,
-          runtime: "codex-app",
-          model: "gpt-5.4",
-          effort: "high",
-        }),
-      },
-      testEnv,
-    )
-    expect(resExisting.status).toBe(201)
+    expect((await postWork("/api/work/threads", createPayload)).status).toBe(201)
     expect(mocks.updateWorkProject).not.toHaveBeenCalled()
   })
 
   it("blocks cross-origin Origin, non-same-origin Sec-Fetch-Site, and non-JSON Content-Type on /api/work/* mutations with 403/415 (RedTeam P2-3)", async () => {
-    const targets = [
-      "https://alook.ai/api/work/threads/wt_1/send",
-      "https://alook.ai/api/work/threads/wt_1/respond",
-    ] as const
-    for (const url of targets) {
-      const badOrigin = await app.request(
-        url,
-        {
-          method: "POST",
-          headers: { ...AUTH_HEADERS, Origin: "https://sub.alook.ai", "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "csrf" }),
-        },
-        testEnv,
-      )
+    const targets = ["/api/work/threads/wt_1/send", "/api/work/threads/wt_1/respond"] as const
+    for (const path of targets) {
+      const url = `https://alook.ai${path}`
+      const badOrigin = await postWork(path, { text: "csrf" }, { Origin: "https://sub.alook.ai" })
       expect(badOrigin.status, `bad origin ${url}`).toBe(403)
       expect(badOrigin.headers.get("cache-control")).toBe("private, no-store, max-age=0")
 
-      const badFetchSite = await app.request(
-        url,
-        {
-          method: "POST",
-          headers: { ...AUTH_HEADERS, "Sec-Fetch-Site": "same-site", "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "csrf" }),
-        },
-        testEnv,
-      )
+      const badFetchSite = await postWork(path, { text: "csrf" }, { "Sec-Fetch-Site": "same-site" })
       expect(badFetchSite.status, `bad fetch-site ${url}`).toBe(403)
 
-      const badContentType = await app.request(
-        url,
-        {
-          method: "POST",
-          headers: { ...AUTH_HEADERS, Origin: "https://alook.ai", "Sec-Fetch-Site": "same-origin", "Content-Type": "text/plain" },
-          body: JSON.stringify({ text: "csrf" }),
-        },
-        testEnv,
-      )
+      const badContentType = await postWork(path, { text: "csrf" }, {
+        Origin: "https://alook.ai",
+        "Sec-Fetch-Site": "same-origin",
+        "Content-Type": "text/plain",
+      })
       expect(badContentType.status, `bad content-type ${url}`).toBe(415)
     }
 
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      ...sampleThread,
-      status: "waiting_input",
-      activeTurnId: "turn_1",
-    })
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "waiting_input", activeTurnId: "turn_1" })
     mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, status: 200, data: { sent: 1 } })
-    const okRes = await app.request(
-      "https://alook.ai/api/work/threads/wt_1/respond",
-      {
-        method: "POST",
-        headers: {
-          ...AUTH_HEADERS,
-          Origin: "https://alook.ai",
-          "Sec-Fetch-Site": "same-origin",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ requestId: "req_1", turnId: "turn_1", optionId: "allow", approved: true }),
-      },
-      testEnv,
+    const okRes = await postWork(
+      "/api/work/threads/wt_1/respond",
+      { requestId: "req_1", turnId: "turn_1", optionId: "allow", approved: true },
+      { Origin: "https://alook.ai", "Sec-Fetch-Site": "same-origin" },
     )
     expect(okRes.status).toBe(200)
   })

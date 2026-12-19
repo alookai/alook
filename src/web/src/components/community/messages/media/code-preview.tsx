@@ -1,44 +1,15 @@
 "use client"
-import { useQuery } from "@tanstack/react-query"
-import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useEffect, useRef, type CSSProperties } from "react"
-import { Check, Copy, WrapText } from "@/components/icons/lucide";
+
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { useEffect, useRef } from "react"
+import { Check, Copy, WrapText } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { cn } from "@/lib/utils"
-import { highlightCode, MAX_CODE_HIGHLIGHT_LINES, type CodeHighlightResult, type CodeToken } from "@/lib/community/messages/code-highlight"
+import type { CodeHighlightResult } from "@/lib/community/messages/code-highlight"
 import { formatCodeLanguageLabel, type ShikiLanguage } from "@/lib/community/media/attachment-presentation"
 import { tid } from "@/lib/community/testids"
-
-type TokenStyle = CSSProperties & {
-  "--code-token-light"?: string
-  "--code-token-dark"?: string
-}
-
-function tokenStyle(token: CodeToken): TokenStyle {
-  const fontStyle = token.light.fontStyle ?? token.dark.fontStyle ?? 0
-  const decorations = [
-    fontStyle & 4 ? "underline" : "",
-    fontStyle & 8 ? "line-through" : "",
-  ].filter(Boolean).join(" ")
-  return {
-    "--code-token-light": token.light.color,
-    "--code-token-dark": token.dark.color,
-    fontStyle: fontStyle & 1 ? "italic" : undefined,
-    fontWeight: fontStyle & 2 ? 600 : undefined,
-    textDecoration: decorations || undefined,
-  }
-}
-
-function sourceLines(content: string): string[] {
-  return content.split("\n")
-}
-
-function lineNumbers(count: number): string {
-  return Array.from({ length: count }, (_, index) => String(index + 1)).join("\n")
-}
+import { HighlightedCodeScrollArea, useCodeHighlightQuery } from "./message-block-sheet-shell"
 
 export function CodePreview({
   content,
@@ -48,15 +19,8 @@ export function CodePreview({
   language: ShikiLanguage | null
 }) {
   const source = useCommunityViewSource(`code-preview:${language ?? "plain"}:${content}`)
-  const query = useQuery({ queryKey: ["community", "code-highlight", language, content], gcTime: 0, staleTime: Infinity, retry: false,
-    queryFn: async ({ signal }) => {
-      const result = await highlightCode(content, language)
-      if (signal.aborted) throw new DOMException("Retired code preview", "AbortError")
-      return result
-    },
-  })
+  const query = useCodeHighlightQuery(content, language)
   const highlight: CodeHighlightResult = query.data ?? { kind: "plain", lines: null, reason: null }
-  const highlighting = query.isFetching
   const [wrap, setWrap] = useAtom(useCreateAtom(false))
   const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "failed">("idle"))
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -81,17 +45,11 @@ export function CodePreview({
     copyTimer.current = setTimeout(() => { try { original(); setCopyState("idle") } catch {} }, 2_000)
   }
 
-  const fallbackLines = sourceLines(content)
-  const lines = highlight.kind === "highlighted" ? highlight.lines : fallbackLines
-  const useCompactPlainText = highlight.kind === "plain" && fallbackLines.length > MAX_CODE_HIGHLIGHT_LINES
   const label = formatCodeLanguageLabel(language)
-  const status = highlighting ? "Highlighting…" : highlight.reason
+  const status = query.isFetching ? "Highlighting…" : highlight.reason
 
   return (
-    <section
-      data-testid={tid.codePreview}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-    >
+    <section data-testid={tid.codePreview} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center gap-2 px-2 py-1">
         <span data-testid={tid.codePreviewLanguage} className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
           {label}
@@ -124,54 +82,18 @@ export function CodePreview({
           {copyState === "copied" ? "Copied" : copyState === "failed" ? "Retry copy" : "Copy"}
         </Button>
       </div>
-      <ScrollArea
-        orientation="both"
-        className="min-h-0 flex-1 bg-background font-mono text-[13px] leading-6"
-        contentClassName={wrap ? "min-h-full w-full min-w-0" : "min-h-full w-max min-w-full"}
-      >
-        {useCompactPlainText ? (
-          <div className={cn("grid min-h-full grid-cols-[auto_minmax(0,1fr)] py-3", !wrap && "w-max min-w-full")}>
-            <pre
-              aria-hidden="true"
-              data-code-preview-line-numbers
-              className="select-none border-r border-border/60 px-3 text-right text-muted-foreground/60"
-            >
-              {lineNumbers(fallbackLines.length)}
-            </pre>
-            <pre
-              className={cn(
-                "min-w-0 select-text px-4 text-foreground",
-                wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre",
-              )}
-            >
-              {content}
-            </pre>
-          </div>
-        ) : (
-          <div className={cn("select-text py-3", wrap ? "w-full min-w-0" : "min-w-max")}>
-            {lines.map((line, index) => (
-              <div key={index} className="grid min-h-6 grid-cols-[3.5rem_minmax(0,1fr)]">
-                <span aria-hidden="true" data-code-preview-line-numbers className="select-none border-r border-border/60 pr-3 text-right text-muted-foreground/60">
-                  {index + 1}
-                </span>
-                <code className={cn("block min-w-0 select-text px-4", wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre")}>
-                  {highlight.kind === "highlighted"
-                    ? (line as CodeToken[]).map((token, tokenIndex) => (
-                        <span
-                          key={tokenIndex}
-                          style={tokenStyle(token)}
-                          className="text-(--code-token-light) dark:text-(--code-token-dark)"
-                        >
-                          {token.content}
-                        </span>
-                      ))
-                    : (line as string) || "\u200b"}
-                </code>
-              </div>
-            ))}
-          </div>
-        )}
-      </ScrollArea>
+      <HighlightedCodeScrollArea
+        content={content}
+        highlight={highlight}
+        wrap={wrap}
+        gridCols="grid-cols-[3.5rem_minmax(0,1fr)]"
+        compactGridCols="grid-cols-[auto_minmax(0,1fr)]"
+        scrollClassName="min-h-0 flex-1 bg-background font-mono text-[13px] leading-6"
+        innerPaddingClass="py-3"
+        gutterClassName="select-none border-r border-border/60 pr-3 text-right text-muted-foreground/60"
+        compactGutterClassName="select-none border-r border-border/60 px-3 text-right text-muted-foreground/60"
+        codeClassName="px-4"
+      />
     </section>
   )
 }
