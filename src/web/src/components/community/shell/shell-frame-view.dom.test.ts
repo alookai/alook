@@ -237,7 +237,7 @@ const inbox = {
 } as never
 const extensionProps = {
   inboxOpening: false,
-  userBarExtension: { active: "none", update: null },
+  userBarExtension: { active: "none", updateTargetMachineIds: [] },
   daemonUpdate: { update: null, eligibleMachines: [], request: vi.fn() },
   onUserBarInboxOpenChange: vi.fn(),
   onUserBarOpenProfile: vi.fn(),
@@ -1676,7 +1676,7 @@ describe("ShellFrameView", () => {
         daemonUpdate: {
           ...extensionProps.daemonUpdate,
           update: {
-            phase: "expanded",
+            phase: "available",
             targetMachineIds: ["m1"],
             pendingMachineIds: [],
             acceptedMachineIds: [],
@@ -1711,7 +1711,7 @@ describe("ShellFrameView", () => {
     const activeUpdate = {
       ...extensionProps.daemonUpdate,
       update: {
-        phase: "expanded" as const,
+        phase: "available" as const,
         targetMachineIds: ["m1"],
         pendingMachineIds: [],
         acceptedMachineIds: [],

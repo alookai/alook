@@ -28,6 +28,7 @@ vi.mock("./daemon-state.js", async (importOriginal) => ({
 import { readDaemonVersion } from "../version";
 import { daemonReplace } from "./daemon-update";
 import {
+  DEFAULT_HELPER_TIMEOUT_MS,
   DEFAULT_RETRY_DELAYS_MS,
   appendUpdateLog,
   createDaemonSelfUpdateHandler,
@@ -42,6 +43,12 @@ import {
 import { createSelfUpdateCommandListener } from "../daemon/self-update-command";
 
 const machineId = "cm_update_unit_123456";
+const portableDarwin = {
+  npmLaunchPlatform: "darwin" as const,
+  npmExecPath: "/mock/npm-cli.js",
+  npmLaunchNodePath: "/usr/bin/node",
+  npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
+};
 const TEST_SECRET_ENV_KEYS = [
   "ALOOK_MACHINE_KEY",
   "alook_machine_key",
@@ -62,6 +69,7 @@ function fakeChild(pid?: number): ChildProcess & { killCalls: Array<string | num
     killCalls,
     kill: vi.fn((signal?: NodeJS.Signals | number) => {
       killCalls.push(signal);
+      (child as { exitCode: number | null }).exitCode = 1;
       return true;
     }),
   });
@@ -708,7 +716,7 @@ describe("daemon self-update lifecycle", () => {
     expect(spawnProcess).toHaveBeenCalledTimes(2);
   });
 
-  it("kills a hung helper on timeout, clears updateInFlight so future updates work, and reports helper_timeout", async () => {
+  it("kills a hung helper on timeout, keeps SIGKILL active across a new handle() or stop during grace, and reports helper_timeout", async () => {
     vi.useFakeTimers();
     const statuses: DaemonUpdateStatusEvent[] = [];
     const hung = fakeChild(98_765);
@@ -716,18 +724,14 @@ describe("daemon self-update lifecycle", () => {
     const children = [hung, next];
     const spawnProcess = vi.fn(() => children.shift()!);
     const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
-    const portableDarwin = {
-      npmLaunchPlatform: "darwin" as const,
-      npmExecPath: "/mock/npm-cli.js",
-      npmLaunchNodePath: "/usr/bin/node",
-      npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
-    };
+    const stopController = new AbortController();
 
     const handle = createSelfUpdateHandler(writePid(), {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
       ...portableDarwin,
       helperTimeoutMs: 1_000,
       helperKillGraceMs: 250,
+      stopSignal: stopController.signal,
       onStatus: (status) => statuses.push(status),
     });
 
@@ -745,16 +749,17 @@ describe("daemon self-update lifecycle", () => {
     expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
     expect(fs.readFileSync(path.join(daemonDir, "update.log"), "utf8")).toContain('"event":"helper_timeout"');
 
-    await vi.advanceTimersByTimeAsync(250);
-    expect(killSpy).toHaveBeenCalledWith(-98_765, "SIGKILL");
-
-    // Must not wedge subsequent updates.
+    // Starting a new update or stopping during the grace window must NOT cancel SIGKILL for the timed-out helper.
     handle();
     expect(spawnProcess).toHaveBeenCalledTimes(2);
+    stopController.abort();
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(killSpy).toHaveBeenCalledWith(-98_765, "SIGKILL");
     next.emit("exit", 0, null);
   });
 
-  it("terminates the Windows helper process tree via taskkill /PID /T /F after timeout grace", async () => {
+  it("terminates the Windows helper process tree immediately via taskkill /PID /T /F on timeout without calling child.kill first", async () => {
     vi.useFakeTimers();
     const hung = fakeChild(54_321);
     const killer = fakeChild(54_322);
@@ -774,9 +779,8 @@ describe("daemon self-update lifecycle", () => {
     expect(spawnProcess).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(hung.killCalls).toEqual(["SIGTERM"]);
-
-    await vi.advanceTimersByTimeAsync(250);
+    // Must NOT call hung.kill("SIGTERM") first (which sets exitCode=1 and skips /T tree kill on Windows).
+    expect(hung.killCalls).toEqual([]);
     expect(spawnProcess).toHaveBeenCalledWith(
       "taskkill",
       ["/PID", "54321", "/T", "/F"],
@@ -797,12 +801,6 @@ describe("daemon self-update lifecycle", () => {
       HTTPS_PROXY: "http://127.0.0.1:7890",
       NO_PROXY: "127.0.0.1,localhost,::1",
     }));
-    const portableDarwin = {
-      npmLaunchPlatform: "darwin" as const,
-      npmExecPath: "/mock/npm-cli.js",
-      npmLaunchNodePath: "/usr/bin/node",
-      npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
-    };
 
     const handle = createSelfUpdateHandler(owner, {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
@@ -845,8 +843,12 @@ describe("daemon self-update lifecycle", () => {
     await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledTimes(3));
   });
 
-  it("retries transient network/lock errors and emits scrubbed status codes on terminal failures", async () => {
+  it("retries transient network/lock errors on exact pinned delays inside timeout budget and emits scrubbed status codes", async () => {
     vi.useFakeTimers();
+    const expectedDelays = [5_000, 15_000, 30_000, 45_000];
+    expect(DEFAULT_RETRY_DELAYS_MS).toEqual(expectedDelays);
+    expect(DEFAULT_HELPER_TIMEOUT_MS).toBeGreaterThanOrEqual(expectedDelays.reduce((sum, ms) => sum + ms, 0));
+
     const statuses: DaemonUpdateStatusEvent[] = [];
     const spawnProcess = vi.fn(() => fakeChild());
     const handle = createSelfUpdateHandler(writePid(), {
@@ -855,7 +857,7 @@ describe("daemon self-update lifecycle", () => {
     });
     const logPath = path.join(daemonDir, "update.log");
 
-    // Transient network/lock failures retry across all 4 delays then emit network_error.
+    // Transient network/lock failures retry on exact pinned schedule (never 1ms early) then emit network_error.
     handle();
     const transientOutputs = [
       "npm error code ETIMEDOUT\n",
@@ -867,8 +869,12 @@ describe("daemon self-update lifecycle", () => {
     for (let i = 0; i < transientOutputs.length; i += 1) {
       fs.appendFileSync(logPath, transientOutputs[i]!);
       (spawnProcess.mock.results[i]!.value as ChildProcess).emit("exit", 1, null);
-      if (i < DEFAULT_RETRY_DELAYS_MS.length) {
-        await vi.advanceTimersByTimeAsync(DEFAULT_RETRY_DELAYS_MS[i]!);
+      const delay = expectedDelays[i];
+      if (delay !== undefined) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(spawnProcess).toHaveBeenCalledTimes(i + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(spawnProcess).toHaveBeenCalledTimes(i + 2);
       }
     }
     expect(spawnProcess).toHaveBeenCalledTimes(5);
@@ -887,7 +893,7 @@ describe("daemon self-update lifecycle", () => {
     ]);
   });
 
-  it("writes the rollback status marker before runPinnedResume starts, preserves it on peek until removed, and cleans up on failure", async () => {
+  it("writes the rollback status marker with daemonVersion before runPinnedResume starts, ignores version-mismatched markers, and cleans up on failure", async () => {
     const owner = writePid();
     writeLaunch("0.0.1");
     const requestId = "request_rollback_marker";
@@ -910,15 +916,26 @@ describe("daemon self-update lifecycle", () => {
     expect(fs.existsSync(markerFile)).toBe(true);
     if (process.platform !== "win32") expect(fs.statSync(markerFile).mode & 0o777).toBe(0o600);
 
-    // Peek preserves a fresh marker on disk until explicitly removed after confirmed send.
-    expect(peekLastUpdateStatusMarker(baseDir, machineId)).toEqual({
+    // Peek preserves a fresh matching-version marker on disk until explicitly removed after confirmed send.
+    expect(peekLastUpdateStatusMarker(baseDir, machineId, { currentVersion: "0.0.1" })).toEqual({
       phase: "rolled_back",
       code: "rollback_ready",
     });
     expect(fs.existsSync(markerFile)).toBe(true);
+
+    // Mismatched daemonVersion (e.g. after a later successful upgrade) is ignored and unlinked.
+    expect(peekLastUpdateStatusMarker(baseDir, machineId, { currentVersion: "0.0.2" })).toBeNull();
+    expect(fs.existsSync(markerFile)).toBe(false);
+
+    // Explicit remove deletes a matching marker cleanly.
+    fs.writeFileSync(markerFile, JSON.stringify({
+      phase: "rolled_back",
+      code: "rollback_ready",
+      daemonVersion: "0.0.1",
+      at: new Date().toISOString(),
+    }), { mode: 0o600 });
     removeLastUpdateStatusMarker(baseDir, machineId);
     expect(fs.existsSync(markerFile)).toBe(false);
-    expect(peekLastUpdateStatusMarker(baseDir, machineId)).toBeNull();
 
     // Failed rollback unlinks the pre-written marker cleanly before rejecting.
     fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify(owner), { mode: 0o600 });
@@ -944,24 +961,16 @@ describe("daemon self-update lifecycle", () => {
     expect(fs.existsSync(markerFile)).toBe(false);
   });
 
-  it("logs and emits update_failed when self-update command handler throws or rejects", async () => {
-    const warn = vi.fn();
-    const onStatus = vi.fn();
-
+  it("consumes machine:update without propagating sync or async handler failures", async () => {
     const syncListener = createSelfUpdateCommandListener(() => {
       throw new Error("sync boom");
-    }, { logger: { warn }, onStatus });
-    syncListener({ type: "machine:update" });
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(onStatus).toHaveBeenCalledWith({ phase: "failed", code: "update_failed" });
+    });
+    expect(() => syncListener({ type: "machine:update" })).not.toThrow();
 
-    warn.mockClear();
-    onStatus.mockClear();
     const asyncListener = createSelfUpdateCommandListener(async () => {
       throw new Error("async boom");
-    }, { logger: { warn }, onStatus });
-    asyncListener({ type: "machine:update" });
-    await vi.waitFor(() => expect(onStatus).toHaveBeenCalledWith({ phase: "failed", code: "update_failed" }));
-    expect(warn).toHaveBeenCalledTimes(1);
+    });
+    expect(() => asyncListener({ type: "machine:update" })).not.toThrow();
+    await Promise.resolve();
   });
 });

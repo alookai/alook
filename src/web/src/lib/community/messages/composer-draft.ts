@@ -25,6 +25,7 @@ let lifecycleListenersAttached = false
 function flushAllComposerDrafts(options?: { silent?: boolean }): void {
   if (pendingDrafts.size === 0) return
   for (const [scope, pending] of [...pendingDrafts]) {
+    if (pendingDrafts.get(scope) !== pending) continue
     clearTimeout(pending.timer)
     pendingDrafts.delete(scope)
     commitComposerDraft(scope, pending.doc, options)

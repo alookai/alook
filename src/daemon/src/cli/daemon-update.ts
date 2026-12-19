@@ -103,7 +103,11 @@ export async function daemonReplace(opts: {
       appendUpdateLog(baseDir, opts.id, "replacement_ready", { version: currentVersion });
     } catch (error) {
       appendUpdateLog(baseDir, opts.id, "replacement_start_failed", { error });
-      writeLastUpdateStatusMarker(baseDir, opts.id, { phase: "rolled_back", code: "rollback_ready" });
+      writeLastUpdateStatusMarker(baseDir, opts.id, {
+        phase: "rolled_back",
+        code: "rollback_ready",
+        daemonVersion: launch.daemonVersion,
+      });
       try {
         await runPinnedResume({
           npmLaunch,

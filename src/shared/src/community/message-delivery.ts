@@ -63,16 +63,10 @@ export type MessageDeliveryBatchParseResult =
   | { ok: false; reason: "invalid-contract" | "invalid-payload" | "too-many-targets" | "oversized" };
 
 export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchParseResult {
-  if (
-    typeof value === "object"
-    && value !== null
-    && !Array.isArray(value)
-    && "communityContract" in value
-    && typeof (value as { communityContract?: unknown }).communityContract === "number"
-    && Number.isInteger((value as { communityContract: number }).communityContract)
-    && (value as { communityContract: number }).communityContract > 0
-    && (value as { communityContract: number }).communityContract !== BUSINESS_SCHEMA_VERSION
-  ) {
+  const contract = typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as { communityContract?: unknown }).communityContract
+    : undefined;
+  if (typeof contract === "number" && Number.isInteger(contract) && contract > 0 && contract !== BUSINESS_SCHEMA_VERSION) {
     return { ok: false, reason: "invalid-contract" };
   }
   const outer = batchShape.safeParse(value);

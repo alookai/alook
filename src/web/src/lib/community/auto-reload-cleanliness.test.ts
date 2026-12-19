@@ -72,14 +72,22 @@ function makeRegistry(accountId = "acct-1") {
   } as unknown as Parameters<typeof retireCommunityAccount>[0]
 }
 
+function stubWindowStorage(options?: {
+  localStorage?: ReturnType<typeof createStorageMock>
+  sessionStorage?: ReturnType<typeof createStorageMock>
+}) {
+  const local = options?.localStorage ?? createStorageMock()
+  const session = options?.sessionStorage ?? createStorageMock()
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: local, sessionStorage: session }))
+  vi.stubGlobal("localStorage", local)
+  vi.stubGlobal("sessionStorage", session)
+  return { local, session }
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
-  const storage = createStorageMock()
-  const session = createStorageMock()
+  stubWindowStorage()
   const docEvents = new EventTarget()
-  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage, sessionStorage: session }))
-  vi.stubGlobal("localStorage", storage)
-  vi.stubGlobal("sessionStorage", session)
   vi.stubGlobal("document", Object.assign(docEvents, { visibilityState: "hidden" as DocumentVisibilityState }))
   resetComposerAttachmentSessionsForTest()
   clearPendingComposerDrafts()
@@ -173,8 +181,7 @@ describe("auto-reload cleanliness and retirement isolation", () => {
 
   it("blocks after a draft flush fails and notifies once cleared", () => {
     const failingStorage = createStorageMock({ failSet: true })
-    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: failingStorage, sessionStorage: createStorageMock() }))
-    vi.stubGlobal("localStorage", failingStorage)
+    stubWindowStorage({ localStorage: failingStorage })
     const notifications = vi.fn()
     const unsub = subscribeAutoReloadBlockerChanges(notifications)
     try {
@@ -205,15 +212,11 @@ describe("auto-reload cleanliness and retirement isolation", () => {
     const notifications = vi.fn()
     const unsub = subscribeAutoReloadBlockerChanges(notifications)
     try {
-      const failingStorage = createStorageMock({ failSet: true })
-      vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: failingStorage, sessionStorage: createStorageMock() }))
-      vi.stubGlobal("localStorage", failingStorage)
+      stubWindowStorage({ localStorage: createStorageMock({ failSet: true }) })
       rememberWorkRuntimeDefaults("proj-1", { runtime: "claude", model: "opus", effort: "high" })
       expect(isDocumentCleanForAutoUpdate()).toBe(false)
 
-      const healthyStorage = createStorageMock()
-      vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: healthyStorage, sessionStorage: createStorageMock() }))
-      vi.stubGlobal("localStorage", healthyStorage)
+      stubWindowStorage()
       notifications.mockClear()
       rememberWorkRuntimeDefaults("proj-1", { runtime: "claude", model: "opus", effort: "high" })
       expect(isDocumentCleanForAutoUpdate()).toBe(true)
@@ -245,9 +248,7 @@ describe("auto-reload cleanliness and retirement isolation", () => {
     const notifications = vi.fn()
     const unsub = subscribeAutoReloadBlockerChanges(notifications)
     try {
-      const failingSession = createStorageMock({ failSet: true })
-      vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: createStorageMock(), sessionStorage: failingSession }))
-      vi.stubGlobal("sessionStorage", failingSession)
+      stubWindowStorage({ sessionStorage: createStorageMock({ failSet: true }) })
       writeForumTitleDraft("cha_forum_1", "Unsaved title")
       expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(false)
 

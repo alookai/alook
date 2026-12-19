@@ -66,7 +66,8 @@ restrictPublicPrecacheRoutes(serwist, self.location.origin)
 const shellHandler = serwist.createHandlerBoundToUrl(new URL(shellUrl, self.location.origin).href)
 serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, self.location.origin, shellUrl), shellHandler)
 const navigation = new NavigationRoute(async options => {
-  if (options.request.cache !== "reload") return shellHandler(options)
+  const cacheMode = options.request.cache
+  if (cacheMode !== "reload" && cacheMode !== "no-cache") return shellHandler(options)
   const controller = typeof AbortController === "function" ? new AbortController() : null
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
@@ -79,13 +80,14 @@ const navigation = new NavigationRoute(async options => {
     const reloadRequest = new Request(options.request.url, {
       cache: "no-store",
       credentials: "same-origin",
-      redirect: "follow",
+      redirect: "manual",
     })
     const response = await Promise.race([
       fetch(reloadRequest, controller ? { signal: controller.signal } : undefined),
       timeout,
     ])
-    if (response.type !== "opaqueredirect" && response.status < 400) return response
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return response
+    if (!response.redirected && response.status < 400) return response
     return await serwist.matchPrecache(shellUrl) ?? response
   } catch (error) {
     const cached = await serwist.matchPrecache(shellUrl)

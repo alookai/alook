@@ -212,12 +212,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
     return WS_CONTROL_COMMAND_CONSUMED;
   });
-  channel.onCommand(createSelfUpdateCommandListener(opts.handleSelfUpdate, {
-    logger: log,
-    onStatus: (status) => {
-      channel.reportMachineUpdateStatus({ type: "machine_update_status", ...status });
-    },
-  }));
+  channel.onCommand(createSelfUpdateCommandListener(opts.handleSelfUpdate));
   channel.onCommand(createMachineStopCommandListener(opts.onStopRequested));
   // Diagnostics likewise claims its machine-level command before bot/router.
   channel.onCommand(createDiagnosticsCommandListener({

@@ -49,10 +49,7 @@ const sampleBatch: MessageDeliveryBatch = {
 }
 
 describe("sendMessageDeliveryBatch rolling-deploy contract skew (P0-7)", () => {
-  it.each([
-    ["503 invalid-contract", () => Response.json({ error: "invalid message delivery", reason: "invalid-contract" }, { status: 503 })],
-    ["400 invalid-contract", () => Response.json({ error: "invalid message delivery", reason: "invalid-contract" }, { status: 400 })],
-  ])("retries %s with bounded delay and succeeds once WS-DO finishes rolling over", async (_label, skewedResponse) => {
+  it("retries 503 invalid-contract with bounded delay and succeeds once WS-DO finishes rolling over", async () => {
     const operationId = await deriveCommunityDeliveryOperationId(sampleBatch.messageId)
     const callTimes: number[] = []
     let attempt = 0
@@ -61,7 +58,9 @@ describe("sendMessageDeliveryBatch rolling-deploy contract skew (P0-7)", () => {
       callTimes.push(Date.now())
       const headers = init?.headers as Record<string, string>
       expect(headers[COMMUNITY_DELIVERY_OPERATION_ID_HEADER]).toBe(operationId)
-      if (attempt === 1) return skewedResponse()
+      if (attempt === 1) {
+        return Response.json({ error: "invalid message delivery", reason: "invalid-contract" }, { status: 503 })
+      }
       return Response.json({ failedUserIds: [] }, { status: 200 })
     })
 

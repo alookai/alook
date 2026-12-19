@@ -19,6 +19,7 @@ import {
   type CommunityMessageCreate,
   type CommunityWsEvent,
 } from "../src/community/ws-events"
+import { parseMessageDeliveryBatch } from "../src/community/message-delivery"
 import { communityWsEventFixtures, communityResourceMessageFixture, communityResourceChannelFixture, requiredFixturePaths } from "./community-ws-events.fixtures"
 
 function clone<T>(value: T): T {
@@ -497,4 +498,29 @@ it("locks v12 bot typing, scoped presence snapshot, and status.update isBot cont
     statusText: "In the zone",
     isBot: false,
   })).toMatchObject({ ok: false, reason: "invalid-payload" })
+})
+
+it("keeps community:machine.update_status standalone and outside message-delivery batches for N-1 rolling compatibility", () => {
+  const statusFixture = communityWsEventFixtures[WS_EVENTS.MACHINE_UPDATE_STATUS]
+  expect(isCommunityEventType(WS_EVENTS.MACHINE_UPDATE_STATUS)).toBe(true)
+  expect(validateCommunityWsEvent(statusFixture)).toEqual({ ok: true, event: statusFixture })
+
+  // Unknown standalone community event types (how N-1 v25 browsers see a newly added event) are cleanly rejected without throwing.
+  expect(isCommunityEventType("community:machine.future_status")).toBe(false)
+  expect(decodeCommunityBrowserEvent({
+    type: "community:machine.future_status",
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    machineId: "cm_1",
+  })).toMatchObject({ ok: false, reason: "unknown-community-type" })
+
+  // Must never be embedded inside a MessageDeliveryBatch.
+  expect(parseMessageDeliveryBatch({
+    communityContract: BUSINESS_SCHEMA_VERSION,
+    messageId: "msg-1",
+    messageEvent: statusFixture,
+    contentUserIds: ["u-1"],
+    unreadPlainUserIds: [],
+    unreadMentionUserIds: [],
+    mentionUserIds: [],
+  })).toEqual({ ok: false, reason: "invalid-payload" })
 })

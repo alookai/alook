@@ -55,9 +55,12 @@ describe("Composer auto-reload blocker", () => {
     try {
       await act(async () => {
         deferredRef.current?.focusEditor()
+        // Fail-closed window: queued pre-ready action MUST block auto-reload before editor is ready
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
       })
       await waitFor(() => expect(isDocumentCleanForAutoUpdate()).toBe(true))
-      expect(observedClean).toContain(true)
+      expect(observedClean[0]).toBe(false)
+      expect(observedClean.at(-1)).toBe(true)
     } finally {
       unsubBlocker()
       deferredView.unmount()

@@ -572,9 +572,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           const teardownResults = await Promise.allSettled([
-            workThreads.closeAll(),
-            localClones.runtime.closeAll(),
-            manager.stopAll(),
+            Promise.resolve().then(() => workThreads.closeAll()),
+            Promise.resolve().then(() => localClones.runtime.closeAll()),
+            Promise.resolve().then(() => manager.stopAll()),
           ]);
           for (const result of teardownResults) {
             if (result.status === "rejected") failures.push(result.reason);

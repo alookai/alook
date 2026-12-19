@@ -119,9 +119,10 @@ export function ServiceWorkerRegistration() {
         void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals.scheduleUnfocusedUpdate() })
       }
     }
-    const checkForced = () => check(true)
+    const onCheck = () => check()
+    const onOnline = () => check(true)
 
-    const signals = attachDocumentUpdateSignals(checkForced)
+    const signals = attachDocumentUpdateSignals(onCheck)
 
     const onControllerChange = () => {
       if (disposed || !isCurrentBusinessDocument()) return
@@ -142,7 +143,7 @@ export function ServiceWorkerRegistration() {
     const syncPeriodicCheck = () => {
       clearPeriodicCheck()
       if (disposed || document.visibilityState === "hidden") return
-      periodicTimer = setInterval(() => check(false), VISIBLE_UPDATE_CHECK_INTERVAL_MS)
+      periodicTimer = setInterval(onCheck, VISIBLE_UPDATE_CHECK_INTERVAL_MS)
     }
 
     const onVisibilityChange = () => {
@@ -157,16 +158,16 @@ export function ServiceWorkerRegistration() {
         return
       }
       if (typeof document.hasFocus !== "function" || document.hasFocus()) signals.clearUnfocusedTimer()
-      check(true)
+      check()
     }
 
-    window.addEventListener("online", checkForced)
-    window.addEventListener("pageshow", checkForced)
+    window.addEventListener("online", onOnline)
+    window.addEventListener("pageshow", onCheck)
     document.addEventListener("visibilitychange", onVisibilityChange)
     const unlisten = listenNativeWindowLifecycle({
       resumed: () => {
         noteNativeLifecycleState("resumed")
-        check(true)
+        check()
       },
       suspended: () => {
         noteNativeLifecycleState("suspended")
@@ -195,8 +196,8 @@ export function ServiceWorkerRegistration() {
       if (swContainer && typeof swContainer.removeEventListener === "function") {
         swContainer.removeEventListener("controllerchange", onControllerChange)
       }
-      window.removeEventListener("online", checkForced)
-      window.removeEventListener("pageshow", checkForced)
+      window.removeEventListener("online", onOnline)
+      window.removeEventListener("pageshow", onCheck)
       document.removeEventListener("visibilitychange", onVisibilityChange)
       unlisten()
     }

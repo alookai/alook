@@ -136,14 +136,6 @@ async function sendAttempt(
     return []
   }
   if (response.status !== 207) {
-    if (
-      (response.status === 400 || response.status === 409)
-      && typeof body === "object"
-      && body !== null
-      && (body as { reason?: unknown }).reason === "invalid-contract"
-    ) {
-      throw new RetryableMessageDeliveryError(`message delivery: contract skew (${response.status})`)
-    }
     throw new Error(`message delivery: ws-do responded ${response.status}`)
   }
   const failed = parseFailedUserIds(body, requested)

@@ -93,13 +93,14 @@ export function lastUpdateStatusPath(baseDir: string, machineId: string): string
 export function writeLastUpdateStatusMarker(
   baseDir: string,
   machineId: string,
-  status: DaemonUpdateStatusEvent & { at?: string },
+  status: DaemonUpdateStatusEvent & { at?: string; daemonVersion?: string },
 ): void {
   try {
     writePrivateJsonAtomic(lastUpdateStatusPath(baseDir, machineId), {
       phase: status.phase,
       code: status.code,
       at: status.at ?? new Date().toISOString(),
+      ...(status.daemonVersion ? { daemonVersion: status.daemonVersion } : {}),
     });
   } catch {}
 }
@@ -111,7 +112,7 @@ export function removeLastUpdateStatusMarker(baseDir: string, machineId: string)
 export function peekLastUpdateStatusMarker(
   baseDir: string,
   machineId: string,
-  options: { nowMs?: number; maxAgeMs?: number } = {},
+  options: { nowMs?: number; maxAgeMs?: number; currentVersion?: string } = {},
 ): DaemonUpdateStatusEvent | null {
   const filePath = lastUpdateStatusPath(baseDir, machineId);
   let raw: string;
@@ -122,10 +123,18 @@ export function peekLastUpdateStatusMarker(
     return null;
   }
   try {
-    const parsed = JSON.parse(raw) as { phase?: unknown; code?: unknown; at?: unknown };
+    const parsed = JSON.parse(raw) as { phase?: unknown; code?: unknown; at?: unknown; daemonVersion?: unknown };
     const phase = DaemonUpdateStatusPhaseSchema.safeParse(parsed.phase);
     const code = DaemonUpdateStatusCodeSchema.safeParse(parsed.code);
     if (!phase.success || !code.success || typeof parsed.at !== "string") {
+      removeLastUpdateStatusMarker(baseDir, machineId);
+      return null;
+    }
+    if (
+      options.currentVersion !== undefined
+      && typeof parsed.daemonVersion === "string"
+      && parsed.daemonVersion !== options.currentVersion
+    ) {
       removeLastUpdateStatusMarker(baseDir, machineId);
       return null;
     }
@@ -467,23 +476,27 @@ function signalHelperProcess(
   child: ChildProcess,
   platform: NodeJS.Platform,
   signal: "SIGTERM" | "SIGKILL",
-  spawnProcess: typeof spawn = spawn,
+  spawnProcess: typeof spawn,
 ): void {
-  if (platform === "win32" && signal === "SIGKILL" && typeof child.pid === "number" && child.pid > 0) {
-    try {
-      const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        env: sanitizeChildEnv(process.env),
-        shell: false,
-        windowsHide: true,
-        stdio: "ignore",
-      });
-      killer.once?.("error", () => {});
-      killer.unref?.();
-      return;
-    } catch {}
+  if (platform === "win32") {
+    if (typeof child.pid === "number" && child.pid > 0) {
+      try {
+        const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+          env: sanitizeChildEnv(process.env),
+          shell: false,
+          windowsHide: true,
+          stdio: "ignore",
+        });
+        killer.once?.("error", () => {});
+        killer.unref?.();
+        return;
+      } catch {}
+    }
+    try { child.kill("SIGKILL"); } catch {}
+    return;
   }
   try {
-    if (platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
+    if (typeof child.pid === "number" && child.pid > 0) {
       process.kill(-child.pid, signal);
       return;
     }
@@ -503,27 +516,20 @@ export function createDaemonSelfUpdateHandler(
   let preparingLaunch = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-  let killTimer: ReturnType<typeof setTimeout> | null = null;
   let watchdogOwner: ChildProcess | null = null;
   const helperTimeoutMs = deps.helperTimeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
   const helperKillGraceMs = deps.helperKillGraceMs ?? DEFAULT_HELPER_KILL_GRACE_MS;
 
-  const hasActiveHelper = (): boolean =>
-    preparingLaunch
-    || (updateInFlight !== null && updateInFlight.exitCode === null && updateInFlight.signalCode === null);
+  const hasActiveHelper = (): boolean => preparingLaunch || updateInFlight !== null;
 
   const emitStatus = (status: DaemonUpdateStatusEvent): void => {
     try { deps.onStatus?.(status); } catch {}
   };
 
-  const clearWatchdogTimers = (): void => {
+  const clearTimeoutWatchdog = (): void => {
     if (timeoutTimer !== null) {
       clearTimeout(timeoutTimer);
       timeoutTimer = null;
-    }
-    if (killTimer !== null) {
-      clearTimeout(killTimer);
-      killTimer = null;
     }
     watchdogOwner = null;
   };
@@ -533,7 +539,7 @@ export function createDaemonSelfUpdateHandler(
       clearTimeout(retryTimer);
       retryTimer = null;
     }
-    clearWatchdogTimers();
+    clearTimeoutWatchdog();
   };
   deps.stopSignal?.addEventListener("abort", cancelPending, { once: true });
 
@@ -557,10 +563,11 @@ export function createDaemonSelfUpdateHandler(
       try { applySystemProxyEnv(rawEnv, detectedProxyEnv, platform); } catch {}
     }
     const childEnv = sanitizeChildEnv(rawEnv, { npm_config_prefer_online: "true" });
+    const spawnFn = deps.spawnProcess ?? spawn;
     const logFd = openUpdateLog(context.baseDir, context.machineId);
     const logStartOffset = fs.fstatSync(logFd).size;
     try {
-      const child = (deps.spawnProcess ?? spawn)(npmLaunch.file, [
+      const child = spawnFn(npmLaunch.file, [
         ...npmLaunch.prefixArgs,
         ...fixedNpmArgs({
           packageSpec: packageSpec(context.baseDir, context.machineId, "latest"),
@@ -578,7 +585,14 @@ export function createDaemonSelfUpdateHandler(
       });
       updateInFlight = child;
       let settled = false;
-      clearWatchdogTimers();
+      let childKillTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearChildKillTimer = (): void => {
+        if (childKillTimer !== null) {
+          clearTimeout(childKillTimer);
+          childKillTimer = null;
+        }
+      };
+      clearTimeoutWatchdog();
       watchdogOwner = child;
       timeoutTimer = setTimeout(() => {
         timeoutTimer = null;
@@ -586,14 +600,18 @@ export function createDaemonSelfUpdateHandler(
         settled = true;
         if (updateInFlight === child) updateInFlight = null;
         removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-        signalHelperProcess(child, platform, "SIGTERM", deps.spawnProcess ?? spawn);
-        killTimer = setTimeout(() => {
-          killTimer = null;
-          if (child.exitCode === null && child.signalCode === null) {
-            signalHelperProcess(child, platform, "SIGKILL", deps.spawnProcess ?? spawn);
-          }
-        }, helperKillGraceMs);
-        killTimer.unref?.();
+        if (platform === "win32") {
+          signalHelperProcess(child, platform, "SIGKILL", spawnFn);
+        } else {
+          signalHelperProcess(child, platform, "SIGTERM", spawnFn);
+          childKillTimer = setTimeout(() => {
+            childKillTimer = null;
+            if (child.exitCode === null && child.signalCode === null) {
+              signalHelperProcess(child, platform, "SIGKILL", spawnFn);
+            }
+          }, helperKillGraceMs);
+          childKillTimer.unref?.();
+        }
         appendUpdateLog(context.baseDir, context.machineId, "helper_timeout", {
           attempt,
           timeoutMs: helperTimeoutMs,
@@ -613,7 +631,8 @@ export function createDaemonSelfUpdateHandler(
         allowRetry: boolean,
         failureOverride?: { code: DaemonUpdateStatusCode },
       ): void => {
-        if (watchdogOwner === child) clearWatchdogTimers();
+        clearChildKillTimer();
+        if (watchdogOwner === child) clearTimeoutWatchdog();
         if (settled) return;
         settled = true;
         const attemptOutput = readAttemptLogTail(context.baseDir, context.machineId, logStartOffset);

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { isPresenceOnline } from "@alook/shared"
 import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -36,18 +37,24 @@ export function DaemonUpdatePanel({
   const retryCount = update.failedMachineIds.length
   const initialCount = update.targetMachineIds.length
   const { retry, updating, Icon } = updateDisplay(update)
+  const allFailedOffline = retry && retryCount > 0 && update.failedMachineIds.every((id) => {
+    const machine = eligibleMachines.find((item) => item.id === id)
+    return Boolean(machine && !isPresenceOnline(machine.status))
+  })
   const retryReason = retry
     ? update.failedMachineIds
       .map((id) => update.failureReasons?.[id])
       .find((value): value is string => Boolean(value))
     : undefined
+  const offlineSuffix = allFailedOffline
+    ? retryCount === 1 ? "Machine is offline." : "Machines are offline."
+    : undefined
+  const baseRetryCopy = retryReason ?? `${plural(retryCount, "update", "updates")} didn’t start.`
+  const retryCopy = offlineSuffix ? `${baseRetryCopy} ${offlineSuffix}` : baseRetryCopy
   const description = retry
     ? updatingCount > 0
-      ? retryReason
-        ? `${plural(updatingCount, "machine is", "machines are")} updating. ${retryReason}`
-        : `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(retryCount, "update", "updates")} didn’t start.`
-      : retryReason
-        ?? `${plural(retryCount, "update", "updates")} didn’t start.`
+      ? `${plural(updatingCount, "machine is", "machines are")} updating. ${retryCopy}`
+      : retryCopy
     : updating
       ? availableCount > 0
         ? `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(availableCount, "machine is", "machines are")} ready to update.`
@@ -73,7 +80,14 @@ export function DaemonUpdatePanel({
         </div>
       </div>
       {(!updating || retry || availableCount > 0) && (
-        <Button type="button" size="sm" data-testid={tid.daemonUpdateAction} className="self-end px-3" onClick={onRequestUpdate}>
+        <Button
+          type="button"
+          size="sm"
+          data-testid={tid.daemonUpdateAction}
+          className="self-end px-3"
+          disabled={allFailedOffline}
+          onClick={onRequestUpdate}
+        >
           {retry ? "Retry" : "Update"}
         </Button>
       )}
@@ -81,13 +95,13 @@ export function DaemonUpdatePanel({
   )
 }
 
-function AppUpdatePanel({ onReload }: { onReload: () => void | Promise<boolean | void> }) {
+function AppUpdatePanel() {
   const [reloading, setReloading] = useState(false)
   const handleClick = () => {
     if (reloading) return
     setReloading(true)
     void Promise.resolve()
-      .then(() => onReload())
+      .then(() => reloadForLatestDocument())
       .then((result) => {
         if (result === false) setReloading(false)
       })
@@ -116,7 +130,7 @@ function AppUpdatePanel({ onReload }: { onReload: () => void | Promise<boolean |
 }
 
 export function DaemonUpdateRailAlert({
-  update, eligibleMachines, open, onOpenChange, onRequestUpdate, hasDocumentUpdate = false, onReloadDocument,
+  update, eligibleMachines, open, onOpenChange, onRequestUpdate, hasDocumentUpdate = false,
 }: {
   update: UserBarUpdateState | null
   eligibleMachines: readonly MachineSummary[]
@@ -124,7 +138,6 @@ export function DaemonUpdateRailAlert({
   onOpenChange: (open: boolean) => void
   onRequestUpdate: () => void
   hasDocumentUpdate?: boolean
-  onReloadDocument?: () => void | Promise<boolean | void>
 }) {
   const isMobile = useIsMobile()
   if (!update && !hasDocumentUpdate) return null
@@ -141,7 +154,6 @@ export function DaemonUpdateRailAlert({
     : update
       ? retry ? "Retry machine update" : updating ? "Machine update in progress" : "Open machine update"
       : "App update available"
-  const handleReload = onReloadDocument ?? (() => reloadForLatestDocument())
 
   return (
     <Popover open={open} onOpenChange={onOpenChange} modal={false} dismissOutside={isMobile}>
@@ -182,7 +194,7 @@ export function DaemonUpdateRailAlert({
         data-testid={tid.serverRailDaemonUpdatePopover}
         className="w-[calc(100vw-1.5rem)] max-w-80 p-0 sm:w-72"
       >
-        {hasDocumentUpdate && <AppUpdatePanel onReload={handleReload} />}
+        {hasDocumentUpdate && <AppUpdatePanel />}
         {update && (
           <div className={hasDocumentUpdate ? "border-t border-border" : undefined}>
             <DaemonUpdatePanel update={update} eligibleMachines={eligibleMachines} onRequestUpdate={onRequestUpdate} />

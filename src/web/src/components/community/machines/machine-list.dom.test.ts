@@ -775,8 +775,13 @@ describe("machine daemon update UI", () => {
     }
   })
 
-  it("tracks in-flight update state, blocks duplicate clicks, and clears with error toast on WS failure or version bump", async () => {
-    const { handleMachineUpdateStatus } = await import("@/lib/community/ws/machine-update-status-events")
+  it("tracks in-flight update state across navigation, syncs with Rail store, handles WS-before-POST-200 failure, and surfaces timeout copy", async () => {
+    const {
+      beginMachineUpdates,
+      clearMachineUpdates,
+      getMachineUpdateSnapshot,
+      handleMachineUpdateStatus,
+    } = await import("@/lib/community/ws/machine-update-status-events")
     mocks.apiFetch.mockReset().mockResolvedValue({ dispatched: true })
     mocks.toastSuccess.mockReset()
     mocks.toastError.mockReset()
@@ -787,35 +792,66 @@ describe("machine daemon update UI", () => {
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
 
     const owner = await createCommunityQueryOwner()
-    const view = renderNative(
-      React.createElement(
-        CommunityTestProvider,
-        { client: owner.client, registry: owner.registry, retainOwner: true },
-        React.createElement(MachineList),
-      ),
-    )
+    try {
+      const mount = () => renderNative(
+        React.createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, retainOwner: true },
+          React.createElement(MachineList),
+        ),
+      )
 
-    fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
-    fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+      // 1. Rail-started update immediately locks MachineCard (P1-7).
+      const railReq = beginMachineUpdates(owner.client, [{ id: "machine-u1", daemonVersion: "0.1.7" }])
+      let view = mount()
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+      expect(view.getByRole("button", { name: "Updating…" })).toBeDisabled()
 
-    await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true"))
-    const updatingBtn = view.getByRole("button", { name: "Updating…" })
-    expect(updatingBtn).toBeDisabled()
+      // 2. Navigating away (unmount) and returning preserves Updating… state on QueryClient (P1-7).
+      view.unmount()
+      view = mount()
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+      clearMachineUpdates(owner.client, railReq)
+      await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
 
-    // WS failure status clears updating state and displays human-readable error toast.
-    act(() => {
-      handleMachineUpdateStatus({
-        type: "community:machine.update_status",
-        machineId: "machine-u1",
-        phase: "failed",
-        code: "permission_denied",
-      }, { queryClient: owner.client })
-    })
+      // 3. Machines-started update writes into shared store AND WS failure arriving before POST 200 stays failed without false success toast (P1-6 + P1-7).
+      let resolvePost!: (val: unknown) => void
+      mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolvePost = resolve }))
+      fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
 
-    await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "Permission denied — check npm permissions or update manually on this machine.",
-    )
-    view.unmount()
+      await waitFor(() => expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("pending"))
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+
+      act(() => {
+        handleMachineUpdateStatus({
+          type: "community:machine.update_status",
+          machineId: "machine-u1",
+          phase: "failed",
+          code: "permission_denied",
+        }, { queryClient: owner.client })
+      })
+      await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Permission denied — check npm permissions or update manually on this machine.",
+      )
+
+      await act(async () => { resolvePost({ dispatched: true }) })
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("failed")
+      expect(mocks.toastSuccess).not.toHaveBeenCalled()
+
+      // 4. 15s POST TimeoutError surfaces explicit guidance instead of silent abort (P2-1).
+      mocks.toastError.mockReset()
+      mocks.apiFetch.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"))
+      fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(
+        "Couldn’t confirm the update started. Check the machine before retrying.",
+      ))
+      view.unmount()
+    } finally {
+      clearMachineUpdates(owner.client)
+      owner.client.clear()
+    }
   })
 })

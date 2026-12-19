@@ -10,7 +10,6 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
-import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -201,7 +200,7 @@ export function ShellFrameView({
   inboxOpening,
   userBarExtension,
   daemonUpdate,
-  hasDocumentUpdate: hasDocumentUpdateProp,
+  hasDocumentUpdate = false,
   onUserBarInboxOpenChange,
   onUserBarOpenProfile,
   onUserBarOpenUpdate,
@@ -391,8 +390,6 @@ export function ShellFrameView({
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath} desktopPassthrough>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
-  const liveHasDocumentUpdate = useHasDocumentUpdate()
-  const hasDocumentUpdate = hasDocumentUpdateProp ?? liveHasDocumentUpdate
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>

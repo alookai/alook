@@ -442,32 +442,14 @@ export class WsControlChannel implements HostControlChannel {
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
 
   reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean {
-    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) {
-      return false;
-    }
-    try {
-      this.ws.send(JSON.stringify(frame));
-      return true;
-    } catch {
-      return false;
-    }
+    return this.sendFrame(frame);
   }
 
   reportWorkFrame(frame: WorkUplinkFrame): void {
-    if (this.pendingWorkTurnDone.length === 0 && this.trySendWorkFrame(frame)) return;
+    if (this.pendingWorkTurnDone.length === 0 && this.sendFrame(frame)) return;
     if (frame.type === "work:turn_done" && !this.closedByUser && !this.authRejected) {
       if (this.pendingWorkTurnDone.length >= 64) this.pendingWorkTurnDone.shift();
       this.pendingWorkTurnDone.push(frame);
-    }
-  }
-
-  private trySendWorkFrame(frame: WorkUplinkFrame): boolean {
-    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) return false;
-    try {
-      this.ws.send(JSON.stringify(frame));
-      return true;
-    } catch {
-      return false;
     }
   }
 
@@ -514,15 +496,20 @@ export class WsControlChannel implements HostControlChannel {
     this.sendFrame(frame);
   }
 
-  private sendFrame(frame: OutboundFrame): void {
+  private sendFrame(frame: OutboundFrame): boolean {
     // ready/agent_session are point-in-time state; if the socket isn't open we
     // drop them here and let the resync provider regenerate fresh state on the
     // next (re)connect — never replay a stale snapshot.
     if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) {
       this.log.debug("frame dropped — socket not open", { type: frame.type });
-      return;
+      return false;
     }
-    this.ws.send(JSON.stringify(frame));
+    try {
+      this.ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private resyncOnConnect(socket: WebSocketLike): void {
@@ -582,13 +569,13 @@ export class WsControlChannel implements HostControlChannel {
       }
     }
     while (this.ownsSocket(socket) && this.pendingWorkTurnDone.length > 0) {
-      if (!this.trySendWorkFrame(this.pendingWorkTurnDone[0]!)) break;
+      if (!this.sendFrame(this.pendingWorkTurnDone[0]!)) break;
       this.pendingWorkTurnDone.shift();
     }
     if (this.ownsSocket(socket) && this.pendingWorkTurnDone.length === 0 && this.workReconcileProvider) {
       try {
         const frame = this.workReconcileProvider();
-        if (frame) this.trySendWorkFrame(frame);
+        if (frame) this.sendFrame(frame);
       } catch (err) {
         this.log.warn("work reconcile provider failed", { err: describeErr(err) });
       }

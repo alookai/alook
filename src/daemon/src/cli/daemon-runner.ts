@@ -27,6 +27,7 @@ import {
   createDaemonSelfUpdateHandler,
   peekLastUpdateStatusMarker,
   removeLastUpdateStatusMarker,
+  type DaemonUpdateStatusEvent,
 } from "./daemon-self-update.js";
 import { cleanupStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
 
@@ -369,6 +370,9 @@ export async function runPreparedDaemon(
   process.once("SIGTERM", () => { void shutdown(0); });
   opts.onAccepted?.();
 
+  const reportUpdateStatus = (status: DaemonUpdateStatusEvent): boolean =>
+    Boolean(daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...status }));
+
   try {
     logDaemonStartup(log, prepared);
     const handleSelfUpdate = createDaemonSelfUpdateHandler({
@@ -380,9 +384,7 @@ export async function runPreparedDaemon(
     }, {
       logger: log,
       stopSignal: shutdownAbort.signal,
-      onStatus: (status) => {
-        daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...status });
-      },
+      onStatus: (status) => { reportUpdateStatus(status); },
     });
     daemon = await createDaemon({
       machineId: prepared.machineId,
@@ -491,9 +493,11 @@ export async function runPreparedDaemon(
   daemon.onOpen(() => {
     log.info("control plane OPEN");
     if (reportedLastUpdateStatus) return;
-    const lastStatus = peekLastUpdateStatusMarker(prepared.baseDir, prepared.machineId);
+    const lastStatus = peekLastUpdateStatusMarker(prepared.baseDir, prepared.machineId, {
+      currentVersion: prepared.daemonVersion,
+    });
     if (!lastStatus) return;
-    if (daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...lastStatus })) {
+    if (reportUpdateStatus(lastStatus)) {
       reportedLastUpdateStatus = true;
       removeLastUpdateStatusMarker(prepared.baseDir, prepared.machineId);
     }

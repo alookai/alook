@@ -10,6 +10,7 @@ import {
   registerAutoReloadCleanlinessProbe,
   registerBusinessSchemaOwner,
   requestBusinessSchemaUpdate,
+  resetBusinessSchemaLifecycleForTests,
 } from "@/lib/business-schema-lifecycle"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
@@ -18,7 +19,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+  resetBusinessSchemaLifecycleForTests()
   vi.stubGlobal("IntersectionObserver", class {
     observe() {}
     unobserve() {}
@@ -37,7 +38,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+  resetBusinessSchemaLifecycleForTests()
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
@@ -569,7 +570,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       visibility = "hidden"
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"))
-        await vi.advanceTimersByTimeAsync(0)
+        await vi.advanceTimersByTimeAsync(15_000)
       })
       liveBuild = "build-wake-unfocused"
       visibility = "visible"
@@ -720,7 +721,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     // 2. Cold open on Build A when /version.json returns Build B within 5s and user hasn't interacted -> switches immediately
     replace.mockClear()
     sessionStorage.clear()
-    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    resetBusinessSchemaLifecycleForTests()
     liveBuild = "build-cold-immediate"
     const removeCleanProbe = registerAutoReloadCleanlinessProbe(() => true)
     const coldView = render(<ServiceWorkerRegistration />)

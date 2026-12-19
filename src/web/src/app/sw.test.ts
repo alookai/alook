@@ -419,18 +419,22 @@ describe("community shell navigation strategy", () => {
     expect(navigate("/c/me?__alook_schema_update=25:next", "default").matched.route).toBeUndefined()
   })
 
-  it("uses WebKit-safe non-navigate cache:no-store fetch on reload without caching HTML, falling back on offline/timeout/4xx/5xx/opaqueredirect", async () => {
-    let mode: "online" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" = "online"
+  it("uses WebKit-safe non-navigate cache:no-store redirect:manual fetch on reload and no-cache, passes opaqueredirect through, and falls back on redirected/4xx/5xx/offline/timeout", async () => {
+    let mode: "online" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" | "redirected" = "online"
+    const opaqueRedirect = new Response(null, { status: 200 })
+    Object.defineProperty(opaqueRedirect, "type", { value: "opaqueredirect" })
     const { network, cachePut, navigate } = await setupNavigationWorker(async (input, init) => {
       expect(input).toBeInstanceOf(Request)
       expect((input as Request).mode).not.toBe("navigate")
       expect((input as Request).cache).toBe("no-store")
+      expect((input as Request).redirect).toBe("manual")
       if (mode === "offline") throw new TypeError("Failed to fetch")
       if (mode === "404") return new Response("Not Found", { status: 404 })
       if (mode === "502") return new Response("Bad Gateway", { status: 502 })
-      if (mode === "opaqueredirect") {
-        const res = new Response(null, { status: 200 })
-        Object.defineProperty(res, "type", { value: "opaqueredirect" })
+      if (mode === "opaqueredirect") return opaqueRedirect
+      if (mode === "redirected") {
+        const res = new Response("<main>redirected</main>", { status: 200 })
+        Object.defineProperty(res, "redirected", { value: true })
         return res
       }
       if (mode === "timeout") {
@@ -440,22 +444,27 @@ describe("community shell navigation strategy", () => {
       }
       return new Response("<main>fresh-network-html</main>", { status: 200, headers: { "Content-Type": "text/html" } })
     })
-    const runReload = async () => {
-      const nav = navigate("/c/me", "reload")
+    const runReload = async (cache: RequestCache = "reload") => {
+      const nav = navigate("/c/me", cache)
       expect(nav.matched.route).toBeInstanceOf(NavigationRoute)
       return nav.matched.route!.handler.handle({ url: nav.url, request: nav.request, event: nav.event, params: nav.matched.params })
     }
 
-    expect(await (await runReload()).text()).toBe("<main>fresh-network-html</main>")
-    expect(network).toHaveBeenCalledTimes(1)
-    for (const failure of ["offline", "404", "502", "opaqueredirect"] as const) {
+    expect(await (await runReload("reload")).text()).toBe("<main>fresh-network-html</main>")
+    expect(await (await runReload("no-cache")).text()).toBe("<main>fresh-network-html</main>")
+    expect(network).toHaveBeenCalledTimes(2)
+
+    mode = "opaqueredirect"
+    expect(await runReload("reload")).toBe(opaqueRedirect)
+
+    for (const failure of ["offline", "404", "502", "redirected"] as const) {
       mode = failure
-      expect(await (await runReload()).text(), failure).toBe("<main>precached-shell</main>")
+      expect(await (await runReload("reload")).text(), failure).toBe("<main>precached-shell</main>")
     }
     vi.useFakeTimers()
     try {
       mode = "timeout"
-      const pending = runReload()
+      const pending = runReload("no-cache")
       await vi.advanceTimersByTimeAsync(1_500)
       expect(await (await pending).text()).toBe("<main>precached-shell</main>")
     } finally { vi.useRealTimers() }

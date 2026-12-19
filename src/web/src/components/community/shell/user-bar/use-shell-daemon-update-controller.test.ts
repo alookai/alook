@@ -2,13 +2,17 @@ import nextConfigSource from "../../../../../next.config.ts?raw"
 import communityShellSource from "../../../../app/c/community-shell.tsx?raw"
 import shellFrameSource from "../shell-frame.tsx?raw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { MACHINE_UPDATE_REQUEST_TIMEOUT_MS } from "@/lib/community/ws/machine-update-status-events"
+import {
+  DAEMON_UPDATE_TIMEOUT_MS,
+  MACHINE_UPDATE_REQUEST_TIMEOUT_MS,
+} from "@/lib/community/ws/machine-update-status-events"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
 }))
 
-vi.mock("@/lib/api/client", () => ({
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
   apiFetch: mocks.apiFetch,
 }))
 
@@ -25,7 +29,7 @@ function update(
   values: Partial<UserBarUpdateState> = {},
 ): UserBarUpdateState {
   return {
-    phase: "expanded",
+    phase: "available",
     targetMachineIds: ["accepted", "failed", "pending"],
     acceptedMachineIds: [],
     failedMachineIds: [],
@@ -118,20 +122,27 @@ describe("Community daemon update controller helpers", () => {
     }), ["accepted", "failed"])).toEqual(["failed"])
   })
 
-  it("preserves accepted and failed request outcomes without short-circuiting", async () => {
+  it("preserves accepted, failed, and scrubbed failure reasons including TimeoutError copy without short-circuiting", async () => {
+    expect(DAEMON_UPDATE_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000 + 15_000 + 30_000 + 45_000)
     const requestUpdate = vi.fn(async (machineId: string) => {
       if (machineId === "failed") throw new Error("offline race")
+      if (machineId === "timed-out") throw new DOMException("signal timed out", "TimeoutError")
     })
     await expect(dispatchMachineUpdateRequests(
-      ["accepted", "failed", "accepted-2"],
+      ["accepted", "failed", "timed-out", "accepted-2"],
       requestUpdate,
     )).resolves.toEqual({
       acceptedMachineIds: ["accepted", "accepted-2"],
-      failedMachineIds: ["failed"],
+      failedMachineIds: ["failed", "timed-out"],
+      failureReasons: {
+        failed: "offline race",
+        "timed-out": "Couldn’t confirm the update started. Check the machine before retrying.",
+      },
     })
     expect(requestUpdate.mock.calls).toEqual([
       ["accepted"],
       ["failed"],
+      ["timed-out"],
       ["accepted-2"],
     ])
   })

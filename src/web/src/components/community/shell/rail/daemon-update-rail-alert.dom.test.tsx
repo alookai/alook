@@ -4,13 +4,23 @@ import { tid } from "@/lib/community/testids"
 import type { UserBarUpdateState } from "../user-bar/user-bar-extension-state"
 import { DaemonUpdatePanel, DaemonUpdateRailAlert } from "./daemon-update-rail-alert"
 
-const mobileState = vi.hoisted(() => ({ isMobile: false }))
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobileState.isMobile }))
-afterEach(() => { mobileState.isMobile = false })
+const mocks = vi.hoisted(() => ({
+  isMobile: false,
+  reloadForLatestDocument: vi.fn(),
+}))
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.isMobile }))
+vi.mock("@/lib/business-schema-lifecycle", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/business-schema-lifecycle")>(),
+  reloadForLatestDocument: (...args: unknown[]) => mocks.reloadForLatestDocument(...args),
+}))
+afterEach(() => {
+  mocks.isMobile = false
+  mocks.reloadForLatestDocument.mockReset()
+})
 
 function makeUpdate(values: Partial<UserBarUpdateState> = {}): UserBarUpdateState {
   return {
-    phase: "expanded",
+    phase: "available",
     targetMachineIds: ["machine-1"],
     acceptedMachineIds: [],
     failedMachineIds: [],
@@ -38,7 +48,7 @@ describe("DaemonUpdatePanel", () => {
   it.each([
     [["machine-1"], "Update the connector on your machine to get the latest improvements."],
     [["machine-1", "machine-2"], "Update the connector on your machines to get the latest improvements."],
-  ])("renders exact initial update copy for %d eligible machines", (targetMachineIds, description) => {
+  ])("renders exact initial update copy for %o", (targetMachineIds, description) => {
     render(
       <DaemonUpdatePanel
         update={makeUpdate({ targetMachineIds })}
@@ -67,10 +77,10 @@ describe("DaemonUpdatePanel", () => {
     expect(screen.queryByTestId(tid.daemonUpdateAction)).not.toBeInTheDocument()
   })
 
-  it("shows Updating and a failure-only Retry together after a partial dispatch", async () => {
+  it("shows Updating and a failure-only Retry together after a partial dispatch (with or without specific reason)", async () => {
     const onRequestUpdate = vi.fn()
     const user = setupUser()
-    render(
+    const view = render(
       <DaemonUpdatePanel
         update={makeUpdate({
           phase: "retry",
@@ -88,27 +98,41 @@ describe("DaemonUpdatePanel", () => {
     expect(action).toHaveTextContent("Retry")
     await user.click(action)
     expect(onRequestUpdate).toHaveBeenCalledOnce()
+
+    view.rerender(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "retry",
+          targetMachineIds: ["machine-1", "machine-2"],
+          acceptedMachineIds: ["machine-1"],
+          failedMachineIds: ["machine-2"],
+          failureReasons: { "machine-2": "Permission denied — check npm permissions or update manually on this machine." },
+        })}
+        eligibleMachines={machines}
+        onRequestUpdate={onRequestUpdate}
+      />,
+    )
+    expect(
+      screen.getByText("1 machine is updating. Permission denied — check npm permissions or update manually on this machine."),
+    ).toBeInTheDocument()
   })
 
-  it("renders specific failure reasons in retry copy when available", () => {
+  it("disables Retry and indicates Machine is offline when all failed eligible machines are offline", () => {
     render(
       <DaemonUpdatePanel
         update={makeUpdate({
           phase: "retry",
           targetMachineIds: ["machine-1"],
           failedMachineIds: ["machine-1"],
-          failureReasons: {
-            "machine-1": "Permission denied — check npm permissions or update manually on this machine.",
-          },
+          failureReasons: { "machine-1": "Update didn’t finish." },
         })}
-        eligibleMachines={machines}
+        eligibleMachines={[{ ...machines[0]!, status: "offline" }]}
         onRequestUpdate={vi.fn()}
       />,
     )
 
-    expect(
-      screen.getByText("Permission denied — check npm permissions or update manually on this machine."),
-    ).toBeInTheDocument()
+    expect(screen.getByText("Update didn’t finish. Machine is offline.")).toBeInTheDocument()
+    expect(screen.getByTestId(tid.daemonUpdateAction)).toBeDisabled()
   })
 })
 
@@ -127,7 +151,7 @@ describe("DaemonUpdateRailAlert", () => {
   })
 
   it.each([
-    ["collapsedBadge", "Open machine update"],
+    ["available", "Open machine update"],
     ["updating", "Machine update in progress"],
     ["retry", "Retry machine update"],
   ] as const)("renders the %s rail trigger and opens without dispatching an update", async (phase, label) => {
@@ -158,7 +182,7 @@ describe("DaemonUpdateRailAlert", () => {
     const user = setupUser()
     render(
       <DaemonUpdateRailAlert
-        update={makeUpdate({ phase: "expanded" })}
+        update={makeUpdate()}
         eligibleMachines={machines}
         open
         onOpenChange={vi.fn()}
@@ -173,10 +197,10 @@ describe("DaemonUpdateRailAlert", () => {
   })
 
   it("places the popover above the rail with a 44px touch target on mobile", async () => {
-    mobileState.isMobile = true
+    mocks.isMobile = true
     render(
       <DaemonUpdateRailAlert
-        update={makeUpdate({ phase: "expanded" })}
+        update={makeUpdate()}
         eligibleMachines={machines}
         open
         onOpenChange={vi.fn()}
@@ -194,7 +218,7 @@ describe("DaemonUpdateRailAlert", () => {
       <>
         <input aria-label="Composer draft" />
         <DaemonUpdateRailAlert
-          update={makeUpdate({ phase: "collapsedBadge" })}
+          update={makeUpdate()}
           eligibleMachines={machines}
           open={false}
           onOpenChange={vi.fn()}
@@ -211,7 +235,7 @@ describe("DaemonUpdateRailAlert", () => {
       <>
         <input aria-label="Composer draft" />
         <DaemonUpdateRailAlert
-          update={makeUpdate({ phase: "expanded" })}
+          update={makeUpdate()}
           eligibleMachines={machines}
           open
           onOpenChange={vi.fn()}
@@ -225,7 +249,7 @@ describe("DaemonUpdateRailAlert", () => {
   })
 
   it("renders App update available + Reload alone when hasDocumentUpdate is true and combines with Daemon update", async () => {
-    const onReloadDocument = vi.fn()
+    mocks.reloadForLatestDocument.mockResolvedValue(true)
     const onRequestUpdate = vi.fn()
     const onOpenChange = vi.fn()
     const user = setupUser()
@@ -238,7 +262,6 @@ describe("DaemonUpdateRailAlert", () => {
         onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
-        onReloadDocument={onReloadDocument}
       />,
     )
 
@@ -257,25 +280,21 @@ describe("DaemonUpdateRailAlert", () => {
         onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
-        onReloadDocument={onReloadDocument}
       />,
     )
     expect(await screen.findByText("App update available")).toBeVisible()
     expect(screen.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Reload" }))
-    expect(onReloadDocument).toHaveBeenCalledOnce()
+    expect(mocks.reloadForLatestDocument).toHaveBeenCalledOnce()
 
-    // Continuity: Daemon update arriving while popover is open keeps it open with combined label and both panels.
-    onReloadDocument.mockClear()
     alone.rerender(
       <DaemonUpdateRailAlert
-        update={makeUpdate({ phase: "expanded" })}
+        update={makeUpdate()}
         eligibleMachines={machines}
         open
         onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
-        onReloadDocument={onReloadDocument}
       />,
     )
     expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute("aria-label", "App & machine update available")
@@ -284,7 +303,6 @@ describe("DaemonUpdateRailAlert", () => {
     await user.click(screen.getByTestId(tid.daemonUpdateAction))
     expect(onRequestUpdate).toHaveBeenCalledOnce()
 
-    // Combined labels for updating and retry phases.
     alone.rerender(
       <DaemonUpdateRailAlert
         update={makeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] })}
@@ -293,7 +311,6 @@ describe("DaemonUpdateRailAlert", () => {
         onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
-        onReloadDocument={onReloadDocument}
       />,
     )
     expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute(
@@ -309,7 +326,6 @@ describe("DaemonUpdateRailAlert", () => {
         onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
-        onReloadDocument={onReloadDocument}
       />,
     )
     expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute(
@@ -319,10 +335,10 @@ describe("DaemonUpdateRailAlert", () => {
     alone.unmount()
   })
 
-  it("shows Reloading… busy feedback and resets if onReloadDocument returns false or rejects", async () => {
+  it("shows Reloading… busy feedback and resets if reloadForLatestDocument returns false or rejects", async () => {
     const user = setupUser()
     let resolveFirst!: (value: boolean) => void
-    const onReloadDocument = vi.fn()
+    mocks.reloadForLatestDocument
       .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveFirst = resolve }))
       .mockRejectedValueOnce(new Error("reload blocked"))
 
@@ -334,21 +350,17 @@ describe("DaemonUpdateRailAlert", () => {
         onOpenChange={vi.fn()}
         onRequestUpdate={vi.fn()}
         hasDocumentUpdate
-        onReloadDocument={onReloadDocument}
       />,
     )
 
-    const reloadButton = await screen.findByRole("button", { name: "Reload" })
-    await user.click(reloadButton)
+    await user.click(await screen.findByRole("button", { name: "Reload" }))
     expect(screen.getByRole("button", { name: "Reloading…" })).toBeDisabled()
 
-    // Resolving false resets the button so user can try again.
     resolveFirst(false)
     expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled()
 
-    // Rejecting also resets cleanly without leaving the button stuck disabled.
     await user.click(screen.getByRole("button", { name: "Reload" }))
     expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled()
-    expect(onReloadDocument).toHaveBeenCalledTimes(2)
+    expect(mocks.reloadForLatestDocument).toHaveBeenCalledTimes(2)
   })
 })

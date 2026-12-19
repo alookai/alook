@@ -245,13 +245,16 @@ fn mark_deferred_record(deferred: &mut Option<DeferredPromptRecord>, version: &s
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn take_deferred_record_on_reopen(
-    deferred: &mut Option<DeferredPromptRecord>,
+fn should_recheck_on_reopen(
     has_visible_windows: bool,
+    installed_ready: bool,
+    in_progress: bool,
 ) -> bool {
-    if has_visible_windows {
-        return false;
-    }
+    !has_visible_windows && !installed_ready && !in_progress
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn take_deferred_record_on_reopen(deferred: &mut Option<DeferredPromptRecord>) -> bool {
     deferred.take().is_some()
 }
 
@@ -699,17 +702,18 @@ async fn check_automatic_update_once(handle: AppHandle) {
 
 #[cfg(target_os = "macos")]
 pub fn on_app_reopen(handle: &AppHandle, has_visible_windows: bool) {
-    if has_visible_windows
-        || should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst))
-        || UPDATE_IN_PROGRESS.load(Ordering::SeqCst)
-    {
+    if !should_recheck_on_reopen(
+        has_visible_windows,
+        INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst),
+        UPDATE_IN_PROGRESS.load(Ordering::SeqCst),
+    ) {
         return;
     }
     let had_deferred = {
         let mut deferred = LAST_DEFERRED_PROMPT
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        take_deferred_record_on_reopen(&mut deferred, has_visible_windows)
+        take_deferred_record_on_reopen(&mut deferred)
     };
     if had_deferred {
         let app = handle.clone();
@@ -830,18 +834,15 @@ mod tests {
             AUTOMATIC_REPROMPT_COOLDOWN
         ));
 
-        // Clicking Dock while a window is already visible preserves deferred state.
-        assert!(!take_deferred_record_on_reopen(&mut deferred, true));
-        assert!(should_suppress_automatic_prompt(
-            &deferred,
-            "1.2.3",
-            start,
-            AUTOMATIC_REPROMPT_COOLDOWN
-        ));
+        // Clicking Dock while a window is already visible skips re-check and preserves deferred state.
+        assert!(!should_recheck_on_reopen(true, false, false));
+        assert!(!should_recheck_on_reopen(false, true, false));
+        assert!(!should_recheck_on_reopen(false, false, true));
+        assert!(should_recheck_on_reopen(false, false, false));
 
         // Reopening from hidden/tray clears deferred state so the user can be re-prompted.
-        assert!(take_deferred_record_on_reopen(&mut deferred, false));
-        assert!(!take_deferred_record_on_reopen(&mut deferred, false));
+        assert!(take_deferred_record_on_reopen(&mut deferred));
+        assert!(!take_deferred_record_on_reopen(&mut deferred));
         assert!(!should_suppress_automatic_prompt(
             &deferred,
             "1.2.3",

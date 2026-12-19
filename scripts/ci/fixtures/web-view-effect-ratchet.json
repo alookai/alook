@@ -147,7 +147,6 @@
     "src/web/src/components/runtime/analytics-consent.tsx": 5,
     "src/web/src/components/runtime/authenticated-context-menu-boundary.tsx": 1,
     "src/web/src/components/runtime/authenticated-native-oauth-cleanup.tsx": 1,
-    "src/web/src/components/runtime/daemon-update-notice.tsx": 1,
     "src/web/src/components/runtime/service-worker-registration.tsx": 1,
     "src/web/src/components/runtime/signup-tracker.tsx": 1,
     "src/web/src/components/theme/tauri-theme-sync.tsx": 1,
