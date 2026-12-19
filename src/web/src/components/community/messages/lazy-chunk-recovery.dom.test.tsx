@@ -673,4 +673,71 @@ describe("Community lazy chunk transient rejection recovery", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("keeps ImageLightbox Reload accessible on stale-build dirty doc and switches ErrorContent ChunkLoadError from reset to Reload", async () => {
+    const {
+      businessSchemaLifecycle,
+      noteAvailableDocumentBuild,
+      registerAutoReloadBlocker,
+      registerAutoReloadCleanlinessProbe,
+    } = await import("@/lib/business-schema-lifecycle")
+    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+    const replace = vi.fn()
+    const baseWindow = window
+    vi.stubGlobal("window", new Proxy(baseWindow, {
+      get(target, key) {
+        if (key === "location") return { href: "https://alook.test/c/channels/s1/c1", origin: "https://alook.test", replace, reload: vi.fn() }
+        const value = Reflect.get(target, key, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    }))
+    vi.stubGlobal("navigator", { onLine: true })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "build-lightbox-err-next",
+    }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } })))
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => true)
+    vi.doMock("../shell/quick-switcher-dialog", () => ({ QuickSwitcherDialog: () => null }))
+    vi.doMock("../shell/shell-overlays-bundle", () => Promise.reject(
+      Object.assign(new Error("Loading chunk lightbox failed"), { name: "ChunkLoadError" }),
+    ))
+    try {
+      const [{ ShellFrameOverlays }, { ErrorContent }] = await Promise.all([
+        import("../shell/shell-frame-overlays"),
+        import("@/components/layout/error-content"),
+      ])
+      noteAvailableDocumentBuild("build-lightbox-err-next")
+      const closePreview = vi.fn()
+      const photo = { key: "stale:0", originalUrl: "/photo", name: "photo.png" }
+      const controller = { currentUser: { id: "self" }, preview: photo, closePreview, editingProfile: false }
+      const overlayView = render(<ShellFrameOverlays controller={controller as never} breakpoint="desktop" />)
+      const reloadBtn = await screen.findByRole("button", { name: "Reload" })
+      expect(closePreview).not.toHaveBeenCalled()
+      fireEvent.click(reloadBtn)
+      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+      overlayView.unmount()
+
+      replace.mockClear()
+      const reset = vi.fn()
+      const errView = render(
+        <ErrorContent
+          error={Object.assign(new Error("Loading chunk route failed"), { name: "ChunkLoadError" })}
+          reset={reset}
+          hardHomeNavigation
+          homeHref="/c/me"
+        />,
+      )
+      fireEvent.click(errView.getByRole("button", { name: "Reload" }))
+      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+      expect(reset).not.toHaveBeenCalled()
+      errView.unmount()
+    } finally {
+      removeBlocker()
+      removeProbe()
+      businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+      vi.unstubAllGlobals()
+    }
+  })
 })

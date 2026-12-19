@@ -246,4 +246,30 @@ describe("HTTP community contract direction", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("triggers discoverDocumentUpdate on malformed community JSON parse errors", async () => {
+    vi.useFakeTimers()
+    vi.advanceTimersByTime(31_000)
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
+    const { apiFetch } = await import("./client")
+    const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+      new Response("{invalid-json", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+        },
+      }),
+    ))
+    try {
+      await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({ name: "CommunityResourceError" })
+      expect(discover).toHaveBeenCalledOnce()
+    } finally {
+      discover.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
 })

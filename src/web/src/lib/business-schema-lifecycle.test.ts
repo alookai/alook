@@ -8,7 +8,9 @@ import {
   discoverDocumentUpdate,
   isDocumentCleanForAutoUpdate,
   maybeAutoUpdateHiddenDocument,
+  maybeAutoUpdateSuspendedDocument,
   noteAvailableDocumentBuild,
+  notifyAutoReloadBlockerChanged,
   registerAutoReloadBlocker,
   registerAutoReloadCleanlinessProbe,
   registerBusinessSchemaOwner,
@@ -118,7 +120,7 @@ afterEach(() => {
 })
 
 describe("business-schema-lifecycle (/version.json SSOT)", () => {
-  it("stays calmly in updating past 30s and 5m while /version.json is stale, then auto-upgrades once edge flips", async () => {
+  it("bounds stale /version.json rollout skew at 5m into failed and auto-recovers once edge flips", async () => {
     const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID } })
     const retired = vi.fn(async () => undefined)
     const unregisterOwner = registerBusinessSchemaOwner(retired)
@@ -127,22 +129,26 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(businessSchemaLifecycle.get()).toEqual({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
 
-      // Past 30s rollout hint: still no edgeReady and no SW touch
+      // Past 30s rollout hint: still updating with no SW touch or owner retirement
       await vi.advanceTimersByTimeAsync(35_000)
       expect(businessSchemaLifecycle.get().phase).toBe("updating")
       expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
       expect(h.unregister).not.toHaveBeenCalled()
       expect(retired).not.toHaveBeenCalled()
 
-      // Past 5m (10 minutes total): CF is reachable & rolling out -> NEVER false-fails
-      await vi.advanceTimersByTimeAsync(600_000)
-      expect(businessSchemaLifecycle.get().phase).toBe("updating")
-      expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
+      // At 5m deadline: bounded transition to failed (never trapped forever on Updating…) while preserving owners
+      await vi.advanceTimersByTimeAsync(265_000)
+      expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
       expect(h.replace).not.toHaveBeenCalled()
+      expect(retired).not.toHaveBeenCalled()
 
-      // Edge flips to V+1 -> retires owners with invalidatePersisted=true, unregisters old SW, replaces URL
+      // Edge flips to V+1 -> 15s recovery poll unregisters old SW BEFORE retiring owners with invalidatePersisted=true, then replaces URL
+      const callOrder: string[] = []
+      h.unregister.mockImplementationOnce(async () => { callOrder.push("unregister"); return true })
+      retired.mockImplementationOnce(async () => { callOrder.push("retire") })
       h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-v2" })
-      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(callOrder).toEqual(["unregister", "retire"])
       expect(retired).toHaveBeenCalledExactlyOnceWith(true)
       expect(h.unregister).toHaveBeenCalledOnce()
       expect(h.replace).toHaveBeenCalledOnce()
@@ -157,7 +163,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     }
   })
 
-  it("clears edgeReady and rejects V+1 on mid-flight V+1 -> V+2 escalation during owner retirement", async () => {
+  it("clears edgeReady, re-registers SW, and rejects V+1 on mid-flight V+1 -> V+2 escalation during owner retirement", async () => {
     const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-v1" } })
     let releaseOwner!: () => void
     const ownerHold = new Promise<void>(resolve => { releaseOwner = resolve })
@@ -174,9 +180,9 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
 
       releaseOwner()
       await vi.advanceTimersByTimeAsync(0)
-      // Must NOT reload into V+1
+      // Must NOT reload into V+1, and restores SW that was unregistered before retirement
       expect(h.replace).not.toHaveBeenCalled()
-      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
       expect(businessSchemaLifecycle.get().phase).toBe("updating")
       expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
 
@@ -205,7 +211,8 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(businessSchemaLifecycle.get().edgeReady).toBe(true)
 
-      // Mixed-PoP serves stale V while user clicks Reload now -> clears edgeReady, stays updating, no SW unregister/replace/failed
+      // Mixed-PoP serves stale V while user clicks Reload now -> clears edgeReady, stays updating, no additional SW unregister/replace/failed
+      h.unregister.mockClear()
       h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
       reloadBusinessSchemaUpdate()
       await vi.advanceTimersByTimeAsync(0)
@@ -216,6 +223,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
 
       // Release owner and simulate Try again from failed while edge is still < expected
       releaseOwner()
+      await vi.advanceTimersByTimeAsync(0)
       businessSchemaLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 }))
       retryBusinessSchemaUpdate()
       await vi.advanceTimersByTimeAsync(0)
@@ -778,5 +786,219 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     }
     expect(resolveLatestDaemonVersion("0.1.102", "0.1.105")).toBe("0.1.105")
     expect(resolveLatestDaemonVersion(undefined, "0.1.105")).toBe("0.1.105")
+  })
+
+  it("escapes hung retireOwners on explicit Reload now, aborts on failed SW unregister without poisoning ATTEMPT_KEY, resets retiring on failed, and survives BFCache persisted pagehide", async () => {
+    // 1. Hung owner retirement + explicit Reload now escapes within 2s instead of re-hanging 30s
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-escape" } })
+    const unsubHung = registerBusinessSchemaOwner(() => new Promise<void>(() => {}))
+    try {
+      requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", edgeReady: true })
+      expect(h.replace).not.toHaveBeenCalled()
+
+      reloadBusinessSchemaUpdate()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(h.replace).toHaveBeenCalledOnce()
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
+
+      // 2. Persisted BFCache pagehide clears ready and re-registers SW so pageshow recovers instead of freezing on Refreshing…
+      h.register.mockClear()
+      const persistedHide = Object.assign(new Event("pagehide"), { persisted: true })
+      h.windowEvents.dispatchEvent(persistedHide)
+      expect(businessSchemaLifecycle.get().ready).toBeUndefined()
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+
+      h.replace.mockClear()
+      h.storage.clear()
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-after-bfcache" })
+      h.windowEvents.dispatchEvent(new Event("pageshow"))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get().phase).toBe("updating")
+    } finally {
+      unsubHung()
+    }
+
+    // 3. Failed SW unregister with active controller aborts without writing ATTEMPT_KEY or navigating (schema + foreground)
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const h2 = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-sw-fail" } })
+    const activeSw = { controller: {}, getRegistration: vi.fn(async () => ({ unregister: vi.fn(async () => false) })), register: h2.register }
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: activeSw })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get().phase).toBe("failed")
+      expect(h2.replace).not.toHaveBeenCalled()
+      expect(h2.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
+
+      // Newly mounted owner during phase === "failed" must NOT be prematurely disk-wiped (retiring reset on failed)
+      const lateFailedOwner = vi.fn(async () => undefined)
+      const unsubLateFailed = registerBusinessSchemaOwner(lateFailedOwner)
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        expect(lateFailedOwner).not.toHaveBeenCalled()
+      } finally {
+        unsubLateFailed()
+      }
+
+      // Same-schema foreground auto-update also aborts cleanly on failed SW unregister without poisoning ATTEMPT_KEY
+      businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+      h2.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-same-sw-fail" })
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h2.replace).not.toHaveBeenCalled()
+      expect(h2.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
+    } finally {
+      removeProbe()
+    }
+  })
+
+  it("deduplicates reloadForLatestDocument double-clicks, isolates watchdogs from autoUpdateInFlight, aborts offline without reload, and cancels hidden update on intervening edit", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-dedup" } })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      // 1. Concurrent reloadForLatestDocument clicks deduplicate to 1 fetch & 1 replace; stall restores marker & SW
+      const callsBefore = h.fetchMock.mock.calls.length
+      const first = reloadForLatestDocument()
+      const second = reloadForLatestDocument()
+      expect(first).toBe(second)
+      await first
+      expect(h.fetchMock.mock.calls.length).toBe(callsBefore + 1)
+      expect(h.replace).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(4_500)
+      expect(h.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+
+      // 2. Overlapping foreground auto-update + manual reloadForLatestDocument does NOT leak autoUpdateInFlight
+      h.replace.mockClear()
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-overlap-1" })
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledTimes(1)
+      await reloadForLatestDocument()
+      expect(h.replace).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(4_500)
+
+      // Next build still auto-reloads (autoUpdateInFlight was NOT leaked!)
+      h.replace.mockClear()
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-overlap-2" })
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // 3. Offline / probe failure modes abort reloadForLatestDocument without unregister or location.reload
+      h.replace.mockClear()
+      h.reload.mockClear()
+      h.unregister.mockClear()
+      for (const failure of ["offline", "503", "404", "html"] as const) {
+        h.setVersion(failure)
+        await reloadForLatestDocument()
+      }
+      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.replace).not.toHaveBeenCalled()
+      expect(h.reload).not.toHaveBeenCalled()
+    } finally {
+      removeProbe()
+    }
+
+    // 4. Intervening edit mid-unregister cancels hidden auto-update cleanly & re-registers SW
+    const h3 = setupHarness({ visibilityState: "hidden", initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-edit-cancel" } })
+    let dirty = false
+    const unsubProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const unsubBlocker = registerAutoReloadBlocker(() => dirty)
+    let releaseUnregister!: () => void
+    h3.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseUnregister = () => resolve(true) }))
+    try {
+      noteAvailableDocumentBuild("build-edit-cancel")
+      expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      dirty = true
+      notifyAutoReloadBlockerChanged()
+      releaseUnregister()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h3.replace).not.toHaveBeenCalled()
+      expect(h3.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+    } finally {
+      releaseUnregister?.()
+      unsubBlocker()
+      unsubProbe()
+    }
+  })
+
+  it("handles capture-phase <script>/<link> chunk errors, deferred blocker-clear re-triggers, cross-tab BroadcastChannel sync, and native suspended mode", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-resource-1" } })
+    const channels = new Set<{ onmessage: ((event: MessageEvent) => void) | null }>()
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      constructor() { channels.add(this) }
+      postMessage(data: unknown) {
+        for (const peer of channels) {
+          if (peer !== this) peer.onmessage?.({ data } as MessageEvent)
+        }
+      }
+      close() { channels.delete(this) }
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel)
+
+    let dirty = false
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => dirty)
+    const signals = attachDocumentUpdateSignals(vi.fn())
+    try {
+      // 1. Capture-phase <script> /_next/static/chunks/ error triggers foreground auto-reload; non-chunk <img> is ignored
+      const imgErr = new Event("error")
+      Object.defineProperty(imgErr, "target", { value: { tagName: "IMG", src: "https://alook.test/avatar.png" } })
+      h.windowEvents.dispatchEvent(imgErr)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).not.toHaveBeenCalled()
+
+      const scriptErr = new Event("error")
+      Object.defineProperty(scriptErr, "target", { value: { tagName: "SCRIPT", src: "https://alook.test/_next/static/chunks/stale.js" } })
+      h.windowEvents.dispatchEvent(scriptErr)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // 2. Hidden tab with transient dirty outbox auto-updates the instant blocker clears
+      h.replace.mockClear()
+      h.storage.clear()
+      dirty = true
+      h.setVisibility("hidden")
+      noteAvailableDocumentBuild("build-blocker-clear")
+      expect(maybeAutoUpdateHiddenDocument()).toBe(false)
+      dirty = false
+      notifyAutoReloadBlockerChanged()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // 3. Cross-tab BroadcastChannel delivers new build to hidden clean sibling tab
+      h.replace.mockClear()
+      h.storage.clear()
+      const sibling = new FakeBroadcastChannel()
+      sibling.postMessage({ type: "build", buildId: "build-from-sibling" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-from-sibling")
+      expect(h.replace).toHaveBeenCalledOnce()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+      sibling.close()
+
+      // 4. Native suspended mode auto-updates a clean document even if visibilityState is still "visible"
+      h.replace.mockClear()
+      h.storage.clear()
+      h.setVisibility("visible")
+      noteAvailableDocumentBuild("build-native-suspended")
+      expect(maybeAutoUpdateSuspendedDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+    } finally {
+      signals.dispose()
+      removeBlocker()
+      removeProbe()
+    }
   })
 })

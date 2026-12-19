@@ -537,4 +537,59 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       .toBe(`${BUSINESS_SCHEMA_VERSION}:build-cold-entry-next`)
     view.unmount()
   })
+
+  it("hides dead Try again on ViewRecovery for stale builds, respects compact mode, resets LazyRenderBoundary across Dismiss/scope, catches sync loader throws, and avoids reopen error flash", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-view-next" })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => true)
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      // 1. ViewRecovery compact + stale build hides dead Try again and renders <div> landmark
+      const compactView = createPreloadableLazy(
+        () => Promise.reject(Object.assign(new Error("Loading chunk view failed"), { name: "ChunkLoadError" })),
+        undefined,
+        { view: ViewRecovery, compact: true },
+      )
+      const view1 = render(<compactView.Component />)
+      await waitFor(() => expect(screen.getByText("A newer version is available")).toBeVisible())
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      expect(view1.container.querySelector("main")).toBeNull()
+      fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+      view1.unmount()
+
+      // 2. Sync throw from loader() fails locally instead of crashing React tree
+      const syncLazy = createPreloadableLazy(() => { throw new Error("sync boom") }, undefined, { label: "widget" })
+      const view2 = render(<syncLazy.Component />)
+      await waitFor(() => expect(screen.getByRole("alert")).toBeVisible())
+      view2.unmount()
+
+      // 3. LazyRenderBoundary resets failed state on Dismiss -> reopen and on scope change
+      let shouldThrow = true
+      const Flaky = ({ label }: { label: string }) => {
+        if (shouldThrow) throw new Error("render crash")
+        return <div>Recovered {label}</div>
+      }
+      const flakyLazy = createPreloadableLazy(async () => Flaky)
+      const view3 = render(<flakyLazy.Component loadControl={{ active: true, scope: "s1" }} label="A" />)
+      await waitFor(() => expect(screen.getByText("Couldn’t display this content.")).toBeVisible())
+      shouldThrow = false
+      // Dismiss (active: false) then reopen (active: true) -> must recover without staying latched
+      view3.rerender(<flakyLazy.Component loadControl={{ active: false, scope: "s1" }} label="A" />)
+      view3.rerender(<flakyLazy.Component loadControl={{ active: true, scope: "s1" }} label="A" />)
+      await waitFor(() => expect(screen.getByText("Recovered A")).toBeVisible())
+      // Scope change also resets render failure
+      shouldThrow = true
+      view3.rerender(<flakyLazy.Component loadControl={{ active: true, scope: "s2" }} label="B" />)
+      await waitFor(() => expect(screen.getByText("Couldn’t display this content.")).toBeVisible())
+      shouldThrow = false
+      view3.rerender(<flakyLazy.Component loadControl={{ active: true, scope: "s3" }} label="C" />)
+      await waitFor(() => expect(screen.getByText("Recovered C")).toBeVisible())
+      view3.unmount()
+    } finally {
+      consoleErr.mockRestore()
+      removeBlocker()
+      removeProbe()
+    }
+  })
 })

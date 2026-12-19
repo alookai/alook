@@ -1,11 +1,15 @@
 "use client"
 
+import { useSelector } from "@tanstack/react-store"
 import { AlertCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { reloadForLatestDocument } from "./business-schema-lifecycle"
+import { businessSchemaLifecycle, reloadForLatestDocument } from "./business-schema-lifecycle"
+import { WEB_BUILD_ID } from "./web-build"
 
 export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chunk?: boolean; retry: () => void }) {
   const Element = compact ? "div" : "main"
+  const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId)
+  const updateAvailable = Boolean(chunk && availableBuildId && availableBuildId !== WEB_BUILD_ID)
   return (
     <Element
       data-slot="community-chunk-load-error"
@@ -18,15 +22,21 @@ export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chu
         >
           <AlertCircle className="size-6" aria-hidden />
         </div>
-        <p className="text-sm leading-snug font-medium">{chunk ? "Couldn't load this view" : "Couldn't display this view"}</p>
+        <p className="text-sm leading-snug font-medium">
+          {updateAvailable ? "A newer version is available" : chunk ? "Couldn't load this view" : "Couldn't display this view"}
+        </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {chunk ? "A newer version may be available, or your connection was interrupted." : "Try opening this view again."}
+          {updateAvailable
+            ? "Reload to get the latest version."
+            : chunk ? "A newer version may be available, or your connection was interrupted." : "Try opening this view again."}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button variant="outline" size={compact ? "sm" : "lg"} onClick={retry}>
-          Try again
-        </Button>
+        {!updateAvailable && (
+          <Button variant="outline" size={compact ? "sm" : "lg"} onClick={retry}>
+            Try again
+          </Button>
+        )}
         <Button size={compact ? "sm" : "lg"} onClick={() => { void reloadForLatestDocument() }}>
           Reload
         </Button>

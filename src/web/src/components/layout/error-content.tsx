@@ -2,24 +2,34 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSelector } from "@tanstack/react-store";
 import { isTauri } from "@alook/shared/mode";
 import technostalgia from "@/components/brand/technostalgia";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
+import { useChunkErrorDiscovery } from "@/hooks/use-auto-reload-blocker";
 import { useHydratedClient } from "@/hooks/use-hydrated-client";
+import { businessSchemaLifecycle, isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle";
 import { resolveErrorHomeHref } from "@/lib/native-app-routes";
+import { WEB_BUILD_ID } from "@/lib/web-build";
 
 export function ErrorContent({
+	error,
 	reset,
 	hardHomeNavigation = false,
 	homeHref,
 }: {
+	error?: Error & { digest?: string };
 	reset: () => void;
 	hardHomeNavigation?: boolean;
 	homeHref?: string;
 }) {
 	const pathname = usePathname();
 	const hydrated = useHydratedClient();
+	const isChunk = isChunkLoadError(error);
+	const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId);
+	const shouldReload = isChunk || Boolean(availableBuildId && availableBuildId !== WEB_BUILD_ID);
+	useChunkErrorDiscovery(isChunk);
 	const resolvedHomeHref = resolveErrorHomeHref(homeHref, pathname, hydrated && isTauri());
 	const homeClassName = buttonVariants({ variant: "secondary", size: "lg", className: "h-11 px-5" });
 
@@ -65,9 +75,15 @@ export function ErrorContent({
 				/>
 			</div>
 			<div className="mt-8 flex items-center gap-4">
-				<Button onClick={reset} size="lg" className="h-11 px-5">
-					Try again
-				</Button>
+				{shouldReload ? (
+					<Button onClick={() => { void reloadForLatestDocument(); }} size="lg" className="h-11 px-5">
+						Reload
+					</Button>
+				) : (
+					<Button onClick={reset} size="lg" className="h-11 px-5">
+						Try again
+					</Button>
+				)}
 				{hardHomeNavigation ? (
 					<a href={resolvedHomeHref} data-variant="secondary" data-size="lg" className={homeClassName}>Go home</a>
 				) : (

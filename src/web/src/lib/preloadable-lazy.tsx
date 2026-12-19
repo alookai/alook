@@ -21,7 +21,9 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
 
   function start(): Promise<T> {
     if (pending) return pending
-    const attempt = loader().then(value => {
+    let raw: Promise<T>
+    try { raw = Promise.resolve(loader()) } catch (error) { raw = Promise.reject(error) }
+    const attempt = raw.then(value => {
       if (pending === attempt) {
         cached = value
         pending = null
@@ -49,6 +51,11 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
     const [expired, setExpired] = useState<Promise<T> | null>(null)
     const notifySlow = useEffectEvent(() => onSlow?.())
     const [phase, setPhase] = useState<"loading" | "slow" | "failed">("loading")
+    const [prevActive, setPrevActive] = useState(active)
+    if (active !== prevActive) {
+      setPrevActive(active)
+      if (active && phase === "failed") setPhase("loading")
+    }
     const failure = useEffectEvent(() => onFailure?.())
     useEffect(() => {
       if (!active || value) return
@@ -97,6 +104,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
 export type PreloadableLazyOptions = {
   silent?: boolean
   view?: typeof ViewRecovery
+  compact?: boolean
   label?: string
 }
 
@@ -127,6 +135,7 @@ export function createPreloadableLazy<P extends object>(
       control={loadControl}
       label={options?.label}
       view={options?.view}
+      compact={options?.compact}
       phase="failed"
       retry={retry}
     />
@@ -142,10 +151,16 @@ export function createPreloadableLazy<P extends object>(
     // request. A rejected type belongs only to this mounted view.
     const [hydrationView] = useState(() => lazy(async () => ({ default: await resource.preload() })))
     const [failed, setFailed] = useState(false)
-    if (failed) return <LazyFeedback control={props.loadControl ?? {}} phase="failed" view={options?.view} retry={() => setFailed(false)} />
+    const [failedScope, setFailedScope] = useState<string | undefined>(props.loadControl?.scope)
+    if (failed && props.loadControl?.scope !== failedScope) {
+      setFailed(false)
+      setFailedScope(props.loadControl?.scope)
+    }
+    if (failed) return <LazyFeedback control={props.loadControl ?? {}} phase="failed" view={options?.view} compact={options?.compact} retry={() => setFailed(false)} />
     return <>
       <HydrationStatus control={props.loadControl} fail={() => {
         props.loadControl?.onFailure?.()
+        setFailedScope(props.loadControl?.scope)
         setFailed(true)
       }} />
       <Suspense fallback={props.loadControl?.fallback ?? fallback?.() ?? null}>

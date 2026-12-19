@@ -31,10 +31,8 @@ async function workerWithLegacyWindow(navigate: (url: string) => Promise<unknown
 }
 
 describe("public worker activation", () => {
-  it("claims clients on activation without probing or force-navigating open windows", async () => {
+  it("skips waiting automatically and claims clients on activation without probing or force-navigating open windows", async () => {
     const { worker, client, listeners } = await workerWithLegacyWindow(async () => ({ id: "unexpected" }))
-    expect(worker.skipWaiting).not.toHaveBeenCalled()
-    for (const listener of listeners.get("message") ?? []) listener({ data: { type: "SKIP_WAITING" }, ports: [], waitUntil: () => {} } as never)
     expect(worker.skipWaiting).toHaveBeenCalledOnce()
     const pending: Promise<unknown>[] = []
     for (const listener of listeners.get("activate") ?? []) listener({ waitUntil: promise => { pending.push(promise) } } as never)

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
+import { useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useSession } from "@/lib/auth-session"
@@ -54,13 +56,17 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   const [signOutFailedFor, setSignOutFailedFor] = useState<number | null>(null)
   const signOutFailed = signOutFailedFor === retry
 
+  useAutoReloadCleanlinessProbe()
+
   useEffect(() => {
     if (authoritative) return
     let active = true
     void capturePersistedAccountIdentity().then(origin => origin
       ? import("@/lib/query-persister").then(module => module.readPersistedAccountIdentity()) : undefined).then(identity => {
       if (active) setLocalIdentity(previous => previous ?? identity)
-    }).catch(() => undefined)
+    }).catch((error: unknown) => {
+      if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true })
+    })
     return () => { active = false }
   }, [authoritative, retry])
 
@@ -95,7 +101,7 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
     loadControl={{
       fallback: <CommunityAccountPendingFrame pathname={pathname} />,
       wrapStatus: status => <CommunityAccountPendingFrame pathname={pathname}>{status}</CommunityAccountPendingFrame>,
-      reload: () => window.location.reload(),
+      reload: () => { void reloadForLatestDocument() },
     }}
     currentUser={currentUser}
     confirmedAccountId={confirmedId}

@@ -4,6 +4,7 @@ import { handleScheduleChanged } from "./schedule-events"
 import { handleServerRailChanged } from "./server-rail-reconciliation"
 
 import { getCommunityRuntime } from "@/stores/community/runtime"
+import { discoverDocumentUpdate, isChunkLoadError } from "@/lib/business-schema-lifecycle"
 
 import type { CommunityWsEvent } from "@alook/shared"
 import type { CommunityWsReconcilePolicy } from "@/lib/community/ws/ws-connection-types"
@@ -228,8 +229,9 @@ function dispatchLazyWorkEvent(
           isDrainingPendingWorkEvents = false
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         pendingWorkEvents.length = 0
+        if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true })
       })
       .finally(() => {
         workEventsLoadPromise = null

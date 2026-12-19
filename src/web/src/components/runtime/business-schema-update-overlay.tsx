@@ -51,7 +51,7 @@ function BusinessSchemaUpdateProgress({
     paused,
     initialElapsedMs,
   })
-  const showReloadAction = !ready && edgeReady && Boolean(onReload)
+  const showReloadAction = !ready && (edgeReady || showRolloutHint) && Boolean(onReload)
   const statusCopy = ready
     ? "Refreshing…"
     : edgeReady

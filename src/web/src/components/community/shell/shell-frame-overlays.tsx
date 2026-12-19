@@ -3,7 +3,9 @@
 import { overlayLoad } from "@/lib/overlay-load"
 import { useCallback, useId, useState, type ReactNode } from "react"
 import { toast } from "sonner"
+import { businessSchemaLifecycle, discoverDocumentUpdate, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { WEB_BUILD_ID } from "@/lib/web-build"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
@@ -26,6 +28,8 @@ const UserSettings = createPreloadableLazy(
 ).Component
 const imageLightboxLazy = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.ImageLightbox),
+  undefined,
+  { label: "image preview" },
 )
 const AttachmentPreviewSheet = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.AttachmentPreviewSheet),
@@ -57,8 +61,19 @@ export function ShellFrameOverlays({
   const pendingAvatarCrop = controller.pendingAvatarCrop
   const { preview, closePreview } = controller
   const handlePreviewError = useCallback(() => {
+    const available = businessSchemaLifecycle.get().availableBuildId
+    if (available && available !== WEB_BUILD_ID) return
     closePreview()
     toast.error("Couldn’t load the image preview. Open the image to try again.")
+    void discoverDocumentUpdate({ reloadIfClean: true }).then(() => {
+      const next = businessSchemaLifecycle.get().availableBuildId
+      if (next && next !== WEB_BUILD_ID && typeof toast === "function") {
+        toast("A newer version is available.", {
+          id: "alook-lightbox-update",
+          action: { label: "Reload", onClick: () => { void reloadForLatestDocument() } },
+        })
+      }
+    })
   }, [closePreview])
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const hasOverlayAboveForwarded = Boolean(

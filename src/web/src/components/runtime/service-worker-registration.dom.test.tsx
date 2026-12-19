@@ -83,10 +83,10 @@ describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
       expect(Number(progressbar.getAttribute("aria-valuenow"))).toBe(6)
       expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
 
-      // >=30s rollout wait: shows calm rollout copy, NO premature Reload now button
+      // >=30s rollout wait: shows calm rollout copy and Reload now escape hatch
       await act(async () => { await vi.advanceTimersByTimeAsync(35_000) })
       expect(screen.getByText(/A new version is rolling out/i)).toBeVisible()
-      expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
 
       // edgeReady: progress lifts to >=86 and Reload now button appears
       view.rerender(<BusinessSchemaUpdateOverlay phase="updating" edgeReady onRetry={onRetry} onReload={onReload} />)
@@ -215,10 +215,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       try {
         await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
         await waitFor(() => expect(screen.getByText("Updating…")).toBeVisible())
-        expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
-
-        await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, edgeReady: true })))
-        await waitFor(() => expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible())
+        expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
         fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
         await waitFor(() => expect(replace).toHaveBeenCalledOnce())
 
@@ -584,6 +581,103 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       hasFocusSpy.mockRestore()
       view.unmount()
       removeProbe()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
+  })
+
+  it("debounces existing.update(), reacts to controllerchange while hidden, updates on native suspended while visible, and checks /version.json on /sign-in -> /c/me SPA transition", async () => {
+    vi.useFakeTimers()
+    vi.stubEnv("NODE_ENV", "production")
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "visible"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    let currentPath = "/sign-in"
+    let currentHref = "https://alook.test/sign-in"
+    let suspendedHandler: (() => void) | undefined
+    const replace = vi.fn()
+    const baseWindow = window
+    vi.stubGlobal("window", new Proxy(baseWindow, {
+      get(target, key) {
+        if (key === "location") return { get href() { return currentHref }, origin: "https://alook.test", replace, reload: vi.fn() }
+        const value = Reflect.get(target, key, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    }))
+    const swEvents = new EventTarget()
+    const update = vi.fn(async () => undefined)
+    const unregister = vi.fn(async () => true)
+    const existingReg = { update, unregister }
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: Object.assign(swEvents, {
+        getRegistration: vi.fn(async () => existingReg),
+        register: vi.fn(async () => existingReg),
+      }),
+    })
+    let liveBuild = WEB_BUILD_ID
+    const fetchMock = vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, liveBuild))
+    vi.stubGlobal("fetch", fetchMock)
+    sessionStorage.clear()
+    vi.resetModules()
+    vi.doMock("next/navigation", () => ({ usePathname: () => currentPath }))
+    vi.doMock("@/lib/native-window-lifecycle", () => ({
+      listenNativeWindowLifecycle: (handlers: { resumed: () => void; suspended: () => void }) => {
+        suspendedHandler = handlers.suspended
+        return () => {}
+      },
+    }))
+
+    try {
+      const [{ ServiceWorkerRegistration: IsolatedRegistration }, isolatedLifecycle] = await Promise.all([
+        import("./service-worker-registration"),
+        import("@/lib/business-schema-lifecycle"),
+      ])
+      const removeProbe = isolatedLifecycle.registerAutoReloadCleanlinessProbe(() => true)
+      const view = render(<IsolatedRegistration />)
+      try {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        // 1. Existing SW registration gets update() called once and debounced within 60s
+        expect(update).toHaveBeenCalledTimes(1)
+        await act(async () => { window.dispatchEvent(new Event("online")); await vi.advanceTimersByTimeAsync(0) })
+        expect(update).toHaveBeenCalledTimes(1)
+
+        // 2. SPA navigation from /sign-in -> /c/me triggers /version.json check
+        const fetchesBeforeNav = fetchMock.mock.calls.length
+        liveBuild = "build-spa-entry"
+        currentPath = "/c/me"
+        currentHref = "https://alook.test/c/me"
+        view.rerender(<IsolatedRegistration />)
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(fetchMock.mock.calls.length).toBe(fetchesBeforeNav + 1)
+        expect(isolatedLifecycle.businessSchemaLifecycle.get().availableBuildId).toBe("build-spa-entry")
+
+        // 3. Native suspended callback auto-updates even while visibilityState is still "visible"
+        await act(async () => { suspendedHandler?.(); await vi.advanceTimersByTimeAsync(0) })
+        expect(replace).toHaveBeenCalledOnce()
+        await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+
+        // 4. Hidden clean tab reacts to SW controllerchange and auto-updates immediately
+        replace.mockClear()
+        sessionStorage.clear()
+        visibility = "hidden"
+        liveBuild = "build-controllerchange"
+        await act(async () => {
+          swEvents.dispatchEvent(new Event("controllerchange"))
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        expect(replace).toHaveBeenCalledOnce()
+        expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+          .toBe(`${BUSINESS_SCHEMA_VERSION}:build-controllerchange`)
+        await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+      } finally {
+        view.unmount()
+        removeProbe()
+      }
+    } finally {
+      vi.doUnmock("next/navigation")
+      vi.doUnmock("@/lib/native-window-lifecycle")
+      vi.resetModules()
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
