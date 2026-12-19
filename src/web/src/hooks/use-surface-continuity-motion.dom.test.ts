@@ -1,4 +1,4 @@
-import { createElement, useLayoutEffect, useRef } from "react"
+import { createElement, useRef } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import {
@@ -433,26 +433,21 @@ describe("useComposerHeightMotion", () => {
     }
   }
 
-  function renderProbe(props: { scopeKey?: string; morphKey?: string; enabled?: boolean; onLayoutAfterScope?: (content: HTMLElement) => void } = {}) {
+  function renderProbe(props: { scopeKey?: string; morphKey?: string; enabled?: boolean } = {}) {
     function Probe({
       scopeKey,
       morphKey = "0:0:0",
       enabled = true,
-      onLayoutAfterScope,
     }: {
       scopeKey?: string
       morphKey?: string
       enabled?: boolean
-      onLayoutAfterScope?: (content: HTMLElement) => void
     }) {
       const slotRef = useRef<HTMLDivElement>(null)
       const baseRef = useRef<HTMLDivElement>(null)
       const clipRef = useRef<HTMLDivElement>(null)
       const contentRef = useRef<HTMLDivElement>(null)
       useComposerHeightMotion({ slotRef, baseRef, clipRef, contentRef, scopeKey, morphKey, enabled })
-      useLayoutEffect(() => {
-        if (onLayoutAfterScope && contentRef.current) onLayoutAfterScope(contentRef.current)
-      }, [onLayoutAfterScope, scopeKey])
       return createElement(
         "div",
         { ref: slotRef, "data-testid": "slot" },
@@ -470,7 +465,7 @@ describe("useComposerHeightMotion", () => {
     const view = render(createElement(Probe, props))
     return {
       view,
-      rerender: (next: { scopeKey?: string; morphKey?: string; enabled?: boolean; onLayoutAfterScope?: (content: HTMLElement) => void }) =>
+      rerender: (next: { scopeKey?: string; morphKey?: string; enabled?: boolean }) =>
         view.rerender(createElement(Probe, next)),
       slot: () => view.getByTestId("slot"),
       base: () => view.getByTestId("base"),

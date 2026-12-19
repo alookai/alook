@@ -458,7 +458,7 @@ export function InboxWorkThreadCard({
               />
             ) : null
           ) : (
-            <ComposerStaticShell placeholder={footerPlaceholder} showAttach={false} />
+            <ComposerStaticShell variant="inline" placeholder={footerPlaceholder} />
           )}
         </div>
       )}

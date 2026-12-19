@@ -334,6 +334,26 @@ function stopComposerMorph(
   resetComposerMorphStyles(slot, base, clip, settledMinHeight)
 }
 
+function commitComposerSize(
+  prevSizeRef: RefObject<{ width: number; height: number } | null>,
+  activeAnimationRef: RefObject<TrackedAnimation | null>,
+  slot: HTMLDivElement,
+  base: HTMLDivElement,
+  clip: HTMLDivElement,
+  nextWidth: number,
+  nextHeight: number,
+) {
+  if (nextHeight <= 0 || nextWidth <= 0) {
+    prevSizeRef.current = null
+    stopComposerMorph(activeAnimationRef, slot, base, clip)
+    return null
+  }
+  const prev = prevSizeRef.current
+  prevSizeRef.current = { width: nextWidth, height: nextHeight }
+  const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
+  return { prev, borderY, toHeight: nextHeight + borderY }
+}
+
 /**
  * Bottom-anchored height morph for the unified ChatComposer canvas.
  * Text typing/wrapping/pasting (when `morphKey` does not change) syncs
@@ -391,15 +411,9 @@ export function useComposerHeightMotion({
       const box = entry.borderBoxSize?.[0]
       const nextHeight = box ? box.blockSize : entry.contentRect.height
       const nextWidth = box ? box.inlineSize : entry.contentRect.width
-      if (nextHeight <= 0 || nextWidth <= 0) {
-        prevSizeRef.current = null
-        stopComposerMorph(activeAnimationRef, slot, base, clip)
-        return
-      }
-      const prev = prevSizeRef.current
-      prevSizeRef.current = { width: nextWidth, height: nextHeight }
-      const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
-      const toHeight = nextHeight + borderY
+      const measured = commitComposerSize(prevSizeRef, activeAnimationRef, slot, base, clip, nextWidth, nextHeight)
+      if (!measured) return
+      const { prev, toHeight } = measured
 
       if (!prev) {
         slot.style.minHeight = `${toHeight}px`
@@ -441,16 +455,9 @@ export function useComposerHeightMotion({
 
     const nextWidth = content.offsetWidth
     const nextHeight = content.offsetHeight
-    if (nextHeight <= 0 || nextWidth <= 0) {
-      prevSizeRef.current = null
-      stopComposerMorph(activeAnimationRef, slot, base, clip)
-      return
-    }
-
-    const prev = prevSizeRef.current
-    prevSizeRef.current = { width: nextWidth, height: nextHeight }
-    const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
-    const toHeight = nextHeight + borderY
+    const measured = commitComposerSize(prevSizeRef, activeAnimationRef, slot, base, clip, nextWidth, nextHeight)
+    if (!measured) return
+    const { prev, borderY, toHeight } = measured
 
     if (!prev || Math.abs(nextWidth - prev.width) > 1) {
       stopComposerMorph(activeAnimationRef, slot, base, clip, `${toHeight}px`)

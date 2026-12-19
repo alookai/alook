@@ -368,7 +368,7 @@ function UnreadDeckCard({
               onSend={(content, nonce, options) => onReply(content, nonce, options)}
             />
           ) : (
-            <ComposerStaticShell placeholder={resolvedReplyPlaceholder} showAttach />
+            <ComposerStaticShell placeholder={resolvedReplyPlaceholder} />
           )}
         </div>
       )}
