@@ -23,6 +23,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook:forum-tag:",
   "alook:daemon-update-check:",
   "alook:daemon-update-collapsed:",
+  "alook:desktop-auto-restart-suppressed:",
   "alook-server-theme-mode-overrides",
   "alook-server-theme-opt-outs",
   "alook:native-system-notification:conversation-dismissals",

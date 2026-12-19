@@ -239,7 +239,13 @@ fn run_process_with_timeout(
             });
         }
     }
-    let mut child = command.group_spawn().map_err(|error| error.to_string())?;
+    let mut group = command.group();
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        group.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = group.spawn().map_err(|error| error.to_string())?;
     let stdout = child
         .inner()
         .stdout

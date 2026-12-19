@@ -11,6 +11,10 @@ import MeMachinesPage from "@/components/community/machines/me-machines-route"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import {
+  isLocalAutoRestartSuppressed,
+  resetDesktopLocalDaemonForTest,
+} from "@/lib/community/desktop-local-daemon"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -235,6 +239,7 @@ describe("SSR mobile Back footprint", () => {
 
 describe("machine daemon update UI", () => {
   beforeEach(() => {
+    resetDesktopLocalDaemonForTest()
     mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 }
     mocks.apiFetch.mockReset()
     mocks.query.mockReset()
@@ -290,6 +295,7 @@ describe("machine daemon update UI", () => {
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
+    expect(isLocalAutoRestartSuppressed("machine-1")).toBe(true)
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/stop", expect.objectContaining({ method: "POST" }))
@@ -311,11 +317,13 @@ describe("machine daemon update UI", () => {
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(message))
+    expect(isLocalAutoRestartSuppressed("machine-1")).toBe(false)
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Disconnect requested"))
+    expect(isLocalAutoRestartSuppressed("machine-1")).toBe(true)
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
   })
 

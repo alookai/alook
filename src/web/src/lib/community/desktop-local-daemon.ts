@@ -1,6 +1,11 @@
-import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
-import type { DaemonRuntimeCapability } from "@/hooks/community/use-desktop-machine-pair"
+import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { isOutdatedNativeError } from "./native-error"
+
+export type DaemonRuntimeCapability = {
+  available: boolean
+  reason: string | null
+  nodeVersion: string | null
+}
 
 export type LocalDaemonMachine = {
   machineId: string
@@ -23,12 +28,14 @@ export type LocalDaemonStateSnapshot = {
 
 export const LOCAL_RECONNECT_SETTLE_MS = 15_000
 
+const SUPPRESSED_STORAGE_PREFIX = "alook:desktop-auto-restart-suppressed:"
 const EMPTY_MACHINES: readonly LocalDaemonMachine[] = Object.freeze([])
 
 let outdatedBinary = false
 let localMachinesCache: readonly LocalDaemonMachine[] = EMPTY_MACHINES
 let reconnectingIds = new Set<string>()
 let suppressedIds = new Set<string>()
+let reservedManualOps = 0
 const settleTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const stateListeners = new Set<() => void>()
 
@@ -51,6 +58,23 @@ function clearSettleTimer(machineId: string): void {
     clearTimeout(timer)
     settleTimers.delete(machineId)
   }
+}
+
+function readSuppressedStorage(machineId: string): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(`${SUPPRESSED_STORAGE_PREFIX}${machineId}`) === "1"
+  } catch {
+    return false
+  }
+}
+
+function writeSuppressedStorage(machineId: string, suppressed: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return
+    const key = `${SUPPRESSED_STORAGE_PREFIX}${machineId}`
+    if (suppressed) localStorage.setItem(key, "1")
+    else localStorage.removeItem(key)
+  } catch {}
 }
 
 export function isDesktopLocalDaemonSupported(): boolean {
@@ -102,13 +126,8 @@ function localMachinesEqual(a: readonly LocalDaemonMachine[], b: readonly LocalD
   })
 }
 
-export async function probeDesktopRuntimeCapability(): Promise<DaemonRuntimeCapability | null> {
-  if (!isDesktopLocalDaemonSupported()) return null
-  try {
-    return await tauriInvoke<DaemonRuntimeCapability>("daemon_runtime_capability")
-  } catch {
-    return null
-  }
+export function fetchDaemonRuntimeCapability(): Promise<DaemonRuntimeCapability> {
+  return tauriInvoke<DaemonRuntimeCapability>("daemon_runtime_capability")
 }
 
 export async function listLocalDaemonMachines(): Promise<readonly LocalDaemonMachine[]> {
@@ -156,8 +175,26 @@ export async function startLocalDaemon(machineId: string): Promise<LocalDaemonSt
 }
 
 export const isLocalMachineReconnecting = (machineId: string): boolean => reconnectingIds.has(machineId)
-export const isLocalAutoRestartSuppressed = (machineId: string): boolean => suppressedIds.has(machineId)
-export const clearSuppressedLocalAutoRestart = (machineId: string): void => { suppressedIds.delete(machineId) }
+export const isAnyLocalDaemonOperationBusy = (): boolean => reservedManualOps > 0 || reconnectingIds.size > 0
+
+export function reserveLocalDaemonOperation(): () => void {
+  reservedManualOps += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    reservedManualOps = Math.max(0, reservedManualOps - 1)
+  }
+}
+
+export function isLocalAutoRestartSuppressed(machineId: string): boolean {
+  return suppressedIds.has(machineId) || readSuppressedStorage(machineId)
+}
+
+export function clearSuppressedLocalAutoRestart(machineId: string): void {
+  suppressedIds.delete(machineId)
+  writeSuppressedStorage(machineId, false)
+}
 
 export function beginLocalMachineReconnect(
   machineId: string,
@@ -184,22 +221,34 @@ export function beginLocalMachineReconnect(
   }
 }
 
-export function markLocalMachineOnline(machineId: string): void {
+export function markLocalMachineOnline(machineId: string, options?: { clearSuppression?: boolean }): void {
   clearSettleTimer(machineId)
-  suppressedIds.delete(machineId)
+  if (options?.clearSuppression) clearSuppressedLocalAutoRestart(machineId)
   if (reconnectingIds.delete(machineId)) emitState()
 }
 
 export function suppressLocalAutoRestart(machineId: string): void {
   clearSettleTimer(machineId)
   suppressedIds.add(machineId)
+  writeSuppressedStorage(machineId, true)
   if (reconnectingIds.delete(machineId)) emitState()
 }
 
 export function resetDesktopLocalDaemonForTest(): void {
   for (const timer of settleTimers.values()) clearTimeout(timer)
   settleTimers.clear()
+  try {
+    if (typeof localStorage !== "undefined") {
+      const toRemove: string[] = []
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i)
+        if (key?.startsWith(SUPPRESSED_STORAGE_PREFIX)) toRemove.push(key)
+      }
+      for (const key of toRemove) localStorage.removeItem(key)
+    }
+  } catch {}
   outdatedBinary = false
+  reservedManualOps = 0
   localMachinesCache = EMPTY_MACHINES
   reconnectingIds = new Set<string>()
   suppressedIds = new Set<string>()

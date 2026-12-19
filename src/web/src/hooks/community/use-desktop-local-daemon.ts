@@ -5,22 +5,24 @@ import { isDesktop, isPresenceOnline, isTauri, tauriInvoke } from "@alook/shared
 import { toast } from "sonner"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import type { DaemonRuntimeCapability } from "@/hooks/community/use-desktop-machine-pair"
 import { useMachines } from "@/hooks/community/use-machines"
 import {
   beginLocalMachineReconnect,
   clearSuppressedLocalAutoRestart,
+  fetchDaemonRuntimeCapability,
   findLocalMachineForAccount,
   getLocalDaemonStateSnapshot,
+  isAnyLocalDaemonOperationBusy,
   isDesktopLocalDaemonSupported,
   isLocalAutoRestartSuppressed,
   isLocalMachineReconnecting,
   listLocalDaemonMachines,
   LOCAL_RECONNECT_SETTLE_MS,
   markLocalMachineOnline,
-  probeDesktopRuntimeCapability,
+  reserveLocalDaemonOperation,
   startLocalDaemon,
   subscribeLocalDaemonState,
+  type DaemonRuntimeCapability,
   type LocalDaemonStateSnapshot,
 } from "@/lib/community/desktop-local-daemon"
 import { refreshLocalBridgeStatus } from "@/lib/community/notifications/desktop-local-bridge"
@@ -52,17 +54,18 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
   const inFlightRef = useRef(false)
   const capabilityRef = useRef<DaemonRuntimeCapability | null>(null)
   const attemptsRef = useRef(new Map<string, { attempts: number; lastAttemptAt: number }>())
+  const prevStatusRef = useRef(new Map<string, string | undefined>())
   const cancelledRef = useRef(false)
 
   const evaluate = useCallback(async () => {
     const current = latestRef.current
     if (cancelledRef.current || !current.ready || !isDesktopLocalDaemonSupported()) return
-    if ((typeof navigator !== "undefined" && navigator.onLine === false) || inFlightRef.current) return
+    if ((typeof navigator !== "undefined" && navigator.onLine === false) || inFlightRef.current || isAnyLocalDaemonOperationBusy()) return
 
     inFlightRef.current = true
     try {
       const localMachines = await listLocalDaemonMachines()
-      if (cancelledRef.current || localMachines.length === 0) return
+      if (cancelledRef.current || localMachines.length === 0 || isAnyLocalDaemonOperationBusy()) return
 
       const now = Date.now()
       const candidates = latestRef.current.machines.filter((machine) => {
@@ -75,11 +78,11 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
       })
       if (candidates.length === 0) return
 
-      capabilityRef.current ??= await probeDesktopRuntimeCapability()
-      if (cancelledRef.current || !capabilityRef.current?.available) return
+      capabilityRef.current ??= await fetchDaemonRuntimeCapability().catch(() => null)
+      if (cancelledRef.current || !capabilityRef.current?.available || isAnyLocalDaemonOperationBusy()) return
 
       for (const machine of candidates) {
-        if (cancelledRef.current || !isDesktopLocalDaemonSupported()) break
+        if (cancelledRef.current || !isDesktopLocalDaemonSupported() || isAnyLocalDaemonOperationBusy()) break
         if (isLocalAutoRestartSuppressed(machine.id) || isLocalMachineReconnecting(machine.id)) continue
         const prev = attemptsRef.current.get(machine.id)
         attemptsRef.current.set(machine.id, { attempts: (prev?.attempts ?? 0) + 1, lastAttemptAt: Date.now() })
@@ -110,10 +113,12 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
   useEffect(() => {
     cancelledRef.current = false
     const attempts = attemptsRef.current
+    const prevStatuses = prevStatusRef.current
     if (!enabled || typeof window === "undefined") {
       return () => {
         cancelledRef.current = true
         attempts.clear()
+        prevStatuses.clear()
         capabilityRef.current = null
       }
     }
@@ -126,6 +131,7 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
     return () => {
       cancelledRef.current = true
       attempts.clear()
+      prevStatuses.clear()
       capabilityRef.current = null
       window.removeEventListener("focus", onWake)
       window.removeEventListener("online", onWake)
@@ -136,10 +142,13 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
     latestRef.current = { machines, ready }
     if (!enabled) return
     for (const machine of machines) {
+      const prevStatus = prevStatusRef.current.get(machine.id)
       if (isPresenceOnline(machine.status)) {
         attemptsRef.current.delete(machine.id)
-        markLocalMachineOnline(machine.id)
+        const recoveredFromOffline = prevStatus !== undefined && !isPresenceOnline(prevStatus)
+        markLocalMachineOnline(machine.id, { clearSuppression: recoveredFromOffline })
       }
+      prevStatusRef.current.set(machine.id, machine.status)
     }
     if (ready) void evaluate()
   }, [enabled, evaluate, machines, ready])
@@ -149,6 +158,10 @@ function errorMessage(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error.trim()
   if (error instanceof Error && error.message) return error.message
   return "Couldn't start the local connector."
+}
+
+function isAlreadyInProgressMessage(message: string): boolean {
+  return /already in progress/i.test(message)
 }
 
 export function useDesktopLocalReconnect({
@@ -165,23 +178,28 @@ export function useDesktopLocalReconnect({
       if (!isDesktopLocalDaemonSupported()) return { status: "not_local" }
       if (isLocalMachineReconnecting(machineId)) return { status: "already_in_progress" }
 
-      const localMachines = await listLocalDaemonMachines()
-      if (!findLocalMachineForAccount(localMachines, machineId, accountId)) return { status: "not_local" }
-
-      clearSuppressedLocalAutoRestart(machineId)
-      const capability = await probeDesktopRuntimeCapability()
-      if (!capability?.available) {
-        return {
-          status: "fallback",
-          reason: capability?.reason ?? "Node.js 22.12+ and npm 10+ are required to reconnect.",
-        }
-      }
-
-      const assert = source.tryCapture()
-      if (!assert) return { status: "fallback" }
-
-      const finish = beginLocalMachineReconnect(machineId)
+      const releaseOp = reserveLocalDaemonOperation()
+      let finish: ((options?: { keepUntilOnlineMs?: number }) => void) | null = null
       try {
+        const localMachines = await listLocalDaemonMachines()
+        if (!findLocalMachineForAccount(localMachines, machineId, accountId)) return { status: "not_local" }
+        if (getLocalDaemonStateSnapshot().reconnectingMachineIds.size > 0) {
+          return { status: "already_in_progress" }
+        }
+
+        clearSuppressedLocalAutoRestart(machineId)
+        const capability = await fetchDaemonRuntimeCapability().catch(() => null)
+        if (!capability?.available) {
+          return {
+            status: "fallback",
+            reason: capability?.reason ?? "Node.js 22.12+ and npm 10+ are required to reconnect.",
+          }
+        }
+
+        const assert = source.tryCapture()
+        if (!assert) return { status: "fallback" }
+
+        finish = beginLocalMachineReconnect(machineId)
         const token = origin.begin().token
         assert()
         const { tokenId } = await origin.request<{ tokenId: string }>(
@@ -197,6 +215,7 @@ export function useDesktopLocalReconnect({
         assert()
         if (!result.success) {
           finish()
+          if (isAlreadyInProgressMessage(result.message)) return { status: "already_in_progress" }
           const reason = result.message || "Couldn't start the local connector."
           toast.error(reason)
           return { status: "fallback", reason }
@@ -206,12 +225,15 @@ export function useDesktopLocalReconnect({
         toast.success("Reconnecting machine…")
         return { status: "started" }
       } catch (error) {
-        finish()
+        finish?.()
         if (error instanceof DOMException && error.name === "AbortError") return { status: "already_in_progress" }
         if (error instanceof Error && error.message === "MACHINE_LIMIT_REACHED") return { status: "limit_reached" }
         const reason = errorMessage(error)
+        if (isAlreadyInProgressMessage(reason)) return { status: "already_in_progress" }
         toast.error(reason)
         return { status: "fallback", reason }
+      } finally {
+        releaseOp()
       }
     },
     [accountId, origin, source],

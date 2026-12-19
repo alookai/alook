@@ -16,7 +16,11 @@ import type { AlookMode } from "@alook/shared"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useDesktopLocalReconnect, useLocalDaemonState } from "@/hooks/community/use-desktop-local-daemon"
-import { suppressLocalAutoRestart } from "@/lib/community/desktop-local-daemon"
+import {
+  clearSuppressedLocalAutoRestart,
+  isLocalAutoRestartSuppressed,
+  suppressLocalAutoRestart,
+} from "@/lib/community/desktop-local-daemon"
 import { ArrowUpRight, Monitor } from "@/components/icons/lucide"
 import {
   isPresenceOnline,
@@ -322,13 +326,15 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (!isPresenceOnline(machine.status) || pendingCommandsAtom.get().has(machine.id)) return
     const assert = source.capture(), token = origin.begin().token
     assert()
+    const wasSuppressed = kind === "stop" ? isLocalAutoRestartSuppressed(machine.id) : false
+    if (kind === "stop") suppressLocalAutoRestart(machine.id)
     setPendingCommands((current) => new Map(current).set(machine.id, kind))
     try {
       await machineCommand.mutateAsync({ kind, id: machine.id, token, assert })
       assert()
-      if (kind === "stop") suppressLocalAutoRestart(machine.id)
       toast.success(kind === "stop" ? "Disconnect requested" : "Restart requested")
     } catch (error) {
+      if (kind === "stop" && !wasSuppressed) clearSuppressedLocalAutoRestart(machine.id)
       try { assert() } catch { return }
       if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, kind === "stop" ? "Couldn't disconnect this machine" : "Couldn't restart this machine"))
     } finally {

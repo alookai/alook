@@ -189,10 +189,14 @@ pub(crate) enum LocalStartPlan {
 pub(crate) fn plan_local_daemon_start(
     machines: &[LocalDaemonMachine],
     machine_id: &str,
+    data_dir: &Path,
 ) -> Result<LocalStartPlan, String> {
     if !valid_machine_id(machine_id) {
         return Err("invalid Community machine identity".to_string());
     }
+    let Some(base_dir) = data_dir.to_str().filter(|value| !value.is_empty()) else {
+        return Ok(LocalStartPlan::Unavailable("Alook daemon data directory path is invalid."));
+    };
     let Some(entry) = machines.iter().find(|item| item.machine_id == machine_id) else {
         return Ok(LocalStartPlan::Unavailable("This machine is not paired on this computer."));
     };
@@ -210,6 +214,8 @@ pub(crate) fn plan_local_daemon_start(
         "start".to_string(),
         "--id".to_string(),
         machine_id.to_string(),
+        "--base-dir".to_string(),
+        base_dir.to_string(),
     ]))
 }
 
@@ -245,7 +251,7 @@ pub async fn daemon_start_local(
     };
     let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
     let machines = inspect_local_daemon_machines_in(&data_dir, server_url, ws_url, false);
-    let args = match plan_local_daemon_start(&machines, &machine_id)? {
+    let args = match plan_local_daemon_start(&machines, &machine_id, &data_dir)? {
         LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartResult::new(true, true, "Daemon is already running")),
         LocalStartPlan::Busy => return Ok(LocalDaemonStartResult::new(false, true, "Daemon start is already in progress")),
         LocalStartPlan::Unavailable(reason) => return Ok(LocalDaemonStartResult::new(false, false, reason)),
@@ -469,21 +475,24 @@ mod tests {
             },
         ];
 
+        let data_dir = Path::new("/tmp/alook-daemon-test");
         assert_eq!(
-            plan_local_daemon_start(&machines, "cm_ready0001").unwrap(),
+            plan_local_daemon_start(&machines, "cm_ready0001", data_dir).unwrap(),
             LocalStartPlan::Ready(vec![
                 "daemon".into(),
                 "start".into(),
                 "--id".into(),
                 "cm_ready0001".into(),
+                "--base-dir".into(),
+                "/tmp/alook-daemon-test".into(),
             ])
         );
-        assert_eq!(plan_local_daemon_start(&machines, "cm_running02").unwrap(), LocalStartPlan::AlreadyRunning);
-        assert_eq!(plan_local_daemon_start(&machines, "cm_busy00003").unwrap(), LocalStartPlan::Busy);
-        assert!(matches!(plan_local_daemon_start(&machines, "cm_legacy004").unwrap(), LocalStartPlan::Unavailable(_)));
-        assert!(matches!(plan_local_daemon_start(&machines, "cm_missing05").unwrap(), LocalStartPlan::Unavailable(_)));
+        assert_eq!(plan_local_daemon_start(&machines, "cm_running02", data_dir).unwrap(), LocalStartPlan::AlreadyRunning);
+        assert_eq!(plan_local_daemon_start(&machines, "cm_busy00003", data_dir).unwrap(), LocalStartPlan::Busy);
+        assert!(matches!(plan_local_daemon_start(&machines, "cm_legacy004", data_dir).unwrap(), LocalStartPlan::Unavailable(_)));
+        assert!(matches!(plan_local_daemon_start(&machines, "cm_missing05", data_dir).unwrap(), LocalStartPlan::Unavailable(_)));
         for invalid in ["bad-id", "cm_bad spaces", "../escape"] {
-            assert!(plan_local_daemon_start(&machines, invalid).is_err());
+            assert!(plan_local_daemon_start(&machines, invalid, data_dir).is_err());
         }
     }
 
