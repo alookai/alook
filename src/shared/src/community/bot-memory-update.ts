@@ -7,6 +7,7 @@ export const BOT_MEMORY_UPDATE_MAX_BYTES = 32 * 1024;
 export const BOT_MEMORY_EXPERIENCE_PATH_MAX_LENGTH = 160;
 export const BOT_MEMORY_SECTION_MAX_LENGTH = 80;
 export const BOT_MEMORY_LINE_MAX_LENGTH = 2000;
+export const BOT_MEMORY_EMIT_LINE_MAX_LENGTH = 300;
 export const BOT_MEMORY_MAX_SECTIONS = 32;
 export const BOT_MEMORY_MAX_LINES_PER_SECTION = 200;
 export const BOT_MEMORY_MAX_EXPERIENCES = 64;
@@ -70,10 +71,21 @@ export interface BuildBotMemoryUpdateEmbedInput extends BotMemoryUpdatePayload {
   occurredAt: string;
 }
 
+export function truncateBotMemoryLine(
+  text: string,
+  maxLength = BOT_MEMORY_EMIT_LINE_MAX_LENGTH,
+): string {
+  if (text.length <= maxLength) return text;
+  let end = Math.max(0, maxLength - 1);
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
 export function buildBotMemoryUpdateEmbed(
   input: BuildBotMemoryUpdateEmbedInput,
 ): BotMemoryUpdateEmbed {
-  const { botId, eventId, occurredAt, ...payload } = input;
+  const { botId, eventId, occurredAt, sections, ...payload } = input;
   return BotMemoryUpdateEmbedSchema.parse({
     kind: BOT_MEMORY_UPDATE_EMBED_KIND,
     version: BOT_MEMORY_UPDATE_EMBED_VERSION,
@@ -81,6 +93,17 @@ export function buildBotMemoryUpdateEmbed(
     eventId: eventId?.trim() || null,
     occurredAt,
     ...payload,
+    ...(sections !== undefined
+      ? {
+          sections: sections.map((section) => ({
+            ...section,
+            changes: section.changes.map((change) => ({
+              ...change,
+              text: truncateBotMemoryLine(change.text),
+            })),
+          })),
+        }
+      : {}),
   });
 }
 

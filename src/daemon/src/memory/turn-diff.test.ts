@@ -143,10 +143,28 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     expect(JSON.stringify(payload)).not.toContain("Private note");
   });
 
+  it("truncates > 300-char memory.md lines to <= 300 chars ending with ellipsis while keeping <= 300-char lines intact", async () => {
+    const dir = makeWorkdir();
+    const before = snapshotBotMemory(dir);
+    const exactLine = `- ${"x".repeat(298)}`;
+    const longLine = `- ${"y".repeat(450)}`;
+    expect(exactLine.length).toBe(300);
+    fs.writeFileSync(path.join(dir, "memory.md"), `## Rules\n\n${exactLine}\n${longLine}\n`, "utf8");
+    const after = snapshotBotMemory(dir);
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+    const changes = payload?.sections?.[0]?.changes ?? [];
+    expect(changes).toHaveLength(2);
+    expect(changes[0]?.text).toBe(exactLine);
+    expect(changes[1]?.text.length).toBe(300);
+    expect(changes[1]?.text.endsWith("…")).toBe(true);
+    expect(changes[1]?.text).toBe(`${longLine.slice(0, 299)}…`);
+  });
+
   it("truncates oversized memory diffs to <= 32 KiB and sets truncated: true", async () => {
     const dir = makeWorkdir();
     const before = snapshotBotMemory(dir);
-    const bigLines = Array.from({ length: 45 }, (_, idx) => `- Line ${idx}: ${"a".repeat(900)}`).join("\n");
+    const bigLines = Array.from({ length: 130 }, (_, idx) => `- Line ${idx}: ${"a".repeat(350)}`).join("\n");
     fs.writeFileSync(path.join(dir, "memory.md"), `## Rules\n\n${bigLines}\n`, "utf8");
     const after = snapshotBotMemory(dir);
 
