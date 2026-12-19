@@ -323,6 +323,7 @@ export async function handleReadyFrame(
             online: true,
             state: isRunning ? "working" : "idle",
             preserveExistingClones: isRunning,
+            preserveOnlineState: isRunning,
           }
         }),
       })

@@ -75,6 +75,7 @@ export interface AgentRouterOpts {
   deviceFingerprint?: string;
   timeZone?: string | (() => string);
   providerQuotas?: () => ProviderQuotaSnapshot[];
+  runningAgents?: () => string[];
   resyncActivities?: () => HostAgentActivity[] | Promise<HostAgentActivity[]>;
   /**
    * Called before registering/delivering to an agent. The daemon uses this to
@@ -175,7 +176,7 @@ export class AgentRouter {
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),
         RUNTIME_UPDATE_CAPABILITY,
       ],
-      runningAgents: [...this.running],
+      runningAgents: this.opts.runningAgents ? this.opts.runningAgents() : [...this.running],
       hostname: this.opts.hostname,
       platform: this.opts.platform,
       arch: this.opts.arch,

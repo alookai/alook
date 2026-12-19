@@ -86,6 +86,7 @@ export interface DaemonTelemetryController {
   startActivityReassert: (agentId: string) => void;
   stopActivityReassert: (agentId: string) => void;
   stopAllActivityReasserts: () => void;
+  activeAgentIds: () => string[];
   resyncActivities: () => Promise<HostAgentActivity[]>;
   sealAndDrain: () => Promise<void>;
 }
@@ -708,6 +709,18 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     startActivityReassert,
     stopActivityReassert,
     stopAllActivityReasserts,
+    activeAgentIds: () => {
+      const active = new Set<string>();
+      for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
+        if (info.state === "starting" || info.state === "running") {
+          active.add(info.agentId);
+        }
+      }
+      for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
+        active.add(agentId);
+      }
+      return [...active];
+    },
     resyncActivities: () => {
       const manager = deps.getManager();
       if (deps.isStopping() || !manager) return Promise.resolve([]);

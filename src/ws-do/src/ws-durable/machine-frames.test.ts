@@ -793,8 +793,8 @@ describe("WebSocketDurableObject", () => {
         op: "replace_machine",
         machineId: "cm_1",
         bots: [
-          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false },
-          { botId: "bot-running", online: true, state: "working", preserveExistingClones: true },
+          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+          { botId: "bot-running", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
         ],
       }])
     })
@@ -920,6 +920,93 @@ describe("WebSocketDurableObject", () => {
       await clearRuntimeErrorOverlay(context)
       expect(deletedKeys).toEqual([RUNTIME_ERROR_KEY])
       expect(storageData.has(RUNTIME_ERROR_KEY)).toBe(false)
+    })
+
+    it("keeps an idle resident bot idle and a working bot working (with clones) across ready quota resends, including legacy daemons", async () => {
+      const { handleOwnedBotRuntimeRequest, createOwnedBotRuntimeState } = await import("./owned-bot-runtime")
+      const { INTERNAL_USER_TARGET_HEADER } = await import("../internal-user-broadcast")
+      const userStorage = new Map<string, unknown>()
+      const userCtx = {
+        storage: {
+          get: vi.fn(async (key: string) => userStorage.get(key)),
+          put: vi.fn(async (key: string, value: unknown) => { userStorage.set(key, value) }),
+          delete: vi.fn(async (key: string) => { userStorage.delete(key) }),
+        },
+        getWebSockets: () => [],
+      } as unknown as DurableObjectState
+      const userContext = {
+        ctx: userCtx,
+        env: {},
+        log: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() },
+        ownedBotRuntime: createOwnedBotRuntimeState(),
+      } as any
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (new URL(req.url).pathname === "/owned-bot-runtime") {
+          return handleOwnedBotRuntimeRequest(userContext, req)
+        }
+        return new Response("ok")
+      })
+
+      try {
+        const { durable, ws } = createConnectedMachineDO()
+        mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
+          machine: { daemonVersion: "0.1.78", lastSeenAt: "2026-12-19T00:00:00.000Z" },
+          priorDaemonVersion: "0.1.78",
+          priorStatus: "online",
+        }))
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-idle", name: "IdleBot", discriminator: "0001", description: "" },
+          { id: "bot-working", name: "WorkBot", discriminator: "0002", description: "" },
+        ])
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true } as any)
+        mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
+        mockGetFriendUserIds.mockResolvedValue([])
+
+        const activeClone = {
+          handle: "WorkBot#0002#1234",
+          purpose: "Running task",
+          status: "working" as const,
+          createdAt: "2026-12-19T00:00:00.000Z",
+          workingSince: "2026-12-19T00:00:05.000Z",
+          model: "gpt-5.4",
+        }
+        const expectedSanitizedClone = expect.objectContaining({
+          purpose: "Running task",
+          status: "working",
+          createdAt: "2026-12-19T00:00:00.000Z",
+          workingSince: "2026-12-19T00:00:05.000Z",
+          model: "gpt-5.4",
+        })
+        // 1. Live activity sets bot-idle -> idle and bot-working -> working with an active clone.
+        await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-idle", state: "idle" })
+        await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-working", state: "running", clones: [activeClone] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
+
+        // 2. Old-daemon quota-resend ready still includes idle resident bot-idle in runningAgents -> MUST stay idle!
+        await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-idle", "bot-working"], daemonVersion: "0.1.78" }))
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
+
+        // 3. New-daemon quota-resend ready lists only genuinely working bot-working -> bot-idle stays idle, bot-working stays working!
+        await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-working"], daemonVersion: "0.1.79" }))
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
+
+        // 4. Cold reconnect after machine offline still restores bot-working to working and bot-idle to idle.
+        const offlineResp = await handleOwnedBotRuntimeRequest(userContext, new Request("http://internal/owned-bot-runtime", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_owner" },
+          body: JSON.stringify({ op: "offline_machine", machineId: "cm_1" }),
+        }))
+        expect(offlineResp.status).toBe(200)
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: false, state: "offline", clones: [] })
+        await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-working"], daemonVersion: "0.1.79" }))
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [] })
+      } finally {
+        mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
+      }
     })
   })
 })
