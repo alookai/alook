@@ -5,6 +5,7 @@ import { ChevronRight } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { modelLogoProvider } from "@/lib/community/bots/model-logo-provider"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import {
@@ -15,23 +16,13 @@ import {
   type UsageMetricMode,
 } from "./bot-token-usage-model"
 
+export { modelLogoProvider }
+
 const METER_BLOCKS = 10
 const RANK_BADGE_VARIANTS = { 1: "default", 2: "secondary", 3: "outline" } as const
 
 export function pluralCount(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`
-}
-
-export function modelLogoProvider(model: string | null, backendId: string): string {
-  if (model) {
-    const normalized = model.toLowerCase()
-    if (/(^|[/:_-])(claude|anthropic|opus|sonnet|haiku)/.test(normalized)) return "claude"
-    if (/(^|[/:_-])(gpt|openai|o1|o3|o4|codex)/.test(normalized)) return "openai"
-    if (/(^|[/:_-])gemini/.test(normalized)) return "gemini"
-    if (/(^|[/:_-])grok/.test(normalized)) return "grok"
-    if (/(^|[/:_-])(kimi|moonshot)/.test(normalized)) return "kimi"
-  }
-  return backendId
 }
 
 export function formatOrdinalRank(rank: number): string {

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import type { ActiveWorkThreadSnapshot, OwnedBotRuntimeEntry, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
@@ -24,6 +24,21 @@ const EMPTY_BOTS: readonly OwnedBotSessionInput[] = Object.freeze([])
 const EMPTY_PROJECTS: readonly WorkProjectSummary[] = Object.freeze([])
 const EMPTY_THREADS: readonly ActiveSessionsWorkThreadInput[] = Object.freeze([])
 export const ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS = 1_500
+
+export function activeSessionsWorkThreadsQueryOptions(queryClient: QueryClient) {
+  return queryOptions<WorkThreadsCacheData>({
+    queryKey: communityKeys.workThreads(),
+    queryFn: async ({ signal }) => {
+      const [incoming, { reconcileCloudWorkThreadSummary }] = await Promise.all([
+        apiFetch<WorkThreadsCacheData>("/api/work/threads?includeArchived=1", { signal }),
+        import("@/lib/community/ws/work-events"),
+      ])
+      const prevById = new Map((queryClient.getQueryData<WorkThreadsCacheData>(communityKeys.workThreads())?.threads ?? []).map((t) => [t.channelId, t]))
+      return { ...incoming, threads: incoming.threads.map((t) => reconcileCloudWorkThreadSummary(prevById.get(t.channelId), t, queryClient)) }
+    },
+    staleTime: 60_000,
+  })
+}
 
 const absentRuntimeStore = createStore<{
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
@@ -73,18 +88,9 @@ export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { ena
   }, [activeWorkThreadsById, hasCachedThreads])
 
   const workThreadsQueryEnabled = enabled && (isWorkThreadsRoute || hasCachedThreads || hasMissingProjectName)
-  const workThreadsQuery = useQuery<WorkThreadsCacheData>({
-    queryKey: communityKeys.workThreads(),
-    queryFn: async ({ signal }) => {
-      const [incoming, { reconcileCloudWorkThreadSummary }] = await Promise.all([
-        apiFetch<WorkThreadsCacheData>("/api/work/threads?includeArchived=1", { signal }),
-        import("@/lib/community/ws/work-events"),
-      ])
-      const prevById = new Map((queryClient.getQueryData<WorkThreadsCacheData>(communityKeys.workThreads())?.threads ?? []).map((t) => [t.channelId, t]))
-      return { ...incoming, threads: incoming.threads.map((t) => reconcileCloudWorkThreadSummary(prevById.get(t.channelId), t, queryClient)) }
-    },
+  const workThreadsQuery = useQuery({
+    ...activeSessionsWorkThreadsQueryOptions(queryClient),
     enabled: workThreadsQueryEnabled,
-    staleTime: 60_000,
   })
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
@@ -105,13 +111,19 @@ export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { ena
   const workThreads = useMemo<readonly ActiveSessionsWorkThreadInput[]>(() => {
     if (!botRuntimeHydrated) return workThreadsQuery.data?.threads ?? EMPTY_THREADS
     const projectNameById = workProjects.length > 0 ? new Map(workProjects.map((p) => [p.id, p.name])) : null
+    const cachedById = workThreadsQuery.data?.threads.length
+      ? new Map(workThreadsQuery.data.threads.map((t) => [t.channelId, t]))
+      : null
     const merged: ActiveSessionsWorkThreadInput[] = []
     for (const thread of activeWorkThreadsById.values()) {
+      const cached = cachedById?.get(thread.channelId)
       merged.push({
         channelId: thread.channelId,
         title: thread.title,
         projectId: thread.projectId,
         projectName: thread.projectName ?? (thread.projectId ? (projectNameById?.get(thread.projectId) ?? null) : null),
+        runtime: cached?.runtime ?? null,
+        model: cached?.model ?? null,
         status: "running" as const,
         archivedAt: null,
         updatedAt: thread.updatedAt,

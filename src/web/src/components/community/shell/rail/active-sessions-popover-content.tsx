@@ -1,14 +1,16 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight, X } from "@/components/icons/lucide"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { DmSidebarBotTasksFolder } from "@/components/community/channels/dm/dm-sidebar-bot-tasks"
 import { BotWorkingBadgeView } from "@/components/community/social/bot-working-badge"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { activeSessionsWorkThreadsQueryOptions } from "@/hooks/community/use-active-sessions"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -32,6 +34,24 @@ const SectionHeading = ({ title, showClose, onClose }: { title: string; showClos
     )}
   </div>
 )
+
+function SessionModelIcon({ provider, label, trailing = false }: { provider?: string | null; label?: string | null; trailing?: boolean }) {
+  if (!provider) return null
+  return (
+    <span
+      data-slot="active-sessions-model-icon"
+      data-provider={provider}
+      title={label ?? undefined}
+      aria-hidden="true"
+      className={cn(
+        "inline-grid h-4 shrink-0 place-items-center text-foreground/75",
+        trailing ? "w-7 sm:w-6" : "w-4",
+      )}
+    >
+      <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
+    </span>
+  )
+}
 
 function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, onOpenBot, onOpenThread }: ActiveSessionsPopoverBodyProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
@@ -64,7 +84,10 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                             <Avatar label={group.avatar || group.name} seed={group.botId} size={32} presence="online" ringColor="var(--tn-paper-raised,var(--popover))" />
                           </span>
                           <div className="ml-3 min-w-0 flex-1 text-left">
-                            <div className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</div>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</span>
+                              <SessionModelIcon provider={group.modelProvider} label={group.modelLabel} />
+                            </div>
                             {group.isWorking ? (
                               <div className="mt-0.5 flex items-center text-xs leading-tight">
                                 <BotWorkingBadgeView
@@ -113,6 +136,8 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                           tasks={group.tasks}
                           expanded={isExpanded}
                           defaultShowAll
+                          showModelIcon
+                          fallbackModelProvider={group.modelProvider}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
                         />
                       )}
@@ -150,7 +175,7 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                               <span>{project.threads.length}</span>
                             </span>
                           )}
-                          <span data-slot="active-sessions-project-count" className="font-mono text-xs text-muted-foreground/65 tabular-nums">{project.threads.length}</span>
+                          <span data-slot="active-sessions-project-count" className="inline-grid w-7 shrink-0 place-items-center font-mono text-xs text-muted-foreground/65 tabular-nums sm:w-6">{project.threads.length}</span>
                         </span>
                       </button>
                       {!isCollapsed && project.threads.map((thread, index) => (
@@ -160,7 +185,7 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                               <WorkRunningBars size="sm" align="center" />
                             </span>
                             <span title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</span>
-                            <span data-slot="active-sessions-thread-phase" className="shrink-0 font-mono text-xs leading-none text-(--status-online) tabular-nums">now</span>
+                            <SessionModelIcon provider={thread.modelProvider} label={thread.modelLabel} trailing />
                           </button>
                         </div>
                       ))}
@@ -182,6 +207,11 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
   const registry = useOptionalCommunityDbRegistry()
   const createOrGetDm = useCreateOrGetDm()
   const openingBotRef = useRef(false)
+  const missingWorkbenchModel = props.snapshot.workbenchGroups.some((g) => g.threads.some((t) => !t.modelProvider))
+  useQuery({
+    ...activeSessionsWorkThreadsQueryOptions(queryClient),
+    enabled: missingWorkbenchModel,
+  })
   const openBot = (botId: string) => {
     if (props.onOpenBot) { props.onOpenBot(botId); return }
     const nav = registry?.runtime.ui.get().uiHandlers.navigatePath

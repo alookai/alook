@@ -49,22 +49,41 @@ async function assertPopoverBotTasksAlignment() {
   await expect(
     Math.abs(purpose!.getBoundingClientRect().left - name!.getBoundingClientRect().left),
   ).toBeLessThanOrEqual(0.5)
+
+  const popover = document.querySelector<HTMLElement>(`[data-testid="${tid.serverRailActiveSessionsPopover}"]`)
+  const rightAxisEls = [
+    popover?.querySelector<HTMLElement>('[data-slot="active-sessions-close"]'),
+    popover?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-toggle"]'),
+    popover?.querySelector<HTMLElement>('[data-slot="dm-bot-task-model-icon"]'),
+    popover?.querySelector<SVGElement>('[data-slot="dm-bot-task-model-icon"] svg'),
+    popover?.querySelector<HTMLElement>('[data-slot="active-sessions-project-count"]'),
+    popover?.querySelector<HTMLElement>('[data-slot="active-sessions-thread-row"] [data-slot="active-sessions-model-icon"]'),
+    popover?.querySelector<SVGElement>('[data-slot="active-sessions-thread-row"] [data-slot="active-sessions-model-icon"] svg'),
+  ].filter((el): el is HTMLElement | SVGElement => Boolean(el))
+  await expect(rightAxisEls.length).toBeGreaterThanOrEqual(6)
+  const centers = rightAxisEls.map((el) => {
+    const r = el.getBoundingClientRect()
+    return r.left + r.width / 2
+  })
+  await expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(0.5)
 }
 
 const STORY_NOW_MS = Date.parse("2026-12-15T12:58:00.000Z")
 const minsAgo = (mins: number) => new Date(STORY_NOW_MS - mins * 60_000).toISOString()
 
 const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 24,
-  tier: "liftoff",
+  total: 9,
+  tier: "astral",
   botGroups: [
     {
       botId: "bot-alli",
       name: "Alli",
       avatar: "avatar:beam:Alli",
       isWorking: true,
-      statusEmoji: "🛠️",
-      statusText: "Cooking",
+      statusEmoji: null,
+      statusText: "Working",
+      modelProvider: "claude",
+      modelLabel: "claude-opus-4-6",
       tasks: [
         {
           id: "task-7802",
@@ -72,7 +91,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           status: "working",
           createdAt: minsAgo(8),
           workingSince: minsAgo(6),
-          model: "gemini-pro",
+          model: "gemini-2.5-pro",
         },
         {
           id: "task-9007",
@@ -89,8 +108,10 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       name: "Claudette",
       avatar: "avatar:beam:Claudette",
       isWorking: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
+      statusEmoji: null,
+      statusText: "Working",
+      modelProvider: "openai",
+      modelLabel: "gpt-5.4",
       tasks: [
         {
           id: "task-4410",
@@ -102,6 +123,17 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
         },
       ],
     },
+    {
+      botId: "bot-cecilia",
+      name: "Cecilia",
+      avatar: "avatar:beam:Cecilia",
+      isWorking: true,
+      statusEmoji: null,
+      statusText: "Working",
+      modelProvider: "gemini",
+      modelLabel: "gemini-2.5-pro",
+      tasks: [],
+    },
   ],
   workbenchGroups: [
     {
@@ -111,10 +143,14 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
         {
           channelId: "wt-rail",
           title: "Rail active sessions counter & heat tiers",
+          modelProvider: "claude",
+          modelLabel: "claude-opus-4-6",
         },
         {
           channelId: "wt-perf",
           title: "Trim /c boot JS chunk budget under 47",
+          modelProvider: "openai",
+          modelLabel: "gpt-5.4",
         },
       ],
     },
@@ -125,6 +161,8 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
         {
           channelId: "wt-sdk",
           title: "Stream retry jitter telemetry for worker pool",
+          modelProvider: "gemini",
+          modelLabel: "gemini-2.5-pro",
         },
       ],
     },
