@@ -1,5 +1,14 @@
 [
   {
+    "version": "v0.1.107",
+    "date": "2026-12-20",
+    "summary": "Live Update Rollout Verification",
+    "highlights": [
+      "Publish v0.1.107 to verify end-to-end Web, Service Worker, and Daemon self-update rollout behavior from v0.1.106 while preserving 0ms Cache-First instant open."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.107"
+  },
+  {
     "version": "v0.1.106",
     "date": "2026-12-20",
     "summary": "Desktop Release, Hardened Updates, Instant Composer, and Active Sessions Polish",
