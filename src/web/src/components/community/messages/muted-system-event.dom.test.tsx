@@ -340,4 +340,94 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
       expect(fold.count).toBe(2)
     }
   })
+
+  it("renders clickable bot_memory_updated system messages with Editorial Rail inline expand and PII-hidden state", () => {
+    const queryClient = new QueryClient()
+    const normalMsg: Msg = {
+      id: "mem-sys-1",
+      seq: 1,
+      type: "chat",
+      authorId: "bot-elwira",
+      authorName: "Elwira",
+      content: "Updated memory (2 lines, 1 experience)",
+      createdAt: "2026-12-19T08:30:00.000Z",
+      botMemoryUpdate: {
+        kind: "bot_memory_updated",
+        version: 1,
+        botId: "bot-elwira",
+        eventId: "ev-mem-1",
+        occurredAt: "2026-12-19T08:30:00.000Z",
+        memoryChanged: true,
+        addedLines: 1,
+        removedLines: 1,
+        sections: [
+          {
+            section: "Red Lines",
+            changes: [
+              { op: "removed", text: "- Old rule" },
+              { op: "added", text: "- **UI review first**: show screenshots before tests." },
+            ],
+          },
+        ],
+        experiences: [{ path: "experiences/validation-and-ci-gates.md", op: "modified" }],
+      },
+    }
+
+    const { container } = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...normalMsg, grouped: false }} />
+      </CommunityTestProvider>,
+    )
+
+    const trigger = container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement | null
+    expect(trigger).not.toBeNull()
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false")
+    expect(trigger?.textContent).toContain("Elwira")
+    expect(trigger?.textContent).toContain("Updated memory")
+    expect(container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+
+    fireEvent.click(trigger!)
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true")
+    const rail = container.querySelector('[data-slot="memory-update-editorial-rail"]')
+    expect(rail).not.toBeNull()
+    expect(rail?.textContent).toContain("Red Lines")
+    expect(rail?.textContent).toContain("UI review first")
+    expect(rail?.textContent).not.toContain("**UI review first**")
+    expect(rail?.textContent).toContain("validation-and-ci-gates.md")
+    expect(rail?.textContent).toContain("updated")
+
+    const piiMsg: Msg = {
+      id: "mem-sys-2",
+      seq: 2,
+      type: "chat",
+      authorId: "bot-elwira",
+      authorName: "Elwira",
+      content: "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
+      createdAt: "2026-12-19T08:35:00.000Z",
+      botMemoryUpdate: {
+        kind: "bot_memory_updated",
+        version: 1,
+        botId: "bot-elwira",
+        eventId: "ev-mem-2",
+        occurredAt: "2026-12-19T08:35:00.000Z",
+        memoryChanged: true,
+        addedLines: 2,
+        removedLines: 0,
+        piiFiltered: true,
+        experiences: [{ path: "experiences/owner-preferences.md", op: "added" }],
+      },
+    }
+
+    const piiRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...piiMsg, grouped: false }} />
+      </CommunityTestProvider>,
+    )
+    const piiTrigger = piiRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
+    fireEvent.click(piiTrigger)
+    const piiBox = piiRender.container.querySelector('[data-slot="memory-update-pii-hidden"]')
+    expect(piiBox?.textContent).toContain("Details hidden by privacy filter")
+    expect(piiBox?.textContent).toContain("memory.md · 2 added")
+    expect(piiRender.container.textContent).toContain("owner-preferences.md")
+  })
 })

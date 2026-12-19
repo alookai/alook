@@ -99,6 +99,7 @@ export function stabilizeFirstRowGrouping(
   if (firstItem.kind !== "message") return { items, firstMessageGrouping: null }
   const eligible =
     firstItem.m.type === "chat"
+    && !firstItem.m.botMemoryUpdate
     && !firstItem.m.replyTo
     && firstItem.m.id !== newDividerBefore
   if (
@@ -303,6 +304,7 @@ export function flattenMessageItems(
     const isPendingWindowFirst = !options?.forceUngrouped && !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.workTurn && !isApprovalCardMessage(m) && !m.replyTo && !isNewDivider && !emittedPrivateSincePrevChat
     const elapsed = isBackwardOptimistic ? 0 : rawElapsed
     const joinsPrevious = !options?.forceUngrouped && !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
+      && !prevChat.botMemoryUpdate && !m.botMemoryUpdate
       && !prevChat.workTurn && !m.workTurn
       && !isApprovalCardMessage(prevChat) && !isApprovalCardMessage(m)
       && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
@@ -555,7 +557,7 @@ export function flattenMessageItems(
       continue
     }
 
-    if (m.type === "system") {
+    if (m.type === "system" || m.botMemoryUpdate) {
       flushBotErrorRun(m.id === newDividerBefore)
       const curDate = dateKey(m.createdAt)
       const isOptimistic = m.seq === undefined

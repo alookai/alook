@@ -11,6 +11,7 @@ const SUMMARY_BY_KIND: Record<AuditKind, string> = {
   nap: "Started a fresh session",
   model_changed: "Model changed",
   provider_changed: "AI agent changed",
+  memory_updated: "Updated memory",
   error: "Encountered an error",
 }
 

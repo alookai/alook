@@ -17,5 +17,15 @@ describe("parseAuditLogPayload", () => {
   it("parses valid payloads for known kinds", () => {
     const payload = { text: "hello", truncated: false, chars: 5 }
     expect(parseAuditLogPayload("text", JSON.stringify(payload))).toEqual(payload)
+
+    const memPayload = {
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 0,
+      piiFiltered: true,
+      experiences: [{ path: "experiences/ci.md", op: "modified" }],
+    }
+    expect(parseAuditLogPayload("memory_updated", JSON.stringify(memPayload))).toEqual(memPayload)
+    expect(parseAuditLogPayload("memory_updated", JSON.stringify({ memoryChanged: "yes" }))).toBeNull()
   })
 })

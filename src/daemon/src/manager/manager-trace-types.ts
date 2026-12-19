@@ -253,7 +253,14 @@ export interface ManagerRuntimeOpts {
   now?: () => number;
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
   onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
-  onTurnCompleted?: (info: { agentId: string; ok: boolean; sessionClosing?: boolean }) => void;
+  onTurnStarted?: (info: { agentId: string }) => void;
+  onTurnCompleted?: (info: {
+    agentId: string;
+    ok: boolean;
+    sessionClosing?: boolean;
+    sessionId?: string | null;
+    launchId?: string | null;
+  }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
     agentId: string;
@@ -325,6 +332,7 @@ type OptionalRuntimeOptKeys =
   | "credentialProxy"
   | "onAgentSession"
   | "onAgentActivity"
+  | "onTurnStarted"
   | "onTurnCompleted"
   | "onTokenUsageStatus"
   | "onTokenUsage"

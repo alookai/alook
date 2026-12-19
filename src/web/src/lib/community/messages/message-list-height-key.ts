@@ -282,8 +282,11 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
   if (m.deletedAt) {
     return `del:${m.thread ? 1 : 0}`
   }
-  if (m.type === "system") {
-    return `sys:${contentSignature(m.content ?? "")}`
+  if (m.type === "system" || m.botMemoryUpdate) {
+    const memSig = m.botMemoryUpdate
+      ? `:mem:${m.botMemoryUpdate.addedLines}:${m.botMemoryUpdate.removedLines}:${m.botMemoryUpdate.experiences?.length ?? 0}:${m.botMemoryUpdate.piiFiltered ? 1 : 0}`
+      : ""
+    return `sys:${contentSignature(m.content ?? "")}${memSig}`
   }
 
   const cardSig = structuredCardSignature(m)

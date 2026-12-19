@@ -814,4 +814,38 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(rows.map((item) => item.m.id)).toEqual(["owner-prompt", "approval-card", "owner-followup"])
     expect(rows.map((item) => item.m.grouped)).toEqual([false, false, false])
   })
+
+  it("treats botMemoryUpdate messages as muted events that never group with adjacent bot chat messages and fold long runs", () => {
+    const memoryEmbed = {
+      kind: "bot_memory_updated" as const,
+      version: 1 as const,
+      botId: "bot-1",
+      eventId: "ev-mem-list-1",
+      occurredAt: "2026-01-01T10:00:10.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      piiFiltered: false,
+      truncated: false,
+      sections: [{ section: "Rules", changes: [{ op: "added" as const, text: "- Keep it short" }] }],
+      experiences: [],
+    }
+    const adjacent = flattenMessageItems([
+      msg({ id: "b1", authorId: "bot-1", createdAt: "2026-01-01T10:00:00.000Z", content: "Got it." }),
+      msg({ id: "mem1", authorId: "bot-1", createdAt: "2026-01-01T10:00:10.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "b2", authorId: "bot-1", createdAt: "2026-01-01T10:00:20.000Z", content: "Anything else?" }),
+    ], undefined).filter((item) => item.kind === "message")
+
+    expect(adjacent.map((item) => item.m.id)).toEqual(["b1", "mem1", "b2"])
+    expect(adjacent.map((item) => item.m.grouped)).toEqual([false, false, false])
+
+    const folded = flattenMessageItems([
+      msg({ id: "m1", authorId: "bot-1", createdAt: "2026-01-01T10:01:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m2", authorId: "bot-1", createdAt: "2026-01-01T10:02:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m3", authorId: "bot-1", createdAt: "2026-01-01T10:03:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m4", authorId: "bot-1", createdAt: "2026-01-01T10:04:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+    ], undefined)
+    expect(folded.find((item) => item.kind === "private_event_fold")).toMatchObject({ groupId: "sys:m1", count: 2, expanded: false })
+    expect(folded.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["m3", "m4"])
+  })
 })

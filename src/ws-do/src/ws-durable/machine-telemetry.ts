@@ -2,6 +2,7 @@ import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_W
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
+import { deliverBotMemoryUpdateDmMessage } from "./bot-memory-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
@@ -650,6 +651,16 @@ export async function handleAuditFrame(
         }).catch(() => { })
         if (frame.event.kind === "tool_call" || frame.event.kind === "cli_invocation") {
           await recordBotHealthyActivity(context, frame.agentId)
+        } else if (frame.event.kind === "memory_updated") {
+          await deliverBotMemoryUpdateDmMessage(context, db, {
+            ownerUserId: binding.ownerUserId,
+            botId: frame.agentId,
+            botName: binding.name,
+            botDiscriminator: binding.discriminator,
+            eventId: inserted.id,
+            payload: frame.event.payload,
+            occurredAt: inserted.createdAt,
+          })
         } else if (frame.event.kind === "error") {
           await deliverBotErrorDmAlert(context, db, {
             ownerUserId: binding.ownerUserId,

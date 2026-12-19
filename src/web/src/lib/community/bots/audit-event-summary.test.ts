@@ -15,6 +15,7 @@ describe("summarizeAuditEvent", () => {
       "nap",
       "model_changed",
       "provider_changed",
+      "memory_updated",
       "error",
     ]
     const secret = "https://private.example/path?token=secret"

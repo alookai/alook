@@ -8,6 +8,7 @@ import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
 import { PiiStore } from "../pii/store.js";
+import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
@@ -390,6 +391,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
   prepareUnreadDeliveryRef = prepareUnreadDelivery;
 
+  const memoryTurnTracker = createMemoryTurnTracker({
+    workdirFor,
+    pii: localPiiStore,
+    emitBotAuditEvent,
+    log,
+  });
+
   const manager = new AgentProcessManager(createDaemonManagerOptions({
     opts,
     resolvedCliPath,
@@ -399,6 +407,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     channel,
     inboxAckBeacons,
     timeline,
+    memoryTurnTracker,
     telemetry,
     botSync,
     localClones: localClones.runtime,

@@ -4,6 +4,7 @@ import {
   formatHandle,
   makeRuntimeConfig,
   resolveModelConfig,
+  type BotMemoryUpdatePayload,
   type DiagnosticCollectCommand,
   type MachineUpdateRuntimeCommand,
   type RuntimeInstallMethod,
@@ -48,6 +49,7 @@ type DaemonBotAuditEvent =
   | { kind: "text"; payload: { text: string; truncated: boolean; chars: number } }
   | { kind: "turn_interrupt"; payload: { status: "accepted" } }
   | { kind: "session_reset"; payload: { trigger: "idle_timeout" } }
+  | { kind: "memory_updated"; payload: BotMemoryUpdatePayload }
   | {
       kind: "error";
       payload: {

@@ -179,6 +179,43 @@ describe("BotActivityRow — error", () => {
   })
 })
 
+describe("BotActivityRow — memory_updated", () => {
+  it("renders the memory tag and summary for normal and PII-filtered payloads", () => {
+    const normal = render({
+      id: "e-mem-1",
+      kind: "memory_updated",
+      payload: {
+        memoryChanged: true,
+        addedLines: 2,
+        removedLines: 1,
+        sections: [{ section: "Rules", changes: [{ op: "added", text: "- Rule A" }] }],
+        experiences: [{ path: "experiences/ci.md", op: "modified" }],
+      },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-12-19T08:30:00.000Z",
+    })
+    expect(normal.container).toHaveTextContent("memory")
+    expect(rowText(normal, "bot-activity-event-memory_updated")).toContain("Updated memory (3 lines, 1 experience)")
+    normal.unmount()
+
+    const pii = render({
+      id: "e-mem-2",
+      kind: "memory_updated",
+      payload: {
+        memoryChanged: true,
+        addedLines: 2,
+        removedLines: 0,
+        piiFiltered: true,
+      },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-12-19T08:31:00.000Z",
+    })
+    expect(rowText(pii, "bot-activity-event-memory_updated")).toContain("hidden by privacy filter")
+  })
+})
+
 describe("BotActivityRow — wake_trigger", () => {
   it("renders webhook trigger wakes with provider, trigger name, and summary", () => {
     const renderer = render({

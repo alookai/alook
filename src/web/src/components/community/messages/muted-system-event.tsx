@@ -1,8 +1,8 @@
 "use client"
 
-import { memo, useMemo, type ReactNode } from "react"
+import { memo, useMemo, useState, type ReactNode } from "react"
 import type React from "react"
-import { CalendarDays, Check, ChevronRight, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
+import { Brain, CalendarDays, Check, ChevronRight, FileText, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, Shield, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
@@ -10,7 +10,7 @@ import { MentionPill } from "@/components/community/messages/markdown/inline-mar
 import { formatMessageTime } from "@/lib/community/format-time"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import type { PrivateEventItem, PrivateEventKind, SystemEventIconKind } from "@/lib/community/private-events"
-import { BOT_WEBHOOK_PROVIDERS, extractChannelRefsFromText, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDERS, extractChannelRefsFromText, formatBotMemoryUpdateCounts, type BotMemoryUpdatePayload, type BotWebhookProvider } from "@alook/shared"
 
 function renderSystemSummaryWithRefs(summary: string): ReactNode {
   const refs = extractChannelRefsFromText(summary)
@@ -101,6 +101,9 @@ function PrivateEventIcon({
   if (systemIcon === "check") {
     return <Check className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
+  if (systemIcon === "memory") {
+    return <Brain className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
   return <InfoIcon className="size-3.5 shrink-0 text-muted-foreground/65" />
 }
 
@@ -112,24 +115,225 @@ function gutterStyle(avatarSize: number): { width: number } | undefined {
   return avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined
 }
 
+function stripLeadingMarkdownBullet(text: string): string {
+  return text.replace(/^(?:[-*•]\s+)/, "").trim()
+}
+
+function renderInlineEditorialText(text: string): ReactNode {
+  const parts: ReactNode[] = []
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+  let key = 0
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index))
+    const token = match[0]
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(<strong key={key++} className="font-medium text-foreground">{token.slice(2, -2)}</strong>)
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(<code key={key++} className="rounded bg-muted/70 px-1 py-0.5 font-mono text-xs">{token.slice(1, -1)}</code>)
+    }
+    lastIndex = match.index + token.length
+  }
+  if (lastIndex === 0) return text
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex))
+  return parts
+}
+
+function displayExperienceName(expPath: string): string {
+  return expPath.replace(/^experiences\//, "")
+}
+
+function experienceOpLabel(op: "added" | "modified" | "deleted"): string {
+  if (op === "added") return "added"
+  if (op === "deleted") return "removed"
+  return "updated"
+}
+
+function formatLineCountDetail(addedLines: number, removedLines: number): string {
+  const parts: string[] = []
+  if (addedLines > 0) parts.push(`${addedLines} added`)
+  if (removedLines > 0) parts.push(`${removedLines} removed`)
+  if (parts.length > 0) return parts.join(", ")
+  const total = addedLines + removedLines
+  return `${total} ${total === 1 ? "line" : "lines"} changed`
+}
+
+export function MemoryUpdateEditorialBody({
+  update,
+}: {
+  update: BotMemoryUpdatePayload
+}) {
+  const hasSections = !update.piiFiltered && Boolean(update.sections?.length)
+  const hasExperiences = Boolean(update.experiences?.length)
+
+  return (
+    <div
+      data-slot="memory-update-editorial-rail"
+      className="mt-1.5 ml-[6.5px] space-y-2.5 border-l border-border/80 pl-3.5 pb-1 text-left"
+    >
+      {update.piiFiltered ? (
+        <div data-slot="memory-update-pii-hidden" className="space-y-0.5">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Shield className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden />
+            <span>Details hidden by privacy filter</span>
+          </div>
+          {update.memoryChanged ? (
+            <p className="pl-5 text-xs text-muted-foreground/75">
+              memory.md · {formatLineCountDetail(update.addedLines, update.removedLines)}
+            </p>
+          ) : null}
+        </div>
+      ) : hasSections ? (
+        <div className="space-y-2.5">
+          {update.sections!.map((section, sectionIndex) => (
+            <div key={`${section.section}:${sectionIndex}`} className="space-y-1">
+              <div className="text-xs font-medium tracking-wide text-muted-foreground/75">
+                {section.section}
+              </div>
+              <ul className="space-y-1">
+                {section.changes.map((change, changeIndex) => {
+                  const display = stripLeadingMarkdownBullet(change.text) || change.text
+                  const isRemoved = change.op === "removed"
+                  return (
+                    <li
+                      key={`${change.op}:${changeIndex}`}
+                      data-memory-change-op={change.op}
+                      className="flex items-baseline gap-2 text-xs leading-relaxed"
+                    >
+                      <span
+                        aria-hidden
+                        className={
+                          isRemoved
+                            ? "w-2.5 shrink-0 select-none font-mono text-xs text-muted-foreground/45"
+                            : "w-2.5 shrink-0 select-none font-mono text-xs text-foreground/55"
+                        }
+                      >
+                        {isRemoved ? "−" : "+"}
+                      </span>
+                      <span
+                        className={
+                          isRemoved
+                            ? "min-w-0 wrap-break-word text-muted-foreground/65 line-through decoration-muted-foreground/35"
+                            : "min-w-0 wrap-break-word text-foreground/90"
+                        }
+                      >
+                        {isRemoved ? display : renderInlineEditorialText(display)}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
+          {update.truncated ? (
+            <p className="text-xs text-muted-foreground/65">
+              Earlier lines shown; remaining changes were truncated.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasExperiences ? (
+        <div data-slot="memory-update-experiences" className="space-y-1">
+          <div className="text-xs font-medium tracking-wide text-muted-foreground/75">
+            Experiences
+          </div>
+          <ul className="space-y-1">
+            {update.experiences!.map((exp) => (
+              <li
+                key={`${exp.op}:${exp.path}`}
+                className="flex min-w-0 items-center gap-1.5 text-xs"
+              >
+                <FileText className="size-3 shrink-0 text-muted-foreground/55" aria-hidden />
+                <span className="min-w-0 truncate font-mono text-foreground/80" title={exp.path}>
+                  {displayExperienceName(exp.path)}
+                </span>
+                <span className="shrink-0 text-muted-foreground/65">{experienceOpLabel(exp.op)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   event,
   avatarSize = 40,
+  defaultExpanded = false,
   onOpenProfile,
 }: {
   event: PrivateEventItem
   avatarSize?: number
+  defaultExpanded?: boolean
   onOpenProfile?: (name: string, e: React.MouseEvent, discriminator?: string) => void
 }) {
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const source = event.source.trim()
   const summary = event.summary.trim()
   const dmPeer = event.dmPeer
+  const memoryUpdate = event.memoryUpdate
   const showSource = Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
   const repeatCount = event.repeatCount && event.repeatCount > 1 ? event.repeatCount : null
   const timeLabel = useMemo(
     () => (event.createdAt ? formatMessageTime(event.createdAt) : ""),
     [event.createdAt],
   )
+  const memoryHint = useMemo(
+    () => (memoryUpdate ? formatBotMemoryUpdateCounts(memoryUpdate) : ""),
+    [memoryUpdate],
+  )
+
+  if (memoryUpdate) {
+    return (
+      <div
+        data-private-system-event="memory"
+        data-memory-update-expanded={expanded ? "true" : "false"}
+        className="flex min-w-0 select-text items-start gap-2 text-xs text-muted-foreground"
+      >
+        {avatarSize > 0 ? (
+          <span
+            aria-hidden
+            className={gutterClassName(avatarSize)}
+            style={gutterStyle(avatarSize)}
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            data-slot="memory-update-trigger"
+            aria-expanded={expanded}
+            title={memoryHint || undefined}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="group/mem -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
+            {showSource ? (
+              <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">
+                {source}
+              </span>
+            ) : null}
+            <span className="min-w-0 truncate">{summary}</span>
+            <ChevronRight
+              aria-hidden
+              className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
+            />
+            {timeLabel ? (
+              <time
+                className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/70 opacity-0 transition-opacity duration-150 group-hover/mem:opacity-100 group-focus-visible/mem:opacity-100"
+                suppressHydrationWarning
+              >
+                {timeLabel}
+              </time>
+            ) : null}
+          </button>
+          {expanded ? <MemoryUpdateEditorialBody update={memoryUpdate} /> : null}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
