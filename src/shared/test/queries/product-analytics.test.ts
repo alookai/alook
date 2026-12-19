@@ -1,5 +1,7 @@
 import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+// @ts-expect-error ESM script module without .d.ts
+import { buildFunnelReportQueries, runSqliteReport } from "../../../../scripts/analytics/funnel-report.mjs";
 import type { Database } from "../../src/db";
 import { transitionMachineSessionEpoch } from "../../src/db/queries/community/machine-session-epoch";
 import {
@@ -202,5 +204,98 @@ describe("Product funnel & first-touch attribution D1 ledger", () => {
 
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM user_attribution WHERE user_id = 'u1'").get()).toEqual({ n: 0 });
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM product_funnel_event WHERE user_id = 'u1'").get()).toEqual({ n: 0 });
+  });
+
+  it("computes per-channel, per-version, and top-landing funnel reports with zero business-table scans", async () => {
+    sqlite
+      .prepare("INSERT INTO user (id, name, email, isBot, createdAt, updatedAt) VALUES (?, ?, ?, 0, ?, ?)")
+      .run("u2", "Bob", "bob@test.local", "2026-12-19T10:00:00.000Z", "2026-12-19T10:00:00.000Z");
+    sqlite
+      .prepare("INSERT INTO user (id, name, email, isBot, createdAt, updatedAt) VALUES (?, ?, ?, 0, ?, ?)")
+      .run("u3", "Cara", "cara@test.local", "2026-12-19T11:00:00.000Z", "2026-12-19T11:00:00.000Z");
+
+    await recordSignupBaseline(db, { userId: "u1", signupMethod: "google", appVersion: "0.1.103", now: "2026-12-19T00:00:00.000Z" });
+    await enrichUserAttribution(db, {
+      userId: "u1",
+      entrySource: "web_landing",
+      clientType: "web",
+      signupMethod: "google",
+      appVersion: "0.1.103",
+      firstLandingPage: "/blog/openclaw",
+      firstReferrerHost: "google.com",
+      utmSource: "google",
+      utmMedium: "organic",
+      now: "2026-12-19T00:01:00.000Z",
+    });
+    await recordSignupBaseline(db, { userId: "u2", signupMethod: "github", appVersion: "0.1.104", entrySource: "desktop", clientType: "desktop", now: "2026-12-19T10:00:00.000Z" });
+    await recordSignupBaseline(db, { userId: "u3", signupMethod: "email", appVersion: "0.1.104", entrySource: "invite", clientType: "web", now: "2026-12-19T11:00:00.000Z" });
+    await enrichUserAttribution(db, {
+      userId: "u3",
+      entrySource: "invite",
+      clientType: "web",
+      signupMethod: "email",
+      appVersion: "0.1.104",
+      firstLandingPage: "/c/invite",
+      firstReferrerHost: "x.com",
+      now: "2026-12-19T11:01:00.000Z",
+    });
+
+    await recordProductFunnelEventStatement(db, {
+      eventName: "first_human_message",
+      userId: "u1",
+      appVersion: "0.1.103",
+      conversationType: "dm",
+      sourceId: "m1",
+      dedupeKey: "first_human_message:u1",
+      now: "2026-12-19T00:05:00.000Z",
+    });
+    await recordProductFunnelEventStatement(db, {
+      eventName: "purchase",
+      userId: "u1",
+      appVersion: "0.1.103",
+      planId: "studio",
+      purchaseType: "initial_subscription",
+      currency: "USD",
+      valueMinor: 1900,
+      sourceId: "in1",
+      dedupeKey: "purchase:in1",
+      now: "2026-12-19T00:16:00.000Z",
+    });
+    await recordProductFunnelEventStatement(db, {
+      eventName: "first_human_message",
+      userId: "u2",
+      appVersion: "0.1.104",
+      conversationType: "workbench",
+      sourceId: "m2",
+      dedupeKey: "first_human_message:u2",
+      now: "2026-12-19T10:05:00.000Z",
+    });
+
+    const windowOpts = { since: "2026-12-18T00:00:00.000Z", until: "2026-12-20T00:00:00.000Z" };
+    for (const opts of [windowOpts, { ...windowOpts, version: "0.1.104" }]) {
+      const q = buildFunnelReportQueries(opts) as { params: string[]; byChannel: string; byVersion: string; topLandingSources: string };
+      const expectedIdx = "version" in opts ? "idx_user_attribution_version_created" : "idx_user_attribution_created";
+      for (const sqlText of [q.byChannel, q.byVersion, q.topLandingSources]) {
+        const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sqlText}`).all(...q.params) as Array<{ detail: string }>;
+        const details = plan.map((row) => String(row.detail));
+        expect(details.some((line) => line.includes(`SEARCH ua USING INDEX ${expectedIdx}`))).toBe(true);
+        expect(details.some((line) => line.includes("SEARCH e USING INDEX idx_product_funnel_event_user_name"))).toBe(true);
+        expect(details.some((line) => /\bSCAN\s+(?:ua|e|user_attribution|product_funnel_event)\b/i.test(line))).toBe(false);
+      }
+    }
+
+    const report = runSqliteReport(sqlite, windowOpts) as { byChannel: unknown[]; byVersion: unknown[]; topLandingSources: unknown[] };
+    expect(report.byChannel).toEqual([
+      expect.objectContaining({ entry_source: "desktop", client_type: "desktop", signups: 1, first_human_message: 1, revenue_usd: 0 }),
+      expect.objectContaining({ entry_source: "invite", client_type: "web", signups: 1, first_human_message: 0, revenue_usd: 0 }),
+      expect.objectContaining({ entry_source: "web_landing", client_type: "web", signups: 1, first_human_message: 1, paid_initial_users: 1, revenue_usd: 19, rpv_signup_usd: 19 }),
+    ]);
+    expect(report.byVersion).toEqual([
+      expect.objectContaining({ app_version: "0.1.104", signups: 2, first_human_message: 1, activation_pct: 50, revenue_usd: 0 }),
+      expect.objectContaining({ app_version: "0.1.103", signups: 1, first_human_message: 1, activation_pct: 100, paid_initial_users: 1, revenue_usd: 19, rpv_signup_usd: 19 }),
+    ]);
+    expect(report.topLandingSources).toContainEqual(
+      expect.objectContaining({ first_landing_page: "/blog/openclaw", first_referrer_host: "google.com", utm_source: "google", signups: 1, revenue_usd: 19 }),
+    );
   });
 });
