@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.105",
+    "date": "2026-12-19",
+    "summary": "Seamless App Updates, Bot Memory Receipts, Multi-Agent Subtasks, and Smoother Chat",
+    "highlights": [
+      "Hardened live web and desktop updates while preserving full Service Worker caching speed: stale lazy views now self-heal automatically on clean windows, tabs with unsaved drafts show a real Reload action instead of dead retry loops, unfocused desktop windows refresh cleanly, multi-tab updates no longer lock on older shells, and daemon update notices read live release versions without requiring a hard reload.",
+      "Added clickable Bot Memory update notices in your private bot DM and Inbox whenever a bot updates its memory files on disk—expanding inline to show organized changes while respecting local privacy filters and secret scrubbing.",
+      "Added model provider icons in the bottom-left Active Sessions popover, enabled running parallel local subtasks across different agents and models on the same machine, and fixed idle resident bots briefly showing as Working after quota refreshes.",
+      "Unified chat reply previews and attachment trays into a single bottom-anchored morphing composer canvas, isolated per-machine local usage telemetry so sibling daemons never overwrite daily usage history, and sped up hot-path presence, wake dispatch, and session refresh handling.",
+      "Added the Agent Rules Converter tool and bidirectional `claude mcp add` CLI parsing in `/tools`, plus new Claude Duet comparison and guide pages."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.105"
+  },
+  {
     "version": "v0.1.104",
     "date": "2026-12-19",
     "summary": "Cold-Boot Recovery, Inbox Unread Triage, and Security & Privacy Hardening",
