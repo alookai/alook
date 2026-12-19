@@ -152,7 +152,7 @@ my-repo/
 
 Two small habits keep this layout from rotting a month later. First, check which editors and CLIs your team still runs before deleting legacy files like `.cursorrules`, then remove unused copies once you move shared rules into `AGENTS.md` so tools with different filename precedence don't load stale rules alongside or ahead of your current file. Second, keep root `AGENTS.md` to one or two screens of facts an agent can't infer from reading your source code, such as build, test, and lint commands, protected paths, and real gotchas. Cut filler like "write clean code" and formatting rules your linter already handles. Long rule lists eat into per-tool size caps (such as Codex's default 32 KiB combined limit) and compete with built-in system prompts, so once an always-on file swells into a 400-line manual, it becomes much easier for models to overlook instructions buried inside it.
 
-When your `AGENTS.md` or `CLAUDE.md` has grown past a screen or you want a synced multi-tool bundle without assembling it by hand, our browser-local [AGENTS.md and CLAUDE.md generator](/tools/agents-md-generator) helps you audit the file or export a working setup.
+When your `AGENTS.md` or `CLAUDE.md` has grown past a screen or you want a synced multi-tool bundle without assembling it by hand, our browser-local [AGENTS.md and CLAUDE.md generator](/tools/agents-md-generator) helps you audit the file or export a working setup. If you are migrating existing `.cursorrules`, Cursor `.mdc`, `CLAUDE.md`, `AGENTS.md`, or Copilot instruction files—or want to export a linted 3-file `@AGENTS.md` single-source kit locally—use our [agent rules converter and linter](/tools/agent-rules-converter).
 
 ## AGENTS.md vs SKILL.md: When Should You Use a Skill Instead?
 

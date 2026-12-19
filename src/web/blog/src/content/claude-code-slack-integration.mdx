@@ -184,7 +184,7 @@ You need Claude Code and admin approval for Slack MCP. Slack lists the plugin in
 
 Enable auto-updates via `/plugin` → **Marketplaces** → **slack**.
 
-Slack also supports direct MCP setup, but because its server lacks dynamic client registration, direct setup requires a registered Slack app identity. The plugin handles that configuration for Claude Code.
+Slack also supports direct MCP setup, but because its server lacks dynamic client registration, direct setup requires a registered Slack app identity. The plugin handles that configuration for Claude Code. When you need to translate direct MCP configs across `.mcp.json`, Codex `config.toml`, Cursor, OpenCode, or bidirectional `claude mcp add` / `add-json` CLI commands (with `--scope` flags and Windows `cmd /c` wrapping), use our browser-local [MCP config converter](/tools/mcp-config-converter).
 
 ## Can Slack reach a Claude Code session on your machine?
 

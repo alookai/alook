@@ -241,7 +241,7 @@ A read-only review doesn't need its own branch. If the reviewing agent will chan
 
 Some Claude Code tutorials register `codex mcp-server` so Claude can call Codex through the Model Context Protocol (MCP). OpenAI has [removed that command and the standalone `codex-mcp-server` binary](https://learn.chatgpt.com/docs/mcp-server), so if a configuration launches either one, it needs a new integration before you upgrade.
 
-The removed command exposed Codex as a server. Codex can still act as a client and connect to external MCP servers, and `codex mcp` manages those connections. When you need to keep the same MCP servers synced between Claude Code JSON and Codex `config.toml`, convert them locally with our free [MCP config converter](/tools/mcp-config-converter).
+The removed command exposed Codex as a server. Codex can still act as a client and connect to external MCP servers, and `codex mcp` manages those connections. When you need to keep the same MCP servers synced across Claude Code JSON, `claude mcp add` / `add-json` CLI commands (including `--scope` flags and Windows `cmd /c` wrappers), and Codex `config.toml`, convert them locally with our free [MCP config converter](/tools/mcp-config-converter).
 
 On November 26, 2026, `codex --help` on our Codex CLI 0.164.0 listed `mcp` for managing external servers but did not list `mcp-server`. OpenAI's [0.154.0 release notes](https://github.com/openai/codex/releases/tag/rust-v0.154.0) also record the removal of the old entry point. If an integration fails after an upgrade, look for `codex mcp-server` in its configuration.
 

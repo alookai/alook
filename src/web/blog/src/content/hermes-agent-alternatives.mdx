@@ -130,7 +130,7 @@ OpenClaw trades Hermes's built-in self-improving skill loop and Nous Portal clou
 
 ### 3. Goose — 100% local desktop and CLI agent centered on MCP
 
-Originally created by Block and contributed to the Agentic AI Foundation under Apache 2.0, [Goose](https://github.com/aaif-goose/goose) ([docs](https://block.github.io/goose/)) focuses on local desktop and terminal automation powered by [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) extensions. It installs cleanly on your machine, connects to your choice of LLM provider or local [Ollama](https://ollama.com/) weights, and runs multi-step file, shell, and developer tool recipes directly against local folders.
+Originally created by Block and contributed to the Agentic AI Foundation under Apache 2.0, [Goose](https://github.com/aaif-goose/goose) ([docs](https://block.github.io/goose/)) focuses on local desktop and terminal automation powered by [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) extensions. It installs cleanly on your machine, connects to your choice of LLM provider or local [Ollama](https://ollama.com/) weights, and runs multi-step file, shell, and developer tool recipes directly against local folders. When porting shared MCP servers between `.mcp.json`, Codex `config.toml`, Cursor, OpenCode, and `claude mcp add` / `add-json` CLI commands (with `--scope` flags and Windows `cmd /c` support), you can convert formats locally with our [MCP config converter](/tools/mcp-config-converter).
 
 Choose Goose when a single developer wants an open-source, provider-neutral local desktop agent with strong MCP tooling and zero cloud dependency. Skip it if your core need is letting colleagues or external clients join live shared threads alongside your agents.
 
