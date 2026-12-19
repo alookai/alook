@@ -82,12 +82,18 @@ describe("alook clone CLI commands (black-box)", () => {
               hint: "Choose a healthy backend.",
               availableBackends: ["claude", "codex-cli"],
               lastError: "ENOENT",
+              ignoredExtra: "should_not_leak",
             }));
             return;
           }
           if (parsed.backend === "empty-error-500") {
             res.statusCode = 500;
             res.end(JSON.stringify({}));
+            return;
+          }
+          if (parsed.backend === "non-object-500") {
+            res.statusCode = 500;
+            res.end("null");
             return;
           }
           res.end(
@@ -145,16 +151,19 @@ describe("alook clone CLI commands (black-box)", () => {
       },
     });
 
-    // Propagates code, hint, availableBackends, and lastError via platformDetails
+    // Propagates code, hint, and allowlisted availableBackends/lastError via platformDetails (omitting unknown keys)
     await expect(
       program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Bad", "--backend", "unhealthy-one"]),
-    ).rejects.toMatchObject({
-      code: "backend_unhealthy",
-      hint: "Choose a healthy backend.",
-      platformDetails: { availableBackends: ["claude", "codex-cli"], lastError: "ENOENT" },
-    });
+    ).rejects.toSatisfy((err: { code?: string; hint?: string; platformDetails?: Record<string, unknown> }) => (
+      err.code === "backend_unhealthy"
+      && err.hint === "Choose a healthy backend."
+      && JSON.stringify(err.platformDetails) === JSON.stringify({ availableBackends: ["claude", "codex-cli"], lastError: "ENOENT" })
+    ));
     await expect(
       program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Err", "--backend", "empty-error-500"]),
+    ).rejects.toThrow("clone post failed (500)");
+    await expect(
+      program.parseAsync(["node", "alook", "clone", "create", "--purpose", "NonObj", "--backend", "non-object-500"]),
     ).rejects.toThrow("clone post failed (500)");
 
     // Fail closed locally on explicit empty --backend "" or --model ""
@@ -188,11 +197,11 @@ describe("alook clone CLI commands (black-box)", () => {
       url: LOCAL_CLONES_PATH,
       auth: "Bearer vch_test_main",
     });
-    expect(requests[4]).toMatchObject({
+    expect(requests[5]).toMatchObject({
       method: "DELETE",
       url: `${LOCAL_CLONES_PATH}/${encodeURIComponent("Alex Rivera#6524#4829")}`,
     });
-    expect(requests[5]).toMatchObject({
+    expect(requests[6]).toMatchObject({
       method: "DELETE",
       url: `${LOCAL_CLONES_PATH}/${encodeURIComponent("Alex Rivera#6524#4829")}`,
     });

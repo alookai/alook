@@ -152,11 +152,7 @@ export function handleCloneSessionEvent(
         cloneHandle: entry.handle,
         backendId,
         usage: event.usage,
-        ...(event.model !== undefined
-          ? { model: event.model }
-          : fallbackModel !== null
-            ? { model: fallbackModel }
-            : {}),
+        model: event.model !== undefined ? event.model : fallbackModel,
         ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
         ...(event.identity ? { identity: prefixCloneUsageIdentity(entry.handle, event.identity) } : {}),
       });

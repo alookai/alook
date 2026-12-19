@@ -56,12 +56,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
       const code = typeof obj?.code === "string" ? obj.code : undefined;
       const hint = typeof obj?.hint === "string" ? obj.hint : undefined;
       const platformDetails: Record<string, unknown> = {};
-      if (obj) {
-        for (const [k, v] of Object.entries(obj)) {
-          if (k === "error" || k === "code" || k === "hint" || v === undefined) continue;
-          platformDetails[k] = v;
-        }
-      }
+      if (obj?.availableBackends !== undefined) platformDetails.availableBackends = obj.availableBackends;
+      if (obj?.lastError !== undefined) platformDetails.lastError = obj.lastError;
       throw Object.assign(
         new Error(msg),
         code ? { code } : {},

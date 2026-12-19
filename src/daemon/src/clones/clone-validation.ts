@@ -14,6 +14,10 @@ export interface CreateCloneOptions {
   model?: string;
 }
 
+function isRetiredBackend(id: string): boolean {
+  return visibleRuntimes([{ id }]).length === 0;
+}
+
 export function healthyAvailableBackends(machine: CloneMachineRuntimeReader): string[] {
   return visibleRuntimes(machine.listRuntimes())
     .filter((runtime) => (runtime.status ?? "healthy") === "healthy")
@@ -26,7 +30,7 @@ export function assertBackendAvailable(
   options?: { allowRetired?: boolean },
 ): void {
   const availableBackends = healthyAvailableBackends(machine);
-  const isRetired = visibleRuntimes([{ id: backendId }]).length === 0;
+  const isRetired = isRetiredBackend(backendId);
   const runtime = isRetired && !options?.allowRetired ? undefined : machine.getRuntime(backendId);
   if (!runtime) {
     throw new LocalClonesError(
@@ -73,7 +77,7 @@ export function validateCloneOverride(
     if (machine) {
       assertBackendAvailable(machine, trimmed);
     } else if (
-      visibleRuntimes([{ id: trimmed }]).length === 0
+      isRetiredBackend(trimmed)
       || !(BUILTIN_BACKEND_IDS as readonly string[]).includes(trimmed)
     ) {
       throw new LocalClonesError(400, "backend_not_available", `backend "${trimmed}" is not available on this machine`, {

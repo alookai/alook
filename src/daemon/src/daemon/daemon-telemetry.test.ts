@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HostAgentActivity } from "@alook/shared";
+import { AgentActivityMessageSchema, type HostAgentActivity } from "@alook/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
@@ -736,14 +736,15 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     await vi.waitFor(() => expect(sent.some((f) => f.dailyUsage?.some((s) => s.breakdowns?.some((b) => b.backendId === "claude" && b.metrics.input === null)))).toBe(true));
 
     const latest = sent.at(-1)!;
+    expect(AgentActivityMessageSchema.safeParse({ type: "agent_activity", ...latest }).success).toBe(true);
     const todayAfter = latest.dailyUsage?.find((s) => s.day === latest.usageDay);
     expect(todayAfter?.metrics).toMatchObject({
       input: 1200,
       output: 300,
       cache: 150,
-      cacheRead: 100,
-      cacheWrite: 50,
     });
+    expect("cacheRead" in todayAfter!.metrics).toBe(false);
+    expect("cacheWrite" in todayAfter!.metrics).toBe(false);
     expect(todayAfter?.breakdowns).toEqual(expect.arrayContaining([
       expect.objectContaining({
         backendId: "claude",
@@ -756,6 +757,132 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         metrics: expect.objectContaining({ input: 1200, output: 300, cache: 150, cacheRead: 100, cacheWrite: 50 }),
       }),
     ]));
+    await telemetry.sealAndDrain();
+  });
+
+  it("still redacts unavailable host backend when host is hibernated and only a cross-backend clone is active (P1-1)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-hib-unavail-"));
+    dirs.push(dir);
+    let hostBackend: BuiltinBackendId | null = "claude";
+    const sent: HostAgentActivity[] = [];
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-telemetry-hib-unavail" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentActivity: () => "idle",
+        agentBackendId: () => hostBackend,
+        agentCurrentModel: () => (hostBackend ? "claude-opus-4-6" : null),
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [],
+      } as never),
+      getLocalClones: () => ({
+        hasWorkingClones: () => false,
+        workingCloneAgentIds: () => [],
+        loadedCloneAgentIds: () => ["bot-1"],
+        listCloneSnapshots: () => [],
+        activeBackendId: () => "codex-cli",
+        activeModel: () => "gpt-5.4",
+      } as never),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
+      } as never),
+      getRouter: () => null,
+    });
+
+    telemetry.recordTokenUsage({
+      agentId: "bot-1",
+      backendId: "claude",
+      usage: { input: 500, output: 100, cache: 20 },
+    });
+    telemetry.recordTokenUsage({
+      agentId: "bot-1",
+      backendId: "codex-cli",
+      model: "gpt-5.4",
+      usage: { input: 900, output: 200, cache: 50, cacheRead: 30, cacheWrite: 20 },
+    });
+    telemetry.setTokenUsageAvailability({ agentId: "bot-1", backendId: "claude", status: "unavailable" });
+    await vi.waitFor(() => expect(sent.some((f) => f.dailyUsage?.some((s) => s.metrics.input === 900))).toBe(true));
+
+    // Host hibernates while codex-cli clone remains active -> claude MUST stay redacted!
+    hostBackend = null;
+    sent.length = 0;
+    telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1));
+    const latest = sent.at(-1)!;
+    expect(AgentActivityMessageSchema.safeParse({ type: "agent_activity", ...latest }).success).toBe(true);
+    const today = latest.dailyUsage?.find((s) => s.day === latest.usageDay);
+    expect(today?.metrics).toMatchObject({ input: 900, output: 200, cache: 50 });
+    expect("cacheRead" in today!.metrics).toBe(false);
+    expect("cacheWrite" in today!.metrics).toBe(false);
+    expect(today?.breakdowns).toEqual([
+      expect.objectContaining({
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+        metrics: expect.objectContaining({ input: 900, output: 200, cache: 50, cacheRead: 30, cacheWrite: 20 }),
+      }),
+    ]);
+    await telemetry.sealAndDrain();
+  });
+
+  it("prevents host default-model contamination from clone activeModel and respects explicit null model on same-backend default clone (P1-2)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-model-iso-"));
+    dirs.push(dir);
+    let hostModel: string | null = null;
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-telemetry-model-iso" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentActivity: () => "idle",
+        agentBackendId: () => "claude",
+        agentCurrentModel: () => hostModel,
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [],
+      } as never),
+      getLocalClones: () => ({
+        hasWorkingClones: () => false,
+        workingCloneAgentIds: () => [],
+        loadedCloneAgentIds: () => ["bot-1"],
+        listCloneSnapshots: () => [],
+        activeBackendId: () => "codex-cli",
+        activeModel: () => "gpt-5.4",
+      } as never),
+      getChannel: () => null,
+      getRouter: () => null,
+    });
+
+    // Problem A: host on default model (agentCurrentModel === null) with live codex-cli(gpt-5.4) clone
+    // -> host token usage MUST stay (claude, null), never (claude, gpt-5.4)!
+    telemetry.recordTokenUsage({
+      agentId: "bot-1",
+      backendId: "claude",
+      usage: { input: 200, output: 50, cache: 0 },
+    });
+    // Problem B: host switches to named model, same-backend --backend claude default clone reports explicit model: null
+    // -> MUST record (claude, null), never parent's claude-opus-4-6!
+    hostModel = "claude-opus-4-6";
+    telemetry.recordTokenUsage({
+      agentId: "bot-1",
+      backendId: "claude",
+      model: null,
+      usage: { input: 300, output: 75, cache: 0 },
+    });
+
+    await vi.waitFor(async () => {
+      const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+      const today = win?.snapshots.find((s) => s.day === win.usageDay);
+      expect(today?.breakdowns).toEqual([
+        expect.objectContaining({
+          backendId: "claude",
+          model: null,
+          metrics: expect.objectContaining({ input: 500, output: 125, cache: 0 }),
+        }),
+      ]);
+    });
     await telemetry.sealAndDrain();
   });
 });

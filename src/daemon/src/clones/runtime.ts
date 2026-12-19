@@ -427,7 +427,7 @@ export class LocalCloneRuntime {
   ): { backend: string | null; model: string | null } {
     const isLive = Boolean(entry && !entry.stopping);
     return {
-      backend: (isLive ? entry!.backendId : null) ?? record.override?.backendId ?? record.backendId ?? main.backendId ?? null,
+      backend: (isLive ? entry!.backendId : null) ?? record.override?.backendId ?? main.backendId ?? record.backendId ?? null,
       model: isLive
         ? (entry!.observedModel ?? entry!.configuredModel ?? record.override?.model ?? null)
         : (record.override?.model ?? (!record.override ? (main.model ?? null) : null)),

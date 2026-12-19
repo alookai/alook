@@ -260,7 +260,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
       if (!working) {
         telemetry.syncDailyUsage(clone.agentId);
-        if (clone.backendId && clone.backendId !== managerRef?.agentBackendId(clone.agentId)) {
+        const liveParentBackendId = managerRef?.agentBackendId(clone.agentId) ?? null;
+        const parentBackendId = liveParentBackendId ?? botSync.getBot(clone.agentId)?.runtime ?? null;
+        const refreshedByIdle = emitted ? (liveParentBackendId ?? localClonesRef?.runtime.activeBackendId(clone.agentId) ?? clone.backendId) : null;
+        if (clone.backendId && clone.backendId !== parentBackendId && clone.backendId !== refreshedByIdle) {
           telemetry.refreshMachineQuota(clone.backendId);
         }
       }

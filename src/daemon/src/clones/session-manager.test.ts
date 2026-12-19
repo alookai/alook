@@ -2688,6 +2688,17 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     await expect(r.runtime.createClone("bot-1", "Same backend missing model", { backend: "opencode" })).rejects.toMatchObject({ status: 400, code: "model_required" });
     parentBackendId = "claude";
 
+    // P1-2 Problem B: same-backend default-model override (--backend claude without --model)
+    // emits explicit model: null when token_usage omits model so recordTokenUsage never substitutes parent's named model!
+    const sameDefault = await r.runtime.createClone("bot-1", "Same backend default", { backend: "claude" });
+    const sameDefaultSess = r.sessions.at(-1)!;
+    sameDefaultSess.emit({ type: "token_usage", usage: { input: 111, output: 22, cache: 0 } });
+    expect(r.usageEvents.at(-1)).toMatchObject({
+      cloneHandle: sameDefault.handle,
+      backendId: "claude",
+      model: null,
+    });
+
     // Cross-backend clone establishes session -> onRuntimeSessionEstablished fires & externalSessionId is preserved across hibernate/wake
     const cross = await r.runtime.createClone("bot-1", "Codex audit", { backend: "codex-cli", model: "gpt-5.4" });
     expect(cross).toMatchObject({ backend: "codex-cli", model: "gpt-5.4" });
@@ -2695,8 +2706,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     crossSess1.emit({ type: "session_started", externalSessionId: "sess_codex_keep" });
     expect(established).toContain("codex-cli");
 
-    // Full hibernate -> hibernated snapshot preserves override.model while inheriting clone reports null
+    // Full hibernate -> hibernated snapshot preserves override.model while inheriting clone reports null;
+    // P1-3: hibernated inheriting clone follows updated main.backendId instead of stale record.backendId!
     const inherit = await r.runtime.createClone("bot-1", "Inheriting helper");
+    r.sessions.at(-1)!.emit({ type: "session_started", externalSessionId: "sess_inherit_claude" });
     await r.runtime.hibernateAgentClones("bot-1");
     expect(r.runtime.listCloneSnapshots("bot-1")).toEqual(expect.arrayContaining([
       expect.objectContaining({ handle: cross.handle, model: "gpt-5.4" }),
@@ -2706,6 +2719,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       expect.objectContaining({ handle: cross.handle, backend: "codex-cli", model: "gpt-5.4" }),
       expect.objectContaining({ handle: inherit.handle, backend: "claude", model: "claude-opus-4-6" }),
     ]));
+    parentBackendId = "codex-cli";
+    expect(r.runtime.listActiveClones("bot-1")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ handle: cross.handle, backend: "codex-cli", model: "gpt-5.4" }),
+      expect.objectContaining({ handle: inherit.handle, backend: "codex-cli", model: "claude-opus-4-6" }),
+    ]));
+    parentBackendId = "claude";
 
     // Lazy wake on cross-backend clone MUST pass resumeSessionId ("sess_codex_keep") even though main.backendId is "claude" (runtime-lifecycle.ts:113 fix!)
     const opensBeforeWake = r.openedInputs.length;
