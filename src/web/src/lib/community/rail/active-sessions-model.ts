@@ -7,7 +7,7 @@ import {
   type WorkProjectSummary,
   type WorkThreadSummary,
 } from "@alook/shared"
-import { resolveKnownModelLogoProvider } from "@/lib/community/bots/model-logo-provider"
+import { resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
@@ -86,9 +86,12 @@ export const formatActiveSessionsCount = (total: number): string => {
 }
 
 const resolveModelMeta = (model: string | null | undefined, runtime: string | null | undefined) => ({
-  modelProvider: resolveKnownModelLogoProvider(model, runtime),
+  modelProvider: resolveKnownRuntimeLogoProvider(runtime),
   modelLabel: model?.trim() || (runtime ? runtimeLabel(runtime) : null),
 })
+
+const countWorkingTasks = (tasks: readonly BotCloneSummary[]): number =>
+  tasks.reduce((sum, task) => sum + Number(task.status === "working"), 0)
 
 export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
@@ -105,9 +108,14 @@ export function buildActiveSessionsSnapshot(input: {
     const runtime = input.botRuntimeById.get(bot.id)
     if (!runtime || !runtime.online || runtime.state === "offline") continue
     const isWorking = runtime.state === "working"
-    const tasks = runtime.clones
-      .filter((t) => t.status === "working")
-      .sort((a, b) => (a.workingSince ?? a.createdAt).localeCompare(b.workingSince ?? b.createdAt) || a.id.localeCompare(b.id))
+    const tasks = [...runtime.clones].sort((a, b) => {
+      const aWorking = a.status === "working"
+      const bWorking = b.status === "working"
+      if (aWorking !== bWorking) return Number(bWorking) - Number(aWorking)
+      const aTime = aWorking ? (a.workingSince ?? a.createdAt) : a.createdAt
+      const bTime = bWorking ? (b.workingSince ?? b.createdAt) : b.createdAt
+      return aTime.localeCompare(bTime) || a.id.localeCompare(b.id)
+    })
     if (!isWorking && tasks.length === 0) continue
 
     const profile = input.profilesByUserId.get(bot.id)
@@ -126,7 +134,7 @@ export function buildActiveSessionsSnapshot(input: {
         )?.model
       : undefined
     const activeModel = observedModel ?? bot.modelName ?? null
-    total += tasks.length + Number(isWorking)
+    total += countWorkingTasks(tasks) + Number(isWorking)
     botGroups.push({
       botId: bot.id,
       name: profile?.name?.trim() || "Bot",
@@ -139,11 +147,14 @@ export function buildActiveSessionsSnapshot(input: {
     })
   }
 
-  botGroups.sort((a, b) =>
-    (b.tasks.length + Number(b.isWorking)) - (a.tasks.length + Number(a.isWorking))
-    || Number(b.isWorking) - Number(a.isWorking)
-    || a.name.localeCompare(b.name),
-  )
+  botGroups.sort((a, b) => {
+    const aWorking = countWorkingTasks(a.tasks) + Number(a.isWorking)
+    const bWorking = countWorkingTasks(b.tasks) + Number(b.isWorking)
+    return bWorking - aWorking
+      || b.tasks.length - a.tasks.length
+      || Number(b.isWorking) - Number(a.isWorking)
+      || a.name.localeCompare(b.name)
+  })
 
   const projectNames = new Map(input.workProjects.map((p) => [p.id, p.name]))
   type ProjectThread = ActiveSessionsSnapshot["workbenchGroups"][number]["threads"][number] & { sortKey: string }
@@ -166,6 +177,8 @@ export function buildActiveSessionsSnapshot(input: {
       sortKey: thread.lastMessageAt ?? thread.updatedAt,
     })
   }
+
+  if (total === 0) return EMPTY_ACTIVE_SESSIONS_SNAPSHOT
 
   const workbenchGroups = [...byProject.values()]
     .sort((a, b) => Number(a.ungrouped) - Number(b.ungrouped) || a.projectName.localeCompare(b.projectName))

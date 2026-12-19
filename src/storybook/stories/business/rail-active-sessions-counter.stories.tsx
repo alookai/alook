@@ -53,14 +53,15 @@ async function assertPopoverBotTasksAlignment() {
   const popover = document.querySelector<HTMLElement>(`[data-testid="${tid.serverRailActiveSessionsPopover}"]`)
   const rightAxisEls = [
     popover?.querySelector<HTMLElement>('[data-slot="active-sessions-close"]'),
-    popover?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-toggle"]'),
+    popover?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]'),
+    popover?.querySelector<SVGElement>('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"] svg'),
     popover?.querySelector<HTMLElement>('[data-slot="dm-bot-task-model-icon"]'),
     popover?.querySelector<SVGElement>('[data-slot="dm-bot-task-model-icon"] svg'),
     popover?.querySelector<HTMLElement>('[data-slot="active-sessions-project-count"]'),
     popover?.querySelector<HTMLElement>('[data-slot="active-sessions-thread-row"] [data-slot="active-sessions-model-icon"]'),
     popover?.querySelector<SVGElement>('[data-slot="active-sessions-thread-row"] [data-slot="active-sessions-model-icon"] svg'),
   ].filter((el): el is HTMLElement | SVGElement => Boolean(el))
-  await expect(rightAxisEls.length).toBeGreaterThanOrEqual(6)
+  await expect(rightAxisEls.length).toBeGreaterThanOrEqual(7)
   const centers = rightAxisEls.map((el) => {
     const r = el.getBoundingClientRect()
     return r.left + r.width / 2
@@ -91,7 +92,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           status: "working",
           createdAt: minsAgo(8),
           workingSince: minsAgo(6),
-          model: "gemini-2.5-pro",
+          model: "claude-sonnet-4-6",
         },
         {
           id: "task-9007",
@@ -99,6 +100,13 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           status: "working",
           createdAt: minsAgo(5),
           workingSince: minsAgo(3),
+          model: "claude-opus-4-6",
+        },
+        {
+          id: "task-9120",
+          purpose: "Standby: watch PR #2352 CI checks and codecov patch diff",
+          status: "idle",
+          createdAt: minsAgo(18),
           model: "claude-sonnet-4-6",
         },
       ],
@@ -110,7 +118,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       isWorking: true,
       statusEmoji: null,
       statusText: "Working",
-      modelProvider: "openai",
+      modelProvider: "codex-cli",
       modelLabel: "gpt-5.4",
       tasks: [
         {
@@ -119,7 +127,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           status: "working",
           createdAt: minsAgo(14),
           workingSince: minsAgo(11),
-          model: "claude-opus-4-6",
+          model: "gpt-5.4",
         },
       ],
     },
@@ -130,9 +138,28 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       isWorking: true,
       statusEmoji: null,
       statusText: "Working",
-      modelProvider: "gemini",
-      modelLabel: "gemini-2.5-pro",
+      modelProvider: "agy",
+      modelLabel: "Gemini Neon (High)",
       tasks: [],
+    },
+    {
+      botId: "bot-maia",
+      name: "Maia",
+      avatar: "avatar:beam:Maia",
+      isWorking: false,
+      statusEmoji: null,
+      statusText: "Working",
+      modelProvider: "claude",
+      modelLabel: "claude-sonnet-4-6",
+      tasks: [
+        {
+          id: "task-5104",
+          purpose: "Draft release changelog notes for active sessions popover",
+          status: "idle",
+          createdAt: minsAgo(24),
+          model: "claude-sonnet-4-6",
+        },
+      ],
     },
   ],
   workbenchGroups: [
@@ -149,7 +176,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
         {
           channelId: "wt-perf",
           title: "Trim /c boot JS chunk budget under 47",
-          modelProvider: "openai",
+          modelProvider: "codex-cli",
           modelLabel: "gpt-5.4",
         },
       ],
@@ -161,8 +188,8 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
         {
           channelId: "wt-sdk",
           title: "Stream retry jitter telemetry for worker pool",
-          modelProvider: "gemini",
-          modelLabel: "gemini-2.5-pro",
+          modelProvider: "agy",
+          modelLabel: "Gemini Neon (High)",
         },
       ],
     },

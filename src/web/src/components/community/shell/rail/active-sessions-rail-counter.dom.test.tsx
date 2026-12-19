@@ -303,16 +303,88 @@ describe("active-sessions-model", () => {
       workThreads,
     })
 
-    // RC-3 main-bot +1 preserved: bot-owned-working (1 main + 1 working task = 2) + bot-owned-idle-with-task (1) + 2 running work threads = 5
+    // RC-3 main-bot +1 preserved: bot-owned-working (1 main + 1 working task = 2; idle t2 excluded from total) + bot-owned-idle-with-task (1) + 2 running work threads = 5
     expect(snap.total).toBe(5)
     expect(snap.tier).toBe("charged")
     expect(snap.botGroups.map((g) => g.botId)).toEqual(["bot-owned-working", "bot-owned-idle-with-task"])
     expect(snap.botGroups[0]?.isWorking).toBe(true)
-    expect(snap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["t1"])
+    expect(snap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["t1", "t2"])
     expect(snap.botGroups[1]?.isWorking).toBe(false)
     expect(snap.botGroups[1]?.tasks.map((t) => t.id)).toEqual(["t3"])
     expect(snap.workbenchGroups.map((g) => g.projectName)).toEqual(["alook", "Ideas"])
     expect(snap.workbenchGroups[1]?.threads[0]?.title).toBe("Quick scratch script")
+  })
+
+  it("excludes idle clones from total and hides at total === 0, while surfacing sorted working + idle clones and idle-clone-only bots when total > 0", () => {
+    const idleOnlySnap = buildActiveSessionsSnapshot({
+      ownedBots: [{ id: "bot-maia", isActive: true, runtime: "claude" }],
+      profilesByUserId: new Map([["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }]]),
+      botRuntimeById: new Map([["bot-maia", {
+        botId: "bot-maia",
+        machineId: "m-1",
+        online: true,
+        state: "idle",
+        clones: [makeTask({ id: "idle-only", purpose: "Standby watcher", status: "idle", workingSince: null })],
+      }]]),
+      workProjects: [],
+      workThreads: [],
+    })
+    expect(idleOnlySnap.total).toBe(0)
+    expect(idleOnlySnap.botGroups).toEqual([])
+
+    const mixedSnap = buildActiveSessionsSnapshot({
+      ownedBots: [
+        { id: "bot-maia", isActive: true, runtime: "claude", modelName: "claude-sonnet-4-6" },
+        { id: "bot-zoe", isActive: true, runtime: "agy", modelName: "Gemini Neon (High)" },
+        { id: "bot-alli", isActive: true, runtime: "claude", modelName: "claude-opus-4-6" },
+      ],
+      profilesByUserId: new Map([
+        ["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }],
+        ["bot-zoe", { id: "bot-zoe", name: "Zoe", presence: "online" }],
+        ["bot-alli", { id: "bot-alli", name: "Alli", presence: "online" }],
+      ]),
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+        ["bot-maia", {
+          botId: "bot-maia",
+          machineId: "m-1",
+          online: true,
+          state: "idle",
+          clones: [makeTask({ id: "c-maia-1", purpose: "Draft release notes", status: "idle", createdAt: "2026-12-15T12:05:00.000Z", workingSince: null })],
+        }],
+        ["bot-zoe", {
+          botId: "bot-zoe",
+          machineId: "m-1",
+          online: true,
+          state: "idle",
+          clones: [
+            makeTask({ id: "c-zoe-2", purpose: "Queued audit B", status: "idle", createdAt: "2026-12-15T12:10:00.000Z", workingSince: null }),
+            makeTask({ id: "c-zoe-1", purpose: "Queued audit A", status: "idle", createdAt: "2026-12-15T12:01:00.000Z", workingSince: null }),
+          ],
+        }],
+        ["bot-alli", {
+          botId: "bot-alli",
+          machineId: "m-1",
+          online: true,
+          state: "working",
+          clones: [
+            makeTask({ id: "c-idle-late", purpose: "Standby late", status: "idle", createdAt: "2026-12-15T12:20:00.000Z", workingSince: "2026-12-15T11:00:00.000Z" }),
+            makeTask({ id: "c-work-b", purpose: "Working B", status: "working", createdAt: "2026-12-15T12:12:00.000Z", workingSince: "2026-12-15T12:15:00.000Z" }),
+            makeTask({ id: "c-idle-early", purpose: "Standby early", status: "idle", createdAt: "2026-12-15T12:02:00.000Z", workingSince: null }),
+            makeTask({ id: "c-work-a", purpose: "Working A", status: "working", createdAt: "2026-12-15T12:08:00.000Z", workingSince: null }),
+          ],
+        }],
+      ]),
+      workProjects: [],
+      workThreads: [],
+    })
+
+    // Strictly running-only: Alli main (+1) + c-work-a (+1) + c-work-b (+1) = 3 (5 idle clones excluded)
+    expect(mixedSnap.total).toBe(3)
+    // Active bots first (Alli), then idle-clone-only bots ordered by tasks.length desc (Zoe: 2, Maia: 1)
+    expect(mixedSnap.botGroups.map((g) => g.botId)).toEqual(["bot-alli", "bot-zoe", "bot-maia"])
+    // Working clones sorted by workingSince ?? createdAt first, then idle clones sorted by createdAt
+    expect(mixedSnap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["c-work-a", "c-work-b", "c-idle-early", "c-idle-late"])
+    expect(mixedSnap.botGroups[1]?.tasks.map((t) => t.id)).toEqual(["c-zoe-1", "c-zoe-2"])
   })
 
   it("excludes offline bots with leftover working clones so total stays 0", () => {
@@ -450,6 +522,7 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(popover.querySelector('[data-slot="active-sessions-popover-header"]')).toBeNull()
     expect(popover.querySelectorAll('[data-slot="active-sessions-section-count"]')).toHaveLength(0)
     expect(popover).toHaveTextContent("Alli")
+    expect(popover).toHaveTextContent("2 tasks")
     expect(popover).toHaveTextContent("Build ServerRail active sessions counter")
     expect(popover).toHaveTextContent("Workbench")
     expect(popover).toHaveTextContent("alook")
@@ -457,7 +530,8 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(popover.querySelector('[data-slot="active-sessions-thread-phase"]')).toBeNull()
     expect(popover.textContent?.toLowerCase()).not.toContain("clone")
     expect(popover.textContent?.toLowerCase()).not.toContain("agent")
-    expect(popover.querySelector('[data-slot="bot-working-badge"]')).not.toBeNull()
+    expect(popover.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+    expect(popover.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("2 tasks")
     expect(popover.querySelector('[data-slot="dm-bot-tasks-folder"]')).not.toBeNull()
     expect(popover.querySelector('[data-slot="work-running-bars"]')).not.toBeNull()
     expect(popover.querySelectorAll("a")).toHaveLength(0)
@@ -1127,7 +1201,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/wt-live-1")
   })
 
-  it("resolves bot, parallel task, and Workbench model icons and keeps DmSidebarBotTasksFolder untouched by default", async () => {
+  it("resolves bot, parallel task, and Workbench Agent Runtime icons, aligns right-column slots with isolated collapse toggle, and keeps DmSidebarBotTasksFolder untouched by default", async () => {
     const { DmSidebarBotTasksFolder } = await import("@/components/community/channels/dm/dm-sidebar-bot-tasks")
     const observed = {
       agentId: "bot-observed",
@@ -1135,16 +1209,16 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       machineId: "m1",
       runtimeConfigRevision: 3,
       sessionInstanceId: "sess-1",
-      model: "gemini-2.5-pro",
+      model: "Gemini Neon (High)",
       source: "response" as const,
       observedAt: "2026-12-18T01:00:00.000Z",
     }
-    const staleObserved = { ...observed, agentId: "bot-stale", backendId: "codex-app", model: "grok-4", runtimeConfigRevision: 1 }
+    const staleObserved = { ...observed, agentId: "bot-stale", backendId: "codex-cli", model: "grok-4", runtimeConfigRevision: 1 }
 
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [
         { id: "bot-observed", isActive: true, runtime: "agy", modelName: "claude-opus-4-6", modelObservation: observed, reasoningEffort: "high", machineId: "m1", runtimeConfigRevision: 3 },
-        { id: "bot-stale", isActive: true, runtime: "codex-app", modelName: "gpt-5.4", modelObservation: staleObserved, machineId: "m1", runtimeConfigRevision: 2 },
+        { id: "bot-stale", isActive: true, runtime: "codex-cli", modelName: "gpt-5.4", modelObservation: staleObserved, machineId: "m1", runtimeConfigRevision: 2 },
         { id: "bot-preview", isActive: true, modelName: "   " },
         { id: "bot-unknown", isActive: true, runtime: "unknown-runtime", modelName: null },
       ],
@@ -1156,55 +1230,99 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       ]),
       botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
         ["bot-observed", { botId: "bot-observed", machineId: "m1", online: true, state: "working", clones: [
-          makeTask({ id: "task-explicit", purpose: "Task with own model", status: "working", model: "claude-sonnet-4-6" }),
-          makeTask({ id: "task-unknown-model", purpose: "Task with explicit unrecognized model", status: "working", model: "deepseek-r1" }),
-          makeTask({ id: "task-fallback", purpose: "Task falling back to bot", status: "working", model: null }),
+          makeTask({ id: "task-explicit", purpose: "Task with model name", status: "working", model: "claude-sonnet-4-6" }),
+          makeTask({ id: "task-fallback", purpose: "Task inheriting bot label", status: "working", model: null }),
         ] }],
-        ["bot-stale", { botId: "bot-stale", machineId: "m1", online: true, state: "working", clones: [] }],
+        ["bot-stale", { botId: "bot-stale", machineId: "m1", online: true, state: "working", clones: [
+          makeTask({ id: "task-codex-1", purpose: "Codex sub-task", status: "working", model: "gpt-5.4" }),
+        ] }],
         ["bot-preview", { botId: "bot-preview", machineId: "m1", online: true, state: "working", clones: [] }],
         ["bot-unknown", { botId: "bot-unknown", machineId: "m1", online: true, state: "working", clones: [] }],
       ]),
       workProjects: [makeProject({ id: "p1", name: "alook" })],
       workThreads: [
-        makeThread({ channelId: "wt-openai", title: "Thread GPT", projectId: "p1", status: "running", runtime: "codex-app", model: "gpt-5.4" }),
+        makeThread({ channelId: "wt-codex", title: "Thread Codex", projectId: "p1", status: "running", runtime: "codex-cli", model: "gpt-5.4" }),
+        makeThread({ channelId: "wt-agy", title: "Thread Agy", projectId: "p1", status: "running", runtime: "agy", model: "Gemini Neon (High)" }),
         makeThread({ channelId: "wt-unknown", title: "Thread Unknown", projectId: "p1", status: "running", runtime: "unknown-runtime", model: null }),
       ],
     })
 
     const byBotId = new Map(snap.botGroups.map((g) => [g.botId, g]))
-    expect(byBotId.get("bot-observed")).toMatchObject({ modelProvider: "gemini", modelLabel: "gemini-2.5-pro" })
-    expect(byBotId.get("bot-stale")).toMatchObject({ modelProvider: "openai", modelLabel: "gpt-5.4" })
+    expect(byBotId.get("bot-observed")).toMatchObject({ modelProvider: "agy", modelLabel: "Gemini Neon (High)" })
+    expect(byBotId.get("bot-stale")).toMatchObject({ modelProvider: "codex-cli", modelLabel: "gpt-5.4" })
     expect(byBotId.get("bot-preview")).toMatchObject({ modelProvider: "cursor", modelLabel: "Cursor" })
     expect(byBotId.get("bot-unknown")).toMatchObject({ modelProvider: null, modelLabel: "unknown-runtime" })
     expect(snap.workbenchGroups[0]?.threads).toEqual([
-      { channelId: "wt-openai", title: "Thread GPT", modelProvider: "openai", modelLabel: "gpt-5.4" },
+      { channelId: "wt-agy", title: "Thread Agy", modelProvider: "agy", modelLabel: "Gemini Neon (High)" },
+      { channelId: "wt-codex", title: "Thread Codex", modelProvider: "codex-cli", modelLabel: "gpt-5.4" },
       { channelId: "wt-unknown", title: "Thread Unknown", modelProvider: null, modelLabel: "unknown-runtime" },
     ])
 
-    const { getByTestId, unmount } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
+    const onOpenBot = vi.fn()
+    const { getByTestId, unmount } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen onOpenBot={onOpenBot} />)
     const popover = await waitFor(() => getByTestId(tid.serverRailActiveSessionsPopover))
     await waitFor(() => {
       expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed"))).toBeInTheDocument()
     })
 
-    expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed")).querySelector('[data-slot="active-sessions-model-icon"]')).toHaveAttribute("data-provider", "gemini")
-    expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
+    // Zero Working badge & zero repetitive Main rows
+    expect(popover.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+    expect(popover.querySelector('[data-slot="active-sessions-main-row"]')).toBeNull()
 
+    // Agy bot running Gemini renders AntigravityLogo in right-column w-7 sm:w-6 slot with concrete model tooltip
+    const agyGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-observed"))
+    const agyBotIcon = agyGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')
+    expect(agyBotIcon).toHaveAttribute("data-provider", "agy")
+    expect(agyBotIcon).toHaveAttribute("title", "Gemini Neon (High)")
+    expect(agyBotIcon?.querySelector('svg[data-provider-logo="antigravity"]')).not.toBeNull()
+    expect(agyBotIcon?.className).toContain("w-7")
+    expect(agyBotIcon?.className).toContain("sm:w-6")
+    expect(agyGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("2 tasks")
+
+    // Codex bot with 1 sub-task renders CodexLogo & singular "1 task"
+    const codexGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-stale"))
+    const codexBotIcon = codexGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')
+    expect(codexBotIcon).toHaveAttribute("data-provider", "codex-cli")
+    expect(codexBotIcon?.querySelector('svg[data-provider-logo="codex"]')).not.toBeNull()
+    expect(codexGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("1 task")
+
+    // Bot with 0 sub-tasks omits subline and collapse toggle cleanly
+    const previewGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-preview"))
+    expect(previewGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toBeNull()
+    expect(previewGroup.querySelector('[data-slot="dm-bot-tasks-toggle"]')).toBeNull()
+
+    // Unknown runtime omits icon cleanly
+    const unknownGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-unknown"))
+    expect(unknownGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')).toBeNull()
+
+    // Isolated sibling collapse toggle (non-nested button with mobile 44x44 ::after inset) does NOT trigger onOpenBot
+    const botRowBtn = getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed"))
+    const botToggleBtn = getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-observed"))
+    expect(botRowBtn.contains(botToggleBtn)).toBe(false)
+    expect(botToggleBtn.className).toContain("max-sm:after:-inset-1.5")
+    fireEvent.click(botToggleBtn)
+    expect(onOpenBot).not.toHaveBeenCalled()
+    expect(botToggleBtn).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(botToggleBtn)
+    expect(botToggleBtn).toHaveAttribute("aria-expanded", "true")
+
+    // Sub-tasks inherit parent Agent Runtime logo (agy -> AntigravityLogo) while keeping concrete model tooltip
     const explicitTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-explicit")).querySelector('[data-slot="dm-bot-task-model-icon"]')
-    const unknownTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-unknown-model")).querySelector('[data-slot="dm-bot-task-model-icon"]')
     const fallbackTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-fallback")).querySelector('[data-slot="dm-bot-task-model-icon"]')
-    expect(explicitTaskIcon).toHaveAttribute("data-provider", "claude")
+    expect(explicitTaskIcon).toHaveAttribute("data-provider", "agy")
     expect(explicitTaskIcon).toHaveAttribute("title", "claude-sonnet-4-6")
-    expect(unknownTaskIcon).toBeNull()
-    expect(fallbackTaskIcon).toHaveAttribute("data-provider", "gemini")
-    expect(fallbackTaskIcon).toHaveAttribute("title", "gemini-2.5-pro")
+    expect(fallbackTaskIcon).toHaveAttribute("data-provider", "agy")
+    expect(fallbackTaskIcon).toHaveAttribute("title", "Gemini Neon (High)")
     expect(explicitTaskIcon?.className).toContain("w-7")
     expect(explicitTaskIcon?.className).toContain("sm:w-6")
 
-    const threadIcon = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-openai")).querySelector('[data-slot="active-sessions-model-icon"]')
-    expect(threadIcon).toHaveAttribute("data-provider", "openai")
-    expect(threadIcon?.className).toContain("w-7")
-    expect(threadIcon?.className).toContain("sm:w-6")
+    // Workbench threads render Agent Runtime logos (codex-cli -> CodexLogo, agy -> AntigravityLogo)
+    const codexThreadIcon = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-codex")).querySelector('[data-slot="active-sessions-model-icon"]')
+    expect(codexThreadIcon).toHaveAttribute("data-provider", "codex-cli")
+    expect(codexThreadIcon?.className).toContain("w-7")
+    expect(codexThreadIcon?.className).toContain("sm:w-6")
+    const agyThreadIcon = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-agy")).querySelector('[data-slot="active-sessions-model-icon"]')
+    expect(agyThreadIcon).toHaveAttribute("data-provider", "agy")
     expect(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
 
     const projectCount = popover.querySelector('[data-slot="active-sessions-project-count"]')
@@ -1220,6 +1338,73 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       />,
     )
     expect(dmRender.container.querySelector('[data-slot="dm-bot-task-model-icon"]')).toBeNull()
+  })
+
+  it("renders working clones above idle clones with idle dot + dimmed icon, shows idle-clone-only bots cleanly, and keeps counter strictly running-only", async () => {
+    const snap = buildActiveSessionsSnapshot({
+      ownedBots: [
+        { id: "bot-alli", isActive: true, runtime: "claude", modelName: "claude-opus-4-6" },
+        { id: "bot-maia", isActive: true, runtime: "claude", modelName: "claude-sonnet-4-6" },
+      ],
+      profilesByUserId: new Map([
+        ["bot-alli", { id: "bot-alli", name: "Alli", presence: "online" }],
+        ["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }],
+      ]),
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+        ["bot-alli", {
+          botId: "bot-alli",
+          machineId: "m-1",
+          online: true,
+          state: "working",
+          clones: [
+            makeTask({ id: "t-idle", purpose: "Standby watcher", status: "idle", createdAt: "2026-12-15T12:10:00.000Z", workingSince: null, model: "claude-sonnet-4-6" }),
+            makeTask({ id: "t-work", purpose: "Active build", status: "working", createdAt: "2026-12-15T12:12:00.000Z", workingSince: "2026-12-15T12:12:00.000Z", model: "claude-opus-4-6" }),
+          ],
+        }],
+        ["bot-maia", {
+          botId: "bot-maia",
+          machineId: "m-1",
+          online: true,
+          state: "idle",
+          clones: [
+            makeTask({ id: "t-maia-idle", purpose: "Draft release notes", status: "idle", createdAt: "2026-12-15T12:05:00.000Z", workingSince: null }),
+          ],
+        }],
+      ]),
+      workProjects: [],
+      workThreads: [],
+    })
+
+    const onOpenBot = vi.fn()
+    const { getByTestId } = render(
+      <ActiveSessionsRailCounterView snapshot={snap} initialOpen onOpenBot={onOpenBot} />,
+    )
+
+    // Strictly running-only: Alli main (1) + t-work (1) = 2 (idle clones excluded)
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotGroup("bot-maia"))).toBeInTheDocument()
+    })
+
+    // Alli renders working spinner row above idle dot row with dimmed icon class on idle row only
+    const alliRows = getByTestId(tid.serverRailActiveSessionsBotTasksFolder("bot-alli")).querySelectorAll('[data-slot="dm-bot-tasks-row"]')
+    expect([...alliRows].map((el) => el.getAttribute("data-testid"))).toEqual([
+      tid.serverRailActiveSessionsBotTasksRow("t-work"),
+      tid.serverRailActiveSessionsBotTasksRow("t-idle"),
+    ])
+    const workRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-work"))
+    const idleRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-idle"))
+    expect(workRow.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(idleRow.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
+    expect(workRow.querySelector('[data-slot="dm-bot-task-model-icon"]')?.className).not.toContain("modelIconIdle")
+    expect(idleRow.querySelector('[data-slot="dm-bot-task-model-icon"]')?.className).toContain("modelIconIdle")
+
+    // Idle-clone-only bot Maia renders 1 task subline, toggle, icon, idle row, and opens Bot DM on row click
+    const maiaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-maia"))
+    expect(maiaGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("1 task")
+    expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-maia-idle")).querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-maia")))
+    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-maia")
   })
 
   it("keeps 0 /api/work/threads cold-boot requests while closed, hydrates Workbench model icons lazily on live open, and skips fetch when already cached", async () => {
@@ -1247,7 +1432,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       expect(mocks.apiFetchSpy).toHaveBeenCalledWith("/api/work/threads?includeArchived=1", expect.anything())
       expect(
         cold.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-cold")).querySelector('[data-slot="active-sessions-model-icon"]'),
-      ).toHaveAttribute("data-provider", "openai")
+      ).toHaveAttribute("data-provider", "codex-app")
     })
     cold.unmount()
 

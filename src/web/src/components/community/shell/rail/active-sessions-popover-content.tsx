@@ -6,7 +6,6 @@ import { ChevronRight, X } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { DmSidebarBotTasksFolder } from "@/components/community/channels/dm/dm-sidebar-bot-tasks"
-import { BotWorkingBadgeView } from "@/components/community/social/bot-working-badge"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
@@ -36,7 +35,7 @@ const SectionHeading = ({ title, showClose, onClose }: { title: string; showClos
   </div>
 )
 
-function SessionModelIcon({ provider, label, trailing = false }: { provider?: string | null; label?: string | null; trailing?: boolean }) {
+function SessionModelIcon({ provider, label }: { provider?: string | null; label?: string | null }) {
   if (!provider) return null
   return (
     <span
@@ -44,10 +43,7 @@ function SessionModelIcon({ provider, label, trailing = false }: { provider?: st
       data-provider={provider}
       title={label ?? undefined}
       aria-hidden="true"
-      className={cn(
-        "inline-grid h-4 shrink-0 place-items-center text-foreground/75",
-        trailing ? "w-7 sm:w-6" : "w-4",
-      )}
+      className="inline-grid h-4 w-7 shrink-0 place-items-center text-foreground/75 sm:w-6"
     >
       <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
     </span>
@@ -79,57 +75,47 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                   const folderId = tid.serverRailActiveSessionsBotTasksFolder(group.botId)
                   return (
                     <li key={group.botId} data-testid={tid.serverRailActiveSessionsBotGroup(group.botId)} className="flex min-w-0 flex-col">
-                      <div className="group/dm-row relative flex w-full items-center">
-                        <button type="button" data-slot="active-sessions-bot-row" data-testid={tid.serverRailActiveSessionsBotRow(group.botId)} onClick={() => openBot(group.botId)} className="flex w-full cursor-pointer items-center rounded-lg px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-                          <span data-slot="active-sessions-bot-avatar" className="inline-flex shrink-0">
-                            <Avatar label={group.avatar || group.name} seed={group.botId} size={32} presence="online" ringColor="var(--tn-paper-raised,var(--popover))" />
-                          </span>
-                          <div className="ml-3 min-w-0 flex-1 text-left">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</span>
-                              <SessionModelIcon provider={group.modelProvider} label={group.modelLabel} />
+                      <div
+                        data-slot="active-sessions-bot-row"
+                        className="group/dm-row relative flex w-full items-center rounded-lg px-2 py-2 transition-colors duration-150"
+                      >
+                        <button
+                          type="button"
+                          data-testid={tid.serverRailActiveSessionsBotRow(group.botId)}
+                          aria-label={`Open ${group.name}`}
+                          onClick={() => openBot(group.botId)}
+                          className="absolute inset-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        />
+                        <span data-slot="active-sessions-bot-avatar" className="pointer-events-none relative z-10 inline-flex shrink-0">
+                          <Avatar label={group.avatar || group.name} seed={group.botId} size={32} presence="online" ringColor="var(--tn-paper-raised,var(--popover))" />
+                        </span>
+                        <div className="pointer-events-none relative z-10 ml-3 min-w-0 flex-1 text-left">
+                          <div className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</div>
+                          {hasTasks && (
+                            <div data-slot="active-sessions-bot-task-count" className="mt-0.5 truncate text-xs leading-tight text-muted-foreground tabular-nums">
+                              {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
                             </div>
-                            {group.isWorking ? (
-                              <div className="mt-0.5 flex items-center text-xs leading-tight">
-                                <BotWorkingBadgeView
-                                  botId={group.botId}
-                                  authorName={group.name}
-                                  isWorking
-                                  statusEmoji={group.statusEmoji}
-                                  statusLabel={group.statusText}
-                                  tasks={group.tasks}
-                                  ownedByViewer
-                                  interactive={false}
-                                  compact
-                                  className="max-w-full"
-                                />
-                              </div>
-                            ) : (
-                              <div className="mt-0.5 truncate text-xs leading-tight text-muted-foreground">
-                                {group.tasks.length} {group.tasks.length === 1 ? "active task" : "active tasks"}
-                              </div>
-                            )}
-                          </div>
-                          {hasTasks && <span aria-hidden="true" className="ml-3 inline-flex size-7 shrink-0 sm:size-6" />}
-                        </button>
-                        {hasTasks && (
-                          <span className="pointer-events-none absolute inset-y-0 right-2 z-10 flex items-center">
+                          )}
+                        </div>
+                        <span className="pointer-events-none relative z-10 ml-2 flex shrink-0 items-center gap-1.5 sm:gap-1">
+                          {hasTasks && (
                             <IconButton
                               type="button"
                               variant="ghost"
-                              size="icon-sm"
+                              size="icon"
                               data-slot="dm-bot-tasks-toggle"
                               data-testid={tid.serverRailActiveSessionsBotTasksToggle(group.botId)}
-                              tooltip={isExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
+                              tooltip={isExpanded ? "Collapse tasks" : "Expand tasks"}
                               aria-expanded={isExpanded}
                               aria-controls={isExpanded ? folderId : undefined}
-                              className="pointer-events-auto rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
+                              className="pointer-events-auto rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-1.5 sm:size-6"
                               onClick={(e) => { e.stopPropagation(); toggle(key) }}
                             >
                               <ChevronRight className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isExpanded && "rotate-90")} />
                             </IconButton>
-                          </span>
-                        )}
+                          )}
+                          <SessionModelIcon provider={group.modelProvider} label={group.modelLabel} />
+                        </span>
                       </div>
                       {hasTasks && (
                         <DmSidebarBotTasksFolder
@@ -187,7 +173,7 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                               <WorkRunningBars size="sm" align="center" />
                             </span>
                             <span title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</span>
-                            <SessionModelIcon provider={thread.modelProvider} label={thread.modelLabel} trailing />
+                            <SessionModelIcon provider={thread.modelProvider} label={thread.modelLabel} />
                           </button>
                         </div>
                       ))}

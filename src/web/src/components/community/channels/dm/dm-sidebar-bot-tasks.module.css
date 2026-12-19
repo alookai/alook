@@ -75,6 +75,10 @@
   color: color-mix(in oklab, var(--foreground) 75%, transparent);
 }
 
+.modelIconIdle {
+  opacity: 0.5;
+}
+
 .showMore {
   align-self: flex-start;
   margin-top: 2px;

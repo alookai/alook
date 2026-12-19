@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   hasKnownProviderLogo,
   modelLogoProvider,
-  resolveKnownModelLogoProvider,
+  resolveKnownRuntimeLogoProvider,
 } from "./model-logo-provider"
 
 describe("model-logo-provider", () => {
@@ -31,7 +31,7 @@ describe("model-logo-provider", () => {
     expect(modelLogoProvider(null, "agy")).toBe("agy")
   })
 
-  it("normalizes backendId case/whitespace and omits unknown/empty providers cleanly", () => {
+  it("resolves known runtime provider logos case-insensitively and omits unknown/empty runtimes cleanly", () => {
     expect(hasKnownProviderLogo("claude")).toBe(true)
     expect(hasKnownProviderLogo("codex-app")).toBe(true)
     expect(hasKnownProviderLogo("agy")).toBe(true)
@@ -39,13 +39,15 @@ describe("model-logo-provider", () => {
     expect(hasKnownProviderLogo(null)).toBe(false)
     expect(hasKnownProviderLogo(undefined)).toBe(false)
 
-    expect(resolveKnownModelLogoProvider("claude-sonnet-4-6", null)).toBe("claude")
-    expect(resolveKnownModelLogoProvider(null, "Claude")).toBe("claude")
-    expect(resolveKnownModelLogoProvider(null, "AGY")).toBe("agy")
-    expect(resolveKnownModelLogoProvider(null, " OpenAI ")).toBe("openai")
-    expect(resolveKnownModelLogoProvider("o365-custom", "unknown-runtime")).toBeNull()
-    expect(resolveKnownModelLogoProvider("deepseek-r1", null)).toBeNull()
-    expect(resolveKnownModelLogoProvider(null, "")).toBeNull()
-    expect(resolveKnownModelLogoProvider(undefined, undefined)).toBeNull()
+    expect(resolveKnownRuntimeLogoProvider("agy")).toBe("agy")
+    expect(resolveKnownRuntimeLogoProvider("AGY")).toBe("agy")
+    expect(resolveKnownRuntimeLogoProvider("codex-cli")).toBe("codex-cli")
+    expect(resolveKnownRuntimeLogoProvider(" Claude ")).toBe("claude")
+    expect(resolveKnownRuntimeLogoProvider(" OpenAI ")).toBe("openai")
+    expect(resolveKnownRuntimeLogoProvider("unknown-runtime")).toBeNull()
+    expect(resolveKnownRuntimeLogoProvider("")).toBeNull()
+    expect(resolveKnownRuntimeLogoProvider("   ")).toBeNull()
+    expect(resolveKnownRuntimeLogoProvider(null)).toBeNull()
+    expect(resolveKnownRuntimeLogoProvider(undefined)).toBeNull()
   })
 })

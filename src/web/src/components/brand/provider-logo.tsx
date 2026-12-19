@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef } from "react";
+import { useId, type ComponentPropsWithoutRef } from "react";
 import { Monitor } from "lucide-react";
 
 type LogoProps = { className: string; monochrome: boolean };
@@ -107,14 +107,15 @@ function CursorLogo({ className }: { className: string }) {
 }
 
 function GeminiLogo({ className, monochrome }: LogoProps) {
+  const gradientId = useId();
   return (
-    <svg viewBox="0 0 24 24" fill="none" className={className}>
+    <svg viewBox="0 0 24 24" fill="none" className={className} data-provider-logo="gemini" aria-hidden="true">
       <path
         d="M12 24C12 18.2 12 15.5 10.1 13.9C8.5 12 5.8 12 0 12C5.8 12 8.5 12 10.1 10.1C12 8.5 12 5.8 12 0C12 5.8 12 8.5 13.9 10.1C15.5 12 18.2 12 24 12C18.2 12 15.5 12 13.9 13.9C12 15.5 12 18.2 12 24Z"
-        fill={monochrome ? "currentColor" : "url(#gemini-gradient)"}
+        fill={monochrome ? "currentColor" : `url(#${gradientId})`}
       />
       <defs>
-        <linearGradient id="gemini-gradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradientId} x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
           <stop stopColor="#4285F4" />
           <stop offset="1" stopColor="#886FBF" />
         </linearGradient>
