@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   readBuiltinProviderQuota,
   supportsBuiltinQuotaPolling,
@@ -33,6 +35,8 @@ import type { CreateDaemonOptions } from "./daemon-types.js";
 export interface DaemonTelemetryDeps {
   opts: Pick<CreateDaemonOptions, "providerQuotaReader" | "sessionFactory" | "runtimeReport" | "activityReassertMs">;
   workingDirectoryBase: string;
+  telemetryDir?: string;
+  legacyTelemetryDir?: string;
   log: Logger;
   isStopping: () => boolean;
   getManager: () => AgentProcessManager | null;
@@ -86,10 +90,49 @@ export interface DaemonTelemetryController {
   sealAndDrain: () => Promise<void>;
 }
 
+const SAFE_BOT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function hasLocalBotState(dir: string, botId: string): boolean {
+  return SAFE_BOT_ID_RE.test(botId)
+    && (
+      existsSync(join(dir, botId, "pii"))
+      || existsSync(join(dir, "vouchers", botId))
+      || existsSync(join(dir, "local-clones", `${botId}.clones.json`))
+      || existsSync(join(dir, "local-clones", `${botId}.jsonl`))
+    );
+}
+
+function hasLocalWorkThreadState(dir: string): boolean {
+  return existsSync(join(dir, "work_threads", "pii"))
+    || existsSync(join(dir, "vouchers-work-threads"));
+}
+
 export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetryController {
   const { opts, log } = deps;
-  const dailyTokenUsage = new DailyTokenUsageStore(deps.workingDirectoryBase);
-  const workThreadDailyUsage = new WorkThreadDailyUsageStore(deps.workingDirectoryBase);
+  const telemetryDir = deps.telemetryDir ?? deps.workingDirectoryBase;
+  const dailyTokenUsage = new DailyTokenUsageStore(
+    telemetryDir,
+    undefined,
+    undefined,
+    undefined,
+    deps.legacyTelemetryDir
+      ? {
+        legacyDir: deps.legacyTelemetryDir,
+        includeLegacyBot: (botId) => hasLocalBotState(telemetryDir, botId),
+      }
+      : undefined,
+  );
+  const workThreadDailyUsage = new WorkThreadDailyUsageStore(
+    telemetryDir,
+    undefined,
+    undefined,
+    deps.legacyTelemetryDir
+      ? {
+        legacyDir: deps.legacyTelemetryDir,
+        includeLegacy: () => hasLocalWorkThreadState(telemetryDir),
+      }
+      : undefined,
+  );
   const activeWorkThreads = new Set<string>();
   let lastSentWorkThreadUsageFingerprint: string | null = null;
   let workThreadUsageDirty = false;

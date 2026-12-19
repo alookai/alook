@@ -1,5 +1,5 @@
 import { homedir } from "os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -84,9 +84,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let workThreadsRef: WorkThreadManager | null = null;
   let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
 
+  const telemetryDir = opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase;
+  const legacyTelemetryDir = resolve(telemetryDir) !== resolve(workingDirectoryBase)
+    ? workingDirectoryBase
+    : undefined;
+
   const telemetry = createDaemonTelemetry({
     opts,
     workingDirectoryBase,
+    telemetryDir,
+    legacyTelemetryDir,
     log,
     isStopping: () => stopping,
     getManager: () => managerRef,

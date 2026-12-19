@@ -5622,4 +5622,132 @@ describe("createDaemon — follow hydration", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("isolates per-daemonDir telemetry so a 0-bot sibling reconnect after midnight never wipes another machine's usage", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const root = mkdtempSync(join(tmpdir(), "daemon-telemetry-isolation-"));
+    const machineADir = join(root, "daemons", "machine-a");
+    const machineBDir = join(root, "daemons", "machine-b");
+    mkdirSync(join(root, "bot_1"), { recursive: true });
+    mkdirSync(machineADir, { recursive: true });
+    mkdirSync(machineBDir, { recursive: true });
+
+    const socketsA: FakeSocket[] = [];
+    const socketsB: FakeSocket[] = [];
+    const socketsA2: FakeSocket[] = [];
+    const sessionsA: DaemonFakeSession[] = [];
+    let daemonA: RunningDaemon | null = null;
+    let daemonB: RunningDaemon | null = null;
+    let daemonA2: RunningDaemon | null = null;
+
+    stubDaemonFetch({
+      runnerKey: "runner_test",
+      bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }],
+    });
+
+    try {
+      vi.setSystemTime(new Date("2026-10-01T12:00:00.000Z"));
+      daemonA = await makeTestDaemon(socketsA, {
+        machineKey: "cmk_machine_a",
+        workingDirectoryBase: root,
+        daemonDir: machineADir,
+        serverUrl: "http://server.invalid",
+        runtimeReport: [{ id: "claude", status: "healthy" }],
+        driverFor: () => fullFakeDriver("claude"),
+        sessionFactory: capturingSessionFactory(sessionsA),
+      });
+      socketsA[0]!.emit("open");
+      socketsA[0]!.emit("message", makeWakeFrame("bot_1", {
+        launchId: "launch_d_minus_31",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+      }, "claude"));
+      await vi.waitFor(() => expect(sessionsA).toHaveLength(1));
+      await sessionsA[0]!.fire("agent_event", {
+        type: "token_usage",
+        source: "claude_d_minus_31",
+        usage: { input: 100, output: 10, cache: 5 },
+      });
+      await sessionsA[0]!.fire("runtime_event", { kind: "turn_end", sessionId: "test-session" });
+      await vi.waitFor(() => expect(
+        (socketsA[0]!.frames() as any[]).some((f) => f.type === "agent_activity" && f.state === "idle"),
+      ).toBe(true));
+
+      vi.setSystemTime(new Date("2026-11-01T12:00:00.000Z"));
+      await sessionsA[0]!.fire("agent_event", {
+        type: "token_usage",
+        source: "claude_day_d",
+        usage: { input: 200, output: 20, cache: 10 },
+      });
+      await vi.waitFor(() => expect(
+        (socketsA[0]!.frames() as any[]).some((f) =>
+          f.type === "agent_activity"
+          && f.dailyUsage?.some((s: any) => s.day === "2026-11-01" && s.metrics.input === 200)),
+      ).toBe(true));
+
+      daemonB = await makeTestDaemon(socketsB, {
+        machineKey: "cmk_machine_b",
+        workingDirectoryBase: root,
+        daemonDir: machineBDir,
+        serverUrl: "http://server.invalid",
+        runtimeReport: [{ id: "claude", status: "healthy" }],
+      });
+      socketsB[0]!.emit("open");
+      await vi.waitFor(() => expect(
+        (socketsB[0]!.frames() as any[]).some((f) => f.type === "ready"),
+      ).toBe(true));
+
+      vi.setSystemTime(new Date("2026-11-02T12:00:00.000Z"));
+      await sessionsA[0]!.fire("agent_event", {
+        type: "token_usage",
+        source: "claude_day_d1",
+        usage: { input: 300, output: 30, cache: 15 },
+      });
+      await vi.waitFor(() => expect(
+        (socketsA[0]!.frames() as any[]).some((f) =>
+          f.type === "agent_activity"
+          && f.dailyUsage?.some((s: any) => s.day === "2026-11-02" && s.metrics.input === 300)),
+      ).toBe(true));
+
+      vi.setSystemTime(new Date("2026-11-03T01:00:00.000Z"));
+      socketsB[0]!.emit("close");
+      await vi.waitFor(() => expect(socketsB.length).toBeGreaterThanOrEqual(2));
+      socketsB[1]!.emit("open");
+      await vi.waitFor(() => expect(
+        (socketsB[1]!.frames() as any[]).some((f) => f.type === "ready"),
+      ).toBe(true));
+
+      await daemonA.stop();
+      daemonA = null;
+
+      daemonA2 = await makeTestDaemon(socketsA2, {
+        machineKey: "cmk_machine_a",
+        workingDirectoryBase: root,
+        daemonDir: machineADir,
+        serverUrl: "http://server.invalid",
+        runtimeReport: [{ id: "claude", status: "healthy" }],
+      });
+      socketsA2[0]!.emit("open");
+      await vi.waitFor(() => expect(
+        (socketsA2[0]!.frames() as any[]).some((f) => f.type === "agent_activity" && f.agentId === "bot_1"),
+      ).toBe(true));
+
+      const botActivity = (socketsA2[0]!.frames() as any[]).find((f) => f.type === "agent_activity" && f.agentId === "bot_1");
+      expect(botActivity?.dailyUsage).toEqual(expect.arrayContaining([
+        expect.objectContaining({ day: "2026-11-01", metrics: { input: 200, output: 20, cache: 10 } }),
+        expect.objectContaining({ day: "2026-11-02", metrics: { input: 300, output: 30, cache: 15 } }),
+      ]));
+
+      const activityBFrames = [...socketsB[0]!.frames(), ...socketsB[1]!.frames()].filter((f: any) => f.type === "agent_activity");
+      expect(activityBFrames).toEqual([]);
+      expect(existsSync(join(machineADir, ".telemetry", "daily-token-usage.json"))).toBe(true);
+      expect(existsSync(join(machineBDir, ".telemetry", "daily-token-usage.json"))).toBe(false);
+      expect(existsSync(join(root, ".telemetry", "daily-token-usage.json"))).toBe(false);
+    } finally {
+      await daemonA?.stop();
+      await daemonB?.stop();
+      await daemonA2?.stop();
+      vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -940,7 +940,7 @@ describe("createDaemon — merge local clones working status and token usage int
 
   it("aggregates clone token usage with model attribution, identity dedup, and terminal delete/shutdown draining into parent bot", async () => {
     const env = await setupManualCloneDaemon();
-    const { parentSession, parentApi, activityFrames, createClone, deleteClone, workdirs, daemon } = env;
+    const { parentSession, parentApi, activityFrames, createClone, deleteClone, tmpDir, daemon } = env;
 
     // Parent emits token usage during its own turn with shared identity source + index 0
     const occurredAt = new Date().toISOString();
@@ -1059,7 +1059,7 @@ describe("createDaemon — merge local clones working status and token usage int
     await daemon.stop();
 
     const usageFile = JSON.parse(
-      fs.readFileSync(path.join(workdirs, ".telemetry", "daily-token-usage.json"), "utf8"),
+      fs.readFileSync(path.join(tmpDir, "state", ".telemetry", "daily-token-usage.json"), "utf8"),
     ) as { bots: Record<string, Array<{ metrics: { input: number; output: number; cache: number } }>> };
     expect(usageFile.bots["bot-parent"]?.at(-1)?.metrics).toMatchObject({
       input: 403,
