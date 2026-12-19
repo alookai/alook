@@ -166,7 +166,11 @@ describe("standalone interactive second screen", () => {
         expect(card).not.toBeNull()
         expect(card?.getAttribute("href")).toBe(`/changelog#${entry.version}`)
         expect(card?.textContent).toContain(entry.version)
-        expect(card?.textContent).toContain(`+${entry.highlights.length - 1} more`)
+        if (entry.highlights.length > 1) {
+          expect(card?.textContent).toContain(`+${entry.highlights.length - 1} more`)
+        } else {
+          expect(card?.textContent).not.toContain("+0 more")
+        }
         expect(card?.textContent).not.toMatch(/\([^)]*$/)
       }
       const exploreMore = releaseSection!.querySelector('a[data-testid="landing-release-explore-more"]')
