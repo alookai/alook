@@ -11,6 +11,7 @@ import {
   LocalCloneRuntime,
   adaptDaemonSessionForClone,
   type CloneActivityChangeEvent,
+  type CloneMachineRuntimeReader,
   type CloneManagedSession,
   type CloneSessionEvent,
   type CloneTokenUsageEvent,
@@ -125,6 +126,7 @@ interface TestCloneRuntimeOptions {
   stateDir?: string;
   mainDir?: string;
   broker?: CredentialBroker;
+  machineService?: CloneMachineRuntimeReader;
   voucherDir?: string;
   storeOptions?: LocalCloneRuntimeOptions["storeOptions"];
   sendRetryBaseMs?: number;
@@ -142,6 +144,8 @@ interface TestCloneRuntimeOptions {
   onSession?: (session: FakeCloneSession, input: OpenCloneSessionInput) => void | Promise<void>;
   openSession?: LocalCloneRuntimeOptions["openSession"];
   deliverToMain?: LocalCloneRuntimeOptions["deliverToMain"];
+  onRuntimeSpawnFailed?: LocalCloneRuntimeOptions["onRuntimeSpawnFailed"];
+  onRuntimeSessionEstablished?: LocalCloneRuntimeOptions["onRuntimeSessionEstablished"];
   onError?: LocalCloneRuntimeOptions["onError"];
 }
 
@@ -162,6 +166,7 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
   const runtime = new LocalCloneRuntime({
     stateDir,
     broker,
+    machineService: opts.machineService,
     storeOptions: opts.storeOptions,
     sendRetryBaseMs: opts.sendRetryBaseMs,
     maxConsecutiveSendFailures: opts.maxConsecutiveSendFailures,
@@ -171,6 +176,8 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
     stuckTurnTimeoutMs: opts.stuckTurnTimeoutMs,
     softDeleteTtlMs: opts.softDeleteTtlMs,
     softDeleteGcIntervalMs: opts.softDeleteGcIntervalMs,
+    onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
+    onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
     onError: opts.onError,
     resolveMainAgent: opts.resolveMainAgent ?? (() => ({
       handle: "Elwira#8700",
@@ -2605,5 +2612,185 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("validates cross-agent create/recover overrides, preserves override across stale resume & cross-backend hibernation, and skips pinned in-flight clones on selective model_switch (P0-2/P1-2/P1-3)", async () => {
+    const mainDir = makeTmpDir("alook-clones-xagent-main-");
+    const runtimes = new Map<string, { id: string; status: "healthy" | "unhealthy"; lastError?: string }>([
+      ["claude", { id: "claude", status: "healthy" }],
+      ["codex-cli", { id: "codex-cli", status: "healthy" }],
+      ["codex", { id: "codex", status: "healthy" }],
+      ["antigravity", { id: "antigravity", status: "healthy" }],
+      ["opencode", { id: "opencode", status: "healthy" }],
+      ["agy", { id: "agy", status: "unhealthy", lastError: "ENOENT" }],
+    ]);
+    const machineService: CloneMachineRuntimeReader = {
+      getRuntime: (id) => runtimes.get(id),
+      listRuntimes: () => [...runtimes.values()],
+    };
+    const spawnFailures: Array<[string, string]> = [];
+    const established: string[] = [];
+    const pinOpenGate = createGate();
+    let blockPinnedOpen = false;
+    let parentBackendId = "claude";
+
+    const r = createTestCloneRuntime({
+      mainDir,
+      machineService,
+      idleTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      maxLifetimeMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        backendId: parentBackendId,
+        model: "claude-opus-4-6",
+        workingDirectory: mainDir,
+      }),
+      onSession: async (session, input) => {
+        const effBackend = (input.clone.override?.backendId ?? parentBackendId) as CloneManagedSession["backendId"];
+        session.backendId = effBackend;
+        session.configuredModel = input.clone.override ? (input.clone.override.model ?? null) : "claude-opus-4-6";
+        if (blockPinnedOpen && input.clone.override?.backendId === "codex-cli") {
+          await pinOpenGate.promise;
+        }
+      },
+      onRuntimeSpawnFailed: (id, reason) => { spawnFailures.push([id, reason]); },
+      onRuntimeSessionEstablished: (id) => { established.push(id); },
+    });
+
+    // Validation failures allocate 0 handles
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "" })).rejects.toMatchObject({ status: 400, code: "invalid_backend" });
+    await expect(r.runtime.createClone("bot-1", "x", { model: "  " })).rejects.toMatchObject({ status: 400, code: "invalid_model" });
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "codex" })).rejects.toMatchObject({
+      status: 400, code: "backend_not_available", details: { availableBackends: ["claude", "codex-cli", "opencode"] },
+    });
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "antigravity" })).rejects.toMatchObject({ status: 400, code: "backend_not_available" });
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "unknown-x" })).rejects.toMatchObject({ status: 400, code: "backend_not_available" });
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "agy" })).rejects.toMatchObject({
+      status: 409, code: "backend_unhealthy", details: { lastError: "ENOENT", availableBackends: ["claude", "codex-cli", "opencode"] },
+    });
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "opencode" })).rejects.toMatchObject({ status: 400, code: "model_required" });
+    for (const badModel of ["--danger", "opus&calc.exe", "%COMSPEC%", "has space", "a".repeat(101)]) {
+      await expect(r.runtime.createClone("bot-1", "x", { model: badModel }), badModel).rejects.toMatchObject({ status: 400, code: "invalid_model" });
+    }
+    expect(r.runtime.store.listClones("bot-1")).toEqual([]);
+
+    // P1-2: --model only pins parentBackendId; --backend opencode with parentBackendId==="opencode" still requires --model
+    const modelOnly = await r.runtime.createClone("bot-1", "Model pinned", { model: "claude-sonnet-4-6" });
+    expect(modelOnly).toMatchObject({ backend: "claude", model: "claude-sonnet-4-6" });
+    expect(r.runtime.store.getClone("bot-1", modelOnly.handle)?.override).toEqual({ backendId: "claude", model: "claude-sonnet-4-6" });
+
+    parentBackendId = "opencode";
+    await expect(r.runtime.createClone("bot-1", "Same backend missing model", { backend: "opencode" })).rejects.toMatchObject({ status: 400, code: "model_required" });
+    parentBackendId = "claude";
+
+    // Cross-backend clone establishes session -> onRuntimeSessionEstablished fires & externalSessionId is preserved across hibernate/wake
+    const cross = await r.runtime.createClone("bot-1", "Codex audit", { backend: "codex-cli", model: "gpt-5.4" });
+    expect(cross).toMatchObject({ backend: "codex-cli", model: "gpt-5.4" });
+    const crossSess1 = r.sessions.at(-1)!;
+    crossSess1.emit({ type: "session_started", externalSessionId: "sess_codex_keep" });
+    expect(established).toContain("codex-cli");
+
+    // Full hibernate -> hibernated snapshot preserves override.model while inheriting clone reports null
+    const inherit = await r.runtime.createClone("bot-1", "Inheriting helper");
+    await r.runtime.hibernateAgentClones("bot-1");
+    expect(r.runtime.listCloneSnapshots("bot-1")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ handle: cross.handle, model: "gpt-5.4" }),
+      expect.objectContaining({ handle: inherit.handle, model: null }),
+    ]));
+    expect(r.runtime.listActiveClones("bot-1")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ handle: cross.handle, backend: "codex-cli", model: "gpt-5.4" }),
+      expect.objectContaining({ handle: inherit.handle, backend: "claude", model: "claude-opus-4-6" }),
+    ]));
+
+    // Lazy wake on cross-backend clone MUST pass resumeSessionId ("sess_codex_keep") even though main.backendId is "claude" (runtime-lifecycle.ts:113 fix!)
+    const opensBeforeWake = r.openedInputs.length;
+    r.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cross.handle} resume please` });
+    await vi.waitFor(() => expect(r.openedInputs.length).toBe(opensBeforeWake + 1));
+    const crossSess2 = r.sessions.at(-1)!;
+    await vi.waitFor(() => expect(crossSess2.sent.length).toBe(1));
+    expect(r.openedInputs.at(-1)?.resumeSessionId).toBe("sess_codex_keep");
+
+    // Stale-resume failure emits onRuntimeSpawnFailed when coded, clears externalSessionId, and preserves override on retry!
+    crossSess2.emit({ type: "session_closed", reason: "stale", code: "reset_required" });
+    await vi.waitFor(() => expect(r.openedInputs.length).toBe(opensBeforeWake + 2));
+    const crossSess3 = r.sessions.at(-1)!;
+    await vi.waitFor(() => expect(crossSess3.sent.length).toBe(1));
+    expect(r.openedInputs.at(-1)?.resumeSessionId).toBeUndefined();
+    expect(r.openedInputs.at(-1)?.clone.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
+    expect(spawnFailures).toContainEqual(["codex-cli", "reset_required"]);
+    crossSess3.emit({ type: "session_started", externalSessionId: "sess_codex_fresh" });
+    crossSess3.emit({ type: "turn_started" });
+    crossSess3.emit({ type: "turn_completed" });
+
+    // P0-2 regression: selective model_switch hibernation MUST NOT cancel an in-flight launching pinned clone
+    // while hibernating inheriting clones!
+    await r.runtime.hibernateAgentClones("bot-1");
+    // Wake inheriting clone so it's live
+    r.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${inherit.handle} start inherit` });
+    await vi.waitFor(() => expect(r.sessions.at(-1)?.backendId).toBe("claude"));
+    const inheritLiveSess = r.sessions.at(-1)!;
+    inheritLiveSess.emit({ type: "turn_started" });
+    inheritLiveSess.emit({ type: "turn_completed" });
+
+    // Start waking pinned cross-backend clone and block it mid-open
+    blockPinnedOpen = true;
+    r.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cross.handle} work during parent model switch` });
+    await vi.waitFor(() => expect(r.openedInputs.at(-1)?.clone.handle).toBe(cross.handle));
+    const sessionsBeforeSwitch = r.sessions.length;
+
+    // Trigger selective model_switch hibernation while pinned clone is inFlight!
+    await r.runtime.hibernateAgentClones("bot-1", { skipPinned: true });
+    expect(inheritLiveSess.closed).toBe(true);
+
+    // Release pinned open gate -> pinned clone MUST complete launch and NOT be cancelled!
+    blockPinnedOpen = false;
+    pinOpenGate.release();
+    await vi.waitFor(() => expect(r.sessions.length).toBe(sessionsBeforeSwitch + 1));
+    const pinnedLiveSess = r.sessions.at(-1)!;
+    expect(pinnedLiveSess.closed).toBe(false);
+    expect(pinnedLiveSess.backendId).toBe("codex-cli");
+    pinnedLiveSess.emit({ type: "turn_started" });
+    pinnedLiveSess.emit({ type: "turn_completed" });
+
+    // Soft-delete cross-backend clone, mark codex-cli unhealthy -> recoverClone fails closed BEFORE mutating store
+    await r.runtime.deleteClone("bot-1", cross.handle);
+    runtimes.set("codex-cli", { id: "codex-cli", status: "unhealthy", lastError: "EACCES" });
+    expect(() => r.runtime.recoverClone("bot-1", cross.handle)).toThrow(/unhealthy/);
+    // Store was NOT mutated: clone remains in deletedClones
+    expect(r.runtime.store.getClone("bot-1", cross.handle)).toBeNull();
+    expect(r.runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([cross.handle]);
+
+    // Mark codex-cli healthy again -> recoverClone succeeds with preserved backend & model
+    runtimes.set("codex-cli", { id: "codex-cli", status: "healthy" });
+    expect(r.runtime.recoverClone("bot-1", cross.handle)).toMatchObject({
+      recovered: cross.handle, backend: "codex-cli", model: "gpt-5.4",
+    });
+
+    // Fallback validation when machineService is omitted and when host backendId is absent on --model only
+    const rNoMachine = createTestCloneRuntime({
+      mainDir,
+      idleTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      maxLifetimeMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+    });
+    await expect(rNoMachine.runtime.createClone("bot-1", "x", { backend: "codex" })).rejects.toMatchObject({ status: 400, code: "backend_not_available" });
+    await expect(rNoMachine.runtime.createClone("bot-1", "x", { backend: "not-a-backend" })).rejects.toMatchObject({ status: 400, code: "backend_not_available" });
+    await expect(rNoMachine.runtime.createClone("bot-1", "x", { model: "gpt-5.4" })).rejects.toMatchObject({ status: 503, code: "agent_unavailable" });
+    await rNoMachine.runtime.closeAll();
+
+    await r.runtime.closeAll();
   });
 });

@@ -14,6 +14,7 @@ import {
 export interface ActiveCloneEntry {
   agentId: string;
   handle: string;
+  readonly pinned: boolean;
   voucher: string;
   session: CloneManagedSession;
   backendId: BuiltinBackendId | null;
@@ -57,6 +58,8 @@ export interface CloneEventHost {
   terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void>;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
+  onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
 }
 
@@ -176,6 +179,9 @@ export function handleCloneSessionEvent(
 
   switch (event.type) {
     case "session_started": {
+      if (!entry.sessionEstablished && entry.backendId) {
+        host.onRuntimeSessionEstablished?.(entry.backendId);
+      }
       entry.sessionEstablished = true;
       host.store.setCloneExternalSessionId(
         entry.agentId,
@@ -242,6 +248,9 @@ export function handleCloneSessionEvent(
     }
     case "turn_failed": {
       if (!entry.busy) return;
+      if (!entry.sessionEstablished && entry.backendId && typeof event.code === "string") {
+        host.onRuntimeSpawnFailed?.(entry.backendId, event.code);
+      }
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       entry.flushGen += 1;
       const failedBeforeStart = !entry.turnStartedForCurrentSend;
@@ -296,6 +305,9 @@ export function handleCloneSessionEvent(
       return;
     }
     case "session_closed": {
+      if (!entry.sessionEstablished && entry.backendId && typeof event.code === "string") {
+        host.onRuntimeSpawnFailed?.(entry.backendId, event.code);
+      }
       if (
         entry.resumedFromSessionId !== null
         && !entry.sessionEstablished
@@ -387,6 +399,10 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     if (entry.stopping || entry.flushGen !== gen) return;
   } catch (err) {
     if (entry.stopping || entry.flushGen !== gen) return;
+    if (!entry.sessionEstablished && entry.backendId) {
+      const code = (err as { code?: unknown } | undefined)?.code;
+      if (typeof code === "string") host.onRuntimeSpawnFailed?.(entry.backendId, code);
+    }
     const fatal = Boolean((err as { fatal?: unknown })?.fatal);
     if (
       entry.resumedFromSessionId !== null

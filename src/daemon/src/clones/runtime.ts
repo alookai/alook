@@ -35,12 +35,19 @@ import {
   type CloneLifecycleHost,
   type InFlightCloneStart,
 } from "./runtime-lifecycle.js";
+import {
+  assertBackendAvailable,
+  validateCloneOverride,
+  type CloneMachineRuntimeReader,
+  type CreateCloneOptions,
+} from "./clone-validation.js";
 import { DEFAULT_SOFT_DELETE_GC_INTERVAL_MS, type SoftDeletedCloneInfo } from "./soft-delete.js";
 import {
   LocalClonesError,
   LocalClonesStore,
   normalizeHandle,
   type LocalCloneRecord,
+  type LocalCloneStatus,
   type LocalClonesStoreOptions,
 } from "./store.js";
 import {
@@ -65,7 +72,18 @@ export {
   type CloneProviderQuotaEvent,
   type CloneSessionEvent,
   type CloneTokenUsageEvent,
+  type CloneMachineRuntimeReader,
+  type CreateCloneOptions,
 };
+
+export interface ActiveCloneInfo {
+  handle: string;
+  purpose: string;
+  status: LocalCloneStatus;
+  backend: string | null;
+  model: string | null;
+  createdAt: string;
+}
 
 export interface OpenCloneSessionInput {
   agentId: string;
@@ -87,12 +105,14 @@ export interface MainAgentCloneContext {
   status?: { emoji?: string; text?: string };
   workingDirectory: string;
   backendId?: string;
+  model?: string | null;
   hostConfig?: HostLaunchContext["config"];
 }
 
 export interface LocalCloneRuntimeOptions {
   stateDir: string;
   broker: CredentialBroker;
+  machineService?: CloneMachineRuntimeReader;
   storeOptions?: LocalClonesStoreOptions;
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
@@ -101,6 +121,8 @@ export interface LocalCloneRuntimeOptions {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
+  onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
   sendRetryBaseMs?: number;
   maxConsecutiveSendFailures?: number;
@@ -188,6 +210,8 @@ export class LocalCloneRuntime {
         this.terminateCloneWithNotice(agentId, handle, reasonText),
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
+      onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
+      onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
       onError: opts.onError,
     };
     this.lifecycleHost = {
@@ -396,20 +420,37 @@ export class LocalCloneRuntime {
     }
   }
 
-  async createClone(agentId: string, purpose: string): Promise<{
+  private describeCloneRuntime(
+    record: LocalCloneRecord,
+    main: MainAgentCloneContext,
+    entry?: ActiveCloneEntry,
+  ): { backend: string | null; model: string | null } {
+    const isLive = Boolean(entry && !entry.stopping);
+    return {
+      backend: (isLive ? entry!.backendId : null) ?? record.override?.backendId ?? record.backendId ?? main.backendId ?? null,
+      model: isLive
+        ? (entry!.observedModel ?? entry!.configuredModel ?? record.override?.model ?? null)
+        : (record.override?.model ?? (!record.override ? (main.model ?? null) : null)),
+    };
+  }
+
+  async createClone(agentId: string, purpose: string, options?: CreateCloneOptions): Promise<{
     handle: string;
     purpose: string;
     channel: string;
     status: "idle";
+    backend: string | null;
+    model: string | null;
     createdAt: string;
   }> {
     if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
 
+    const override = validateCloneOverride(options, main.backendId, this.opts.machineService);
     this.purgeExpiredDeletedClones(Date.now(), agentId);
     this.expireInactiveClones(agentId);
-    const record = this.store.createClone(agentId, main.handle, purpose);
+    const record = this.store.createClone(agentId, main.handle, purpose, override);
     await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
     this.opts.onClonesChanged?.(agentId);
     return {
@@ -417,8 +458,26 @@ export class LocalCloneRuntime {
       purpose: record.purpose,
       channel: LOCAL_CLONES_REF,
       status: "idle",
+      ...this.describeCloneRuntime(record, main, this.entries.get(entryKey(agentId, record.handle))),
       createdAt: record.createdAt,
     };
+  }
+
+  listActiveClones(agentId: string): ActiveCloneInfo[] {
+    const main = this.opts.resolveMainAgent(agentId);
+    if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
+    this.purgeExpiredDeletedClones(Date.now(), agentId);
+    this.expireInactiveClones(agentId);
+    return this.store.listClones(agentId).map((record) => {
+      const entry = this.entries.get(entryKey(agentId, record.handle));
+      return {
+        handle: record.handle,
+        purpose: record.purpose,
+        status: entry && !entry.stopping && entry.busy ? "working" : "idle",
+        ...this.describeCloneRuntime(record, main, entry),
+        createdAt: record.createdAt,
+      };
+    });
   }
 
   private async removeClone(
@@ -506,7 +565,16 @@ export class LocalCloneRuntime {
     return { deleted: true, handle: (await this.removeClone(agentId, handleRaw, "hard_delete")).handle };
   }
 
-  recoverClone(agentId: string, handleRaw: string): { recovered: string; handle: string; purpose: string; channel: string; status: "idle"; createdAt: string } {
+  recoverClone(agentId: string, handleRaw: string): {
+    recovered: string;
+    handle: string;
+    purpose: string;
+    channel: string;
+    status: "idle";
+    backend: string | null;
+    model: string | null;
+    createdAt: string;
+  } {
     if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
@@ -515,10 +583,24 @@ export class LocalCloneRuntime {
     const now = Date.now();
     this.purgeExpiredDeletedClones(now, agentId);
     this.expireInactiveClones(agentId);
+    const deleted = this.store.getDeletedClone(agentId, clean);
+    if (deleted?.override?.backendId && this.opts.machineService) {
+      assertBackendAvailable(this.opts.machineService, deleted.override.backendId, {
+        allowRetired: deleted.override.backendId === main.backendId,
+      });
+    }
     const record = this.store.recoverClone(agentId, clean, now);
     this.armGcTimer(agentId, record.handle);
     this.opts.onClonesChanged?.(agentId);
-    return { recovered: record.handle, handle: record.handle, purpose: record.purpose, channel: LOCAL_CLONES_REF, status: "idle", createdAt: record.createdAt };
+    return {
+      recovered: record.handle,
+      handle: record.handle,
+      purpose: record.purpose,
+      channel: LOCAL_CLONES_REF,
+      status: "idle",
+      ...this.describeCloneRuntime(record, main),
+      createdAt: record.createdAt,
+    };
   }
 
   listDeletedClones(agentId: string): SoftDeletedCloneInfo[] {
@@ -526,22 +608,28 @@ export class LocalCloneRuntime {
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
     const now = Date.now();
     this.purgeExpiredDeletedClones(now, agentId);
-    return this.store.listDeletedClones(agentId, now);
+    return this.store.listDeletedClones(agentId, now).map((item) => ({
+      ...item,
+      backend: item.backend ?? main.backendId ?? null,
+    }));
   }
 
-  async hibernateAgentClones(agentId: string): Promise<void> {
-    this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
+  async hibernateAgentClones(agentId: string, options?: { skipPinned?: boolean }): Promise<void> {
+    const skipPinned = options?.skipPinned === true;
+    if (!skipPinned) {
+      this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
+    }
     const keyPrefix = `${agentId}::`;
     const pendingStarts: Promise<void>[] = [];
     for (const [key, inFlight] of this.inFlightStarts) {
-      if (key.startsWith(keyPrefix)) {
-        inFlight.cancelled = true;
-        inFlight.rewakeAfterCancel = false;
-        pendingStarts.push(inFlight.done.catch(() => {}));
-      }
+      if (!key.startsWith(keyPrefix)) continue;
+      if (skipPinned && inFlight.pinned) continue;
+      inFlight.cancelled = true;
+      inFlight.rewakeAfterCancel = false;
+      pendingStarts.push(inFlight.done.catch(() => {}));
     }
-    const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
-    const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
+    const active = [...this.entries.values()].filter((e) => e.agentId === agentId && !(skipPinned && e.pinned));
+    const existingStops = skipPinned ? [] : [...(this.inFlightStops.get(agentId) ?? [])];
     const hibernatePromises = active.map((entry) => this.hibernateEntry(entry));
     await Promise.allSettled([...pendingStarts, ...hibernatePromises, ...existingStops]);
   }

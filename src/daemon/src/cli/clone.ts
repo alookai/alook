@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 import { LOCAL_CLONES_PATH } from "../credentials/local-paths.js";
-import { LOCAL_CLONES_REF } from "../server/contract.js";
 import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
@@ -12,11 +11,12 @@ export function registerCloneCommands(program: Command, output: (value: { succes
       [
         "",
         "Notes (see @alook-local-clones.md):",
-        "  - Run `clone create --purpose \"...\"`, then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
+        "  - Run `clone create --purpose \"...\" [--backend <id>] [--model <id>]`, then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
+        "  - Omitting --backend and --model inherits the host bot's runtime and model. Inspect available backends/models on this machine via `alook platform machine --backends` and `alook platform machine --models --backend <id>`.",
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover <handle>` to resume it).",
         "  - `clone delete <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
-        "  - Inspect active clones with `alook clone list` (reuses `channel member --channel /.local/clones`).",
+        "  - Inspect active clones (handle, status, purpose, backend, model) with `alook clone list`.",
       ].join("\n"),
     )
     .exitOverride();
@@ -47,13 +47,27 @@ export function registerCloneCommands(program: Command, output: (value: { succes
       throw new Error(`clone ${method.toLowerCase()} returned non-JSON (${response.status})`);
     }
     if (!response.ok) {
-      const msg = parsed && typeof parsed === "object" && typeof (parsed as { error?: unknown }).error === "string"
-        ? (parsed as { error: string }).error
+      const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+      const msg = typeof obj?.error === "string"
+        ? obj.error
         : `clone ${method.toLowerCase()} failed (${response.status})`;
-      const code = parsed && typeof parsed === "object" && typeof (parsed as { code?: unknown }).code === "string"
-        ? (parsed as { code: string }).code
-        : undefined;
-      throw Object.assign(new Error(msg), code ? { code } : {});
+      const code = typeof obj?.code === "string" ? obj.code : undefined;
+      const hint = typeof obj?.hint === "string" ? obj.hint : undefined;
+      const platformDetails: Record<string, unknown> = {};
+      if (obj) {
+        for (const [k, v] of Object.entries(obj)) {
+          if (k === "error" || k === "code" || k === "hint" || v === undefined) continue;
+          platformDetails[k] = v;
+        }
+      }
+      throw Object.assign(
+        new Error(msg),
+        code ? { code } : {},
+        hint ? { hint } : {},
+        Object.keys(platformDetails).length > 0 ? { platformDetails } : {},
+      );
     }
     return parsed;
   };
@@ -66,39 +80,31 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   list.action(async () => {
     const opts = list.opts<{ deleted?: boolean }>();
-    if (opts.deleted) {
-      const parsed = (await requestJson(`${LOCAL_CLONES_PATH}/deleted`, "GET")) as { clones?: unknown[] } | undefined;
-      output({ success: { clones: parsed?.clones ?? [] } });
-      return;
-    }
-    const parsed = (await requestJson(
-      `${LOCAL_CLONES_PATH}/members?ref=${encodeURIComponent(LOCAL_CLONES_REF)}`,
-      "GET",
-    )) as { members?: Array<{ handle: string; role?: string; status?: { text?: string } }> } | undefined;
-    const clones = (parsed?.members ?? [])
-      .filter((member) => member.role !== "owner")
-      .map((member) => {
-        const statusText = member.status?.text ?? "";
-        const match = /^(working|idle):\s*(.*)$/s.exec(statusText);
-        return {
-          handle: member.handle,
-          status: match ? match[1] : "idle",
-          purpose: match ? match[2] : statusText,
-        };
-      });
-    output({ success: { clones } });
+    const endpoint = opts.deleted ? `${LOCAL_CLONES_PATH}/deleted` : LOCAL_CLONES_PATH;
+    const parsed = (await requestJson(endpoint, "GET")) as { clones?: unknown[] } | undefined;
+    output({ success: { clones: parsed?.clones ?? [] } });
   });
 
   const create = clone
     .command("create")
     .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
     .exitOverride()
-    .requiredOption("--purpose <text>", "short description of why this clone is created");
+    .requiredOption("--purpose <text>", "short description of why this clone is created")
+    .option("--backend <id>", "optional agent backend ID for this clone (defaults to host bot's backend; run `alook platform machine --backends` to inspect)")
+    .option("--model <id>", "optional full model ID for this clone (defaults to host bot's model when --backend is omitted, or the target backend's default when --backend is set)");
 
   create.action(async () => {
-    const opts = create.opts<{ purpose: string }>();
+    const opts = create.opts<{ purpose: string; backend?: string; model?: string }>();
+    if (opts.backend !== undefined && opts.backend.trim() === "") {
+      throw Object.assign(new Error("--backend must be a non-empty backend ID"), { code: "invalid_backend" });
+    }
+    if (opts.model !== undefined && opts.model.trim() === "") {
+      throw Object.assign(new Error("--model must be a non-empty model ID"), { code: "invalid_model" });
+    }
     const created = await requestJson(LOCAL_CLONES_PATH, "POST", {
       purpose: opts.purpose,
+      ...(opts.backend !== undefined ? { backend: opts.backend } : {}),
+      ...(opts.model !== undefined ? { model: opts.model } : {}),
     });
     output({ success: created });
   });

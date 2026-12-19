@@ -14,6 +14,8 @@ export const MAX_DELETED_CLONES_PER_AGENT = 64;
 export interface SoftDeletedCloneInfo {
   handle: string;
   purpose: string;
+  backend: string | null;
+  model: string | null;
   createdAt: string;
   deletedAt: string;
   expiresAt: string;
@@ -56,6 +58,7 @@ function toPersistedRecord(c: LocalCloneRecord, sideThreads: number[]): Persiste
     ...(c.deletedAt !== undefined ? { deletedAt: c.deletedAt } : {}),
     ...(c.externalSessionId ? { externalSessionId: c.externalSessionId } : {}),
     ...(c.backendId ? { backendId: c.backendId } : {}),
+    ...(c.override ? { override: { ...c.override } } : {}),
     ...(sideThreads.length > 0 ? { threads: sideThreads } : {}),
   };
 }
@@ -67,7 +70,10 @@ export function listSortedSoftDeletedClones(deletedClones: ReadonlyMap<string, L
     .map((c) => {
       const deletedAtMs = c.deletedAt ?? 0;
       return {
-        handle: c.handle, purpose: c.purpose, createdAt: c.createdAt,
+        handle: c.handle, purpose: c.purpose,
+        backend: c.override?.backendId ?? c.backendId ?? null,
+        model: c.override?.model ?? null,
+        createdAt: c.createdAt,
         deletedAt: new Date(deletedAtMs).toISOString(),
         expiresAt: new Date(deletedAtMs + safeTtl).toISOString(),
       };
@@ -102,6 +108,7 @@ export function hydratePersistedClones(
       ...(p.deletedAt !== undefined ? { deletedAt: p.deletedAt } : {}),
       ...(p.externalSessionId ? { externalSessionId: p.externalSessionId } : {}),
       ...(p.backendId ? { backendId: p.backendId } : {}),
+      ...(p.override ? { override: { ...p.override } } : {}),
     };
     state.usedHandles.add(lower);
     if (p.deletedAt !== undefined) {
@@ -223,6 +230,7 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
     lastSpokeAt: now, recoveredAt: now,
     ...(deleted.externalSessionId ? { externalSessionId: deleted.externalSessionId } : {}),
     ...(deleted.backendId ? { backendId: deleted.backendId } : {}),
+    ...(deleted.override ? { override: { ...deleted.override } } : {}),
   };
   state.clones.set(lower, restored);
   state.usedHandles.add(lower);

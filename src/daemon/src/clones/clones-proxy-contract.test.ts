@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../credentials/credential-proxy.js";
+import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
 
@@ -154,11 +155,12 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(path.dirname(cloneVch.voucherFile)).not.toBe(path.dirname(h.mainVch.voucherFile));
     expect(fs.readdirSync(path.dirname(cloneVch.voucherFile))).toEqual(["voucher.token"]);
 
-    // Allowed cloud GET reads pass (including page list, doc read, and /.local/clones members)
+    // Allowed cloud GET reads pass (including page list, doc read, structured GET /clones, and /.local/clones members)
     for (const allowedPath of [
       `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/demo#1234/general")}`,
       "/api/community/pages",
       "/api/community/pages/pg_1/doc",
+      "/__alook/local/clones",
       `/__alook/local/clones/members?ref=${encodeURIComponent("/.local/clones")}`,
     ]) {
       const allowedGet = await fetch(`${h.proxy.url}${allowedPath}`, {
@@ -499,6 +501,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     // Work Thread vouchers are rejected with 403 work_thread_scope_denied on deleted-list & recover
     const wtVch = h.broker.mintWorkThread("wt_1", "cmk_test").voucher;
     for (const [method, urlPath] of [
+      ["GET", "/__alook/local/clones"],
       ["GET", "/__alook/local/clones/deleted"],
       ["POST", `/__alook/local/clones/${enc}/recover`],
     ] as const) {
@@ -506,5 +509,167 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       expect(r.status, `WT ${method} ${urlPath}`).toBe(403);
       expect(((await r.json()) as { code: string }).code).toBe("work_thread_scope_denied");
     }
+  });
+
+  it("validates cross-agent POST /clones payloads, serves clone-readable GET /clones, and handles /machines/self locally or fails closed", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-xagent-proxy-"));
+    const mainWorkdir = path.join(tmpDir, "main-wd");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+    const upstreamHits: string[] = [];
+    const upstream = http.createServer((req, res) => {
+      upstreamHits.push(`${req.method} ${req.url}`);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const port = (upstream.address() as { port: number }).port;
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}`, voucherDir: path.join(tmpDir, "v") });
+    const mainVch = broker.mint("bot-1", "l1", ["read", "send"], "rk_1");
+    const machine = new LocalMachineService({
+      machineId: "m_self_1",
+      runtimeReport: [
+        { id: "claude", version: "1.0", status: "healthy" },
+        { id: "codex-cli", version: "1.0", status: "healthy" },
+        { id: "codex", version: "0.9", status: "healthy" },
+        { id: "opencode", version: "1.0", status: "healthy" },
+        { id: "agy", version: "1.0", status: "unhealthy", lastError: "ENOENT" },
+      ],
+      discoverModels: async () => ({
+        status: "healthy",
+        version: "1.0",
+        capabilities: {} as never,
+        reasoning: { updateMode: "live_next_turn", defaultModelId: "gpt-5.4", models: [{ id: "gpt-5.4", supportedReasoningEfforts: [] }] },
+      }),
+    });
+    let cloneVoucher = "";
+    const clones = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones"),
+      broker,
+      machineService: machine,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_1",
+        capabilities: ["read", "send"],
+        online: true,
+        backendId: "claude",
+        model: "claude-opus-4-6",
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async ({ clone, voucher }) => {
+        cloneVoucher = voucher.voucher;
+        return {
+          backendId: (clone.override?.backendId ?? "claude") as never,
+          configuredModel: clone.override ? (clone.override.model ?? null) : "claude-opus-4-6",
+          onEvent: () => () => {},
+          send: async () => {},
+          close: async () => {},
+        };
+      },
+      deliverToMain: () => true,
+    });
+    const proxyWithSelf = await startCredentialProxy(broker, {
+      localServices: {
+        machineId: "m_self_1",
+        machine,
+        clones,
+        pii: {
+          filterWithResult: (_b, t) => ({ text: t, triggeredFilters: [] }),
+          filterBatchWithResult: (_b, ts) => ({ texts: [...ts], triggeredFilters: [] }),
+          local: () => ({ status: 200, body: { filters: [] } }),
+        },
+        im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
+        follow: { applyMutation: () => {} },
+        memory: { commit: () => ({ no: 1, reset: false }) },
+        selfUploads: { get: () => null, put: () => {}, clear: () => {} } as never,
+        wakeIngress: async () => "rejected",
+      },
+    });
+    // Second proxy without machineId/machineService to prove /machines/self fails closed 400 with 0 upstream calls
+    const proxyNoSelf = await startCredentialProxy(broker, {});
+    cleanups.push(async () => {
+      await clones.closeAll();
+      await proxyWithSelf.close();
+      await proxyNoSelf.close();
+      await new Promise<void>((r) => upstream.close(() => r()));
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const post = (body: unknown) => fetch(`${proxyWithSelf.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    // Reject non-string, empty, retired, unhealthy, explicit-model-missing, and shell-injection payloads
+    expect((await post({ purpose: "x", backend: 123 })).status).toBe(400);
+    expect((await post({ purpose: "x", model: null })).status).toBe(400);
+    expect((await post({ purpose: "x", backend: "" })).status).toBe(400);
+    expect((await post({ purpose: "x", model: "opus&calc.exe" })).status).toBe(400);
+
+    const retiredRes = await post({ purpose: "x", backend: "codex" });
+    expect(retiredRes.status).toBe(400);
+    expect(await retiredRes.json()).toMatchObject({
+      code: "backend_not_available",
+      availableBackends: ["claude", "codex-cli", "opencode"],
+      hint: expect.stringContaining("platform machine --backends"),
+    });
+
+    const unhealthyRes = await post({ purpose: "x", backend: "agy" });
+    expect(unhealthyRes.status).toBe(409);
+    expect(await unhealthyRes.json()).toMatchObject({
+      code: "backend_unhealthy",
+      lastError: "ENOENT",
+      availableBackends: ["claude", "codex-cli", "opencode"],
+    });
+
+    const modelReqRes = await post({ purpose: "x", backend: "opencode" });
+    expect(modelReqRes.status).toBe(400);
+    expect(await modelReqRes.json()).toMatchObject({ code: "model_required" });
+
+    // Valid cross-agent create + structured clone-readable GET /__alook/local/clones
+    const okRes = await post({ purpose: "Review diff", backend: "codex-cli", model: "gpt-5.4" });
+    expect(okRes.status).toBe(200);
+    const created = (await okRes.json()) as { handle: string; backend: string; model: string };
+    expect(created).toMatchObject({ purpose: "Review diff", backend: "codex-cli", model: "gpt-5.4", status: "idle" });
+
+    const cloneListRes = await fetch(`${proxyWithSelf.url}/__alook/local/clones`, {
+      headers: { authorization: `Bearer ${cloneVoucher}` },
+    });
+    expect(cloneListRes.status).toBe(200);
+    expect(await cloneListRes.json()).toEqual({
+      clones: [expect.objectContaining({ handle: created.handle, purpose: "Review diff", status: "idle", backend: "codex-cli", model: "gpt-5.4" })],
+    });
+
+    // Self-machine sentinel resolves locally (<5ms, 0 upstream calls)
+    const selfBackends = await fetch(`${proxyWithSelf.url}/api/community/machines/self`, {
+      headers: { authorization: `Bearer ${mainVch.voucher}` },
+    });
+    expect(selfBackends.status).toBe(200);
+    expect(await selfBackends.json()).toMatchObject({ machineId: "m_self_1" });
+
+    const selfModelsGet = await fetch(`${proxyWithSelf.url}/api/community/machines/self/models?backend=codex-cli`, {
+      headers: { authorization: `Bearer ${mainVch.voucher}` },
+    });
+    expect(selfModelsGet.status).toBe(200);
+
+    const selfDiscover = await fetch(`${proxyWithSelf.url}/api/community/machines/self/discover-models?wait=1`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ requestId: "req-1", runtimeId: "codex-cli" }),
+    });
+    expect(selfDiscover.status).toBe(200);
+    expect(await selfDiscover.json()).toMatchObject({ machineId: "m_self_1", backendId: "codex-cli" });
+
+    // Without selfMachineId, /machines/self fails closed 400 and NEVER forwards to cloud upstream
+    const failSelf = await fetch(`${proxyNoSelf.url}/api/community/machines/self`, {
+      headers: { authorization: `Bearer ${mainVch.voucher}` },
+    });
+    expect(failSelf.status).toBe(400);
+    expect(await failSelf.json()).toMatchObject({ code: "MACHINE_REQUIRED" });
+    expect(upstreamHits).toEqual([]);
   });
 });

@@ -1190,7 +1190,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       expect(store1.listClones("bot-sd")).toEqual([]);
       expect(store1.listMembers("bot-sd", { handle: "Elwira#8700", name: "Elwira", online: true }).map((m) => m.handle)).toEqual(["Elwira#8700"]);
       expect(store1.listDeletedClones("bot-sd", fakeNow)).toEqual([
-        { handle: c1.handle, purpose: "Soft delete target", createdAt: c1.createdAt, deletedAt: new Date(fakeNow).toISOString(), expiresAt: new Date(fakeNow + TTL_MS).toISOString() },
+        { handle: c1.handle, purpose: "Soft delete target", backend: "claude", model: null, createdAt: c1.createdAt, deletedAt: new Date(fakeNow).toISOString(), expiresAt: new Date(fakeNow + TTL_MS).toISOString() },
       ]);
       expect(appendMsg(store1, "bot-sd", "Elwira#8700", `@${c1.handle} @everyone ignored`, { threadSeq }).wakeTargets).toEqual([]);
 
@@ -1226,5 +1226,47 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it("persists immutable override across restart, stale-resume reset, and 72h soft-delete recovery", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir);
+    const c = store1.createClone("bot-ov", "Elwira#8700", "Cross-agent audit", {
+      backendId: "codex-cli",
+      model: "gpt-5.4",
+    });
+    expect(c.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
+    store1.setCloneExternalSessionId("bot-ov", c.handle, "sess_codex_1", "codex-cli");
+    // Stale-resume reset clears externalSessionId + backendId but MUST preserve override
+    store1.setCloneExternalSessionId("bot-ov", c.handle, null);
+    expect(store1.getClone("bot-ov", c.handle)).toMatchObject({
+      handle: c.handle,
+      override: { backendId: "codex-cli", model: "gpt-5.4" },
+    });
+    expect(store1.getClone("bot-ov", c.handle)?.externalSessionId).toBeUndefined();
+    expect(store1.getClone("bot-ov", c.handle)?.backendId).toBeUndefined();
+
+    const now = Date.parse("2026-12-18T12:00:00.000Z");
+    store1.softDeleteClone("bot-ov", c.handle, now);
+    expect(store1.listDeletedClones("bot-ov", now)).toEqual([
+      expect.objectContaining({ handle: c.handle, backend: "codex-cli", model: "gpt-5.4" }),
+    ]);
+    store1.closeAll();
+
+    const store2 = new LocalClonesStore(dir);
+    expect(store2.getDeletedClone("bot-ov", c.handle)?.override).toEqual({
+      backendId: "codex-cli",
+      model: "gpt-5.4",
+    });
+    const restored = store2.recoverClone("bot-ov", c.handle, now + 1_000);
+    expect(restored.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
+    store2.closeAll();
+
+    const store3 = new LocalClonesStore(dir);
+    expect(store3.getClone("bot-ov", c.handle)?.override).toEqual({
+      backendId: "codex-cli",
+      model: "gpt-5.4",
+    });
+    store3.closeAll();
   });
 });

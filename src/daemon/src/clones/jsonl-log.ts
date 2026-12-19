@@ -545,6 +545,11 @@ export function compactJsonlFile(
   return { index: nextIndex, indexByThread: nextIndexByThread, referencedHandles: nextReferencedHandles, fileSize: offset };
 }
 
+export interface PersistedCloneOverride {
+  backendId: string;
+  model?: string;
+}
+
 export interface PersistedCloneRecord {
   handle: string;
   purpose: string;
@@ -554,6 +559,7 @@ export interface PersistedCloneRecord {
   deletedAt?: number;
   externalSessionId?: string;
   backendId?: string;
+  override?: PersistedCloneOverride;
   threads?: number[];
 }
 
@@ -591,6 +597,22 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
       const backendId = typeof rec.backendId === "string" && rec.backendId.trim().length > 0
         ? rec.backendId.trim()
         : undefined;
+      let override: PersistedCloneOverride | undefined;
+      if (rec.override && typeof rec.override === "object" && !Array.isArray(rec.override)) {
+        const rawOverride = rec.override as Record<string, unknown>;
+        const overrideBackend = typeof rawOverride.backendId === "string" && rawOverride.backendId.trim().length > 0
+          ? rawOverride.backendId.trim()
+          : undefined;
+        if (overrideBackend) {
+          const overrideModel = typeof rawOverride.model === "string" && rawOverride.model.trim().length > 0
+            ? rawOverride.model.trim()
+            : undefined;
+          override = {
+            backendId: overrideBackend,
+            ...(overrideModel !== undefined ? { model: overrideModel } : {}),
+          };
+        }
+      }
       let threads: number[] | undefined;
       if (Array.isArray(rec.threads)) {
         const seen = new Set<number>();
@@ -608,6 +630,7 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         ...(deletedAt !== undefined ? { deletedAt } : {}),
         ...(externalSessionId ? { externalSessionId } : {}),
         ...(backendId ? { backendId } : {}),
+        ...(override ? { override } : {}),
         ...(threads !== undefined ? { threads } : {}),
       });
     }

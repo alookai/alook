@@ -38,9 +38,9 @@ export function registerPlatformCommands(
   })
   const machine = silentCommand(platform, "machine", "read machines, backends, models and model-specific effort")
     .option("--list", "list your owner's machines")
-    .option("--backends", "show backends on --id")
-    .option("--models", "show models and effort for --id and --backend (5m server cache; cache miss/expiry fetches fresh and waits; failures do not return stale lists; do not poll)")
-    .option("--id <id>", "owner machine ID")
+    .option("--backends", "show backends on --id (or this machine when --id is omitted)")
+    .option("--models", "show models and effort for --id (or this machine) and --backend (5m server cache; cache miss/expiry fetches fresh and waits; failures do not return stale lists; do not poll)")
+    .option("--id <id>", "owner machine ID (optional for --backends/--models; defaults to this machine)")
     .option("--backend <id>", "backend ID from the selected machine")
     .option("--model <id>", "show effort for this full model ID")
     .option("--refresh", "bypass the five-minute model cache and wait for fresh models")
@@ -49,14 +49,15 @@ export function registerPlatformCommands(
     const actions = [opts.list, opts.backends, opts.models].filter(Boolean).length
     if (!actions && Object.keys(opts).length === 0) { output({ success: { usage: machine.helpInformation() } }); return }
     if (actions !== 1) throw failure("Choose one action: --list, --backends, or --models", "INVALID_ACTION")
-    if (opts.list && (opts.id || opts.backend || opts.model || opts.refresh)) throw failure("--list does not accept target or model flags", "INVALID_ACTION")
-    if (!opts.list && !opts.id) throw failure("--id is required", "MACHINE_REQUIRED")
+    if (opts.list && (opts.id !== undefined || opts.backend || opts.model || opts.refresh)) throw failure("--list does not accept target or model flags", "INVALID_ACTION")
+    if (opts.id !== undefined && String(opts.id).trim() === "") throw failure("--id must be non-empty", "MACHINE_REQUIRED")
     if (opts.backends && (opts.backend || opts.model || opts.refresh)) throw failure("--backends only accepts --id", "INVALID_ACTION")
     if (opts.models && !opts.backend) throw failure("--models requires --backend", "BACKEND_REQUIRED")
+    const machineId = opts.id !== undefined ? String(opts.id) : "self"
     const api = getApi()
     if (!api.platformMachine) throw failure("Platform machine commands are unavailable", "UPGRADE_REQUIRED")
-    const result = await api.platformMachine(opts.list ? { action: "list" } : opts.backends ? { action: "backends", machineId: opts.id }
-        : { action: "models", machineId: opts.id, backendId: opts.backend, ...(opts.model ? { model: opts.model } : {}), refresh: opts.refresh === true, requestId: randomUUID() })
+    const result = await api.platformMachine(opts.list ? { action: "list" } : opts.backends ? { action: "backends", machineId }
+        : { action: "models", machineId, backendId: opts.backend, ...(opts.model ? { model: opts.model } : {}), refresh: opts.refresh === true, requestId: randomUUID() })
     output({ success: result })
   })
   const bot = silentCommand(platform, "bot", "read bots (with live status & parallelCount) or request owner-approved creation")

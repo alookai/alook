@@ -680,4 +680,82 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       clones: [],
     }));
   });
+
+  it("never contaminates cross-backend token usage with parent model and preserves supported cross-backend totals when parent backend token usage is unavailable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-xbackend-"));
+    dirs.push(dir);
+    const sent: HostAgentActivity[] = [];
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-telemetry-xbackend" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentActivity: () => "idle",
+        agentBackendId: () => "claude",
+        agentCurrentModel: () => "claude-opus-4-6",
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }],
+      } as never),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
+      } as never),
+      getRouter: () => null,
+    });
+
+    // Cross-backend clone usage with omitted model MUST NOT fall back to parent's claude-opus-4-6
+    telemetry.recordTokenUsage({
+      agentId: "bot-1",
+      backendId: "codex-cli",
+      usage: { input: 1200, output: 300, cache: 150, cacheRead: 100, cacheWrite: 50 },
+    });
+    // Same-backend usage with omitted model still falls back to parent's claude-opus-4-6
+    telemetry.recordTokenUsage({
+      agentId: "bot-1",
+      backendId: "claude",
+      usage: { input: 400, output: 100, cache: 0 },
+    });
+    await telemetry.dailyTokenUsage.recordActiveDuration("bot-1", Date.now() - 5_000, Date.now(), {
+      backendId: "claude",
+      model: "claude-opus-4-6",
+    });
+
+    await vi.waitFor(async () => {
+      const winBefore = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+      const todayBefore = winBefore?.snapshots.find((s) => s.day === winBefore.usageDay);
+      expect(todayBefore?.breakdowns).toEqual(expect.arrayContaining([
+        expect.objectContaining({ backendId: "codex-cli", model: null }),
+        expect.objectContaining({ backendId: "claude", model: "claude-opus-4-6" }),
+      ]));
+    });
+
+    // Now mark parent backend ("claude") token usage unavailable:
+    // claude tokens blank to null (keeping activeMs), while codex-cli breakdown & recomputed totals stay intact!
+    telemetry.setTokenUsageAvailability({ agentId: "bot-1", backendId: "claude", status: "unavailable" });
+    await vi.waitFor(() => expect(sent.some((f) => f.dailyUsage?.some((s) => s.breakdowns?.some((b) => b.backendId === "claude" && b.metrics.input === null)))).toBe(true));
+
+    const latest = sent.at(-1)!;
+    const todayAfter = latest.dailyUsage?.find((s) => s.day === latest.usageDay);
+    expect(todayAfter?.metrics).toMatchObject({
+      input: 1200,
+      output: 300,
+      cache: 150,
+      cacheRead: 100,
+      cacheWrite: 50,
+    });
+    expect(todayAfter?.breakdowns).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        backendId: "claude",
+        model: "claude-opus-4-6",
+        metrics: expect.objectContaining({ input: null, output: null, cache: null }),
+      }),
+      expect.objectContaining({
+        backendId: "codex-cli",
+        model: null,
+        metrics: expect.objectContaining({ input: 1200, output: 300, cache: 150, cacheRead: 100, cacheWrite: 50 }),
+      }),
+    ]));
+    await telemetry.sealAndDrain();
+  });
 });

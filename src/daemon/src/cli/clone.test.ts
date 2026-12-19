@@ -46,9 +46,8 @@ async function setupMockProxy(handler: http.RequestListener) {
 }
 
 describe("alook clone CLI commands (black-box)", () => {
-  it("lists clones via existing /.local/clones/members endpoint, creates with --purpose, and deletes handles with optional leading @ and spaces", async () => {
+  it("lists clones via structured GET /.local/clones endpoint, creates with --purpose/--backend/--model, propagates error details, and deletes handles with optional leading @ and spaces", async () => {
     const requests: Array<{ method: string; url: string; auth?: string; body: string }> = [];
-    const membersUrl = `${LOCAL_CLONES_PATH}/members?ref=${encodeURIComponent("/.local/clones")}`;
     await setupMockProxy((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
@@ -56,23 +55,17 @@ describe("alook clone CLI commands (black-box)", () => {
         const body = Buffer.concat(chunks).toString("utf8");
         requests.push({ method: req.method ?? "", url: req.url ?? "", auth: req.headers.authorization, body });
         res.setHeader("content-type", "application/json");
-        if (req.method === "GET" && req.url === membersUrl) {
+        if (req.method === "GET" && req.url === LOCAL_CLONES_PATH) {
           res.end(
             JSON.stringify({
-              visibility: "private",
-              hasMore: false,
-              members: [
-                {
-                  handle: "Alex Rivera#6524",
-                  role: "owner",
-                  online: true,
-                  status: { emoji: "🧠", text: "Main" },
-                },
+              clones: [
                 {
                   handle: "Alex Rivera#6524#4829",
-                  role: "member",
-                  online: true,
-                  status: { emoji: "⚙️", text: "working: Review PR" },
+                  status: "working",
+                  purpose: "Review PR",
+                  backend: "codex-cli",
+                  model: "gpt-5.4",
+                  createdAt: "2026-12-19T00:00:00.000Z",
                 },
               ],
             }),
@@ -80,12 +73,27 @@ describe("alook clone CLI commands (black-box)", () => {
           return;
         }
         if (req.method === "POST" && req.url === LOCAL_CLONES_PATH) {
-          const parsed = JSON.parse(body) as { purpose: string };
+          const parsed = JSON.parse(body) as { purpose: string; backend?: string; model?: string };
+          if (parsed.backend === "unhealthy-one") {
+            res.statusCode = 409;
+            res.end(JSON.stringify({
+              error: 'backend "unhealthy-one" is currently unhealthy on this machine',
+              code: "backend_unhealthy",
+              hint: "Choose a healthy backend.",
+              availableBackends: ["claude", "codex-cli"],
+              lastError: "ENOENT",
+            }));
+            return;
+          }
           res.end(
             JSON.stringify({
               handle: "Alex Rivera#6524#4829",
               purpose: parsed.purpose,
               channel: "/.local/clones",
+              status: "idle",
+              backend: parsed.backend ?? "claude",
+              model: parsed.model ?? null,
+              createdAt: "2026-12-19T00:00:00.000Z",
             }),
           );
           return;
@@ -103,12 +111,16 @@ describe("alook clone CLI commands (black-box)", () => {
     const program = new Command().exitOverride();
     registerCloneCommands(program, (val) => outputs.push(val));
 
-    await program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Review PR"]);
+    await program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Review PR", "--backend", "codex-cli", "--model", "gpt-5.4"]);
     expect(outputs[0]).toEqual({
       success: {
         handle: "Alex Rivera#6524#4829",
         purpose: "Review PR",
         channel: "/.local/clones",
+        status: "idle",
+        backend: "codex-cli",
+        model: "gpt-5.4",
+        createdAt: "2026-12-19T00:00:00.000Z",
       },
     });
 
@@ -120,10 +132,30 @@ describe("alook clone CLI commands (black-box)", () => {
             handle: "Alex Rivera#6524#4829",
             status: "working",
             purpose: "Review PR",
+            backend: "codex-cli",
+            model: "gpt-5.4",
+            createdAt: "2026-12-19T00:00:00.000Z",
           },
         ],
       },
     });
+
+    // Propagates code, hint, availableBackends, and lastError via platformDetails
+    await expect(
+      program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Bad", "--backend", "unhealthy-one"]),
+    ).rejects.toMatchObject({
+      code: "backend_unhealthy",
+      hint: "Choose a healthy backend.",
+      platformDetails: { availableBackends: ["claude", "codex-cli"], lastError: "ENOENT" },
+    });
+
+    // Fail closed locally on explicit empty --backend "" or --model ""
+    await expect(
+      program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Empty backend", "--backend", "   "]),
+    ).rejects.toMatchObject({ code: "invalid_backend" });
+    await expect(
+      program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Empty model", "--model", ""]),
+    ).rejects.toMatchObject({ code: "invalid_model" });
 
     // Quoted handle with leading @ and space
     await program.parseAsync(["node", "alook", "clone", "delete", "@Alex Rivera#6524#4829"]);
@@ -142,17 +174,17 @@ describe("alook clone CLI commands (black-box)", () => {
       url: LOCAL_CLONES_PATH,
       auth: "Bearer vch_test_main",
     });
-    expect(JSON.parse(requests[0]!.body)).toEqual({ purpose: "Review PR" });
+    expect(JSON.parse(requests[0]!.body)).toEqual({ purpose: "Review PR", backend: "codex-cli", model: "gpt-5.4" });
     expect(requests[1]).toMatchObject({
       method: "GET",
-      url: membersUrl,
+      url: LOCAL_CLONES_PATH,
       auth: "Bearer vch_test_main",
     });
-    expect(requests[2]).toMatchObject({
+    expect(requests[3]).toMatchObject({
       method: "DELETE",
       url: `${LOCAL_CLONES_PATH}/${encodeURIComponent("Alex Rivera#6524#4829")}`,
     });
-    expect(requests[3]).toMatchObject({
+    expect(requests[4]).toMatchObject({
       method: "DELETE",
       url: `${LOCAL_CLONES_PATH}/${encodeURIComponent("Alex Rivera#6524#4829")}`,
     });
@@ -296,6 +328,8 @@ describe("alook clone CLI commands (black-box)", () => {
 
     for (const [args, expected] of [
       [["clone", "-h"], "72h"],
+      [["clone", "-h"], "--backend"],
+      [["clone", "create", "-h"], "--model"],
       [["clone", "delete", "-h"], "soft-delete"],
       [["clone", "recover", "-h"], "prior session context"],
       [["clone", "list", "-h"], "--deleted"],

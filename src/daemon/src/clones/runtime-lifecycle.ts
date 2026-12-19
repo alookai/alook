@@ -24,6 +24,7 @@ import type { MainAgentCloneContext, OpenCloneSessionInput } from "./runtime.js"
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export interface InFlightCloneStart {
+  readonly pinned: boolean;
   cancelled: boolean;
   pendingWake: boolean;
   rewakeAfterCancel: boolean;
@@ -75,6 +76,7 @@ export async function launchCloneSession(
 
   let resolveDone!: () => void;
   const inFlight: InFlightCloneStart = {
+    pinned: Boolean(record.override),
     cancelled: false,
     pendingWake: initialPendingWake,
     rewakeAfterCancel: false,
@@ -109,8 +111,9 @@ export async function launchCloneSession(
       },
     });
 
+    const effectiveBackendId = record.override?.backendId ?? main.backendId;
     let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
-    if (resumeSessionId && main.backendId && record.backendId !== main.backendId) {
+    if (resumeSessionId && effectiveBackendId && record.backendId !== effectiveBackendId) {
       host.store.setCloneExternalSessionId(agentId, record.handle, null);
       record = host.store.getClone(agentId, record.handle)
         ?? { ...record, externalSessionId: undefined, backendId: undefined };
@@ -183,6 +186,7 @@ export async function launchCloneSession(
     const entry: ActiveCloneEntry = {
       agentId,
       handle: record.handle,
+      pinned: Boolean(record.override),
       voucher: voucher!.voucher,
       session,
       backendId: session.backendId ?? null,

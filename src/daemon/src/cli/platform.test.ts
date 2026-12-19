@@ -58,6 +58,15 @@ describe("platform command registration through the real proxy API client", () =
     expect(init.method).toBe("POST")
     expect(JSON.parse(init.body as string)).toEqual({ requestId: expect.any(String), runtimeId: "codex" })
   })
+  it("defaults omitted --id on platform machine --backends/--models to self sentinel and rejects explicit empty --id", async () => {
+    const backendsRes = await run(["platform", "machine", "--backends"])
+    expect(backendsRes.fetchImpl.mock.calls[0][0]).toBe("http://proxy/api/community/machines/self")
+    const modelsRes = await run(["platform", "machine", "--models", "--backend", "codex-cli"])
+    expect(modelsRes.fetchImpl.mock.calls[0][0]).toBe("http://proxy/api/community/machines/self/discover-models?wait=1")
+    const fetchImpl = vi.fn()
+    await expect(run(["platform", "machine", "--backends", "--id", "   "], fetchImpl)).rejects.toMatchObject({ code: "MACHINE_REQUIRED" })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
 })
 
 

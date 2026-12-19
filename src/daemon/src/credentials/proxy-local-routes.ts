@@ -98,7 +98,10 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  if (localVerdict.reg.clone && matched.spec.locality.handler !== "clonesChat") {
+  const isCloneAllowedLocal =
+    matched.spec.locality.handler === "clonesChat"
+    || (matched.spec.cloneReadAllowed === true && method === "GET");
+  if (localVerdict.reg.clone && !isCloneAllowedLocal) {
     writeJson(res, 403, {
       error: "local clone cannot perform Alook cloud writes or main-bot management actions",
       code: "clone_read_only",
@@ -279,22 +282,33 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
       }
       return true;
     }
-    case "machineInfo": {
-      const reply = machineService!.handleMachineInfo(matched.params.id!);
-      writeJson(res, reply.status, reply.body);
-      req.resume();
-      return true;
-    }
-    case "machineModels": {
-      const reply = machineService!.handleMachineModels(matched.params.id!, requestUrl);
-      writeJson(res, reply.status, reply.body);
-      req.resume();
-      return true;
-    }
+    case "machineInfo":
+    case "machineModels":
     case "machineDiscoverModels": {
+      const targetMachineId = matched.params.id === "self" ? selfMachineId : matched.params.id;
+      if (!machineService || !targetMachineId) {
+        req.resume();
+        writeJson(res, 400, {
+          error: "self machine ID is unavailable on this daemon; pass --id <machineId>",
+          code: "MACHINE_REQUIRED",
+        });
+        return true;
+      }
+      if (matched.spec.locality.handler === "machineInfo") {
+        const reply = machineService.handleMachineInfo(targetMachineId);
+        writeJson(res, reply.status, reply.body);
+        req.resume();
+        return true;
+      }
+      if (matched.spec.locality.handler === "machineModels") {
+        const reply = machineService.handleMachineModels(targetMachineId, requestUrl);
+        writeJson(res, reply.status, reply.body);
+        req.resume();
+        return true;
+      }
       const body = await readBoundedJsonBody(req, LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES);
       if (res.destroyed) return true;
-      const reply = await machineService!.handleMachineDiscoverModels(matched.params.id!, requestUrl, body);
+      const reply = await machineService.handleMachineDiscoverModels(targetMachineId, requestUrl, body);
       if (!res.destroyed && !res.writableEnded) {
         writeJson(res, reply.status, reply.body);
       }
