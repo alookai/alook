@@ -1267,6 +1267,16 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       backendId: "codex-cli",
       model: "gpt-5.4",
     });
+    // Also persist backend-only override (no model) and verify corrupt empty override on disk is ignored
+    const cBackendOnly = store3.createClone("bot-ov", "Elwira#8700", "Default model override", { backendId: "agy" });
     store3.closeAll();
+    const clonesPath = path.join(dir, "bot-ov.clones.json");
+    const rawList = JSON.parse(fs.readFileSync(clonesPath, "utf8")) as Array<Record<string, unknown>>;
+    rawList.push({ handle: "Elwira#8700#9999", purpose: "Corrupt override", createdAt: new Date(now).toISOString(), override: { backendId: "   " } });
+    fs.writeFileSync(clonesPath, JSON.stringify(rawList));
+    const store4 = new LocalClonesStore(dir);
+    expect(store4.getClone("bot-ov", cBackendOnly.handle)?.override).toEqual({ backendId: "agy" });
+    expect(store4.getClone("bot-ov", "Elwira#8700#9999")?.override).toBeUndefined();
+    store4.closeAll();
   });
 });

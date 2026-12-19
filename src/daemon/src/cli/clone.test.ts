@@ -85,6 +85,11 @@ describe("alook clone CLI commands (black-box)", () => {
             }));
             return;
           }
+          if (parsed.backend === "empty-error-500") {
+            res.statusCode = 500;
+            res.end(JSON.stringify({}));
+            return;
+          }
           res.end(
             JSON.stringify({
               handle: "Alex Rivera#6524#4829",
@@ -148,6 +153,9 @@ describe("alook clone CLI commands (black-box)", () => {
       hint: "Choose a healthy backend.",
       platformDetails: { availableBackends: ["claude", "codex-cli"], lastError: "ENOENT" },
     });
+    await expect(
+      program.parseAsync(["node", "alook", "clone", "create", "--purpose", "Err", "--backend", "empty-error-500"]),
+    ).rejects.toThrow("clone post failed (500)");
 
     // Fail closed locally on explicit empty --backend "" or --model ""
     await expect(
@@ -180,11 +188,11 @@ describe("alook clone CLI commands (black-box)", () => {
       url: LOCAL_CLONES_PATH,
       auth: "Bearer vch_test_main",
     });
-    expect(requests[3]).toMatchObject({
+    expect(requests[4]).toMatchObject({
       method: "DELETE",
       url: `${LOCAL_CLONES_PATH}/${encodeURIComponent("Alex Rivera#6524#4829")}`,
     });
-    expect(requests[4]).toMatchObject({
+    expect(requests[5]).toMatchObject({
       method: "DELETE",
       url: `${LOCAL_CLONES_PATH}/${encodeURIComponent("Alex Rivera#6524#4829")}`,
     });
