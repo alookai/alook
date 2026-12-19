@@ -38,18 +38,41 @@ export function calendarDayKeyDaysAgo(day: string, days: number): string {
   return utcDayKey(parsed)
 }
 
-export function dayKeyInTimeZone(now: Date | string | number, timeZone: string): string {
-  const date = now instanceof Date ? now : new Date(now)
-  const parts = new Intl.DateTimeFormat("en-US", {
+const MAX_CACHED_DAY_KEY_FORMATTERS = 64
+const dayKeyFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function getDayKeyFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = dayKeyFormatters.get(timeZone)
+  if (cached) {
+    dayKeyFormatters.delete(timeZone)
+    dayKeyFormatters.set(timeZone, cached)
+    return cached
+  }
+  const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(date)
-  const values = new Map(parts.map((part) => [part.type, part.value]))
-  const year = values.get("year")
-  const month = values.get("month")
-  const day = values.get("day")
+  })
+  if (dayKeyFormatters.size >= MAX_CACHED_DAY_KEY_FORMATTERS) {
+    const oldest = dayKeyFormatters.keys().next().value
+    if (oldest !== undefined) dayKeyFormatters.delete(oldest)
+  }
+  dayKeyFormatters.set(timeZone, formatter)
+  return formatter
+}
+
+export function dayKeyInTimeZone(now: Date | string | number, timeZone: string): string {
+  const date = now instanceof Date ? now : new Date(now)
+  const parts = getDayKeyFormatter(timeZone).formatToParts(date)
+  let year = ""
+  let month = ""
+  let day = ""
+  for (const part of parts) {
+    if (part.type === "year") year = part.value
+    else if (part.type === "month") month = part.value
+    else if (part.type === "day") day = part.value
+  }
   if (!year || !month || !day) throw new RangeError("unable to format calendar day key")
   return `${year}-${month}-${day}`
 }

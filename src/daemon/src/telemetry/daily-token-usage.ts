@@ -361,10 +361,34 @@ function emptySnapshot(botId: string, day: string): DailyUsageSnapshot {
   };
 }
 
+type PendingIdentitySample = {
+  botId: string;
+  delta: TokenUsageDelta;
+  identity: TokenUsageIdentity;
+  attribution?: TokenUsageAttribution;
+};
+
+type QueuedUsageWrite = {
+  run: () => boolean;
+  identitySample?: PendingIdentitySample;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+
+function validateTokenUsageDelta(delta: TokenUsageDelta, checkCacheSplit: boolean): void {
+  if (!isMetric(delta.input) || !isMetric(delta.output) || !isMetric(delta.cache)) {
+    throw new RangeError("token usage delta must be a non-negative safe integer");
+  }
+  if (checkCacheSplit && (!isOptionalMetric(delta.cacheRead) || !isOptionalMetric(delta.cacheWrite))) {
+    throw new RangeError("token usage delta must be a non-negative safe integer");
+  }
+}
+
 export class DailyTokenUsageStore {
   private tail: Promise<void> = Promise.resolve();
   private loaded = false;
-  private pending: { botId: string; delta: TokenUsageDelta; identity: TokenUsageIdentity; attribution?: TokenUsageAttribution }[] = [];
+  private pending: PendingIdentitySample[] = [];
+  private pendingBatch: QueuedUsageWrite[] | null = null;
   private data: UsageFile = { version: 1, bots: {} };
   private readonly filePath: string;
   private readonly resolveTimeZone: () => string;
@@ -392,23 +416,25 @@ export class DailyTokenUsageStore {
     identity?: TokenUsageIdentity,
     attribution?: TokenUsageAttribution,
   ): Promise<void> {
-    return this.enqueue(async () => {
-      if (identity) {
-        if (!identity.source || identity.source.length > 256 || !Number.isSafeInteger(identity.index) || identity.index < 0 || !Number.isFinite(Date.parse(identity.occurredAt))) throw new Error("Invalid token usage identity");
-        if (!this.pending.some((sample) => sample.botId === botId && sample.identity.source === identity.source && sample.identity.index === identity.index)) {
-          this.pending.push({ botId, delta, identity, ...(attribution ? { attribution } : {}) });
-        }
-        await this.load();
-        await this.flushPending();
-      } else {
-        await this.load();
-        await this.flushPending();
-        const previous = this.data;
-        this.data = structuredClone(previous);
-        try { this.apply(botId, delta, undefined, attribution); await this.persist(); }
-        catch (error) { this.data = previous; throw error; }
+    if (identity && (!identity.source || identity.source.length > 256 || !Number.isSafeInteger(identity.index) || identity.index < 0 || !Number.isFinite(Date.parse(identity.occurredAt)))) {
+      return Promise.reject(new Error("Invalid token usage identity"));
+    }
+    try {
+      const backendId = normalizeBackendId(attribution?.backendId);
+      const byModel = backendId && attribution?.byModel && attribution.byModel.length > 0
+        ? attribution.byModel
+        : null;
+      validateTokenUsageDelta(delta, Boolean(backendId) && !byModel);
+      if (byModel) {
+        for (const item of byModel) validateTokenUsageDelta(item.usage, true);
       }
-    });
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.enqueueWrite(
+      () => { this.apply(botId, delta, identity, attribution); return true; },
+      identity ? { botId, delta, identity, ...(attribution ? { attribution } : {}) } : undefined,
+    );
   }
 
   recordActiveDuration(
@@ -432,29 +458,89 @@ export class DailyTokenUsageStore {
         normalized.push({ start, end, attribution: segment.attribution });
       }
     }
-    if (normalized.length === 0) {
-      return Promise.resolve();
-    }
-    return this.enqueue(async () => {
-      await this.load();
-      await this.flushPending();
-      const previous = this.data;
-      this.data = structuredClone(previous);
-      try {
-        let changed = false;
-        for (const segment of normalized) {
-          if (this.applyActiveDuration(botId, segment.start, segment.end, segment.attribution)) {
-            changed = true;
-          }
-        }
-        if (changed) {
-          await this.persist();
-        }
-      } catch (error) {
-        this.data = previous;
-        throw error;
+    if (normalized.length === 0) return Promise.resolve();
+    return this.enqueueWrite(() => {
+      let changed = false;
+      for (const segment of normalized) {
+        if (this.applyActiveDuration(botId, segment.start, segment.end, segment.attribution)) changed = true;
       }
+      return changed;
     });
+  }
+
+  private enqueueWrite(run: () => boolean, identitySample?: PendingIdentitySample): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const item: QueuedUsageWrite = { run, identitySample, resolve, reject };
+      if (this.pendingBatch) {
+        this.pendingBatch.push(item);
+        return;
+      }
+      const batch: QueuedUsageWrite[] = [item];
+      this.pendingBatch = batch;
+      void this.enqueue(() => this.drainWriteBatch(batch));
+    });
+  }
+
+  private queuePendingIdentity(sample: PendingIdentitySample): void {
+    if (!this.pending.some((s) => s.botId === sample.botId && s.identity.source === sample.identity.source && s.identity.index === sample.identity.index)) {
+      this.pending.push(sample);
+    }
+  }
+
+  private applyPending(): void {
+    for (const s of this.pending) this.apply(s.botId, s.delta, s.identity, s.attribution);
+  }
+
+  private async drainWriteBatch(batch: QueuedUsageWrite[]): Promise<void> {
+    if (this.pendingBatch === batch) this.pendingBatch = null;
+    if (batch.length === 0) return;
+
+    try {
+      await this.load();
+    } catch (error) {
+      for (const item of batch) {
+        if (item.identitySample) this.queuePendingIdentity(item.identitySample);
+        item.reject(error);
+      }
+      return;
+    }
+
+    const previous = this.data;
+    this.data = structuredClone(previous);
+    const accepted: QueuedUsageWrite[] = [];
+    const settled = new Set<QueuedUsageWrite>();
+    let changed = this.pending.length > 0;
+    try {
+      this.applyPending();
+      for (const item of batch) {
+        try {
+          if (item.run()) changed = true;
+          accepted.push(item);
+        } catch (error) {
+          settled.add(item);
+          item.reject(error);
+          this.data = structuredClone(previous);
+          changed = this.pending.length > 0;
+          this.applyPending();
+          for (const ok of accepted) if (ok.run()) changed = true;
+        }
+      }
+      if (changed) await this.persist();
+      this.pending = [];
+      for (const item of accepted) {
+        settled.add(item);
+        item.resolve();
+      }
+    } catch (error) {
+      this.data = previous;
+      for (const item of batch) {
+        if (!settled.has(item)) {
+          settled.add(item);
+          if (item.identitySample) this.queuePendingIdentity(item.identitySample);
+          item.reject(error);
+        }
+      }
+    }
   }
 
   private async flushPending(): Promise<void> {
@@ -462,7 +548,7 @@ export class DailyTokenUsageStore {
     const previous = this.data;
     this.data = structuredClone(previous);
     try {
-      for (const sample of this.pending) this.apply(sample.botId, sample.delta, sample.identity, sample.attribution);
+      this.applyPending();
       await this.persist();
       this.pending = [];
     } catch (error) { this.data = previous; throw error; }
@@ -549,6 +635,7 @@ export class DailyTokenUsageStore {
   }
 
   trackedBotIds(): Promise<string[]> {
+    this.pendingBatch = null;
     return this.enqueue(async () => {
       await this.load();
       await this.flushPending();
@@ -576,6 +663,7 @@ export class DailyTokenUsageStore {
     usageTimeZone: string;
     snapshots: DailyUsageSnapshot[];
   }> {
+    this.pendingBatch = null;
     let result: DailyUsageSnapshot[] = [];
     let usageDay = "";
     let usageTimeZone = "";

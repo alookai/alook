@@ -19,23 +19,23 @@
  *
  * Everything is best-effort: a sink must NEVER break the daemon, so every fs
  * call is wrapped and failures are swallowed (same contract as the old inline
- * try/catch). Synchronous fs (appendFileSync/statSync/renameSync) mirrors the
- * existing sink — the write is off the FSM hot path (it runs in the
- * onFsmTransition callback, after the reduce), and keeping it sync avoids
- * interleaving/ordering hazards a per-line async write would add.
+ * try/catch). Synchronous fs mirrors the existing sink — the write is off the
+ * FSM hot path (it runs in the onFsmTransition callback, after the reduce), and
+ * keeping it sync avoids interleaving/ordering hazards a per-line async write
+ * would add.
  */
 import {
-  appendFileSync,
   chmodSync,
   closeSync,
   constants,
-  existsSync,
+  fchmodSync,
   fstatSync,
   lstatSync,
   openSync,
   renameSync,
-  statSync,
   unlinkSync,
+  writeSync,
+  type Stats,
 } from "node:fs";
 
 export interface RotatingFileSnapshot {
@@ -63,6 +63,29 @@ export interface RotatingFileSinkOptions {
   onError?: (info: { operation: "stat" | "rotate" | "append" | "chmod" | "oversize" | "oversize_generation" | "unsafe_generation" | "snapshot"; error: unknown }) => void;
 }
 
+const errCode = (error: unknown): string | undefined =>
+  typeof error === "object" && error !== null && "code" in error
+    ? String((error as { code?: unknown }).code)
+    : undefined;
+
+const lstatIfExists = (filePath: string): Stats | null => {
+  try {
+    return lstatSync(filePath);
+  } catch (error) {
+    if (errCode(error) === "ENOENT") return null;
+    throw error;
+  }
+};
+
+const writeAll = (fd: number, buf: Buffer): void => {
+  let offset = 0;
+  while (offset < buf.byteLength) {
+    const written = writeSync(fd, buf, offset, buf.byteLength - offset);
+    if (written <= 0) throw new Error("short write on rotating file sink");
+    offset += written;
+  }
+};
+
 /**
  * @param path      active file path; rotated file is `${path}.1`.
  * @param maxBytes  rotate once the active file reaches/exceeds this. Total
@@ -84,82 +107,175 @@ export function createRotatingFileSink(
     }
   };
 
-  const secureGeneration = (filePath: string): boolean => {
-    if (!existsSync(filePath)) return true;
+  const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
+  const nonBlock = "O_NONBLOCK" in constants ? constants.O_NONBLOCK : 0;
+  const isWin32 = process.platform === "win32";
+  const strictMode = opts.mode !== undefined || Boolean(opts.hardMaxBytes);
+
+  let closed = false;
+  let securedOnce = false;
+
+  const closeFd = (fd: number): void => { try { closeSync(fd); } catch { /* best-effort */ } };
+  const rejectUnsafe = (error?: unknown): "failed" => {
+    report("unsafe_generation", error ?? new Error("log generation is not a regular file"));
+    return "failed";
+  };
+  const hardenMode = (fd: number | null, filePath: string): boolean => {
+    if (opts.mode === undefined) return true;
     try {
-      const stat = lstatSync(filePath);
-      if (!stat.isFile()) {
-        if (opts.mode === undefined && !opts.hardMaxBytes) return true;
-        report("unsafe_generation", new Error("log generation is not a regular file"));
-        return false;
-      }
-      if (opts.mode !== undefined) chmodSync(filePath, opts.mode);
-      if (opts.hardMaxBytes && maxBytes > 0 && stat.size > maxBytes) {
-        try {
-          unlinkSync(filePath);
-        } catch (error) {
-          report("oversize_generation", error);
-          return false;
-        }
-        report("oversize_generation", new Error(`removed generation larger than ${maxBytes} bytes`));
-      }
+      if (isWin32 || fd === null) chmodSync(filePath, opts.mode);
+      else fchmodSync(fd, opts.mode);
       return true;
     } catch (error) {
       report("chmod", error);
       return false;
     }
   };
+  const removeOversize = (filePath: string): boolean => {
+    try { unlinkSync(filePath); } catch (error) { report("oversize_generation", error); return false; }
+    report("oversize_generation", new Error(`removed generation larger than ${maxBytes} bytes`));
+    return true;
+  };
+
+  const secureGeneration = (filePath: string): "missing" | "ready" | "failed" => {
+    let stat: Stats | null;
+    try { stat = lstatIfExists(filePath); } catch (error) { report("chmod", error); return "failed"; }
+    if (!stat) return "missing";
+    if (!stat.isFile()) return strictMode ? rejectUnsafe() : "ready";
+    if (opts.mode !== undefined && (isWin32 || (stat.mode & 0o777) !== opts.mode)) {
+      if (isWin32) {
+        if (!hardenMode(null, filePath)) return "failed";
+      } else {
+        let fd: number | null = null;
+        try {
+          fd = openSync(filePath, constants.O_RDONLY | noFollow | nonBlock);
+          const fdStat = fstatSync(fd);
+          if (!fdStat.isFile()) return rejectUnsafe();
+          if ((fdStat.mode & 0o777) !== opts.mode && !hardenMode(fd, filePath)) return "failed";
+          stat = fdStat;
+        } catch (error) {
+          const code = errCode(error);
+          if (code === "ENOENT") return "missing";
+          if (code === "ELOOP" || code === "ENXIO") return rejectUnsafe(error);
+          if (code === "EACCES" && fd === null) {
+            try {
+              const recheck = lstatIfExists(filePath);
+              if (!recheck) return "missing";
+              if (!recheck.isFile()) return rejectUnsafe();
+              if (!hardenMode(null, filePath)) return "failed";
+              stat = recheck;
+            } catch (recheckError) { report("chmod", recheckError); return "failed"; }
+          } else { report("chmod", error); return "failed"; }
+        } finally {
+          if (fd !== null) closeFd(fd);
+        }
+      }
+    }
+    if (opts.hardMaxBytes && maxBytes > 0 && stat.size > maxBytes) {
+      return removeOversize(filePath) ? "missing" : "failed";
+    }
+    return "ready";
+  };
+
+  const openForAppend = (): { fd: number; stat: Stats } | null => {
+    if (strictMode && noFollow === 0) {
+      const pre = lstatIfExists(path);
+      if (pre && !pre.isFile()) { rejectUnsafe(); return null; }
+    }
+    const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | noFollow | nonBlock;
+    let fd: number;
+    try {
+      fd = opts.mode === undefined ? openSync(path, flags) : openSync(path, flags, opts.mode);
+    } catch (error) {
+      const code = errCode(error);
+      if (strictMode && (code === "ELOOP" || code === "EISDIR" || code === "ENXIO")) {
+        rejectUnsafe(error);
+        return null;
+      }
+      throw error;
+    }
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) {
+        if (strictMode) { closeFd(fd); rejectUnsafe(); return null; }
+        throw new Error("log generation is not a regular file");
+      }
+      const needsMode = opts.mode !== undefined
+        && (isWin32 ? stat.size === 0 : (stat.mode & 0o777) !== opts.mode);
+      if (needsMode && !hardenMode(isWin32 ? null : fd, path)) {
+        closeFd(fd);
+        return null;
+      }
+      return { fd, stat };
+    } catch (error) {
+      closeFd(fd);
+      throw error;
+    }
+  };
 
   const rotate = (): boolean => {
     try {
-
       renameSync(path, `${path}.1`);
-      if (opts.mode !== undefined) chmodSync(`${path}.1`, opts.mode);
+      if (opts.mode !== undefined && isWin32) chmodSync(`${path}.1`, opts.mode);
       return true;
     } catch (error) {
       report("rotate", error);
-
       return false;
     }
   };
 
-  const currentSize = (): number | null => {
-    try {
-      return existsSync(path) ? statSync(path).size : 0;
-    } catch (error) {
-      report("stat", error);
-      return null;
-    }
-  };
-
-  let closed = false;
-
   const sink: RotatingFileSink = {
     secure(): boolean {
       if (closed) return false;
-      return secureGeneration(`${path}.1`) && secureGeneration(path);
+      const ok = secureGeneration(`${path}.1`) !== "failed" && secureGeneration(path) !== "failed";
+      if (ok) securedOnce = true;
+      return ok;
     },
     write(line: string): void {
       if (closed) return;
+      let opened: { fd: number; stat: Stats } | null = null;
+      const closeOpened = (): void => {
+        if (!opened) return;
+        closeFd(opened.fd);
+        opened = null;
+      };
       try {
-        if (!sink.secure()) return;
-        const serialized = line + "\n";
-        const serializedBytes = Buffer.byteLength(serialized, "utf8");
+        if (!securedOnce && !sink.secure()) return;
+        const buf = Buffer.from(line + "\n", "utf8");
+        const serializedBytes = buf.byteLength;
         if (opts.hardMaxBytes && maxBytes > 0 && serializedBytes > maxBytes) {
           report("oversize", new Error(`record exceeds ${maxBytes} bytes`));
           return;
         }
-        const measuredBytes = currentSize();
-        if (measuredBytes === null && opts.hardMaxBytes) return;
-        const currentBytes = measuredBytes ?? 0;
+        opened = openForAppend();
+        if (!opened) return;
+        if (opts.hardMaxBytes && maxBytes > 0 && opened.stat.size > maxBytes) {
+          closeOpened();
+          if (!removeOversize(path)) return;
+          opened = openForAppend();
+          if (!opened) return;
+          if (opened.stat.size > maxBytes) {
+            report("oversize_generation", new Error(`generation remains larger than ${maxBytes} bytes`));
+            return;
+          }
+        }
+        const currentBytes = opened.stat.size;
         const shouldRotate = maxBytes > 0 && (opts.hardMaxBytes
           ? currentBytes > 0 && currentBytes + serializedBytes > maxBytes
           : currentBytes >= maxBytes);
-        if (shouldRotate && !rotate() && opts.hardMaxBytes) return;
-        appendFileSync(path, serialized, opts.mode === undefined ? undefined : { mode: opts.mode });
+        if (shouldRotate) {
+          if (secureGeneration(`${path}.1`) === "failed") return;
+          closeOpened();
+          if (!rotate() && opts.hardMaxBytes) return;
+          opened = openForAppend();
+          if (!opened) return;
+        }
+        writeAll(opened.fd, buf);
       } catch (error) {
         report("append", error);
         /* never let tracing break the daemon */
+      } finally {
+        if (opened) closeFd(opened.fd);
       }
     },
     openSnapshot(): RotatingFileSnapshot {
@@ -167,23 +283,19 @@ export function createRotatingFileSink(
       const files: RotatingFileSnapshot["files"] = [];
       try {
         for (const candidate of [`${path}.1`, path]) {
-          if (!existsSync(candidate)) continue;
-          if (!secureGeneration(candidate)) continue;
-          const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
-          const fd = openSync(candidate, constants.O_RDONLY | noFollow);
+          if (secureGeneration(candidate) !== "ready") continue;
+          const fd = openSync(candidate, constants.O_RDONLY | noFollow | nonBlock);
           try {
             const stat = fstatSync(fd);
             if (!stat.isFile()) throw new Error("snapshot source is not a regular file");
             files.push({ path: candidate, fd, size: stat.size });
           } catch (error) {
-            closeSync(fd);
+            closeFd(fd);
             throw error;
           }
         }
       } catch (error) {
-        for (const file of files) {
-          try { closeSync(file.fd); } catch {  }
-        }
+        for (const file of files) closeFd(file.fd);
         report("snapshot", error);
         return { files: [], close: () => {} };
       }
@@ -193,9 +305,7 @@ export function createRotatingFileSink(
         close(): void {
           if (snapshotClosed) return;
           snapshotClosed = true;
-          for (const file of files) {
-            try { closeSync(file.fd); } catch {  }
-          }
+          for (const file of files) closeFd(file.fd);
         },
       };
     },

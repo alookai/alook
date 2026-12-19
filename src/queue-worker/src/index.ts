@@ -27,7 +27,11 @@ function serializeDlqPayload(body: unknown): string {
   try {
     raw = JSON.stringify(body) ?? "null"
   } catch {
-    raw = String(body)
+    try {
+      raw = String(body)
+    } catch {
+      raw = "[unserializable]"
+    }
   }
   if (raw.length <= DLQ_MAX_PAYLOAD_CHARS) return raw
   return `${raw.slice(0, DLQ_MAX_PAYLOAD_CHARS - 12)}...[truncated]`
@@ -74,10 +78,17 @@ function extractDlqFields(msg: Message<unknown>): {
 async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   if (batch.messages.length === 0) return
   const db = createPrimaryDb(env.DB)
-  for (const msg of batch.messages) {
-    const fields = extractDlqFields(msg)
+  await mapWithConcurrency(batch.messages, QUEUE_BATCH_CONCURRENCY, async (msg) => {
+    let fields = {
+      id: typeof msg.id === "string" && msg.id.length > 0 ? msg.id : "unknown",
+      kind: "unknown",
+      messageId: "",
+      targetId: "",
+      payloadJson: "[unserializable]",
+    }
     let persisted = false
     try {
+      fields = extractDlqFields(msg)
       await queries.reliability.recordQueueDlqMessage(db, fields)
       persisted = true
     } catch (err) {
@@ -97,7 +108,7 @@ async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): P
       persisted,
     })
     msg.ack()
-  }
+  })
 }
 
 function dedupeQueueTasks(tasks: AlookQueueTask[]): AlookQueueTask[] {
@@ -183,30 +194,28 @@ export default {
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
-    const countByMessage = <T extends { messageId: string }>(items: readonly T[]) => {
-      const counts = new Map<string, number>()
-      for (const item of items) counts.set(item.messageId, (counts.get(item.messageId) ?? 0) + 1)
-      return { counts, batchable: items.filter((item) => (counts.get(item.messageId) ?? 0) > 1) }
-    }
-    const botWakes = countByMessage(botWakeEntries.map((e) => e.task))
-    const botWakeBatchContext = botWakes.batchable.length > 0
-      ? createUnreadWakeBatchContext(db, env, botWakes.batchable, waitUntil ? { waitUntil } : undefined)
+    const botWakeTasks = botWakeEntries.map((e) => e.task)
+    const botWakeBatchContext = botWakeTasks.length > 1
+      ? createUnreadWakeBatchContext(db, env, botWakeTasks, waitUntil ? { waitUntil } : undefined)
       : undefined
-    const mobilePushes = countByMessage(
-      otherEntries.map((e) => e.task).filter((t): t is MobilePushQueueTaskV1 => t.kind === "mobile-push"),
-    )
-    const mobilePushBatchContext = mobilePushes.batchable.length > 0
-      ? createMobilePushBatchContext(db, mobilePushes.batchable)
+    const mobilePushCounts = new Map<string, number>()
+    const mobilePushTasks = otherEntries
+      .map((e) => e.task)
+      .filter((t): t is MobilePushQueueTaskV1 => t.kind === "mobile-push")
+    for (const task of mobilePushTasks) {
+      mobilePushCounts.set(task.messageId, (mobilePushCounts.get(task.messageId) ?? 0) + 1)
+    }
+    const batchableMobilePushes = mobilePushTasks.filter((t) => (mobilePushCounts.get(t.messageId) ?? 0) > 1)
+    const mobilePushBatchContext = batchableMobilePushes.length > 0
+      ? createMobilePushBatchContext(db, batchableMobilePushes)
       : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       try {
-        const batchCtx = task.kind === "mobile-push" && (mobilePushes.counts.get(task.messageId) ?? 0) > 1
+        const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
           ? mobilePushBatchContext
           : undefined
-        const wakeCtx = task.kind === "bot-wake" && (botWakes.counts.get(task.messageId) ?? 0) > 1
-          ? botWakeBatchContext
-          : undefined
+        const wakeCtx = task.kind === "bot-wake" ? botWakeBatchContext : undefined
         const opts = waitUntil || batchCtx || wakeCtx
           ? {
               ...(waitUntil ? { waitUntil } : {}),

@@ -1553,4 +1553,83 @@ describe("scope room coordination", () => {
     expect(setAlarmCalls).toBeGreaterThanOrEqual(1)
     expect(store2.alarmAt).not.toBeNull()
   })
+
+  it("batches /room/presence-change with userIds[] in a single storage flush and rejects malformed entries", async () => {
+    const { storage } = createMockStorage()
+    const { env, userDeliveries } = createScopeRoomHarness()
+    const room = createRoomWithStorage(storage, env)
+
+    await postRoom(room, "/room/focus", { userId: "viewer-1", active: true, markOnline: false })
+    storage.put.mockClear()
+    userDeliveries.length = 0
+
+    const res = await postRoom(room, "/room/presence-change", {
+      userIds: ["bot-1", "bot-2", "bot-3", "bot-1"],
+      online: true,
+    })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ ok: true, notified: 3 })
+    expect(storage.put).toHaveBeenCalledTimes(1)
+    expect((await readRoomOnline(room)).sort()).toEqual(["bot-1", "bot-2", "bot-3"])
+    expect(userDeliveries.map((d) => d.body.userId).sort()).toEqual(["bot-1", "bot-2", "bot-3"])
+
+    const bad = await postRoom(room, "/room/presence-change", { userIds: ["bot-1", ""], online: true })
+    expect(bad.status).toBe(400)
+  })
+
+  it("keeps multi-bot /room/presence-change strictly within <= 400 subrequests per DO invocation via relay hops", async () => {
+    const delivered: Array<{ viewer: string; userId: string; online: boolean }> = []
+    const subrequestsByCaller = new Map<string, number>()
+    const relayInstances = new Map<string, WsDoInstance>()
+    let activeFetches = 0
+    let peakFetches = 0
+    const makeEnv = (callerId: string): Env => ({
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name),
+        get: vi.fn((targetId: string) => ({
+          fetch: vi.fn(async (req: Request) => {
+            subrequestsByCaller.set(callerId, (subrequestsByCaller.get(callerId) ?? 0) + 1)
+            if (callerId === "room:server:big") {
+              activeFetches += 1
+              peakFetches = Math.max(peakFetches, activeFetches)
+            }
+            try {
+              if (targetId.startsWith("room:")) {
+                let relay = relayInstances.get(targetId)
+                if (!relay) {
+                  const { ctx: rCtx } = createMockCtx()
+                  relay = new WebSocketDurableObject(rCtx, makeEnv(targetId))
+                  relayInstances.set(targetId, relay)
+                }
+                return await relay.fetch(req)
+              }
+              const body = await req.clone().json() as { userId: string; online: boolean }
+              delivered.push({ viewer: targetId, userId: body.userId, online: body.online })
+              return Response.json({ sent: 1 })
+            } finally {
+              if (callerId === "room:server:big") activeFetches -= 1
+            }
+          }),
+        })),
+      },
+    } as unknown as Env)
+
+    const now = Date.now()
+    const seedViewers: Record<string, number> = {}
+    for (let i = 1; i <= 100; i += 1) seedViewers[`viewer-${i}`] = now
+    const { storage } = createMockStorage({
+      backing: new Map<string, unknown>([["scope-room:active-viewers", seedViewers]]),
+    })
+    const room = createRoomWithStorage(storage, makeEnv("room:server:big"))
+    const botIds = Array.from({ length: 10 }, (_, i) => `bot-${i}`)
+
+    const res = await postRoom(room, "/room/presence-change", { userIds: botIds, online: true })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ ok: true, notified: 1000 })
+    expect(delivered).toHaveLength(1000)
+    expect(peakFetches).toBeLessThanOrEqual(40)
+    for (const count of subrequestsByCaller.values()) {
+      expect(count).toBeLessThanOrEqual(400)
+    }
+  })
 })

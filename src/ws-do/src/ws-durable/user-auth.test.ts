@@ -1725,4 +1725,124 @@ describe("current socket frame version admission", () => {
     expect(transientWs.send).not.toHaveBeenCalled()
     expect(validWs.send).toHaveBeenCalledTimes(1)
   })
+
+  it("single-flights expired session refreshes across multiple tabs and concurrent fetches sharing a sessionId", async () => {
+    const { durable, getWebSockets } = createDO()
+    const expiredAt = Date.now() - 1_000
+    const tabs = Array.from({ length: 4 }, () =>
+      createAuthUserSocket("u_multi", {
+        targetUserId: "u_multi",
+        sessionId: "sess_shared",
+        sessionValidUntil: expiredAt,
+      }),
+    )
+    getWebSockets.mockReturnValue(tabs)
+    let resolveSession!: (val: { id: string; expiresAt: string }) => void
+    mockGetValidSessionByIdForUser.mockImplementation(
+      () => new Promise((resolve) => { resolveSession = resolve }),
+    )
+
+    const p1 = durable.fetch(new Request("http://internal/check-user-online?userId=u_multi"))
+    const p2 = durable.fetch(new Request("http://internal/check-user-online?userId=u_multi"))
+    await Promise.resolve()
+    resolveSession({ id: "sess_shared", expiresAt: new Date(Date.now() + 3600_000).toISOString() })
+
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1.status).toBe(200)
+    expect(r2.status).toBe(200)
+    expect(mockGetValidSessionByIdForUser).toHaveBeenCalledTimes(1)
+    for (const ws of tabs) {
+      expect((ws.deserializeAttachment() as { sessionValidUntil?: number }).sessionValidUntil).toBeGreaterThan(Date.now())
+    }
+  })
+
+  it("single-flights concurrent revocation and transient D1 errors across sibling tabs, and ignores stale outcomes after sessionId rotation", async () => {
+    const statusEvent = {
+      type: "community:status.update",
+      userId: "u_multi",
+      statusEmoji: null,
+      statusText: "hello",
+    }
+
+    // 1. Concurrent revocation across 3 tabs sharing sessionId -> 1 D1 query, all tabs deactivated & closed, 0 deliveries
+    const { durable: revDo, getWebSockets: revSockets } = createDO()
+    const revTabs = Array.from({ length: 3 }, () =>
+      createAuthUserSocket("u_multi", { targetUserId: "u_multi", sessionId: "sess_rev", sessionValidUntil: 0 }),
+    )
+    revSockets.mockReturnValue(revTabs)
+    let resolveRevoke!: (v: null) => void
+    mockGetValidSessionByIdForUser.mockImplementationOnce(() => new Promise((r) => { resolveRevoke = r }))
+    const revP1 = postCommunityBroadcast(revDo, "u_multi", statusEvent)
+    const revP2 = postCommunityBroadcast(revDo, "u_multi", statusEvent)
+    await Promise.resolve()
+    resolveRevoke(null)
+    const [revR1, revR2] = await Promise.all([revP1, revP2])
+    expect(revR1.status).toBe(200)
+    expect(revR2.status).toBe(200)
+    expect(mockGetValidSessionByIdForUser).toHaveBeenCalledTimes(1)
+    for (const ws of revTabs) {
+      expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false })
+      expect(ws.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
+      expect(ws.send).not.toHaveBeenCalled()
+    }
+
+    // 2. Concurrent transient D1 error across tabs -> 1 D1 query, 503 without closing tabs
+    mockGetValidSessionByIdForUser.mockClear()
+    const { durable: errDo, getWebSockets: errSockets } = createDO()
+    const errTabs = Array.from({ length: 2 }, () =>
+      createAuthUserSocket("u_multi", { targetUserId: "u_multi", sessionId: "sess_err", sessionValidUntil: 0 }),
+    )
+    errSockets.mockReturnValue(errTabs)
+    let rejectTransient!: (e: Error) => void
+    mockGetValidSessionByIdForUser.mockImplementationOnce(() => new Promise((_, rej) => { rejectTransient = rej }))
+    const errP1 = postCommunityBroadcast(errDo, "u_multi", statusEvent)
+    const errP2 = postCommunityBroadcast(errDo, "u_multi", statusEvent)
+    await Promise.resolve()
+    rejectTransient(new Error("D1 down"))
+    const [errR1, errR2] = await Promise.all([errP1, errP2])
+    expect(errR1.status).toBe(503)
+    expect(errR2.status).toBe(503)
+    expect(mockGetValidSessionByIdForUser).toHaveBeenCalledTimes(1)
+    for (const ws of errTabs) {
+      expect(ws.close).not.toHaveBeenCalled()
+      expect(ws.send).not.toHaveBeenCalled()
+    }
+
+    // 3. Re-auth rotates sessionId mid-flight while old refresh resolves revoked or transient-error -> new session unaffected
+    for (const mode of ["revoked", "transient-error"] as const) {
+      mockGetValidSessionByIdForUser.mockClear()
+      const { durable: rotDo, getWebSockets: rotSockets } = createDO()
+      const ws = createAuthUserSocket("u_multi", {
+        targetUserId: "u_multi",
+        sessionId: "sess_old",
+        sessionValidUntil: 0,
+      })
+      rotSockets.mockReturnValue([ws])
+      let settleOld!: (action: () => void) => void
+      mockGetValidSessionByIdForUser.mockImplementationOnce(() => new Promise((res, rej) => {
+        settleOld = (fn) => {
+          try { res(fn() as never) } catch (e) { rej(e) }
+        }
+      }))
+      const deliveryPromise = postCommunityBroadcast(rotDo, "u_multi", statusEvent)
+      await Promise.resolve()
+
+      // Mid-flight re-auth rotates the socket onto a fresh valid session
+      ws.serializeAttachment({
+        ...(ws.deserializeAttachment() as Record<string, unknown>),
+        sessionId: "sess_new",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+
+      settleOld(() => {
+        if (mode === "transient-error") throw new Error("D1 transient")
+        return null
+      })
+      const res = await deliveryPromise
+      expect(res.status).toBe(200)
+      expect(ws.close).not.toHaveBeenCalled()
+      expect(ws.deserializeAttachment()).toMatchObject({ authenticated: true, sessionId: "sess_new" })
+      expect(ws.send).toHaveBeenCalledTimes(1)
+    }
+  })
 })

@@ -627,4 +627,142 @@ describe("DailyTokenUsageStore active runtime tracking", () => {
       },
     ]);
   });
+
+  it("coalesces concurrent multi-bot checkpoints and usage bursts into one persist while isolating invalid deltas", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-daily-usage-coalesce-"));
+    roots.push(root);
+    let wall = Date.parse("2026-08-29T12:00:00Z");
+    let mono = 1_000;
+    const store = new DailyTokenUsageStore(root, () => new Date(wall), "UTC");
+    const persistSpy = vi.spyOn(
+      store as unknown as { persist: () => Promise<void> },
+      "persist",
+    );
+    const tracker = new ActiveRuntimeTracker({
+      recordSegment: (botId, startMs, endMs, attribution) =>
+        store.recordActiveDuration(botId, startMs, endMs, attribution),
+      recordSegments: (botId, segments) =>
+        store.recordActiveDurations(botId, segments),
+      checkpointIntervalMs: 0,
+      nowWallMs: () => wall,
+      nowMonoMs: () => mono,
+    });
+
+    for (let i = 0; i < 10; i += 1) {
+      await tracker.observeActivity(`bot-${i}`, "running", { backendId: "codex-cli", model: "gpt-5.4" });
+    }
+    wall += 30_000;
+    mono += 30_000;
+    await tracker.checkpointAll();
+    expect(persistSpy).toHaveBeenCalledTimes(1);
+
+    persistSpy.mockClear();
+    const outcomes = await Promise.allSettled([
+      store.record("bot-0", { input: 10, output: 5, cache: 2 }, { source: "s1", index: 0, occurredAt: new Date(wall).toISOString() }),
+      store.record("bot-1", { input: -1, output: 0, cache: 0 }),
+      store.record("bot-2", { input: 20, output: 10, cache: 4 }, { source: "s2", index: 0, occurredAt: new Date(wall).toISOString() }),
+    ]);
+    expect(outcomes[0]?.status).toBe("fulfilled");
+    expect(outcomes[1]?.status).toBe("rejected");
+    expect(outcomes[2]?.status).toBe("fulfilled");
+    expect(persistSpy).toHaveBeenCalledTimes(1);
+    expect((await store.snapshots("bot-0"))[0]?.metrics).toEqual({ input: 10, output: 5, cache: 2, activeMs: 30_000 });
+    expect((await store.snapshots("bot-2"))[0]?.metrics).toEqual({ input: 20, output: 10, cache: 4, activeMs: 30_000 });
+
+    await store.record(
+      "bot-overflow",
+      { input: 10, output: 5, cache: 0 },
+      undefined,
+      {
+        backendId: "codex-cli",
+        byModel: [{ model: "gpt-5.4", usage: { input: Number.MAX_SAFE_INTEGER - 1, output: 0, cache: 0 } }],
+      },
+    );
+    persistSpy.mockClear();
+    const mixed = await Promise.allSettled([
+      store.record("bot-0", { input: 7, output: 3, cache: 1 }),
+      store.record(
+        "bot-overflow",
+        { input: 5, output: 2, cache: 0 },
+        undefined,
+        {
+          backendId: "codex-cli",
+          byModel: [{ model: "gpt-5.4", usage: { input: 5, output: 0, cache: 0 } }],
+        },
+      ),
+      store.record("bot-2", { input: 8, output: 4, cache: 2 }),
+    ]);
+    expect(mixed[0]?.status).toBe("fulfilled");
+    expect(mixed[1]?.status).toBe("rejected");
+    expect(mixed[2]?.status).toBe("fulfilled");
+    expect(persistSpy).toHaveBeenCalledTimes(1);
+    expect((await store.snapshots("bot-overflow"))[0]?.metrics).toEqual({ input: 10, output: 5, cache: 0 });
+    expect((await store.snapshots("bot-0"))[0]?.metrics).toEqual({ input: 17, output: 8, cache: 3, activeMs: 30_000 });
+    expect((await store.snapshots("bot-2"))[0]?.metrics).toEqual({ input: 28, output: 14, cache: 6, activeMs: 30_000 });
+  });
+
+  it("never poisons pending replay or hangs callers when load fails with a bad-delta identity sample", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-daily-usage-load-poison-"));
+    roots.push(root);
+    const directory = join(root, ".telemetry");
+    const filePath = join(directory, "daily-token-usage.json");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(filePath, "{corrupt", "utf8");
+
+    const now = new Date("2026-08-29T12:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+    const first = await Promise.allSettled([
+      store.record("bot-bad", { input: -5, output: 0, cache: 0 }, { source: "s-bad", index: 0, occurredAt: now.toISOString() }),
+      store.record("bot-ok", delta(10, 4, 2), { source: "s-ok", index: 0, occurredAt: now.toISOString() }),
+    ]);
+    expect(first[0]?.status).toBe("rejected");
+    expect(first[1]?.status).toBe("rejected");
+
+    rmSync(filePath);
+    await store.record("bot-next", delta(3, 2, 1));
+    expect((await store.snapshots("bot-ok"))[0]?.metrics).toEqual({ input: 10, output: 4, cache: 2 });
+    expect((await store.snapshots("bot-next"))[0]?.metrics).toEqual({ input: 3, output: 2, cache: 1 });
+    expect(await store.snapshots("bot-bad")).toEqual([]);
+  });
+
+  it("replays accepted identity samples from a coalesced batch after persist failure", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-daily-usage-persist-fail-"));
+    roots.push(root);
+    const now = new Date("2026-08-29T12:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+    await store.snapshots("bot-a");
+    const directory = join(root, ".telemetry");
+    const filePath = join(directory, "daily-token-usage.json");
+    mkdirSync(directory, { recursive: true });
+    mkdirSync(filePath);
+
+    const outcomes = await Promise.allSettled([
+      store.record("bot-a", delta(11, 5, 2), { source: "native:a", index: 0, occurredAt: now.toISOString() }),
+      store.record("bot-b", delta(22, 7, 3), { source: "native:b", index: 0, occurredAt: now.toISOString() }),
+    ]);
+    expect(outcomes.every((outcome) => outcome.status === "rejected")).toBe(true);
+
+    rmSync(filePath, { recursive: true });
+    expect((await store.snapshots("bot-a"))[0]?.metrics).toEqual({ input: 11, output: 5, cache: 2 });
+    expect((await store.snapshots("bot-b"))[0]?.metrics).toEqual({ input: 22, output: 7, cache: 3 });
+  });
+
+  it("preserves strict FIFO ordering across interleaved record -> snapshots -> record calls", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-daily-usage-fifo-"));
+    roots.push(root);
+    const now = new Date("2026-08-29T12:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+
+    const p1 = store.record("bot-fifo", delta(10, 1, 0));
+    const pRead = store.snapshots("bot-fifo");
+    const p2 = store.record("bot-fifo", delta(20, 2, 0));
+    const [, midSnapshots] = await Promise.all([p1, pRead, p2]);
+
+    expect(midSnapshots).toEqual([{
+      botId: "bot-fifo",
+      day: "2026-08-29",
+      metrics: { input: 10, output: 1, cache: 0 },
+    }]);
+    expect((await store.snapshots("bot-fifo"))[0]?.metrics).toEqual({ input: 30, output: 3, cache: 0 });
+  });
 });

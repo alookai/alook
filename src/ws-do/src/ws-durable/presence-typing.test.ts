@@ -606,6 +606,62 @@ describe("WebSocketDurableObject", () => {
       // Owner notify + at least one broadcastPresence fetch to viewer-1.
       expect(mockStubFetch.mock.calls.length).toBeGreaterThanOrEqual(2)
     })
+
+    it("batches multi-bot server presence updates (online & offline) with 503 retry, 400 rolling-deploy fallback, and error logging", async () => {
+      const { context } = createPresenceDomain()
+      mockListBotsForMachine.mockResolvedValue([
+        botOne,
+        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
+        { id: "bot-3", name: "Bot Three", discriminator: "0003", description: "" },
+      ])
+      mockListServerIdsForUser.mockResolvedValue(["srv-1", "srv-2"])
+      mockGetFriendUserIds.mockResolvedValue([])
+      mockStubFetch.mockClear()
+
+      // Online batch: 1 RPC per shared server
+      await publishMachinePresence(context, "owner-1", machineStatus("online"))
+      let roomCalls = (await readStubFetchCalls<{ userId?: string; userIds?: string[]; online?: boolean }>())
+        .filter((call) => call.url === "http://internal/room/presence-change")
+      expect(roomCalls).toHaveLength(2)
+      for (const call of roomCalls) {
+        expect(call.body).toEqual({ userIds: ["bot-1", "bot-2", "bot-3"], online: true })
+      }
+
+      // Offline batch with 503 retry on srv-1 and HTTP 400 rolling-deploy fallback -> per-bot { userId } on srv-2
+      mockStubFetch.mockClear()
+      let srv1Attempts = 0
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (req.url === "http://internal/room/presence-change") {
+          const body = await req.clone().json() as { userId?: string; userIds?: string[] }
+          if (body.userIds) {
+            srv1Attempts += 1
+            if (srv1Attempts === 1) return new CFResponse("busy", { status: 503 })
+            if (srv1Attempts === 2) return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
+            return new CFResponse("legacy room rejects userIds", { status: 400 })
+          }
+        }
+        return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
+      })
+
+      await publishMachinePresence(context, "owner-1", machineStatus("offline"))
+      roomCalls = (await readStubFetchCalls<{ userId?: string; userIds?: string[]; online?: boolean }>())
+        .filter((call) => call.url === "http://internal/room/presence-change")
+      const singleFallbacks = roomCalls.filter((call) => call.body.userId !== undefined)
+      expect(singleFallbacks.map((c) => c.body)).toEqual([
+        { userId: "bot-1", online: false },
+        { userId: "bot-2", online: false },
+        { userId: "bot-3", online: false },
+      ])
+
+      // listServerIdsForUsers failure logs a warning without throwing
+      const warnSpy = vi.spyOn(context.log, "warn")
+      mockListServerIdsForUser.mockRejectedValueOnce(new Error("D1 server lookup failed"))
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBeUndefined()
+      expect(warnSpy).toHaveBeenCalledWith(
+        "machine_presence_server_fanout_failed",
+        expect.objectContaining({ botCount: 3, online: true }),
+      )
+    })
   })
 
   describe("webSocketMessage — community typing authz and dedup", () => {
