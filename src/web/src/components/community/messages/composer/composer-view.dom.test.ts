@@ -1222,18 +1222,29 @@ describe("ComposerView", () => {
     }))
     const longReply = { authorName: "Gus", text: "Long reply preview text for truncation checks ".repeat(20) }
 
-    // Reply-only: inside unified canvas, zero border/divider, zero fade-in, uniform all-4-corner radius
+    // Reply-only: inside unified canvas content slot wrapped by rounded-[inherit] clip container, zero border/divider, zero fade-in
     const view = render(createElement(ComposerView, baseProps({
       replyingTo: longReply,
       onCancelReply: vi.fn(),
       showSend: true,
       sendDisabled: false,
+      memesTriggerVisible: true,
+      onSelectMeme: vi.fn(),
     })))
     const composerBase = view.container.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
+    const composerContent = view.container.querySelector<HTMLElement>('[data-slot="composer-content"]')!
+    const clipWrapper = composerContent.parentElement!
     const replyBar = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar"]')!
     expect(composerBase).toHaveClass("rounded-(--community-composer-top-radius)")
     expect(composerBase.className).not.toContain("rounded-b-(--community-composer-top-radius)")
-    expect(composerBase.contains(replyBar)).toBe(true)
+    expect(clipWrapper.parentElement).toBe(composerBase)
+    expect(clipWrapper).toHaveClass("rounded-(--community-composer-top-radius)")
+    expect(composerContent.contains(replyBar)).toBe(true)
+    expect(composerContent.contains(view.getByTestId(tid.composerInput))).toBe(true)
+    // Primary bottom controls stay direct children of community-composer-base (Shipmas `>` selector contract)
+    expect(view.getByTestId(tid.composerAttach).parentElement).toBe(composerBase)
+    expect(view.getByTestId(tid.composerMemesTrigger).parentElement).toBe(composerBase)
+    expect(view.getByTestId(tid.composerSend).parentElement).toBe(composerBase)
     expect(replyBar).toHaveClass("px-3.5", "pt-3", "pb-1.5", "sm:pb-0")
     expect(replyBar.className).not.toMatch(/\b(border|border-t|border-b|divide-y|mb-1\.5|alook-fade-in|community-composer-tray)\b/)
     expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toHaveClass("min-w-0", "flex-1", "truncate")
@@ -1250,8 +1261,8 @@ describe("ComposerView", () => {
     })))
     const stackedReply = view.container.querySelector<HTMLElement>('[data-slot="composer-reply-bar"]')!
     const stackedAttach = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')!
-    expect(composerBase.contains(stackedReply)).toBe(true)
-    expect(composerBase.contains(stackedAttach)).toBe(true)
+    expect(composerContent.contains(stackedReply)).toBe(true)
+    expect(composerContent.contains(stackedAttach)).toBe(true)
     expect(stackedReply).toHaveClass("px-3.5", "pt-3", "pb-1")
     expect(stackedAttach).toHaveClass("px-3", "pt-1", "pb-2", "sm:pb-0.5")
     expect(stackedAttach.className).not.toMatch(/\b(border|border-t|border-b|divide-y|mb-1\.5|alook-fade-in|community-composer-tray)\b/)
@@ -1268,7 +1279,7 @@ describe("ComposerView", () => {
       sendDisabled: false,
     })))
     const soloAttach = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')!
-    expect(composerBase.contains(soloAttach)).toBe(true)
+    expect(composerContent.contains(soloAttach)).toBe(true)
     expect(soloAttach).toHaveClass("px-3", "pt-3", "pb-2", "sm:pb-0.5")
     expect(view.container.querySelector('[data-slot="composer-reply-bar"]')).toBeNull()
 
@@ -1279,7 +1290,76 @@ describe("ComposerView", () => {
     })))
     expect(composerBase).toHaveClass("bg-transparent", "ring-0", "rounded-(--community-composer-top-radius)")
     const forumAttach = view.container.querySelector<HTMLElement>('[data-slot="composer-pending-attachments"]')!
-    expect(composerBase.contains(forumAttach)).toBe(true)
+    expect(composerContent.contains(forumAttach)).toBe(true)
     expect(forumAttach).toHaveClass("px-2", "pt-2", "pb-1")
+  })
+
+  it("wires height morph clipping to the inner clip wrapper (never community-composer-base), honors motionScopeKey, and disables motion for forum thread bodies", () => {
+    const observers = new Map<ResizeObserverCallback, Set<Element>>()
+    const OriginalResizeObserver = globalThis.ResizeObserver
+    const originalAnimate = HTMLElement.prototype.animate
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    } as unknown as MediaQueryList))
+    const animate = vi.fn(() => ({
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as Animation)
+    HTMLElement.prototype.animate = animate
+    class MockRO implements ResizeObserver {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) { this.cb = cb; observers.set(cb, new Set()) }
+      observe(target: Element) { observers.get(this.cb)?.add(target) }
+      unobserve(target: Element) { observers.get(this.cb)?.delete(target) }
+      disconnect() { observers.delete(this.cb) }
+    }
+    globalThis.ResizeObserver = MockRO
+    const isObserving = (target: Element) => [...observers.values()].some((targets) => targets.has(target))
+    const emitSize = (target: Element, height: number) => {
+      const entry = { target, borderBoxSize: [{ inlineSize: 600, blockSize: height }], contentRect: { width: 600, height } } as unknown as ResizeObserverEntry
+      for (const [cb, targets] of [...observers.entries()]) {
+        if (targets.has(target)) cb([entry], {} as ResizeObserver)
+      }
+    }
+
+    try {
+      const view = render(createElement(ComposerView, baseProps({ motionScopeKey: "channel-1" })))
+      const composerBase = view.container.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
+      const content = view.container.querySelector<HTMLElement>('[data-slot="composer-content"]')!
+      const clip = content.parentElement!
+      Object.defineProperty(composerBase, "offsetHeight", { configurable: true, get: () => 48 })
+      Object.defineProperty(composerBase, "clientHeight", { configurable: true, get: () => 48 })
+      expect(isObserving(content)).toBe(true)
+
+      emitSize(content, 48)
+      emitSize(content, 120)
+      expect(animate).toHaveBeenCalledTimes(1)
+      expect(composerBase.style.overflow).toBe("")
+      expect(composerBase.style.position).toBe("")
+      expect(clip.style.overflow).toBe("hidden")
+
+      // Switching motionScopeKey resets observer without animating the first measurement of the new channel
+      view.rerender(createElement(ComposerView, baseProps({ motionScopeKey: "channel-2" })))
+      expect(clip.style.overflow).toBe("")
+      emitSize(content, 48)
+      expect(animate).toHaveBeenCalledTimes(1)
+
+      // Forum thread body disables height motion completely
+      view.rerender(createElement(ComposerView, baseProps({ motionScopeKey: "channel-2", isForumThreadBody: true })))
+      expect(isObserving(content)).toBe(false)
+      emitSize(content, 120)
+      expect(animate).toHaveBeenCalledTimes(1)
+      view.unmount()
+    } finally {
+      matchMediaSpy.mockRestore()
+      globalThis.ResizeObserver = OriginalResizeObserver
+      HTMLElement.prototype.animate = originalAnimate
+    }
   })
 })

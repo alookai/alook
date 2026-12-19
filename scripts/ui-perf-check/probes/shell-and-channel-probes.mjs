@@ -213,11 +213,13 @@ export async function runChannelInteractionProbes({
   {
     const editor = page.locator('[data-testid="community-composer-input"]').first()
     if (await editor.count()) {
+      const selectAllKey = process.platform === 'darwin' ? 'Meta+A' : 'Control+A'
       const clearComposer = async () => {
         await editor.click()
-        await page.keyboard.press('Meta+A').catch(() => {})
-        await page.keyboard.press('Control+A').catch(() => {})
+        await page.keyboard.press(selectAllKey).catch(() => {})
         await page.keyboard.press('Backspace').catch(() => {})
+        await page.waitForTimeout(240)
+        await settleFrames(page, 2)
       }
       await editor.click()
       const { analysis } = await withAlookCdpTrace(
@@ -226,6 +228,15 @@ export async function runChannelInteractionProbes({
         'composer_typing',
         async () => {
           await page.keyboard.type('Checking O(1) style recalc!', { delay: 12 })
+          await page.keyboard.press('Shift+Enter')
+          await page.keyboard.type('Second line triggers height grow', { delay: 12 })
+          await page.keyboard.press('Shift+Enter')
+          await page.keyboard.type('Third line verifies morph budget', { delay: 12 })
+          await page.waitForTimeout(260)
+          await settleFrames(page, 2)
+          await page.keyboard.press(selectAllKey)
+          await page.keyboard.press('Backspace')
+          await page.waitForTimeout(240)
           await settleFrames(page, 2)
         },
         { beforeRetry: clearComposer },

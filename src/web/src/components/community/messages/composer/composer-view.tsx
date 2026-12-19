@@ -52,7 +52,7 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useComposerHeightMotion } from "@/hooks/use-surface-continuity-motion"
 
 const COMPOSER_OUTER_CLASS =
-  "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
+  "relative pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pb-3 pt-0"
 
 const ATTACHMENT_CHIP_CLASS =
   "group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border border-border/70 bg-background px-2 py-1.5 text-xs sm:min-h-9.5 sm:gap-2 sm:rounded-md sm:px-2.5 sm:py-2"
@@ -298,10 +298,12 @@ export function ComposerView({
   const photoLibraryInputRef = useRef<HTMLInputElement>(null)
   const heightSlotRef = useRef<HTMLDivElement>(null)
   const composerBaseRef = useRef<HTMLDivElement>(null)
+  const contentClipRef = useRef<HTMLDivElement>(null)
   const contentMeasureRef = useRef<HTMLDivElement>(null)
   useComposerHeightMotion({
     slotRef: heightSlotRef,
     baseRef: composerBaseRef,
+    clipRef: contentClipRef,
     contentRef: contentMeasureRef,
     scopeKey: motionScopeKey,
     enabled: !isForumThreadBody,
@@ -378,7 +380,7 @@ export function ComposerView({
         onRetry={channelRefRetry}
       />
 
-      <div ref={heightSlotRef} className="relative flex flex-col justify-end">
+      <div ref={heightSlotRef} data-slot="composer-height-slot" className="relative flex flex-col justify-end">
         <div
           ref={composerBaseRef}
           data-slot="community-composer-base"
@@ -427,7 +429,8 @@ export function ComposerView({
               />
             </>
           )}
-          <div ref={contentMeasureRef} className="shrink-0">
+          <div ref={contentClipRef} className={composerRadius}>
+            <div ref={contentMeasureRef} data-slot="composer-content" className="shrink-0">
             {replyingTo && (
               <div
                 data-slot="composer-reply-bar"
@@ -506,6 +509,7 @@ export function ComposerView({
                   )}
                 </div>
               )}
+            </div>
             </div>
           </div>
         {!hideAttach && (

@@ -3,9 +3,9 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { type FlatItem } from "@/lib/community/messages/message-list-items"
 import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/conversation-layout"
 import {
-  COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR,
-  FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR, MESSAGE_TRAILING_CONTENT_SELECTOR, READ_POSITION_READY_ATTR,
-  SELECTION_FOOTER_SLOT, queryMessageBodyById,
+  COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, COMPOSER_CONTENT_SELECTOR, COMPOSER_HEIGHT_SLOT_SELECTOR, COMPOSER_MORPHING_ATTR,
+  CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR, FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR,
+  MESSAGE_ROWS_SELECTOR, MESSAGE_TRAILING_CONTENT_SELECTOR, READ_POSITION_READY_ATTR, SELECTION_FOOTER_SLOT, queryMessageBodyById,
 } from "@/lib/community/navigation/conversation-dom-contract"
 import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/messages/message-position"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
@@ -1230,7 +1230,7 @@ function createScrollEngine(
       root.ownerDocument.addEventListener("pointercancel", onPointerUp, opts)
       root.ownerDocument.defaultView?.addEventListener("blur", onBlur, opts)
 
-      const footer = root.closest<HTMLElement>(CONVERSATION_SURFACE_SELECTOR)?.querySelector<HTMLElement>(CONVERSATION_FOOTER_SELECTOR)
+      const footer = (root.closest<HTMLElement>(CONVERSATION_SURFACE_SELECTOR) ?? root.closest<HTMLElement>('[data-slot="community-message-list-clip"]')?.parentElement)?.querySelector<HTMLElement>(CONVERSATION_FOOTER_SELECTOR)
       let footerQueued = false
       let footerRafId: number | null = null
       let alive = true
@@ -1268,10 +1268,10 @@ function createScrollEngine(
         }
         obs(footer, { attributes: true, attributeFilter: [FOOTER_SELECTION_ACTIVE_ATTR], childList: true, subtree: false })
         for (const child of footer.children) {
-          const slot = child.getAttribute("data-slot")
-          if (slot !== COMPOSER_ACCESSORY_SLOT && slot !== SELECTION_FOOTER_SLOT) obs(child, { childList: true, subtree: false })
+          const slot = child.getAttribute("data-slot"); if (slot !== COMPOSER_ACCESSORY_SLOT && slot !== SELECTION_FOOTER_SLOT) obs(child, { childList: true, subtree: false })
         }
-        obs(footer.querySelector<HTMLElement>(COMPOSER_BASE_SELECTOR)?.parentElement, { childList: true, subtree: false })
+        obs(footer.querySelector<HTMLElement>(COMPOSER_CONTENT_SELECTOR) ?? footer.querySelector<HTMLElement>(COMPOSER_BASE_SELECTOR)?.parentElement, { childList: true, subtree: false })
+        obs(footer.querySelector<HTMLElement>(COMPOSER_HEIGHT_SLOT_SELECTOR), { attributes: true, attributeFilter: [COMPOSER_MORPHING_ATTR], subtree: false })
         return obs(footer.querySelector<HTMLElement>('[contenteditable="true"]'), { childList: true, subtree: false })
       }
       const onFooterInput = () => { attachFooter(); queueFooter() }

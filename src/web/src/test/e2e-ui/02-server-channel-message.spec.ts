@@ -217,7 +217,7 @@ test("server → channel → message", async ({ caseActors, caseResources }, tes
   const longPasteMessage = page.getByTestId(tid.message(longPastePayload.message.id))
   await expect(longPasteMessage.getByText("copy-1.md", { exact: true })).toBeVisible()
   await expect(longPasteMessage.getByText("copy-2.md", { exact: true })).toBeVisible()
-  await expect(page.getByTestId(tid.composerInput).locator("../..").getByText(/^copy-[12]\.md$/)).toHaveCount(0)
+  await expect(page.locator('[data-slot="community-composer-base"]').filter({ has: page.getByTestId(tid.composerInput) }).getByText(/^copy-[12]\.md$/)).toHaveCount(0)
 
   let sends = 0
   page.on("request", (request) => {
@@ -408,7 +408,7 @@ test("server → channel → message", async ({ caseActors, caseResources }, tes
   const previewBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")
   await page.getByTestId(tid.composerFileInput).setInputFiles({ name: "retry-preview.png", mimeType: "image/png", buffer: previewBytes })
   try {
-    const previewCard = page.getByTestId(tid.composerInput).locator("../..").getByText("retry-preview.png", { exact: true }).locator("..")
+    const previewCard = page.locator('[data-slot="community-composer-base"]').filter({ has: page.getByTestId(tid.composerInput) }).getByText("retry-preview.png", { exact: true }).locator("..")
     await expect(previewCard).toBeVisible()
     await expect(previewCard).not.toHaveAttribute("aria-busy", "true")
     await expect.poll(() => page.evaluate(() => {
@@ -535,7 +535,7 @@ test("server → channel → message", async ({ caseActors, caseResources }, tes
   await expect(acceptedMessage).toHaveCount(1)
   await expect(acceptedMessage.getByText("accepted.txt", { exact: true })).toBeVisible()
   await expect(persisted).toHaveText("")
-  await expect(page.getByTestId(tid.composerInput).locator("../..").getByText("accepted.txt", { exact: true })).toHaveCount(0)
+  await expect(page.locator('[data-slot="community-composer-base"]').filter({ has: page.getByTestId(tid.composerInput) }).getByText("accepted.txt", { exact: true })).toHaveCount(0)
 })
 
 

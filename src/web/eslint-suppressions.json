@@ -89,11 +89,6 @@
       "count": 2
     }
   },
-  "src/components/community/messages/composer/composer-view.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 2
-    }
-  },
   "src/components/community/messages/decision-card.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 8

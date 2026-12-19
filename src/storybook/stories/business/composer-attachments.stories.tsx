@@ -264,6 +264,9 @@ function UnifiedCanvasShowcase() {
     authorName: "Gus",
     text: "Walk through the composer spacing, concentric send button corners, and reply preview truncation",
   }
+  const placeholderContent = (
+    <div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>
+  )
   const commonProps = {
     isForumThreadBody: false,
     dragging: false,
@@ -274,17 +277,51 @@ function UnifiedCanvasShowcase() {
     mentionPopup: EMPTY_MENTION_STATE,
     mentionPresentation: { status: "ready" as const },
     channelRefPopup: EMPTY_CHANNEL_REF_STATE,
+    onCancelReply: fn(),
+    pendingFiles: [] as PendingFile[],
     removePendingFile: fn(),
     fileInputRef,
     onFileSelect: fn(),
     editor: null,
+    editorContent: placeholderContent,
     hideAttach: false,
     showSend: true,
+    sendDisabled: true,
     memesTriggerVisible: true,
     onSelectMeme: fn(),
     onSend: fn(),
     onUploadFile: fn(),
   }
+  const states = [
+    { state: "plain", label: "a. Plain / Idle", props: {} },
+    { state: "reply-only", label: "b. Reply only", props: { replyingTo: sampleReply } },
+    { state: "attachments-only", label: "c. Attachments only (ready send)", props: { pendingFiles: sampleFiles, sendDisabled: false } },
+    {
+      state: "reply-and-attachments",
+      label: "d. Reply + Attachments (ready send)",
+      props: {
+        replyingTo: sampleReply,
+        pendingFiles: sampleFiles,
+        sendDisabled: false,
+        editorContent: <div className="min-h-6 text-base chat-input-line-height">Ready to ship the unified composer canvas</div>,
+      },
+    },
+    {
+      state: "reply-attachments-multiline",
+      label: "e. Reply + Attachments (multiline, ready send)",
+      props: {
+        replyingTo: sampleReply,
+        pendingFiles: sampleFiles,
+        sendDisabled: false,
+        editorContent: (
+          <div className="min-h-6 text-base chat-input-line-height">
+            <p>First line inside the unified canvas</p>
+            <p>Second line verifying bottom controls stay anchored cleanly</p>
+          </div>
+        ),
+      },
+    },
+  ]
 
   return (
     <BusinessFixtures>
@@ -292,76 +329,14 @@ function UnifiedCanvasShowcase() {
         data-testid="composer-unified-showcase"
         className="mx-auto flex max-w-2xl flex-col gap-5 py-4"
       >
-        <section data-state="plain" className="flex flex-col gap-1.5">
-          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-            a. Plain / Idle
-          </div>
-          <ComposerView
-            {...commonProps}
-            pendingFiles={[]}
-            sendDisabled={true}
-            editorContent={<div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>}
-          />
-        </section>
-
-        <section data-state="reply-only" className="flex flex-col gap-1.5">
-          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-            b. Reply only
-          </div>
-          <ComposerView
-            {...commonProps}
-            replyingTo={sampleReply}
-            onCancelReply={fn()}
-            pendingFiles={[]}
-            sendDisabled={true}
-            editorContent={<div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>}
-          />
-        </section>
-
-        <section data-state="attachments-only" className="flex flex-col gap-1.5">
-          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-            c. Attachments only (ready send)
-          </div>
-          <ComposerView
-            {...commonProps}
-            pendingFiles={sampleFiles}
-            sendDisabled={false}
-            editorContent={<div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>}
-          />
-        </section>
-
-        <section data-state="reply-and-attachments" className="flex flex-col gap-1.5">
-          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-            d. Reply + Attachments (ready send)
-          </div>
-          <ComposerView
-            {...commonProps}
-            replyingTo={sampleReply}
-            onCancelReply={fn()}
-            pendingFiles={sampleFiles}
-            sendDisabled={false}
-            editorContent={<div className="min-h-6 text-base chat-input-line-height">Ready to ship the unified composer canvas</div>}
-          />
-        </section>
-
-        <section data-state="reply-attachments-multiline" className="flex flex-col gap-1.5">
-          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-            e. Reply + Attachments (multiline, ready send)
-          </div>
-          <ComposerView
-            {...commonProps}
-            replyingTo={sampleReply}
-            onCancelReply={fn()}
-            pendingFiles={sampleFiles}
-            sendDisabled={false}
-            editorContent={
-              <div className="min-h-6 text-base chat-input-line-height">
-                <p>First line inside the unified canvas</p>
-                <p>Second line verifying bottom controls stay anchored cleanly</p>
-              </div>
-            }
-          />
-        </section>
+        {states.map(({ state, label, props }) => (
+          <section key={state} data-state={state} className="flex flex-col gap-1.5">
+            <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              {label}
+            </div>
+            <ComposerView {...commonProps} {...props} />
+          </section>
+        ))}
       </div>
     </BusinessFixtures>
   )
