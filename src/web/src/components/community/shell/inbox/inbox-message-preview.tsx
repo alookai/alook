@@ -39,6 +39,7 @@ export function InboxMessagePreview({
   onPreviewAttachment,
   onOpenPage,
   resolveUserName,
+  defaultExpandMemoryUpdate,
   paddingTop = MESSAGE_ROW_VERTICAL_PADDING_PX,
   paddingBottom = MESSAGE_ROW_VERTICAL_PADDING_PX,
 }: {
@@ -64,6 +65,7 @@ export function InboxMessagePreview({
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
   resolveUserName?: (userId: string) => string
+  defaultExpandMemoryUpdate?: boolean
   paddingTop?: number
   paddingBottom?: number
 }) {
@@ -105,6 +107,7 @@ export function InboxMessagePreview({
         avatarSize={32}
         hideAvatar={continuation}
         hideAuthorName={continuation}
+        defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
       />
     </div>
   )

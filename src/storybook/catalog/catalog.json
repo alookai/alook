@@ -13837,6 +13837,18 @@
       "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {
+      "id": "web-business-shell-details--inbox-bot-dm-memory-update-light",
+      "title": "Web/Business/Shell details",
+      "name": "Inbox Bot Dm Memory Update Light",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
+      "id": "web-business-shell-details--inbox-bot-dm-memory-update-dark",
+      "title": "Web/Business/Shell details",
+      "name": "Inbox Bot Dm Memory Update Dark",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
       "id": "web-business-shell-details--workbench-unreads-desktop",
       "title": "Web/Business/Shell details",
       "name": "Workbench Unreads Desktop",

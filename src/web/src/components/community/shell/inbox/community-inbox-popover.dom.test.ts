@@ -2775,4 +2775,100 @@ describe("InboxPopover inline reply in Unreads", () => {
       view.unmount()
     }
   })
+
+  it("auto-expands memory-only Bot DM cards and keeps mixed Bot DM cards collapsed in the static InboxPopover preview renderer", () => {
+    const makeMemoryMsg = (id: string, seq: number) => ({
+      id,
+      seq,
+      type: "chat" as const,
+      authorId: "bot-evan",
+      authorName: "Evan",
+      createdAt: "2026-12-19T13:20:00.000Z",
+      content: "Updated memory",
+      botMemoryUpdate: {
+        kind: "bot_memory_updated" as const,
+        version: 1 as const,
+        botId: "bot-evan",
+        eventId: `ev-${id}`,
+        occurredAt: "2026-12-19T13:20:00.000Z",
+        memoryChanged: true,
+        addedLines: 1,
+        removedLines: 0,
+        sections: [{
+          section: "Red Lines",
+          changes: [{ op: "added" as const, text: "- Clamp memory diff entries to 2 lines." }],
+        }],
+      },
+    })
+
+    const memoryOnlyDm: UnreadDm = {
+      channelId: "dm-mem-only",
+      kind: "dm",
+      otherUserId: "bot-evan",
+      otherUserName: "Evan",
+      otherUserDiscriminator: "6524",
+      otherUserAvatar: "E",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-12-19T13:20:00.000Z",
+      lastUnreadSeq: 10,
+      unreadCount: 1,
+    }
+    const mixedDm: UnreadDm = {
+      channelId: "dm-mem-mixed",
+      kind: "dm",
+      otherUserId: "bot-alli",
+      otherUserName: "Alli",
+      otherUserDiscriminator: "6011",
+      otherUserAvatar: "A",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-12-19T13:22:00.000Z",
+      lastUnreadSeq: 21,
+      unreadCount: 2,
+    }
+    const mentions: Mention[] = [
+      { id: "m-only-1", server: "", channel: "Evan", channelId: "dm-mem-only", m: makeMemoryMsg("msg-only-1", 10) },
+      { id: "m-mix-1", server: "", channel: "Alli", channelId: "dm-mem-mixed", m: makeMemoryMsg("msg-mix-1", 20) },
+      {
+        id: "m-mix-2",
+        server: "",
+        channel: "Alli",
+        channelId: "dm-mem-mixed",
+        m: {
+          id: "msg-mix-2",
+          seq: 21,
+          type: "chat",
+          authorId: "bot-alli",
+          authorName: "Alli",
+          createdAt: "2026-12-19T13:22:00.000Z",
+          content: "Ready for your review.",
+        },
+      },
+    ]
+
+    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [memoryOnlyDm, mixedDm],
+      mentions,
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+    }))
+    try {
+      const onlyCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-only"))
+      const onlyRow = onlyCard.querySelector('[data-private-system-event="memory"]')
+      expect(onlyRow?.getAttribute("data-memory-update-expanded")).toBe("true")
+      expect(onlyCard.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+
+      const mixedCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-mixed"))
+      const mixedRow = mixedCard.querySelector('[data-private-system-event="memory"]')
+      expect(mixedRow).not.toBeNull()
+      expect(mixedRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+      expect(mixedCard.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+
+      fireEvent.click(onlyCard.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement)
+      expect(onlyRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
 })

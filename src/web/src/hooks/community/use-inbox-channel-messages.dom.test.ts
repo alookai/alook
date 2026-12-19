@@ -3,7 +3,7 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { onlineManager } from "@tanstack/react-query"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture, fullResourceBundleFixture, messageReadPageFixture, messageResourceFixture, resourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
@@ -1071,6 +1071,165 @@ describe("exact Inbox channel check", () => {
       expect(view.queryByText(/Should never show in inbox/)).toBeNull()
     } finally {
       view.unmount()
+    }
+  })
+
+  it("auto-expands Updated memory only in DM unread cards whose unread messages are exclusively bot_memory_updated", async () => {
+    const makeMemoryEmbed = (eventId: string) => ({
+      kind: "bot_memory_updated" as const,
+      version: 1 as const,
+      botId: "bot-peer",
+      eventId,
+      occurredAt: "2026-10-01T00:04:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      sections: [{
+        section: "Rules",
+        changes: [{ op: "added" as const, text: "- Clamp memory diff entries to two lines with ellipsis." }],
+      }],
+    })
+
+    // 1. DM card with explicit channelType="dm" and memory-only unreads -> auto-expanded, manually collapsible.
+    const ownerExplicit = await setup()
+    const memOnlyMsg = messageResourceFixture({
+      id: "dm-mem-3", channelId: "dm", seq: 3, type: "chat", authorId: "bot-peer",
+      createdAt: "2026-10-01T00:04:00.000Z", content: "Updated memory",
+      embeds: [makeMemoryEmbed("ev-dm-3")],
+    })
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [memOnlyMsg], hasMore: false }))
+    const explicitView = render(
+      createElement(InboxUnreadMessages, { channelId: "dm", channelType: "dm", throughSeq: 3, mentions: [], continuation: true }),
+      { wrapper: ownerExplicit.wrapper },
+    )
+    try {
+      await waitFor(() => {
+        const row = explicitView.container.querySelector('[data-private-system-event="memory"]')
+        expect(row?.getAttribute("data-memory-update-expanded")).toBe("true")
+      })
+      expect(explicitView.container.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+      const trigger = explicitView.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
+      fireEvent.click(trigger)
+      expect(explicitView.container.querySelector('[data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBeNull()
+    } finally {
+      explicitView.unmount()
+    }
+
+    // 2. DM card with omitted channelType falls back to channels.get(channelId)?.type === "dm" -> auto-expanded.
+    const ownerFallback = await setup()
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [memOnlyMsg], hasMore: false }))
+    const fallbackView = render(
+      createElement(InboxUnreadMessages, { channelId: "dm", throughSeq: 3, mentions: [], continuation: true }),
+      { wrapper: ownerFallback.wrapper },
+    )
+    try {
+      await waitFor(() => {
+        const row = fallbackView.container.querySelector('[data-private-system-event="memory"]')
+        expect(row?.getAttribute("data-memory-update-expanded")).toBe("true")
+      })
+    } finally {
+      fallbackView.unmount()
+    }
+
+    // 3. DM card with memory update + regular chat message -> stays collapsed by default.
+    const ownerMixed = await setup()
+    const chatReply = messageResourceFixture({
+      id: "dm-chat-4", channelId: "dm", seq: 4, type: "chat", authorId: "bot-peer",
+      createdAt: "2026-10-01T00:04:05.000Z", content: "Also pushed the visual preview.",
+    })
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [memOnlyMsg, chatReply], hasMore: false }))
+    const mixedView = render(
+      createElement(InboxUnreadMessages, { channelId: "dm", channelType: "dm", throughSeq: 4, mentions: [], continuation: true }),
+      { wrapper: ownerMixed.wrapper },
+    )
+    try {
+      await waitFor(() => expect(mixedView.getByText("Also pushed the visual preview.")).toBeVisible())
+      const row = mixedView.container.querySelector('[data-private-system-event="memory"]')
+      expect(row).not.toBeNull()
+      expect(row?.getAttribute("data-memory-update-expanded")).toBeNull()
+      expect(mixedView.container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+    } finally {
+      mixedView.unmount()
+    }
+
+    // 4. Non-DM channel (text or group_dm) with only memory update -> stays collapsed by default.
+    const ownerChannel = await setup()
+    const chMemMsg = messageResourceFixture({
+      id: "parent-mem-3", channelId: "parent", seq: 3, type: "chat", authorId: "bot-peer",
+      createdAt: "2026-10-01T00:04:00.000Z", content: "Updated memory",
+      embeds: [makeMemoryEmbed("ev-parent-3")],
+    })
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [chMemMsg], hasMore: false }))
+    const channelView = render(
+      createElement(InboxUnreadMessages, { channelId: "parent", channelType: "text", throughSeq: 3, mentions: [] }),
+      { wrapper: ownerChannel.wrapper },
+    )
+    try {
+      await waitFor(() => expect(channelView.container.querySelector('[data-private-system-event="memory"]')).not.toBeNull())
+      expect(channelView.container.querySelector('[data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBeNull()
+      expect(channelView.container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+    } finally {
+      channelView.unmount()
+    }
+
+    const ownerGroup = await setup()
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [chMemMsg], hasMore: false }))
+    const groupView = render(
+      createElement(InboxUnreadMessages, { channelId: "parent", channelType: "group_dm", throughSeq: 3, mentions: [] }),
+      { wrapper: ownerGroup.wrapper },
+    )
+    try {
+      await waitFor(() => expect(groupView.container.querySelector('[data-private-system-event="memory"]')).not.toBeNull())
+      expect(groupView.container.querySelector('[data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBeNull()
+    } finally {
+      groupView.unmount()
+    }
+
+    // 5. Loading-state guard: a Bot DM with a memory mention must NOT flash expanded while query.messages is still loading,
+    //    and stays collapsed once a regular chat message finishes loading.
+    const ownerLoading = await setup()
+    let resolvePage!: (page: ReturnType<typeof messageReadPageFixture>) => void
+    mocks.api.mockReturnValueOnce(new Promise((resolve) => { resolvePage = resolve }))
+    const memoryMention = {
+      id: "dm-mem-3", seq: 3, type: "chat" as const, authorId: "bot-peer", authorName: "Alli",
+      createdAt: "2026-10-01T00:04:00.000Z", content: "Updated memory",
+      botMemoryUpdate: makeMemoryEmbed("ev-dm-loading"),
+    }
+    const loadingView = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "dm", channelType: "dm", throughSeq: 4, continuation: true,
+        mentions: [{ id: "men-dm-3", server: "", channel: "Alli", channelId: "dm", m: memoryMention }],
+      }),
+      { wrapper: ownerLoading.wrapper },
+    )
+    try {
+      const rowDuringLoad = loadingView.container.querySelector('[data-private-system-event="memory"]')
+      expect(rowDuringLoad).not.toBeNull()
+      expect(rowDuringLoad?.getAttribute("data-memory-update-expanded")).toBeNull()
+      expect(loadingView.container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+
+      await act(async () => {
+        resolvePage(messageReadPageFixture({ messages: [memOnlyMsg, chatReply], hasMore: false }))
+      })
+      await waitFor(() => expect(loadingView.getByText("Also pushed the visual preview.")).toBeVisible())
+      expect(loadingView.container.querySelector('[data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBeNull()
+    } finally {
+      loadingView.unmount()
+    }
+
+    // 6. mentionsOnly=true on a Bot DM with memory-only mentions skips query loading and auto-expands immediately.
+    const ownerMentionsOnly = await setup()
+    const mentionsOnlyView = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "dm", channelType: "dm", throughSeq: 3, mentionsOnly: true, continuation: true,
+        mentions: [{ id: "men-dm-only", server: "", channel: "Alli", channelId: "dm", m: memoryMention }],
+      }),
+      { wrapper: ownerMentionsOnly.wrapper },
+    )
+    try {
+      expect(mentionsOnlyView.container.querySelector('[data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBe("true")
+    } finally {
+      mentionsOnlyView.unmount()
     }
   })
 })

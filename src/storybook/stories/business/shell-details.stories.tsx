@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn } from "storybook/test"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 import { UserBarExtensionSlot } from "@/components/community/shell/user-bar/user-bar-extension-slot"
@@ -9,7 +9,7 @@ import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/
 import { InboxMessagePreview, InboxTodoReferenceRow } from "@/components/community/shell/inbox/inbox-message-preview"
 import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog-content"
 import { ImageLightbox } from "@/components/community/messages/media/image-lightbox"
-import type { InboxTodo, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
+import type { InboxTodo, Mention, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { AppSurface } from "@/components/ui/app-surface"
 import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
@@ -597,6 +597,91 @@ function InteractiveTodoInbox({ surface, includeUnreads = true }: { surface: "de
   )
 }
 
+function makeBotMemoryDmCard({
+  id, label, channelId, botId, botName, discriminator, seq, createdAt, unreadCount, sections, experiences, extraMessage,
+}: {
+  id: "memory-only" | "memory-mixed"
+  label: string
+  channelId: string
+  botId: string
+  botName: string
+  discriminator: string
+  seq: number
+  createdAt: string
+  unreadCount: number
+  sections: NonNullable<NonNullable<Mention["m"]["botMemoryUpdate"]>["sections"]>
+  experiences?: NonNullable<Mention["m"]["botMemoryUpdate"]>["experiences"]
+  extraMessage?: { id: string; seq: number; createdAt: string; content: string }
+}) {
+  const addedLines = sections.reduce((sum, s) => sum + s.changes.filter((c) => c.op === "added").length, 0)
+  const removedLines = sections.reduce((sum, s) => sum + s.changes.filter((c) => c.op === "removed").length, 0)
+  const mentions: Mention[] = [
+    {
+      id: `sb-${id}-1`, server: "", channel: botName, channelId,
+      m: {
+        id: `sb-${id}-msg-1`, seq, type: "chat", authorId: botId, authorName: botName, createdAt, content: "Updated memory",
+        botMemoryUpdate: { kind: "bot_memory_updated", version: 1, botId, eventId: `ev-sb-${id}-1`, occurredAt: createdAt, memoryChanged: true, addedLines, removedLines, sections, ...(experiences ? { experiences } : {}) },
+      },
+    },
+    ...(extraMessage ? [{ id: `sb-${id}-2`, server: "", channel: botName, channelId, m: { ...extraMessage, type: "chat" as const, authorId: botId, authorName: botName } }] : []),
+  ]
+  const dm: UnreadDm = {
+    channelId, kind: "dm", otherUserId: botId, otherUserName: botName, otherUserDiscriminator: discriminator,
+    otherUserAvatar: `avatar:beam:${botId}`, otherUserAvatarVersion: 0,
+    lastMessageAt: extraMessage?.createdAt ?? createdAt, lastUnreadSeq: extraMessage?.seq ?? seq, unreadCount,
+  }
+  return { id, label, dm, mentions }
+}
+
+const MEMORY_DM_CARDS = [
+  makeBotMemoryDmCard({
+    id: "memory-only", label: "Bot DM · Memory only (auto-expanded, 2-line clamp)",
+    channelId: "sb-dm-bot-memory-only", botId: "demo-evan", botName: "Evan You", discriminator: "6524",
+    seq: 32, createdAt: "2026-12-19T13:20:00.000Z", unreadCount: 1,
+    sections: [{
+      section: "Red Lines",
+      changes: [
+        { op: "removed", text: "- **Legacy diff layout**: previously expanded every multi-sentence line inside `MemoryUpdateEditorialBody` without clamping, so long policy entries referencing `/workspace/alook/src/web/src/components/community/messages/muted-system-event.tsx` stretched Inbox cards vertically past the fold." },
+        { op: "added", text: "- **2-line diff clamp**: clamp each `+` / `−` memory diff line with `line-clamp-2` while preserving inline **bold** and `code` formatting, exposing full text on hover via `title`, and keeping zero horizontal overflow across Inbox popover and full DM widths." },
+        { op: "added", text: "- Keep normal Bot DM channel views collapsed by default." },
+      ],
+    }],
+    experiences: [{ path: "experiences/community-chat-and-inbox.md", op: "modified" }, { path: "experiences/design-system-and-copy.md", op: "added" }],
+  }),
+  makeBotMemoryDmCard({
+    id: "memory-mixed", label: "Bot DM · Memory + chat (collapsed by default)",
+    channelId: "sb-dm-bot-memory-mixed", botId: "demo-alli", botName: "Alli", discriminator: "6011",
+    seq: 41, createdAt: "2026-12-19T13:22:00.000Z", unreadCount: 2,
+    sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep mixed Inbox Bot DM cards collapsed when regular chat replies are also unread." }] }],
+    extraMessage: { id: "sb-mem-mixed-msg-2", seq: 42, createdAt: "2026-12-19T13:24:00.000Z", content: "Finished auditing the Inbox deck contrast and pushed the clean diff — ready for your quick visual pass." },
+  }),
+]
+
+function InboxBotDmMemoryUpdateShowcase() {
+  return (
+    <div className="flex min-h-screen w-full items-center justify-center bg-background p-6">
+      <div data-story-showcase="inbox-bot-dm-memory" className="flex flex-wrap items-end justify-center gap-6 bg-background p-4">
+        {MEMORY_DM_CARDS.map((card) => (
+          <div key={card.id} className="flex w-110 max-w-full flex-col gap-2" data-story-card={card.id}>
+            <div className="px-8 text-xs font-medium text-muted-foreground">{card.label}</div>
+            <InboxPopover
+              surface="desktop" showBackdrop={false} unreads={[]} unreadDms={[card.dm]} mentions={card.mentions} marked={[]}
+              viewerUserId="demo-gus" hasProjectedUnreads hasProjectedMentions={false}
+              onOpenDm={fn()} onMarkChannelRead={fn()} onReplyChannel={fn()} onMarkAllRead={fn()}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+async function assertInboxBotDmMemoryUpdateCards(canvasElement: HTMLElement, expectedTheme?: "dark") {
+  if (expectedTheme) await expect(document.documentElement.getAttribute("data-tn-mode")).toBe(expectedTheme)
+  await expect(canvasElement.querySelector('[data-story-card="memory-only"] [data-private-system-event="memory"]')).toHaveAttribute("data-memory-update-expanded", "true")
+  await expect(canvasElement.querySelector('[data-story-card="memory-mixed"] [data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBeNull()
+}
+
 const meta = { title: "Web/Business/Shell details", tags: ["ai-generated"], decorators: [(Story) => <BusinessFixtures><Story /></BusinessFixtures>] } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
@@ -606,6 +691,17 @@ export const InboxTodoDesktop: Story = { render: () => <div className="p-4"><Int
 export const InboxTodoMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" includeUnreads={false} /></div> }
 export const InboxUnreadsDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" /></div> }
 export const InboxUnreadsMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" /></div> }
+export const InboxBotDmMemoryUpdateLight: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <InboxBotDmMemoryUpdateShowcase />,
+  play: async ({ canvasElement }) => assertInboxBotDmMemoryUpdateCards(canvasElement),
+}
+export const InboxBotDmMemoryUpdateDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { layout: "fullscreen" },
+  render: () => <InboxBotDmMemoryUpdateShowcase />,
+  play: async ({ canvasElement }) => assertInboxBotDmMemoryUpdateCards(canvasElement, "dark"),
+}
 export const WorkbenchUnreadsDesktop: Story = {
   parameters: { layout: "fullscreen" },
   render: () => <WorkbenchInboxShowcase surface="desktop" />,
