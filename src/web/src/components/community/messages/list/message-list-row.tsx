@@ -101,6 +101,7 @@ export function renderMessageListRow(
           count={item.count}
           expanded={item.expanded}
           groupId={item.groupId}
+          memberGroupIds={item.memberGroupIds}
           onToggleGroup={controller.togglePrivateEventGroup}
         />
       </div>

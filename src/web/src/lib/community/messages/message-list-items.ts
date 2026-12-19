@@ -65,6 +65,7 @@ export type FlatItem = {
   kind: "private_event_fold"
   key: string
   groupId: string
+  memberGroupIds?: readonly string[]
   count: number
   expanded: boolean
   paddingTop?: number
@@ -146,15 +147,14 @@ function flushMutedEventRun(
   }
   const first = run[0]!
   const groupId = first.kind === "private_event" ? first.event.id : `sys:${first.m.id}`
+  const memberGroupIds = run.map((item) => (item.kind === "private_event" ? item.event.id : `sys:${item.m.id}`))
   const hiddenCount = run.length - PRIVATE_EVENT_VISIBLE_TAIL
-  const expanded = Boolean(
-    expandedPrivateEventGroups?.has(groupId)
-    || run.some((item) => item.kind === "message" && expandedPrivateEventGroups?.has(`sys:${item.m.id}`)),
-  )
+  const expanded = Boolean(memberGroupIds.some((id) => expandedPrivateEventGroups?.has(id)))
   items.push({
     kind: "private_event_fold",
     key: `private-event-fold:${groupId}`,
     groupId,
+    memberGroupIds,
     count: hiddenCount,
     expanded,
     paddingTop: first.paddingTop,

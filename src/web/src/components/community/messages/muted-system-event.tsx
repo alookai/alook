@@ -388,6 +388,7 @@ export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
   expanded,
   avatarSize = 40,
   groupId,
+  memberGroupIds,
   onToggle,
   onToggleGroup,
 }: {
@@ -395,8 +396,9 @@ export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
   expanded: boolean
   avatarSize?: number
   groupId?: string
+  memberGroupIds?: readonly string[]
   onToggle?: () => void
-  onToggleGroup?: (groupId: string) => void
+  onToggleGroup?: (groupId: string, memberGroupIds?: readonly string[]) => void
 }) {
   const noun = count === 1 ? "event" : "events"
   const label = expanded
@@ -418,7 +420,7 @@ export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
       <button
         type="button"
         onClick={() => {
-          if (onToggleGroup && groupId !== undefined) onToggleGroup(groupId)
+          if (onToggleGroup && groupId !== undefined) onToggleGroup(groupId, memberGroupIds)
           else onToggle?.()
         }}
         aria-expanded={expanded}

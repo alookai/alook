@@ -1887,4 +1887,83 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       raf.restore()
     }
   })
+
+  it("skips recording expanded bot_memory_updated row heights in persistent heightCache while recording collapsed heights", () => {
+    const scopeKey = "test:memory-update-expanded-cache-guard"
+    const memItem: FlatItem = {
+      kind: "message",
+      key: "msg:id:mem-guard-1",
+      m: {
+        id: "mem-guard-1",
+        seq: 1,
+        type: "chat",
+        grouped: false,
+        authorId: "bot-1",
+        authorName: "Elwira",
+        content: "Updated memory (2 lines)",
+        createdAt: "2026-12-19T08:30:00.000Z",
+        botMemoryUpdate: {
+          kind: "bot_memory_updated",
+          version: 1,
+          botId: "bot-1",
+          eventId: "ev-mem-guard-1",
+          occurredAt: "2026-12-19T08:30:00.000Z",
+          memoryChanged: true,
+          addedLines: 2,
+          removedLines: 0,
+        },
+      },
+    }
+    const cacheKey = resolveItemCacheKey(memItem)!
+    const control = createMockScrollBridgeControl()
+    let liveHeight = 280
+    let isExpanded = true
+    const restoreOffsetHeight = mockRowOffsetHeight((_el, key) => (key === memItem.key ? liveHeight : 500))
+    const setupScroller = (el: HTMLDivElement) => setFixedClientSize(el, 390, 500)
+    const onRowRef = (el: HTMLElement | null, measureRowElement: (node: HTMLElement | null) => void) => {
+      if (el) {
+        let marker = el.querySelector("[data-private-system-event='memory']") as HTMLDivElement | null
+        if (!marker) {
+          marker = document.createElement("div")
+          marker.setAttribute("data-private-system-event", "memory")
+          el.appendChild(marker)
+        }
+        if (isExpanded) marker.setAttribute("data-memory-update-expanded", "true")
+        else marker.removeAttribute("data-memory-update-expanded")
+      }
+      measureRowElement(el)
+    }
+
+    try {
+      const expandedView = render(
+        <VirtualListHarness
+          items={[memItem]}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          deferWarmScrollAttach={false}
+          setupScroller={setupScroller}
+          onRowRef={onRowRef}
+        />,
+      )
+      expect(getCachedItemSize(scopeKey, cacheKey, 390)).toBeUndefined()
+      expandedView.unmount()
+
+      isExpanded = false
+      liveHeight = 28
+      const collapsedView = render(
+        <VirtualListHarness
+          items={[memItem]}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          deferWarmScrollAttach={false}
+          setupScroller={setupScroller}
+          onRowRef={onRowRef}
+        />,
+      )
+      expect(getCachedItemSize(scopeKey, cacheKey, 390)).toBe(28)
+      collapsedView.unmount()
+    } finally {
+      restoreOffsetHeight()
+    }
+  })
 })

@@ -197,6 +197,22 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Changed while stopped\n", "utf8");
     await tracker.finishTurn("bot_1");
     expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+
+    // Mid-turn checkpoint emits immediately and advances baseline so finishTurn does not duplicate.
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Changed while stopped\n- Saved mid-turn\n", "utf8");
+    await tracker.checkpointTurn("bot_1", { sessionId: "s2", launchId: "l2" });
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
+    expect(emitBotAuditEvent).toHaveBeenLastCalledWith(
+      "bot_1",
+      expect.objectContaining({
+        kind: "memory_updated",
+        payload: expect.objectContaining({ addedLines: 1, removedLines: 0 }),
+      }),
+      expect.objectContaining({ sessionId: "s2", launchId: "l2" }),
+    );
+    await tracker.finishTurn("bot_1", { sessionId: "s2", launchId: "l2" });
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
   });
 
   it("ignores symlinked memory.md and handles experience-only PII filename filtering fail-closed", async () => {
@@ -259,7 +275,7 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     const closed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: brokenConfigPii });
     expect(closed).toEqual({ memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true });
 
-    // P0-2b: clean memory.md + PII-triggered experience filename preserves piiFiltered: true.
+    // P0-2b: clean memory.md + PII-triggered experience filename sets piiFiltered: true and omits sections fail-closed.
     const expOnlyPii: PiiProxy = {
       hasEnabledFilters: () => true,
       filterWithResult: async (_botId, text) => ({
@@ -270,7 +286,7 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     };
     const mixed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: expOnlyPii });
     expect(mixed?.piiFiltered).toBe(true);
-    expect(mixed?.sections).toHaveLength(1);
+    expect(mixed?.sections).toBeUndefined();
     expect(mixed?.experiences?.map((e) => e.path)).not.toContain("experiences/alpha.md");
 
     // P0-2c: cross-entry multi-line rule triggering only on joinedNames fails closed and hides all filenames.

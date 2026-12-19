@@ -129,6 +129,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   localServices: DaemonLocalServices;
   timeline: ReturnType<typeof createTimelineRecorder>;
   inboxAckBeacons: InboxAckBeaconStore;
+  memoryTurnTracker?: MemoryTurnTracker;
   log: Logger;
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
@@ -184,6 +185,11 @@ export function createDaemonCredentialProxyOptions(
         kind: "cli_invocation",
         payload: { subcommand, ...(metadata ? { propertyType: metadata.propertyType } : {}) },
       }, context);
+      if (subcommand === "send" || subcommand === "externalSend") {
+        setImmediate(() => {
+          void deps.memoryTurnTracker?.checkpointTurn(agentId, context);
+        });
+      }
     },
   };
 }

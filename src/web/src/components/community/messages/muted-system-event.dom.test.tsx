@@ -341,7 +341,7 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     }
   })
 
-  it("renders clickable bot_memory_updated system messages with Editorial Rail inline expand, mobile time reveal, wrap-anywhere, and PII-hidden state", () => {
+  it("renders clickable bot_memory_updated system messages with Editorial Rail inline expand, omitted timestamp, wrap-anywhere, and PII-hidden state", () => {
     const queryClient = new QueryClient()
     const makeMemMsg = (id: string, update: NonNullable<Msg["botMemoryUpdate"]>): Msg => ({
       id,

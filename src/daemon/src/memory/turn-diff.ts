@@ -249,17 +249,24 @@ function fitPayloadToByteBudget(base: {
   sections: BotMemorySectionChange[];
   experiences: BotMemoryExperienceChange[];
 }): BotMemoryUpdatePayload {
-  const experiences = base.experiences.length > 0 ? base.experiences : undefined;
-  const shell: BotMemoryUpdatePayload = {
+  const trimmedExperiences = [...base.experiences];
+  let truncated = base.initialTruncated;
+  const buildShell = (exps: BotMemoryExperienceChange[]): BotMemoryUpdatePayload => ({
     memoryChanged: base.memoryChanged,
     addedLines: base.addedLines,
     removedLines: base.removedLines,
     ...(base.piiFiltered ? { piiFiltered: true } : {}),
-    ...(experiences ? { experiences } : {}),
-  };
-  const reserveBytes = Buffer.byteLength(JSON.stringify({ ...shell, truncated: true, sections: [] }), "utf8");
+    ...(exps.length > 0 ? { experiences: exps } : {}),
+  });
+  let shell = buildShell(trimmedExperiences);
+  let reserveBytes = Buffer.byteLength(JSON.stringify({ ...shell, truncated: true, sections: [] }), "utf8");
+  while (trimmedExperiences.length > 0 && reserveBytes > BOT_MEMORY_UPDATE_MAX_BYTES) {
+    trimmedExperiences.pop();
+    truncated = true;
+    shell = buildShell(trimmedExperiences);
+    reserveBytes = Buffer.byteLength(JSON.stringify({ ...shell, truncated: true, sections: [] }), "utf8");
+  }
   let usedBytes = reserveBytes;
-  let truncated = base.initialTruncated;
   const boundedSections: BotMemorySectionChange[] = [];
 
   for (const section of base.sections) {
@@ -342,8 +349,13 @@ export async function buildBotMemoryUpdatePayload(args: {
           if (single.triggeredFilters.length === 0) kept.push(entry);
         }
         // Fail closed when a cross-entry/multi-line rule triggered on joinedNames
-        // without matching any single filename individually.
-        safeExperiences = kept.length < safeExperiences.length ? kept : [];
+        // without matching any single filename individually, or still triggers on kept.
+        if (kept.length === 0 || kept.length === safeExperiences.length) {
+          safeExperiences = [];
+        } else {
+          const keptCheck = await args.pii!.filterWithResult(args.botId, kept.map((entry) => entry.path).join("\n"));
+          safeExperiences = keptCheck.triggeredFilters.length === 0 ? kept : [];
+        }
       }
     } catch {
       safeExperiences = [];
@@ -351,7 +363,9 @@ export async function buildBotMemoryUpdatePayload(args: {
     }
   }
 
-  if (shouldCheckPii && diff.memoryChanged && safeSections.length > 0) {
+  if (piiFiltered) {
+    safeSections = [];
+  } else if (shouldCheckPii && diff.memoryChanged && safeSections.length > 0) {
     const joinedDiffText = safeSections
       .flatMap((section) => [section.section, ...section.changes.map((c) => c.text)])
       .join("\n");
@@ -378,8 +392,17 @@ export async function buildBotMemoryUpdatePayload(args: {
   });
 }
 
+function sameExperienceMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, val] of a) {
+    if (b.get(key) !== val) return false;
+  }
+  return true;
+}
+
 export interface MemoryTurnTracker {
   beginTurn(agentId: string): void;
+  checkpointTurn(agentId: string, context?: Pick<BotAuditContext, "sessionId" | "launchId">): Promise<void>;
   finishTurn(agentId: string, context?: Pick<BotAuditContext, "sessionId" | "launchId">): Promise<void>;
   clearAgent(agentId: string): void;
 }
@@ -392,6 +415,51 @@ export function createMemoryTurnTracker(deps: {
   log?: Logger;
 }): MemoryTurnTracker {
   const baselines = new Map<string, BotMemorySnapshot>();
+  const generations = new Map<string, number>();
+
+  async function flush(
+    agentId: string,
+    clearBaseline: boolean,
+    context?: Pick<BotAuditContext, "sessionId" | "launchId">,
+  ): Promise<void> {
+    const before = baselines.get(agentId);
+    if (!before) return;
+    const gen = generations.get(agentId) ?? 0;
+    let after: BotMemorySnapshot;
+    try {
+      after = snapshotBotMemory(deps.workdirFor(agentId));
+    } catch (err) {
+      if (clearBaseline) baselines.delete(agentId);
+      deps.log?.debug("memory turn diff snapshot failed", { agentId, err: String(err) });
+      return;
+    }
+    if (clearBaseline) baselines.delete(agentId);
+    else baselines.set(agentId, after);
+    if (before.memoryHash === after.memoryHash && sameExperienceMap(before.experiences, after.experiences)) {
+      return;
+    }
+    try {
+      const payload = await buildBotMemoryUpdatePayload({
+        botId: agentId,
+        before,
+        after,
+        pii: deps.pii,
+      });
+      if (!payload || deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;
+      deps.emitBotAuditEvent(
+        agentId,
+        { kind: "memory_updated", payload },
+        {
+          eventId: randomUUID(),
+          occurredAt: new Date().toISOString(),
+          sessionId: context?.sessionId ?? null,
+          launchId: context?.launchId ?? null,
+        },
+      );
+    } catch (err) {
+      deps.log?.debug("memory turn diff emit failed", { agentId, err: String(err) });
+    }
+  }
 
   return {
     beginTurn(agentId) {
@@ -403,36 +471,17 @@ export function createMemoryTurnTracker(deps: {
       }
     },
 
-    async finishTurn(agentId, context) {
-      const before = baselines.get(agentId);
-      baselines.delete(agentId);
-      if (!before) return;
-      try {
-        const after = snapshotBotMemory(deps.workdirFor(agentId));
-        const payload = await buildBotMemoryUpdatePayload({
-          botId: agentId,
-          before,
-          after,
-          pii: deps.pii,
-        });
-        if (!payload || deps.isStopping?.()) return;
-        deps.emitBotAuditEvent(
-          agentId,
-          { kind: "memory_updated", payload },
-          {
-            eventId: randomUUID(),
-            occurredAt: new Date().toISOString(),
-            sessionId: context?.sessionId ?? null,
-            launchId: context?.launchId ?? null,
-          },
-        );
-      } catch (err) {
-        deps.log?.debug("memory turn diff emit failed", { agentId, err: String(err) });
-      }
+    checkpointTurn(agentId, context) {
+      return flush(agentId, false, context);
+    },
+
+    finishTurn(agentId, context) {
+      return flush(agentId, true, context);
     },
 
     clearAgent(agentId) {
       baselines.delete(agentId);
+      generations.set(agentId, (generations.get(agentId) ?? 0) + 1);
     },
   };
 }

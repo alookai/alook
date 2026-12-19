@@ -346,6 +346,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       localServices,
       timeline,
       inboxAckBeacons,
+      memoryTurnTracker,
       log,
       getManager: () => managerRef,
       getChannel: () => channelRef,
@@ -530,7 +531,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getFollowWatchdog: () => followSync.getWatchdog(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
-    onBotRemoved: (agentId) => prepareUnreadDelivery.clearAgent(agentId),
+    onBotRemoved: (agentId) => {
+      prepareUnreadDelivery.clearAgent(agentId);
+      memoryTurnTracker.clearAgent(agentId);
+    },
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
     onWorkThreadUsageResync: () => {

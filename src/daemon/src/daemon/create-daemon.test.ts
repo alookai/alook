@@ -3831,6 +3831,50 @@ describe("local memory commit daemon wiring", () => {
       expect(memoryFrames[0]?.event?.payload?.addedLines).toBe(1);
     } finally { await daemon.stop(); }
   });
+
+  it("checkpoints memory_updated mid-turn on proxy message send without duplicating at turn_completed", async () => {
+    const sockets: FakeSocket[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    const workingDirectoryBase = makeTempWorkdir("daemon-memory-send-checkpoint-", "bot_1");
+    const memPath = join(workingDirectoryBase, "bot_1", "memory.md");
+    writeFileSync(memPath, "## Rules\n\n- Initial rule\n", "utf8");
+    stubDaemonFetch({ runnerKey: "runner_test", bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_send_cp", serverUrl: "http://server.invalid", sessionFactory: capturingSessionFactory(sessions),
+      providerQuotaReader: async () => null, workingDirectoryBase,
+    });
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", makeWakeFrame("bot_1", {
+        launchId: "launch_1",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+      }));
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      const pull = credentialProxyHarness.onInboxPullStart!("bot_1");
+      credentialProxyHarness.onInboxPullSettled!("bot_1", pull, { hasMore: false, emptyPull: false, drained: true });
+      await sessions[0]!.fire("agent_event", { type: "turn_started", turnId: "t1", commandIds: [] });
+
+      writeFileSync(memPath, "## Rules\n\n- Initial rule\n- Saved mid-turn before reply\n", "utf8");
+      credentialProxyHarness.onProxyRequest!("bot_1", "POST", "/v1/messages", undefined, "send");
+
+      const readMemFrames = () => sockets[0]!.sent
+        .map((raw) => JSON.parse(raw) as { type?: string; event?: { kind?: string; payload?: { addedLines?: number } } })
+        .filter((f) => f.type === "bot_audit_event" && f.event?.kind === "memory_updated");
+
+      await vi.waitFor(() => expect(readMemFrames()).toHaveLength(1));
+      expect(readMemFrames()[0]?.event?.payload?.addedLines).toBe(1);
+
+      // Ending the same turn with no further edits must not emit a duplicate notification.
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_completed",
+        turnId: "t1",
+        commandIds: [],
+        result: { outcome: "completed" },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(readMemFrames()).toHaveLength(1);
+    } finally { await daemon.stop(); }
+  });
 });
 
 describe("WeChat IM cold-start registration parity with Alook agent:wake", () => {

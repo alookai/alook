@@ -1390,6 +1390,13 @@ describe("useMessageListController", () => {
 
     act(() => latest.jumpTo("bm-2"))
     expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-1", "bm-2", "bm-3", "bm-4"])
+    const expandedFold = latest.items.find((item) => item.kind === "private_event_fold")
+    expect(expandedFold?.kind).toBe("private_event_fold")
+    act(() => latest.togglePrivateEventGroup(
+      expandedFold!.groupId,
+      expandedFold!.kind === "private_event_fold" ? expandedFold.memberGroupIds : undefined,
+    ))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-3", "bm-4"])
     view.unmount()
 
     const consumed = vi.fn()
