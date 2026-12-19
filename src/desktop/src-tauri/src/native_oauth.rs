@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::native_command_guard::{
+    has_control_char, is_denied_redirect_path, MAX_PERCENT_DECODE_PASSES,
+};
+
 pub const ATTEMPT_TTL: u64 = 10 * 60 * 1000;
 const CANDIDATE_TTL: u64 = 2 * 60 * 1000;
 const MAX_CANDIDATES: usize = 8;
@@ -33,12 +37,6 @@ fn token(value: &str, min: usize, max: usize) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-const MAX_PERCENT_DECODE_PASSES: usize = 4;
-
-fn has_control_char(value: &str) -> bool {
-    value.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
 }
 
 fn safe_candidate(value: &str) -> bool {
@@ -117,7 +115,7 @@ pub fn safe_redirect(value: &str) -> bool {
         Some((path, query)) => (path, Some(query)),
         None => (value, None),
     };
-    if !safe_candidate(raw_path) || crate::native_command_guard::is_denied_redirect_path(raw_path) {
+    if !safe_candidate(raw_path) || is_denied_redirect_path(raw_path) {
         return false;
     }
     if let Some(query) = raw_query {
@@ -129,7 +127,7 @@ pub fn safe_redirect(value: &str) -> bool {
     base.join(value).is_ok_and(|u| {
         u.origin() == base.origin()
             && safe_candidate(u.path())
-            && !crate::native_command_guard::is_denied_redirect_path(u.path())
+            && !is_denied_redirect_path(u.path())
     })
 }
 

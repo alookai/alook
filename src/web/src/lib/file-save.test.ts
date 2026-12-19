@@ -277,4 +277,79 @@ describe("product file save", () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
     expect(assign).not.toHaveBeenCalled()
   })
+
+  it("treats relative paths as same-origin and absolute URLs as cross-origin under opaque 'null' origin (about:blank)", async () => {
+    const RealURL = globalThis.URL
+    const anchor = browser()
+    const assign = vi.fn()
+    vi.stubGlobal("URL", Object.assign(RealURL, {
+      createObjectURL: vi.fn(() => "blob:opaque"),
+      revokeObjectURL: vi.fn(),
+    }))
+    vi.stubGlobal("window", { location: { origin: "null", href: "about:blank", assign } })
+    const onUnauthorized = vi.fn().mockResolvedValue(true)
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }))
+      .mockResolvedValueOnce(new Response("unauthorized", { status: 401 }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    expect(await downloadUrl("/attachments/a1", "a.txt", {
+      authenticationAccount: "user-a",
+      onUnauthorized,
+    })).toEqual({ status: "started" })
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/attachments/a1", {
+      credentials: "same-origin",
+      signal: undefined,
+      headers: { [SESSION_ACCOUNT_HEADER]: "user-a" },
+    })
+    expect(anchor.click).toHaveBeenCalledOnce()
+
+    const crossOrigin = await downloadUrl("https://evil.example/x", "x.txt", {
+      authenticationAccount: "user-a",
+      onUnauthorized,
+    })
+    expect(crossOrigin.status).toBe("error")
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "https://evil.example/x", {
+      credentials: "same-origin",
+      signal: undefined,
+    })
+
+    // Control-char bypasses like "/\t/evil.example/img.png" and "/\r\n/evil.example/img.png" are rejected as cross-origin
+    fetchMock
+      .mockResolvedValueOnce(new Response("unauthorized", { status: 401 }))
+      .mockResolvedValueOnce(new Response("unauthorized", { status: 401 }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }))
+    expect((await downloadUrl("/\t/evil.example/img.png", "img.png", {
+      authenticationAccount: "user-a",
+      onUnauthorized,
+    })).status).toBe("error")
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/\t/evil.example/img.png", {
+      credentials: "same-origin",
+      signal: undefined,
+    })
+    expect((await downloadUrl("/\r\n/evil.example/img.png", "img.png", {
+      authenticationAccount: "user-a",
+      onUnauthorized,
+    })).status).toBe("error")
+    expect(fetchMock).toHaveBeenNthCalledWith(4, "/\r\n/evil.example/img.png", {
+      credentials: "same-origin",
+      signal: undefined,
+    })
+
+    // Stubbed non-constructor URL global still allows clean root-relative "/attachments/a1"
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:stub"), revokeObjectURL: vi.fn() })
+    vi.stubGlobal("window", { location: { origin: "https://alook.test", href: "https://alook.test/c/me", assign } })
+    expect(await downloadUrl("/attachments/a1", "a.txt", {
+      authenticationAccount: "user-a",
+      onUnauthorized,
+    })).toEqual({ status: "started" })
+    expect(fetchMock).toHaveBeenNthCalledWith(5, "/attachments/a1", {
+      credentials: "same-origin",
+      signal: undefined,
+      headers: { [SESSION_ACCOUNT_HEADER]: "user-a" },
+    })
+
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(assign).not.toHaveBeenCalled()
+  })
 })

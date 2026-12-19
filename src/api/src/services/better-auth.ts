@@ -157,6 +157,11 @@ const OTP_SEND_TYPES = new Set<EmailOtpType>([
   "email-verification",
   "forget-password",
 ])
+export const PROD_DISABLED_BETTER_AUTH_PATHS = new Set([
+  "/email-otp/request-password-reset",
+  "/forget-password/email-otp",
+  "/email-otp/reset-password",
+])
 const OTP_SEND_PATHS = new Set([
   "/email-otp/send-verification-otp",
   "/email-otp/request-password-reset",
@@ -417,16 +422,12 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        if (isProd && PROD_DISABLED_BETTER_AUTH_PATHS.has(ctx.path)) {
+          throw new APIError("NOT_FOUND")
+        }
         if (OTP_SEND_PATHS.has(ctx.path)) {
           const body = ctx.body as Record<string, unknown> | undefined
-          if (
-            isProd
-            && (
-              ctx.path === "/email-otp/request-password-reset"
-              || ctx.path === "/forget-password/email-otp"
-              || (ctx.path === "/email-otp/send-verification-otp" && body?.type === "forget-password")
-            )
-          ) {
+          if (isProd && ctx.path === "/email-otp/send-verification-otp" && body?.type === "forget-password") {
             throw new APIError("NOT_FOUND")
           }
           if (typeof body?.email !== "string") return

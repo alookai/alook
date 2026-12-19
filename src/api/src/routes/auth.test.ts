@@ -799,6 +799,36 @@ describe("auth, native OAuth, and ws/token routes", () => {
       )
       expect(prodForgetFormSend.status).toBe(404)
 
+      const prodForgetDupFormSend = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "email=victim%40gmail.com&type=sign-in&type=forget-password",
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(prodForgetDupFormSend.status).toBe(404)
+
+      // Oversized chunked form-urlencoded body without Content-Length is rejected with 413 via bounded stream reader
+      const oversizedFormStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`email=a@gmail.com&pad=${"x".repeat(5000)}`))
+          controller.close()
+        },
+      })
+      const oversizedFormRes = await app.request(
+        new Request("https://alook.ai/api/auth/email-otp/send-verification-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: oversizedFormStream,
+          duplex: "half",
+        } as RequestInit),
+        undefined,
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(oversizedFormRes.status).toBe(413)
+
       const devForgetSend = await app.request(
         "https://alook.ai/api/auth/email-otp/send-verification-otp",
         {

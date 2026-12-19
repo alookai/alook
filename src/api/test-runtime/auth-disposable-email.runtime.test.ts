@@ -232,19 +232,37 @@ describe("Better Auth 3-layer disposable email defense and pre-OTP soft-delete g
       isBot: true,
     })
 
+    const prodSignInRes = await postAuth(auth, "/email-otp/send-verification-otp", {
+      email: deleted.email,
+      type: "sign-in",
+    })
+    expect(prodSignInRes.status).toBe(403)
+    await expect(prodSignInRes.json()).resolves.toMatchObject({ code: "ACCOUNT_DELETED" })
+
+    // Password-reset OTP endpoints (including reset-password) are disabled in production (404), and still reject soft-deleted accounts in development (403 ACCOUNT_DELETED)
     for (const path of [
-      "/email-otp/send-verification-otp",
+      "/email-otp/request-password-reset",
+      "/forget-password/email-otp",
+      "/email-otp/reset-password",
+    ]) {
+      const payload = path === "/email-otp/reset-password"
+        ? { email: deleted.email, otp: "123456", password: "NewPassword123!" }
+        : { email: deleted.email }
+      const prodRes = await postAuth(auth, path, payload)
+      expect(prodRes.status, `prod ${path}`).toBe(404)
+    }
+
+    const devHarness = makeAuthHarness({ mode: "development", envOverrides: { DEV_AUTH_OTP: "1" } })
+    for (const path of [
       "/email-otp/request-password-reset",
       "/forget-password/email-otp",
     ]) {
-      const payload =
-        path === "/email-otp/send-verification-otp"
-          ? { email: deleted.email, type: "sign-in" }
-          : { email: deleted.email }
-      const res = await postAuth(auth, path, payload)
-      expect(res.status, path).toBe(403)
-      await expect(res.json()).resolves.toMatchObject({ code: "ACCOUNT_DELETED" })
+      const devRes = await postAuth(devHarness.auth, path, { email: deleted.email })
+      expect(devRes.status, `dev ${path}`).toBe(403)
+      await expect(devRes.json()).resolves.toMatchObject({ code: "ACCOUNT_DELETED" })
     }
+    expect(devHarness.emailWorkerFetches).toHaveLength(0)
+    expect(devHarness.dohFetch).not.toHaveBeenCalled()
 
     const botRes = await postAuth(auth, "/email-otp/send-verification-otp", {
       email: bot.email,
@@ -424,11 +442,19 @@ describe("Better Auth 3-layer disposable email defense and pre-OTP soft-delete g
       warnSpy.mockRestore()
     }
 
-    // Non-sign-in type does NOT bypass IP rate limit
-    const r2 = await postAuth(
+    // Password-reset OTP type is disabled in production (404), while active non-sign-in types (email-verification) do NOT bypass IP rate limit
+    const rForget = await postAuth(
       auth,
       "/email-otp/send-verification-otp",
       { email: reviewEmail, type: "forget-password" },
+      { "CF-Connecting-IP": "198.51.100.99" },
+    )
+    expect(rForget.status).toBe(404)
+
+    const r2 = await postAuth(
+      auth,
+      "/email-otp/send-verification-otp",
+      { email: reviewEmail, type: "email-verification" },
       { "CF-Connecting-IP": "198.51.100.99" },
     )
     expect(r2.status).toBe(200)

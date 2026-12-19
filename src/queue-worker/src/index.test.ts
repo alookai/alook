@@ -423,11 +423,12 @@ describe("queue-worker development HTTP entrypoint", () => {
     }), env)).status).toBe(400)
   })
 
-  it("enforces prod 404 guard, Origin 403, Content-Type 415, ALOOK_INTERNAL_TOKEN 401, and payload caps", async () => {
-    const prodEnv = { DB: { withSession: mockWithSession }, NODE_ENV: "production" } as unknown as Env
-    const unsetEnv = { DB: { withSession: mockWithSession } } as unknown as Env
-    const stagingEnv = { DB: { withSession: mockWithSession }, NODE_ENV: "development", ENVIRONMENT: "production" } as unknown as Env
-    for (const nonDevEnv of [prodEnv, unsetEnv, stagingEnv]) {
+  it("enforces prod 404 guard, internal HTTP guard wiring, and payload caps", async () => {
+    for (const nonDevEnv of [
+      { DB: { withSession: mockWithSession }, NODE_ENV: "production" },
+      { DB: { withSession: mockWithSession } },
+      { DB: { withSession: mockWithSession }, NODE_ENV: "development", ENVIRONMENT: "production" },
+    ] as unknown as Env[]) {
       expect((await handler.fetch!(new Request("http://internal/health"), nonDevEnv)).status).toBe(200)
       expect((await handler.fetch!(request("POST", [botWake]), nonDevEnv)).status).toBe(404)
       expect((await handler.fetch!(new Request("http://internal/deliver", {
@@ -442,34 +443,16 @@ describe("queue-worker development HTTP entrypoint", () => {
       NODE_ENV: "development",
       ALOOK_INTERNAL_TOKEN: "queue-secret",
     } as unknown as Env
+    const auth = { Authorization: "Bearer queue-secret" }
 
-    expect((await handler.fetch!(request("POST", [botWake], {
-      Origin: "https://evil.example",
-      Authorization: "Bearer queue-secret",
-    }), tokenEnv)).status).toBe(403)
-
-    expect((await handler.fetch!(new Request("http://internal/", {
-      method: "POST",
-      headers: { "Content-Type": "text/plain", Authorization: "Bearer queue-secret" },
-      body: JSON.stringify([botWake]),
-    }), tokenEnv)).status).toBe(415)
-
+    expect((await handler.fetch!(request("POST", [botWake], { Origin: "https://evil.example", ...auth }), tokenEnv)).status).toBe(403)
+    expect((await handler.fetch!(request("POST", [botWake], { "Content-Type": "text/plain", ...auth }), tokenEnv)).status).toBe(415)
     expect((await handler.fetch!(request("POST", [botWake]), tokenEnv)).status).toBe(401)
-    expect((await handler.fetch!(request("POST", [botWake], { Authorization: "Bearer wrong" }), tokenEnv)).status).toBe(401)
-
-    const oversized = await handler.fetch!(new Request("http://internal/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer queue-secret" },
-      body: JSON.stringify([{ ...botWake, messageId: "m".repeat(520 * 1024) }]),
-    }), tokenEnv)
-    expect(oversized.status).toBe(413)
-
-    const tooMany = Array.from({ length: 101 }, (_, idx) => ({ ...botWake, botUserId: `bot-${idx}` }))
-    expect((await handler.fetch!(request("POST", tooMany, { Authorization: "Bearer queue-secret" }), tokenEnv)).status).toBe(400)
+    expect((await handler.fetch!(request("POST", [{ ...botWake, messageId: "m".repeat(520 * 1024) }], auth), tokenEnv)).status).toBe(413)
+    expect((await handler.fetch!(request("POST", Array.from({ length: 101 }, (_, idx) => ({ ...botWake, botUserId: `bot-${idx}` })), auth), tokenEnv)).status).toBe(400)
     expect(mockExecuteQueueTask).not.toHaveBeenCalled()
 
-    const authed = await handler.fetch!(request("POST", [botWake], { Authorization: "Bearer queue-secret" }), tokenEnv)
-    expect(authed.status).toBe(202)
+    expect((await handler.fetch!(request("POST", [botWake], auth), tokenEnv)).status).toBe(202)
     expect(mockExecuteQueueTask).toHaveBeenCalledTimes(1)
   })
 

@@ -2,13 +2,19 @@ import {
   createLogger,
   isUniqueConstraintError,
   readBoundedJsonRequest,
+  readBoundedTextRequest,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
 import apiPkg from "../../package.json"
-import { getAuth, isAppReviewEmail, runWithAuthExecutionContext } from "../services/better-auth"
+import {
+  getAuth,
+  isAppReviewEmail,
+  PROD_DISABLED_BETTER_AUTH_PATHS,
+  runWithAuthExecutionContext,
+} from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
 import { extractNormalizedEmailDomain } from "../services/disposable-email"
 import {
@@ -42,11 +48,9 @@ const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/sit
 const TURNSTILE_VERIFY_TIMEOUT_MS = 5000
 const TURNSTILE_TOKEN_HEADER = "X-Turnstile-Token"
 const OTP_SEND_PRIMARY_PATH = "/api/auth/email-otp/send-verification-otp"
-const PROD_DISABLED_AUTH_PATHS = new Set([
-  "/api/auth/email-otp/request-password-reset",
-  "/api/auth/forget-password/email-otp",
-  "/api/auth/email-otp/reset-password",
-])
+const PROD_DISABLED_AUTH_PATHS = new Set(
+  [...PROD_DISABLED_BETTER_AUTH_PATHS].map((path) => `/api/auth${path}`),
+)
 const OTP_SEND_PATHS = new Set([
   OTP_SEND_PRIMARY_PATH,
   "/api/auth/email-otp/request-password-reset",
@@ -169,26 +173,23 @@ async function verifyTurnstileToken(input: {
 }
 
 async function readBoundedOtpSendBody(
-  request: Pick<Request, "headers" | "body" | "arrayBuffer">,
+  request: Pick<Request, "headers" | "body">,
 ): Promise<
-  | { ok: true; email: string; type: string }
+  | { ok: true; email: string; type: string; hasForgetPassword: boolean }
   | { ok: false; reason: "oversized" | "invalid" }
 > {
   const mediaType = (request.headers.get("Content-Type") ?? "").split(";", 1)[0]?.trim().toLowerCase()
   if (mediaType === "application/x-www-form-urlencoded") {
-    const contentLength = Number(request.headers.get("Content-Length") ?? "")
-    if (Number.isFinite(contentLength) && contentLength > MAX_OTP_REQUEST_BODY_BYTES) {
-      return { ok: false, reason: "oversized" }
-    }
-    const bytes = new Uint8Array(await request.arrayBuffer())
-    if (bytes.byteLength > MAX_OTP_REQUEST_BODY_BYTES) {
-      return { ok: false, reason: "oversized" }
-    }
-    const params = new URLSearchParams(new TextDecoder().decode(bytes))
+    const read = await readBoundedTextRequest(request, MAX_OTP_REQUEST_BODY_BYTES)
+    if (!read.ok) return { ok: false, reason: read.reason }
+    const params = new URLSearchParams(read.text)
+    const types = params.getAll("type").map((value) => value.trim())
+    const type = types.length === 1 ? (types[0] ?? "") : ""
     return {
       ok: true,
       email: params.get("email")?.trim() ?? "",
-      type: params.get("type")?.trim() ?? "",
+      type,
+      hasForgetPassword: types.includes("forget-password"),
     }
   }
   const parsed = await readBoundedJsonRequest(request, MAX_OTP_REQUEST_BODY_BYTES)
@@ -196,10 +197,12 @@ async function readBoundedOtpSendBody(
   const bodyRecord = parsed.value && typeof parsed.value === "object"
     ? (parsed.value as { email?: unknown; type?: unknown })
     : undefined
+  const type = typeof bodyRecord?.type === "string" ? bodyRecord.type : ""
   return {
     ok: true,
     email: typeof bodyRecord?.email === "string" ? bodyRecord.email.trim() : "",
-    type: typeof bodyRecord?.type === "string" ? bodyRecord.type : "",
+    type,
+    hasForgetPassword: type === "forget-password",
   }
 }
 
@@ -221,7 +224,7 @@ async function gateAuthPostRequest(
     const email = parsed.ok ? parsed.email : ""
     const bodyType = parsed.ok ? parsed.type : ""
     const isProd = isProductionMode(env)
-    if (isProd && pathname === OTP_SEND_PRIMARY_PATH && bodyType === "forget-password") {
+    if (isProd && pathname === OTP_SEND_PRIMARY_PATH && parsed.ok && parsed.hasForgetPassword) {
       void request.body?.cancel().catch(() => {})
       return serverOnlyNotFound()
     }

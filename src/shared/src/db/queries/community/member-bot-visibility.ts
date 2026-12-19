@@ -4,6 +4,7 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityServerMember,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
@@ -22,7 +23,6 @@ import {
 import { jsonTextSet } from "../json-set";
 import { resolveChannelAccessContext } from "./channel";
 import { channelPermissionOverrideSql } from "./channel-posters";
-import { isBlocked } from "./friendship";
 import { isThreadParticipant } from "./thread";
 
 export async function setHideMyBots(
@@ -333,20 +333,30 @@ async function listReadableDmMemberUserIds(
     ));
   if (memberRows.length < 2) return new Set();
   const candidateSet = new Set(userIds);
-  const readable = new Set<string>();
-  for (const member of memberRows) {
-    if (member.deletedAt !== null || !candidateSet.has(member.userId)) continue;
-    let blocked = false;
-    for (const peer of memberRows) {
-      if (peer.userId === member.userId) continue;
-      if (await isBlocked(db, member.userId, peer.userId)) {
-        blocked = true;
-        break;
-      }
-    }
-    if (!blocked) readable.add(member.userId);
-  }
-  return readable;
+  const activeCandidates = memberRows
+    .filter((member) => member.deletedAt === null && candidateSet.has(member.userId))
+    .map((member) => member.userId);
+  if (activeCandidates.length === 0) return new Set();
+  const memberIds = memberRows.map((member) => member.userId);
+  const blockRows = await db
+    .select({
+      requesterId: communityFriendship.requesterId,
+      addresseeId: communityFriendship.addresseeId,
+    })
+    .from(communityFriendship)
+    .where(and(
+      eq(communityFriendship.status, "blocked"),
+      inArray(communityFriendship.requesterId, jsonTextSet(db, memberIds)),
+      inArray(communityFriendship.addresseeId, jsonTextSet(db, memberIds)),
+    ));
+  const blockedPairs = new Set(blockRows.map((row) => `${row.requesterId}\0${row.addresseeId}`));
+  const isPairBlocked = (a: string, b: string) =>
+    blockedPairs.has(`${a}\0${b}`) || blockedPairs.has(`${b}\0${a}`);
+  return new Set(
+    activeCandidates.filter((id) =>
+      !memberIds.some((peerId) => peerId !== id && isPairBlocked(id, peerId)),
+    ),
+  );
 }
 
 async function listChannelMemberUserIdsByRelation(
@@ -359,10 +369,12 @@ async function listChannelMemberUserIdsByRelation(
   const rows = await db
     .select({ userId: communityChannelMember.userId })
     .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
     .where(and(
       eq(communityChannelMember.channelId, channelId),
       eq(communityChannelMember.relation, relation),
       inArray(communityChannelMember.userId, jsonTextSet(db, userIds)),
+      isNull(user.deletedAt),
     ));
   return new Set(rows.map((r) => r.userId));
 }
@@ -502,7 +514,7 @@ export async function canBotsReadWakeScope(
   const memberRows = await (needsNotify
     ? memberQuery.leftJoin(selfNotify, and(eq(selfNotify.channelId, row.id), eq(selfNotify.userId, user.id), eq(selfNotify.relation, "notify")))
     : memberQuery
-  ).where(inArray(user.id, jsonTextSet(db, uniqueIds)));
+  ).where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
 
   const candidates: string[] = [];
   for (const r of memberRows) {

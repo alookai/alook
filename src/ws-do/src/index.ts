@@ -77,7 +77,7 @@ export default {
     const isWriteMethod = method === "POST" || method === "PUT" || method === "PATCH"
     const allowMissingJsonType =
       !request.headers.has("Content-Type")
-      && request.body === null
+      && (request.body === null || request.headers.get("Content-Length") === "0")
       && BODYLESS_CONTROL_PATH_RE.test(url.pathname)
     const blocked = await guardInternalWorkerHttpRequest(request, {
       internalToken: env.ALOOK_INTERNAL_TOKEN,

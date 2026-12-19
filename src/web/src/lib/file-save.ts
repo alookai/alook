@@ -55,11 +55,15 @@ function scopedSessionAccount(account?: string): string | undefined {
 
 function isSameOriginUrl(url: string): boolean {
   const trimmed = url.trim()
-  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("\\") || trimmed.startsWith("/\\")) {
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false
+  if (/^\/(?![/\\])/.test(trimmed)) return true
+  if (
+    typeof URL !== "function"
+    || typeof window === "undefined"
+    || !window.location?.origin
+    || window.location.origin === "null"
+  ) {
     return false
-  }
-  if (typeof window === "undefined" || !window.location?.origin) {
-    return trimmed.startsWith("/")
   }
   try {
     const base = window.location.href || window.location.origin

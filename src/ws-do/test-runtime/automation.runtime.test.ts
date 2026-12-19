@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 const runtimeEnv = env as unknown as { RATE_LIMIT_DO: DurableObjectNamespace }
 const worker = (exports as unknown as { default: { fetch(request: Request): Promise<Response> } }).default
 function check(stub: DurableObjectStub, max = 64, period = "hour") {
-  return stub.fetch(new Request("https://worker.test/check-automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ max, period }) }))
+  return stub.fetch(new Request("https://worker.test/check-automation", { method: "POST", body: JSON.stringify({ max, period }) }))
 }
 function stub() { return runtimeEnv.RATE_LIMIT_DO.get(runtimeEnv.RATE_LIMIT_DO.idFromName(crypto.randomUUID())) }
 
@@ -73,7 +73,7 @@ describe("automation rolling limits in real workerd", () => {
     for (const [max, period] of [[65, "hour"], [1537, "day"], [1.5, "day"], [0, "hour"], [1, "week"]] as const) {
       expect((await check(target, max, period)).status).toBe(400)
     }
-    expect((await target.fetch(new Request("https://worker.test/check-automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: "null" }))).status).toBe(400)
+    expect((await target.fetch(new Request("https://worker.test/check-automation", { method: "POST", body: "null" }))).status).toBe(400)
     await runInDurableObject(target, async (_instance, state) => {
       expect(await state.storage.get("automation")).toBeUndefined()
     })
@@ -82,7 +82,7 @@ describe("automation rolling limits in real workerd", () => {
   it("cleans up expired fixed-window and rolling automation storage via DO alarm", async () => {
     const fixedTarget = stub()
     const fixedRes = await fixedTarget.fetch(new Request("https://worker.test/check", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
       body: JSON.stringify({ windowMs: 1_000, max: 2 }),
     }))
     expect(await fixedRes.json()).toEqual({ allowed: true })

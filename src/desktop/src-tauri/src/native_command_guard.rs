@@ -135,14 +135,18 @@ fn is_denied_normalized_redirect_path(path: &str) -> bool {
     is_denied_normalized_content_path(path) || matches_path_segment(path, "/auth/native")
 }
 
-const MAX_PERCENT_DECODE_PASSES: usize = 4;
+pub(crate) const MAX_PERCENT_DECODE_PASSES: usize = 4;
+
+pub(crate) fn has_control_char(value: &str) -> bool {
+    value.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
+}
 
 fn has_denied_path(raw_path: &str, predicate: fn(&str) -> bool) -> bool {
     let mut current = raw_path.to_owned();
     for _ in 0..=MAX_PERCENT_DECODE_PASSES {
         let normalized = collapse_slashes_and_lower(&current);
         if has_encoded_separator_or_dot(&normalized)
-            || normalized.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
+            || has_control_char(&normalized)
             || normalized.contains("/..")
             || normalized.contains("/./")
             || normalized.ends_with("/.")

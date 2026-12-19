@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createRouterTestContext, getSharedMocks, loadRouter } from "./test-harness"
 const mocks = getSharedMocks()
 const command = { type: "pii:manage", requestId: "request", botId: "bot", operation: { action: "list" } }
-const request = (body: unknown = command) => new Request("http://localhost/community-machine/by-id/machine/pii", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+const request = (body: unknown = command) => new Request("http://localhost/community-machine/by-id/machine/pii", { method: "POST", body: JSON.stringify(body) })
 describe("PII control routing", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.getActiveDoNamesForMachine.mockResolvedValue(["credential"]) })
   it("forwards only validated metadata operations to the current machine DO", async () => {

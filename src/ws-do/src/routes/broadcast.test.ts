@@ -101,7 +101,7 @@ describe("ws-do router", () => {
 
   describe("broadcast route", () => {
     it("does not route retired daemon broadcasts", async () => {
-      const res = await handler.fetch(new Request("http://localhost/broadcast/daemon/retired", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), env as any)
+      const res = await handler.fetch(new Request("http://localhost/broadcast/daemon/retired", { method: "POST", body: "{}" }), env as any)
       expect(res.status).toBe(405)
       expect(doMock.idFromName).not.toHaveBeenCalled()
     })
@@ -111,7 +111,7 @@ describe("ws-do router", () => {
       const body = JSON.stringify({ type: "runtime.status", daemonId: "d1", workspaceId: "w1", status: "online" })
       const req = new Request("http://localhost/broadcast/user/user-123", {
         method: "POST",
-        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "attacker-spoof" },
+        headers: { [INTERNAL_USER_TARGET_HEADER]: "attacker-spoof" },
         body,
       })
 
@@ -133,7 +133,7 @@ describe("ws-do router", () => {
       const body = JSON.stringify({ type: "community:unknown", secret: "generic-legacy-byte-contract" })
       const res = await handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-alook-ws-message-type": "community" },
+        headers: { "x-alook-ws-message-type": "community" },
         body,
       }), env as any)
 
@@ -149,7 +149,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockImplementation(async () => Response.json({ sent: 1 }))
       const req = new Request(
         `http://localhost/broadcast/community/user/${encodeCommunityUserTargetPathSegment(target)}`,
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
       )
 
       const res = await handler.fetch(req, env as any)
@@ -170,7 +170,7 @@ describe("ws-do router", () => {
     ])("rejects a %s before Durable Object access", async (_label, event) => {
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(event) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(event) },
       ), env as any)
 
       expect(res.status).toBe(400)
@@ -181,7 +181,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
       ), env as any)
 
       expect(res.status).toBe(200)
@@ -192,13 +192,13 @@ describe("ws-do router", () => {
     it("rejects malformed target escapes and generic bodies on the strict route", async () => {
       const malformedTarget = await handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:%zz",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
       ), env as any)
       const spoofedGeneric = await handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-alook-ws-message-type": "generic", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+          headers: { "x-alook-ws-message-type": "generic", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           body: JSON.stringify({ type: "task.updated", taskId: "t1", schemaVersion: BUSINESS_SCHEMA_VERSION }),
         },
       ), env as any)
@@ -219,7 +219,7 @@ describe("ws-do router", () => {
     it("rejects an oversized strict community frame before Durable Object access", async () => {
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: "x".repeat(65_537) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: "x".repeat(65_537) },
       ), env as any)
 
       expect(res.status).toBe(400)
@@ -230,7 +230,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           method: "POST",
           body: JSON.stringify({
             userIds: ["u2", "u1", "u2"],
@@ -252,7 +252,7 @@ describe("ws-do router", () => {
       const encoded = encodeCommunityBrowserEvent(event)
       if (!encoded.ok) throw new Error("Current fixture event did not encode")
       const request = (message: unknown) => new Request("http://localhost/broadcast/community/users", {
-        method: "POST", headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+        method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
         body: JSON.stringify({ userIds: ["viewer"], message }),
       })
       const refused = await handler.fetch(request(encoded.event), env as any)
@@ -278,7 +278,7 @@ describe("ws-do router", () => {
 
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body },
       ), env as any)
 
       expect(res.status).toBe(200)
@@ -293,7 +293,7 @@ describe("ws-do router", () => {
     ])("rejects strict community bulk with %s", async (_label, body) => {
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(body) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(body) },
       ), env as any)
 
       expect(res.status).toBe(400)
@@ -308,7 +308,7 @@ describe("ws-do router", () => {
     ])("rejects %s as invalid-target before namespace access", async (_label, body) => {
       const res = await handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
-        { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(body) },
+        { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(body) },
       ), env as any)
 
       expect(res.status).toBe(400)
@@ -612,7 +612,7 @@ describe("ws-do router", () => {
     it("returns 503 and logs warn when POST /broadcast/user/:userId encounters a DO disconnect", async () => {
       doMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
       const res = await handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
         body: JSON.stringify({ type: "runtime.status" }),
       }), env as any)
 
@@ -632,7 +632,7 @@ describe("ws-do router", () => {
       })
 
       const resPromise = handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
         body: JSON.stringify({ type: "runtime.status" }),
       }), env as any)
       await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
@@ -651,7 +651,7 @@ describe("ws-do router", () => {
       const disconnectRes = await handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         {
-          headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           method: "POST",
           body: JSON.stringify(communityPresenceEvent),
         },
@@ -672,7 +672,7 @@ describe("ws-do router", () => {
       const stallPromise = handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         {
-          headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           method: "POST",
           body: JSON.stringify(communityPresenceEvent),
         },

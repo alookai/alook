@@ -87,6 +87,14 @@ describe("resolveNotificationEligibilityForUsers", () => {
   it("excludes soft-deleted users and marks blocked DM peers unreadable in either block direction", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
+      const seedDm = async (channelId: string, peerId: string, messageId: string) => {
+        await db.insert(communityChannel).values({ id: channelId, type: "dm" }).run();
+        await db.insert(communityChannelMember).values([
+          { id: `${channelId}_s`, channelId, userId: "sender", relation: "access" },
+          { id: `${channelId}_p`, channelId, userId: peerId, relation: "access" },
+        ]).run();
+        await db.insert(communityMessage).values({ id: messageId, channelId, authorId: "sender", content: "hi", seq: 1 }).run();
+      };
       await db.insert(user).values([
         { id: "sender", name: "Sender", email: "sender@example.test" },
         { id: "open_peer", name: "Open", email: "open@example.test" },
@@ -94,44 +102,19 @@ describe("resolveNotificationEligibilityForUsers", () => {
         { id: "blocker_of_sender", name: "Blocked2", email: "b2@example.test" },
         { id: "deleted_user", name: "Deleted", email: "del@example.test", deletedAt: "2026-12-01T00:00:00.000Z" },
       ]).run();
-      await db.insert(communityChannel).values([
-        { id: "dm_open", type: "dm" },
-        { id: "dm_blocked_out", type: "dm" },
-        { id: "dm_blocked_in", type: "dm" },
-        { id: "dm_deleted", type: "dm" },
-      ]).run();
-      await db.insert(communityChannelMember).values([
-        { id: "cm1", channelId: "dm_open", userId: "sender", relation: "access" },
-        { id: "cm2", channelId: "dm_open", userId: "open_peer", relation: "access" },
-        { id: "cm3", channelId: "dm_blocked_out", userId: "sender", relation: "access" },
-        { id: "cm4", channelId: "dm_blocked_out", userId: "blocked_by_sender", relation: "access" },
-        { id: "cm5", channelId: "dm_blocked_in", userId: "sender", relation: "access" },
-        { id: "cm6", channelId: "dm_blocked_in", userId: "blocker_of_sender", relation: "access" },
-        { id: "cm7", channelId: "dm_deleted", userId: "sender", relation: "access" },
-        { id: "cm8", channelId: "dm_deleted", userId: "deleted_user", relation: "access" },
-      ]).run();
+      await seedDm("dm_open", "open_peer", "m_open");
+      await seedDm("dm_blocked_out", "blocked_by_sender", "m_blocked_out");
+      await seedDm("dm_blocked_in", "blocker_of_sender", "m_blocked_in");
+      await seedDm("dm_deleted", "deleted_user", "m_deleted");
       await db.insert(communityFriendship).values([
         { id: "fr1", requesterId: "sender", addresseeId: "blocked_by_sender", status: "blocked" },
         { id: "fr2", requesterId: "blocker_of_sender", addresseeId: "sender", status: "blocked" },
       ]).run();
-      await db.insert(communityMessage).values([
-        { id: "m_open", channelId: "dm_open", authorId: "sender", content: "hi", seq: 1 },
-        { id: "m_blocked_out", channelId: "dm_blocked_out", authorId: "sender", content: "hi", seq: 1 },
-        { id: "m_blocked_in", channelId: "dm_blocked_in", authorId: "sender", content: "hi", seq: 1 },
-        { id: "m_deleted", channelId: "dm_deleted", authorId: "sender", content: "hi", seq: 1 },
-      ]).run();
 
-      const openRes = await resolveNotificationEligibilityForUsers(db, ["open_peer"], "m_open");
-      expect(openRes.get("open_peer")?.isReadable).toBe(true);
-
-      const blockedOutRes = await resolveNotificationEligibilityForUsers(db, ["blocked_by_sender"], "m_blocked_out");
-      expect(blockedOutRes.get("blocked_by_sender")?.isReadable).toBe(false);
-
-      const blockedInRes = await resolveNotificationEligibilityForUsers(db, ["blocker_of_sender"], "m_blocked_in");
-      expect(blockedInRes.get("blocker_of_sender")?.isReadable).toBe(false);
-
-      const deletedRes = await resolveNotificationEligibilityForUsers(db, ["deleted_user"], "m_deleted");
-      expect(deletedRes.has("deleted_user")).toBe(false);
+      expect((await resolveNotificationEligibilityForUsers(db, ["open_peer"], "m_open")).get("open_peer")?.isReadable).toBe(true);
+      expect((await resolveNotificationEligibilityForUsers(db, ["blocked_by_sender"], "m_blocked_out")).get("blocked_by_sender")?.isReadable).toBe(false);
+      expect((await resolveNotificationEligibilityForUsers(db, ["blocker_of_sender"], "m_blocked_in")).get("blocker_of_sender")?.isReadable).toBe(false);
+      expect((await resolveNotificationEligibilityForUsers(db, ["deleted_user"], "m_deleted")).has("deleted_user")).toBe(false);
     } finally {
       sqlite.close();
     }

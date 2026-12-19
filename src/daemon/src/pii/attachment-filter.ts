@@ -679,9 +679,7 @@ async function scanBytesForPii(
   const archiveKind = detectArchiveKind(bytes, filename, contentType, altFilename);
   if (archiveKind !== null) {
     if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
-    const archiveName = altFilename?.toLowerCase().endsWith(".gz") && !filename?.toLowerCase().endsWith(".gz")
-      ? altFilename
-      : filename;
+    const archiveName = [filename, altFilename].find((name) => name?.toLowerCase().endsWith(".gz")) ?? filename;
     await scanArchiveBytes(bytes, archiveKind, archiveName, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
       assertBudget: () => assertScanBudget(deadlineMs),
       scanText: (text) => scanTextForPii(pii, botId, text, deadlineMs),

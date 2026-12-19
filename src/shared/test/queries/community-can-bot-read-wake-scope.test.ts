@@ -108,6 +108,12 @@ describe("canBotReadWakeScope — DM scope", () => {
   it("DM + bot is an unblocked participant → true; blocked in either direction or deleted → false", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
+      const seedDm = async (channelId: string, users: [string, string]) => {
+        await db.insert(communityChannel).values({ id: channelId, type: "dm" }).run();
+        await db.insert(communityChannelMember).values(
+          users.map((userId, idx) => ({ id: `${channelId}_m${idx}`, channelId, userId, relation: "access" as const })),
+        ).run();
+      };
       await db.insert(user).values([
         { id: "human", name: "Human", email: "human@example.test" },
         { id: "blocker", name: "Blocker", email: "blocker@example.test" },
@@ -115,22 +121,10 @@ describe("canBotReadWakeScope — DM scope", () => {
         { id: "bot", name: "Bot", email: "bot@example.test", isBot: true, ownerUserId: "human" },
         { id: "deleted_bot", name: "DeletedBot", email: "delbot@example.test", isBot: true, ownerUserId: "human", deletedAt: "2026-12-01T00:00:00.000Z" },
       ]).run();
-      await db.insert(communityChannel).values([
-        { id: "dm_1", type: "dm" },
-        { id: "dm_blocked_by_peer", type: "dm" },
-        { id: "dm_blocked_by_bot", type: "dm" },
-        { id: "dm_deleted_bot", type: "dm" },
-      ]).run();
-      await db.insert(communityChannelMember).values([
-        { id: "m1", channelId: "dm_1", userId: "bot", relation: "access" },
-        { id: "m2", channelId: "dm_1", userId: "human", relation: "access" },
-        { id: "m3", channelId: "dm_blocked_by_peer", userId: "bot", relation: "access" },
-        { id: "m4", channelId: "dm_blocked_by_peer", userId: "blocker", relation: "access" },
-        { id: "m5", channelId: "dm_blocked_by_bot", userId: "bot", relation: "access" },
-        { id: "m6", channelId: "dm_blocked_by_bot", userId: "blocked_peer", relation: "access" },
-        { id: "m7", channelId: "dm_deleted_bot", userId: "deleted_bot", relation: "access" },
-        { id: "m8", channelId: "dm_deleted_bot", userId: "human", relation: "access" },
-      ]).run();
+      await seedDm("dm_1", ["bot", "human"]);
+      await seedDm("dm_blocked_by_peer", ["bot", "blocker"]);
+      await seedDm("dm_blocked_by_bot", ["bot", "blocked_peer"]);
+      await seedDm("dm_deleted_bot", ["deleted_bot", "human"]);
       await db.insert(communityFriendship).values([
         { id: "f1", requesterId: "blocker", addresseeId: "bot", status: "blocked" },
         { id: "f2", requesterId: "bot", addresseeId: "blocked_peer", status: "blocked" },

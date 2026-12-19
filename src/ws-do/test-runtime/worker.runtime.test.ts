@@ -95,7 +95,7 @@ describe("ws-do workerd runtime", () => {
     expect((await directSharded({ scope: "", key: baseKey, windowMs: 10_000, max: 1 })).status).toBe(400)
     expect((await directSharded({ scope: "community:msgSend", key: "", windowMs: 10_000, max: 1 })).status).toBe(400)
     expect((await shardStub.fetch(new Request("https://worker.test/check-sharded", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
       body: "not-json",
     }))).status).toBe(400)
   })
@@ -154,13 +154,13 @@ describe("ws-do workerd runtime", () => {
     expect(invalid.status).toBe(400)
 
     const malformed = await stub.fetch(new Request("https://worker.test/check", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
       body: "not json",
     }))
     expect(malformed.status).toBe(400)
 
     const missing = await stub.fetch(new Request("https://worker.test/missing", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
     }))
     expect(missing.status).toBe(404)
   })
@@ -205,5 +205,36 @@ describe("ws-do workerd runtime", () => {
     }))
     expect(bulk.status).toBe(200)
     await expect(bulk.json()).resolves.toEqual({ sent: 0 })
+  })
+
+  it("allows N-1 headerless bodyless POSTs to machine control routes in workerd while still rejecting text/plain and Origin", async () => {
+    const id = crypto.randomUUID()
+    for (const path of [
+      `/community-machine/do-${id}/force-close`,
+      `/community-machine/by-id/mach-${id}/forward-stop`,
+      `/community-machine/by-id/mach-${id}/forward-refresh`,
+      `/community-machine/by-id/mach-${id}/forward-update`,
+    ]) {
+      const res = await worker.fetch(new Request(`https://worker.test${path}`, { method: "POST" }))
+      expect(res.status).not.toBe(415)
+      expect(res.status).toBe(200)
+    }
+
+    const wrongType = await worker.fetch(new Request(`https://worker.test/broadcast/user/u-${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ type: "runtime.ping" }),
+    }))
+    expect(wrongType.status).toBe(415)
+
+    const crossOrigin = await worker.fetch(new Request(`https://worker.test/broadcast/user/u-${id}`, {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ type: "runtime.ping" }),
+    }))
+    expect(crossOrigin.status).toBe(403)
   })
 })

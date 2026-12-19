@@ -107,6 +107,7 @@ describe("ws (dev direct to ws-do)", () => {
 
     const broadcastRes = await fetch(`${DEV_WS_DO_URL}/broadcast/user/${userId}`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     })
     expect(broadcastRes.status).toBe(200)

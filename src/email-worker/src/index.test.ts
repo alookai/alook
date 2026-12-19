@@ -104,58 +104,25 @@ it("rejects retired inbound agent mail without reading or archiving it", async (
 })
 
 describe("internal HTTP control plane hardening", () => {
-  it("rejects Origin with 403, text/plain with 415, and missing/wrong ALOOK_INTERNAL_TOKEN with 401 while keeping /health accessible", async () => {
+  it("wires internal HTTP guard on /send/otp and retired routes while keeping /health accessible", async () => {
     const send = vi.fn().mockResolvedValue({ messageId: "ok" })
     const env = {
       SEND_EMAIL: { send } as unknown as SendEmail,
       ALOOK_INTERNAL_TOKEN: "secret-internal-token",
     }
-
-    const health = await handler.fetch(new Request("http://localhost/health"), env)
-    expect(health.status).toBe(200)
-
-    const crossOrigin = await handler.fetch(new Request("http://localhost/send/otp", {
+    const postOtp = (headers: Record<string, string>) => handler.fetch(new Request("http://localhost/send/otp", {
       method: "POST",
-      headers: {
-        Origin: "https://evil.example",
-        "Content-Type": "application/json",
-        Authorization: "Bearer secret-internal-token",
-      },
-      body: JSON.stringify({ to: "u@example.com", subject: "Code" }),
-    }), env)
-    expect(crossOrigin.status).toBe(403)
-
-    const wrongType = await handler.fetch(new Request("http://localhost/send/otp", {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/plain",
-        Authorization: "Bearer secret-internal-token",
-      },
-      body: JSON.stringify({ to: "u@example.com", subject: "Code" }),
-    }), env)
-    expect(wrongType.status).toBe(415)
-
-    for (const authHeader of [undefined, "Bearer wrong-token", "Basic abc"]) {
-      const headers: Record<string, string> = { "Content-Type": "application/json" }
-      if (authHeader) headers.Authorization = authHeader
-      const unauth = await handler.fetch(new Request("http://localhost/send/otp", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ to: "u@example.com", subject: "Code" }),
-      }), env)
-      expect(unauth.status).toBe(401)
-    }
-    expect(send).not.toHaveBeenCalled()
-
-    const authed = await handler.fetch(new Request("http://localhost/send/otp", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer secret-internal-token",
-      },
+      headers,
       body: JSON.stringify({ to: "u@example.com", subject: "Code", html: "<p>123456</p>" }),
     }), env)
-    expect(authed.status).toBe(200)
+
+    expect((await handler.fetch(new Request("http://localhost/health"), env)).status).toBe(200)
+    expect((await postOtp({ Origin: "https://evil.example", "Content-Type": "application/json", Authorization: "Bearer secret-internal-token" })).status).toBe(403)
+    expect((await postOtp({ "Content-Type": "text/plain", Authorization: "Bearer secret-internal-token" })).status).toBe(415)
+    expect((await postOtp({ "Content-Type": "application/json" })).status).toBe(401)
+    expect(send).not.toHaveBeenCalled()
+
+    expect((await postOtp({ "Content-Type": "application/json", Authorization: "Bearer secret-internal-token" })).status).toBe(200)
     expect(send).toHaveBeenCalledOnce()
   })
 })

@@ -90,7 +90,7 @@ describe("ws-do router", () => {
 
     it("400s on invalid JSON", async () => {
       const req = new Request("http://localhost/internal/broadcast-bot-audit-event", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
         body: "not json",
       })
       const res = await handler.fetch(req, env as any)
@@ -128,7 +128,7 @@ describe("ws-do router", () => {
       const res = await handler.fetch(new Request(
         "http://localhost/internal/broadcast-bot-audit-event",
         {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST",
           body: JSON.stringify({
             botId: "bot_1",
             ownerUserId: "owner_1",

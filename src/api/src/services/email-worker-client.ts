@@ -21,15 +21,17 @@ export async function sendEmailWorkerOtp(
     },
     body: JSON.stringify(payload),
   }
+  const isDev = resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV }) !== "production"
   const devUrl = env.DEV_EMAIL_WORKER_URL || DEV_EMAIL_WORKER_URL
   if (env.EMAIL_WORKER) {
     try {
       return await env.EMAIL_WORKER.fetch("http://internal/send/otp", fetchOptions)
-    } catch {
+    } catch (error) {
+      if (!isDev) throw error
       return await fetch(`${devUrl}/send/otp`, fetchOptions)
     }
   }
-  if (resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV }) !== "production") {
+  if (isDev) {
     return await fetch(`${devUrl}/send/otp`, fetchOptions)
   }
   throw new Error("EMAIL_WORKER binding is unavailable")

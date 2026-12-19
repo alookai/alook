@@ -14,6 +14,7 @@ import type {
 import type { DaemonBot } from "../daemon/daemon-types.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { DaemonAgentSession } from "../manager/index.js";
+import { sanitizePathSegment } from "../util/security.js";
 
 export type CloneSessionEvent =
   | { type: "session_started"; externalSessionId: string }
@@ -122,16 +123,8 @@ export function isNonResumeError(errOrText: unknown): boolean {
 const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
 const SYMLINK_REFERENCE_NAMES = new Set([".context_timeline"]);
 
-function sanitizeSegment(value: string): string {
-  const sanitized = value.replace(/[^A-Za-z0-9._-]/g, "_");
-  if (!sanitized || /^\.+$/.test(sanitized)) {
-    throw new Error("Invalid clone workspace path segment");
-  }
-  return sanitized;
-}
-
 export function cloneAgentWorkspaceDir(workspaceRootDir: string, agentId: string): string {
-  return path.join(workspaceRootDir, sanitizeSegment(agentId));
+  return path.join(workspaceRootDir, sanitizePathSegment(agentId, "clone workspace path"));
 }
 
 export function cloneWorkspaceDir(
@@ -139,7 +132,7 @@ export function cloneWorkspaceDir(
   agentId: string,
   cloneHandle: string,
 ): string {
-  return path.join(cloneAgentWorkspaceDir(workspaceRootDir, agentId), sanitizeSegment(cloneHandle));
+  return path.join(cloneAgentWorkspaceDir(workspaceRootDir, agentId), sanitizePathSegment(cloneHandle, "clone workspace path"));
 }
 
 function listAgentWorkspaceDirNames(workspaceRootDir: string, agentId: string): string[] {
@@ -167,7 +160,7 @@ function cleanupRemovedCloneWorkspaces(
   keepCloneHandles: readonly string[],
 ): void {
   const agentDir = cloneAgentWorkspaceDir(workspaceRootDir, agentId);
-  const keepSegments = new Set(keepCloneHandles.map((handle) => sanitizeSegment(handle)));
+  const keepSegments = new Set(keepCloneHandles.map((handle) => sanitizePathSegment(handle, "clone workspace path")));
   for (const name of candidateNames) {
     if (keepSegments.has(name)) continue;
     cleanupCloneWorkspace(path.join(agentDir, name));

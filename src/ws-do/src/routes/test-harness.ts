@@ -98,6 +98,18 @@ export function createRouterTestContext(): RouterTestContext {
   return { doMock, rateLimitMock, ownerScheduleMock, env }
 }
 
-export function loadRouter(): RouterHandler {
-  return routerHandler
+export function loadRouter(options?: { raw?: boolean }): RouterHandler {
+  if (options?.raw) return routerHandler
+  return {
+    fetch(request, env, ctx) {
+      const isMutation = request.method === "POST" || request.method === "PUT" || request.method === "PATCH"
+      const contentType = request.headers.get("Content-Type")
+      if (isMutation && (!contentType || contentType === "text/plain;charset=UTF-8")) {
+        const headers = new Headers(request.headers)
+        headers.set("Content-Type", "application/json")
+        return routerHandler.fetch(new Request(request, { headers }), env, ctx)
+      }
+      return routerHandler.fetch(request, env, ctx)
+    },
+  }
 }

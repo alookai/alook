@@ -15,6 +15,7 @@ import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "../
 import type { Logger } from "../logger.js";
 import { daemonDirById, pidfilePathById, readPidFile } from "./daemon-state.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
+import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
 
@@ -203,7 +204,7 @@ export function peekLastUpdateStatusMarker(
 
 function scrub(value: unknown): string {
   return (value instanceof Error ? value.message : String(value))
-    .replace(/\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
+    .replace(ALOOK_TOKEN_REDACTION_RE, "[redacted-token]")
     .replace(/[\r\n]+/g, " ")
     .slice(0, 1_024);
 }

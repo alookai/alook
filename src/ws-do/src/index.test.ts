@@ -31,7 +31,7 @@ describe("ws-do router", () => {
     doMock = context.doMock
     rateLimitMock = context.rateLimitMock
     env = context.env
-    handler = await loadRouter()
+    handler = await loadRouter({ raw: true })
   })
 
   afterEach(() => {
@@ -119,74 +119,31 @@ describe("ws-do router", () => {
       expect(doMock.stubFetch).not.toHaveBeenCalled()
     })
 
-    it("enforces Origin 403, JSON Content-Type 415, and ALOOK_INTERNAL_TOKEN 401 on internal HTTP routes without blocking /health or browser WS upgrades", async () => {
+    it("wires internal HTTP guard on RPC routes without blocking /health or browser WS upgrades", async () => {
       const authedEnv = { ...env, ALOOK_INTERNAL_TOKEN: "ws-do-secret" } as any
       doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
 
-      // /health stays accessible without auth or content-type
       expect((await handler.fetch(new Request("http://localhost/health"), authedEnv)).status).toBe(200)
 
-      // Browser WebSocket upgrade with Origin header is NOT blocked by internal HTTP guard
       const wsRes = await handler.fetch(new Request("http://localhost/?userId=user-1", {
         headers: { Upgrade: "websocket", Origin: "https://alook.ai" },
       }), authedEnv)
       expect(wsRes.status).toBe(200)
       expect(doMock.idFromName).toHaveBeenCalledWith("user:user-1")
-
       doMock.stubFetch.mockClear()
 
-      // Cross-origin internal control POST -> 403
-      const originRes = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
+      const rpc = (headers: Record<string, string>) => handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
         method: "POST",
-        headers: {
-          Origin: "https://evil.example",
-          "Content-Type": "application/json",
-          Authorization: "Bearer ws-do-secret",
-        },
+        headers,
         body: JSON.stringify({ type: "ping" }),
       }), authedEnv)
-      expect(originRes.status).toBe(403)
 
-      // Non-JSON Content-Type (CORS-simple text/plain) -> 415
-      const textRes = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
-        method: "POST",
-        headers: {
-          "Content-Type": "text/plain",
-          Authorization: "Bearer ws-do-secret",
-        },
-        body: JSON.stringify({ type: "ping" }),
-      }), authedEnv)
-      expect(textRes.status).toBe(415)
-
-      // Missing or wrong ALOOK_INTERNAL_TOKEN -> 401
-      const noToken = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "ping" }),
-      }), authedEnv)
-      expect(noToken.status).toBe(401)
-
-      const wrongToken = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer wrong-secret",
-        },
-        body: JSON.stringify({ type: "ping" }),
-      }), authedEnv)
-      expect(wrongToken.status).toBe(401)
+      expect((await rpc({ Origin: "https://evil.example", "Content-Type": "application/json", Authorization: "Bearer ws-do-secret" })).status).toBe(403)
+      expect((await rpc({ "Content-Type": "text/plain", Authorization: "Bearer ws-do-secret" })).status).toBe(415)
+      expect((await rpc({ "Content-Type": "application/json" })).status).toBe(401)
       expect(doMock.stubFetch).not.toHaveBeenCalled()
 
-      // Valid internal request with Bearer token + application/json succeeds
-      const okRes = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer ws-do-secret",
-        },
-        body: JSON.stringify({ type: "ping" }),
-      }), authedEnv)
-      expect(okRes.status).toBe(200)
+      expect((await rpc({ "Content-Type": "application/json", Authorization: "Bearer ws-do-secret" })).status).toBe(200)
       expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
     })
 

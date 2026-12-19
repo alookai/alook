@@ -1,4 +1,5 @@
 import { BOT_AUDIT_TEXT_MAX_BYTES } from "@alook/shared";
+import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 
 const AUDIT_CREDENTIAL_NAME = String.raw`(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key)?|client[_-]?secret|access[_-]?token|auth(?:orization)?|password|passwd|token|voucher)(?:[_-][A-Za-z0-9]{1,32}){0,4}`;
 const AUDIT_QUOTED_CRED_RE = new RegExp(
@@ -65,7 +66,7 @@ function redactPemPrivateKeys(text: string): string {
  */
 export function scrubAuditSecrets(text: string): string {
   return redactPemPrivateKeys(text)
-    .replace(/\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
+    .replace(ALOOK_TOKEN_REDACTION_RE, "[redacted-token]")
     .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;'"]+/gi, "$1[redacted]")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
     .replace(/\b(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9._-]{8,}\b/g, "[redacted-token]")
