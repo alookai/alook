@@ -691,8 +691,12 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     const machineCorrupt = join(base, "daemons", "machine-corrupt");
     mkdirSync(join(base, "daemons", "escape"), { recursive: true });
     mkdirSync(join(machineA, "vouchers", "bot-a"), { recursive: true });
-    mkdirSync(join(machineA, "work_threads"), { recursive: true });
-    mkdirSync(machineB, { recursive: true });
+    mkdirSync(join(machineA, "bot-pii", "pii"), { recursive: true });
+    mkdirSync(join(machineA, "local-clones"), { recursive: true });
+    writeFileSync(join(machineA, "local-clones", "bot-clone.jsonl"), "", "utf8");
+    mkdirSync(join(machineA, "diagnostics"), { recursive: true });
+    mkdirSync(join(machineA, "work_threads", "pii"), { recursive: true });
+    mkdirSync(join(machineB, "diagnostics"), { recursive: true });
     mkdirSync(machineCorrupt, { recursive: true });
 
     const today = new Intl.DateTimeFormat("en-CA", {
@@ -710,12 +714,18 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       version: 1,
       bots: {
         "bot-a": [{ botId: "bot-a", day: today, metrics: { input: 120, output: 30, cache: 5 } }],
+        "bot-pii": [{ botId: "bot-pii", day: today, metrics: { input: 60, output: 15, cache: 2 } }],
+        "bot-clone": [{ botId: "bot-clone", day: today, metrics: { input: 40, output: 10, cache: 1 } }],
         "bot-b": [{ botId: "bot-b", day: today, metrics: { input: 999, output: 88, cache: 7 } }],
+        diagnostics: [{ botId: "diagnostics", day: today, metrics: { input: 333, output: 22, cache: 1 } }],
         "../escape": [{ botId: "../escape", day: today, metrics: { input: 777, output: 66, cache: 5 } }],
       },
       sources: {
         "bot-a": { "src-a": { ranges: [[0, 0]], day: today } },
+        "bot-pii": { "src-pii": { ranges: [[0, 0]], day: today } },
+        "bot-clone": { "src-clone": { ranges: [[0, 0]], day: today } },
         "bot-b": { "src-b": { ranges: [[0, 0]], day: today } },
+        diagnostics: { "src-diag": { ranges: [[0, 0]], day: today } },
         "../escape": { "src-esc": { ranges: [[0, 0]], day: today } },
       },
     }), "utf8");
@@ -756,8 +766,8 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     const a = build(machineA);
     expect(a.telemetry.workThreadDailyUsage.hasAnyUsage()).toBe(true);
     const activitiesA = await a.telemetry.resyncActivities();
-    expect(activitiesA.map((x) => x.agentId)).toEqual(["bot-a"]);
-    expect(activitiesA[0]?.dailyUsage).toEqual([
+    expect(activitiesA.map((x) => x.agentId).sort()).toEqual(["bot-a", "bot-clone", "bot-pii"]);
+    expect(activitiesA.find((x) => x.agentId === "bot-a")?.dailyUsage).toEqual([
       expect.objectContaining({ botId: "bot-a", day: today, metrics: { input: 120, output: 30, cache: 5 } }),
     ]);
     a.telemetry.reportWorkThreadUsage();
@@ -782,14 +792,14 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     writeFileSync(legacyWtFile, "{corrupt", "utf8");
 
     const aRestarted = build(machineA);
-    expect((await aRestarted.telemetry.resyncActivities()).map((x) => x.agentId)).toEqual(["bot-a"]);
+    expect((await aRestarted.telemetry.resyncActivities()).map((x) => x.agentId).sort()).toEqual(["bot-a", "bot-clone", "bot-pii"]);
     expect((await aRestarted.telemetry.workThreadDailyUsage.snapshots())[0]?.metrics).toEqual({
       input: 500,
       output: 100,
       cache: 20,
     });
 
-    mkdirSync(join(machineCorrupt, "work_threads"), { recursive: true });
+    mkdirSync(join(machineCorrupt, "work_threads", "pii"), { recursive: true });
     const corrupt = build(machineCorrupt);
     expect(await corrupt.telemetry.resyncActivities()).toEqual([]);
     corrupt.telemetry.reportWorkThreadUsage();

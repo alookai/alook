@@ -783,7 +783,7 @@ export class DailyTokenUsageStore {
       : undefined;
     const sources = filteredSources && Object.keys(filteredSources).length > 0 ? filteredSources : undefined;
     this.data = { version: 1, bots, ...(sources ? { sources } : {}) };
-    if (Object.keys(bots).length > 0) {
+    if (Object.keys(bots).length > 0 || sources !== undefined) {
       await this.persist().catch(() => {});
     }
   }

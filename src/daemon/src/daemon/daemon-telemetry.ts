@@ -95,15 +95,15 @@ const SAFE_BOT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 function hasLocalBotState(dir: string, botId: string): boolean {
   return SAFE_BOT_ID_RE.test(botId)
     && (
-      existsSync(join(dir, botId))
+      existsSync(join(dir, botId, "pii"))
       || existsSync(join(dir, "vouchers", botId))
-      || existsSync(join(dir, "local-clones", botId))
-      || existsSync(join(dir, "local-clones", "workspaces", botId))
+      || existsSync(join(dir, "local-clones", `${botId}.clones.json`))
+      || existsSync(join(dir, "local-clones", `${botId}.jsonl`))
     );
 }
 
 function hasLocalWorkThreadState(dir: string): boolean {
-  return existsSync(join(dir, "work_threads"))
+  return existsSync(join(dir, "work_threads", "pii"))
     || existsSync(join(dir, "vouchers-work-threads"));
 }
 
