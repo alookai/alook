@@ -104,14 +104,14 @@ function makeThread(
 
 const SAMPLE_WORK_THREADS_DATA: WorkThreadsListData = {
   projects: [
-    makeProject({ id: "proj-alook", name: "Alook Web", cwd: "/Users/gus/Desktop/alook-app" }),
+    makeProject({ id: "proj-alook", name: "Alook Web", cwd: "/Users/dev/Desktop/alook-app" }),
   ],
   threads: [
     makeThread({
       channelId: "wt-running",
       title: "Fix Spotlight focus trap",
       projectId: "proj-alook",
-      cwd: "/Users/gus/Desktop/alook-app",
+      cwd: "/Users/dev/Desktop/alook-app",
       gitBranch: "feat/spotlight-work",
       runtime: "claude",
       status: "running",
@@ -120,7 +120,7 @@ const SAMPLE_WORK_THREADS_DATA: WorkThreadsListData = {
     makeThread({
       channelId: "wt-waiting",
       title: "Migrate D1 retention index",
-      cwd: "/Users/gus/repos/memobase-core/",
+      cwd: "/Users/dev/repos/memobase-core/",
       gitBranch: "fix/d1-cursor",
       runtime: "codex",
       status: "waiting_input",
@@ -129,7 +129,7 @@ const SAMPLE_WORK_THREADS_DATA: WorkThreadsListData = {
     makeThread({
       channelId: "wt-gemini",
       title: "Audit streaming virtualizer",
-      cwd: "/Users/gus/repos/bench-suite",
+      cwd: "/Users/dev/repos/bench-suite",
       gitBranch: "perf/virtual-list",
       runtime: "gemini",
       machineId: "mach-2",
@@ -139,7 +139,7 @@ const SAMPLE_WORK_THREADS_DATA: WorkThreadsListData = {
     makeThread({
       channelId: "wt-opencode",
       title: "Refactor CLI socket bridge",
-      cwd: "/Users/gus/repos/daemon-cli",
+      cwd: "/Users/dev/repos/daemon-cli",
       runtime: "opencode",
       status: "idle",
       lastMessageAt: "2026-12-13T09:05:00.000Z",

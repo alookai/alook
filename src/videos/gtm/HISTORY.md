@@ -153,7 +153,7 @@ npx remotion render AlookEndCard out/alook-end-card-review.mp4 --muted --codec=h
 ## Sequential end-card revision (#260)
 Supersedes the combined card. `out/alook-end-card-sequential.mp4`:16s,480frames, silent1080p/30fps. 0–1.35s move from final collaboration into centered official animation;1.35–6.35s original five-second animation;6.45–7.55s logo shifts left and Caveat Alook reveals;8.6–11.5s standalone slogan;11.7–16s standalone Start sharing and website/GitHub destinations.
 
-`src/official-logo-animation.tsx` is an unchanged byte-for-byte copy of `/Users/gustavoye/Desktop/alook-logo-motion-video/src/Composition.tsx` (approved official animation). Its original60fps frame timeline is sampled explicitly at60 frames per second within the30fps end-card composition. Source animation, expressions and three-orbit merge are unchanged.
+`src/official-logo-animation.tsx` is an unchanged byte-for-byte copy of `alook-logo-motion-video/src/Composition.tsx` (approved official animation). Its original60fps frame timeline is sampled explicitly at60 frames per second within the30fps end-card composition. Source animation, expressions and three-orbit merge are unchanged.
 
 ```sh
 npx remotion render AlookEndCard out/alook-end-card-sequential.mp4 --muted --codec=h264 --crf=18 --concurrency=2

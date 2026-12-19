@@ -82,7 +82,7 @@ describe("rankChannelRefItems", () => {
       candidate("c5", "annual-plan", "s3", "DevOps", "1111"),
     ]
     expect(rankChannelRefItems(pathTraps, "dev/null")).toEqual([])
-    expect(rankChannelRefItems(pathTraps, "Users/gustavoye/src/web/app.tsx")).toEqual([])
+    expect(rankChannelRefItems(pathTraps, "Users/alice/src/web/app.tsx")).toEqual([])
     // Fuzzy subsequence across server/channel without slash
     expect(rankChannelRefItems(crossServer, "agb").map((i) => i.id)).toEqual(["c1"])
     expect(rankChannelRefItems(crossServer, "mgen").map((i) => i.id)).toEqual(["c3"])
@@ -104,7 +104,7 @@ describe("rankChannelRefItems", () => {
     const fakeState = (text: string) => ({ doc: { textBetween: () => text } })
     expect(allow!({ editor, state: fakeState("/alook"), range: { from: 0, to: 6 } })).toBe(true)
     expect(allow!({ editor, state: fakeState("/alook/gus"), range: { from: 0, to: 10 } })).toBe(true)
-    expect(allow!({ editor, state: fakeState("/Users/gustavoye/src"), range: { from: 0, to: 20 } })).toBe(false)
+    expect(allow!({ editor, state: fakeState("/Users/alice/src"), range: { from: 0, to: 16 } })).toBe(false)
   })
 })
 
